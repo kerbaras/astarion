@@ -16,6 +16,7 @@ const nonActual = /\b(?:si|no|casi)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const temporal = /\b(?:cuando|cuando por fin|apenas|antes de que|despues de que)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const pastTravel = /\b(?:(?:abandon|dej|intern|adentr|encamin|desplaz|lleg|alcanz|entr|ingres|avanz|cruz)(?:o|aron)|(?:sal|part|emprend)(?:io|ieron)|(?:han?|habian?) llegado)\b/u;
 const uncertainPlacement = /\b(?:quizas?|tal vez|acaso|puede que|podria[n]?|podriamos|probablemente|posiblemente|a lo mejor|en caso de que)\b/u;
+const placementBoundary = /,|\s+(?:y|e|o|u|pero|aunque|mientras|sino)\s+/u;
 
 export function checkTravelNarration(
   draft: string, locations: readonly TravelLocation[], travel: readonly RecordedTravel[], startLocationId: string | null = null,
@@ -36,7 +37,8 @@ export function checkTravelNarration(
         const lead = clause.slice(0, match.index);
         if (nonActual.test(lead) || (temporal.test(lead) && !pastTravel.test(match[0]))) continue;
         const following = clause.slice(match.index + match[0].length);
-        if (pattern === insideDestination && (uncertainPlacement.test(lead) || (match[1] && uncertainPlacement.test(following)))) continue;
+        if (pattern === insideDestination && (uncertainPlacement.test(lead) || (match[1]
+          && uncertainPlacement.test(following.split(placementBoundary, 1)[0])))) continue;
         if (kind === "route") {
           const destination = locationAt(following.trimStart().replace(/^(?:al?|en|hacia)\s+/u, ""));
           if (destination ? !travel.some(({ to }) => to === destination) : !travel.length && viaRoute.test(following)) {

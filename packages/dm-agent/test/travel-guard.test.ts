@@ -53,13 +53,23 @@ test("interior descriptions without actual party placement do not claim travel",
   for (const draft of [
     "dentro de [[ruin]] podría haber trampas.",
     "en el interior de [[ruin]] hay trampas.",
-    "ya dentro de [[ruin]], quizá el grupo pueda buscar refugio.",
     "quizá el grupo ya está dentro de [[ruin]].",
     "si el grupo ya está en el interior de [[ruin]], podrá buscar refugio.",
   ]) {
     for (const moves of [[], travel]) {
       assert.deepEqual(checkTravelNarration(draft, locations, moves, "river"), { valid: true, covered: new Set() }, draft);
     }
+  }
+});
+
+test("uncertainty in a later clause does not erase confirmed party placement", () => {
+  for (const draft of [
+    "ya dentro de [[ruin]], quizá el grupo pueda buscar refugio.",
+    "ya dentro de [[ruin]], podría haber trampas.",
+    "ya dentro de [[ruin]] y quizá todavía haya trampas.",
+  ]) {
+    assert.deepEqual(checkTravelNarration(draft, locations, travel), { valid: true, covered: new Set([3]) }, draft);
+    assert.deepEqual(checkTravelNarration(draft, locations, [], "river"), { valid: false }, draft);
   }
 });
 
