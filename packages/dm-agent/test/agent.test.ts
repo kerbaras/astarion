@@ -435,3 +435,46 @@ test("d20 narration can reference heroes whose IDs are also Spanish words", asyn
     .turn({ ...player, text: "¿Quién te acompaña?" });
   assert.equal(narration, "Mira el sendero con Mira.");
 });
+
+test("d20 boss spreads multi-attacks across standing heroes in its zone", async () => {
+  const bossCampaign = parseCampaignPackage({
+    ...d20Campaign,
+    encounters: [...d20Campaign.encounters, {
+      id: "queen_boss", name: "Druid Queen",
+      statBlocks: [{ id: "queen", name: "Druid Queen", rank: "E", isBoss: true, zone: "cuerpo_a_cuerpo" }],
+    }],
+  });
+  using log = disposableD20Log();
+  log.initialize(bossCampaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  for (const [id, name] of [["ana", "Ana"], ["luis", "Luis"]] as const) {
+    const created = d20Ruleset.resolve({
+      kind: "create_character", id, name, job: "guerrero",
+      stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+      trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+    }, () => assert.fail("Character creation does not roll"));
+    assert.equal(created.kind, "character_created");
+    log.record({ type: "set_sheet", playerId: id, sheet: { ...created.character, zone: "cuerpo_a_cuerpo" } }, context);
+  }
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, bossCampaign);
+  const run = async (model: Script, results: boolean[] = []) => {
+    await new DmAgent(model, log, bossCampaign, context, d20Ruleset).turn(
+      { ...player, mode: "combate", text: "Sigo." }, (_call, result) => results.push(result.ok),
+    );
+    assert.equal(model.replies.length, 0);
+  };
+  await run(new Script([call("start_combat", { participants: ["ana", "luis", "queen"] }), say("empieza el combate.")]));
+  for (let i = 0; i < 3 && view().combat.currentActor !== "queen"; i++) {
+    await run(new Script([call("next_turn", {}), say("sigue el turno.")]));
+  }
+  assert.equal(view().combat.currentActor, "queen");
+  const results: boolean[] = [];
+  await run(new Script([
+    call("attack", { attackerId: "queen", targetId: "ana" }),
+    call("attack", { attackerId: "queen", targetId: "ana" }), // rejected: luis is standing in zone
+    call("attack", { attackerId: "queen", targetId: "luis" }),
+    call("attack", { attackerId: "queen", targetId: "ana" }), // allowed once all standing heroes were targeted
+    say("la reina barre a ambos guerreros."),
+  ]), results);
+  assert.deepEqual(results, [true, false, true, true]);
+});

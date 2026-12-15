@@ -72,7 +72,7 @@ Monsters and dungeon gates have a rank. A stat block is: rank, HP, DEF, attack b
 | A | 46 | 15 | +9 | 3d8 + 7 | 150 | 9 to 10 |
 | S (jefe) | 280 | 18 | +12 | 3d8 + 8, three attacks | 500 | 10, full party |
 
-A *jefe* of any rank (E–A) has ×6 HP, +2 DEF, +2 attack, three actions per round, and one telegraphed special the DM announces a turn ahead.
+A *jefe* of any rank (E–A) has ×5 HP, +2 DEF, +2 attack, three actions per round (spreading attacks across different standing heroes in its zone when more than one is in range), and one telegraphed special the DM announces a turn ahead.
 
 ## Progression
 

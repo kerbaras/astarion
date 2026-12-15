@@ -180,10 +180,14 @@ function simulateFight(
           }
         }
         const actions = Math.max(0, m.actionsPerRound - (start.losesAction ? 1 : 0));
+        const attackedThisTurn = new Set<string>();
         for (let a = 0; a < actions; a++) {
           const standing = [...party.values()].filter((c) => !c.caido && !c.deathSaves.dead);
           if (standing.length === 0) break;
-          const target = standing[draw(standing.length) - 1];
+          const fresh = m.isBoss ? standing.filter((c) => !attackedThisTurn.has(c.id)) : standing;
+          const pool = fresh.length > 0 ? fresh : standing;
+          const target = pool[draw(pool.length) - 1];
+          attackedThisTurn.add(target.id);
           const atk = d20Ruleset.resolve({
             kind: "attack",
             attacker: { actorKind: "monster", sheet: m },
