@@ -8,6 +8,7 @@ Astarion v2 is an AI-narrated, voice-first tabletop RPG night for one friend gro
 | [risks-and-cost.md](risks-and-cost.md) | Risk list and per-session cost model |
 | [rules.md](rules.md) | One-page rules spec for the chosen small custom d20 system |
 | [open-questions.md](open-questions.md) | Every open question for Kerb, with options, pros and cons, and a pick |
+| [effects.md](effects.md) | Generic effects, ability and item presets, improvised actions and player-visible rolls |
 
 Source of vision, principles, scope, success targets and phases: the project handoff of 15 Dec 2026. The handoff's scope lists, success targets and phase order are adopted unchanged, pending Kerb's confirmation in [open-questions.md](open-questions.md).
 
