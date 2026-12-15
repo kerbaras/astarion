@@ -119,7 +119,6 @@ function openingPhrase(text: string) {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
 }
 
-const openingWeaponNames = new Set(Object.values(WEAPONS).map(({ name }) => openingPhrase(name)));
 const immediateOpeningSuffix = / (?:ahora|en esta ronda)$/u;
 
 function openingDeclaration(text: string) {
@@ -135,13 +134,13 @@ function namedOpeningTarget(name: string, targets: readonly { id: string; name: 
   return matches.length === 1 ? matches[0].id : undefined;
 }
 
-function explicitOpeningIntent(text: string, targets: readonly { id: string; name: string }[], knownSkills: readonly string[]) {
+function explicitOpeningIntent(text: string, targets: readonly { id: string; name: string }[], knownSkills: readonly string[], equippedWeapon: string) {
   const declaration = openingDeclaration(text);
   if (!declaration) return;
-  const input = declaration.replace(immediateOpeningSuffix, "")
-    .replace(/ con (?:el|la|un|una|mi|tu|su|nuestr[oa]|vuestr[oa]) (.+)$/u,
-      (clause, weapon: string) => openingWeaponNames.has(weapon) ? "" : clause)
-    .replace(immediateOpeningSuffix, "");
+  const immediate = declaration.replace(immediateOpeningSuffix, "");
+  const instrument = / con (?:el|la|un|una|mi|tu|su|nuestr[oa]|vuestr[oa]) (.+)$/u.exec(immediate);
+  if (instrument && instrument[1] !== openingPhrase(equippedWeapon)) return;
+  const input = instrument ? immediate.slice(0, instrument.index).replace(immediateOpeningSuffix, "") : immediate;
   const skillName = /^(?:le )?(?:lanzo|conjuro|uso) (?:el |la )?(.+?) (?:directamente )?(?:contra|a|sobre) (.+)$/u.exec(input);
   const charge = /^cargo contra (.+?)(?: y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe))?$/u.exec(input);
   const approach = /^me acerco (?:cuerpo a cuerpo )?a (.+?) y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe)$/u.exec(input);
@@ -639,7 +638,7 @@ export class DmAgent {
       for (const { playerId, text } of actions) {
         const hero = party.find(({ id }) => id === playerId);
         if (!hero || hero.caido || hero.deathSaves.dead) continue;
-        const intent = explicitOpeningIntent(text, targets, hero.jobSkills);
+        const intent = explicitOpeningIntent(text, targets, hero.jobSkills, WEAPONS[hero.weapon].name);
         if (!intent) continue;
         const { targetId } = intent;
         if (!hasAction(playerId)) {

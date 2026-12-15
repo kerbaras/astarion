@@ -304,7 +304,7 @@ test("a charge and a spell resolve in the shared round that starts combat", asyn
   assert.doesNotMatch(resolved.narration.map(({ text }: { text: string }) => text).join(" "), /desean iniciar|Iniciativa:/i);
 });
 
-for (const [index, [attack, defense, narration]] of [
+for (const [index, [attack, defense, narration, recoversAttack = true]] of ([
   ["Cargo contra la Reina Druida y la golpeo con mi mandoble en esta ronda. Es un ataque, no una amenaza ni una solicitud de confirmación.",
     "Me quedo atrás sin moverme y uso mi acción para esquivar.",
     "[[hero_1]] falla el golpe, el proyectil de [[hero_2]] alcanza a la druida y [[hero_3]] elude el contraataque."],
@@ -312,8 +312,8 @@ for (const [index, [attack, defense, narration]] of [
     "Me quedo atrás sin moverme y uso mi acción para esquivar (dodge).",
     "[[hero_1]] se lanza al combate, [[hero_2]] prepara su magia y [[hero_3]] se pone en guardia. ¿Desean confirmar el inicio del enfrentamiento con estos participantes?"],
   ["Me acerco a la Reina Druida y la ataco con el mandoble.", "Esquivo.", "[[hero_1]], [[hero_2]] y [[hero_3]] se preparan."],
-  ["Cargo contra la Reina Druida y la golpeo con la maza.", "Esquivo.", "[[hero_1]], [[hero_2]] y [[hero_3]] se preparan."],
-].entries()) test(`explicit hostile declarations resolve after a text-only model reply (${index + 1})`, async (t) => {
+  ["Cargo contra la Reina Druida y la golpeo con la maza.", "Esquivo.", "[[hero_1]], [[hero_2]] y [[hero_3]] se preparan.", false],
+] satisfies [string, string, string, boolean?][]).entries()) test(`explicit hostile declarations and equipped weapons (${index + 1})`, async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages, tools) {
       const { actions } = JSON.parse((messages[0] as { text: string }).text);
@@ -333,14 +333,16 @@ for (const [index, [attack, defense, narration]] of [
   await game.act(1, "Voy al sur hacia el calabozo, Puerta del Musgo. No ataco a nadie todavía.", tomas.token);
   await game.act(1, "Sigo a Tomás y examino las runas de la entrada.", lena.token);
   await game.act(1, "Voy con ellos y observo desde atrás.", mira.token);
-  await poll(() => game.state(1), ({ turn }) => turn === 2);
+  const ready = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(ready.party[0].weapon, "mandoble");
   await game.act(2, attack, tomas.token);
   await game.act(2, "Lanzo proyectil arcano directamente contra la Reina Druida.", lena.token);
   await game.act(2, defense, mira.token);
   const resolved = await poll(() => game.state(2), ({ turn }) => turn === 3);
   assert.deepEqual(audit.filter(({ event, turn, playerId }) => event === "tool" && turn === 2 && !playerId)
     .map(({ name, ok }) => [name, ok]), [
-    ["start_combat", true], ["combat_move", true], ["attack", true], ["use_skill", true], ["dodge", true], ["next_turn", true],
+    ["start_combat", true], ...(recoversAttack ? [["combat_move", true], ["attack", true]] : []),
+    ["use_skill", true], ["dodge", true], ["next_turn", true],
   ]);
   assert.equal(resolved.combat.active, true);
   assert.ok(resolved.party[1].mp < resolved.party[1].maxMp);
