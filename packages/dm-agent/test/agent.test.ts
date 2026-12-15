@@ -322,6 +322,44 @@ test("text play reports terminal defeat when reopening a run where Ana lost her 
   }
 });
 
+test("the DM cannot append canon after solo defeat, even within the same tool reply", async () => {
+  using log = disposableD20Log();
+  const model = new Script([]);
+  const { agent, playerId } = startTextSession(log, model, 42);
+  const hero = characterSheetSchema.parse(log.project().party.get(playerId)?.sheet);
+  log.record({ type: "set_sheet", playerId, sheet: { ...hero, hp: 1, zone: "cuerpo_a_cuerpo" } }, agent.context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, agent.context);
+  model.replies.push(
+    call("request_check", { playerId, skill: "percibir", dc: 12, reason: "Escuchar" }),
+    call("start_combat", { participants: [playerId, "queen"] }),
+    call("next_turn", {}),
+    say("la pelea empieza."),
+  );
+  await agent.turn({ playerId, mode: "exploracion", text: "Escucho y desafío a la reina." },
+    (_call, result) => assert.equal(result.ok, true));
+  const attack = { id: "attack", name: "attack", args: { attackerId: "queen", targetId: playerId } };
+  const retreat = { id: "retreat", name: "move_party", args: { locationId: "crossroads" } };
+  model.replies.push(
+    { calls: [attack, retreat] },
+    call("advance_beat", { beatId: "gate" }),
+    call("look_up", { id: "queen" }),
+    say("la pelea terminó."),
+  );
+  const results: boolean[] = [];
+  let defeatSeq: number | undefined;
+  await agent.turn({ playerId, mode: "combate", text: "Que responda la reina." }, (tool, result) => {
+    results.push(result.ok);
+    if (tool.name === "attack") defeatSeq = log.project().seq;
+    if (!result.ok) assert.match(result.error, /terminó en derrota/);
+  });
+  assert.deepEqual(results, [true, false, false, true]);
+  const state = log.project();
+  assert.equal(state.party.get(playerId)?.sheet.hp, 0);
+  assert.deepEqual(state.sessions.get(agent.context.sessionId)?.initiative, []);
+  assert.equal(state.world.partyLocationId, "southern_dungeon");
+  assert.equal(state.seq, defeatSeq);
+});
+
 test("legacy text logs can be replayed but are not silently converted for d20 play", () => {
   const log = new SqliteCanonLog(":memory:");
   try {

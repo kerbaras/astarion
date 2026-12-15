@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { d20Canon } from "./d20.js";
+import { d20Canon, isSoloDefeated } from "./d20.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai } from "./providers.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 
@@ -39,10 +39,14 @@ async function main() {
     const { agent, playerId, playerName } = startTextSession(log, model, Number(values.seed ?? "42"));
     const view = () => {
       const events = log.read();
-      return d20Canon(replay(events), events, agent.context.sessionId, agent.campaign);
+      const state = replay(events);
+      return {
+        ...d20Canon(state, events, agent.context.sessionId, agent.campaign),
+        defeated: isSoloDefeated(state, agent.context.sessionId),
+      };
     };
-    const showDefeat = ({ combat, party }: ReturnType<typeof view>) => {
-      if (combat.active || !party.some(({ id, hp }) => id === playerId && hp === 0)) return false;
+    const showDefeat = ({ defeated }: ReturnType<typeof view>) => {
+      if (!defeated) return false;
       console.log(`[derrota] ${playerName} quedó fuera de combate. La partida terminó. Usá un archivo nuevo para volver a jugar.`);
       return true;
     };
