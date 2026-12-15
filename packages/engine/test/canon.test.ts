@@ -125,6 +125,23 @@ test("replays world flags, party sheets, inventory, XP and session-scoped scene 
   assert.deepEqual(state.sessions.get("second"), { sceneId: "second_scene", initiative: [] });
 });
 
+test("sheets with a top-level or nested __proto__ key are rejected before parsing can drop it", () => {
+  const log = startRun(campaign, 42, first);
+  const playerId = "ana";
+  const validEvent = propose(log, { type: "set_sheet", playerId, sheet: {} }, first);
+  for (const raw of ['{"__proto__": null}', '{"nested": [{"__proto__": null}]}']) {
+    const sheet = JSON.parse(raw);
+    assert.throws(
+      () => propose(log, { type: "set_sheet", playerId, sheet }, first),
+      /Sheet must not contain a __proto__ key/,
+    );
+    assert.throws(
+      () => replay([...log, { ...validEvent, payload: { playerId, sheet } }]),
+      /Sheet must not contain a __proto__ key/,
+    );
+  }
+});
+
 test("SQLite blocks edits; rejected commands consume neither sequences nor draws", (t) => {
   const path = pathFor(t);
   const canon = new SqliteCanonLog(path);

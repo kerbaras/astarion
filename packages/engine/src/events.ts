@@ -30,7 +30,16 @@ const moveParty = z.strictObject({ locationId: idSchema });
 const killNpc = z.strictObject({ npcId: idSchema });
 const rollDice = z.strictObject({ count: z.int().min(1).max(1000), sides: z.int().min(2).max(Math.floor(Number.MAX_SAFE_INTEGER / 1000)) });
 const rollTable = z.strictObject({ tableId: idSchema });
-const setSheet = z.strictObject({ playerId: idSchema, sheet: z.record(z.string(), z.json()) });
+
+function hasProtoKey(value: unknown): boolean {
+  return value !== null && typeof value === "object"
+    && (Object.hasOwn(value, "__proto__") || Object.values(value).some(hasProtoKey));
+}
+
+const sheetSchema = z.unknown()
+  .refine((value) => !hasProtoKey(value), { message: "Sheet must not contain a __proto__ key" })
+  .pipe(z.record(z.string(), z.json()));
+const setSheet = z.strictObject({ playerId: idSchema, sheet: sheetSchema });
 const setInventory = z.strictObject({ playerId: idSchema, itemId: idSchema, quantity: z.int().nonnegative() });
 const grantXp = z.strictObject({ playerId: idSchema, amount: z.int().positive() });
 const setQuest = z.strictObject({ questId: idSchema, flag: z.json() });
