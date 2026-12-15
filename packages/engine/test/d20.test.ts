@@ -112,7 +112,7 @@ test("character creation computes level 1 HP, MP, DEF, Rango and validates rules
 });
 
 test("leveling from 1 to 10 enforces XP curve, stat cap, skill tiers, and level 5 skill tag", () => {
-  const expectedXp = [0, 100, 300, 600, 1000, 1500, 2100, 2800, 3600, 4500];
+  const expectedXp = [0, 200, 400, 800, 1200, 2400, 3600, 5200, 6800, 9200];
   const expectedRango = [1, 1, 1, 2, 2, 2, 3, 3, 3, 4];
   for (let lvl = 1; lvl <= 10; lvl++) {
     assert.equal(xpForLevel(lvl), expectedXp[lvl - 1]);
@@ -129,7 +129,7 @@ test("leveling from 1 to 10 enforces XP curve, stat cap, skill tiers, and level 
   }, scriptedDraw([])), /Not enough XP/);
 
   // Level all the way to 10
-  char = { ...char, xp: 4500 };
+  char = { ...char, xp: 9200 };
   const statPlan: ("FUE" | "VIT" | "AGI")[] = ["FUE", "FUE", "FUE", "VIT", "VIT", "VIT", "AGI", "AGI", "AGI"];
   for (let nextLvl = 2; nextLvl <= 10; nextLvl++) {
     const tierSkill =
@@ -153,7 +153,7 @@ test("leveling from 1 to 10 enforces XP curve, stat cap, skill tiers, and level 
   assert.equal(char.jobSkills.length, 4);
 
   // Stat cap +6 enforced
-  const capped = { ...makeCharacter(), xp: 100, stats: { FUE: 6, VIT: 2, AGI: 1, PER: 0, INT: -1 } };
+  const capped = { ...makeCharacter(), xp: 200, stats: { FUE: 6, VIT: 2, AGI: 1, PER: 0, INT: -1 } };
   assert.throws(() => d20Ruleset.resolve({
     kind: "level_up",
     character: capped,
@@ -320,20 +320,22 @@ test("attacks, crits, signature skills, potions, conditions, Caído death saves,
   assert.equal(crit.target.sheet.hp, 0);
   assert.equal(crit.targetDowned, true);
 
-  // Embestida: 2 MP, Ventaja, applies Derribado on hit
+  // Embestida: 2 MP, applies Derribado on hit
   const boss = createMonster("E", { id: "boss", name: "Jefe", isBoss: true, zone: "cuerpo_a_cuerpo" });
-  assert.equal(boss.maxHp, MONSTER_RANKS.E.hp * 3);
-  assert.equal(boss.actionsPerRound, 2);
+  assert.equal(boss.maxHp, MONSTER_RANKS.E.hp * 6);
+  assert.equal(boss.def, MONSTER_RANKS.E.def + 2);
+  assert.equal(boss.attackBonus, MONSTER_RANKS.E.attackBonus + 2);
+  assert.equal(boss.actionsPerRound, 3);
   const emb = d20Ruleset.resolve({
     kind: "use_skill",
     actor: guerrero,
     skillId: "embestida",
     target: { actorKind: "monster", sheet: boss },
-  }, scriptedDraw([3, 15, 5])); // ventaja keeps 15; 15 + 4 >= 11; 1d8=5 + 3 = 8
+  }, scriptedDraw([15, 5])); // 15 + 4 >= 13; 1d8=5 + 3 = 8
   assert.equal(emb.kind, "skill_used");
   assert.equal(emb.actor.mp, 0);
   assert.equal(emb.appliedCondition, "derribado");
-  assert.equal(emb.target?.sheet.hp, 16);
+  assert.equal(emb.target?.sheet.hp, boss.maxHp - 8);
 
   // Golpe en las sombras: requires precondition, adds +1d6 (doubled on crit)
   const asesino = makeCharacter({
@@ -428,19 +430,19 @@ test("attacks, crits, signature skills, potions, conditions, Caído death saves,
     actor: sanador,
     skillId: "curar",
     target: { actorKind: "character", sheet: (fail2.actor as { actorKind: "character"; sheet: CharacterSheet }).sheet },
-  }, scriptedDraw([8]));
+  }, scriptedDraw([4, 5]));
   assert.equal(wokeByHeal.kind, "skill_used");
   assert.equal(wokeByHeal.target?.sheet.hp, 1);
   assert.equal((wokeByHeal.target as { actorKind: "character"; sheet: CharacterSheet }).sheet.caido, false);
   assert.equal(wokeByHeal.healed, 1);
 
-  // Curar heals 1d8 + INT on a standing ally
+  // Curar heals 2d6 + INT on a standing ally
   const healed = d20Ruleset.resolve({
     kind: "use_skill",
     actor: sanador,
     skillId: "curar",
     target: { actorKind: "character", sheet: revived.target },
-  }, scriptedDraw([6])); // 6 + 3 = 9 HP -> 1 + 9 = 10
+  }, scriptedDraw([3, 3])); // 3 + 3 + 3 = 9 HP -> 1 + 9 = 10
   assert.equal(healed.kind, "skill_used");
   assert.equal(healed.healed, 9);
   assert.equal(healed.target?.sheet.hp, 10);

@@ -454,7 +454,7 @@ type SkillEffect =
 
 const SKILL_EFFECTS: Record<string, SkillEffect> = {
   // Guerrero
-  embestida: { type: "weapon_attack", advantage: true, conditionOnHit: "derribado" },
+  embestida: { type: "weapon_attack", conditionOnHit: "derribado" },
   golpe_demoledor: { type: "weapon_attack", bonusDice: { count: 1, sides: 8 } },
   grito_de_guerra: { type: "inflict_condition", condition: "asustado", maxRange: "cerca" },
   guardia_ferrea: { type: "heal_self", dice: { count: 1, sides: 6 }, stat: "VIT" },
@@ -490,7 +490,7 @@ const SKILL_EFFECTS: Record<string, SkillEffect> = {
   vacio_devorador: { type: "magic_attack", dice: { count: 3, sides: 10 }, conditionOnHit: "asustado", maxRange: "lejos" },
 
   // Sanador
-  curar: { type: "heal_ally", dice: { count: 1, sides: 8 }, stat: "INT", maxRange: "cerca" },
+  curar: { type: "heal_ally", dice: { count: 2, sides: 6 }, stat: "INT", maxRange: "cerca" },
   llama_sagrada: { type: "magic_attack", dice: { count: 1, sides: 10 }, maxRange: "lejos" },
   purificar: { type: "heal_ally", dice: { count: 1, sides: 6 }, stat: "INT", clearConditions: true, maxRange: "cerca" },
   destello_cegador: { type: "magic_attack", dice: { count: 1, sides: 6 }, conditionOnHit: "aturdido", maxRange: "lejos" },

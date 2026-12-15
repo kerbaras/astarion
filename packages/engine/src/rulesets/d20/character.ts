@@ -262,9 +262,13 @@ export function createMonster(
 ): MonsterSheet {
   const spec = MONSTER_RANKS[rank];
   const isBoss = options.isBoss ?? rank === "S";
-  const hpMultiplier = isBoss && rank !== "S" ? 3 : 1;
-  const maxHp = spec.hp * hpMultiplier;
-  const actionsPerRound = isBoss ? 2 : spec.actionsPerRound;
+  const applyBossTemplate = isBoss && rank !== "S";
+  const maxHp = applyBossTemplate ? spec.hp * 6 : spec.hp;
+  const def = applyBossTemplate ? spec.def + 2 : spec.def;
+  const attackBonus = applyBossTemplate ? spec.attackBonus + 2 : spec.attackBonus;
+  const damageDice = { ...spec.damageDice };
+  const damageBonus = spec.damageBonus;
+  const actionsPerRound = applyBossTemplate ? 3 : spec.actionsPerRound;
   return {
     id: options.id,
     name: options.name,
@@ -272,10 +276,10 @@ export function createMonster(
     isBoss,
     maxHp,
     hp: maxHp,
-    def: spec.def,
-    attackBonus: spec.attackBonus,
-    damageDice: { ...spec.damageDice },
-    damageBonus: spec.damageBonus,
+    def,
+    attackBonus,
+    damageDice,
+    damageBonus,
     actionsPerRound,
     xp: spec.xp,
     traits: (options.traits ?? []).slice(0, 2),
