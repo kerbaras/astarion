@@ -327,7 +327,6 @@ export class DmAgent {
     const managed = managedActor
       ? "\nLa mesa anuncia el próximo turno: no digas a quién le toca, no hagas preguntas ni llames next_turn. No narres acciones que todavía no resolvió una herramienta."
         + (managedMonster ? "\nVos controlás al monstruo del turno. Elegí su objetivo y resolvé sus ataques o su movimiento con herramientas; no delegues la decisión a la mesa." : "")
-        + (managedHero ? "\nSi una maniobra sigue sin resolverse al cerrar la narración, ofrecé la alternativa para el próximo turno del héroe, no para este." : "")
       : "";
     const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}${actions ? `\n${sharedRoundInstructions}` : ""}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
@@ -459,9 +458,7 @@ export class DmAgent {
       }
       if (managedActor) narration = withoutTurnPrompts(narration);
       if (managedHero && unresolvedManeuvers.size) {
-        const obstacle = [...unresolvedManeuvers.values()].at(-1)!;
-        const option = obstacle.slice(obstacle.indexOf(". ") + 2);
-        if (!narration.toLowerCase().includes(option.toLowerCase())) narration += ` ${option}`;
+        narration = [...unresolvedManeuvers.values()].at(-1)!;
       }
       if (managedMonster) narration = settleMonsterTurn(monsterDelegated);
       if (managedActor && combatNow().combat.currentActor === managedActor) {
@@ -485,9 +482,6 @@ export class DmAgent {
       if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
-      }
-      if (managedHero && unresolvedManeuvers.size && /(?:todavía podés|en este turno,? podés)/iu.test(draft)) {
-        return { error: "Ofrecé la alternativa para el próximo turno del héroe, no para este." } as const;
       }
       return guardNarration(draft, narrationEntities(), declared, sharedActors);
     };
@@ -622,6 +616,7 @@ export class DmAgent {
           continue;
         }
       }
+      if (managedHero && unresolvedManeuvers.size) return completeTurn("");
       const checked = checkNarration(reply.text ?? "");
       if ("text" in checked && checked.text !== undefined) return completeTurn(checked.text);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });

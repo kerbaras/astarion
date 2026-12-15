@@ -965,6 +965,24 @@ test("an explicit attack without moving does not let the model approach", async 
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].zone, "cerca");
 });
 
+test("a rejected hero attack cannot invite another action before advancing initiative", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const draft = "el guerrero retrocede un paso, pero no logra atacar, así que decime si preferís esquivar o realizar otra acción antes de terminar tu turno.";
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "lejos" }),
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say(draft), say(draft),
+  ]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Retrocedo y trato de atacar.",
+  }, (call, result) => results.push([call.name, result.ok]));
+  assert.deepEqual(results, [["combat_move", true], ["attack", false], ["next_turn", true]]);
+  assert.doesNotMatch(narration, /decime si preferís|antes de terminar tu turno/i);
+  assert.match(narration, /en tu próximo turno/i);
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "queen");
+});
+
 test("the hosted Queen finishes her attacks before advancing even if the model narrates after one", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo");
   const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
