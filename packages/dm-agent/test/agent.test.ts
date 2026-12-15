@@ -101,7 +101,7 @@ test("only a confirmed death is recorded; later prompts and tools still see host
   assert.deepEqual(results.at(-1), { ok: true, value: { id: "druids", name: "Druidas", attitude: "hostile" } });
   assert.equal(log.project().world.npcs.get("queen")?.alive, false);
   assert.equal(log.project().world.factions.get("druids")?.attitude, "hostile");
-  assert.deepEqual(log.read().slice(3).map(({ type }) => type), ["npc_killed"]);
+  assert.deepEqual(log.read().slice(3).map(({ type }) => type), ["npc_killed", "scene_set"]);
 });
 
 test("accepted facts expand from canon, duplicates can't replace dead or authored entities, and guard retries once", async () => {
@@ -226,7 +226,7 @@ test("text play provisions a solo d20 hero who can check, fight and replay the r
     const log = new SqliteCanonLog(path);
     try {
       const model = new Script([]);
-      const { agent, playerId } = startTextSession(log, model, 42);
+      const { agent, playerId } = startTextSession(log, model, 24);
       const initial = log.project(d20Ruleset);
       assert.deepEqual(initial.run.ruleset, d20Campaign.ruleset);
       assert.equal(initial.world.partyLocationId, "crossroads");
@@ -242,7 +242,7 @@ test("text play provisions a solo d20 hero who can check, fight and replay the r
       await turn(call("request_check", { playerId, skill: "percibir", dc: 12, reason: "Buscar el sendero" }));
       await turn(call("move_party", { locationId: "southern_dungeon" }));
       await turn(call("start_combat", { participants: [playerId, "queen"] }));
-      for (let i = 0; view().combat.active && i < 12; i++) {
+      for (let i = 0; view().combat.active && i < 30; i++) {
         const { combat, party: [hero] } = view();
         assert.ok(hero);
         if (combat.currentActor === playerId) {
@@ -426,7 +426,7 @@ test("d20 checks, turns and lethal attacks survive SQLite replay and apply the f
     await run(model);
     const beforeRestart = { state: log.project(), canon: view() };
     assert.equal(beforeRestart.canon.combat.active, true);
-    assert.equal(beforeRestart.canon.combat.monsters[0]?.hp, 12);
+    assert.equal(beforeRestart.canon.combat.monsters[0]?.hp, 60);
     assert.equal(beforeRestart.canon.combat.currentActor, beforeRestart.canon.combat.initiative[0]);
     log.close();
     log = new SqliteCanonLog(path, d20Ruleset);
@@ -450,7 +450,7 @@ test("d20 checks, turns and lethal attacks survive SQLite replay and apply the f
     assert.deepEqual(JSON.parse((itemTurn.prompts[0].messages[0] as { text: string }).text).canon.party[0], skillsBefore);
     assert.equal(view().party[0]?.inventory.consumables.pocion_vida, 0);
 
-    for (let attempt = 0; view().combat.active && attempt < 10; attempt++) {
+    for (let attempt = 0; view().combat.active && attempt < 20; attempt++) {
       const results: boolean[] = [];
       await run(new Script([
         call("next_turn", {}), call("next_turn", {}),
@@ -463,6 +463,11 @@ test("d20 checks, turns and lethal attacks survive SQLite replay and apply the f
     assert.equal(view().combat.monsters[0]?.hp, 0);
     assert.equal(final.world.npcs.get("queen")?.alive, false);
     assert.equal(final.world.factions.get("druids")?.attitude, "hostile");
+    assert.equal(final.party.get("ana")?.xp, 25);
+    assert.equal(final.party.get("ana")?.sheet.xp, 0);
+    assert.equal(final.party.get("ana")?.inventory.get("coins"), 1);
+    assert.equal(view().party[0]?.xp, 25);
+    assert.equal(view().party[0]?.inventory.coins, 1);
     assert.equal(log.read().filter(({ type }) => type === "npc_killed").length, 1);
     assert.deepEqual(replay(log.read(), d20Ruleset), final);
     using reopened = disposableD20Log(path);
@@ -498,6 +503,79 @@ function disposableD20Log(path = ":memory:") {
   const log = Object.assign(new SqliteCanonLog(path, d20Ruleset), { [Symbol.dispose]() { log.close(); } });
   return log;
 }
+
+test("a shared round does not start pending combat after reaching a terminal scene", async () => {
+  using log = disposableD20Log();
+  const terminalCampaign = structuredClone(d20Campaign);
+  const gate = terminalCampaign.spine.acts.flatMap(({ chapters }) => chapters.flatMap(({ beats }) => beats))
+    .find(({ id }) => id === "gate")!;
+  gate.entryConditions = [];
+  log.initialize(terminalCampaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  log.record({ type: "set_sheet", playerId: "ana", sheet: created.character }, context);
+  const model = new Script([
+    { calls: [
+      { id: "combat", name: "start_combat", args: { participants: ["ana", "queen"] } },
+      { id: "gate", name: "advance_beat", args: { beatId: "gate" } },
+    ] },
+    say("[[ana]] llega al final de la aventura."),
+  ]);
+  const accepted: string[] = [];
+  const narration = await new DmAgent(model, log, terminalCampaign, context, d20Ruleset)
+    .turn({ actions: [{ playerId: "ana", text: "Avanzo al hito final." }] }, (tool, result) => {
+      if (result.ok) accepted.push(tool.name);
+    });
+  assert.equal(narration, "Ana llega al final de la aventura.");
+  assert.deepEqual(accepted, ["advance_beat"]);
+  const state = log.project();
+  assert.equal(state.sessions.get(context.sessionId)?.sceneId, "gate");
+  assert.equal(d20Canon(state, log.read(), context.sessionId, terminalCampaign).combat.active, false);
+});
+
+test("a standing hero can help a living downed ally take a short rest outside combat", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  const ana = created.character;
+  const downed = { ...ana, id: "beto", name: "Beto", hp: 0, mp: 0, caido: true,
+    deathSaves: { ...ana.deathSaves, failures: 1 } };
+  const standing = { ...ana, id: "lena", name: "Lena" };
+  const dead = { ...downed, id: "ivan", name: "Iván", deathSaves: { ...downed.deathSaves, failures: 3, dead: true } };
+  for (const sheet of [ana, downed, standing, dead]) {
+    log.record({ type: "set_sheet", playerId: sheet.id, sheet }, context);
+  }
+  const model = new Script([
+    call("rest", { playerId: standing.id, restKind: "corto" }),
+    call("rest", { playerId: dead.id, restKind: "corto" }),
+    call("rest", { playerId: downed.id, restKind: "largo" }),
+    call("rest", { playerId: downed.id, restKind: "corto" }),
+    say("tu aliado se recupera con un descanso corto."),
+  ]);
+  const accepted: boolean[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, text: "Ayudo a descansar a mi aliado." }, (_call, result) => accepted.push(result.ok));
+  assert.deepEqual(accepted, [false, false, false, true]);
+  const state = log.project();
+  const rested = characterSheetSchema.parse(state.party.get(downed.id)?.sheet);
+  assert.equal(rested.hp, Math.floor(downed.maxHp / 2));
+  assert.equal(rested.mp, Math.floor(downed.maxMp / 2));
+  assert.equal(rested.caido, false);
+  assert.deepEqual(rested.deathSaves, ana.deathSaves);
+  assert.deepEqual(state.party.get(standing.id)?.sheet, standing);
+  assert.deepEqual(state.party.get(dead.id)?.sheet, dead);
+});
 
 test("a managed combat turn waits for the current hero's action and advances once", async () => {
   using log = disposableD20Log();

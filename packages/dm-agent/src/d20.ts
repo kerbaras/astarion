@@ -8,8 +8,10 @@ import type {
 } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
+import { completedEnding } from "./spine.js";
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
+const coinItemId = "coins";
 const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
 export const combatTools = {
   request_check: tool(z.strictObject({
@@ -29,6 +31,8 @@ export const combatTools = {
     "Usá una poción del inventario del héroe. Sin objetivo, la usa sobre sí mismo."),
   medicina_revive: tool(z.strictObject({ healerId: id, targetId: id }),
     "Intentá levantar a un aliado caído con una prueba de medicina."),
+  rest: tool(z.strictObject({ playerId: id, restKind: z.enum(["corto", "largo"]) }),
+    "Registrá tu descanso fuera del combate. Corto: una vez por escena; podés ayudar a un aliado caído que siga con vida. Largo: solo en un lugar seguro."),
   next_turn: tool(z.strictObject({}), "Terminá el turno y empezá el siguiente en orden de iniciativa."),
 };
 export type CombatToolName = keyof typeof combatTools;
@@ -94,6 +98,7 @@ function updatedCombatants(outcome: D20Outcome): Combatant[] {
     case "skill_used": return [...(outcome.target ? [outcome.target] : []), character(outcome.actor)];
     case "item_used": return [character(outcome.target), character(outcome.actor)];
     case "medicina_revive_resolved": return [character(outcome.target)];
+    case "rested": return [character(outcome.character)];
     default: return [];
   }
 }
@@ -162,7 +167,14 @@ function combatView(combat: ReturnType<typeof projectCombat>) {
 }
 
 export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionId: string, campaign: CampaignPackage) {
-  const party = [...sheets(state).values()];
+  const party = [...sheets(state)].map(([id, sheet]) => {
+    const player = state.party.get(id)!;
+    return {
+      ...sheet,
+      xp: sheet.xp + player.xp,
+      inventory: { ...sheet.inventory, coins: sheet.inventory.coins + (player.inventory.get(coinItemId) ?? 0) },
+    };
+  });
   const combat = combatView(projectCombat(log, sessionId));
   return {
     party, combat,
@@ -263,7 +275,20 @@ export function resolveD20Tool(
     if (!combat.order.length) return null;
     const outcome = [...combat.monsters.values()].every(({ hp }) => hp === 0) ? "party_won"
       : combat.order.every((id) => (party.get(id)?.hp ?? 0) === 0) ? "party_defeated" : null;
+    if (outcome === "party_won") {
+      const xp = [...combat.monsters.values()].reduce((sum, monster) => sum + monster.xp, 0);
+      for (const id of combat.order) {
+        if (!party.has(id)) continue;
+        if (xp > 0) record({ type: "grant_xp", playerId: id, amount: xp });
+        const coins = state.party.get(id)?.inventory.get(coinItemId) ?? 0;
+        record({ type: "set_inventory", playerId: id, itemId: coinItemId, quantity: coins + combat.monsters.size });
+      }
+    }
     if (outcome) record({ type: "set_initiative", order: [] });
+    if (outcome === "party_won") {
+      const ending = completedEnding(campaign, state, sessionId, [...combat.monsters.keys()]);
+      if (ending) record({ type: "set_scene", sceneId: ending.id });
+    }
     return outcome;
   };
 
@@ -363,6 +388,24 @@ export function resolveD20Tool(
         combatant(targetId);
       }
       event = resolve({ kind: "medicina_revive", healer: character(healerId), target: character(targetId) });
+      break;
+    }
+    case "rest": {
+      const { playerId, restKind } = combatTools.rest.schema.parse(input);
+      if (active) throw new Error("No podés descansar durante un combate activo");
+      if (restKind === "corto") {
+        for (let i = log.length - 1; i >= 0; i--) {
+          const entry = log[i];
+          if (entry.sessionId !== sessionId) continue;
+          if (entry.type === "scene_set") break;
+          if (entry.type !== "rule_resolved" || entry.payload.action !== "rest") continue;
+          const outcome = outcomeOf(entry);
+          if (outcome.kind === "rested" && outcome.character.id === playerId && outcome.restKind === "corto") {
+            throw new Error("Ya usaste un descanso corto en esta escena");
+          }
+        }
+      }
+      event = resolve({ kind: "rest", character: character(playerId), restKind });
       break;
     }
   }

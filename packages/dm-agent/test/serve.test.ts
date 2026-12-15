@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import type { DmModel } from "../src/index.js";
 import { createGameServer } from "../src/serve.js";
 
 const hostToken = "test-host-token";
+const runCurl = promisify(execFile);
+const trace = process.env.ASTARION_HOSTED_TRACE === "1";
+
+function traceStep(label: string) {
+  if (trace) console.log(`\n=== ${label} ===`);
+}
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void) {
   const audit: Record<string, unknown>[] = [];
@@ -17,7 +25,36 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(close);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const aliases = new Map([[hostToken, "HOST_TOKEN"]]);
   const request = async (path: string, status: number, input?: object, token?: string) => {
+    if (trace) {
+      const args = input ? ["-H", "Content-Type: application/json", "-d", JSON.stringify(input)] : [];
+      const visible = token ? ["-H", `"Authorization: Bearer $${aliases.get(token)}"`] : [];
+      const { stdout } = await runCurl("curl", ["-sS", "-w", "\n%{http_code}", ...args,
+        ...(token ? ["-H", `Authorization: Bearer ${token}`] : []), base + path]);
+      const split = stdout.lastIndexOf("\n");
+      assert.equal(Number(stdout.slice(split + 1)), status, path);
+      const payload = stdout.slice(0, split);
+      if (path === "/") return payload;
+      const data = JSON.parse(payload);
+      if (data.phase === "resolving") return data;
+      console.log(`curl -sS ${[...visible, ...args.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`), `'${base + path}'`].join(" ")}`);
+      if (data.token) aliases.set(data.token, `PLAYER_TOKEN_${data.playerId}`);
+      const visibleData = data.party ? {
+        phase: data.phase, turn: data.turn, sceneId: data.sceneId, locationId: data.locationId,
+        factions: data.factions, combat: {
+          active: data.combat.active, currentActor: data.combat.currentActor,
+          monsters: data.combat.monsters.map(({ id, hp, maxHp, rank, isBoss }: {
+            id: string; hp: number; maxHp: number; rank: string; isBoss: boolean;
+          }) => ({ id, hp, maxHp, rank, isBoss })),
+        },
+        party: data.party.map(({ name, hp, mp, maxMp, xp, inventory }: {
+          name: string; hp: number; mp: number; maxMp: number; xp: number; inventory: { coins: number };
+        }) => ({ name, hp, mp: `${mp}/${maxMp}`, xp, coins: inventory.coins })),
+      } : data.token ? { ...data, token: `$${aliases.get(data.token)}` } : data;
+      console.log(`HTTP ${status} ${JSON.stringify(visibleData)}`);
+      return data;
+    }
     const response = await fetch(base + path, input && {
       method: "POST",
       body: JSON.stringify(input),
@@ -248,17 +285,15 @@ test("audit write failures do not break requests or game resolution", async (t) 
   assert.equal(resolved.narration.length, 1);
 });
 
-test("a shared terminal scene frees capacity while remaining readable", async (t) => {
-  const { create, request, audit } = await setup(t, {
+test("the terminal beat cannot be reached while the Queen lives", async (t) => {
+  const { create, audit } = await setup(t, {
     async generate(_system, messages) {
       if (!messages.some(({ role }) => role === "tool")) {
         return { calls: [
-          { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
-          { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
           { id: "gate", name: "advance_beat", args: { beatId: "gate" } },
         ] };
       }
-      return { text: "[[hero_1]] y [[hero_2]] llegan al final de la aventura." };
+      return { text: "[[hero_1]] y [[hero_2]] no pueden llegar al final de la aventura." };
     },
   });
   const game = await create(2);
@@ -266,16 +301,15 @@ test("a shared terminal scene frees capacity while remaining readable", async (t
   const second = await game.join("Beto", "asesino");
   await game.act(1, "Avanzo al hito final.", first.token);
   await game.act(1, "Te sigo.", second.token);
-  const finished = await poll(() => game.state(), ({ phase }) => phase === "finished");
-  assert.equal(finished.sceneId, "gate");
-  assert.equal(finished.combat.active, false);
-  assert.ok(!audit.some(({ event, name, ok }) => event === "tool" && name === "start_combat" && ok));
-  assert.deepEqual(finished.narration.slice(1).filter(({ kind }: { kind: string }) => kind === "dm"), [{
-    cursor: 2, turn: 1, kind: "dm", text: "Irma y Beto llegan al final de la aventura.",
+  const next = await poll(() => game.state(), ({ turn, phase }) => turn > 1 || phase === "finished");
+  assert.equal(next.phase, "waiting");
+  assert.equal(next.sceneId, "crossroads");
+  assert.equal(next.combat.active, false);
+  assert.deepEqual(audit.filter(({ event, name }) => event === "tool" && name === "advance_beat")
+    .map(({ ok }) => ok), [false]);
+  assert.deepEqual(next.narration.slice(1).filter(({ kind }: { kind: string }) => kind === "dm"), [{
+    cursor: 2, turn: 1, kind: "dm", text: "Irma y Beto no pueden llegar al final de la aventura.",
   }]);
-  for (let i = 0; i < 8; i++) await create();
-  await request("/games", 503, { size: 2 }, hostToken);
-  assert.equal((await game.state()).phase, "finished");
 });
 
 test("initiative accepts only the current hero and the DM takes monster turns", async (t) => {
@@ -359,4 +393,111 @@ test("final join succeeds when a hero name matches a common word in the opening 
     initial.narration[0].text,
     "El grupo se reúne en Encrucijada. Hacia el sur, entre los árboles, se esconde un calabozo. ¿Qué hacen?",
   );
+});
+
+test("a hosted party can win a fight, rest, and finish by defeating the authored Queen", async (t) => {
+  const { create, request } = await setup(t, {
+    async generate(_system, messages, tools) {
+      const { canon, player, actions } = JSON.parse((messages[0] as { text: string }).text);
+      const sharedActions: { playerId: string; text: string }[] = actions ?? [];
+      const text = sharedActions.length
+        ? `${sharedActions.map(({ playerId }) => `[[${playerId}]]`).join(" y ")} siguen adelante.`
+        : "el grupo sigue adelante.";
+      if (!tools.length || messages.some(({ role }) => role === "tool")) {
+        return { text: messages.some((message) => message.role === "tool" && message.call.name === "declare_fact"
+          && "ok" in message.result && message.result.ok)
+          ? `${text} hay un [[guardia]].` : text };
+      }
+      const call = (name: string, args: object) => ({ id: name, name, args });
+      const participants = (enemy: string) => [...canon.party.map(({ id }: { id: string }) => id), enemy];
+      if (sharedActions.some(({ text }) => text.includes("Desafiar al guardia"))) return { calls: [
+        call("move_party", { locationId: "southern_dungeon" }),
+        call("declare_fact", { id: "guardia", name: "Guardia", kind: "npc", locationId: "southern_dungeon" }),
+        call("start_combat", { participants: participants("guardia") }),
+      ] };
+      if (sharedActions.some(({ text }) => text.includes("Desafiar a la reina"))) return { calls: [
+        call("start_combat", { participants: participants("queen") }),
+      ] };
+      const resting = sharedActions.find(({ text }) => text.includes("Descanso"));
+      if (resting) return { calls: [call("rest", { playerId: resting.playerId, restKind: "corto" })] };
+      const hero = canon.party.find(({ id }: { id: string }) => id === player?.id);
+      if (!canon.combat.active || !hero || hero.caido) return { text: "el grupo sigue adelante." };
+      const enemy = canon.combat.monsters.find(({ hp }: { hp: number }) => hp > 0);
+      if (enemy.id === "guardia" && hero.job !== "mago" && canon.party[0].mp === canon.party[0].maxMp) {
+        return { text: "esperás el ataque de tu aliada." };
+      }
+      if (hero.job === "mago" && hero.mp > 0) return { calls: [
+        call("use_skill", { actorId: hero.id, targetId: enemy.id, skillId: "proyectil_arcano" }),
+      ] };
+      return { calls: [
+        ...(hero.zone !== enemy.zone ? [call("combat_move", { actorId: hero.id, action: "step", targetZone: enemy.zone })] : []),
+        call("attack", { attackerId: hero.id, targetId: enemy.id }),
+      ] };
+    },
+  });
+  traceStep("1. Create a hosted game and join as two players");
+  const game = await create(2);
+  const seats = [await game.join("Lena", "mago"), await game.join("Tomás", "guerrero")];
+  const round = async (state: Awaited<ReturnType<typeof game.state>>, text: string, other = "Espero.") => {
+    for (const [index, id] of state.eligible.entries()) {
+      await game.act(state.turn, index === 0 ? text : other, seats.find(({ playerId }) => playerId === id).token);
+    }
+    return poll(() => game.state(state.cursor), ({ turn, phase }) => turn > state.turn || phase === "finished");
+  };
+  const win = async (state: Awaited<ReturnType<typeof game.state>>) => {
+    for (let i = 0; state.combat.active && i < 30; i++) state = await round(state, "Ataco.");
+    assert.equal(state.combat.active, false);
+    return state;
+  };
+
+  let state = await game.state();
+  assert.equal(state.phase, "waiting");
+  assert.deepEqual(state.factions, [{ id: "druids", name: "Druidas", attitude: "neutral" }]);
+  traceStep("2. Defeat the guard: both heroes earn 25 XP and 1 coin");
+  state = await round(state, "Desafiar al guardia.");
+  state = await win(state);
+  await t.test("victory awards each participant XP and coins", () => {
+    assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [25, 25]);
+    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [1, 1]);
+  });
+  const mageBefore = state.party[0];
+  assert.ok(mageBefore.mp < mageBefore.maxMp, "the mage must spend MP before resting");
+  assert.equal(mageBefore.mp, 9);
+  traceStep("3. Take a short rest: recover the mage's spent MP");
+  state = await round(state, "Descanso.");
+  await t.test("a short rest restores MP without granting another combat reward", () => {
+    assert.equal(state.party[0].mp, Math.min(mageBefore.maxMp, mageBefore.mp + Math.floor(mageBefore.maxMp / 2)));
+    assert.equal(state.party[0].mp, 10);
+    assert.equal(state.party[0].xp, mageBefore.xp);
+    assert.equal(state.party[0].inventory.coins, mageBefore.inventory.coins);
+  });
+
+  traceStep("4. Challenge the authored rank E Queen: boss, 60 HP");
+  state = await round(state, "Desafiar a la reina.");
+  await t.test("hosted initiative uses the authored rank E boss template", () => {
+    const [queen] = state.combat.monsters;
+    assert.equal(queen.id, "queen");
+    assert.equal(queen.rank, "E");
+    assert.equal(queen.isBoss, true);
+    assert.equal(queen.hp, 60);
+    assert.equal(queen.maxHp, 60);
+  });
+  traceStep("5. Defeat the Queen: finish at gate with the druids hostile");
+  state = await win(state);
+  await t.test("the Queen's defeat pays rewards and ends the game with druids still hostile", async () => {
+    assert.equal(state.npcs.find(({ id }: { id: string }) => id === "queen").alive, false);
+    assert.equal(state.phase, "finished");
+    assert.equal(state.sceneId, "gate");
+    assert.equal(state.deadline, null);
+    assert.deepEqual(state.eligible, []);
+    assert.deepEqual(state.submitted, []);
+    assert.deepEqual(state.factions, [{ id: "druids", name: "Druidas", attitude: "hostile" }]);
+    assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [50, 50]);
+    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [2, 2]);
+    traceStep("6. Verify finished games reject actions and free capacity");
+    await game.act(state.turn, "Sigo.", seats[0].token, 409);
+    for (let i = 0; i < 8; i++) await create();
+    await request("/games", 503, { size: 2 }, hostToken);
+    assert.equal((await game.state()).phase, "finished");
+  });
 });

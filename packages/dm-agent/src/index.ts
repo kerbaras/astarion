@@ -1,5 +1,6 @@
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
+import { characterSheetSchema } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { combatTools, d20Canon, encounterEntities, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
@@ -7,6 +8,7 @@ import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { NarrationEntity } from "./guard.js";
 import type { DmModel, Message, ToolCall } from "./model.js";
+import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 
 export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
@@ -28,12 +30,14 @@ Ante un rechazo, narrá a partir del canon y del resultado real. No repitas una 
 
 const combatInstructions = `En combate respetá currentActor, actionsRemaining y movementUsed; nunca elijas por otro héroe.
 Iniciá combate con start_combat antes de atacar: tira iniciativa y empieza el primer turno.
+Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso largo solo en un lugar seguro.
 Si le toca a un monstruo, dirigí su turno, anunciá el ataque telegráfico si corresponde, y luego usá next_turn.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 Si hay un deathSave en el turno actual, narrá su resultado confirmado sin volver a tirar. Si deathWarning es verdadero, advertí que un fallo más mata al héroe.
 Para un ataque cuerpo a cuerpo, ambos deben estar en cuerpo_a_cuerpo. Leé las zonas antes de proponer el ataque.
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
+El motor adjudica la experiencia y las monedas por victoria; no vuelvas a otorgarlas.
 En combate escribí una o dos frases cortas: nombrá solo resultados que confirmaron las herramientas y no describas turnos futuros.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
@@ -144,21 +148,35 @@ export class DmAgent {
   }
 
   #beat(state: Projection) {
-    const id = state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId;
-    return this.campaign.spine.acts.flatMap((act) => act.chapters.flatMap((chapter) => chapter.beats))
-      .find((beat) => beat.id === id);
+    return findBeat(this.campaign, state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId);
   }
 
-  #execute(call: ToolCall, confirmedDeath?: string): ToolResult {
+  #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = []): ToolResult {
     try {
       const log = this.canon.read();
       const state = replay(log);
       const d20 = usesD20(this.ruleset);
-      const append = (command: Command) => {
+      const requireActiveAdventure = () => {
         if (d20 && isSoloDefeated(state, this.context.sessionId)) throw new Error("La partida terminó en derrota");
-        return this.canon.record(command, this.context, this.ruleset);
+        if (this.#beat(state)?.terminal) throw new Error("La aventura ya terminó");
       };
+      const append = (command: Command) => this.canon.record(command, this.context, this.ruleset);
       if (d20 && Object.hasOwn(combatTools, call.name)) {
+        requireActiveAdventure();
+        if (call.name === "rest") {
+          const { playerId, restKind } = combatTools.rest.schema.parse(call.args);
+          if (!actingPlayers.includes(playerId)) {
+            const hasStandingActor = actingPlayers.some((id) => {
+              const actor = characterSheetSchema.safeParse(state.party.get(id)?.sheet).data;
+              return actor && actor.hp > 0 && !actor.caido && !actor.deathSaves.dead;
+            });
+            const ally = characterSheetSchema.safeParse(state.party.get(playerId)?.sheet).data;
+            if (restKind !== "corto" || !hasStandingActor
+              || !ally || ally.hp !== 0 || !ally.caido || ally.deathSaves.dead) {
+              throw new Error("Solo podés descansar con tu propio personaje o ayudar a un aliado caído y vivo con un descanso corto");
+            }
+          }
+        }
         const { event, killed, ended, firstTurn } = resolveD20Tool(
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append,
         );
@@ -172,9 +190,14 @@ export class DmAgent {
         throw new Error("Herramienta desconocida");
       }
       const name = call.name as ToolName;
+      if (name !== "look_up") requireActiveAdventure();
       const record = (command: Command): ToolResult => {
         const event = append(command);
         const projected = replay(this.canon.read());
+        if (event.type === "npc_killed" && !projected.sessions.get(this.context.sessionId)?.initiative.length) {
+          const ending = completedEnding(this.campaign, projected, this.context.sessionId, [event.payload.npcId]);
+          if (ending) append({ type: "set_scene", sceneId: ending.id });
+        }
         const value = event.type === "npc_killed" ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude }))
           : event.type === "table_rolled" ? projected.tableResults.find(({ seq }) => seq === event.seq)?.value : undefined;
         return { ok: true, event, ...(value !== undefined && { value }) };
@@ -215,10 +238,11 @@ export class DmAgent {
         case "advance_beat": {
           const { beatId } = catalog.advance_beat.schema.parse(call.args);
           const beat = this.#beat(state);
-          const next = this.campaign.spine.acts.flatMap((act) => act.chapters.flatMap((chapter) => chapter.beats))
-            .find(({ id }) => id === beatId);
+          const next = findBeat(this.campaign, beatId);
           if (!beat || !next || ![...beat.exits, ...beat.failForward].includes(beatId)) throw new Error("No es una salida del hito actual");
-          if (next.entryConditions.length) throw new Error("No hay un evaluador para las condiciones de ese hito");
+          if (!conditionsMet(next, state) || (next.entryConditions.length && state.sessions.get(this.context.sessionId)?.initiative.length)) {
+            throw new Error("No se cumplieron las condiciones de ese hito");
+          }
           return record({ type: "set_scene", sceneId: beatId });
         }
         case "give_item": {
@@ -246,10 +270,12 @@ export class DmAgent {
     const { world } = state;
     const actions = "actions" in turn ? turn.actions : undefined;
     const addressed = "playerId" in turn ? turn : undefined;
+    const actingPlayers = addressed ? [addressed.playerId] : (actions ?? []).map(({ playerId }) => playerId);
     const player = addressed && state.party.get(addressed.playerId);
     const confirmedDeath = addressed?.confirmedDeath;
     const d20 = usesD20(this.ruleset);
     const canon20 = d20 ? d20Canon(state, log, this.context.sessionId, this.campaign) : undefined;
+    const playerSheet = canon20?.party.find(({ id }) => id === addressed?.playerId);
     const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
     const combatNow = () => {
       const latest = this.canon.read();
@@ -275,7 +301,7 @@ export class DmAgent {
       ...(addressed ? {
         player: {
           id: addressed.playerId, mode: addressed.mode,
-          ...(player && { sheet: player.sheet, xp: player.xp, inventory: Object.fromEntries(player.inventory) }),
+          ...(player && { sheet: playerSheet ?? player.sheet, xp: playerSheet?.xp ?? player.xp, inventory: Object.fromEntries(player.inventory) }),
         },
         refereeConfirmedDeath: confirmedDeath ?? null,
         playerInput: addressed.text,
@@ -340,7 +366,7 @@ export class DmAgent {
             } else if (managedActor && call.name === "start_combat") {
               result = { ok: false, error: "No se puede iniciar otro combate durante un turno de combate" };
             } else {
-              result = this.#execute(call, confirmedDeath);
+              result = this.#execute(call, confirmedDeath, actingPlayers);
             }
             trace?.(call, result);
           }

@@ -64,6 +64,7 @@ export class MultiplayerGame {
       locationId: state.world.partyLocationId,
       locations: [...state.world.locations.values()],
       npcs: [...state.world.npcs.values()].map(({ secrets: _secrets, goals: _goals, ...npc }) => npc),
+      factions: [...state.world.factions.values()].map(({ id, name, attitude }) => ({ id, name, attitude })),
       travel: state.run.travel,
       sceneId: state.sessions.get(this.id)?.sceneId ?? this.#dm.campaign.spine.entryBeatId,
     };

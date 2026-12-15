@@ -33,7 +33,9 @@ export const tableSchema = z.strictObject({
 });
 
 const beatSchema = z.strictObject({
-  ...named, entryConditions: z.array(text), goals: z.array(text),
+  ...named, entryConditions: z.array(z.union([
+    text, z.strictObject({ type: z.literal("npc_killed"), npcId: idSchema }),
+  ])), goals: z.array(text),
   exits: z.array(idSchema), failForward: z.array(idSchema), terminal: z.boolean().optional(),
 });
 
@@ -133,6 +135,13 @@ function lint(campaign: CampaignPackage): string[] {
   const tables = index(campaign.tables, "table");
   const factions = index(campaign.factions, "faction");
   const npcs = index(campaign.npcs, "NPC");
+  for (const beat of beats.values()) {
+    for (const condition of beat.entryConditions) {
+      if (typeof condition !== "string" && !npcs.has(condition.npcId)) {
+        issues.push(`Unknown NPC in entry condition for beat ${beat.id}: ${condition.npcId}`);
+      }
+    }
+  }
   for (const location of locations.values()) {
     if (!regions.has(location.regionId)) issues.push(`Unknown region for location ${location.id}`);
   }
