@@ -133,7 +133,7 @@ function openingPhrase(text: string) {
 const fight = "(?:el\\s+|la\\s+|un\\s+|una\\s+)?(?:combate|pelea|enfrentamiento|batalla)";
 const startsFight = "(?:inici|arranc|comienz|comenz|empiez|empez)(?:a|an|as|amos|e|en|es|emos|o|aron|aba|aban|ando)";
 const fightOpening = new RegExp(`\\b(?:${startsFight}\\s+${fight}|${fight}\\s+(?:se\\s+)?(?:${startsFight}|estall(?:a|o|aba)|da\\s+comienzo)|da(?:n|mos)?\\s+inicio\\s+(?:al|a\\s+la)\\s+${fight})\\b`, "gu");
-const nonActualOpening = /\b(?:si|cuando|no|casi|para|sin|antes de|a punto de)(?:\s+(?:\[\[[^\]\n]+\]\]|(?!y\b|pero\b)[\p{L}\p{N}_-]+)){0,5}\s+$/u;
+const nonActualOpening = /\b(?:si|cuando|no|casi|para|sin|antes de|a punto de|ojala|hasta que|(?:esper(?:a|an|as|amos|o|aron)|quier(?:e|en|es|o)|queremos|tem(?:e|en|es|emos|o|ieron)|dese(?:a|an|as|amos|o|aron)|pid(?:e|en|es|o)|pedimos) que)(?:\s+(?:\[\[[^\]\n]+\]\]|(?!y\b|pero\b)[\p{L}\p{N}_-]+)){0,5}\s+$/u;
 
 function announcesCombatOpening(text: string) {
   const narration = openingPhrase(text).replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
