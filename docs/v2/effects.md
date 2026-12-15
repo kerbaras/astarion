@@ -167,11 +167,29 @@ Manual flow, for Valen attacking a goblin:
 
 The number the player reports is the dice, not the total. The engine adds the bonuses, so the player can't miscount one, and the screen shows the sum.
 
-Replay recomputes each `roll_requested` and `rule_resolved` from the answered rolls and the seed. It rejects any difference: an edited answer, a reused roll, a request that no longer matches, or engine faces that don't match the RNG. A player has at most one open roll. `cancel_roll` closes it (the action is abandoned), which frees the player for a new action.
+Replay recomputes each `roll_requested` and `rule_resolved` from the answered rolls and the seed. It rejects any difference: an edited answer, a reused roll, a request that no longer matches, or engine faces that don't match the RNG. A player has at most one open roll. `cancel_roll` abandons the whole action: its pending roll and every roll already answered for it, whoever rolled them. That frees everyone involved for a new action.
 
 Improvised checks are the same thing: `request_check(ana, VIT, media, "aguantar el veneno")` produces `prueba de VIT — tirá 1d20 + 2 (VIT)` on Ana's screen.
 
-## 6. Migration
+## 6. Turn machine
+
+Turns get their own state machine in the engine (Kerb), next to the game state, folded from its own events:
+
+```
+combat_started   { order: [{ id, initiative }], round: 1 }
+turn_started     { actor, round }
+turn_ended       { actor }
+combatant_joined { id, initiative }    combatant_left { id, reason: "fled" | "dead" | "removed" }
+combat_ended     { reason }
+```
+
+- **Whose turn it is lives in the projection.** It is no longer tracked in the DM agent's code, so replay knows the current actor and round at every event.
+- **It drives the game state machine.** `turn_started` is where effect and condition TTLs tick down, poison deals its damage and a downed character rolls a death save. Each of these is an ordinary ruleset transition recorded right after the turn event.
+- **The engine enforces the order.** `act` and `improvise` for an actor whose turn it isn't are rejected. The exceptions are presets marked `reaction` and out-of-combat play.
+- **Initiative uses the player-roll flow.** Players roll their own `1d20 + AGI` (section 5) and monsters roll on the engine. `combat_started` is recorded once every roll is in. Ties break by AGI, then by id, so the order is deterministic.
+- **Turn order is computed from events.** When a combatant is downed or killed mid-round, `combatant_left` takes them out of the order, and the round wraps when the last actor's turn ends.
+
+## 7. Migration
 
 - Ruleset version goes to `0.4.0`. Proposal kinds `attack`, `use_skill`, `use_item` and `medicina_revive` are removed; their behavior lives in built-in presets. Logs started on `0.3.0` refuse to load with a clear message (pre-release playtest logs are disposable).
 - Engine changes land first with no behavior change: the `dice.roll` seam draws the same RNG indices in the same order, so every existing seeded sim and `pnpm replay` produces identical output.
@@ -183,8 +201,9 @@ Improvised checks are the same thing: `request_check(ana, VIT, media, "aguantar 
 1. This document.
 2. Engine: `dice.roll` seam, `roll_requested` / `roll_answered` / `roll_cancelled`, replay. No d20 behavior change ([#24](https://github.com/kerbaras/astarion/pull/24)).
 3. Engine + d20: entity sheet view, dice expressions, effect primitive, preset schema, built-in presets, `act`, `improvise`, `register_preset`, pricing tables; parity sweep against the old resolvers.
-4. DM agent: `act` / `improvise` tools, preset catalog in the prompt, generic narration and guard; old kinds removed, version 0.4.0.
-5. Player rolls in the CLI and web table, manual mode per player.
+4. Engine turn machine (section 6), replacing `initiative_set` and the d20 `start_turn` bookkeeping in the DM agent.
+5. DM agent: `act` / `improvise` tools, preset catalog in the prompt, generic narration and guard; old kinds removed, version 0.4.0.
+6. Player rolls in the CLI and web table, manual mode per player.
 
 ## Open questions for Kerb
 
