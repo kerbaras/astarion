@@ -71,3 +71,13 @@ test("a fight saved before the turn machine continues from its current actor", (
   assert.deepEqual(turnsStarted(), [first, second]);
   assert.equal(replay(log, d20Ruleset).sessions.get(context.sessionId)?.combat?.actor, second);
 });
+
+test("a combatant who left on their pending turn is not resumed", () => {
+  const { record, entries, first, second, startTurn, nextTurn } = fight();
+  record({ type: "start_combat", order: entries.map(({ id, total }) => ({ id, initiative: total })) });
+  record({ type: "next_turn" });
+  startTurn(first);
+  record({ type: "next_turn" });
+  record({ type: "leave_combat", id: second, reason: "fled" });
+  assert.equal(nextTurn(), first);
+});

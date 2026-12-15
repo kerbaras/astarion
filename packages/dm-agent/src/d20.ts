@@ -344,7 +344,8 @@ export function resolveD20Tool(
   const takeTurn = (): Combatant | null => {
     const alive = (actor: Combatant) => actor.actorKind === "monster" ? actor.sheet.hp > 0 : !actor.sheet.deathSaves.dead;
     if (!combat.order.some((id) => alive(combatant(id)))) return null;
-    const started = state.sessions.get(sessionId)?.combat?.actor;
+    const turns = state.sessions.get(sessionId)?.combat;
+    const started = turns?.order.find(({ id, active }) => active && id === turns.actor)?.id;
     let pending = started && started !== combat.currentActor ? started : null;
     for (;;) {
       let id = pending;
