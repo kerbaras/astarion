@@ -232,6 +232,25 @@ for (const scenario of [
   if (scenario.forbidden) assert.doesNotMatch(narration, scenario.forbidden);
 });
 
+test("shared narration keeps hypothetical combat openings about named characters", async (t) => {
+  const { create } = await setup(t, {
+    async generate(_system, _messages, tools) {
+      return { text: tools.length
+        ? "[[hero_1]] vigila y [[hero_2]] escucha. si la [[queen]] inicia el combate, el grupo se retirará. cuando [[hero_1]] empieza la pelea, [[hero_2]] da aviso. antes de que [[hero_2]] inicie la pelea, el grupo se prepara. [[hero_1]] no inicia el combate."
+        : "[[hero_1]] vigila y [[hero_2]] escucha." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Vigilo.", first.token);
+  await game.act(1, "Escucho.", second.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(resolved.combat.active, false);
+  assert.equal(resolved.narration[0].text,
+    "Tomás vigila y Lena escucha. Si la Reina Druida inicia el combate, el grupo se retirará. Cuando Tomás empieza la pelea, Lena da aviso. Antes de que Lena inicie la pelea, el grupo se prepara. Tomás no inicia el combate.");
+});
+
 test("shared narration cannot announce combat before the engine starts it", async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages, tools) {
