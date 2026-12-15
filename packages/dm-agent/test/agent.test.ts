@@ -325,6 +325,29 @@ test("text play reports terminal defeat when reopening a run where Ana lost her 
   }
 });
 
+test("a solo combat opening guards the prose and narrates the recorded move", async () => {
+  using log = disposableD20Log();
+  const model = new Script([]);
+  const { agent, playerId } = startTextSession(log, model, 42);
+  const hero = characterSheetSchema.parse(log.project().party.get(playerId)?.sheet);
+  log.record({ type: "set_sheet", playerId, sheet: { ...hero, zone: "cerca" } }, agent.context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, agent.context);
+  model.replies.push(
+    call("start_combat", { participants: [playerId, "queen"] }),
+    call("next_turn", {}),
+    call("combat_move", { actorId: playerId, action: "step", targetZone: "lejos" }),
+    say("la [[queen]] da un paso atrás. el eco del acero llena la sala."),
+  );
+  const accepted: string[] = [];
+  const narration = await agent.turn({ playerId, mode: "exploracion", text: "Desafío a la reina y me alejo." },
+    (tool, result) => {
+      assert.ok(result.ok, result.ok ? undefined : result.error);
+      accepted.push(tool.name);
+    });
+  assert.deepEqual(accepted, ["start_combat", "next_turn", "combat_move"]);
+  assert.equal(narration, "Te alejás. El eco del acero llena la sala.");
+});
+
 test("the DM cannot append canon after solo defeat, even within the same tool reply", async () => {
   using log = disposableD20Log();
   const model = new Script([]);

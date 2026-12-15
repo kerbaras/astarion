@@ -443,6 +443,7 @@ export class DmAgent {
     const resolvedManeuvers: { text: string; record?: number }[] = [];
     const turnStartLines: string[] = [];
     const records: CombatNarrationContext["records"][number][] = [];
+    const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
     let partyMoved = false;
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
     const addressedHeroId = managedMonster ? undefined : addressed?.playerId;
@@ -538,7 +539,7 @@ export class DmAgent {
       if (removed) onNarrationRepair?.(removed);
       if (managedMonster) {
         narration = settleMonsterTurn(monsterDelegated);
-      } else if (ongoingCombat || opening) {
+      } else if (narratesCombat()) {
         const obstacle = [...unresolvedManeuvers.values()].at(-1);
         const fallback = resolvedManeuvers.flatMap(({ text, record }) =>
           record === undefined || !covered?.has(record) ? [text] : []);
@@ -603,7 +604,7 @@ export class DmAgent {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
       }
       let combatContext: CombatNarrationContext | undefined;
-      if (ongoingCombat || opening || pendingCombat) {
+      if (narratesCombat() || pendingCombat) {
         const { party, combat } = combatNow();
         combatContext = { addressedId: addressedHeroId, partyMoved, records, combatants: [
           ...party.map(({ id, name, caido, deathSaves }) => ({
@@ -836,7 +837,7 @@ export class DmAgent {
       }
       break;
     }
-    if (ongoingCombat || opening) return completeTurn("");
+    if (narratesCombat()) return completeTurn("");
     if (actions) {
       const entities = narrationEntities();
       const names = actions.map(({ playerId }) => entities.get(playerId)?.name ?? playerId);
