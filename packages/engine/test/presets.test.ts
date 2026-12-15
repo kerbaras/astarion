@@ -235,7 +235,10 @@ test("improvised actions are priced from tiers and bounded", () => {
   })), /at most once/);
   assert.throws(() => priceImprovisation(improvised({
     effects: [{ kind: "healing", to: "target", tier: "media" }],
-  })), /cannot target an enemy/);
+  })), /only target an ally/);
+  assert.throws(() => priceImprovisation(improvised({
+    target: "any", effects: [{ kind: "healing", to: "target", tier: "media" }],
+  })), /only target an ally/);
 });
 
 test("an improvised action resolves through the same effects, and registering it prices it once", () => {

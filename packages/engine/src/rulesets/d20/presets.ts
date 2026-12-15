@@ -118,7 +118,9 @@ export function priceImprovisation(input: Improvisation): Preset {
   let mp = 0;
   const effects = input.effects.map((effect): PresetEffect => {
     if (effect.kind === "healing") {
-      if (effect.to === "target" && input.target === "enemy") throw new Error("Healing cannot target an enemy");
+      if (effect.to === "target" && input.target !== "ally" && input.target !== "self") {
+        throw new Error("Healing can only target an ally");
+      }
       if (effect.tier === "grave" && !hardCheck) mp = GRAVE_MP;
       const value = roll ? HEALING[effect.tier] : HEALING[effect.tier].replace(" + @stat", "");
       return { when: roll ? onSuccess : "always", to: effect.to, stat: "hp", op: "add", value };
