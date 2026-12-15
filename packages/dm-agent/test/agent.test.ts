@@ -641,7 +641,7 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
   const model = new Script([
     call("request_check", { playerId: "ana", skill: "percibir", dc: 12, reason: "Mirar" }),
     say("mirás con atención."),
-    say("el hombre yace en el suelo, incapaz de moverse tras los ataques, y ella observa qué hacer. el hombre yace en el suelo, incapaz de moverse o luchar mientras su vida se desvanece y el turno pasa a la siguiente persona. la magia que intentó canalizar se disipa sin efecto alguno. el eco queda suspendido en la sala."),
+    say("el hombre yace en el suelo, incapaz de moverse tras los ataques, y ella observa qué hacer. el hombre yace en el suelo, incapaz de moverse o luchar mientras su vida se desvanece y el turno pasa a la siguiente persona. la magia que intentó canalizar se disipa sin efecto alguno. el guerrero logra estabilizarse por un momento. el eco queda suspendido en la sala."),
   ]);
   const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
   const turn = { mode: "combate", autoAdvanceCombat: true } as const;
@@ -656,7 +656,7 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
   assert.match(narration, /un fallo más sería mortal/);
   assert.match(narration, new RegExp(`Beto falla la tirada de salvación contra la muerte \\(sacó ${combat.deathSave.roll}\\)\\. Lleva 0 éxitos y 2 fallos\\.`));
   assert.match(narration, /El eco queda suspendido en la sala\./);
-  assert.doesNotMatch(narration, /yace|vida se desvanece|canalizar/);
+  assert.doesNotMatch(narration, /yace|vida se desvanece|canalizar|estabilizarse/);
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.deathSave, null);
 });
 
