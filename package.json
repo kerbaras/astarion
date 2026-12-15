@@ -7,7 +7,8 @@
   "scripts": {
     "build": "tsc -b",
     "test": "pnpm build && node --test packages/*/dist/test/*.test.js",
-    "replay": "pnpm build && node packages/engine/dist/example/replay.js"
+    "replay": "pnpm build && node packages/engine/dist/example/replay.js",
+    "dm": "pnpm build && node packages/dm-agent/dist/src/cli.js"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

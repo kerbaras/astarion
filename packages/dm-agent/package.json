@@ -1,0 +1,12 @@
+{
+  "name": "@astarion/dm-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./dist/src/index.js" },
+  "dependencies": {
+    "@astarion/engine": "workspace:*",
+    "@astarion/package-schema": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

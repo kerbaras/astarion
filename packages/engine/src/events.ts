@@ -30,11 +30,25 @@ const moveParty = z.strictObject({ locationId: idSchema });
 const killNpc = z.strictObject({ npcId: idSchema });
 const rollDice = z.strictObject({ count: z.int().min(1).max(1000), sides: z.int().min(2).max(Math.floor(Number.MAX_SAFE_INTEGER / 1000)) });
 const rollTable = z.strictObject({ tableId: idSchema });
+const declareFact = z.strictObject({
+  id: idSchema,
+  name: z.string().trim().min(1).max(80),
+  kind: z.enum(["npc", "place_detail"]),
+  locationId: idSchema,
+});
 
 function hasProtoKey(value: unknown): boolean {
   return value !== null && typeof value === "object"
     && (Object.hasOwn(value, "__proto__") || Object.values(value).some(hasProtoKey));
 }
+
+const safeJson = z.unknown()
+  .refine((value) => !hasProtoKey(value), { message: "JSON must not contain a __proto__ key" })
+  .pipe(z.json());
+const resolveRule = z.strictObject({
+  action: z.enum(["request_check", "attack", "apply_damage", "start_combat", "next_turn"]),
+  args: z.record(z.string(), safeJson),
+});
 
 const sheetSchema = z.unknown()
   .refine((value) => !hasProtoKey(value), { message: "Sheet must not contain a __proto__ key" })
@@ -57,6 +71,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   setQuest.extend({ type: z.literal("set_quest") }),
   setScene.extend({ type: z.literal("set_scene") }),
   setInitiative.extend({ type: z.literal("set_initiative") }),
+  declareFact.extend({ type: z.literal("declare_fact") }),
+  resolveRule.extend({ type: z.literal("resolve_rule") }),
 ]);
 
 export const eventSchema = z.discriminatedUnion("type", [
@@ -77,6 +93,10 @@ export const eventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("quest_set"), payload: setQuest }),
   z.strictObject({ ...envelope, type: z.literal("scene_set"), payload: setScene }),
   z.strictObject({ ...envelope, type: z.literal("initiative_set"), payload: setInitiative }),
+  z.strictObject({ ...envelope, type: z.literal("fact_declared"), payload: declareFact }),
+  z.strictObject({
+    ...envelope, type: z.literal("rule_resolved"), payload: resolveRule.extend({ outcome: safeJson }),
+  }),
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
