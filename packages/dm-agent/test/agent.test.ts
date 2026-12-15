@@ -348,6 +348,25 @@ test("a solo combat opening guards the prose and narrates the recorded move", as
   assert.equal(narration, "Te alejás. El eco del acero llena la sala.");
 });
 
+test("a solo combat opening preserves the recorded arrival and exploration prose", async () => {
+  using log = disposableD20Log();
+  const model = new Script([]);
+  const { agent, playerId } = startTextSession(log, model, 42);
+  model.replies.push(
+    call("move_party", { locationId: "southern_dungeon" }),
+    call("start_combat", { participants: [playerId, "queen"] }),
+    say("avanzás entre las raíces húmedas. la reina te observa en silencio."),
+  );
+  const accepted: string[] = [];
+  const narration = await agent.turn({ playerId, mode: "exploracion", text: "Avanzo hacia el calabozo y desafío a la reina." },
+    (tool, result) => {
+      assert.ok(result.ok, result.ok ? undefined : result.error);
+      accepted.push(tool.name);
+    });
+  assert.deepEqual(accepted, ["move_party", "start_combat"]);
+  assert.equal(narration, "Llegás a Puerta del Musgo. Avanzás entre las raíces húmedas. La reina te observa en silencio.");
+});
+
 test("the DM cannot append canon after solo defeat, even within the same tool reply", async () => {
   using log = disposableD20Log();
   const model = new Script([]);

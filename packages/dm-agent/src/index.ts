@@ -471,9 +471,9 @@ export class DmAgent {
             else resolvedManeuvers.push({ text: description, record: records.length - 1 });
           }
         }
-      } else if (actions && result.ok && result.event?.type === "party_moved") {
+      } else if (result.ok && result.event?.type === "party_moved") {
         partyMoved = true;
-        resolvedManeuvers.push({ text: `El grupo llega a ${nameOf(result.event.payload.locationId)}.` });
+        resolvedManeuvers.push({ text: `${actions ? "El grupo llega" : "Llegás"} a ${nameOf(result.event.payload.locationId)}.` });
       }
       trace?.(call, result);
     };
