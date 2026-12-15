@@ -146,7 +146,8 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       kept += (carried && /[,;]/u.test(carried) ? carried : separator) + text;
       carried = undefined;
     }
-    return { text: kept + terminal, dropped };
+    const text = kept + terminal;
+    return { text: carried && !sentenceEnd.test(text.trimEnd()) ? `${text.trimEnd()}.` : text, dropped };
   };
   const keep = (segment: string) => {
     const line = canonical(segment);
