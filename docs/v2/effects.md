@@ -14,7 +14,36 @@ Every action the DM can take today is a hand-written proposal kind in the d20 ru
 4. Rolls are visible requests (`roll(2d4 + 3)`) that a player can answer (`rolled(8)`), recorded so replay matches.
 5. Same balance: the built-in presets reproduce today's numbers exactly.
 
-Non-goals: world objects as entities (doors, keys and puzzles stay on `declare_fact` and puzzle state for now); new rules content; a client UI beyond the CLI and the existing web table.
+Non-goals: new rules content; a client UI beyond the CLI and the existing web table.
+
+Principle (Kerb): the engine is a state machine. Every transition is a pure function of the state before it, stored in the append-only log, so the log replays to the same state.
+
+## 0. Entity sheet
+
+Characters, monsters and items share one JSON shape, following Kerb's sketch:
+
+```jsonc
+{
+  "kind": "character",                 // character | monster | item
+  "id": "reina", "name": "The Queen",
+  "stats": { "FUE": 1, "VIT": 2, "hp": 300, "maxHp": 300, "mp": 4, "speed": 30 },   // name -> number
+  "derived": { "def": "10 + @AGI + @armor", "percibir": "@PER + @rango" },          // name -> expression over stats
+  "conditions": [{ "id": "envenenado", "ttl": 3, "source": "hoja_venenosa" }],
+  "inventory": [
+    { "kind": "item", "id": "bola_de_fuego", "name": "Bola de fuego", "tags": ["spell"],
+      "stats": { "uses": 3 }, "abilities": ["bola_de_fuego"] },
+    { "kind": "item", "id": "llave_templo", "name": "La llave del templo", "tags": ["key"],
+      "stats": {}, "abilities": ["abrir_templo"] }
+  ]
+}
+```
+
+- `stats` are plain numbers, the only thing effects write. Items are entities too, so Kerb's `apply(with, "use", …)` is just `{ target: "bola_de_fuego", stat: "uses", op: "sub", value: 1 }`.
+- `derived` values are expressions read on demand and never stored, so they can't drift. Like presets, they use `@stat` bindings.
+- `abilities` name presets (section 2). Holding an item is what lets its holder use them.
+- The ruleset declares each stat's bounds and their consequences: `hp` stays in `0..maxHp` and 0 downs; `uses` never goes below 0. It also supplies the derived formulas a job or rank starts with.
+
+The d20 ruleset keeps its typed sheets internally for now and exposes them through this view: `stats.FUE`, `stats.hp`, weapons and consumables as inventory items. Effects and presets can then work on them without rewriting every d20 consumer. Storing d20 sheets in this shape is a later cleanup, gated on the parity sweep.
 
 ## 1. Effect primitive
 
@@ -22,8 +51,8 @@ An effect is one typed change to one entity:
 
 ```ts
 type Effect = {
-  target: EntityId;            // character or monster id
-  stat: string;                // ruleset-declared, e.g. "hp", "mp", "def", "AGI", "condition", "item:pocion_vida"
+  target: EntityId;            // character, monster or item id
+  stat: string;                // a key of the target's `stats`, or "condition"
   op: "add" | "sub" | "set";
   value: number | DiceExpr | ConditionId;
   ttl?: number;                // rounds; only for modifiers and conditions
@@ -31,7 +60,7 @@ type Effect = {
 };
 ```
 
-`apply(entity, stat, value, op = "add", ttl?)` from the discussion is this record. The engine applies it through the ruleset, which declares for each stat whether it is a resource (`hp`, `mp`: clamped to `0..max`, `set` allowed), a modifier (stats, `def`, `attack`: never written directly; a `ttl` effect adds an entry to the sheet's `modifiers` list that expires at the start of the entity's turn when its rounds run out), a condition (`set`, optional `ttl`), or a count (`item:<id>`: `sub` only, never below 0). Anything else is rejected. Derived rules stay in the ruleset: `hp` reaching 0 downs a character, `hp` rising above 0 wakes them, damage is at least 1.
+`apply(entity, stat, value, op = "add", ttl?)` from the discussion is this record. The engine applies it to the target's `stats` and checks it against the ruleset's declaration for that stat: a resource (`hp`, `mp`, clamped to `0..max`, `set` allowed); a modifier (`FUE`, `def` and the like, never written directly; a `ttl` effect adds an entry to the sheet's `modifiers` list, which expires at the start of the entity's turn once its rounds run out); a condition (`set`, optional `ttl`); or a count (an item's `uses` or quantity, `sub` only, never below 0). Anything else is rejected. Derived rules stay in the ruleset: `hp` reaching 0 downs a character, `hp` rising above 0 wakes them, damage is at least 1.
 
 Every applied effect is returned in the outcome with `before` and `after`, so narration and guards read one generic list instead of one shape per action.
 
@@ -119,26 +148,26 @@ Every roll the ruleset makes is a request with an owner and a display form:
 ```ts
 type RollRequest = {
   roller: EntityId | "engine";  // whose dice these are
-  label: string;                // "ataque", "daño", "prueba de VIT", "salvación"
-  count: number; sides: number; keep?: { highest | lowest: number };
-  modifier: number;             // already summed: stat + rango + bonuses
-  terms: { label: string; value: number }[]; // for display: "+ 3 (AGI) + 1 (rango)"
+  label: string;                // "ataque", "daño", "prueba de Atletismo", "salvación contra la muerte"
+  count: number; sides: number;
+  keep?: "highest" | "lowest";  // ventaja / desventaja: 2d20, keep one
+  terms: { label: string; value: number }[]; // bonuses, shown as "+ 3 (FUE) + 1 (rango)"
 };
 ```
 
-The ruleset seam changes from `resolve(proposal, draw)` to `resolve(proposal, dice)` where `dice.roll(request)` returns faces. Rolls owned by monsters and by the world (poison ticks, tables) are always engine-rolled. Rolls owned by a player character are engine-rolled in **auto** mode and player-rolled in **manual** mode, set per player.
+The ruleset seam changes from `resolve(proposal, draw)` to `resolve(proposal, dice)`, where `dice.roll(request)` returns `{ faces, total }`. Monsters' dice and the world's (poison ticks, tables) are always engine-rolled. A character's dice are player-rolled when the command lists them in `resolve_rule.manual`; the client sets that per player (manual for humans, auto for simulated players).
 
-Manual flow, for `act(ana, atacar, lobo)`:
+Manual flow, for Valen attacking a goblin:
 
-1. The engine runs the resolution; the first player-owned roll it reaches has no answer, so it records `roll_requested { rollId, request, pending: { action, args } }` and stops. Nothing else changes state.
-2. The client shows `Ana: ataque — tirá 1d20 + 3 (AGI) + 1 (rango)`. The DM narrates the moment and asks for it.
-3. The player answers `rolled(14)`: CLI `/tirar 14`, web a number field. `/tirar` alone lets the engine roll for them. The engine validates the answer against the request (each face `1..sides`; a total within `count..count×sides`; faces are required when the request keeps highest/lowest) and records `roll_answered { rollId, faces | total, by: "player" | "engine" }`. Engine-rolled answers carry their RNG draws like any other event.
-4. The engine re-runs the pending resolution with the answered rolls; a later roll (damage, on a hit) repeats steps 1–3. When nothing is missing it records the usual `rule_resolved`, now with `rolls: [rollId, …]`.
-5. The DM narrates the outcome with the math visible: `14 + 4 = 18 contra DEF 13: acierta. Daño 2d4 + 3 → 8.`
+1. `resolve_rule { action, args, manual: ["valen"] }`. The engine runs the resolution. The first of Valen's rolls it reaches has no answer, so it records `roll_requested { rollId, request, pending }` and stops. Nothing else changes.
+2. The client shows `Valen: ataque — roll(1d20 + 3 (FUE) + 1 (rango))`, and the DM narrates the moment and asks for the roll.
+3. The player answers `rolled(15)`: `/tirar 15` in the CLI, a number field on the web. `answer_roll { rollId, answer: { faces } | { total } }` records `roll_answered { by: "player" }`. The engine validates the answer against the request: each face in `1..sides`, a total in `count..count×sides`, and faces required for a keep-highest/lowest roll. With no `answer` (`/tirar` alone), the engine rolls the dice itself and records `roll_answered { by: "engine" }` with its RNG draws.
+4. `resumeRule(rollId)` re-runs the pending resolution with the answered rolls. A later roll (damage, on a hit) repeats steps 1–3 and lists the earlier answers in `pending.rolls`. When nothing is missing, the engine records the usual `rule_resolved`, now with `rolls: [rollId, …]`.
+5. The DM narrates the outcome with the math visible: `15 + 4 = 19 contra DEF 11: acierta. Daño 1d8 + 3 → 8.`
 
-The number the player reports is the dice, not the total: the engine adds modifiers, so the player cannot be off by a bonus and the screen shows the sum.
+The number the player reports is the dice, not the total. The engine adds the bonuses, so the player can't miscount one, and the screen shows the sum.
 
-Replay: `rule_resolved.rolls` points at answered rolls; replay feeds them back in order and checks each request the ruleset makes matches the recorded one (roller, dice, modifier). Engine-owned draws in the same resolution are checked against `rng` as today. A mismatch fails replay loudly. A new action by the same actor before answering records `roll_cancelled`; at most one pending roll per actor.
+Replay recomputes each `roll_requested` and `rule_resolved` from the answered rolls and the seed. It rejects any difference: an edited answer, a reused roll, a request that no longer matches, or engine faces that don't match the RNG. A player has at most one open roll. `cancel_roll` closes it (the action is abandoned), which frees the player for a new action.
 
 Improvised checks are the same thing: `request_check(ana, VIT, media, "aguantar el veneno")` produces `prueba de VIT — tirá 1d20 + 2 (VIT)` on Ana's screen.
 
@@ -152,8 +181,8 @@ Improvised checks are the same thing: `request_check(ana, VIT, media, "aguantar 
 ## PR plan
 
 1. This document.
-2. Engine: dice expressions, `dice.roll` seam, `roll_requested` / `roll_answered` / `roll_cancelled`, replay. No d20 behavior change.
-3. d20: effect primitive, preset schema, built-in presets, `act`, `improvise`, `register_preset`, pricing tables; parity sweep against the old resolvers.
+2. Engine: `dice.roll` seam, `roll_requested` / `roll_answered` / `roll_cancelled`, replay. No d20 behavior change ([#24](https://github.com/kerbaras/astarion/pull/24)).
+3. Engine + d20: entity sheet view, dice expressions, effect primitive, preset schema, built-in presets, `act`, `improvise`, `register_preset`, pricing tables; parity sweep against the old resolvers.
 4. DM agent: `act` / `improvise` tools, preset catalog in the prompt, generic narration and guard; old kinds removed, version 0.4.0.
 5. Player rolls in the CLI and web table, manual mode per player.
 
