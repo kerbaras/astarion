@@ -11,6 +11,7 @@ import { z } from "zod";
 import { completedEnding } from "./spine.js";
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
+const coinItemId = "coins";
 const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
 export const combatTools = {
   request_check: tool(z.strictObject({
@@ -166,7 +167,14 @@ function combatView(combat: ReturnType<typeof projectCombat>) {
 }
 
 export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionId: string, campaign: CampaignPackage) {
-  const party = [...sheets(state).values()];
+  const party = [...sheets(state)].map(([id, sheet]) => {
+    const player = state.party.get(id)!;
+    return {
+      ...sheet,
+      xp: sheet.xp + player.xp,
+      inventory: { ...sheet.inventory, coins: sheet.inventory.coins + (player.inventory.get(coinItemId) ?? 0) },
+    };
+  });
   const combat = combatView(projectCombat(log, sessionId));
   return {
     party, combat,
@@ -270,13 +278,10 @@ export function resolveD20Tool(
     if (outcome === "party_won") {
       const xp = [...combat.monsters.values()].reduce((sum, monster) => sum + monster.xp, 0);
       for (const id of combat.order) {
-        const hero = party.get(id);
-        if (!hero) continue;
+        if (!party.has(id)) continue;
         if (xp > 0) record({ type: "grant_xp", playerId: id, amount: xp });
-        record({ type: "set_sheet", playerId: id, sheet: {
-          ...hero, xp: hero.xp + xp,
-          inventory: { ...hero.inventory, coins: hero.inventory.coins + combat.monsters.size },
-        } });
+        const coins = state.party.get(id)?.inventory.get(coinItemId) ?? 0;
+        record({ type: "set_inventory", playerId: id, itemId: coinItemId, quantity: coins + combat.monsters.size });
       }
     }
     if (outcome) record({ type: "set_initiative", order: [] });

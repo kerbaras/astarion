@@ -262,6 +262,7 @@ export class DmAgent {
     const confirmedDeath = addressed?.confirmedDeath;
     const d20 = usesD20(this.ruleset);
     const canon20 = d20 ? d20Canon(state, log, this.context.sessionId, this.campaign) : undefined;
+    const playerSheet = canon20?.party.find(({ id }) => id === addressed?.playerId);
     const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
     const combatNow = () => {
       const latest = this.canon.read();
@@ -287,7 +288,7 @@ export class DmAgent {
       ...(addressed ? {
         player: {
           id: addressed.playerId, mode: addressed.mode,
-          ...(player && { sheet: player.sheet, xp: player.xp, inventory: Object.fromEntries(player.inventory) }),
+          ...(player && { sheet: playerSheet ?? player.sheet, xp: playerSheet?.xp ?? player.xp, inventory: Object.fromEntries(player.inventory) }),
         },
         refereeConfirmedDeath: confirmedDeath ?? null,
         playerInput: addressed.text,

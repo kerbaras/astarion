@@ -17,7 +17,6 @@ test("linter catches unreachable or stranded beats and accepts fail-forward exit
   const input = parseCampaignPackage(campaign);
   const [entry, terminal] = input.spine.acts[0].chapters[0].beats;
   entry.exits = [];
-  entry.failForward = [terminal.id];
   assert.doesNotThrow(() => parseCampaignPackage(input));
   entry.failForward = [entry.id];
   assert.throws(() => parseCampaignPackage(input), /no path to a terminal beat: crossroads/);

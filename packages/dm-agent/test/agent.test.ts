@@ -463,6 +463,11 @@ test("d20 checks, turns and lethal attacks survive SQLite replay and apply the f
     assert.equal(view().combat.monsters[0]?.hp, 0);
     assert.equal(final.world.npcs.get("queen")?.alive, false);
     assert.equal(final.world.factions.get("druids")?.attitude, "hostile");
+    assert.equal(final.party.get("ana")?.xp, 25);
+    assert.equal(final.party.get("ana")?.sheet.xp, 0);
+    assert.equal(final.party.get("ana")?.inventory.get("coins"), 1);
+    assert.equal(view().party[0]?.xp, 25);
+    assert.equal(view().party[0]?.inventory.coins, 1);
     assert.equal(log.read().filter(({ type }) => type === "npc_killed").length, 1);
     assert.deepEqual(replay(log.read(), d20Ruleset), final);
     using reopened = disposableD20Log(path);

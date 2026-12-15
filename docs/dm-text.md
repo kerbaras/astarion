@@ -78,3 +78,14 @@ turnos de jugador consecutivos en combate como integrantes tiene la mesa.
 El estado vive en memoria y se pierde al reiniciar el proceso. El archivo JSONL
 conserva solicitudes, acciones y narraciones para observar la partida; no
 registra cabeceras de autenticación ni permite reanudarla.
+
+Para reproducir por HTTP el combate, las recompensas, el descanso y el final
+con la reina sin una clave de modelo:
+
+```sh
+pnpm build && ASTARION_HOSTED_TRACE=1 node --test --test-name-pattern='a hosted party' packages/dm-agent/dist/test/serve.test.js
+```
+
+La prueba usa el mismo `createGameServer` que `pnpm dm serve`, con un DM
+determinista y un puerto local efímero. Muestra los pasos, las solicitudes
+`curl` con credenciales ocultas y los campos relevantes del estado.

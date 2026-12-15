@@ -16,7 +16,7 @@
         "name": "El Bosque de los Druidas",
         "beats": [{
           "id": "crossroads", "name": "Encrucijada", "entryConditions": [],
-          "goals": ["Encontrar el calabozo del sur", "Derrotar a la Reina Druida"], "exits": ["gate"], "failForward": []
+          "goals": ["Encontrar el calabozo del sur", "Derrotar a la Reina Druida"], "exits": ["gate"], "failForward": ["gate"]
         }, {
           "id": "gate", "name": "El Portal", "entryConditions": [{ "type": "npc_killed", "npcId": "queen" }],
           "goals": [], "exits": [], "failForward": [], "terminal": true

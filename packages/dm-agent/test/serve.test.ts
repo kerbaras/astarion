@@ -10,6 +10,11 @@ import { createGameServer } from "../src/serve.js";
 
 const hostToken = "test-host-token";
 const runCurl = promisify(execFile);
+const trace = process.env.ASTARION_HOSTED_TRACE === "1";
+
+function traceStep(label: string) {
+  if (trace) console.log(`\n=== ${label} ===`);
+}
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void) {
   const audit: Record<string, unknown>[] = [];
@@ -20,13 +25,11 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(close);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const trace = process.env.ASTARION_HOSTED_TRACE === "1";
   const aliases = new Map([[hostToken, "HOST_TOKEN"]]);
   const request = async (path: string, status: number, input?: object, token?: string) => {
     if (trace) {
       const args = input ? ["-H", "Content-Type: application/json", "-d", JSON.stringify(input)] : [];
       const visible = token ? ["-H", `"Authorization: Bearer $${aliases.get(token)}"`] : [];
-      console.log(`curl -sS ${[...visible, ...args.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`), `'${base + path}'`].join(" ")}`);
       const { stdout } = await runCurl("curl", ["-sS", "-w", "\n%{http_code}", ...args,
         ...(token ? ["-H", `Authorization: Bearer ${token}`] : []), base + path]);
       const split = stdout.lastIndexOf("\n");
@@ -34,13 +37,20 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
       const payload = stdout.slice(0, split);
       if (path === "/") return payload;
       const data = JSON.parse(payload);
+      if (data.phase === "resolving") return data;
+      console.log(`curl -sS ${[...visible, ...args.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`), `'${base + path}'`].join(" ")}`);
       if (data.token) aliases.set(data.token, `PLAYER_TOKEN_${data.playerId}`);
       const visibleData = data.party ? {
         phase: data.phase, turn: data.turn, sceneId: data.sceneId, locationId: data.locationId,
-        deadline: data.deadline, eligible: data.eligible, factions: data.factions, combat: data.combat,
-        party: data.party.map(({ id, hp, mp, maxMp, xp, inventory }: {
-          id: string; hp: number; mp: number; maxMp: number; xp: number; inventory: { coins: number };
-        }) => ({ id, hp, mp, maxMp, xp, coins: inventory.coins })),
+        factions: data.factions, combat: {
+          active: data.combat.active, currentActor: data.combat.currentActor,
+          monsters: data.combat.monsters.map(({ id, hp, maxHp, rank, isBoss }: {
+            id: string; hp: number; maxHp: number; rank: string; isBoss: boolean;
+          }) => ({ id, hp, maxHp, rank, isBoss })),
+        },
+        party: data.party.map(({ name, hp, mp, maxMp, xp, inventory }: {
+          name: string; hp: number; mp: number; maxMp: number; xp: number; inventory: { coins: number };
+        }) => ({ name, hp, mp: `${mp}/${maxMp}`, xp, coins: inventory.coins })),
       } : data.token ? { ...data, token: `$${aliases.get(data.token)}` } : data;
       console.log(`HTTP ${status} ${JSON.stringify(visibleData)}`);
       return data;
@@ -416,6 +426,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
       ] };
     },
   });
+  traceStep("1. Create a hosted game and join as two players");
   const game = await create(2);
   const seats = [await game.join("Lena", "mago"), await game.join("Tomás", "guerrero")];
   const round = async (state: Awaited<ReturnType<typeof game.state>>, text: string, other = "Espero.") => {
@@ -431,14 +442,16 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
   };
 
   let state = await game.state();
+  traceStep("2. Defeat the guard: both heroes earn 25 XP and 1 coin");
   state = await round(state, "Desafiar al guardia.");
   state = await win(state);
   await t.test("victory awards each participant XP and coins", () => {
     assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [25, 25]);
-    assert.ok(state.party.every(({ inventory }: { inventory: { coins: number } }) => inventory.coins > 0));
+    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [1, 1]);
   });
   const mageBefore = state.party[0];
   assert.ok(mageBefore.mp < mageBefore.maxMp, "the mage must spend MP before resting");
+  traceStep("3. Take a short rest: recover the mage's spent MP");
   state = await round(state, "Descanso.");
   await t.test("a short rest restores MP without granting another combat reward", () => {
     assert.equal(state.party[0].mp, Math.min(mageBefore.maxMp, mageBefore.mp + Math.floor(mageBefore.maxMp / 2)));
@@ -446,6 +459,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.equal(state.party[0].inventory.coins, mageBefore.inventory.coins);
   });
 
+  traceStep("4. Challenge the authored rank E Queen: boss, 60 HP");
   state = await round(state, "Desafiar a la reina.");
   await t.test("hosted initiative uses the authored rank E boss template", () => {
     const [queen] = state.combat.monsters;
@@ -454,6 +468,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.equal(queen.isBoss, true);
     assert.equal(queen.maxHp, 60);
   });
+  traceStep("5. Defeat the Queen: finish at gate with the druids hostile");
   state = await win(state);
   await t.test("the Queen's defeat pays rewards and ends the game with druids still hostile", async () => {
     assert.equal(state.npcs.find(({ id }: { id: string }) => id === "queen").alive, false);
@@ -464,7 +479,8 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.deepEqual(state.submitted, []);
     assert.deepEqual(state.factions, [{ id: "druids", name: "Druids", attitude: "hostile" }]);
     assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [50, 50]);
-    assert.ok(state.party.every(({ inventory }: { inventory: { coins: number } }) => inventory.coins > mageBefore.inventory.coins));
+    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [2, 2]);
+    traceStep("6. Verify finished games reject actions and free capacity");
     await game.act(state.turn, "Sigo.", seats[0].token, 409);
     for (let i = 0; i < 8; i++) await create();
     await request("/games", 503, { size: 2 }, hostToken);
