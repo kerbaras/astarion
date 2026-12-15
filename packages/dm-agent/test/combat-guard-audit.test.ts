@@ -309,6 +309,12 @@ for (const [label, draft, records, kept] of [
   assert.ok(result.removed > 0);
 });
 
+test("a subordinate fragment left by pruning a quoted ending cannot cover a recorded hit", () => {
+  const draft = "cuando el golpe le causa 9 puntos de daño, la [[queen]] grita desde un muro de espinas que brota de la nada: «¡No!»";
+  const result = clauses(draft, [event(attack("hero_1", true, 9))]);
+  assert.deepEqual(result, { text: "", removed: 1, covered: new Set() });
+});
+
 for (const [label, draft, records] of [
   ["a recorded miss restated as a consequence",
     "[[hero_1]] carga contra la [[queen]], fallando el impacto por un palmo.", [event(attack("hero_1", false, 0))]],

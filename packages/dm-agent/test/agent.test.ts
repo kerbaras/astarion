@@ -1203,6 +1203,73 @@ test("a resolved weapon attack only narrates its recorded effects", async () => 
   assert.equal(narration, `Atacás a Reina Druida y le causás ${outcome.damage} puntos de daño. El eco del acero llena la sala.`);
 });
 
+test("the engine narrates a recorded hit when pruning its quoted ending leaves an unfinished lead", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const model = new Script([call("attack", { attackerId: "ana", targetId: "queen" })]);
+  let attack: AttackOutcome | undefined;
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Ataco con mi mandoble.",
+  }, (_call, result) => {
+    if (result.ok && result.event?.type === "rule_resolved" && result.event.payload.action === "attack") {
+      attack = result.event.payload.outcome as AttackOutcome;
+      model.replies.push(say(`[[ana]] golpea a la [[queen]] y le causa ${attack.damage} puntos de daño, dejando a la [[queen]] a merced de su grito «¡Caé!»`));
+    }
+  });
+  assert.ok(attack?.hit);
+  assert.equal(narration, `Atacás a Reina Druida y le causás ${attack.damage} puntos de daño.`);
+});
+
+test("a recorded combat heal is narrated once, even when the model restates it", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 44);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({
+    type: "set_sheet", playerId: hero.id, sheet: {
+      ...hero, name: "Tomás", gender: "masculino", hp: hero.maxHp - 5,
+      inventory: { ...hero.inventory, consumables: { ...hero.inventory.consumables, pocion_vida: 1 } },
+    },
+  }, context);
+  const model = new Script([
+    call("use_item", { actorId: hero.id, itemId: "pocion_vida" }),
+    say("el guerrero recupera 5 puntos de vida, quedando en plena forma. el vidrio tintinea contra su armadura."),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Tomo una poción de vida.",
+  });
+  assert.equal(characterSheetSchema.parse(log.project().party.get(hero.id)?.sheet).hp, hero.maxHp);
+  assert.equal(narration, "Usás una poción de vida. Tomás recupera 5 de vida. El vidrio tintinea contra su armadura.");
+});
+
+test("a shared round announces a recorded heal before deferred initiative", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 44, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  for (const [id, name] of [["tomas", "Tomás"], ["beto", "Beto"]] as const) {
+    const created = d20Ruleset.resolve({
+      kind: "create_character", id, name, job: "guerrero",
+      stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+      trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+      consumables: { pocion_vida: 1, pocion_mana: 0 },
+    }, () => assert.fail("Character creation does not roll"));
+    assert.equal(created.kind, "character_created");
+    const hero = created.character;
+    log.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: hero.maxHp - 5 } }, context);
+  }
+  const model = new Script([
+    call("start_combat", { participants: ["tomas", "beto", "queen"] }),
+    call("use_item", { actorId: "tomas", itemId: "pocion_vida" }),
+    say("[[tomas]] recupera 5 puntos de vida. [[beto]] desafía a la soberana."),
+  ]);
+  const resolved: string[] = [];
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "tomas", text: "Tomo una poción de vida." }, { playerId: "beto", text: "Desafío a la reina." }],
+  }, (tool, result) => { if (result.ok) resolved.push(tool.name); });
+  assert.deepEqual(resolved, ["use_item", "start_combat"]);
+  const hero = characterSheetSchema.parse(log.project().party.get("tomas")?.sheet);
+  assert.equal(hero.hp, hero.maxHp);
+  assert.equal([...narration.matchAll(/recupera 5 (?:puntos )?de vida/g)].length, 1, narration);
+  assert.match(narration, /Tomás recupera 5 (?:puntos )?de vida\. .*El enfrentamiento estalla:/);
+});
+
 test("a monster's recorded movement uses natural Spanish without a zone ID", async () => {
   using log = queenAtRange("cerca", "lejos");
   const dm = new DmAgent(new Script([

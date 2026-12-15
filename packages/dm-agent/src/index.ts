@@ -4,6 +4,7 @@ import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, J
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
+import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat } from "./combat-intent.js";
 import { describeCombatOutcome } from "./combat-narration.js";
@@ -44,6 +45,7 @@ Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
 Si pide retroceder o alejarse, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
 Si hay un deathSave en el turno actual, no vuelvas a tirar: la mesa anuncia el resultado.
+La mesa anuncia la recuperación de vida por habilidades y pociones; no la repitas.
 Podés atacar cuerpo a cuerpo si ambos están en cuerpo_a_cuerpo o si su par aparece en engagements, salvo el objetivo diferido en deferredEngagementTarget por haberte acercado a alguien que estaba lejos. Para acercarte a un adversario, pasá su targetId a combat_move. Un movimiento no gasta la acción.
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
@@ -561,12 +563,14 @@ export class DmAgent {
         const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
           if (record === undefined) return combatNarration ? [text] : [];
           if (covered?.has(record)) return [];
-          const travel = records[record].outcome.kind === "party_moved";
+          const { outcome } = records[record];
+          const travel = outcome.kind === "party_moved";
           if (travel && departed) {
             arrivals.push(text);
             return [];
           }
-          return combatNarration || travel ? [text] : [];
+          const healingBeforeInitiative = pendingCombat && healthRecoveryTarget(outcome) !== undefined;
+          return combatNarration || travel || healingBeforeInitiative ? [text] : [];
         });
         narration = [...(combatNarration ? turnStartLines : []), ...fallback, narration, ...arrivals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
