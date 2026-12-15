@@ -504,6 +504,40 @@ function disposableD20Log(path = ":memory:") {
   return log;
 }
 
+test("a shared round does not start pending combat after reaching a terminal scene", async () => {
+  using log = disposableD20Log();
+  const terminalCampaign = structuredClone(d20Campaign);
+  const gate = terminalCampaign.spine.acts.flatMap(({ chapters }) => chapters.flatMap(({ beats }) => beats))
+    .find(({ id }) => id === "gate")!;
+  gate.entryConditions = [];
+  log.initialize(terminalCampaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  log.record({ type: "set_sheet", playerId: "ana", sheet: created.character }, context);
+  const model = new Script([
+    { calls: [
+      { id: "combat", name: "start_combat", args: { participants: ["ana", "queen"] } },
+      { id: "gate", name: "advance_beat", args: { beatId: "gate" } },
+    ] },
+    say("[[ana]] llega al final de la aventura."),
+  ]);
+  const accepted: string[] = [];
+  const narration = await new DmAgent(model, log, terminalCampaign, context, d20Ruleset)
+    .turn({ actions: [{ playerId: "ana", text: "Avanzo al hito final." }] }, (tool, result) => {
+      if (result.ok) accepted.push(tool.name);
+    });
+  assert.equal(narration, "Ana llega al final de la aventura.");
+  assert.deepEqual(accepted, ["advance_beat"]);
+  const state = log.project();
+  assert.equal(state.sessions.get(context.sessionId)?.sceneId, "gate");
+  assert.equal(d20Canon(state, log.read(), context.sessionId, terminalCampaign).combat.active, false);
+});
+
 test("a standing hero can help a living downed ally take a short rest outside combat", async () => {
   using log = disposableD20Log();
   log.initialize(d20Campaign, 42, context);

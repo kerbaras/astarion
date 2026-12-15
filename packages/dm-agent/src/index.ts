@@ -151,7 +151,7 @@ export class DmAgent {
     return findBeat(this.campaign, state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId);
   }
 
-  #execute(call: ToolCall, confirmedDeath?: string): ToolResult {
+  #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = []): ToolResult {
     try {
       const log = this.canon.read();
       const state = replay(log);
@@ -165,10 +165,13 @@ export class DmAgent {
         requireActiveAdventure();
         if (call.name === "rest") {
           const { playerId, restKind } = combatTools.rest.schema.parse(call.args);
-          if (playerId !== turn.playerId) {
-            const actor = characterSheetSchema.safeParse(state.party.get(turn.playerId)?.sheet).data;
+          if (!actingPlayers.includes(playerId)) {
+            const hasStandingActor = actingPlayers.some((id) => {
+              const actor = characterSheetSchema.safeParse(state.party.get(id)?.sheet).data;
+              return actor && actor.hp > 0 && !actor.caido && !actor.deathSaves.dead;
+            });
             const ally = characterSheetSchema.safeParse(state.party.get(playerId)?.sheet).data;
-            if (restKind !== "corto" || !actor || actor.hp === 0 || actor.caido || actor.deathSaves.dead
+            if (restKind !== "corto" || !hasStandingActor
               || !ally || ally.hp !== 0 || !ally.caido || ally.deathSaves.dead) {
               throw new Error("Solo podés descansar con tu propio personaje o ayudar a un aliado caído y vivo con un descanso corto");
             }
@@ -267,6 +270,7 @@ export class DmAgent {
     const { world } = state;
     const actions = "actions" in turn ? turn.actions : undefined;
     const addressed = "playerId" in turn ? turn : undefined;
+    const actingPlayers = addressed ? [addressed.playerId] : (actions ?? []).map(({ playerId }) => playerId);
     const player = addressed && state.party.get(addressed.playerId);
     const confirmedDeath = addressed?.confirmedDeath;
     const d20 = usesD20(this.ruleset);
@@ -362,7 +366,7 @@ export class DmAgent {
             } else if (managedActor && call.name === "start_combat") {
               result = { ok: false, error: "No se puede iniciar otro combate durante un turno de combate" };
             } else {
-              result = this.#execute(call, confirmedDeath);
+              result = this.#execute(call, confirmedDeath, actingPlayers);
             }
             trace?.(call, result);
           }

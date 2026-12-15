@@ -398,20 +398,29 @@ test("final join succeeds when a hero name matches a common word in the opening 
 test("a hosted party can win a fight, rest, and finish by defeating the authored Queen", async (t) => {
   const { create, request } = await setup(t, {
     async generate(_system, messages, tools) {
-      if (!tools.length || messages.some(({ role }) => role === "tool")) return { text: "el grupo sigue adelante." };
-      const { canon, player, playerInput } = JSON.parse((messages[0] as { text: string }).text);
+      const { canon, player, actions } = JSON.parse((messages[0] as { text: string }).text);
+      const sharedActions: { playerId: string; text: string }[] = actions ?? [];
+      const text = sharedActions.length
+        ? `${sharedActions.map(({ playerId }) => `[[${playerId}]]`).join(" y ")} siguen adelante.`
+        : "el grupo sigue adelante.";
+      if (!tools.length || messages.some(({ role }) => role === "tool")) {
+        return { text: messages.some((message) => message.role === "tool" && message.call.name === "declare_fact"
+          && "ok" in message.result && message.result.ok)
+          ? `${text} hay un [[guardia]].` : text };
+      }
       const call = (name: string, args: object) => ({ id: name, name, args });
       const participants = (enemy: string) => [...canon.party.map(({ id }: { id: string }) => id), enemy];
-      if (playerInput.includes("Desafiar al guardia")) return { calls: [
+      if (sharedActions.some(({ text }) => text.includes("Desafiar al guardia"))) return { calls: [
         call("move_party", { locationId: "southern_dungeon" }),
         call("declare_fact", { id: "guardia", name: "Guardia", kind: "npc", locationId: "southern_dungeon" }),
         call("start_combat", { participants: participants("guardia") }),
       ] };
-      if (playerInput.includes("Desafiar a la reina")) return { calls: [
+      if (sharedActions.some(({ text }) => text.includes("Desafiar a la reina"))) return { calls: [
         call("start_combat", { participants: participants("queen") }),
       ] };
-      if (playerInput.includes("Descanso")) return { calls: [call("rest", { playerId: player.id, restKind: "corto" })] };
-      const hero = canon.party.find(({ id }: { id: string }) => id === player.id);
+      const resting = sharedActions.find(({ text }) => text.includes("Descanso"));
+      if (resting) return { calls: [call("rest", { playerId: resting.playerId, restKind: "corto" })] };
+      const hero = canon.party.find(({ id }: { id: string }) => id === player?.id);
       if (!canon.combat.active || !hero || hero.caido) return { text: "el grupo sigue adelante." };
       const enemy = canon.combat.monsters.find(({ hp }: { hp: number }) => hp > 0);
       if (enemy.id === "guardia" && hero.job !== "mago" && canon.party[0].mp === canon.party[0].maxMp) {
@@ -443,7 +452,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
 
   let state = await game.state();
   assert.equal(state.phase, "waiting");
-  assert.deepEqual(state.factions, [{ id: "druids", name: "Druids", attitude: "neutral" }]);
+  assert.deepEqual(state.factions, [{ id: "druids", name: "Druidas", attitude: "neutral" }]);
   traceStep("2. Defeat the guard: both heroes earn 25 XP and 1 coin");
   state = await round(state, "Desafiar al guardia.");
   state = await win(state);
@@ -482,7 +491,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.equal(state.deadline, null);
     assert.deepEqual(state.eligible, []);
     assert.deepEqual(state.submitted, []);
-    assert.deepEqual(state.factions, [{ id: "druids", name: "Druids", attitude: "hostile" }]);
+    assert.deepEqual(state.factions, [{ id: "druids", name: "Druidas", attitude: "hostile" }]);
     assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [50, 50]);
     assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [2, 2]);
     traceStep("6. Verify finished games reject actions and free capacity");
