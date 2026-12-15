@@ -183,10 +183,14 @@ test("audit write failures do not break requests or game resolution", async (t) 
 });
 
 test("a shared terminal scene frees capacity while remaining readable", async (t) => {
-  const { create, request } = await setup(t, {
+  const { create, request, audit } = await setup(t, {
     async generate(_system, messages) {
       if (!messages.some(({ role }) => role === "tool")) {
-        return { calls: [{ id: "gate", name: "advance_beat", args: { beatId: "gate" } }] };
+        return { calls: [
+          { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+          { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+          { id: "gate", name: "advance_beat", args: { beatId: "gate" } },
+        ] };
       }
       return { text: "[[hero_1]] y [[hero_2]] llegan al final de la aventura." };
     },
@@ -198,6 +202,8 @@ test("a shared terminal scene frees capacity while remaining readable", async (t
   await game.act(1, "Te sigo.", second.token);
   const finished = await poll(() => game.state(), ({ phase }) => phase === "finished");
   assert.equal(finished.sceneId, "gate");
+  assert.equal(finished.combat.active, false);
+  assert.ok(!audit.some(({ event, name, ok }) => event === "tool" && name === "start_combat" && ok));
   assert.deepEqual(finished.narration.slice(1).filter(({ kind }: { kind: string }) => kind === "dm"), [{
     cursor: 2, turn: 1, kind: "dm", text: "Irma y Beto llegan al final de la aventura.",
   }]);

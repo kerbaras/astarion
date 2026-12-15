@@ -270,7 +270,7 @@ export class DmAgent {
       && (!managedActor || name !== "start_combat"));
     let pendingCombat: ToolCall | undefined;
     const completeTurn = (narration: string, valid = true) => {
-      if (valid && pendingCombat) {
+      if (valid && pendingCombat && !this.#beat(replay(this.canon.read()))?.terminal) {
         const result = this.#execute(pendingCombat);
         trace?.(pendingCombat, result);
         if (!result.ok) {
