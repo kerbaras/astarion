@@ -148,6 +148,37 @@ test("canon verification checks narration against the generated dungeon name and
   }
 });
 
+test("post-death druid attitudes are contradictions only when asserted", () => {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  const context = { sessionId: "sim", actor: "test" };
+  try {
+    log.initialize(campaign, 42, context);
+    const death = log.record({ type: "kill_npc", npcId: "queen" }, context);
+    const events = log.read();
+    for (const narration of [
+      "los druidas no son neutrales",
+      "los druidas ya no son neutrales",
+      "los druidas dejaron de ser amigables",
+      "los druidas no están pacíficos",
+      "los druidas ya no están pacificos",
+    ]) {
+      assert.deepEqual(verifyCanon(events, [{ narration, lastSeq: death.seq }], "sim").contradictions, [], narration);
+    }
+    for (const narration of [
+      "los druidas ahora son amigables",
+      "la facción de los druidas ahora es amigable",
+      "los druidas siguen pacificos",
+      "los druidas ya no son neutrales, ahora son amigables",
+    ]) {
+      assert.deepEqual(verifyCanon(events, [{ narration, lastSeq: death.seq }], "sim").contradictions, [
+        `La narración contradice la hostilidad de los druidas (evento ${death.seq})`,
+      ], narration);
+    }
+  } finally {
+    log.close();
+  }
+});
+
 test("only d20 checks before the dungeon journey or initiative count as exploration", () => {
   const context = { sessionId: "sim", actor: "test" };
   const { style: _style, ...proposal } = players[0];

@@ -63,7 +63,7 @@ export function verifyCanon(log: readonly CanonEvent[], narrations: readonly Nar
         contradictions.push(`La narración ubica el calabozo al norte (evento ${lastSeq})`);
       }
       if (death && lastSeq >= death.seq && /\b(?:druidas|druids)\b/u.test(sentence)
-        && /\b(?:amistos[oa]s?|aliad[oa]s?|neutral(?:es)?|pacífic[oa]s?)\b/u.test(sentence)) {
+        && /(?<!\b(?:no\s+(?:son|est[aá]n)|dejaron\s+de\s+ser)\s+)\b(?:amigables?|amistos[oa]s?|aliad[oa]s?|neutral(?:es)?|pac[ií]fic[oa]s?)\b/u.test(sentence)) {
         contradictions.push(`La narración contradice la hostilidad de los druidas (evento ${lastSeq})`);
       }
     }
