@@ -5,8 +5,9 @@ import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
 import type { CombatNarrationContext } from "./combat-guard.js";
+import { explicitRetreat } from "./combat-intent.js";
 import { describeCombatOutcome } from "./combat-narration.js";
-import { combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
+import { combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
@@ -37,6 +38,7 @@ Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso l
 Si le toca a un monstruo, dirigí su turno con combat_move y attack. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
+Si pide retroceder o alejarse, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
 Si hay un deathSave en el turno actual, no vuelvas a tirar: la mesa anuncia el resultado.
 Podés atacar cuerpo a cuerpo si ambos están en cuerpo_a_cuerpo o si su par aparece en engagements, salvo el objetivo diferido en deferredEngagementTarget por haberte acercado a alguien que estaba lejos. Para acercarte a un adversario, pasá su targetId a combat_move. Un movimiento no gasta la acción.
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
@@ -477,7 +479,7 @@ export class DmAgent {
     const monsterTargets = () => {
       const { combat, party } = combatNow();
       const monster = combat.monsters.find(({ id }) => id === managedActor);
-      const targets = party.filter(({ id, hp, caido }) => combat.initiative.includes(id) && hp > 0 && !caido);
+      const targets = party.filter((hero) => combat.initiative.includes(hero.id) && isStandingHero(hero));
       const inReach = targets.filter(({ id, zone }) => monster
         && combatDistance(monster.zone, zone, engagedForAttack(combat, monster.id, id)) === 0);
       return { combat, monster, targets, inReach };
@@ -570,6 +572,21 @@ export class DmAgent {
       }
       return this.#rememberNarration(narration.trim());
     };
+    if (managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
+      if (playerSheet.zone === "lejos") {
+        const engaged = canon20.combat.engagements.some((pair) => pair.includes(managedActor));
+        return completeTurn(engaged
+          ? "No podés retroceder más y seguís en contacto con el adversario."
+          : "Ya estás a distancia y mantenés tu posición.");
+      }
+      const call: ToolCall = {
+        id: "player-retreat", name: "combat_move",
+        args: { actorId: managedActor, action: "step", targetZone: playerSheet.zone === "cerca" ? "lejos" : "cerca" },
+      };
+      const result = this.#execute(call, confirmedDeath, actingPlayers);
+      reportResult(call, result);
+      return completeTurn(result.ok ? resolvedHeroManeuvers.join(" ") : describeRejection(result.error, canon20.combat, true));
+    }
     if (dodgeInPlace) {
       const call: ToolCall = { id: "player-dodge", name: "dodge", args: { actorId: managedActor } };
       const result = this.#execute(call, confirmedDeath, actingPlayers);

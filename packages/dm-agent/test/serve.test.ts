@@ -619,6 +619,49 @@ test("combat narration leaves monster decisions to the DM and addresses the next
   });
 });
 
+test("Mira backs away from the Druid Queen even when the model would move her closer", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const prompt = (messages[0] as { text: string }).text;
+      if (!prompt.startsWith("{")) return { text: "la tensión aumenta." };
+      const { actions, player } = JSON.parse(prompt);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "hero_3", "queen"] } },
+      ] };
+      if (actions) return { text: "[[hero_1]], [[hero_2]] y [[hero_3]] entran al calabozo." };
+      if (player?.id === "hero_3" && messages.length === 1) return { calls: [
+        { id: "approach", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "queen" } },
+      ] };
+      return { text: "la tensión aumenta." };
+    },
+  });
+  const game = await create(3);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  const mira = await game.join("Mira", "guerrero");
+  await game.act(1, "Vamos al calabozo.", tomas.token);
+  await game.act(1, "Sigo a Tomás.", lena.token);
+  await game.act(1, "Entro al calabozo.", mira.token);
+  let state = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  for (let step = 0; state.combat.currentActor !== mira.playerId && step < 2; step++) {
+    const seat = state.combat.currentActor === tomas.playerId ? tomas : lena;
+    const { turn, cursor } = state;
+    await game.act(turn, "Me quedo a distancia y esquivo.", seat.token);
+    state = await poll(() => game.state(cursor), (next) => next.turn === turn + 1);
+  }
+  assert.equal(state.combat.currentActor, mira.playerId);
+  assert.equal(state.party.find(({ id }: { id: string }) => id === mira.playerId).zone, "cerca");
+  assert.equal(state.combat.movementUsed, false);
+  const { turn, cursor } = state;
+  await game.act(turn, "Me alejo de la Reina Druida.", mira.token);
+  const resolved = await poll(() => game.state(cursor), (next) => next.turn === turn + 1);
+  assert.equal(resolved.party.find(({ id }: { id: string }) => id === mira.playerId).zone, "lejos");
+  assert.ok(!resolved.combat.engagements.some((pair: string[]) => pair.includes(mira.playerId)));
+  assert.deepEqual(audit.filter(({ event, name, playerId }) =>
+    event === "tool" && name === "combat_move" && playerId === mira.playerId).map(({ ok }) => ok), [true]);
+});
+
 test("a rejected second movement is narrated as an obstacle with a remaining option", async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages) {
