@@ -36,6 +36,7 @@ export type MoveOutcome = {
   action: "step" | "stand_up";
   actor: Combatant;
   engageTargetId?: string;
+  deferredEngagement?: true;
 };
 
 export type DodgeOutcome = {
@@ -293,7 +294,10 @@ export function resolveMove(
     actor.actorKind === "character"
       ? { actorKind: "character", sheet: { ...actor.sheet, zone: targetZone } }
       : { actorKind: "monster", sheet: { ...actor.sheet, zone: targetZone } };
-  return { kind: "moved", action: "step", actor: updated, ...(engageTargetId && { engageTargetId }) };
+  return {
+    kind: "moved", action: "step", actor: updated,
+    ...(engageTargetId && { engageTargetId, ...(proposal.engageTargetZone === "lejos" && { deferredEngagement: true }) }),
+  };
 }
 
 export function resolveDodge(proposal: Extract<D20Proposal, { kind: "dodge" }>): DodgeOutcome {

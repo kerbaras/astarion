@@ -4,7 +4,7 @@ import { characterSheetSchema, combatDistance } from "@astarion/engine/rulesets/
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
-import { combatTools, d20Canon, encounterEntities, engagedWith, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
+import { combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { NarrationEntity } from "./guard.js";
@@ -36,7 +36,7 @@ Si le toca a un monstruo, dirigí su turno con combat_move y attack. Si specialR
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
 Si hay un deathSave en el turno actual, narrá su resultado confirmado sin volver a tirar. Si deathWarning es verdadero, advertí que un fallo más mata al héroe.
-Podés atacar cuerpo a cuerpo si ambos están en cuerpo_a_cuerpo o si su par aparece en engagements. Si pide acercarse a un adversario, pasá su targetId a combat_move. Un movimiento no gasta la acción.
+Podés atacar cuerpo a cuerpo si ambos están en cuerpo_a_cuerpo o si su par aparece en engagements, salvo el objetivo diferido en deferredEngagementTarget por haberte acercado a alguien que estaba lejos. Para acercarte a un adversario, pasá su targetId a combat_move. Un movimiento no gasta la acción.
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
 El motor adjudica la experiencia y las monedas por victoria; no vuelvas a otorgarlas.
@@ -335,7 +335,7 @@ export class DmAgent {
       const monster = combat.monsters.find(({ id }) => id === managedActor);
       const targets = party.filter(({ id, hp, caido }) => combat.initiative.includes(id) && hp > 0 && !caido);
       const inReach = targets.filter(({ id, zone }) => monster
-        && combatDistance(monster.zone, zone, engagedWith(combat.engagements, monster.id, id)) === 0);
+        && combatDistance(monster.zone, zone, engagedForAttack(combat, monster.id, id)) === 0);
       return { combat, monster, targets, inReach };
     };
     const settleMonsterTurn = () => {
@@ -348,12 +348,15 @@ export class DmAgent {
       };
       const frame = monsterTargets();
       const alreadyAttacked = monsterActions.some(({ kind }) => kind === "attack_resolved");
-      if ((monsterAttackAttempted || frame.monster?.specialReady)
+      const pursuing = frame.monster?.isBoss && (frame.inReach.length ? frame.inReach : frame.targets)
+        .some(({ zone }) => zone === "lejos");
+      if ((monsterAttackAttempted || frame.monster?.specialReady || pursuing)
         && frame.combat.currentActor === managedActor && frame.combat.actionsRemaining > 0) {
         if (!alreadyAttacked && !frame.inReach.length && !frame.combat.movementUsed && frame.monster && frame.targets.length) {
           const { id, zone, conditions } = frame.monster;
-          const target = frame.targets.find((target) => target.zone !== "lejos"
-            && !conditions.some(({ kind, sourceId }) => kind === "asustado" && sourceId === target.id));
+          const approachable = frame.targets.filter((target) =>
+            !conditions.some(({ kind, sourceId }) => kind === "asustado" && sourceId === target.id));
+          const target = approachable.find(({ zone }) => zone !== "lejos") ?? approachable[0];
           if (conditions.some(({ kind }) => kind === "derribado")) {
             perform("combat_move", { actorId: id, action: "stand_up" });
           } else if (target) {

@@ -172,6 +172,7 @@ export const moveProposalSchema = z.strictObject({
   targetZone: zoneIdSchema.nullable().optional(),
   fearSourceZone: zoneIdSchema.nullable().optional(),
   engageTargetId: z.string().min(1).optional(),
+  engageTargetZone: zoneIdSchema.optional(),
 });
 
 export const dodgeProposalSchema = z.strictObject({

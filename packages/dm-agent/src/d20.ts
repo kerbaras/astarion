@@ -24,7 +24,7 @@ export const combatTools = {
     "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño. Un jefe reparte sus ataques entre distintos héroes en pie en su zona cuando hay más de uno."),
   combat_move: tool(z.strictObject({
     actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(), targetId: id.optional(),
-  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado. Para trabarte cuerpo a cuerpo con un adversario a un paso, usá step, targetZone cuerpo_a_cuerpo y su targetId. Si estás lejos, primero da un paso a cerca. Para romper el contacto sin irte lejos, usá step a cerca sin targetId, aun si ya figurás en cerca."),
+  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado. Para trabarte cuerpo a cuerpo con un adversario, usá step, targetZone cuerpo_a_cuerpo y su targetId. Si el objetivo está lejos, no podés atacarlo cuerpo a cuerpo hasta tu próximo turno. Si vos estás lejos, primero da un paso a cerca. Para romper el contacto sin irte lejos, usá step a cerca sin targetId, aun si ya figurás en cerca."),
   dodge: tool(z.strictObject({ actorId: id }),
     "Gastá una acción para esquivar o defenderte sin moverte. Los ataques contra el actor tienen desventaja hasta su próximo turno."),
   use_skill: tool(z.strictObject({ actorId: id, skillId: id, targetId: id.optional() }),
@@ -120,6 +120,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
   const completedMonsterTurns = new Set<string>();
   const dodging = new Set<string>();
   let engagements: [string, string][] = [];
+  let deferredEngagementTarget: string | null = null;
   for (const event of log) {
     if (event.sessionId !== sessionId) continue;
     if (event.type === "initiative_set") {
@@ -139,6 +140,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       completedMonsterTurns.clear();
       dodging.clear();
       engagements = [];
+      deferredEngagementTarget = null;
     } else if (order.length) {
       for (const actor of updatedCombatants(outcome)) {
         if (actor.actorKind === "monster") monsters.set(actor.sheet.id, actor.sheet);
@@ -152,6 +154,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
         currentActor = next;
         deathSave = outcome.deathSave;
         moved = false;
+        deferredEngagementTarget = null;
         attackedThisTurn.clear();
         actionCount = outcome.losesAction ? 1 : 0;
       } else if (outcome.kind === "moved") {
@@ -159,7 +162,10 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
         if (outcome.action === "step") {
           const id = outcome.actor.sheet.id;
           engagements = engagements.filter((pair) => !pair.includes(id));
-          if (outcome.engageTargetId) engagements.push([id, outcome.engageTargetId]);
+          if (outcome.engageTargetId) {
+            engagements.push([id, outcome.engageTargetId]);
+            if (outcome.deferredEngagement) deferredEngagementTarget = outcome.engageTargetId;
+          }
         }
       } else if (["attack_resolved", "skill_used", "item_used", "medicina_revive_resolved", "check_resolved", "dodged"]
         .includes(outcome.kind)) {
@@ -170,11 +176,17 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
     }
   }
   return { order, monsters, currentActor: order.length ? currentActor : null, deathSave: order.length ? deathSave : null,
-    actionCount, moved, attackedThisTurn, actedThisRound, completedMonsterTurns, dodging, engagements };
+    actionCount, moved, attackedThisTurn, actedThisRound, completedMonsterTurns, dodging, engagements, deferredEngagementTarget };
 }
 
 export function engagedWith(engagements: readonly [string, string][], a: string, b: string) {
   return engagements.some((pair) => pair.includes(a) && pair.includes(b));
+}
+
+export function engagedForAttack(
+  combat: Pick<ReturnType<typeof projectCombat>, "engagements" | "deferredEngagementTarget">, actorId: string, targetId: string,
+) {
+  return combat.deferredEngagementTarget !== targetId && engagedWith(combat.engagements, actorId, targetId);
 }
 
 function combatView(combat: ReturnType<typeof projectCombat>) {
@@ -185,6 +197,7 @@ function combatView(combat: ReturnType<typeof projectCombat>) {
     actionsRemaining: Math.max(0, maxActions - actionCount), movementUsed: moved,
     attackedThisTurn: [...combat.attackedThisTurn],
     engagements: order.length ? combat.engagements : [],
+    deferredEngagementTarget: order.length ? combat.deferredEngagementTarget : null,
     dodging: order.length ? [...combat.dodging] : [],
     monsters: [...monsters.values()].map(({
       id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial,
@@ -371,7 +384,7 @@ export function resolveD20Tool(
           if (id === targetId || combat.attackedThisTurn.has(id)) return false;
           const sheet = party.get(id);
           return sheet && !sheet.caido && !sheet.deathSaves.dead
-            && combatDistance(attacker.sheet.zone, sheet.zone, engaged(attackerId, id)) === 0;
+            && combatDistance(attacker.sheet.zone, sheet.zone, engagedForAttack(combat, attackerId, id)) === 0;
         });
         if (anotherInRange) {
           throw new Error(`El jefe ya atacó a ${targetId} en este turno; elegí a otro héroe en pie en su zona`);
@@ -381,7 +394,7 @@ export function resolveD20Tool(
         && attacker.sheet.telegraphedSpecial && combat.completedMonsterTurns.has(attackerId);
       event = resolve({
         kind: "attack", attacker, target, ...(stat && { stat }), ...(special && { special: true }),
-        ...(engaged(attackerId, targetId) && { engaged: true }),
+        ...(engagedForAttack(combat, attackerId, targetId) && { engaged: true }),
         ...(combat.dodging.has(targetId) && { disadvantage: true }),
       });
       break;
@@ -405,13 +418,12 @@ export function resolveD20Tool(
           }
         }
       }
-      if (engageTargetId) {
-        const target = combatant(engageTargetId);
+      const target = engageTargetId ? combatant(engageTargetId) : null;
+      if (target) {
         if (actor.actorKind === target.actorKind || target.sheet.hp <= 0) throw new Error("Elegí a un adversario en pie");
-        if (target.sheet.zone === "lejos") throw new Error("Ese adversario está demasiado lejos para entrar en cuerpo a cuerpo en un paso");
-        if (engageTargetId === fearSource) throw new Error("No podés acercarte a la fuente del miedo");
+        if (target.sheet.id === fearSource) throw new Error("No podés acercarte a la fuente del miedo");
         if (actor.sheet.zone === "cuerpo_a_cuerpo"
-          && combatDistance(actor.sheet.zone, target.sheet.zone, engaged(actorId, engageTargetId)) === 0) {
+          && combatDistance(actor.sheet.zone, target.sheet.zone, engaged(actorId, target.sheet.id)) === 0) {
           throw new Error("Ya estás cuerpo a cuerpo con ese adversario");
         }
       }
@@ -420,7 +432,8 @@ export function resolveD20Tool(
         throw new Error("Elegí una zona distinta para moverte");
       }
       event = resolve({
-        kind: "move", actor, action, targetZone: targetZone ?? null, fearSourceZone, ...(engageTargetId && { engageTargetId }),
+        kind: "move", actor, action, targetZone: targetZone ?? null, fearSourceZone,
+        ...(target && { engageTargetId: target.sheet.id, engageTargetZone: target.sheet.zone }),
       });
       break;
     }
@@ -443,7 +456,7 @@ export function resolveD20Tool(
             return id !== actorId && ally && ally.hp > 0
               && combatDistance(ally.zone, target.sheet.zone, engaged(id, target.sheet.id)) === 0;
           }),
-          ...(engaged(actorId, target.sheet.id) && { engaged: true }),
+          ...(engagedForAttack(combat, actorId, target.sheet.id) && { engaged: true }),
           ...(combat.dodging.has(target.sheet.id) && { disadvantage: true }),
         }),
       });
