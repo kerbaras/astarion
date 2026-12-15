@@ -214,6 +214,7 @@ export function resolvePreset(
   if (isActorIncapacitated(initialActor)) throw new Error("An incapacitated combatant cannot act");
   const initialTarget = pickTarget(initialActor, preset, options.target);
   const self = initialTarget.sheet.id === initialActor.sheet.id;
+  if (self && preset.roll?.kind === "attack") throw new Error(`'${preset.name}' needs another target`);
   checkRequirements(preset, initialTarget, options);
   const range = self ? null : maxRange(initialActor, preset);
   if (range && combatDistance(initialActor.sheet.zone, initialTarget.sheet.zone, options.engaged) > ZONE_ORDER[range]) {
