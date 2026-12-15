@@ -239,7 +239,7 @@ export class MultiplayerGame {
       await this.#narrate({
         playerId: id, mode: "combate", autoAdvanceCombat: true,
         text: monster
-          ? "Dirigí solo el turno del monstruo actual. Si no hay objetivo a alcance, acercate si corresponde o terminá el turno sin atacar."
+          ? "Dirigí solo el turno del monstruo actual con las herramientas. Si no hay objetivo a alcance, acercate a un héroe en pie usando su targetId."
           : "Este héroe no puede actuar. Narrá solo el resultado confirmado y pasá el turno.",
       });
     }

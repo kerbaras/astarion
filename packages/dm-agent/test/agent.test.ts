@@ -791,3 +791,227 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
   ]), results);
   assert.deepEqual(results, [true, false, true, true]);
 });
+
+function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone = heroZone) {
+  const log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  const hero = { ...created.character, zone: heroZone };
+  const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone });
+  log.record({ type: "set_sheet", playerId: hero.id, sheet: hero }, context);
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: hero.id, isPlayer: true, agi: hero.stats.AGI },
+    { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+  ] } }, context);
+  log.record({ type: "set_initiative", order: [hero.id, queen.id] }, context);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: hero } } }, context);
+  return log;
+}
+
+test("a hero in cerca can approach and use embestida after the Queen retreats to cerca", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const script = new Script([
+    call("next_turn", {}),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cerca" }),
+    call("next_turn", {}),
+    say("la reina retrocede."),
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" }),
+    call("use_skill", { actorId: "ana", skillId: "embestida", targetId: "queen" }),
+    say("te acercás a la reina."),
+  ]);
+  const dm = new DmAgent(script, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso el turno." });
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(view().party[0].zone, "cerca");
+  assert.equal(view().combat.monsters[0].zone, "cerca");
+  const successes: boolean[] = [];
+  await dm.turn(
+    { ...player, mode: "combate", text: "Me acerco a la reina y uso embestida." },
+    (_, result) => successes.push(result.ok),
+  );
+  assert.deepEqual(successes, [true, true]);
+  const { combat, party } = view();
+  assert.equal(party[0].zone, "cuerpo_a_cuerpo");
+  assert.equal(combat.monsters[0].zone, "cerca");
+});
+
+test("the Queen can close on a retreated archer at lejos and attack on her following turn", async () => {
+  for (const queenZone of ["cerca", "cuerpo_a_cuerpo"] as const) {
+    using log = queenAtRange("cerca", queenZone);
+    const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+    log.record({ type: "set_sheet", playerId: "ana", sheet: { ...ana, weapon: "arco" } }, context);
+    const dm = new DmAgent(new Script([
+      call("combat_move", { actorId: "ana", action: "step", targetZone: "lejos" }),
+      call("next_turn", {}),
+      say("te alejás."),
+      ...(queenZone === "cerca" ? [
+        call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" }),
+        call("attack", { attackerId: "queen", targetId: "ana" }),
+      ] : []),
+      say("la reina se acerca."),
+      call("attack", { attackerId: "ana", targetId: "queen" }),
+      call("next_turn", {}),
+      say("disparás una flecha."),
+      say("la reina ataca."),
+    ]), log, d20Campaign, context, d20Ruleset);
+    const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+    const bossTurn = { playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina." } as const;
+    await dm.turn({ ...player, mode: "combate", text: "Retrocedo a lejos." });
+    const closingCalls: [string, boolean][] = [];
+    await dm.turn(bossTurn, (call, result) => closingCalls.push([call.name, result.ok]));
+    assert.deepEqual(closingCalls, queenZone === "cerca"
+      ? [["combat_move", true], ["attack", false], ["next_turn", true]]
+      : [["combat_move", true], ["next_turn", true]]);
+    assert.equal(view().party[0].zone, "lejos");
+    assert.equal(view().party[0].hp, ana.hp);
+    assert.equal(view().combat.monsters[0].zone, "cuerpo_a_cuerpo");
+    assert.deepEqual(view().combat.engagements, [["queen", "ana"]]);
+    await dm.turn({ ...player, mode: "combate", text: "Disparo mi arco sin moverme." },
+      (_, result) => assert.equal(result.ok, true));
+    const hp = view().party[0].hp;
+    assert.match(await dm.turn(bossTurn), /le causa \d+ puntos de daño/);
+    assert.ok(view().party[0].hp < hp);
+  }
+});
+
+test("a hero engaged by the Queen can spend their move to disengage while staying in cerca", async () => {
+  using log = queenAtRange();
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" }),
+    call("next_turn", {}),
+    say("la reina se acerca."),
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cerca" }),
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say("retrocedés fuera de su alcance."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  assert.deepEqual(view().combat.engagements, [["queen", "ana"]]);
+  assert.equal(view().party[0].zone, "cerca");
+  const successes: boolean[] = [];
+  await dm.turn({ ...player, mode: "combate", text: "Me separo de la reina sin irme lejos." },
+    (_, result) => successes.push(result.ok));
+  assert.deepEqual(successes, [true, false]);
+  assert.equal(view().party[0].zone, "cerca");
+  assert.equal(view().combat.movementUsed, true);
+  assert.equal(view().combat.actionsRemaining, 1);
+  assert.deepEqual(view().combat.engagements, []);
+});
+
+test("a same-zone step does not consume the hero's only movement", async () => {
+  using log = queenAtRange();
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cerca" }),
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" }),
+    say("te acercás a la reina."),
+  ]);
+  const successes: boolean[] = [];
+  await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn(
+    { ...player, mode: "combate", text: "Me acerco a la reina." },
+    (_, result) => successes.push(result.ok),
+  );
+  assert.deepEqual(successes, [false, true]);
+});
+
+test("managed combat holds position and spends the action when the player explicitly dodges", async () => {
+  using log = queenAtRange();
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" }),
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say("te acercás y atacás."), say("te acercás y atacás."),
+  ]);
+  await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true,
+    text: "me quedo a distancia y uso mi acción para esquivar",
+  });
+  const { combat, party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(party[0].zone, "cerca");
+  assert.equal(combat.currentActor, "queen");
+  assert.equal(combat.movementUsed, false);
+  assert.deepEqual(combat.dodging, ["ana"]);
+  const actions = log.read().filter((entry) => entry.type === "rule_resolved").map((entry) => entry.payload.action);
+  assert.deepEqual(actions, ["roll_initiative", "start_turn", "dodge", "start_turn"]);
+  await new DmAgent(new Script([
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" }),
+    call("attack", { attackerId: "queen", targetId: "ana" }),
+    say("la reina ataca."),
+  ]), log, d20Campaign, context, d20Ruleset).turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  });
+  const attack = log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === "attack");
+  assert.equal(attack?.type, "rule_resolved");
+  assert.equal((attack.payload.outcome as { roll: { mode: string } }).roll.mode, "desventaja");
+  assert.deepEqual(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.dodging, []);
+});
+
+test("an explicit attack without moving does not let the model approach", async () => {
+  using log = queenAtRange();
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" }),
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say("la reina queda fuera de alcance."), say("la reina queda fuera de alcance."),
+  ]);
+  await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true,
+    text: "Sin moverme, ataco a la Reina Druida con la maza",
+  });
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].zone, "cerca");
+});
+
+test("the hosted Queen finishes her attacks before advancing even if the model narrates after one", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo");
+  const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...ana, hp: 30, maxHp: 30 } }, context);
+  log.record({ type: "set_sheet", playerId: "beto", sheet: { ...ana, id: "beto", name: "Beto" } }, context);
+  log.record({ type: "set_initiative", order: ["ana", "queen", "beto"] }, context);
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("attack", { attackerId: "queen", targetId: "ana" }),
+    say("la reina ataca y termina su turno."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const actions: string[] = [];
+  await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  }, (call, result) => {
+    assert.equal(result.ok, true);
+    actions.push(call.name === "attack" ? (call.args as { targetId: string }).targetId : call.name);
+  });
+  assert.deepEqual(actions, ["ana", "beto", "ana", "next_turn"]);
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "beto");
+});
+
+test("the hosted boss warns, approaches through the engine, then deals special damage even if the model omits its attack", async () => {
+  using log = queenAtRange();
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  const model = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo" }),
+    call("attack", { attackerId: "queen", targetId: "ana" }),
+    say("la reina se acerca."),
+    call("next_turn", {}), say("sigue el combate."),
+    say("la reina se prepara."),
+  ]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const pass = () => dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const boss = () => dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true,
+    text: "Dirigí solo el turno del monstruo actual.",
+  });
+  await pass();
+  assert.match(await boss(), /golpe devastador/i);
+  assert.equal(view().combat.monsters[0].zone, "cuerpo_a_cuerpo");
+  assert.equal(view().combat.monsters[0].telegraphedSpecial, "Golpe devastador telegrafiado");
+  const startHp = view().party[0].hp;
+  await pass();
+  assert.match(await boss(), /usa «golpe devastador telegrafiado».*puntos de daño/i);
+  assert.equal(view().combat.monsters[0].telegraphedSpecial, null);
+  assert.ok(view().party[0].hp < startHp);
+});

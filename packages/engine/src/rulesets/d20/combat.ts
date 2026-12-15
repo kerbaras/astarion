@@ -14,6 +14,7 @@ import type {
   CharacterSheet,
   Combatant,
   D20Proposal,
+  MonsterSheet,
 } from "./schemas.js";
 
 export type InitiativeEntry = {
@@ -34,6 +35,13 @@ export type MoveOutcome = {
   kind: "moved";
   action: "step" | "stand_up";
   actor: Combatant;
+  engageTargetId?: string;
+  deferredEngagement?: true;
+};
+
+export type DodgeOutcome = {
+  kind: "dodged";
+  actorId: string;
 };
 
 export type AttackOutcome = {
@@ -54,6 +62,7 @@ export type AttackOutcome = {
   damage: number;
   target: Combatant;
   targetDowned: boolean;
+  special?: { name: string; attacker: MonsterSheet };
 };
 
 export type UseSkillOutcome = {
@@ -136,11 +145,8 @@ function getDefense(combatant: Combatant): number {
   return combatant.sheet.def;
 }
 
-function effectiveDistance(a: Combatant, b: Combatant): number {
-  if (a.sheet.zone === "cuerpo_a_cuerpo" && b.sheet.zone === "cuerpo_a_cuerpo") {
-    return 0;
-  }
-  return Math.max(ZONE_ORDER[a.sheet.zone], ZONE_ORDER[b.sheet.zone]);
+export function combatDistance(a: ZoneId, b: ZoneId, engaged = false): number {
+  return engaged ? 0 : Math.max(ZONE_ORDER[a], ZONE_ORDER[b]);
 }
 
 function applyDamage(target: Combatant, damage: number): { target: Combatant; downed: boolean } {
@@ -266,12 +272,15 @@ export function resolveMove(
   if (hasCondition(actor, "derribado")) {
     throw new Error("A Derribado combatant must stand up before stepping to another zone");
   }
-  const targetZone = proposal.targetZone ?? null;
+  const { engageTargetId, targetZone } = proposal;
   if (!targetZone) {
     throw new Error("targetZone is required when action is 'step'");
   }
   const currentRank = ZONE_ORDER[actor.sheet.zone];
   const nextRank = ZONE_ORDER[targetZone];
+  if (engageTargetId && (engageTargetId === actor.sheet.id || nextRank !== 0)) {
+    throw new Error("Engaging requires stepping into melee with another combatant");
+  }
   if (Math.abs(nextRank - currentRank) > 1) {
     throw new Error(`Cannot move more than one zone per turn: ${actor.sheet.zone} -> ${targetZone}`);
   }
@@ -285,7 +294,15 @@ export function resolveMove(
     actor.actorKind === "character"
       ? { actorKind: "character", sheet: { ...actor.sheet, zone: targetZone } }
       : { actorKind: "monster", sheet: { ...actor.sheet, zone: targetZone } };
-  return { kind: "moved", action: "step", actor: updated };
+  return {
+    kind: "moved", action: "step", actor: updated,
+    ...(engageTargetId && { engageTargetId, ...(proposal.engageTargetZone === "lejos" && { deferredEngagement: true }) }),
+  };
+}
+
+export function resolveDodge(proposal: Extract<D20Proposal, { kind: "dodge" }>): DodgeOutcome {
+  if (isActorIncapacitated(proposal.actor)) throw new Error("An incapacitated combatant cannot dodge");
+  return { kind: "dodged", actorId: proposal.actor.sheet.id };
 }
 
 function executeAttack(
@@ -300,6 +317,7 @@ function executeAttack(
     maxRange: ZoneId;
     advantage?: boolean;
     disadvantage?: boolean;
+    engaged?: boolean;
   },
   draw: DrawFn,
 ): AttackOutcome {
@@ -313,7 +331,7 @@ function executeAttack(
   if (target.actorKind === "monster" && target.sheet.hp <= 0) {
     throw new Error("Cannot attack a defeated monster");
   }
-  const dist = effectiveDistance(attacker, target);
+  const dist = combatDistance(attacker.sheet.zone, target.sheet.zone, params.engaged);
   if (dist > ZONE_ORDER[params.maxRange]) {
     throw new Error(`Target is out of range (max ${params.maxRange})`);
   }
@@ -385,6 +403,9 @@ export function resolveAttack(
   draw: DrawFn,
 ): AttackOutcome {
   const { attacker, target } = proposal;
+  const special = proposal.special && attacker.actorKind === "monster" && attacker.sheet.isBoss
+    ? attacker.sheet.telegraphedSpecial : null;
+  if (proposal.special && !special) throw new Error("No telegraphed special is available");
   if (attacker.actorKind === "character") {
     const weapon = WEAPONS[attacker.sheet.weapon];
     const stat = pickWeaponStat(attacker.sheet, proposal.stat);
@@ -400,11 +421,12 @@ export function resolveAttack(
         maxRange: weapon.maxRange,
         advantage: proposal.advantage,
         disadvantage: proposal.disadvantage,
+        engaged: proposal.engaged,
       },
       draw,
     );
   }
-  return executeAttack(
+  const attack = executeAttack(
     {
       attacker,
       target,
@@ -415,9 +437,13 @@ export function resolveAttack(
       maxRange: "cuerpo_a_cuerpo",
       advantage: proposal.advantage,
       disadvantage: proposal.disadvantage,
+      engaged: proposal.engaged,
     },
     draw,
   );
+  return special
+    ? { ...attack, special: { name: special, attacker: { ...attacker.sheet, telegraphedSpecial: null } } }
+    : attack;
 }
 
 type SkillEffect =
@@ -550,6 +576,7 @@ export function resolveUseSkill(
         maxRange: effect.maxRangeOverride ?? weapon.maxRange,
         advantage: Boolean(proposal.advantage || effect.advantage),
         disadvantage: proposal.disadvantage,
+        engaged: proposal.engaged,
       },
       draw,
     );
@@ -594,6 +621,7 @@ export function resolveUseSkill(
         maxRange: effect.maxRange,
         advantage: Boolean(proposal.advantage || effect.advantage),
         disadvantage: proposal.disadvantage,
+        engaged: proposal.engaged,
       },
       draw,
     );
@@ -628,7 +656,7 @@ export function resolveUseSkill(
     if (target.actorKind !== "character") {
       throw new Error(`Skill '${skillId}' can only target a character`);
     }
-    const dist = target.sheet.id === spentActor.id ? 0 : effectiveDistance(actorCombatant, target);
+    const dist = target.sheet.id === spentActor.id ? 0 : combatDistance(spentActor.zone, target.sheet.zone, proposal.engaged);
     if (dist > ZONE_ORDER[effect.maxRange]) {
       throw new Error(`Ally is out of reach for '${skillId}' (max ${effect.maxRange})`);
     }
@@ -683,7 +711,7 @@ export function resolveUseSkill(
   // inflict_condition
   const target = proposal.target ?? null;
   if (!target) throw new Error(`Skill '${skillId}' requires a target`);
-  if (effectiveDistance(actorCombatant, target) > ZONE_ORDER[effect.maxRange]) {
+  if (combatDistance(spentActor.zone, target.sheet.zone, proposal.engaged) > ZONE_ORDER[effect.maxRange]) {
     throw new Error(`Target is out of reach for '${skillId}' (max ${effect.maxRange})`);
   }
   const updatedTarget = withConditions(

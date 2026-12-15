@@ -458,8 +458,8 @@ test("a rejected second movement is narrated as an obstacle with a remaining opt
       if (actions) return { text: "[[hero_1]] y [[hero_2]] encaran a la reina." };
       if (player.id === "queen") return { text: "la reina toma aire." };
       if (messages.length === 1) return { calls: [
-        { id: "step", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "cerca" } },
-        { id: "step-again", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "lejos" } },
+        { id: "step", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "lejos" } },
+        { id: "step-again", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "cerca" } },
       ] };
       return { text: "ya usó el movimiento del turno." };
     },
@@ -471,7 +471,7 @@ test("a rejected second movement is narrated as an obstacle with a remaining opt
   await game.act(1, "Me preparo.", second.token);
   const combat = await poll(() => game.state(1), ({ turn }) => turn === 2);
   const seat = combat.combat.currentActor === first.playerId ? first : second;
-  await game.act(2, "Retrocedo dos veces.", seat.token);
+  await game.act(2, "Retrocedo y después intento volver a acercarme.", seat.token);
   const resolved = await poll(() => game.state(combat.cursor), ({ turn }) => turn === 3);
   assert.deepEqual(audit.filter(({ event, name, playerId }) =>
     event === "tool" && name === "combat_move" && playerId === seat.playerId).map(({ ok }) => ok), [true, false]);
