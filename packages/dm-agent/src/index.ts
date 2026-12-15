@@ -606,7 +606,7 @@ export class DmAgent {
       let combatContext: CombatNarrationContext | undefined;
       if (narratesCombat() || pendingCombat) {
         const { party, combat } = combatNow();
-        combatContext = { addressedId: addressedHeroId, partyMoved, records, combatants: [
+        combatContext = { addressedId: addressedHeroId, partyTravelers: partyMoved ? party.map(({ id }) => id) : undefined, records, combatants: [
           ...party.map(({ id, name, job, gender, caido, deathSaves }) => ({
             id, name, role: gender && JOB_LABELS[job][gender], downed: caido, dead: deathSaves.dead, stabilized: deathSaves.stabilized,
           })),

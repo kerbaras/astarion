@@ -3,7 +3,7 @@ import type { AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/ru
 
 export type CombatNarrationContext = {
   addressedId?: string;
-  partyMoved?: boolean;
+  partyTravelers?: readonly string[];
   combatants?: readonly { id: string; name: string; role?: string; downed?: boolean; dead?: boolean; stabilized?: boolean }[];
   records: readonly { outcome: D20Outcome; args: object }[];
 };
@@ -42,7 +42,7 @@ const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )
 const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
 const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
 
-export function filterCombatProse(draft: string, { addressedId, partyMoved, combatants: state = [], records }: CombatNarrationContext) {
+export function filterCombatProse(draft: string, { addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
   const attacks = outcomes.flatMap((outcome, index): { attack: AttackOutcome; index: number }[] =>
     outcome.kind === "attack_resolved" ? [{ attack: outcome, index }]
@@ -134,7 +134,7 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
     if (dodgeMatch && !matchingDodges.length) return false;
     let matchingMoves: typeof moves = [];
     const motionMatch = motion.exec(movementClaim) ?? backstep.exec(movementClaim);
-    if (motionMatch && !(partyMoved && /\bavanz\w*\b/u.test(movementClaim) && !away(movementClaim) && !hasImpact)) {
+    if (motionMatch) {
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
       const motionLead = movementClaim.slice(0, motionMatch.index);
       const subject = motionLead.split(/[,;]|\b(?:y|pero|mientras|asi que)\b/u).at(-1)!.trim().replace(/^(?:el|la)\s+/u, "");
@@ -142,12 +142,15 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
       const secondPerson = /^(?:te\b|retrocedes\b|avanzas\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0]);
       const motionSubject = secondPerson ? addressedId
         : /^\[\[([a-z][a-z0-9_-]*)\]\]$/u.exec(subject)?.[1] ?? (named.length === 1 ? named[0].id : undefined);
-      matchingMoves = moves.filter(({ id, toward, delta }) =>
+      const partyAdvance = /^avanz/u.test(motionMatch[0]) && !away(movementClaim) && !hasImpact
+        && !motion.test(movementClaim.slice(motionMatch.index + motionMatch[0].length))
+        && (motionSubject ? partyTravelers.includes(motionSubject) : subject === "grupo" && partyTravelers.length > 0);
+      matchingMoves = partyAdvance ? [] : moves.filter(({ id, toward, delta }) =>
         motionSubject === id
         && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
           .every(([, target]) => target === toward)
         && (!away(movementClaim) || delta > 0) && (!closer.test(movementClaim) || delta < 0 || Boolean(toward)));
-      if (!matchingMoves.length) return false;
+      if (!matchingMoves.length && !partyAdvance) return false;
     }
     for (const [effect, pattern] of conditions) {
       if (!pattern.test(line)) continue;

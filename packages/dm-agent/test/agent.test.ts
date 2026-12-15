@@ -355,7 +355,7 @@ test("a solo combat opening preserves the recorded arrival and exploration prose
   model.replies.push(
     call("move_party", { locationId: "southern_dungeon" }),
     call("start_combat", { participants: [playerId, "queen"] }),
-    say("avanzás entre las raíces húmedas. la reina te observa en silencio."),
+    say("avanzás entre las raíces húmedas. la [[queen]] avanza hacia vos. avanzás un poco y la [[queen]] avanza de nuevo. la reina te observa en silencio."),
   );
   const accepted: string[] = [];
   const narration = await agent.turn({ playerId, mode: "exploracion", text: "Avanzo hacia el calabozo y desafío a la reina." },
