@@ -454,6 +454,36 @@ test("healing and potions resolve when another hero opens combat first", async (
   assert.ok(resolved.party[2].mp < resolved.party[2].maxMp);
 });
 
+test("text-only opening recovery resolves a declared potion and heal alongside the attack", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages, tools) {
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (!actions) return { text: "el combate continúa." };
+      if (tools.length && messages.length === 1 && actions[0].text === "Voy al sur.") {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      return { text: "[[hero_1]], [[hero_2]] y [[hero_3]] siguen juntos." };
+    },
+  });
+  const game = await create(3);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  const mira = await game.join("Mira", "sanador");
+  await game.act(1, "Voy al sur.", tomas.token);
+  await game.act(1, "Lo sigo.", lena.token);
+  await game.act(1, "Voy con ellos.", mira.token);
+  await poll(() => game.state(1), ({ turn }) => turn === 2);
+  await game.act(2, "Cargo contra la Reina Druida.", tomas.token);
+  await game.act(2, "Tomo una poción de vida.", lena.token);
+  await game.act(2, "Uso curar en Tomás.", mira.token);
+  const resolved = await poll(() => game.state(2), ({ turn }) => turn === 3);
+  assert.deepEqual(audit.filter(({ event, turn, playerId, name }) => event === "tool" && turn === 2 && !playerId
+    && ["attack", "use_item", "use_skill"].includes(String(name))).map(({ name, ok }) => [name, ok]),
+  [["attack", true], ["use_item", true], ["use_skill", true]]);
+  assert.equal(resolved.party[1].inventory.consumables.pocion_vida, 0);
+  assert.ok(resolved.party[2].mp < resolved.party[2].maxMp);
+});
+
 test("distinct adversaries declared in separate tool replies join the same opening combat", async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages) {

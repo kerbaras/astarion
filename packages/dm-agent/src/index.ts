@@ -124,6 +124,12 @@ function openingDeclaration(text: string) {
   return input && !/[¿?]/u.test(input) && !/\b(?:si|no)\b/u.test(input) ? input : undefined;
 }
 
+function namedOpeningTarget(name: string, targets: readonly { id: string; name: string }[]) {
+  const targetText = name.replace(/^(?:el |la )/u, "");
+  const matches = targets.filter((target) => targetText === openingPhrase(target.name).replace(/^(?:el |la )/u, ""));
+  return matches.length === 1 ? matches[0].id : undefined;
+}
+
 function explicitOpeningIntent(text: string, targets: readonly { id: string; name: string }[], knownSkills: readonly string[]) {
   const declaration = openingDeclaration(text);
   if (!declaration) return;
@@ -133,16 +139,37 @@ function explicitOpeningIntent(text: string, targets: readonly { id: string; nam
   const approach = /^me acerco (?:cuerpo a cuerpo )?a (.+?) y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe)$/u.exec(input);
   const attack = /^(?:ataco|golpeo|le pego) a (.+)$/u.exec(input);
   const named = skillName?.[2] ?? charge?.[1] ?? approach?.[1] ?? attack?.[1];
-  if (!named) return;
-  const targetText = named.replace(/^(?:el |la )/u, "");
-  const matches = targets.filter(({ name }) => targetText === openingPhrase(name).replace(/^(?:el |la )/u, ""));
-  if (matches.length !== 1) return;
+  const targetId = named && namedOpeningTarget(named, targets);
+  if (!targetId) return;
   if (skillName) {
     const skillId = knownSkills.find((id) => isHostileJobSkill(id) && openingPhrase(JOB_SKILLS[id].name) === skillName[1]);
-    if (skillId) return { targetId: matches[0].id, skillId };
+    if (skillId) return { targetId, skillId };
     return;
   }
-  return { targetId: matches[0].id, approach: Boolean(charge || approach) };
+  return { targetId, approach: Boolean(charge || approach) };
+}
+
+function explicitOpeningSupport(text: string, actorId: string, allies: readonly { id: string; name: string }[], knownSkills: readonly string[]): ToolCall | undefined {
+  const input = openingDeclaration(text);
+  if (!input) return;
+  const id = `opening-support-${actorId}`;
+  if (/^(?:(?:me quedo (?:atras|en mi lugar) sin moverme y )?uso mi accion para esquivar|esquivo)(?: \(dodge\))?$/u.test(input)) {
+    return { id, name: "dodge", args: { actorId } };
+  }
+  const potion = /^(?:(?:me )?(?:tomo|bebo|uso) |(?:le )?doy )(?:una |la )?(.+?)(?: a (.+))?$/u.exec(input);
+  if (potion) {
+    const item = Object.values(CONSUMABLES).find(({ name }) => openingPhrase(name) === potion[1]);
+    const targetId = potion[2] && namedOpeningTarget(potion[2], allies);
+    if (item && (targetId || (!potion[2] && !/^(?:le )?doy /u.test(input)))) {
+      return { id, name: "use_item", args: { actorId, itemId: item.id, ...(targetId && { targetId }) } };
+    }
+  }
+  const heal = /^(?:le )?(?:uso|lanzo|conjuro) (?:el |la )?(.+?) (?:en|a|sobre) (.+)$/u.exec(input);
+  if (heal) {
+    const skillId = knownSkills.find((skill) => !isHostileJobSkill(skill) && openingPhrase(JOB_SKILLS[skill]?.name ?? "") === heal[1]);
+    const targetId = namedOpeningTarget(heal[2], allies);
+    if (skillId && targetId) return { id, name: "use_skill", args: { actorId, skillId, targetId } };
+  }
 }
 
 function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["combat"], nextTurn = false) {
@@ -621,8 +648,10 @@ export class DmAgent {
       }
       if (!openingTargets.size) return;
       for (const { playerId, text } of actions) {
-        if (hasAction(playerId) || !/^(?:(?:me quedo (?:atras|en mi lugar) sin moverme y )?uso mi accion para esquivar|esquivo)(?: \(dodge\))?[.!]?$/u.test(openingPhrase(text))) continue;
-        prepareOpeningAction({ id: `opening-dodge-${playerId}`, name: "dodge", args: { actorId: playerId } }, playerId);
+        const hero = party.find(({ id }) => id === playerId);
+        if (!hero || hero.caido || hero.deathSaves.dead || hasAction(playerId)) continue;
+        const call = explicitOpeningSupport(text, playerId, party, hero.jobSkills);
+        if (call) prepareOpeningAction(call, playerId);
       }
     };
     const needsOpeningResolution = () => !openingResultsReady
