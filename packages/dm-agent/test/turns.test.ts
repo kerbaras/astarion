@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { propose, replay, rngDice, startRun } from "@astarion/engine";
+import type { CanonEvent, Command } from "@astarion/engine";
+import { createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
+import { parseCampaignPackage } from "@astarion/package-schema";
+import { resolveD20Tool } from "../src/d20.js";
+
+const context = { sessionId: "table", actor: "dm" };
+const campaign = {
+  ...parseCampaignPackage(JSON.parse(readFileSync(
+    new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url), "utf8",
+  ))),
+  ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
+};
+
+function fight() {
+  const log: CanonEvent[] = startRun(campaign, 42, context);
+  const record = (command: Command) => {
+    const event = propose(log, command, context, d20Ruleset);
+    log.push(event);
+    return event;
+  };
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "lena", name: "Lena", job: "mago",
+    stats: { FUE: -1, AGI: 2, PER: 1, VIT: 0, INT: 3 },
+    trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston",
+  }, rngDice(() => assert.fail("Character creation does not roll")));
+  assert.equal(created.kind, "character_created");
+  const queen = createMonster("E", { id: "queen", name: "Reina Druida" });
+  const actors: Record<string, Combatant> = {
+    lena: { actorKind: "character", sheet: created.character },
+    queen: { actorKind: "monster", sheet: queen },
+  };
+  record({ type: "set_sheet", playerId: "lena", sheet: created.character });
+  const rolled = record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "lena", isPlayer: true, agi: created.character.stats.AGI },
+    { id: "queen", isPlayer: false, agi: queen.agi, monster: queen },
+  ] } });
+  assert.equal(rolled.type, "rule_resolved");
+  const outcome = rolled.payload.outcome as D20Outcome;
+  assert.equal(outcome.kind, "initiative_rolled");
+  const [first, second] = outcome.entries.map(({ id }) => id);
+  const startTurn = (id: string) => record({ type: "resolve_rule", action: "start_turn", args: { actor: actors[id] } });
+  const nextTurn = () => {
+    const { event } = resolveD20Tool("next_turn", {}, log, replay(log, d20Ruleset), campaign, context.sessionId, record);
+    return (event.payload.outcome as Extract<D20Outcome, { kind: "turn_started" }>).actor.sheet.id;
+  };
+  const turnsStarted = () => log.flatMap((event) => event.type === "turn_started" ? [event.payload.actor] : []);
+  return { log, record, entries: outcome.entries, first, second, startTurn, nextTurn, turnsStarted };
+}
+
+test("a turn the engine started before the session stopped is resumed, not skipped", () => {
+  const { record, entries, first, second, startTurn, nextTurn, turnsStarted } = fight();
+  record({ type: "start_combat", order: entries.map(({ id, total }) => ({ id, initiative: total })) });
+  record({ type: "next_turn" });
+  startTurn(first);
+  record({ type: "next_turn" });
+  assert.equal(nextTurn(), second);
+  assert.deepEqual(turnsStarted(), [first, second]);
+});

@@ -337,16 +337,26 @@ export function resolveD20Tool(
     }
     return killed;
   };
-  /** Advances the engine's turn order, taking out combatants who died since their last turn. */
+  /**
+   * Advances the engine's turn order, taking out combatants who died since their last turn.
+   * A turn the engine started whose start_turn was never resolved is resumed instead of skipped.
+   */
   const takeTurn = (): Combatant | null => {
     const alive = (actor: Combatant) => actor.actorKind === "monster" ? actor.sheet.hp > 0 : !actor.sheet.deathSaves.dead;
     if (!combat.order.some((id) => alive(combatant(id)))) return null;
+    const started = state.sessions.get(sessionId)?.combat?.actor;
+    let pending = started && started !== combat.currentActor ? started : null;
     for (;;) {
-      const turn = record({ type: "next_turn" });
-      if (turn.type !== "turn_started") throw new Error("Se esperaba un turno");
-      const actor = combatant(turn.payload.actor);
+      let id = pending;
+      pending = null;
+      if (!id) {
+        const turn = record({ type: "next_turn" });
+        if (turn.type !== "turn_started") throw new Error("Se esperaba un turno");
+        id = turn.payload.actor;
+      }
+      const actor = combatant(id);
       if (alive(actor)) return actor;
-      record({ type: "leave_combat", id: actor.sheet.id, reason: "dead" });
+      record({ type: "leave_combat", id, reason: "dead" });
     }
   };
   const finish = () => {
