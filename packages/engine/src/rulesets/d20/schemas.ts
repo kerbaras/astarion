@@ -171,6 +171,12 @@ export const moveProposalSchema = z.strictObject({
   action: z.enum(["step", "stand_up"]),
   targetZone: zoneIdSchema.nullable().optional(),
   fearSourceZone: zoneIdSchema.nullable().optional(),
+  engageTargetId: z.string().min(1).optional(),
+});
+
+export const dodgeProposalSchema = z.strictObject({
+  kind: z.literal("dodge"),
+  actor: combatantSchema,
 });
 
 export const attackProposalSchema = z.strictObject({
@@ -180,6 +186,8 @@ export const attackProposalSchema = z.strictObject({
   stat: statIdSchema.nullable().optional(),
   advantage: z.boolean().optional(),
   disadvantage: z.boolean().optional(),
+  engaged: z.boolean().optional(),
+  special: z.boolean().optional(),
 });
 
 export const useSkillProposalSchema = z.strictObject({
@@ -189,6 +197,7 @@ export const useSkillProposalSchema = z.strictObject({
   target: combatantSchema.nullable().optional(),
   targetHasNotActed: z.boolean().optional(),
   targetEngagedWithAlly: z.boolean().optional(),
+  engaged: z.boolean().optional(),
   advantage: z.boolean().optional(),
   disadvantage: z.boolean().optional(),
 });
@@ -238,6 +247,7 @@ export const d20ProposalSchema = z.discriminatedUnion("kind", [
   checkProposalSchema,
   initiativeProposalSchema,
   moveProposalSchema,
+  dodgeProposalSchema,
   attackProposalSchema,
   useSkillProposalSchema,
   useItemProposalSchema,

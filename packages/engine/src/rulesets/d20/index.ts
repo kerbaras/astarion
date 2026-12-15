@@ -8,6 +8,7 @@ import {
   resolveApplyCondition,
   resolveAttack,
   resolveClearCondition,
+  resolveDodge,
   resolveInitiative,
   resolveMove,
   resolveStartTurn,
@@ -17,6 +18,7 @@ import {
 import type {
   AttackOutcome,
   ConditionOutcome,
+  DodgeOutcome,
   InitiativeOutcome,
   MoveOutcome,
   StartTurnOutcome,
@@ -35,6 +37,7 @@ export type D20Outcome =
   | MedicinaReviveOutcome
   | InitiativeOutcome
   | MoveOutcome
+  | DodgeOutcome
   | AttackOutcome
   | UseSkillOutcome
   | UseItemOutcome
@@ -76,6 +79,8 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
         return resolveInitiative(proposal, draw);
       case "move":
         return resolveMove(proposal);
+      case "dodge":
+        return resolveDodge(proposal);
       case "attack":
         return resolveAttack(proposal, draw);
       case "use_skill":
@@ -96,12 +101,14 @@ export * from "./constants.js";
 export * from "./dice.js";
 export * from "./schemas.js";
 export { calcInventorySlots, createMonster } from "./character.js";
+export { combatDistance } from "./combat.js";
 export type { CreateCharacterOutcome, LevelUpOutcome, RestOutcome } from "./character.js";
 export type { CheckOutcome, MedicinaReviveOutcome } from "./checks.js";
 export type {
   AttackOutcome,
   ConditionOutcome,
   DeathSaveOutcome,
+  DodgeOutcome,
   InitiativeEntry,
   InitiativeOutcome,
   MoveOutcome,
