@@ -466,10 +466,13 @@ export class DmAgent {
               const attack = call.name === "attack" ? combatTools.attack.schema.safeParse(call.args).data : undefined;
               const skill = call.name === "use_skill" ? combatTools.use_skill.schema.safeParse(call.args).data : undefined;
               const move = call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
+              const item = call.name === "use_item" ? combatTools.use_item.schema.safeParse(call.args).data : undefined;
+              const revive = call.name === "medicina_revive" ? combatTools.medicina_revive.schema.safeParse(call.args).data : undefined;
+              const actorId = (skill ?? move ?? item)?.actorId ?? revive?.healerId;
               if (attack) result = executeOpeningAction(call, attack.attackerId, attack.targetId);
               else if (skill?.targetId && !canon20?.party.some(({ id }) => id === skill.targetId)) {
                 result = executeOpeningAction(call, skill.actorId, skill.targetId);
-              } else if (opening && move) result = executeOpeningAction(call, move.actorId, undefined);
+              } else if (opening && actorId) result = executeOpeningAction(call, actorId, undefined);
               else if (move && actingPlayers.includes(move.actorId) && !preparedMoves.has(move.actorId)) {
                 preparedMoves.set(move.actorId, call);
                 messages.push({ role: "tool", call, result: {
