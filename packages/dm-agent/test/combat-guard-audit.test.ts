@@ -75,7 +75,25 @@ const revised = [
   ["el cuerpo de [[tomas]] yace inerte sobre la tierra húmeda de la [[southern_dungeon]], estabilizado pero incapaz de reaccionar ante la amenaza que acecha.", "hero_1", "downed", false, "stabilized"],
 ] as const;
 
-for (const [run, rows] of [["baseline", baseline], ["revised", revised]] as const) {
+const stateAware = [
+  ["arremetés con fuerza y tu mandoble impacta de lleno en la [[queen]], abriéndole una herida profunda que la hace retroceder un paso mientras gruñe de dolor.","hero_1","hit",true,""],
+  ["la druida parece tambalearse, pero mantiene su postura amenazante.","hero_1","hit",true,""],
+  ["la sanadora se retira con agilidad hacia la retaguardia, alejándose de la peligrosa [[queen]].","hero_3","retreat",false,""],
+  ["ya estás en la zona más alejada posible, así que no podés retroceder más.","hero_2","dodge",false,""],
+  ["el cuerpo de [[tomas]] yace inerte sobre la piedra fría de la [[southern_dungeon]], apenas aferrando su [[mandoble]] mientras su respiración se vuelve errática.","hero_1","downed",false,""],
+  ["el cuerpo del guerrero yace inerte sobre la piedra fría de la [[southern_dungeon]], apenas aferrando su [[mandoble]] mientras su respiración se vuelve errática.","hero_1","downed",false,""],
+  ["la [[queen]] bloquea cualquier intento de retirada, obligándote a mantenerte firme en tu posición.","hero_3","dodge",true,""],
+  ["ante la imposibilidad de alejarte más, te concentrás en defenderte, esquivando los ataques que puedan venir.","hero_3","dodge",false,""],
+  ["la [[queen]] te mantiene bajo una presión constante y no te permite retroceder, pero lográs ponerte en guardia para esquivar sus ataques.","hero_3","dodge",true,""],
+  ["la [[reina]] te mantiene bajo su mirada, impidiéndote ganar más distancia.","hero_2","dodge",true,""],
+  ["la [[queen]] te mantiene bajo su control, impidiéndote retroceder más allá de su alcance.","hero_1","dodge",true,""],
+  ["la [[queen]] te mantiene bajo su control, impidiéndote retroceder más allá de su alcance.","hero_3","dodge",true,""],
+  ["la [[reina druida]] te mantiene acorralada en el cuerpo a cuerpo y no te permite retroceder, pero lográs ponerte en guardia para esquivar sus próximos ataques.","hero_3","dodge",true,""],
+  ["la vida se le escapa a [[mira]] entre las sombras de la [[southern_dungeon]], mientras la [[queen]] observa con frialdad cómo la sanadora se desploma en el suelo.","hero_3","downed",true,""],
+  ["la vida se le escapa a la sanadora entre las sombras de la [[southern_dungeon]], mientras la [[queen]] observa con frialdad cómo la aliada se desploma en el suelo.","hero_3","downed",true,""],
+] as const;
+
+for (const [run, rows] of [["baseline", baseline], ["revised", revised], ["state-aware", stateAware]] as const) {
   for (const [index, [sentence, addressedId, outcome, remove, status]] of rows.entries()) {
     test(`combat filter audit ${run} #${index + 1}: ${remove ? "remove" : "preserve"}`, () => {
       const records = outcome === "opening" ? opening : outcome === "retreat" ? [moves[addressedId === "hero_2" ? 1 : 2], dodge(addressedId)]
