@@ -115,3 +115,24 @@ test("a hit without movement does not make the target step back or stagger", () 
     assert.equal(result.removed, 1);
   }
 });
+
+test("only the hero who dodged can be narrated as preparing to dodge", () => {
+  const records = [{ kind: "dodged", actorId: "hero_1" }] as const;
+  for (const draft of [
+    "la [[queen]] se prepara para esquivar.",
+    "la [[queen]] se mantiene alerta y se prepara para esquivar los ataques de [[hero_1]].",
+  ]) {
+    const result = combatGuard(draft, records);
+    assert.equal(result.text, undefined, draft);
+    assert.deepEqual([...result.covered ?? []], []);
+  }
+  for (const draft of [
+    "[[hero_1]] se prepara para esquivar a la [[queen]].",
+    "te preparás para esquivar cualquier ataque de la [[queen]].",
+    "te mantenés alerta ante la [[queen]] mientras te preparás para esquivar.",
+  ]) {
+    const result = combatGuard(draft, records);
+    assert.ok(result.text, draft);
+    assert.deepEqual([...result.covered ?? []], [0]);
+  }
+});

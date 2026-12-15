@@ -126,10 +126,12 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
     if ((healed || newRecovery.test(line)) && !heals.some(({ id }) => matchesTarget(id))) return false;
     const critical = /\bgolpe critic[oa]\b/u.test(line);
     if (critical && !landed.some(({ attack }) => attack.critical)) return false;
-    const dodging = !evadedAttack && dodge.test(line);
-    const matchingDodges = dodges.filter((id) => refs.includes(id)
-      || (id === addressedId && !refs.some((ref) => dodges.includes(ref))));
-    if (dodging && !matchingDodges.length) return false;
+    const dodgeMatch = evadedAttack ? null : dodge.exec(line);
+    const dodgeLead = dodgeMatch ? line.slice(0, dodgeMatch.index + dodgeMatch[0].length) : "";
+    const dodgeSubjects = [...dodgeLead.matchAll(/(?:^|[,;]|\b(?:y|pero|mientras|asi que)\b)\s*(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]|\b(?:te (?:preparas|pones|mantenes|concentras)|esquivas)\b/gu)];
+    const dodgeSubject = dodgeSubjects.at(-1)?.[1] ?? addressedId;
+    const matchingDodges = dodges.filter((id) => id === dodgeSubject);
+    if (dodgeMatch && !matchingDodges.length) return false;
     let matchingMoves: typeof moves = [];
     const motionMatch = motion.exec(movementClaim) ?? backstep.exec(movementClaim);
     if (motionMatch && !(partyMoved && /\bavanz\w*\b/u.test(movementClaim) && !away(movementClaim) && !hasImpact)) {
@@ -181,7 +183,7 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
       const { index, toward, deferred } = matchingMoves[0];
       if (!deferred && (away(movementClaim) || closer.test(movementClaim)) && (!toward || refs.includes(toward))) covered.add(index);
     }
-    if (dodging && matchingDodges.length === 1) {
+    if (dodgeMatch && matchingDodges.length === 1) {
       const index = outcomes.findIndex((outcome) => outcome.kind === "dodged" && outcome.actorId === matchingDodges[0]);
       covered.add(index);
     }
