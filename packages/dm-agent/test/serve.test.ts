@@ -462,6 +462,9 @@ for (const [potion, takesPotion, healTarget, healedHero] of [
   ["Tomo una poción de vida.", true, "Tomás", "hero_1"],
   ["Tomo una poción de vida... ¿o la guardo?", false, "Tomás", "hero_1"],
   ["Tomo una poción de vida; o la guardo.", false, "Tomás", "hero_1"],
+  ["Tomo una poción de vida; u opto por guardarla.", false, "Tomás", "hero_1"],
+  ["Tomo una poción de vida.", true, "O'Connor", "hero_1"],
+  ["Tomo una poción de vida.", true, "U'Thant", "hero_1"],
   ...["mí", "mí mismo", "mí misma", "me", "yo"].map((target) => ["Tomo una poción de vida.", true, target, "hero_3"] as const),
 ] as const) test(`text-only opening recovery resolves support declarations: ${potion} Uso curar en ${healTarget}.`, async (t) => {
   let recordedHealTarget: string | undefined;
@@ -483,14 +486,14 @@ for (const [potion, takesPotion, healTarget, healedHero] of [
     },
   });
   const game = await create(3);
-  const tomas = await game.join("Tomás", "guerrero");
+  const warrior = await game.join(healedHero === "hero_1" ? healTarget : "Tomás", "guerrero");
   const lena = await game.join("Lena", "mago");
   const mira = await game.join("Mira", "sanador");
-  await game.act(1, "Voy al sur.", tomas.token);
+  await game.act(1, "Voy al sur.", warrior.token);
   await game.act(1, "Lo sigo.", lena.token);
   await game.act(1, "Voy con ellos.", mira.token);
   await poll(() => game.state(1), ({ turn }) => turn === 2);
-  await game.act(2, "Cargo contra la Reina Druida.", tomas.token);
+  await game.act(2, "Cargo contra la Reina Druida.", warrior.token);
   await game.act(2, potion, lena.token);
   await game.act(2, `Uso curar en ${healTarget}.`, mira.token);
   const resolved = await poll(() => game.state(2), ({ turn }) => turn === 3);

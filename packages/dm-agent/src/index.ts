@@ -123,7 +123,7 @@ const immediateOpeningSuffix = / (?:ahora|en esta ronda)$/u;
 
 function openingDeclaration(text: string) {
   const normalized = openingPhrase(text);
-  if (/[¿?]|\bo\b/u.test(normalized)) return;
+  if (/[¿?]|(?<![\p{L}\p{N}\p{Pc}'’-])[ou](?![\p{L}\p{N}\p{Pc}'’-])/u.test(normalized)) return;
   const input = normalized.split(/[.!;]/u, 1)[0].trim();
   return input && !/\b(?:si|no)\b/u.test(input) ? input : undefined;
 }
