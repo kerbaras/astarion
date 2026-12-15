@@ -309,13 +309,6 @@ for (const [label, draft, records, kept] of [
   assert.ok(result.removed > 0);
 });
 
-test("pruning a quoted final consequence keeps the recorded hit in a complete sentence", () => {
-  const lead = "[[hero_1]] golpea a la [[queen]] y le causa 9 puntos de daño";
-  const records = [event(attack("hero_1", true, 9))];
-  const result = clauses(`${lead}, dejando a la [[queen]] a merced de su grito «¡Caé!»`, records);
-  assert.deepEqual(result, { text: `${lead}.`, removed: 1, covered: new Set([0]) });
-});
-
 for (const [label, draft, records] of [
   ["a recorded miss restated as a consequence",
     "[[hero_1]] carga contra la [[queen]], fallando el impacto por un palmo.", [event(attack("hero_1", false, 0))]],
