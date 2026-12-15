@@ -13,8 +13,9 @@ const forcedMovement = /\b(?:empuj\w*|desplaz\w*|arrastr\w*|derrib\w*|lanz\w+ po
 const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*|ganar (?:mas )?distancia|mantener (?:tu|su) posicion)\b|\b(?:te (?:presiona|tiene) demasiado cerca|te mantiene acorralad\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*)\b/u;
 const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|intent(?:a|as|an|o|aste|aron)|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const generalCombatPressure = /\bla presion del combate (?:le|te) impide\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
-const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
-const away = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u;
+const backstep = /\bpasos? (?:hacia )?atras\b/u;
+const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|trastabill\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
+const away = (text: string) => /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u.test(text) || backstep.test(text);
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
 const impact = /\b(?:impact\w*|aciert\w*|acertas|alcanza\w*|asesta\w*|hiere\w*|herid\w*|sangr\w*|grun\w* de dolor|(?:caus|inflig|sufr|recib)\w* (?:\d+ (?:puntos? de )?)?dano)\b/u;
 const missed = /\b(?:fall[aoe]\w*|err(?:a|an|as|o|aron|ando|aste)|no (?:\w+ ){0,3}(?:impact\w*|alcanz\w*|acert\w*|atacar)|(?:golpe|ataque|proyectil) no llega|(?:se|lo|la) desvi\w*|(?:antes de|sin) (?:lograr )?(?:impactar\w*|hacer dano))\b/u;
@@ -130,8 +131,8 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
       || (id === addressedId && !refs.some((ref) => dodges.includes(ref))));
     if (dodging && !matchingDodges.length) return false;
     let matchingMoves: typeof moves = [];
-    const motionMatch = motion.exec(movementClaim);
-    if (motionMatch && !(partyMoved && /\bavanz\w*\b/u.test(movementClaim) && !away.test(movementClaim) && !hasImpact)) {
+    const motionMatch = motion.exec(movementClaim) ?? backstep.exec(movementClaim);
+    if (motionMatch && !(partyMoved && /\bavanz\w*\b/u.test(movementClaim) && !away(movementClaim) && !hasImpact)) {
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
       const motionSubject = [...movementClaim.slice(0, motionMatch.index).matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
         .filter(([, id]) => combatants.has(id)).at(-1)?.[1];
@@ -140,7 +141,7 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
           || (!hasImpact && !motionSubject))))
         && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
           .every(([, target]) => target === toward)
-        && (!away.test(movementClaim) || delta > 0) && (!closer.test(movementClaim) || delta < 0 || Boolean(toward)));
+        && (!away(movementClaim) || delta > 0) && (!closer.test(movementClaim) || delta < 0 || Boolean(toward)));
       if (!matchingMoves.length) return false;
     }
     for (const [effect, pattern] of conditions) {
@@ -178,7 +179,7 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
     }
     if (matchingMoves.length === 1) {
       const { index, toward, deferred } = matchingMoves[0];
-      if (!deferred && (away.test(movementClaim) || closer.test(movementClaim)) && (!toward || refs.includes(toward))) covered.add(index);
+      if (!deferred && (away(movementClaim) || closer.test(movementClaim)) && (!toward || refs.includes(toward))) covered.add(index);
     }
     if (dodging && matchingDodges.length === 1) {
       const index = outcomes.findIndex((outcome) => outcome.kind === "dodged" && outcome.actorId === matchingDodges[0]);

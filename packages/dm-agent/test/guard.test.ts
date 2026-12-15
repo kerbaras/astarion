@@ -107,3 +107,11 @@ test("damage is not attributed to the recorded target as attacker", () => {
   assert.equal(result.text, "Mira ataca a la Reina Druida y le causa 7 puntos de daño.");
   assert.deepEqual([...result.covered ?? []], [0]);
 });
+
+test("a hit without movement does not make the target step back or stagger", () => {
+  for (const movement of ["la reina da un paso atrás.", "la [[queen]] trastabilla.", "la reina da dos pasos hacia atrás."]) {
+    const result = combatGuard(`${movement} la druida gruñe de dolor.`);
+    assert.equal(result.text, "La druida gruñe de dolor.", movement);
+    assert.equal(result.removed, 1);
+  }
+});
