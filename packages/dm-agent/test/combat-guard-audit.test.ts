@@ -346,3 +346,11 @@ test("an arrival keeps scenery that appears without any clash", () => {
   assert.equal(result.text, draft);
   assert.deepEqual([...result.covered], [0]);
 });
+
+for (const [label, draft, records] of [
+  ["on a dodge-only turn", "una barrera de raíces brota de la nada frente a [[hero_3]]. el musgo cruje.", [dodge("hero_3")]],
+  ["in an attack sentence naming no combatant", "el proyectil se desvía contra un muro de espinas que brota del suelo. el musgo cruje.",
+    [event(attack("hero_2", false, 0))]],
+] as const) test(`combat prose drops a conjured barrier ${label}`, () => {
+  assert.equal(clauses(draft, records).text, "el musgo cruje.");
+});

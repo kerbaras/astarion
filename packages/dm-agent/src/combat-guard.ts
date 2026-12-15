@@ -131,7 +131,8 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       else clauses[clauses.length - 1].text += separator + text;
     }
     const sentence = canonical(body);
-    const clash = attacks.length > 0 && namesCombatant(sentence) && !arrival.test(sentence);
+    const clash = outcomes.some(({ kind }) => kind !== "party_moved") && !arrival.test(sentence)
+      && (namesCombatant(sentence) || checkableClaims.some((claim) => sentence.search(claim) >= 0));
     if (unrecordedEffect(canonical(clauses[0].text), true, clash)) return undefined;
     let kept = clauses[0].text;
     let dropped = 0;
