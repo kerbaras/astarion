@@ -291,11 +291,16 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       const loss = hpLoss.some((match) => match.index + match[0].length === quantity.index + quantity[0].length);
       if (!landed.some(({ attack: { target, damage } }) => (kind === "dano" || loss ? damage : target.sheet.hp) === amount)) return false;
     }
+    const conditionClaimed = (condition: unknown) => conditions.some(([id, pattern]) => id === condition && pattern.test(line));
     const attackCovered = (index: number) => {
       const outcome = outcomes[index];
+      if (outcome.kind === "acted") {
+        return line.includes(normalize(outcome.preset.name)) && outcome.effects.every(({ stat, op, targetId, value }) =>
+          stat === "hp" ? op === "sub" && targetId === outcome.target.sheet.id : stat === "condition" && op !== "sub" && conditionClaimed(value));
+      }
       return outcome.kind !== "skill_used" || (line.includes(normalize(JOB_SKILLS[outcome.skillId].name))
         && !outcome.clearedConditions && !outcome.healed
-        && (!outcome.appliedCondition || conditions.some(([id, pattern]) => id === outcome.appliedCondition && pattern.test(line))));
+        && (!outcome.appliedCondition || conditionClaimed(outcome.appliedCondition)));
     };
     const damageClaims = [...line.matchAll(damageAmount), ...hpLoss].sort((a, b) => a.index - b.index);
     const claimedHits = new Set<number>();
