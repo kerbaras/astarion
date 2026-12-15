@@ -113,22 +113,24 @@ function withoutTurnPrompts(text: string) {
     .replace(/(?:^|(?<=[.!?])\s+)es el turno de\b[^.!?]*[.!]?/giu, "").trim();
 }
 
-function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["combat"]) {
+function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["combat"], nextTurn = false) {
+  const advice = (obstacle: string, option: string) =>
+    `${obstacle} ${nextTurn ? `En tu próximo turno, ${option[0].toLowerCase()}${option.slice(1)}` : option}`;
   if (/movimiento del turno/i.test(error)) {
-    return "No hay tiempo para dar otro paso. Todavía podés actuar desde donde estás.";
+    return advice("No hay tiempo para dar otro paso.", "Podés buscar una abertura desde donde estás.");
   }
   if (/out of (?:range|reach)|fuera de alcance/i.test(error)) {
     return combat?.movementUsed
-      ? "El golpe no llega hasta ahí. Probá algo que alcance desde donde estás."
-      : "El objetivo queda fuera de tu alcance. Podés acercarte o intentar algo a distancia.";
+      ? advice("El golpe no llega hasta ahí.", "Probá algo que alcance desde donde estás.")
+      : advice("El objetivo queda fuera de tu alcance.", "Podés acercarte o intentar algo a distancia.");
   }
   if (/no hay adversario canónico|no está vivo en la ubicación/i.test(error)) {
-    return "No hay un adversario al que enfrentar acá. Podés buscarlo en otro lugar.";
+    return advice("No hay un adversario al que enfrentar acá.", "Podés buscarlo en otro lugar.");
   }
   if (/not enough MP/i.test(error)) {
-    return "No te queda energía para ese conjuro. Probá un ataque que no dependa de la magia.";
+    return advice("No te queda energía para ese conjuro.", "Probá un ataque que no dependa de la magia.");
   }
-  return "No encontrás una oportunidad para esa maniobra. Podés intentar otra táctica.";
+  return advice("No encontrás una oportunidad para esa maniobra.", "Podés intentar otra táctica.");
 }
 
 function entities(state: Projection, monsters: NarrationEntity[] = []): Map<string, NarrationEntity> {
@@ -305,6 +307,7 @@ export class DmAgent {
     const playerSheet = canon20?.party.find(({ id }) => id === addressed?.playerId);
     const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
     const managedMonster = canon20?.combat.monsters.find(({ id }) => id === managedActor);
+    const managedHero = Boolean(managedActor && !managedMonster);
     const combatNow = () => {
       const latest = this.canon.read();
       return d20Canon(replay(latest), latest, this.context.sessionId, this.campaign);
@@ -313,6 +316,7 @@ export class DmAgent {
     const managed = managedActor
       ? "\nLa mesa anuncia el próximo turno: no digas a quién le toca, no hagas preguntas ni llames next_turn. No narres acciones que todavía no resolvió una herramienta."
         + (managedMonster ? "\nVos controlás al monstruo del turno. Elegí su objetivo y resolvé sus ataques o su movimiento con herramientas; no delegues la decisión a la mesa." : "")
+        + (managedHero ? "\nSi una maniobra sigue sin resolverse al cerrar la narración, ofrecé la alternativa para el próximo turno del héroe, no para este." : "")
       : "";
     const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}${actions ? `\n${sharedRoundInstructions}` : ""}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
@@ -372,7 +376,7 @@ export class DmAgent {
         }
       }
       if (managedActor) narration = withoutTurnPrompts(narration);
-      if (managedActor && !managedMonster && unresolvedManeuvers.size) {
+      if (managedHero && unresolvedManeuvers.size) {
         const obstacle = [...unresolvedManeuvers.values()].at(-1)!;
         const option = obstacle.slice(obstacle.indexOf(". ") + 2);
         if (!narration.toLowerCase().includes(option.toLowerCase())) narration += ` ${option}`;
@@ -392,6 +396,9 @@ export class DmAgent {
       if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
+      }
+      if (managedHero && unresolvedManeuvers.size && /(?:todavía podés|en este turno,? podés)/iu.test(draft)) {
+        return { error: "Ofrecé la alternativa para el próximo turno del héroe, no para este." } as const;
       }
       return guardNarration(draft, narrationEntities(), declared, sharedActors);
     };
@@ -500,7 +507,7 @@ export class DmAgent {
             unresolvedManeuvers.delete(call.name);
             messages.push({ role: "tool", call, result });
           } else {
-            const obstacle = describeRejection(result.error, d20 ? combatNow().combat : undefined);
+            const obstacle = describeRejection(result.error, d20 ? combatNow().combat : undefined, managedHero);
             rejections.set(result.error, obstacle);
             if (Object.hasOwn(combatTools, call.name)) unresolvedManeuvers.set(call.name, obstacle);
             messages.push({ role: "tool", call, result: { ok: false, error: obstacle } });

@@ -443,6 +443,9 @@ test("a rejected second movement is narrated as an obstacle with a remaining opt
   const narration = resolved.narration.find(({ playerId }: { playerId?: string }) => playerId === seat.playerId).text;
   assert.doesNotMatch(narration, /usó el movimiento|utilizó su movimiento/i);
   assert.match(narration, /desde (ahí|donde estás)/i);
+  assert.notEqual(resolved.combat.currentActor, seat.playerId);
+  assert.match(narration, /en tu próximo turno/i);
+  assert.doesNotMatch(narration, /todavía podés|en este turno/i);
 });
 
 test("audit write failures do not break requests or game resolution", async (t) => {
