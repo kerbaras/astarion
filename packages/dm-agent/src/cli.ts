@@ -41,16 +41,25 @@ async function main() {
       const events = log.read();
       return d20Canon(replay(events), events, agent.context.sessionId, agent.campaign);
     };
-    const showCombat = () => {
-      const { combat, party } = view();
+    const showDefeat = ({ combat, party }: ReturnType<typeof view>) => {
+      if (combat.active || !party.some(({ id, hp }) => id === playerId && hp === 0)) return false;
+      console.log(`[derrota] ${playerName} quedó fuera de combate. La partida terminó. Usá un archivo nuevo para volver a jugar.`);
+      return true;
+    };
+    const showCombat = ({ combat, party }: ReturnType<typeof view>) => {
       if (!combat.active) return;
       const actors = [...party, ...combat.monsters].filter(({ id }) => combat.initiative.includes(id));
       const current = actors.find(({ id }) => id === combat.currentActor);
       console.log(`[combate] Turno: ${current?.name ?? "—"}. ${actors.map(({ name, hp, maxHp, zone }) =>
         `${name}: ${hp}/${maxHp} PV (${zone.replaceAll("_", " ")})`).join(" · ")}`);
     };
+    const initial = view();
+    if (showDefeat(initial)) {
+      console.log(`[estado] ${textSnapshot(log)}`);
+      return;
+    }
     console.log(`La aventura d20 está lista (${provider}/${modelName}). Jugás como ${playerName}. Contá qué hacés o escribí /salir.`);
-    showCombat();
+    showCombat(initial);
     const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
     try {
       for await (const line of input) {
@@ -71,11 +80,13 @@ async function main() {
             console.log(`[tool] ${call.name} ${JSON.stringify(call.args)} → ${JSON.stringify(result)}`);
           } : undefined);
           console.log(`DM> ${narration}`);
-          showCombat();
         } catch (error) {
           console.error(`No se pudo completar el turno: ${error instanceof Error ? error.message : "error desconocido"}`);
           process.exitCode = 1;
         }
+        const current = view();
+        if (showDefeat(current)) break;
+        showCombat(current);
       }
     } finally {
       input.close();

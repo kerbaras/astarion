@@ -23,7 +23,10 @@ Jugás como Ana, una guerrera de nivel 1 con mandoble y una poción de vida. No 
 falta crear una ficha. El modelo no puede escribir en SQLite: propone por
 herramientas; el motor tira, valida y registra las acciones aceptadas. Las
 consultas y los rechazos no son canon. Durante el combate, `[combate]` muestra
-de quién es el turno, los puntos de vida y las zonas.
+de quién es el turno, los puntos de vida y las zonas. Si Ana cae a 0 puntos de
+vida y no queda nadie en pie de su lado, la partida termina en derrota (no
+significa que Ana haya muerto). El archivo se puede reproducir, pero para jugar
+otra partida hay que usar un archivo nuevo.
 
 ## Prueba breve
 

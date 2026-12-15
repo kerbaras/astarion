@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { replay } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -269,6 +271,52 @@ test("text play provisions a solo d20 hero who can check, fight and replay the r
     } finally {
       reopened.close();
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("text play reports terminal defeat when reopening a run where Ana lost her solo fight", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-text-defeat-"));
+  const path = join(dir, "defeat.sqlite");
+  try {
+    const log = new SqliteCanonLog(path, d20Ruleset);
+    let snapshot: string;
+    try {
+      const model = new Script([]);
+      const { agent, playerId } = startTextSession(log, model, 42);
+      const setupContext = { ...agent.context, actor: "arranque" };
+      const hero = characterSheetSchema.parse(log.project().party.get(playerId)?.sheet);
+      log.record({ type: "set_sheet", playerId, sheet: { ...hero, hp: 1, zone: "cuerpo_a_cuerpo" } }, setupContext);
+      log.record({ type: "move_party", locationId: "southern_dungeon" }, setupContext);
+      const view = () => d20Canon(log.project(), log.read(), agent.context.sessionId, agent.campaign);
+      const turn = async (reply: Reply) => {
+        model.replies.push(reply, say("la pelea sigue."));
+        await agent.turn({ playerId, mode: "combate", text: "Sigo." }, (_call, result) => assert.equal(result.ok, true));
+      };
+      await turn(call("start_combat", { participants: [playerId, "queen"] }));
+      for (let i = 0; view().combat.active && i < 8; i++) {
+        if (view().combat.currentActor === "queen") {
+          await turn(call("attack", { attackerId: "queen", targetId: playerId }));
+        }
+        if (view().combat.active) await turn(call("next_turn", {}));
+      }
+      assert.equal(view().combat.active, false);
+      assert.equal(view().party[0]?.hp, 0);
+      assert.equal(view().party[0]?.deathSaves.dead, false);
+      snapshot = textSnapshot(log);
+    } finally {
+      log.close();
+    }
+    const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    const play = spawnSync(process.execPath, [cli, "play", "--log", path], {
+      encoding: "utf8", env: { ...process.env, GEMINI_API_KEY: "unused" }, input: "Me levanto.\n",
+      timeout: 5000,
+    });
+    assert.equal(play.status, 0, play.stderr);
+    assert.match(play.stdout, /^\[derrota\].*La partida terminó/m);
+    assert.doesNotMatch(play.stdout, /^Ana>/m);
+    assert.equal(play.stdout.trimEnd().split("\n").at(-1), `[estado] ${snapshot}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
