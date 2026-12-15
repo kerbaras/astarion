@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +47,21 @@ test("partial DM and player usage from a failed session counts toward batch spen
   assert.deepEqual(report.errors[0].usd, { dm: 60, players: 60 });
   assert.equal(report.errors[0].usage.dm.inputTokens, 240_000_000);
   assert.equal(report.errors[0].usage.players.inputTokens, 240_000_000);
+});
+
+test("logs without player rolls keep the fingerprint recorded before rolls existed", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-fingerprint-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = new SqliteCanonLog(join(dir, "run.sqlite"), d20Ruleset);
+  log.initialize(campaign, 42, { sessionId: "sim", actor: "test" });
+  const state = log.project();
+  log.close();
+  const { rolls, ...before } = state;
+  assert.equal(rolls.size, 0);
+  const recorded = createHash("sha256")
+    .update(JSON.stringify(before, (_key, value: unknown) => value instanceof Map ? [...value] : value))
+    .digest("hex");
+  assert.equal(fingerprint(state), recorded);
 });
 
 test("replay fails if a reported session log is absent", (t) => {
