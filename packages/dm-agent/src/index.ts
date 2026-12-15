@@ -49,6 +49,7 @@ Combiná los intentos sobre un mismo objeto sin resolver dos veces el mismo camb
 Sin un move_party confirmado, el grupo sigue en canon.here: no narres que partió, dejó atrás ese lugar ni llegó a otro. Indicar un rumbo o prepararse para viajar no equivale a partir.
 Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
 Un ataque o un conjuro ofensivo ya declarado inicia el enfrentamiento: usá attack o use_skill contra el adversario en esta misma ronda, sin pedir confirmación ni esperar la iniciativa. Proponé todas las acciones hostiles declaradas, una por héroe; el orden normal de turnos empieza después. Resolvé el viaje o las pruebas de exploración que deban ocurrir antes del ataque primero. Si el héroe pide cargar o acercarse antes de atacar, proponé combat_move antes de su ataque; el movimiento queda preparado para cuando arranque el combate.
+Una maniobra preparada todavía no sucedió. Proponé las demás acciones de la ronda; cuando terminen las propuestas, vas a recibir los resultados definitivos antes de narrar.
 Para un enfrentamiento sin ataque declarado, start_combat deja una transición pendiente; incluí a los héroes disponibles. No juegues turnos de iniciativa ni preguntes cómo empezar el combate: la mesa anuncia a quién le toca.`;
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
@@ -346,8 +347,8 @@ export class DmAgent {
     let openingOrder: string[] = [];
     const openedWith = new Set<string>();
     const openingMoves = new Set<string>();
-    const preparedMoves = new Map<string, ToolCall>();
-    const preparedResults: string[] = [];
+    const openingTargets = new Set<string>();
+    const preparedManeuvers: { call: ToolCall; actorId: string }[] = [];
     const unresolvedManeuvers = new Map<string, string>();
     const completeTurn = (narration: string) => {
       if (opening && combatNow().combat.active) {
@@ -394,39 +395,23 @@ export class DmAgent {
       }
       return guardNarration(draft, narrationEntities(), declared, sharedActors);
     };
-    const executeOpeningAction = (call: ToolCall, actorId: string, targetId: string | undefined): ToolResult => {
+    const prepareOpeningAction = (call: ToolCall, actorId: string, targetId?: string): ToolResult => {
       if (!actingPlayers.includes(actorId)) return { ok: false, error: "Ese héroe no declaró una acción" };
-      const current = combatNow();
-      if (targetId && current.party.some(({ id }) => id === targetId)) {
-        return { ok: false, error: "Elegí a un adversario" };
-      }
-      if (!opening) {
-        if (!targetId) return { ok: false, error: "Falta un adversario para empezar el enfrentamiento" };
-        const participants = [...new Set([
-          ...current.party.filter(({ deathSaves }) => !deathSaves.dead).map(({ id }) => id),
-          ...(pendingCombat ? combatTools.start_combat.schema.parse(pendingCombat.args).participants : []),
-          targetId,
-        ])];
-        const start = { id: "opening-combat", name: "start_combat", args: { participants } };
-        const started = this.#execute(start, confirmedDeath, actingPlayers, true);
-        trace?.(start, started);
-        if (!started.ok) return started;
-        opening = true;
-        openingOrder = combatNow().combat.initiative;
-        pendingCombat = undefined;
-        for (const [id, move] of preparedMoves) {
-          const result = executeOpeningAction(move, id, undefined);
-          trace?.(move, result);
-          if (result.ok) {
-            preparedResults.push(`El movimiento preparado de [[${id}]] se realizó.`);
-          } else {
-            const obstacle = describeRejection(result.error, combatNow().combat);
-            rejections.set(result.error, obstacle);
-            preparedResults.push(`El movimiento preparado de [[${id}]] no sucedió. ${obstacle}`);
-          }
+      if (targetId) {
+        const { party } = combatNow();
+        if (party.some(({ id }) => id === targetId)) return { ok: false, error: "Elegí a un adversario" };
+        try {
+          const participants = [...party.filter(({ deathSaves }) => !deathSaves.dead).map(({ id }) => id), targetId];
+          prepareCombatRoster({ participants }, replay(this.canon.read()), this.campaign, this.context.sessionId);
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : "Participantes inválidos" };
         }
-        preparedMoves.clear();
+        openingTargets.add(targetId);
       }
+      preparedManeuvers.push({ call, actorId });
+      return { ok: true, value: "Maniobra preparada, aún no realizada." };
+    };
+    const executeOpeningAction = (call: ToolCall, actorId: string): ToolResult => {
       const used = call.name === "combat_move" ? openingMoves : openedWith;
       if (used.has(actorId)) return { ok: false, error: call.name === "combat_move"
         ? "Ya usó el movimiento del turno" : "No le quedan acciones en este turno" };
@@ -434,10 +419,41 @@ export class DmAgent {
       if (result.ok) used.add(actorId);
       return result;
     };
+    const resolveOpening = () => {
+      const { party } = combatNow();
+      const participants = [...new Set([
+        ...party.filter(({ deathSaves }) => !deathSaves.dead).map(({ id }) => id),
+        ...(pendingCombat ? combatTools.start_combat.schema.parse(pendingCombat.args).participants : []),
+        ...openingTargets,
+      ])];
+      const start = { id: "opening-combat", name: "start_combat", args: { participants } };
+      const started = this.#execute(start, confirmedDeath, actingPlayers, true);
+      trace?.(start, started);
+      openingTargets.clear();
+      if (!started.ok) {
+        const obstacle = describeRejection(started.error);
+        rejections.set(started.error, obstacle);
+        messages.push({ role: "user", text: `No se realizaron las maniobras preparadas. ${obstacle}` });
+        return;
+      }
+      opening = true;
+      openingOrder = combatNow().combat.initiative;
+      pendingCombat = undefined;
+      const results = preparedManeuvers.map(({ call, actorId }) => {
+        const result = executeOpeningAction(call, actorId);
+        trace?.(call, result);
+        if (result.ok) return { actorId, name: call.name, ok: true, event: result.event };
+        const obstacle = describeRejection(result.error, combatNow().combat);
+        rejections.set(result.error, obstacle);
+        return { actorId, name: call.name, ok: false, error: obstacle };
+      });
+      messages.push({ role: "user", text: `Resultados definitivos de la apertura: ${JSON.stringify(results)}` });
+    };
     const toolRounds = 6;
     let actionReminder = false;
     for (let round = 0; round <= toolRounds; round++) {
-      const narrationOnly = round === toolRounds;
+      if (round === toolRounds && openingTargets.size) resolveOpening();
+      const narrationOnly = opening || round === toolRounds;
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
@@ -469,22 +485,15 @@ export class DmAgent {
               const item = call.name === "use_item" ? combatTools.use_item.schema.safeParse(call.args).data : undefined;
               const revive = call.name === "medicina_revive" ? combatTools.medicina_revive.schema.safeParse(call.args).data : undefined;
               const actorId = (skill ?? move ?? item)?.actorId ?? revive?.healerId;
-              if (attack) result = executeOpeningAction(call, attack.attackerId, attack.targetId);
+              if (attack) result = prepareOpeningAction(call, attack.attackerId, attack.targetId);
               else if (skill?.targetId && !canon20?.party.some(({ id }) => id === skill.targetId)) {
-                result = executeOpeningAction(call, skill.actorId, skill.targetId);
-              } else if (opening && actorId) result = executeOpeningAction(call, actorId, undefined);
-              else if (move && actingPlayers.includes(move.actorId) && !preparedMoves.has(move.actorId)) {
-                preparedMoves.set(move.actorId, call);
-                messages.push({ role: "tool", call, result: {
-                  ok: true, value: "Movimiento preparado, aún no realizado. Proponé el ataque declarado para iniciar el enfrentamiento.",
-                } });
-                continue;
-              }
-              else result = this.#execute(call, confirmedDeath, actingPlayers, opening && call.name === "request_check");
+                result = prepareOpeningAction(call, skill.actorId, skill.targetId);
+              } else if (actorId && (move || openingTargets.size)) result = prepareOpeningAction(call, actorId);
+              else result = this.#execute(call, confirmedDeath, actingPlayers);
             } else {
               result = this.#execute(call, confirmedDeath, actingPlayers);
             }
-            trace?.(call, result);
+            if (!result.ok || preparedManeuvers.at(-1)?.call !== call) trace?.(call, result);
           }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
           if (result.ok) {
@@ -497,7 +506,10 @@ export class DmAgent {
             messages.push({ role: "tool", call, result: { ok: false, error: obstacle } });
           }
         }
-        if (preparedResults.length) messages.push({ role: "user", text: preparedResults.splice(0).join(" ") });
+        continue;
+      }
+      if (openingTargets.size) {
+        resolveOpening();
         continue;
       }
       if (managedActor && !actionReminder && !narrationOnly) {

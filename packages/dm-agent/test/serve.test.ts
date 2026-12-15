@@ -334,6 +334,37 @@ test("healing and potions resolve when another hero opens combat first", async (
   assert.ok(resolved.party[2].mp < resolved.party[2].maxMp);
 });
 
+test("distinct adversaries declared in separate tool replies join the same opening combat", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (!actions) return { text: "el combate continúa." };
+      if (messages.length === 1) return { calls: [
+        { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "guard", name: "declare_fact", args: { id: "guard", name: "Centinela", kind: "npc", locationId: "southern_dungeon" } },
+        { id: "approach", name: "combat_move", args: { actorId: "hero_1", action: "step", targetZone: "cuerpo_a_cuerpo" } },
+        { id: "swing", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
+      ] };
+      if (!messages.some((message) => message.role === "tool" && message.call.id === "spell")) {
+        return { calls: [{ id: "spell", name: "use_skill", args: { actorId: "hero_2", skillId: "proyectil_arcano", targetId: "guard" } }] };
+      }
+      return { text: "[[hero_1]] enfrenta a [[queen]] y [[hero_2]] dirige su conjuro al [[guard]]." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Voy al sur y cargo contra la reina.", first.token);
+  await game.act(1, "Lanzo proyectil arcano contra el centinela.", second.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.deepEqual(audit.filter(({ event, playerId, name }) =>
+    event === "tool" && !playerId && ["start_combat", "attack", "use_skill"].includes(String(name)))
+    .map(({ name, ok }) => [name, ok]), [["start_combat", true], ["attack", true], ["use_skill", true]]);
+  assert.ok(resolved.combat.initiative.includes("queen"));
+  assert.ok(resolved.combat.initiative.includes("guard"));
+  assert.ok(resolved.party[1].mp < resolved.party[1].maxMp);
+});
+
 test("combat narration leaves monster decisions to the DM and addresses the next hero", async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages) {
