@@ -98,6 +98,10 @@ export class MultiplayerGame {
     };
   }
 
+  get finished() {
+    return this.#phase === "finished";
+  }
+
   submit(token: string | undefined, turn: number, text: string) {
     const seat = this.#seats.find((entry) => entry.token === token);
     if (!seat) throw new GameError(401, "Supply your player token as a Bearer credential.");

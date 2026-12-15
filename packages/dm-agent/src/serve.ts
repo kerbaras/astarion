@@ -97,7 +97,9 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
         if (method === "POST") {
           if (bearer(request) !== options.hostToken) throw new GameError(401, "Supply the host token as a Bearer credential.");
           const { size } = await body(request, createInput);
-          if (games.size >= 8) throw new GameError(503, "This playtest server has reached its game limit.");
+          if ([...games.values()].filter((game) => !game.finished).length >= 8) {
+            throw new GameError(503, "This playtest server has reached its game limit.");
+          }
           const game = new MultiplayerGame(model, options.seed, size, options.timeoutMs, audit);
           games.set(game.id, game);
           gameId = game.id;

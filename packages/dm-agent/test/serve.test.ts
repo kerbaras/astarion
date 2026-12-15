@@ -118,6 +118,26 @@ test("audit write failures do not break requests or game resolution", async (t) 
   assert.equal(resolved.narration.length, 2);
 });
 
+test("finished games stay readable without using an active game slot", async (t) => {
+  const { create, request } = await setup(t, {
+    async generate(_system, messages) {
+      if (!messages.some(({ role }) => role === "tool")) {
+        return { calls: [{ id: "gate", name: "advance_beat", args: { beatId: "gate" } }] };
+      }
+      return { text: "llegás al final de la aventura." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Beto", "asesino");
+  await game.act(1, "Avanzo al hito final.", first.token);
+  await game.act(1, "Te sigo.", second.token);
+  await poll(() => game.state(), ({ phase }) => phase === "finished");
+  for (let i = 0; i < 8; i++) await create();
+  await request("/games", 503, { size: 2 }, hostToken);
+  assert.equal((await game.state()).phase, "finished");
+});
+
 test("initiative accepts only the current hero and the DM takes monster turns", async (t) => {
   const { create } = await setup(t, {
     async generate(_system, messages) {
