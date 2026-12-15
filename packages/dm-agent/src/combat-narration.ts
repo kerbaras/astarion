@@ -15,7 +15,7 @@ function damage(points: number) {
 function attackResult(outcome: AttackOutcome, voseo: boolean) {
   const { target, damage: points, hit, targetDowned, critical } = outcome;
   if (!hit) return voseo ? "fallás" : "falla";
-  const result = `le causa ${damage(points)}${critical ? " con un golpe crítico" : ""}`;
+  const result = `le ${voseo ? "causás" : "causa"} ${damage(points)}${critical ? " con un golpe crítico" : ""}`;
   if (targetDowned) return `${result}. ${target.sheet.name} ${target.actorKind === "monster" ? "queda fuera de combate" : "ya no puede actuar"}`;
   return result;
 }

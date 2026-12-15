@@ -795,9 +795,9 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
   assert.deepEqual(results, [true, false, true, true]);
 });
 
-function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone: typeof heroZone | "lejos" = heroZone) {
+function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone: typeof heroZone | "lejos" = heroZone, seed = 42) {
   const log = disposableD20Log();
-  log.initialize(d20Campaign, 42, context);
+  log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   const created = d20Ruleset.resolve({
     kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
@@ -1010,7 +1010,7 @@ test("a deferred engagement is narrated as closing the distance, not entering me
 });
 
 test("a resolved weapon attack only narrates its recorded effects", async () => {
-  using log = queenAtRange("cuerpo_a_cuerpo");
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const model = new Script([
     call("attack", { attackerId: "ana", targetId: "queen" }),
     say("tu golpe alcanza a [[queen]], logrando que retroceda un paso. el golpe parece haberla desestabilizado."),
@@ -1021,8 +1021,9 @@ test("a resolved weapon attack only narrates its recorded effects", async () => 
   const attack = log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === "attack");
   assert.equal(attack?.type, "rule_resolved");
   const outcome = attack.payload.outcome as { hit: boolean; damage: number };
+  assert.ok(outcome.hit);
   assert.doesNotMatch(narration, /retroced|desestabiliz/i);
-  assert.match(narration, outcome.hit ? new RegExp(`Reina Druida.*${outcome.damage} puntos? de daño`) : /Reina Druida y fallás/);
+  assert.match(narration, new RegExp(`Reina Druida y le causás ${outcome.damage} puntos? de daño`));
 });
 
 test("a monster's recorded movement uses natural Spanish without a zone ID", async () => {
