@@ -6,8 +6,10 @@ import type { Ruleset } from "./ruleset.js";
 
 export class SqliteCanonLog {
   readonly #db: DatabaseSync;
+  readonly #ruleset?: Ruleset;
 
-  constructor(path: string) {
+  constructor(path: string, ruleset?: Ruleset) {
+    this.#ruleset = ruleset;
     this.#db = new DatabaseSync(path);
     try {
       this.#db.exec(`
@@ -40,8 +42,8 @@ export class SqliteCanonLog {
     });
   }
 
-  project() {
-    return replay(this.read());
+  project(ruleset: Ruleset | undefined = this.#ruleset) {
+    return replay(this.read(), ruleset);
   }
 
   initialize(campaign: unknown, seed: number, context: EventContext): CanonEvent[] {
@@ -51,7 +53,7 @@ export class SqliteCanonLog {
     });
   }
 
-  record(command: Command, context: EventContext, ruleset?: Ruleset): CanonEvent {
+  record(command: Command, context: EventContext, ruleset: Ruleset | undefined = this.#ruleset): CanonEvent {
     return this.#append((log) => [propose(log, command, context, ruleset)])[0];
   }
 

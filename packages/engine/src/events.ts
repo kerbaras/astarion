@@ -46,10 +46,11 @@ const safeJson = z.unknown()
   .refine((value) => !hasProtoKey(value), { message: "JSON must not contain a __proto__ key" })
   .pipe(z.json());
 const resolveRule = z.strictObject({
-  action: z.enum(["request_check", "attack", "apply_damage", "start_combat", "next_turn"]),
-  args: z.record(z.string(), safeJson),
+  action: z.string().trim().min(1).max(64),
+  args: z.unknown()
+    .refine((value) => !hasProtoKey(value), { message: "JSON must not contain a __proto__ key" })
+    .pipe(z.record(z.string(), safeJson)),
 });
-
 const sheetSchema = z.unknown()
   .refine((value) => !hasProtoKey(value), { message: "Sheet must not contain a __proto__ key" })
   .pipe(z.record(z.string(), z.json()));

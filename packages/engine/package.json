@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./dist/src/index.js", "./sqlite": "./dist/src/sqlite.js" },
+  "exports": {
+    ".": "./dist/src/index.js",
+    "./sqlite": "./dist/src/sqlite.js",
+    "./rulesets/d20": "./dist/src/rulesets/d20/index.js"
+  },
   "dependencies": { "@astarion/package-schema": "workspace:*", "zod": "^4.6.7" }
 }

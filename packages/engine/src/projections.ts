@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import { locationTemplateSchema } from "@astarion/package-schema";
 import { eventSchema } from "./events.js";
 import type { CanonEvent, RunStarted } from "./events.js";
 import { draw } from "./rng.js";
 import type { Draw } from "./rng.js";
+import type { Ruleset } from "./ruleset.js";
 
 type Snapshot = RunStarted["payload"];
 type Location = Snapshot["locations"][number] & { visited: boolean };
@@ -75,7 +77,7 @@ export function createLocation(run: Snapshot, slot: Snapshot["slots"][number], i
   return { rng, location: { ...coordinates, ...locationTemplateSchema.parse(value) } };
 }
 
-export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStarted>) {
+export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStarted>, ruleset?: Ruleset) {
   const { run, world } = state;
   let expectedDraws: Draw[] = [];
   if (event.type !== "location_instantiated" && state.nextSlotIndex !== run.slots.length) {
@@ -139,10 +141,27 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
       if (kind === "npc") world.npcs.set(id, { id, name, locationId, goals: [], secrets: [], alive: true });
       break;
     }
-    case "rule_resolved":
-      expectedDraws = event.rng.map(({ bound }, offset) => draw(run.seed, state.nextDrawIndex + offset, bound));
+    case "rule_resolved": {
+      if (ruleset) {
+        if (ruleset.id !== run.ruleset.id || ruleset.version !== run.ruleset.version) {
+          throw new Error("No matching ruleset is configured");
+        }
+        const draws: Draw[] = [];
+        const recomputed = ruleset.resolve({ action: event.payload.action, args: event.payload.args }, (bound) => {
+          const next = draw(run.seed, state.nextDrawIndex + draws.length, bound);
+          draws.push(next);
+          return next.value;
+        });
+        if (!isDeepStrictEqual(recomputed, event.payload.outcome)) {
+          throw new Error(`Rule replay mismatch at event ${event.seq}`);
+        }
+        expectedDraws = draws;
+      } else {
+        expectedDraws = event.rng.map(({ bound }, offset) => draw(run.seed, state.nextDrawIndex + offset, bound));
+      }
       state.ruleResults.push({ seq: event.seq, result: event.payload });
       break;
+    }
     case "dice_rolled": {
       const { count, sides } = event.payload;
       expectedDraws = Array.from({ length: count }, (_, i) => draw(run.seed, state.nextDrawIndex + i, sides));
@@ -205,7 +224,7 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
   state.sessions.set(event.sessionId, session);
 }
 
-export function replay(log: readonly unknown[]): Projection {
+export function replay(log: readonly unknown[], ruleset?: Ruleset): Projection {
   const first = eventSchema.parse(log[0]);
   if (first.type !== "run_started" || first.seq !== 1 || first.rng.length !== 0) {
     throw new Error("Canon must start with an unrolled run_started event at sequence 1");
@@ -216,7 +235,7 @@ export function replay(log: readonly unknown[]): Projection {
     if (event.type === "run_started" || event.seq !== state.seq + 1) {
       throw new Error(`Unexpected event or sequence: ${event.type} at ${event.seq}`);
     }
-    applyEvent(state, event);
+    applyEvent(state, event, ruleset);
   }
   if (state.nextSlotIndex !== state.run.slots.length) {
     throw new Error("Canon log is missing procedural locations");
