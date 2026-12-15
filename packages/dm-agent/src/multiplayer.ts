@@ -5,7 +5,7 @@ import type { D20Outcome, D20Proposal, JobId } from "@astarion/engine/rulesets/d
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { resolveD20Tool } from "./d20.js";
 import { d20Canon, DmAgent } from "./index.js";
-import type { DmModel } from "./index.js";
+import type { DmModel, DmTurn } from "./index.js";
 import { loadDemoCampaign } from "./text-session.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
@@ -182,10 +182,9 @@ export class MultiplayerGame {
     this.#say("table", text);
   }
 
-  async #narrate(playerId: string, text: string, combat: boolean) {
-    const narration = await this.#dm.turn({
-      playerId, text, mode: combat ? "combate" : "exploracion", autoAdvanceCombat: combat, stopAtCombatStart: !combat,
-    }, (call, result) => this.audit({
+  async #narrate(turn: DmTurn) {
+    const playerId = "playerId" in turn ? turn.playerId : undefined;
+    const narration = await this.#dm.turn(turn, (call, result) => this.audit({
       event: "tool", gameId: this.id, turn: this.#turn, playerId, name: call.name,
       ok: result.ok, ...(result.ok && { seq: result.event?.seq }),
     }));
@@ -193,12 +192,12 @@ export class MultiplayerGame {
   }
 
   async #play() {
-    const { combat, party } = this.#view();
+    const { combat } = this.#view();
     if (combat.active && combat.currentActor) {
       const id = combat.currentActor;
       const text = this.#pending.get(id);
       this.#idleCombatTurns = text ? 0 : this.#idleCombatTurns + 1;
-      if (text) await this.#narrate(id, text, true);
+      if (text) await this.#narrate({ playerId: id, text, mode: "combate", autoAdvanceCombat: true });
       else {
         this.#say("table", "Se agotó el tiempo de este turno.", id);
         if (this.#idleCombatTurns >= this.size) return;
@@ -208,17 +207,8 @@ export class MultiplayerGame {
       }
     } else {
       this.#idleCombatTurns = 0;
-      for (const { id } of party) {
-        const text = this.#pending.get(id);
-        if (!text) continue;
-        const view = this.#view();
-        if (this.#ending(view)) return;
-        if (view.combat.active) {
-          this.#say("table", "Empezó el combate; volvé a elegir tu acción cuando te toque.", id);
-        } else {
-          await this.#narrate(id, `Acción del jugador: ${text}\nSi se inicia un combate, incluí a todos los héroes disponibles y narrá solo la iniciativa, sin jugar el primer turno.`, false);
-        }
-      }
+      const actions = Array.from(this.#pending, ([playerId, text]) => ({ playerId, text }));
+      if (actions.length && !this.#ending(this.#view())) await this.#narrate({ actions });
     }
     for (let step = 0; ; step++) {
       const view = this.#view();
@@ -229,9 +219,12 @@ export class MultiplayerGame {
       const hero = heroes.find((entry) => entry.id === id);
       if (!id || (!monster && !hero?.caido && next.actionsRemaining > 0)) break;
       if (step >= next.initiative.length) throw new Error("No player can act");
-      await this.#narrate(id, monster
-        ? "Dirigí solo el turno del monstruo actual. Si no hay objetivo a alcance, acercate si corresponde o terminá el turno sin atacar."
-        : "No puedo actuar. Narrá solo el resultado confirmado y pasá el turno.", true);
+      await this.#narrate({
+        playerId: id, mode: "combate", autoAdvanceCombat: true,
+        text: monster
+          ? "Dirigí solo el turno del monstruo actual. Si no hay objetivo a alcance, acercate si corresponde o terminá el turno sin atacar."
+          : "Este héroe no puede actuar. Narrá solo el resultado confirmado y pasá el turno.",
+      });
     }
   }
 }

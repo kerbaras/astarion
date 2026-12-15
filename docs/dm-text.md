@@ -66,10 +66,12 @@ Podés fijarlo con `ASTARION_HOST_TOKEN`; si no, el servidor genera uno y solo
 lo muestra en su consola al arrancar. Compartí el ID de la mesa, no ese token.
 Cada jugador guarda su propio token.
 
-En exploración cada jugador propone una acción y el DM resuelve en orden de
-entrada cuando todos enviaron la suya o vence el plazo desde la primera acción.
-En combate manda la iniciativa: el DM dirige los monstruos y cede los turnos
-de jugadores que no enviaron una acción a tiempo. La partida termina en un
+En exploración cada jugador propone una acción. Cuando todos enviaron la suya o
+vence el plazo desde la primera acción, el DM resuelve las acciones recibidas
+en una sola escena compartida. Si empieza un combate, la escena de exploración
+se resuelve antes de fijar la iniciativa. En combate manda la iniciativa: el DM
+dirige los monstruos y cede los turnos de jugadores que no enviaron una acción a
+tiempo. La partida termina en un
 hito terminal, cuando el grupo queda fuera de combate o si se agotan tantos
 turnos de jugador consecutivos en combate como integrantes tiene la mesa.
 

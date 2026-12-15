@@ -50,12 +50,12 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
 }
 
 test("three seats share actions and incremental narration without sharing player credentials", async (t) => {
-  const addressed: string[] = [];
+  const rounds: unknown[] = [];
   const { request, create, audit } = await setup(t, {
     async generate(_system, messages) {
-      const { player } = JSON.parse((messages[0] as { text: string }).text);
-      addressed.push(player.id);
-      return { text: "explorás el sendero." };
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      rounds.push(actions);
+      return { text: "[[hero_1]] busca huellas, [[hero_2]] mira al sur y [[hero_3]] escucha." };
     },
   });
   assert.match(await request("/", 200), /Authorization: Bearer/);
@@ -79,23 +79,29 @@ test("three seats share actions and incremental narration without sharing player
   await game.act(1, "Repito.", third.token, 409);
   await game.act(1, "Sin credencial.", undefined, 401);
   await game.act(1, "Busco huellas.", first.token);
-  assert.deepEqual(addressed, []);
+  assert.deepEqual(rounds, []);
   await game.act(1, "Miro hacia el sur.", second.token);
   const resolved = await poll(() => game.state(initial.cursor), ({ turn }) => turn === 2);
-  assert.deepEqual(addressed, [first.playerId, second.playerId, third.playerId]);
-  assert.equal(resolved.narration.length, 3);
+  assert.deepEqual(rounds, [[
+    { playerId: third.playerId, text: "Escucho." },
+    { playerId: first.playerId, text: "Busco huellas." },
+    { playerId: second.playerId, text: "Miro hacia el sur." },
+  ]]);
+  assert.deepEqual(resolved.narration, [{
+    cursor: 2, turn: 1, kind: "dm", text: "Irma busca huellas, Amira mira al sur y Beto escucha.",
+  }]);
   assert.deepEqual(resolved.submitted, []);
   assert.deepEqual((await game.state(resolved.cursor)).narration, []);
   await game.act(1, "Turno anterior.", second.token, 409);
   assert.equal(audit.filter(({ event }) => event === "action").length, 3);
-  assert.equal(audit.filter(({ event }) => event === "narration").length, 4);
+  assert.equal(audit.filter(({ event }) => event === "narration").length, 2);
   assert.ok(audit.some(({ event, status }) => event === "request" && status === 401));
   const publicData = JSON.stringify({ initial, resolved, audit });
   for (const token of [hostToken, first.token, second.token, third.token]) assert.ok(!publicData.includes(token));
 });
 
 test("an idle player cannot block an exploration round", async (t) => {
-  const { create } = await setup(t, { async generate() { return { text: "seguís explorando." }; } }, 100);
+  const { create } = await setup(t, { async generate() { return { text: "[[hero_2]] sigue explorando." }; } }, 100);
   const game = await create(2);
   const idle = await game.join("Irma", "guerrero");
   const active = await game.join("Beto", "asesino");
@@ -103,11 +109,69 @@ test("an idle player cannot block an exploration round", async (t) => {
   const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
-  assert.deepEqual(resolved.narration.map(({ playerId }: { playerId: string }) => playerId), [active.playerId]);
+  assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando." }]);
+});
+
+test("a shared round resolves every submitted action before committing initiative", async (t) => {
+  const roundInputs: unknown[] = [];
+  const { create, audit } = await setup(t, {
+    async generate(system, messages, tools) {
+      const prompt = messages[0];
+      assert.equal(prompt.role, "user");
+      if (prompt.role !== "user") throw new Error("Expected the round input");
+      const { actions, player } = JSON.parse(prompt.text);
+      if (player?.mode === "combate") return { text: "el combate continúa." };
+      const toolMessages = messages.filter(({ role }) => role === "tool");
+      if (toolMessages.length) {
+        if (messages.at(-1)?.role === "user") {
+          assert.deepEqual(tools, []);
+          assert.match(JSON.stringify(messages.at(-1)), /tercera persona/);
+          return { text: "[[hero_1]] avanza; [[hero_2]] examina las runas y [[hero_3]] sigue las huellas." };
+        }
+        return { text: "[[hero_1]] avanza y [[hero_2]] examina las runas. yo, [[hero_3]], busco huellas." };
+      }
+      roundInputs.push(actions);
+      assert.match(system, /tercera persona/);
+      return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "hero_3", "queen"] } },
+        { id: "skip", name: "next_turn", args: {} },
+        { id: "runes", name: "request_check", args: { playerId: "hero_2", skill: "saber_arcano", dc: 12, reason: "runas" } },
+        { id: "tracks", name: "request_check", args: { playerId: "hero_3", stat: "PER", dc: 12, reason: "huellas" } },
+      ] };
+    },
+  });
+  const game = await create(3);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  const third = await game.join("Mira", "sanador");
+  const actions = [
+    { playerId: first.playerId, text: "Viajo al sur y desafío a la reina." },
+    { playerId: second.playerId, text: "Examino las runas del calabozo." },
+    { playerId: third.playerId, text: "Busco huellas en el calabozo." },
+  ];
+  for (const [index, seat] of [first, second, third].entries()) await game.act(1, actions[index].text, seat.token);
+  const resolved = await poll(() => game.state(1), ({ turn, phase }) => turn === 2 || phase === "finished");
+  assert.deepEqual(roundInputs, [actions]);
+  const shared = resolved.narration.filter(({ kind, playerId }: { kind: string; playerId?: string }) => kind === "dm" && !playerId);
+  assert.equal(shared.length, 1);
+  assert.match(shared[0].text, /Tomás.*Lena.*Mira/s);
+  assert.doesNotMatch(shared[0].text, /\byo\b/i);
+  assert.ok(resolved.narration.every(({ kind }: { kind: string }) => kind !== "table"));
+  assert.deepEqual(audit.filter(({ event, name, ok }) =>
+    event === "tool" && ok && ["request_check", "start_combat"].includes(String(name))).map(({ name }) => name),
+  ["request_check", "request_check", "start_combat"]);
+  assert.ok(audit.some(({ event, name, ok }) => event === "tool" && name === "next_turn" && !ok));
+  const { initiative, currentActor } = resolved.combat;
+  assert.equal(initiative.length, 4);
+  assert.match(shared[0].text, /Empieza el combate\. Iniciativa:/);
+  assert.equal(currentActor, initiative.find((id: string) => id !== "queen"));
+  assert.deepEqual(resolved.eligible, [currentActor]);
+  assert.deepEqual(resolved.submitted, []);
 });
 
 test("audit write failures do not break requests or game resolution", async (t) => {
-  const { create } = await setup(t, { async generate() { return { text: "seguís explorando." }; } },
+  const { create } = await setup(t, { async generate() { return { text: "[[hero_1]] explora mientras [[hero_2]] escucha." }; } },
     2_000, () => { throw new Error("ENOSPC"); });
   const game = await create(2);
   const first = await game.join("Irma", "guerrero");
@@ -115,16 +179,16 @@ test("audit write failures do not break requests or game resolution", async (t) 
   await game.act(1, "Busco huellas.", first.token);
   await game.act(1, "Escucho.", second.token);
   const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
-  assert.equal(resolved.narration.length, 2);
+  assert.equal(resolved.narration.length, 1);
 });
 
-test("a terminal beat skips queued actions and frees capacity while remaining readable", async (t) => {
+test("a shared terminal scene frees capacity while remaining readable", async (t) => {
   const { create, request } = await setup(t, {
     async generate(_system, messages) {
       if (!messages.some(({ role }) => role === "tool")) {
         return { calls: [{ id: "gate", name: "advance_beat", args: { beatId: "gate" } }] };
       }
-      return { text: "llegás al final de la aventura." };
+      return { text: "[[hero_1]] y [[hero_2]] llegan al final de la aventura." };
     },
   });
   const game = await create(2);
@@ -134,9 +198,9 @@ test("a terminal beat skips queued actions and frees capacity while remaining re
   await game.act(1, "Te sigo.", second.token);
   const finished = await poll(() => game.state(), ({ phase }) => phase === "finished");
   assert.equal(finished.sceneId, "gate");
-  assert.deepEqual(finished.narration
-    .filter(({ kind, playerId }: { kind: string; playerId?: string }) => kind === "dm" && playerId)
-    .map(({ playerId }: { playerId: string }) => playerId), [first.playerId]);
+  assert.deepEqual(finished.narration.slice(1).filter(({ kind }: { kind: string }) => kind === "dm"), [{
+    cursor: 2, turn: 1, kind: "dm", text: "Irma y Beto llegan al final de la aventura.",
+  }]);
   for (let i = 0; i < 8; i++) await create();
   await request("/games", 503, { size: 2 }, hostToken);
   assert.equal((await game.state()).phase, "finished");
@@ -145,8 +209,8 @@ test("a terminal beat skips queued actions and frees capacity while remaining re
 test("initiative accepts only the current hero and the DM takes monster turns", async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages, tools) {
-      const { canon, player } = JSON.parse((messages[0] as { text: string }).text);
-      if (player.mode === "exploracion") {
+      const { canon, actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (actions) {
         const toolCount = messages.filter(({ role }) => role === "tool").length;
         if (toolCount === 0) {
           return { calls: [{ id: "move", name: "move_party", args: { locationId: "southern_dungeon" } }] };
@@ -157,8 +221,9 @@ test("initiative accepts only the current hero and the DM takes monster turns", 
             { id: "skip", name: "next_turn", args: {} },
           ] };
         }
-        assert.deepEqual(tools, []);
-        assert.match((messages.at(-1) as { text: string }).text, /solo la iniciativa/);
+        assert.ok(!tools.some(({ name }) => name === "next_turn"));
+        assert.match(JSON.stringify(messages.at(-2)), /aún no hay iniciativa/);
+        return { text: "[[hero_1]] desafía a la reina mientras [[hero_2]] espera." };
       }
       return { text: "el combate continúa." };
     },
@@ -172,9 +237,9 @@ test("initiative accepts only the current hero and the DM takes monster turns", 
   assert.equal(combat.locationId, "southern_dungeon");
   assert.equal(combat.combat.active, true);
   assert.deepEqual(combat.eligible, [combat.combat.currentActor]);
-  assert.ok(combat.narration.some(({ kind }: { kind: string }) => kind === "table"));
+  assert.ok(!combat.narration.some(({ kind }: { kind: string }) => kind === "table"));
   assert.ok(audit.some(({ event, playerId, name, ok }) =>
-    event === "tool" && playerId === first.playerId && name === "next_turn" && !ok));
+    event === "tool" && playerId === undefined && name === "next_turn" && !ok));
   const [current, other] = first.playerId === combat.combat.currentActor ? [first, second] : [second, first];
   await game.act(2, "Ataco.", other.token, 409);
   await game.act(2, "Cedo el turno.", current.token);
