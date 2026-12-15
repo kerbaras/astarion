@@ -245,7 +245,7 @@ No pidas huir, esperar, conversar con la reina ni hacer más de una acción.`,
   } catch (error) {
     replayError = error instanceof Error ? error.message : String(error);
   }
-  const verification = verifyCanon(events, transcript.map(({ narration }) => narration), context.sessionId);
+  const verification = verifyCanon(events, transcript, context.sessionId);
   const final = d20Canon(recorded, events, context.sessionId, campaign);
   const queenDefeated = recorded.world.npcs.get("queen")?.alive === false;
   const outcome = queenDefeated ? "party_won" : final.combat.active ? "turn_cap"

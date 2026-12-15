@@ -60,7 +60,7 @@ test("verification catches missing dungeon, fallback narration, and a non-d20 da
   const context = { sessionId: "sim", actor: "test" };
   try {
     log.initialize({ ...campaign, ruleset: { id: "legacy", version: "1" }, world: { ...campaign.world, slots: [], travel: [] }, npcs: [], consequences: [] }, 42, context);
-    const result = verifyCanon(log.read(), ["No tengo una narración válida para ese turno."], "sim");
+    const result = verifyCanon(log.read(), [{ narration: "No tengo una narración válida para ese turno.", lastSeq: 1 }], "sim");
     assert.deepEqual(result.contradictions, ["1 fallbacks del guard de narración", "Falta la ubicación southern_dungeon"]);
   } finally {
     log.close();
@@ -68,4 +68,30 @@ test("verification catches missing dungeon, fallback narration, and a non-d20 da
   assert.throws(() => verifyReplay(path), { name: "AssertionError" });
   assert.notEqual(campaign.ruleset.id, "legacy");
   assert.equal(campaign.ruleset.id, d20Ruleset.id);
+});
+
+test("canon verification checks narration against the generated dungeon name and the timing of the Queen's death", () => {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  const context = { sessionId: "sim", actor: "test" };
+  try {
+    log.initialize(campaign, 42, context);
+    const dungeon = log.project().world.locations.get("southern_dungeon")!;
+    const death = log.record({ type: "kill_npc", npcId: "queen" }, context);
+    const narrations = [
+      { narration: "Los druidas son neutrales.", lastSeq: death.seq - 1 },
+      { narration: `Ves ${dungeon.name} al sur. Podés volver hacia el norte.`, lastSeq: death.seq },
+      { narration: "Los Druids son hostiles. Tus aliados descansan.", lastSeq: death.seq },
+      { narration: `${dungeon.name} queda hacia el norte.`, lastSeq: death.seq },
+      { narration: "El calabozo del sur se encuentra al norte.", lastSeq: death.seq },
+      { narration: "Después de la pelea, los druidas siguen siendo pacíficos.", lastSeq: death.seq },
+    ];
+    assert.deepEqual(verifyCanon(log.read(), narrations.slice(0, 3), "sim").contradictions, []);
+    assert.deepEqual(verifyCanon(log.read(), narrations, "sim").contradictions, [
+      `La narración ubica el calabozo al norte (evento ${death.seq})`,
+      `La narración ubica el calabozo al norte (evento ${death.seq})`,
+      `La narración contradice la hostilidad de los druidas (evento ${death.seq})`,
+    ]);
+  } finally {
+    log.close();
+  }
 });

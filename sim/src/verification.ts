@@ -24,17 +24,21 @@ export function verifyReplay(path: string, recorded?: Projection): Projection {
   }
 }
 
-export function verifyCanon(log: readonly CanonEvent[], narrations: readonly string[], sessionId: string) {
+type Narration = { narration: string; lastSeq: number };
+
+export function verifyCanon(log: readonly CanonEvent[], narrations: readonly Narration[], sessionId: string) {
   const contradictions: string[] = [];
   const incomplete: string[] = [];
-  const fallbacks = narrations.filter((text) => text.startsWith("No tengo una narración válida")).length;
+  const fallbacks = narrations.filter(({ narration }) => narration.startsWith("No tengo una narración válida")).length;
   if (fallbacks) contradictions.push(`${fallbacks} fallbacks del guard de narración`);
 
   const locationEvent = log.find((event) => event.type === "location_instantiated" && event.payload.id === "southern_dungeon");
   const death = log.find((event) => event.type === "npc_killed" && event.payload.npcId === "queen");
+  const dungeonNames = ["southern_dungeon", "calabozo del sur", "mazmorra del sur"];
   if (!locationEvent || locationEvent.type !== "location_instantiated") {
     contradictions.push("Falta la ubicación southern_dungeon");
   } else {
+    dungeonNames.push(locationEvent.payload.name.toLowerCase());
     for (let i = locationEvent.seq; i <= log.length; i++) {
       const state = replay(log.slice(0, i));
       const dungeon = state.world.locations.get("southern_dungeon");
@@ -50,6 +54,17 @@ export function verifyCanon(log: readonly CanonEvent[], narrations: readonly str
       if (state.world.npcs.get("queen")?.alive !== false || state.world.factions.get("druids")?.attitude !== "hostile") {
         contradictions.push(`No se conservó la muerte de la reina y la hostilidad en el evento ${i}`);
         break;
+      }
+    }
+  }
+  for (const { narration, lastSeq } of narrations) {
+    for (const sentence of narration.toLowerCase().split(/[.!?\n;]+/u)) {
+      if (/\b(?:al|hacia el) norte\b/u.test(sentence) && dungeonNames.some((name) => sentence.includes(name))) {
+        contradictions.push(`La narración ubica el calabozo al norte (evento ${lastSeq})`);
+      }
+      if (death && lastSeq >= death.seq && /\b(?:druidas|druids)\b/u.test(sentence)
+        && /\b(?:amistos[oa]s?|aliad[oa]s?|neutral(?:es)?|pacífic[oa]s?)\b/u.test(sentence)) {
+        contradictions.push(`La narración contradice la hostilidad de los druidas (evento ${lastSeq})`);
       }
     }
   }
