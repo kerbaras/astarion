@@ -172,6 +172,39 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
   };
 }
 
+export function prepareCombatRoster(
+  input: unknown, state: Projection, campaign: CampaignPackage, sessionId: string, party = sheets(state),
+) {
+  const { participants } = combatTools.start_combat.schema.parse(input);
+  if (state.sessions.get(sessionId)?.initiative.length) throw new Error("Ya hay un combate activo");
+  if (!state.world.partyLocationId) throw new Error("El grupo no está en una ubicación");
+  const authored = authoredMonsters(campaign);
+  const roster = new Map<string, Combatant>();
+  for (const id of participants) {
+    const sheet = party.get(id);
+    if (sheet) {
+      if (sheet.deathSaves.dead) throw new Error(`No puede participar: ${id}`);
+      roster.set(id, { actorKind: "character", sheet });
+      continue;
+    }
+    const npc = state.world.npcs.get(id);
+    if (npc && (!npc.alive || npc.locationId !== state.world.partyLocationId)) {
+      throw new Error(`Ese PNJ no está vivo en la ubicación actual: ${id}`);
+    }
+    const monster = authored.get(id) ?? (npc && createMonster("E", {
+      id, name: npc.name, zone: "cuerpo_a_cuerpo",
+    }));
+    if (!monster) throw new Error(`No hay adversario canónico con ID ${id}`);
+    roster.set(id, { actorKind: "monster", sheet: monster });
+  }
+  const actors = [...roster.values()];
+  if (actors.length !== participants.length || !actors.some((actor) => actor.actorKind === "monster")
+    || !actors.some((actor) => actor.actorKind === "character" && actor.sheet.hp > 0)) {
+    throw new Error("El combate requiere participantes distintos, al menos un héroe en pie y un adversario");
+  }
+  return roster;
+}
+
 export function resolveD20Tool(
   name: CombatToolName, input: unknown, log: readonly CanonEvent[], state: Projection, campaign: CampaignPackage,
   sessionId: string, record: (command: Command) => CanonEvent,
@@ -246,33 +279,8 @@ export function resolveD20Tool(
       break;
     }
     case "start_combat": {
-      const { participants } = combatTools.start_combat.schema.parse(input);
-      if (active) throw new Error("Ya hay un combate activo");
-      if (!state.world.partyLocationId) throw new Error("El grupo no está en una ubicación");
-      const authored = authoredMonsters(campaign);
-      const roster = new Map<string, Combatant>();
-      for (const id of participants) {
-        const sheet = party.get(id);
-        if (sheet) {
-          if (sheet.deathSaves.dead) throw new Error(`No puede participar: ${id}`);
-          roster.set(id, { actorKind: "character", sheet });
-          continue;
-        }
-        const npc = state.world.npcs.get(id);
-        if (npc && (!npc.alive || npc.locationId !== state.world.partyLocationId)) {
-          throw new Error(`Ese PNJ no está vivo en la ubicación actual: ${id}`);
-        }
-        const monster = authored.get(id) ?? (npc && createMonster("E", {
-          id, name: npc.name, zone: "cuerpo_a_cuerpo",
-        }));
-        if (!monster) throw new Error(`No hay adversario canónico con ID ${id}`);
-        roster.set(id, { actorKind: "monster", sheet: monster });
-      }
+      const roster = prepareCombatRoster(input, state, campaign, sessionId, party);
       const actors = [...roster.values()];
-      if (actors.length !== participants.length || !actors.some((actor) => actor.actorKind === "monster")
-        || !actors.some((actor) => actor.actorKind === "character" && actor.sheet.hp > 0)) {
-        throw new Error("El combate requiere participantes distintos, al menos un héroe en pie y un adversario");
-      }
       event = resolve({
         kind: "roll_initiative",
         combatants: actors.map((actor) => actor.actorKind === "monster"

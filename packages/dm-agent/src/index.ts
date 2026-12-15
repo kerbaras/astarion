@@ -2,7 +2,7 @@ import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
-import { combatTools, d20Canon, encounterEntities, isSoloDefeated, resolveD20Tool, usesD20 } from "./d20.js";
+import { combatTools, d20Canon, encounterEntities, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { NarrationEntity } from "./guard.js";
@@ -307,19 +307,21 @@ export class DmAgent {
         if (narrationOnly) break;
         for (const call of reply.calls) {
           let result: ToolResult;
-          if (actions && d20 && call.name === "start_combat" && !pendingCombat
-            && combatTools.start_combat.schema.safeParse(call.args).success) {
-            pendingCombat = call;
-            result = { ok: true, value: "Combate pendiente; aún no hay iniciativa. Resolvé todas las acciones de exploración antes de narrar." };
+          if (actions && d20 && call.name === "start_combat") {
+            try {
+              if (pendingCombat) throw new Error("Ya hay una propuesta de combate pendiente");
+              prepareCombatRoster(call.args, replay(this.canon.read()), this.campaign, this.context.sessionId);
+              pendingCombat = call;
+              result = { ok: true, value: "Combate pendiente; aún no hay iniciativa. Resolvé todas las acciones de exploración antes de narrar." };
+            } catch (error) {
+              result = { ok: false, error: error instanceof Error ? error.message : "Participantes inválidos" };
+              trace?.(call, result);
+            }
           } else {
             if ((managedActor || actions) && call.name === "next_turn") {
               result = { ok: false, error: "La mesa administra los turnos de combate automáticamente" };
-            } else if ((managedActor || actions) && d20 && call.name === "start_combat") {
-              result = {
-                ok: false,
-                error: managedActor ? "No se puede iniciar otro combate durante un turno de combate"
-                  : pendingCombat ? "Ya hay una propuesta de combate pendiente" : "Participantes inválidos",
-              };
+            } else if (managedActor && call.name === "start_combat") {
+              result = { ok: false, error: "No se puede iniciar otro combate durante un turno de combate" };
             } else {
               result = this.#execute(call, confirmedDeath);
             }

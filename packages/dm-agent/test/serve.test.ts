@@ -170,6 +170,35 @@ test("a shared round resolves every submitted action before committing initiativ
   assert.deepEqual(resolved.submitted, []);
 });
 
+test("the DM can correct an invalid deferred combat roster", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const last = messages.at(-1);
+      if (last?.role === "tool" && last.call.id === "invalid") {
+        assert.deepEqual(last.result, { ok: false, error: "No hay adversario canónico con ID desconocido" });
+        return { calls: [{ id: "corrected", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } }] };
+      }
+      if (messages.length === 1 && JSON.parse((messages[0] as { text: string }).text).actions) {
+        return { calls: [
+          { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+          { id: "invalid", name: "start_combat", args: { participants: ["hero_1", "hero_2", "desconocido"] } },
+        ] };
+      }
+      return { text: last?.role === "tool" ? "[[hero_1]] desafía a la reina mientras [[hero_2]] observa." : "el combate continúa." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Beto", "asesino");
+  await game.act(1, "Viajo al sur y desafío a la reina.", first.token);
+  await game.act(1, "Observo.", second.token);
+  const resolved = await poll(() => game.state(1), ({ turn, phase }) => turn === 2 || phase === "finished");
+  assert.equal(resolved.combat.active, true);
+  assert.ok(resolved.combat.initiative.includes("queen"));
+  assert.deepEqual(audit.filter(({ event, name }) => event === "tool" && name === "start_combat")
+    .map(({ ok }) => ok), [false, true]);
+});
+
 test("audit write failures do not break requests or game resolution", async (t) => {
   const { create } = await setup(t, { async generate() { return { text: "[[hero_1]] explora mientras [[hero_2]] escucha." }; } },
     2_000, () => { throw new Error("ENOSPC"); });
