@@ -8,12 +8,15 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const departure = /\b(?:abandon(?:a|an|o|aron)|dej(?:a|an|o|aron) atras|(?:sale|salen|salio|salieron|parte|parten|partio|partieron) del?)\s+/gu;
 const routeDeparture = /\b(?:(?:se intern|se adentr|se encamina|se desplaz)(?:a|an|o|aron)|emprend(?:e|en|io|ieron) la marcha)\b/gu;
 const arrival = /\b(?:(?:han? |habian? )llegado|lleg(?:a|an|o|aron)|alcanz(?:a|an|o|aron)|(?:entr|ingres)(?:a|an|o|aron)|avanz(?:a|an|o|aron) hasta|cruz(?:a|an|o|aron) el umbral|hasta (?:llegar|alcanzar))\s+/gu;
+const insideDestination = /(?:^\s*(ya\s+)|\b(?:el grupo|la partida|los heroes|la compania)\s+(?:ya\s+)?(?:estan?|se encuentran?)\s+)(?:dentro de|en el interior de)\s+/gu;
 const viaRoute = /^\s*(?:(?:por|en|hacia|al|a)\s+(?:(?:el|la|un|una)\s+)?(?:sendero|senda|camino|sur|norte|este|oeste)\b|\s*[.!?]|$)/u;
 const arrivalComplement = /^(?:(?:al?|en|hasta|ante|de|frente a|delante de)\s+)?(?:(?:el |la |los |las )?(?:entrada|umbral|puertas?|ruinas?|muros?)\s+d(?:e|el)\s+)?/u;
 const article = /^(?:el|la|los|las)\s+/u;
 const nonActual = /\b(?:si|no|casi)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const temporal = /\b(?:cuando|cuando por fin|apenas|antes de que|despues de que)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const pastTravel = /\b(?:(?:abandon|dej|intern|adentr|encamin|desplaz|lleg|alcanz|entr|ingres|avanz|cruz)(?:o|aron)|(?:sal|part|emprend)(?:io|ieron)|(?:han?|habian?) llegado)\b/u;
+const uncertainPlacement = /\b(?:quizas?|tal vez|acaso|puede que|podria[n]?|podriamos|probablemente|posiblemente|a lo mejor|en caso de que)\b/u;
+const placementBoundary = /,|\s+(?:y|e|o|u|pero|aunque|mientras|sino)\s+/u;
 
 export function checkTravelNarration(
   draft: string, locations: readonly TravelLocation[], travel: readonly RecordedTravel[], startLocationId: string | null = null,
@@ -29,11 +32,13 @@ export function checkTravelNarration(
   let departed = false;
   const narration = normalize(draft).replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
   for (const clause of narration.split(/[.!?;\n]/u)) {
-    for (const [pattern, kind] of [[departure, "from"], [routeDeparture, "route"], [arrival, "to"]] as const) {
+    for (const [pattern, kind] of [[departure, "from"], [routeDeparture, "route"], [arrival, "to"], [insideDestination, "to"]] as const) {
       for (const match of clause.matchAll(pattern)) {
         const lead = clause.slice(0, match.index);
         if (nonActual.test(lead) || (temporal.test(lead) && !pastTravel.test(match[0]))) continue;
         const following = clause.slice(match.index + match[0].length);
+        if (pattern === insideDestination && (uncertainPlacement.test(lead) || (match[1]
+          && uncertainPlacement.test(following.split(placementBoundary, 1)[0])))) continue;
         if (kind === "route") {
           const destination = locationAt(following.trimStart().replace(/^(?:al?|en|hacia)\s+/u, ""));
           if (destination ? !travel.some(({ to }) => to === destination) : !travel.length && viaRoute.test(following)) {
