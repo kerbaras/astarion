@@ -49,6 +49,20 @@ test("only a confirmed destination interior covers travel", () => {
     { valid: true, covered: new Set() });
 });
 
+test("interior descriptions without actual party placement do not claim travel", () => {
+  for (const draft of [
+    "dentro de [[ruin]] podría haber trampas.",
+    "en el interior de [[ruin]] hay trampas.",
+    "ya dentro de [[ruin]], quizá el grupo pueda buscar refugio.",
+    "quizá el grupo ya está dentro de [[ruin]].",
+    "si el grupo ya está en el interior de [[ruin]], podrá buscar refugio.",
+  ]) {
+    for (const moves of [[], travel]) {
+      assert.deepEqual(checkTravelNarration(draft, locations, moves, "river"), { valid: true, covered: new Set() }, draft);
+    }
+  }
+});
+
 test("directions and preparations do not claim travel", () => {
   for (const draft of [
     "señalan el camino hacia [[ruin]] y quieren ir al sur.",
