@@ -930,6 +930,15 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
   });
   traceStep("5. Defeat the Queen: finish at gate with the druids hostile");
   state = await win(state);
+  await t.test("the final turn ends with one portal epilogue in the shared DM narration", async () => {
+    const ending = state.narration.at(-1);
+    assert.equal(ending?.kind, "dm", ending?.text);
+    assert.equal(ending.playerId, undefined);
+    assert.match(ending.text, /Reina Druida/);
+    assert.match(ending.text, /portal/i);
+    assert.match(ending.text, /Si mirás/);
+    assert.deepEqual((await game.state(ending.cursor - 1)).narration, [ending]);
+  });
   await t.test("the Queen's defeat pays rewards and ends the game with druids still hostile", async () => {
     assert.equal(state.npcs.find(({ id }: { id: string }) => id === "queen").alive, false);
     assert.equal(state.phase, "finished");
