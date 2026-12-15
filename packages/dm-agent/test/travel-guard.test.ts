@@ -34,6 +34,13 @@ test("only a matched arrival covers a recorded move", () => {
     { valid: true, covered: new Set(), departed: true });
 });
 
+test("an arrival recap agrees with an unchanged starting location without covering a move", () => {
+  assert.deepEqual(checkTravelNarration("ya llegaron a la atalaya de mármol.", locations, [], "ruin"),
+    { valid: true, covered: new Set() });
+  assert.deepEqual(checkTravelNarration("el grupo abandona la atalaya de mármol.", locations, [], "ruin"), { valid: false });
+  assert.deepEqual(checkTravelNarration("el grupo llega al vado del río.", locations, travel, "river"), { valid: false });
+});
+
 test("directions and preparations do not claim travel", () => {
   for (const draft of [
     "señalan el camino hacia [[ruin]] y quieren ir al sur.",

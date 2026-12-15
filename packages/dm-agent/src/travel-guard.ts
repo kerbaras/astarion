@@ -15,7 +15,9 @@ const nonActual = /\b(?:si|no|casi)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const temporal = /\b(?:cuando|cuando por fin|apenas|antes de que|despues de que)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const pastTravel = /\b(?:(?:abandon|dej|intern|adentr|encamin|desplaz|lleg|alcanz|entr|ingres|avanz|cruz)(?:o|aron)|(?:sal|part|emprend)(?:io|ieron)|(?:han?|habian?) llegado)\b/u;
 
-export function checkTravelNarration(draft: string, locations: readonly TravelLocation[], travel: readonly RecordedTravel[]) {
+export function checkTravelNarration(
+  draft: string, locations: readonly TravelLocation[], travel: readonly RecordedTravel[], startLocationId: string | null = null,
+) {
   const aliases = locations.flatMap(({ id, name }) => [`[[${id}]]`, id, name].map((alias) => ({
     id, match: new RegExp(`^${escape(normalize(alias))}(?![\\p{L}\\p{N}_-])`, "u"),
   })));
@@ -43,7 +45,10 @@ export function checkTravelNarration(draft: string, locations: readonly TravelLo
         const location = locationAt(kind === "to" ? following.replace(arrivalComplement, "") : following);
         if (!location) continue;
         const committed = travel.find((move) => move[kind] === location);
-        if (!committed) return { valid: false } as const;
+        if (!committed) {
+          if (kind === "to" && !travel.length && location === startLocationId) continue;
+          return { valid: false } as const;
+        }
         if (kind === "to") covered.add(committed.record);
         else departed = true;
       }

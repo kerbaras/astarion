@@ -450,7 +450,9 @@ export class DmAgent {
     const committedTravel: RecordedTravel[] = [];
     const travelNarration = { rejected: false };
     const mapLocations = [...world.locations.values()];
-    let partyLocation = world.partyLocationId;
+    const startLocationId = world.partyLocationId;
+    let partyLocation = startLocationId;
+    const checkTravel = (draft: string) => checkTravelNarration(draft, mapLocations, committedTravel, startLocationId);
     const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
     const addressedHeroId = managedMonster ? undefined : addressed?.playerId;
@@ -636,7 +638,7 @@ export class DmAgent {
           ...combat.monsters.map(({ id, name, defeated }) => ({ id, name, downed: defeated, dead: defeated })),
         ] };
       }
-      const travel = actions ? checkTravelNarration(draft, mapLocations, committedTravel) : undefined;
+      const travel = actions ? checkTravel(draft) : undefined;
       const originAnchor = !committedTravel.length && partyLocation ? `el grupo sigue en [[${partyLocation}]]` : undefined;
       if (travel?.valid === false) travelNarration.rejected = true;
       if (travelNarration.rejected && originAnchor && (travel?.valid === false || !draft.trimStart().startsWith(`${originAnchor}.`))) {
@@ -648,7 +650,7 @@ export class DmAgent {
       }
       const guarded = guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
       if (!travel || guarded.text === undefined) return guarded;
-      const survivingTravel = guarded.removed ? checkTravelNarration(guarded.text, mapLocations, committedTravel) : travel;
+      const survivingTravel = guarded.removed ? checkTravel(guarded.text) : travel;
       return {
         ...guarded,
         ...(survivingTravel.valid && survivingTravel.departed && { departed: true }),

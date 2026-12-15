@@ -195,6 +195,12 @@ for (const scenario of [
     draft: "[[hero_1]] señala el camino a [[southern_dungeon]]. [[hero_2]] y [[hero_3]] quieren ir al sur.",
     expected: /^Tomás señala el camino a Puerta del Musgo\. Lena y Mira quieren ir al sur\.$/,
   },
+  {
+    name: "an arrival recap at the current location without a move",
+    move: false,
+    draft: "ya llegaron a la [[crossroads]]. [[hero_1]] observa el sendero, [[hero_2]] escucha y [[hero_3]] vigila.",
+    expected: /^Ya llegaron a la Encrucijada\. Tomás observa el sendero, Lena escucha y Mira vigila\.$/,
+  },
 ]) test(`shared travel narration: ${scenario.name}`, async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages, tools) {
