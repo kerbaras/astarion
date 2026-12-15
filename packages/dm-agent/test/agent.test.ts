@@ -816,6 +816,53 @@ function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone
   return log;
 }
 
+for (const isBoss of [true, false]) {
+  test(`the hosted ${isBoss ? "boss" : "monster"} turn replay targets standing Lena instead of downed Tomás`, async (t) => {
+    using log = disposableD20Log();
+    log.initialize(d20Campaign, 42, context);
+    log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+    const created = d20Ruleset.resolve({
+      kind: "create_character", id: "lena", name: "Lena", job: "mago",
+      stats: { FUE: -1, AGI: 2, PER: 1, VIT: 0, INT: 3 },
+      trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston",
+    }, () => assert.fail("Character creation does not roll"));
+    assert.equal(created.kind, "character_created");
+    const lena = { ...created.character, zone: "cuerpo_a_cuerpo" as const };
+    const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss, zone: "cuerpo_a_cuerpo" });
+    for (const [id, name] of [["tomas", "Tomás"], ["mira", "Mira"]] as const) {
+      log.record({ type: "set_sheet", playerId: id, sheet: { ...lena, id, name, hp: 0, caido: true } }, context);
+    }
+    log.record({ type: "set_sheet", playerId: lena.id, sheet: lena }, context);
+    log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+      ...["tomas", "mira", "lena"].map((id) => ({ id, isPlayer: true, agi: lena.stats.AGI })),
+      { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+    ] } }, context);
+    log.record({ type: "set_initiative", order: ["tomas", "mira", "queen", "lena"] }, context);
+    log.record({
+      type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "monster", sheet: queen } },
+    }, context);
+    const dm = new DmAgent(new Script([
+      call("attack", { attackerId: "queen", targetId: "tomas" }),
+      say("la reina se prepara."),
+    ]), log, d20Campaign, context, d20Ruleset);
+
+    const narration = await dm.turn({
+      playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+    });
+    const events = log.read();
+    const targets = events.flatMap((event) => {
+      if (event.type !== "rule_resolved" || event.payload.action !== "attack") return [];
+      return [(event.payload.outcome as { targetId: string }).targetId];
+    });
+    assert.ok(targets.length > 0);
+    assert.deepEqual([...new Set(targets)], ["lena"]);
+    assert.match(narration, /Reina Druida ataca a Lena/);
+    const projected = replay(events, d20Ruleset);
+    assert.equal(characterSheetSchema.parse(projected.party.get("tomas")?.sheet).hp, 0);
+    t.diagnostic(narration);
+  });
+}
+
 test("a hero in cerca can approach and use embestida after the Queen retreats to cerca", async () => {
   using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
   const script = new Script([
