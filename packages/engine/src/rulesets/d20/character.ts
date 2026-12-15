@@ -264,8 +264,8 @@ export function createMonster(
   const isBoss = options.isBoss ?? rank === "S";
   const applyBossTemplate = isBoss && rank !== "S";
   const maxHp = applyBossTemplate ? spec.hp * 6 : spec.hp;
-  const def = applyBossTemplate ? spec.def + 2 : spec.def;
-  const attackBonus = applyBossTemplate ? spec.attackBonus + 2 : spec.attackBonus;
+  const def = applyBossTemplate ? spec.def + 1 : spec.def;
+  const attackBonus = spec.attackBonus;
   const damageDice = { ...spec.damageDice };
   const damageBonus = spec.damageBonus;
   const actionsPerRound = applyBossTemplate ? 3 : spec.actionsPerRound;

@@ -323,8 +323,8 @@ test("attacks, crits, signature skills, potions, conditions, Caído death saves,
   // Embestida: 2 MP, applies Derribado on hit
   const boss = createMonster("E", { id: "boss", name: "Jefe", isBoss: true, zone: "cuerpo_a_cuerpo" });
   assert.equal(boss.maxHp, MONSTER_RANKS.E.hp * 6);
-  assert.equal(boss.def, MONSTER_RANKS.E.def + 2);
-  assert.equal(boss.attackBonus, MONSTER_RANKS.E.attackBonus + 2);
+  assert.equal(boss.def, MONSTER_RANKS.E.def + 1);
+  assert.equal(boss.attackBonus, MONSTER_RANKS.E.attackBonus);
   assert.equal(boss.actionsPerRound, 3);
   const emb = d20Ruleset.resolve({
     kind: "use_skill",

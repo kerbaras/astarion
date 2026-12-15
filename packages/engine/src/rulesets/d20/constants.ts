@@ -1,5 +1,5 @@
 export const D20_RULESET_ID = "astarion-d20" as const;
-export const D20_RULESET_VERSION = "0.2.0" as const;
+export const D20_RULESET_VERSION = "0.3.0" as const;
 
 export const STATS = ["FUE", "AGI", "PER", "VIT", "INT"] as const;
 export type StatId = (typeof STATS)[number];
