@@ -13,6 +13,8 @@ import { guardNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import type { DmModel, Message, ToolCall } from "./model.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
+import { checkTravelNarration } from "./travel-guard.js";
+import type { RecordedTravel } from "./travel-guard.js";
 
 export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
@@ -443,6 +445,10 @@ export class DmAgent {
     const resolvedManeuvers: { text: string; record?: number }[] = [];
     const turnStartLines: string[] = [];
     const records: CombatNarrationContext["records"][number][] = [];
+    const committedTravel: RecordedTravel[] = [];
+    const travelNarration = { rejected: false };
+    const mapLocations = [...world.locations.values()];
+    let partyLocation = world.partyLocationId;
     const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
     const addressedHeroId = managedMonster ? undefined : addressed?.playerId;
@@ -472,8 +478,12 @@ export class DmAgent {
         }
       } else if (result.ok && result.event?.type === "party_moved") {
         const { locationId } = result.event.payload;
-        records.push({ outcome: { kind: "party_moved", locationId }, args: {} });
-        resolvedManeuvers.push({ text: `${actions ? "El grupo llega" : "Llegás"} a ${nameOf(locationId)}.`, record: records.length - 1 });
+        if (!actions || partyLocation !== locationId) {
+          committedTravel.push({ record: records.length, from: partyLocation, to: locationId });
+          partyLocation = locationId;
+          records.push({ outcome: { kind: "party_moved", locationId }, args: {} });
+          resolvedManeuvers.push({ text: `${actions ? "El grupo llega" : "Llegás"} a ${nameOf(locationId)}.`, record: records.length - 1 });
+        }
       }
       trace?.(call, result);
     };
@@ -540,7 +550,7 @@ export class DmAgent {
       const combatNarration = narratesCombat();
       if (managedMonster) {
         narration = settleMonsterTurn(monsterDelegated);
-      } else if (combatNarration || pendingCombat) {
+      } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const obstacle = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
         const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
           if (record === undefined) return combatNarration ? [text] : [];
@@ -617,7 +627,20 @@ export class DmAgent {
           ...combat.monsters.map(({ id, name, defeated }) => ({ id, name, downed: defeated, dead: defeated })),
         ] };
       }
-      return guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
+      const travel = actions ? checkTravelNarration(draft, mapLocations, committedTravel) : undefined;
+      const originAnchor = !committedTravel.length && partyLocation ? `el grupo sigue en [[${partyLocation}]]` : undefined;
+      if (travel?.valid === false) travelNarration.rejected = true;
+      if (travelNarration.rejected && originAnchor && (travel?.valid === false || !draft.trimStart().startsWith(`${originAnchor}.`))) {
+        return { error: `Empezá con «${originAnchor}.» y describí solo lo que ocurre ahí, sin dar por hecho el viaje ni la inspección del destino.` };
+      }
+      if (travel?.valid === false) {
+        const location = partyLocation ? ` en [[${partyLocation}]]` : "";
+        return { error: `El grupo está${location}. Narrá solo viajes confirmados por move_party; distinguí las intenciones de los hechos.` };
+      }
+      const guarded = guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
+      return travel?.covered.size && guarded.text !== undefined && !guarded.removed
+        ? { ...guarded, covered: new Set([...(guarded.covered ?? []), ...travel.covered]) }
+        : guarded;
     };
     const prepareOpeningAction = (call: ToolCall, actorId: string, targetId?: string): ToolResult => {
       if (!actingPlayers.includes(actorId)) return { ok: false, error: "Ese héroe no declaró una acción" };
@@ -845,7 +868,9 @@ export class DmAgent {
     if (actions) {
       const entities = narrationEntities();
       const names = actions.map(({ playerId }) => entities.get(playerId)?.name ?? playerId);
-      return completeTurn(`No se pudieron narrar las acciones de ${names.join(", ")}. Consulten el último estado registrado.`);
+      const location = travelNarration.rejected && !committedTravel.length && partyLocation && world.locations.get(partyLocation);
+      const stillHere = location ? `El grupo sigue en ${location.name}. ` : "";
+      return completeTurn(`${stillHere}No se pudieron narrar las acciones de ${names.join(", ")}. Consulten el último estado registrado.`);
     }
     if (rejections.size) return completeTurn([...rejections.values()].at(-1)!);
     return completeTurn("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");

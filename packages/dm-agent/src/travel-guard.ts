@@ -1,0 +1,47 @@
+type TravelLocation = { id: string; name: string };
+
+export type RecordedTravel = { record: number; from: string | null; to: string };
+
+const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const departure = /\b(?:abandon(?:a|an|o|aron)|dej(?:a|an|o|aron) atras|(?:sale|salen|salio|salieron|parte|parten|partio|partieron) del?)\s+/gu;
+const routeDeparture = /\b(?:(?:se intern|se adentr|se encamina|se desplaz)(?:a|an|o|aron)|emprend(?:e|en|io|ieron) la marcha)\b/gu;
+const arrival = /\b(?:(?:han? |habian? )llegado|lleg(?:a|an|o|aron)|alcanz(?:a|an|o|aron)|(?:entr|ingres)(?:a|an|o|aron)|avanz(?:a|an|o|aron) hasta|cruz(?:a|an|o|aron) el umbral|hasta (?:llegar|alcanzar))\s+/gu;
+const viaRoute = /^\s*(?:(?:por|en|hacia|al|a)\s+(?:(?:el|la|un|una)\s+)?(?:sendero|senda|camino|sur|norte|este|oeste)\b|\s*[.!?]|$)/u;
+const arrivalComplement = /^(?:(?:al?|en|hasta|ante|de|frente a|delante de)\s+)?(?:(?:el |la |los |las )?(?:entrada|umbral|puertas?|ruinas?|muros?)\s+d(?:e|el)\s+)?/u;
+const article = /^(?:el|la|los|las)\s+/u;
+const hypothetical = /\b(?:si|cuando|cuando por fin|apenas|antes de que|despues de que|no|casi)(?:\s+(?!y\b|pero\b)[\p{L}]+){0,5}\s+$/u;
+
+export function checkTravelNarration(draft: string, locations: readonly TravelLocation[], travel: readonly RecordedTravel[]) {
+  const aliases = locations.flatMap(({ id, name }) => [`[[${id}]]`, id, name].map((alias) => ({
+    id, match: new RegExp(`^${escape(normalize(alias))}(?![\\p{L}\\p{N}_-])`, "u"),
+  })));
+  const locationAt = (text: string) => {
+    const bare = text.replace(article, "");
+    return aliases.find(({ match }) => match.test(text) || match.test(bare))?.id;
+  };
+  const covered = new Set<number>();
+  const narration = normalize(draft).replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
+  for (const clause of narration.split(/[.!?;\n]/u)) {
+    for (const [pattern, kind] of [[departure, "from"], [routeDeparture, "route"], [arrival, "to"]] as const) {
+      for (const match of clause.matchAll(pattern)) {
+        if (hypothetical.test(clause.slice(0, match.index))) continue;
+        const following = clause.slice(match.index + match[0].length);
+        if (kind === "route") {
+          const destination = locationAt(following.trimStart().replace(/^(?:al?|en|hacia)\s+/u, ""));
+          if (destination ? !travel.some(({ to }) => to === destination) : !travel.length && viaRoute.test(following)) {
+            return { valid: false } as const;
+          }
+          continue;
+        }
+        const location = locationAt(kind === "to" ? following.replace(arrivalComplement, "") : following);
+        if (!location) continue;
+        const committed = travel.find((move) => move[kind] === location);
+        if (!committed) return { valid: false } as const;
+        if (kind === "to") covered.add(committed.record);
+      }
+    }
+  }
+  return { valid: true, covered } as const;
+}

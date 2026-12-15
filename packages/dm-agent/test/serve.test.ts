@@ -155,6 +155,65 @@ test("an idle player cannot block an exploration round", async (t) => {
   assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando." }]);
 });
 
+for (const scenario of [
+  {
+    name: "uncommitted departure and destination prose",
+    move: false,
+    draft: "el grupo abandona la [[crossroads]] y se interna por el sendero que serpentea hacia el sur. tras una caminata tensa, se alzan ante ustedes los muros de la [[southern_dungeon]]. [[hero_1]] lidera la marcha, [[hero_2]] observa la entrada y [[hero_3]] vigila el camino.",
+    repair: "[[hero_1]] se aproxima a la entrada y palpa la piedra. [[hero_2]] y [[hero_3]] esperan a su lado.",
+    expected: /^El grupo sigue en Encrucijada\./,
+    forbidden: /abandona|se interna|Puerta del Musgo|palpa la piedra/,
+  },
+  {
+    name: "committed travel even when repairs fail",
+    move: true,
+    draft: "el grupo llega a [[southern_dungeon]].",
+    expected: /^El grupo llega a Puerta del Musgo\. No se pudieron narrar las acciones de Tomás, Lena, Mira\./,
+  },
+  {
+    name: "a contrary arrival after committed travel",
+    move: true,
+    draft: "el grupo llega a [[crossroads]]. [[hero_1]] lidera la marcha, [[hero_2]] observa la entrada y [[hero_3]] vigila el camino.",
+    expected: /^El grupo llega a Puerta del Musgo\./,
+    forbidden: /llega a Encrucijada/,
+  },
+  {
+    name: "a confirmed arrival without duplicate narration",
+    move: true,
+    draft: "el grupo llega a [[southern_dungeon]]. [[hero_1]] lidera la marcha, [[hero_2]] observa la entrada y [[hero_3]] vigila el camino.",
+    expected: /^El grupo llega a Puerta del Musgo\. Tomás lidera la marcha, Lena observa la entrada y Mira vigila el camino\.$/,
+  },
+  {
+    name: "direction and intent without a move",
+    move: false,
+    draft: "[[hero_1]] señala el camino a [[southern_dungeon]]. [[hero_2]] y [[hero_3]] quieren ir al sur.",
+    expected: /^Tomás señala el camino a Puerta del Musgo\. Lena y Mira quieren ir al sur\.$/,
+  },
+]) test(`shared travel narration: ${scenario.name}`, async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages, tools) {
+      if (scenario.move && messages.length === 1 && tools.length) {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      return { text: !tools.length && scenario.repair ? scenario.repair : scenario.draft };
+    },
+  });
+  const game = await create(3);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  const mira = await game.join("Mira", "sanador");
+  await game.act(1, "Voy por el sendero del sur hasta el calabozo del sur con el grupo.", tomas.token);
+  await game.act(1, "Acompaño al grupo por el sendero del sur hasta el calabozo y observo la entrada.", lena.token);
+  await game.act(1, "Camino con el grupo hacia el calabozo del sur y vigilo si alguien nos sigue.", mira.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(resolved.locationId, scenario.move ? "southern_dungeon" : "crossroads");
+  assert.deepEqual(audit.filter(({ event, name }) => event === "tool" && name === "move_party")
+    .map(({ ok, seq }) => ({ ok, seq })), scenario.move ? [{ ok: true, seq: 10 }] : []);
+  const narration = resolved.narration[0].text;
+  assert.match(narration, scenario.expected);
+  if (scenario.forbidden) assert.doesNotMatch(narration, scenario.forbidden);
+});
+
 test("a shared round resolves every submitted action before committing initiative", async (t) => {
   const roundInputs: unknown[] = [];
   const { create, audit } = await setup(t, {
