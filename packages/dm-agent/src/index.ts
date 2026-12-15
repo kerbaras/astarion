@@ -342,13 +342,15 @@ export class DmAgent {
       if (!managedMonster) return "";
       const perform = (name: CombatToolName, args: object) => {
         const call: ToolCall = { id: `auto-${name}`, name, args };
-        reportResult(call, this.#execute(call, confirmedDeath, actingPlayers));
+        const result = this.#execute(call, confirmedDeath, actingPlayers);
+        reportResult(call, result);
+        return result.ok;
       };
       const frame = monsterTargets();
       const alreadyAttacked = monsterActions.some(({ kind }) => kind === "attack_resolved");
-      if (!alreadyAttacked && (monsterAttackAttempted || frame.monster?.specialReady)
+      if ((monsterAttackAttempted || frame.monster?.specialReady)
         && frame.combat.currentActor === managedActor && frame.combat.actionsRemaining > 0) {
-        if (!frame.inReach.length && !frame.combat.movementUsed && frame.monster && frame.targets.length) {
+        if (!alreadyAttacked && !frame.inReach.length && !frame.combat.movementUsed && frame.monster && frame.targets.length) {
           const { id, zone, conditions } = frame.monster;
           const target = frame.targets.find((target) => target.zone !== "lejos"
             && !conditions.some(({ kind, sourceId }) => kind === "asustado" && sourceId === target.id));
@@ -360,8 +362,12 @@ export class DmAgent {
               : { actorId: id, action: "step", targetZone: "cuerpo_a_cuerpo", targetId: target.id });
           }
         }
-        const [target] = monsterTargets().inReach;
-        if (target) perform("attack", { attackerId: managedActor, targetId: target.id });
+        for (let next = monsterTargets();
+          next.combat.currentActor === managedActor && next.combat.actionsRemaining > 0;
+          next = monsterTargets()) {
+          const target = next.inReach.find(({ id }) => !next.combat.attackedThisTurn.includes(id)) ?? next.inReach[0];
+          if (!target || !perform("attack", { attackerId: managedActor, targetId: target.id })) break;
+        }
       }
       const names = new Map(canon20?.party.map(({ id, name }) => [id, name]));
       const lines = monsterActions.flatMap((outcome) => {

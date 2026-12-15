@@ -948,6 +948,29 @@ test("an explicit attack without moving does not let the model approach", async 
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].zone, "cerca");
 });
 
+test("the hosted Queen finishes her attacks before advancing even if the model narrates after one", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo");
+  const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...ana, hp: 30, maxHp: 30 } }, context);
+  log.record({ type: "set_sheet", playerId: "beto", sheet: { ...ana, id: "beto", name: "Beto" } }, context);
+  log.record({ type: "set_initiative", order: ["ana", "queen", "beto"] }, context);
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("attack", { attackerId: "queen", targetId: "ana" }),
+    say("la reina ataca y termina su turno."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const actions: string[] = [];
+  await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  }, (call, result) => {
+    assert.equal(result.ok, true);
+    actions.push(call.name === "attack" ? (call.args as { targetId: string }).targetId : call.name);
+  });
+  assert.deepEqual(actions, ["ana", "beto", "ana", "next_turn"]);
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "beto");
+});
+
 test("the hosted boss warns, approaches through the engine, then deals special damage even if the model omits its attack", async () => {
   using log = queenAtRange();
   const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
