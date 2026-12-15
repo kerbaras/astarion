@@ -225,6 +225,10 @@ test("improvised actions are priced from tiers and bounded", () => {
   assert.equal(priceImprovisation(improvised({
     roll: { kind: "check", stat: "FUE", difficulty: "dificil" }, effects: [{ kind: "damage", tier: "grave" }],
   })).cost, undefined);
+  assert.equal(priceImprovisation(improvised({
+    target: "ally", roll: { kind: "check", stat: "INT", skill: "medicina", difficulty: "muy_dificil" },
+    effects: [{ kind: "healing", to: "target", tier: "grave" }],
+  })).cost, undefined);
   assert.throws(() => priceImprovisation(improvised({ roll: undefined })), /needs a roll/);
   assert.throws(() => priceImprovisation(improvised({
     effects: [{ kind: "damage", tier: "leve" }, { kind: "damage", tier: "leve" }],

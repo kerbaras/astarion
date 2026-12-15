@@ -114,18 +114,18 @@ export function priceImprovisation(input: Improvisation): Preset {
   const onSuccess = roll?.kind === "attack" ? "hit" as const : "success" as const;
   const damaging = input.effects.filter(({ kind }) => kind === "damage").length;
   if (damaging > 1) throw new Error("An improvised action deals damage at most once");
+  const hardCheck = roll?.kind === "check" && DIFFICULTIES[roll.difficulty] >= DIFFICULTIES.dificil;
   let mp = 0;
   const effects = input.effects.map((effect): PresetEffect => {
     if (effect.kind === "healing") {
       if (effect.to === "target" && input.target === "enemy") throw new Error("Healing cannot target an enemy");
-      if (effect.tier === "grave") mp = GRAVE_MP;
+      if (effect.tier === "grave" && !hardCheck) mp = GRAVE_MP;
       const value = roll ? HEALING[effect.tier] : HEALING[effect.tier].replace(" + @stat", "");
       return { when: roll ? onSuccess : "always", to: effect.to, stat: "hp", op: "add", value };
     }
     if (!roll) throw new Error(`Improvised ${effect.kind} needs a roll`);
     if (input.target === "self") throw new Error(`Improvised ${effect.kind} needs another target`);
     if (effect.kind === "condition") return { when: onSuccess, to: "target", stat: "condition", op: "set", value: effect.condition };
-    const hardCheck = roll.kind === "check" && DIFFICULTIES[roll.difficulty] >= DIFFICULTIES.dificil;
     if (effect.tier === "grave" && !hardCheck) mp = GRAVE_MP;
     return { when: onSuccess, to: "target", stat: "hp", op: "sub", value: DAMAGE[effect.tier] };
   });
