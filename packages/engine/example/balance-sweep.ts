@@ -179,21 +179,20 @@ function simulateFight(
             monsters.set(id, m);
           }
         }
-        if (!start.losesAction) {
-          for (let a = 0; a < m.actionsPerRound; a++) {
-            const standing = [...party.values()].filter((c) => !c.caido && !c.deathSaves.dead);
-            if (standing.length === 0) break;
-            const target = standing[draw(standing.length) - 1];
-            const atk = d20Ruleset.resolve({
-              kind: "attack",
-              attacker: { actorKind: "monster", sheet: m },
-              target: { actorKind: "character", sheet: target },
-            }, draw);
-            if (atk.kind !== "attack_resolved") throw new Error("Expected attack_resolved");
-            const nextTarget = (atk.target as { actorKind: "character"; sheet: CharacterSheet }).sheet;
-            if (nextTarget.caido) hadCaido = true;
-            party.set(target.id, nextTarget);
-          }
+        const actions = Math.max(0, m.actionsPerRound - (start.losesAction ? 1 : 0));
+        for (let a = 0; a < actions; a++) {
+          const standing = [...party.values()].filter((c) => !c.caido && !c.deathSaves.dead);
+          if (standing.length === 0) break;
+          const target = standing[draw(standing.length) - 1];
+          const atk = d20Ruleset.resolve({
+            kind: "attack",
+            attacker: { actorKind: "monster", sheet: m },
+            target: { actorKind: "character", sheet: target },
+          }, draw);
+          if (atk.kind !== "attack_resolved") throw new Error("Expected attack_resolved");
+          const nextTarget = (atk.target as { actorKind: "character"; sheet: CharacterSheet }).sheet;
+          if (nextTarget.caido) hadCaido = true;
+          party.set(target.id, nextTarget);
         }
         acted.add(id);
         continue;

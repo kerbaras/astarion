@@ -132,23 +132,22 @@ try {
             boss = (stand.actor as { actorKind: "monster"; sheet: MonsterSheet }).sheet;
             transcript.push(`  ${boss.name} stands up from Derribado`);
           }
-          if (!start.losesAction) {
-            for (let a = 0; a < boss.actionsPerRound; a++) {
-              const target = [...party.values()].find((c) => !c.caido && c.zone === "cuerpo_a_cuerpo")
-                ?? [...party.values()].find((c) => !c.caido);
-              if (!target) break;
-              const atk = resolveAndLog(writer, {
-                kind: "attack",
-                attacker: { actorKind: "monster", sheet: boss },
-                target: { actorKind: "character", sheet: { ...target, zone: "cuerpo_a_cuerpo" } },
-              });
-              assert.equal(atk.kind, "attack_resolved");
-              const updatedTarget = (atk.target as { actorKind: "character"; sheet: CharacterSheet }).sheet;
-              party.set(target.id, { ...updatedTarget, zone: target.zone });
-              transcript.push(
-                `  ${boss.name} attacks ${target.name}: d20=${atk.roll.kept}+${atk.attackBonus}=${atk.total} vs DEF ${atk.targetDef} -> ${atk.hit ? `HIT ${atk.damage} dmg (${updatedTarget.hp}/${updatedTarget.maxHp} HP)` : "MISS"}`,
-              );
-            }
+          const actions = Math.max(0, boss.actionsPerRound - (start.losesAction ? 1 : 0));
+          for (let a = 0; a < actions; a++) {
+            const target = [...party.values()].find((c) => !c.caido && c.zone === "cuerpo_a_cuerpo")
+              ?? [...party.values()].find((c) => !c.caido);
+            if (!target) break;
+            const atk = resolveAndLog(writer, {
+              kind: "attack",
+              attacker: { actorKind: "monster", sheet: boss },
+              target: { actorKind: "character", sheet: { ...target, zone: "cuerpo_a_cuerpo" } },
+            });
+            assert.equal(atk.kind, "attack_resolved");
+            const updatedTarget = (atk.target as { actorKind: "character"; sheet: CharacterSheet }).sheet;
+            party.set(target.id, { ...updatedTarget, zone: target.zone });
+            transcript.push(
+              `  ${boss.name} attacks ${target.name}: d20=${atk.roll.kept}+${atk.attackBonus}=${atk.total} vs DEF ${atk.targetDef} -> ${atk.hit ? `HIT ${atk.damage} dmg (${updatedTarget.hp}/${updatedTarget.maxHp} HP)` : "MISS"}`,
+            );
           }
           actedThisRound.add(boss.id);
           continue;
