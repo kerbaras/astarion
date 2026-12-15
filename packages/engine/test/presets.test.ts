@@ -265,6 +265,8 @@ test("act enforces target, range, requirements and cost", () => {
   const defeated = { ...goblin(), sheet: { ...goblin().sheet, hp: 0 } } as Combatant;
   assert.throws(() => resolve({ kind: "improvise", actor, target: defeated, improvisation: improvised({}) }, any),
     /already dead/);
+  const ally = asCharacter(makeCharacter("ana", "mago"));
+  assert.throws(() => resolve(act(actor, preset(actor, "atacar"), { target: ally }), any), /only target an enemy/);
   const empty = asCharacter({ ...sheet, inventory: { ...sheet.inventory, consumables: { pocion_vida: 0, pocion_mana: 0 } } });
   assert.throws(() => resolve(act(empty, preset(empty, "pocion_vida")), any), /no 'pocion_vida' left/);
 });

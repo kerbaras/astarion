@@ -63,7 +63,9 @@ function pickTarget(actor: Combatant, preset: Preset, requested: Combatant | nul
     case "enemy":
     case "any":
       if (!requested) throw new Error(`'${preset.name}' requires a target`);
-      if (preset.target === "enemy" && requested.sheet.id === id) throw new Error(`'${preset.name}' cannot target its user`);
+      if (preset.target === "enemy" && requested.actorKind === actor.actorKind) {
+        throw new Error(`'${preset.name}' can only target an enemy`);
+      }
       return requested.sheet.id === id ? actor : requested;
   }
 }
