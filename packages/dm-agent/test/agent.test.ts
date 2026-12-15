@@ -135,6 +135,21 @@ test("a follow-up receives the previous narration as it was shown to the player"
   assert.equal(JSON.parse(prompt.text).playerInput, "La segunda.");
 });
 
+test("an action committed in the sixth tool round still gets guarded narration", async () => {
+  using log = disposableLog();
+  const model = new Script([
+    ...Array.from({ length: 5 }, () => call("look_up", { id: "crossroads" })),
+    call("move_party", { locationId: "southern_dungeon" }),
+    say("llegás a [[southern_dungeon]]."),
+  ]);
+  const dm = new DmAgent(model, log, campaign, context);
+  const name = log.project().world.locations.get("southern_dungeon")?.name;
+  assert.equal(await dm.turn({ ...player, text: "Voy al sur." }), `Llegás a ${name}.`);
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
+  assert.deepEqual(model.prompts[6].tools, []);
+  assert.match(JSON.stringify(model.prompts[6].messages.at(-2)), /party_moved/);
+});
+
 test("mechanical proposals use a matching ruleset, engine RNG and persisted outcomes", async () => {
   using log = disposableLog();
   const model = new Script([

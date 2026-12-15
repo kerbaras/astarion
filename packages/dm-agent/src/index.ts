@@ -180,10 +180,16 @@ export class DmAgent {
     }) }];
     const available = tools.filter(({ name }) => name !== "kill_npc" || turn.confirmedDeath !== undefined);
     const declared = new Set<string>();
-    for (let round = 0; round < 6; round++) {
-      const reply = await this.model.generate(system, messages, available);
+    const toolRounds = 6;
+    for (let round = 0; round <= toolRounds; round++) {
+      const narrationOnly = round === toolRounds;
+      if (narrationOnly) {
+        messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
+      }
+      const reply = await this.model.generate(system, messages, narrationOnly ? [] : available);
       messages.push({ role: "assistant", reply });
       if (reply.calls?.length) {
+        if (narrationOnly) break;
         for (const call of reply.calls) {
           const result = this.#execute(call, turn);
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
