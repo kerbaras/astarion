@@ -585,7 +585,7 @@ export class DmAgent {
       };
       const result = this.#execute(call, confirmedDeath, actingPlayers);
       reportResult(call, result);
-      return completeTurn(result.ok ? resolvedHeroManeuvers.join(" ") : describeRejection(result.error, canon20.combat, true));
+      return completeTurn(result.ok ? "" : describeRejection(result.error, canon20.combat, true));
     }
     if (dodgeInPlace) {
       const call: ToolCall = { id: "player-dodge", name: "dodge", args: { actorId: managedActor } };
