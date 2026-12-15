@@ -202,3 +202,7 @@ redis_data/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+
+# TypeScript workspace
+node_modules/
+packages/*/dist/

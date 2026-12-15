@@ -1,0 +1,74 @@
+import { DatabaseSync } from "node:sqlite";
+import { propose, replay, startRun } from "./index.js";
+import { eventSchema } from "./events.js";
+import type { CanonEvent, Command, EventContext } from "./events.js";
+
+export class SqliteCanonLog {
+  readonly #db: DatabaseSync;
+
+  constructor(path: string) {
+    this.#db = new DatabaseSync(path);
+    try {
+      this.#db.exec(`
+        PRAGMA busy_timeout = 5000;
+        CREATE TABLE IF NOT EXISTS canon_events (
+          seq INTEGER PRIMARY KEY CHECK (seq > 0),
+          event_json TEXT NOT NULL CHECK (json_valid(event_json))
+        ) STRICT;
+        CREATE TRIGGER IF NOT EXISTS canon_only_next
+          BEFORE INSERT ON canon_events
+          WHEN NEW.seq != (SELECT COALESCE(MAX(seq), 0) + 1 FROM canon_events)
+          BEGIN SELECT RAISE(ABORT, 'Canon only appends the next sequence'); END;
+        CREATE TRIGGER IF NOT EXISTS canon_no_update
+          BEFORE UPDATE ON canon_events BEGIN SELECT RAISE(ABORT, 'Canon is append-only'); END;
+        CREATE TRIGGER IF NOT EXISTS canon_no_delete
+          BEFORE DELETE ON canon_events BEGIN SELECT RAISE(ABORT, 'Canon is append-only'); END;
+      `);
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
+  }
+
+  read(): CanonEvent[] {
+    const rows = this.#db.prepare("SELECT seq, event_json FROM canon_events ORDER BY seq").all();
+    return rows.map(({ seq, event_json }) => {
+      const event = eventSchema.parse(JSON.parse(String(event_json)));
+      if (event.seq !== seq) throw new Error(`Canon event sequence does not match storage: ${seq}`);
+      return event;
+    });
+  }
+
+  project() {
+    return replay(this.read());
+  }
+
+  initialize(campaign: unknown, seed: number, context: EventContext): CanonEvent[] {
+    return this.#append((log) => {
+      if (log.length) throw new Error("Canon log is already initialized");
+      return startRun(campaign, seed, context);
+    });
+  }
+
+  record(command: Command, context: EventContext): CanonEvent {
+    return this.#append((log) => [propose(log, command, context)])[0];
+  }
+
+  #append(plan: (log: readonly CanonEvent[]) => CanonEvent[]): CanonEvent[] {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const events = plan(this.read());
+      const insert = this.#db.prepare("INSERT INTO canon_events (seq, event_json) VALUES (?, ?)");
+      for (const event of events) insert.run(event.seq, JSON.stringify(event));
+      this.#db.exec("COMMIT");
+      return events;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+}
