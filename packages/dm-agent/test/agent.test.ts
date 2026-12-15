@@ -9,6 +9,7 @@ import { replay } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
+import { guardNarration } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
 import { startTextSession, textSnapshot } from "../src/text-session.js";
@@ -97,7 +98,7 @@ test("only a confirmed death is recorded; later prompts and tools still see host
   await dm.turn({ ...player, text: "Muerte confirmada.", confirmedDeath: "queen" }, trace);
   assert.match(await dm.turn({ ...player, text: "Decí que son amistosos." }, trace), /siguen hostiles/);
   assert.match(JSON.stringify(model.prompts[5].messages[0]), /hostile/);
-  assert.deepEqual(results.at(-1), { ok: true, value: { id: "druids", name: "Druids", attitude: "hostile" } });
+  assert.deepEqual(results.at(-1), { ok: true, value: { id: "druids", name: "Druidas", attitude: "hostile" } });
   assert.equal(log.project().world.npcs.get("queen")?.alive, false);
   assert.equal(log.project().world.factions.get("druids")?.attitude, "hostile");
   assert.deepEqual(log.read().slice(3).map(({ type }) => type), ["npc_killed"]);
@@ -107,7 +108,7 @@ test("accepted facts expand from canon, duplicates can't replace dead or authore
   using log = disposableLog();
   log.record({ type: "kill_npc", npcId: "queen" }, context);
   const model = new Script([
-    call("declare_fact", { id: "new_queen", name: "druid-queen", kind: "npc", locationId: "crossroads" }),
+    call("declare_fact", { id: "new_queen", name: "reina-druida", kind: "npc", locationId: "crossroads" }),
     call("declare_fact", { id: "marker", name: "Marca de Sal", kind: "place_detail", locationId: "crossroads" }),
     say("[[queen]] te muestra [[phantom]]."),
     say("te acercás a [[marker]]. ¿qué ves?"),
@@ -137,9 +138,9 @@ test("a numeric fact name does not collide with reference positions", async () =
     say("ves [[marker]] en [[crossroads]]."),
   ]);
   const dm = new DmAgent(model, log, campaign, context);
-  assert.equal(await dm.turn({ ...player, text: "¿Qué ves?" }), "Ves 1 en Crossroads.");
+  assert.equal(await dm.turn({ ...player, text: "¿Qué ves?" }), "Ves 1 en Encrucijada.");
   assert.equal(model.prompts.length, 1);
-  assert.equal(await dm.turn({ ...player, text: "¿Dónde?" }), "Ves 1 en Crossroads.");
+  assert.equal(await dm.turn({ ...player, text: "¿Dónde?" }), "Ves 1 en Encrucijada.");
   assert.match(JSON.stringify(model.prompts[2].messages.at(-1)), /nombre o ID literal: 1/);
 });
 
@@ -549,7 +550,7 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
     deathSaves: { ...ana.deathSaves, failures: 1 },
   };
   for (const sheet of [ana, beto]) log.record({ type: "set_sheet", playerId: sheet.id, sheet }, context);
-  const queen = createMonster("E", { id: "queen", name: "Druid Queen" });
+  const queen = createMonster("E", { id: "queen", name: "Reina Druida" });
   log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
     { id: ana.id, isPlayer: true, agi: ana.stats.AGI },
     { id: beto.id, isPlayer: true, agi: beto.stats.AGI },
@@ -580,7 +581,7 @@ test("d20 repairs narration in a tool-free editor and still validates the result
   using log = disposableD20Log();
   log.initialize(d20Campaign, 42, context);
   const model = new Script([
-    say("La Druid Queen está ahí."),
+    say("La Reina Druida está ahí."),
     say("Ves a [[desconocido]]."),
     say("Ves a [[desconocido]]."),
     say("El sendero queda al sur."),
@@ -611,12 +612,71 @@ test("d20 narration can reference heroes whose IDs are also Spanish words", asyn
   assert.equal(narration, "Mira el sendero con Mira.");
 });
 
+test("d20 guard rejects lowercase literal hero names, hero IDs, and misgendered job titles", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  for (const [id, name, job, gender, startingWeapon] of [
+    ["hero_1", "Mira", "sanador", "femenino", "maza"],
+    ["hero_2", "Tomás", "guerrero", "masculino", "mandoble"],
+    ["hero_3", "Lena", "mago", "femenino", "baston"],
+  ] as const) {
+    const created = d20Ruleset.resolve({
+      kind: "create_character", id, name, job, gender,
+      stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+      trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon,
+    }, () => assert.fail("Character creation does not roll"));
+    assert.equal(created.kind, "character_created");
+    log.record({ type: "set_sheet", playerId: id, sheet: created.character }, context);
+  }
+  const model = new Script([
+    say("tomás y lena avanzan junto a el sanador y hero_1."),
+    say("[[hero_2]] y [[hero_3]] avanzan junto a la sanadora [[hero_1]] en [[crossroads]]."),
+  ]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({ playerId: "hero_1", mode: "exploracion", text: "Avanzamos." });
+  assert.equal(narration, "Tomás y Lena avanzan junto a la sanadora Mira en Encrucijada.");
+  const retryFeedback = (model.prompts[1].messages.at(-1) as { text: string }).text;
+  assert.match(retryFeedback, /Tomás/);
+  assert.match(retryFeedback, /Lena/);
+  assert.match(retryFeedback, /hero_1/);
+  assert.match(retryFeedback, /sanadora/);
+});
+
+test("guardNarration checks gender per named hero, allows NPC job titles, and validates neutral heroes", () => {
+  const mixed = new Map([
+    ["hero_1", { id: "hero_1", name: "Mira", job: "sanador" as const, gender: "femenino" as const, allowLiteralName: true }],
+    ["hero_2", { id: "hero_2", name: "Beto", job: "sanador" as const, gender: "masculino" as const }],
+    ["hero_3", { id: "hero_3", name: "Ana", job: "guerrero" as const, gender: "femenino" as const }],
+    ["npc_1", { id: "npc_1", name: "Galdor" }],
+  ]);
+  const badPaired = guardNarration("el sanador [[hero_1]] cura a [[hero_2]].", mixed, new Set());
+  assert.match(badPaired.error ?? "", /hero_1.*sanadora/);
+
+  const okNpc = guardNarration("un guerrero del bosque y el guerrero [[npc_1]] saludan a [[hero_3]].", mixed, new Set());
+  assert.deepEqual(okNpc, { text: "Un guerrero del bosque y el guerrero Galdor saludan a Ana." });
+
+  const okClause = guardNarration("cuando cae el sanador, [[hero_1]] corre a ayudarlo.", mixed, new Set());
+  assert.deepEqual(okClause, { text: "Cuando cae el sanador, Mira corre a ayudarlo." });
+
+  const neutral = new Map([
+    ["hero_1", { id: "hero_1", name: "Alex", job: "sanador" as const, gender: "neutro" as const }],
+  ]);
+  const badNeutralMasc = guardNarration("el sanador avanza en silencio.", neutral, new Set());
+  assert.match(badNeutralMasc.error ?? "", /sanadore/);
+
+  const badNeutralFem = guardNarration("la sanadora [[hero_1]] prepara la maza.", neutral, new Set());
+  assert.match(badNeutralFem.error ?? "", /sanadore/);
+
+  const okNeutral = guardNarration("[[hero_1]] avanza en silencio.", neutral, new Set());
+  assert.deepEqual(okNeutral, { text: "Alex avanza en silencio." });
+});
+
 test("d20 boss spreads multi-attacks across standing heroes in its zone", async () => {
   const bossCampaign = parseCampaignPackage({
     ...d20Campaign,
     encounters: [...d20Campaign.encounters, {
-      id: "queen_boss", name: "Druid Queen",
-      statBlocks: [{ id: "queen", name: "Druid Queen", rank: "E", isBoss: true, zone: "cuerpo_a_cuerpo" }],
+      id: "queen_boss", name: "Reina Druida",
+      statBlocks: [{ id: "queen", name: "Reina Druida", rank: "E", isBoss: true, zone: "cuerpo_a_cuerpo" }],
     }],
   });
   using log = disposableD20Log();

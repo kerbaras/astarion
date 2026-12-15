@@ -12,7 +12,7 @@ import type { DmModel } from "./index.js";
 const campaignFile = new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url);
 const context = { sessionId: "texto", actor: "dm" };
 const starter = {
-  id: "ana", name: "Ana", job: "guerrero", startingWeapon: "mandoble",
+  id: "ana", name: "Ana", job: "guerrero", gender: "femenino", startingWeapon: "mandoble",
   stats: { FUE: 3, VIT: 2, AGI: 1, PER: 0, INT: -1 },
   trainedSkills: ["atletismo", "percibir", "supervivencia"],
   consumables: { pocion_vida: 1, pocion_mana: 0 },

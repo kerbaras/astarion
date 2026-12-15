@@ -14,12 +14,12 @@ Share only the returned gameId, not the host token.
 Players set BASE to this URL and GAME to the gameId supplied by your host.
 
   curl -s "$BASE/games/$GAME/join" -H 'Content-Type: application/json' \\
-    -d '{"name":"Mira","job":"sanador"}'
+    -d '{"name":"Mira","job":"sanador","gender":"femenino"}'
   curl -s "$BASE/games/$GAME?after=0"
   curl -s "$BASE/games/$GAME/actions" -H "Authorization: Bearer $TOKEN" \\
     -H 'Content-Type: application/json' -d '{"turn":1,"text":"Busco huellas en el sendero."}'
 
-Choose guerrero, asesino, mago or sanador. Keep your token private; it lets you act as your playerId.
+Choose guerrero, asesino, mago or sanador (optional gender: femenino, masculino or neutro). Keep your token private; it lets you act as your playerId.
 Poll every 2–5 seconds with after set to the last cursor you received (initially 0).
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
@@ -34,6 +34,7 @@ const createInput = z.strictObject({ size: z.int().min(2).max(3).default(3) });
 const joinInput = z.strictObject({
   name: z.string().trim().min(1).max(32).regex(/^[\p{L}][\p{L}\p{M}\p{N} '-]*$/u),
   job: z.enum(["guerrero", "asesino", "mago", "sanador"]),
+  gender: z.enum(["femenino", "masculino", "neutro"]).optional(),
 });
 const actionInput = z.strictObject({ turn: z.int().positive(), text: z.string().trim().min(1).max(1000) });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions))?$/;
@@ -119,8 +120,8 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
           return send(response, 200, game.state(cursor));
         }
         if (route === "join" && method === "POST") {
-          const { name, job } = await body(request, joinInput);
-          return send(response, 201, game.join(name, job));
+          const { name, job, gender } = await body(request, joinInput);
+          return send(response, 201, game.join(name, job, gender));
         }
         if (route === "actions" && method === "POST") {
           const { turn, text } = await body(request, actionInput);

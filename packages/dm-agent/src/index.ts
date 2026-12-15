@@ -19,8 +19,9 @@ En el mapa, un valor y menor queda más al sur. No confundas una pregunta por el
 No cambies el mapa ni las actitudes de las facciones. Si hubo una muerte confirmada por el árbitro, registrala con kill_npc.
 Para inventar un PNJ con nombre o un detalle con nombre de un lugar, primero usá declare_fact.
 Cuando registres un hecho nuevo, incluilo en la narración como [[id]], sin traducir ni sustituir el nombre.
-Cada nombre propio (incluyendo lugares, PNJ, facciones y detalles) se escribe SOLO como [[id]] en la narración.
+Cada nombre propio (incluyendo héroes, lugares, PNJ, facciones y detalles) se escribe SOLO como [[id]] en la narración.
 No escribas los nombres propios literalmente, no inventes IDs y no menciones entidades muertas por nombre.
+Respetá el género gramatical de cada personaje (usá su campo gender si está presente; si no, inferilo del nombre). Los valores de job (guerrero, asesino, mago, sanador) son códigos internos: al narrar, flexionalos según el género del personaje (por ejemplo, guerrera, asesina, maga, sanadora) o nombralo con [[id]].
 Escribí TODO en minúsculas incluso al empezar cada oración: la interfaz se ocupa de capitalizar. Sin encabezados.
 Devolvé solo la narración final, breve, y una pregunta para el jugador.
 Ante un rechazo, narrá a partir del canon y del resultado real. No repitas una acción ya registrada.`;
@@ -34,7 +35,7 @@ Para un ataque cuerpo a cuerpo, ambos deben estar en cuerpo_a_cuerpo. Leé las z
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
 En combate escribí una o dos frases cortas: nombrá solo resultados que confirmaron las herramientas y no describas turnos futuros.
-Evitá listas, títulos, siglas como HP y MP, e IDs de héroes o habilidades; usá sustantivos comunes y referencias canónicas [[id]].`;
+Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const label = z.string().trim().min(1).max(80);
@@ -83,6 +84,11 @@ export type AddressedTurn = {
 type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
 type Trace = (call: ToolCall, result: ToolResult) => void;
 
+const spanishHomographs = new Set([
+  "alba", "alma", "blanca", "cielo", "clara", "cruz", "flora", "gala",
+  "luna", "luz", "mar", "marco", "mira", "paz", "rosa", "sol", "vale", "vera",
+]);
+
 function entities(state: Projection, monsters: NarrationEntity[] = []): Map<string, NarrationEntity> {
   return new Map<string, NarrationEntity>([
     ...monsters.map((monster) => [monster.id, monster] as const),
@@ -100,6 +106,26 @@ export class DmAgent {
     readonly context: EventContext,
     readonly ruleset?: Ruleset,
   ) {}
+
+  #narrationEntities() {
+    const latest = this.canon.read();
+    const projected = replay(latest);
+    if (!usesD20(this.ruleset)) return entities(projected);
+    const heroes = d20Canon(projected, latest, this.context.sessionId, this.campaign).party;
+    return entities(projected, [
+      ...heroes.map(({ id, name, job, gender, deathSaves }) => ({
+        id, name, job, gender, alive: !deathSaves.dead,
+        allowLiteralName: spanishHomographs.has(name.toLowerCase()),
+      })),
+      ...encounterEntities(this.campaign, latest, this.context.sessionId),
+    ]);
+  }
+
+  formatNarration(draft: string): string {
+    const checked = guardNarration(draft, entities(replay(this.canon.read())), new Set());
+    if ("error" in checked) throw new Error(`Narración estática inválida: ${checked.error}`);
+    return checked.text;
+  }
 
   #rememberNarration(text: string): string {
     this.#previousNarration = text;
@@ -215,16 +241,7 @@ export class DmAgent {
       const latest = this.canon.read();
       return d20Canon(replay(latest), latest, this.context.sessionId, this.campaign);
     };
-    const narrationEntities = () => {
-      const latest = this.canon.read();
-      const projected = replay(latest);
-      if (!d20) return entities(projected);
-      const heroes = d20Canon(projected, latest, this.context.sessionId, this.campaign).party;
-      return entities(projected, [
-        ...heroes.map(({ id, name, deathSaves }) => ({ id, name, alive: !deathSaves.dead, allowLiteral: true })),
-        ...encounterEntities(this.campaign, latest, this.context.sessionId),
-      ]);
-    };
+    const narrationEntities = () => this.#narrationEntities();
     const managed = managedActor ? "\nEste turno es de un solo actor. La mesa pasa al siguiente automáticamente después de tu narración; no llames next_turn. No narres acciones que todavía no resolvió una herramienta." : "";
     const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,

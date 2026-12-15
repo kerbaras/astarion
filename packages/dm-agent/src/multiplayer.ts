@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
-import type { D20Outcome, D20Proposal, JobId } from "@astarion/engine/rulesets/d20";
+import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { resolveD20Tool } from "./d20.js";
 import { d20Canon, DmAgent } from "./index.js";
@@ -15,6 +15,12 @@ const starters: Record<JobId, Starter> = {
   mago: { stats: { INT: 3, AGI: 2, PER: 1, VIT: 0, FUE: -1 }, trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston" },
   sanador: { stats: { INT: 3, PER: 2, VIT: 1, AGI: 0, FUE: -1 }, trainedSkills: ["medicina", "persuadir", "percibir"], startingWeapon: "maza" },
 };
+
+function formatCharacterName(name: string): string {
+  return name === name.toLowerCase()
+    ? name.replace(/(^|[\s'-])(\p{Ll})/gu, (_match, sep: string, letter: string) => sep + letter.toUpperCase())
+    : name;
+}
 
 export class GameError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -63,16 +69,20 @@ export class MultiplayerGame {
     };
   }
 
-  join(name: string, job: JobId) {
+  join(name: string, job: JobId, gender?: Gender) {
     if (this.#phase !== "lobby") throw new GameError(409, "The party is already full.");
-    if (this.#view().party.some((hero) => hero.name.toLowerCase() === name.toLowerCase())) {
+    const displayName = formatCharacterName(name);
+    if (this.#view().party.some((hero) => hero.name.toLowerCase() === displayName.toLowerCase())) {
       throw new GameError(409, "That character name is taken.");
     }
     const playerId = `hero_${this.#seats.length + 1}`;
     const setup = { sessionId: this.id, actor: "setup" };
     const event = this.#store.record({
       type: "resolve_rule", action: "create_character",
-      args: { id: playerId, name, job, ...starters[job], consumables: { pocion_vida: 1, pocion_mana: 0 } },
+      args: {
+        id: playerId, name: displayName, job, ...(gender && { gender }),
+        ...starters[job], consumables: { pocion_vida: 1, pocion_mana: 0 },
+      },
     }, setup);
     if (event.type !== "rule_resolved") throw new Error("Expected d20 rule result");
     const outcome = event.payload.outcome as D20Outcome;
@@ -80,10 +90,12 @@ export class MultiplayerGame {
     this.#store.record({ type: "set_sheet", playerId, sheet: outcome.character }, setup);
     const seat = { playerId, token: randomBytes(32).toString("hex") };
     this.#seats.push(seat);
-    this.audit({ event: "join", gameId: this.id, playerId, name, job });
+    this.audit({ event: "join", gameId: this.id, playerId, name: displayName, job, ...(gender && { gender }) });
     if (this.#seats.length === this.size) {
       this.#phase = "waiting";
-      this.#say("dm", "el grupo se reúne en [[crossroads]]. hacia el sur, entre los árboles, se esconde un calabozo. ¿qué hacen?");
+      this.#say("dm", this.#dm.formatNarration(
+        "el grupo se reúne en [[crossroads]]. hacia el sur, entre los árboles, se esconde un calabozo. ¿qué hacen?",
+      ));
     }
     return seat;
   }

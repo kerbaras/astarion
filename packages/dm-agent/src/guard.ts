@@ -1,4 +1,28 @@
-export type NarrationEntity = { id: string; name: string; alive?: boolean; allowLiteral?: boolean };
+import { JOB_LABELS } from "@astarion/engine/rulesets/d20";
+import type { Gender, JobId } from "@astarion/engine/rulesets/d20";
+
+export type NarrationEntity = {
+  id: string;
+  name: string;
+  alive?: boolean;
+  allowLiteral?: boolean;
+  allowLiteralName?: boolean;
+  job?: JobId;
+  gender?: Gender;
+};
+
+const MASC_ARTICLES = "el|un|al|del|este|ese|aquel";
+const MASC_DEFINITE = "el|al|del|este|ese|aquel";
+const FEM_ARTICLES = "la|una|esta|esa|aquella";
+const FEM_DEFINITE = "la|esta|esa|aquella";
+
+function wrongJobPhrases(job: JobId, gender: Gender, definiteOnly: boolean): { phrases: string[]; expected: string } {
+  const masc = `(?:${definiteOnly ? MASC_DEFINITE : MASC_ARTICLES})\\s+${JOB_LABELS[job].masculino}`;
+  const fem = `(?:${definiteOnly ? FEM_DEFINITE : FEM_ARTICLES})\\s+${JOB_LABELS[job].femenino}`;
+  if (gender === "femenino") return { phrases: [masc], expected: JOB_LABELS[job].femenino };
+  if (gender === "masculino") return { phrases: [fem], expected: JOB_LABELS[job].masculino };
+  return { phrases: [masc, fem], expected: JOB_LABELS[job].neutro };
+}
 
 export function guardNarration(
   draft: string, entities: ReadonlyMap<string, NarrationEntity>, required: ReadonlySet<string>,
@@ -6,11 +30,13 @@ export function guardNarration(
   if (!draft.trim() || draft.includes("\u0000")) return { error: "Falta una narración válida." } as const;
   const errors: string[] = [];
   const references: string[] = [];
+  const referencedEntities: (NarrationEntity | undefined)[] = [];
   const mentioned = new Set<string>();
   const withoutReferences = draft.trim().replace(/\[\[([a-z][a-z0-9_-]*)\]\]/g, (_match, id: string) => {
     const entity = entities.get(id);
     if (!entity || entity.alive === false) errors.push(`Referencia desconocida o muerta: ${id}`);
     else mentioned.add(id);
+    referencedEntities.push(entity);
     return `\u0000${references.push(entity?.name ?? id) - 1}\u0000`;
   });
   for (const id of required) {
@@ -20,12 +46,52 @@ export function guardNarration(
   const literalParts = withoutReferences.split(/\u0000\d+\u0000/g);
   for (const entity of entities.values()) {
     if (entity.allowLiteral) continue;
-    for (const alias of [entity.id, entity.name]) {
+    const aliases = entity.allowLiteralName ? [entity.id] : [entity.id, entity.name];
+    for (const alias of aliases) {
+      if (entity.allowLiteralName && alias.toLowerCase() === entity.name.toLowerCase()) continue;
       const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const pattern = new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, "iu");
       if (literalParts.some((part) => pattern.test(part))) {
         errors.push(`Usá una referencia en vez del nombre o ID literal: ${alias}`);
       }
+    }
+  }
+  for (let index = 0; index < referencedEntities.length; index++) {
+    const entity = referencedEntities[index];
+    if (!entity?.job || !entity.gender || entity.alive === false) continue;
+    const { phrases, expected } = wrongJobPhrases(entity.job, entity.gender, false);
+    const union = phrases.join("|");
+    const before = new RegExp(`(?<![\\p{L}\\p{N}_-])(${union})\\s+\\u0000${index}\\u0000`, "iu");
+    const after = new RegExp(`\\u0000${index}\\u0000(?:,\\s*|\\s+)(${union})(?![\\p{L}\\p{N}_-])`, "iu");
+    const match = before.exec(withoutReferences)?.[1] ?? after.exec(withoutReferences)?.[1];
+    if (match) {
+      errors.push(`Género incorrecto para [[${entity.id}]]: usá "${expected}" en lugar de "${match}".`);
+    }
+  }
+  const allJobForms = Object.values(JOB_LABELS).flatMap(({ masculino, femenino }) => [
+    `(?:${MASC_ARTICLES})\\s+${masculino}`,
+    `(?:${FEM_ARTICLES})\\s+${femenino}`,
+  ]).join("|");
+  const unpaired = withoutReferences
+    .replace(new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${allJobForms})\\s+\\u0000\\d+\\u0000`, "giu"), " ")
+    .replace(new RegExp(`\\u0000\\d+\\u0000(?:,\\s*|\\s+)(?:${allJobForms})(?![\\p{L}\\p{N}_-])`, "giu"), " ");
+  const byJob = new Map<JobId, NarrationEntity[]>();
+  for (const entity of entities.values()) {
+    if (entity.job && entity.alive !== false) {
+      byJob.set(entity.job, [...(byJob.get(entity.job) ?? []), entity]);
+    }
+  }
+  for (const [job, members] of byJob) {
+    if (!members.every((member) => member.gender)) continue;
+    const genders = new Set(members.map((member) => member.gender!));
+    if (genders.size !== 1) continue;
+    const [gender] = genders;
+    const { phrases, expected } = wrongJobPhrases(job, gender, true);
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${phrases.join("|")})(?![\\p{L}\\p{N}_-])`, "iu");
+    const match = pattern.exec(unpaired)?.[0];
+    if (match) {
+      const refs = members.map(({ id }) => `[[${id}]]`).join(", ");
+      errors.push(`Género incorrecto para ${refs}: usá "${expected}" en lugar de "${match}".`);
     }
   }
   for (const match of withoutReferences.matchAll(/\p{Lu}[\p{L}\p{M}\p{N}]*/gu)) {
