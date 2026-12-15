@@ -6,6 +6,7 @@ import { draw } from "./rng.js";
 
 export type { CanonEvent, Command, EventContext } from "./events.js";
 export type { Projection } from "./projections.js";
+export type { Ruleset } from "./ruleset.js";
 export { replay } from "./projections.js";
 
 export function startRun(campaignInput: unknown, seed: number, context: EventContext): CanonEvent[] {
@@ -14,7 +15,7 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
     ...context, seq: 1, rng: [],
     type: "run_started",
     payload: {
-      eventVersion: 1, rngAlgorithm: "splitmix64-indexed-v1", seed, campaignId: campaign.id,
+      eventVersion: 1, rngAlgorithm: "splitmix64-indexed-v1", seed, campaignId: campaign.id, ruleset: campaign.ruleset,
       locations: campaign.world.locations, slots: campaign.world.slots, travel: campaign.world.travel,
       tables: campaign.tables, npcs: campaign.npcs, factions: campaign.factions, consequences: campaign.consequences,
     },

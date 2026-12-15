@@ -75,6 +75,11 @@ test("druids stay hostile after the queen dies, including in later sessions", (t
   }
 });
 
+test("replay preserves the package's ruleset identity without loading a module", () => {
+  const log = startRun(campaign, 42, first);
+  assert.deepEqual(replay(log).run.ruleset, { id: "undecided", version: "0" });
+});
+
 test("recorded dice replay from the stored seed and indexes; corrupted dice or sequence are rejected", () => {
   const log = startRun(campaign, 42, first);
   const dice = propose(log, { type: "roll_dice", count: 2, sides: 20 }, first);

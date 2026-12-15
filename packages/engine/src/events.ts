@@ -1,5 +1,5 @@
 import {
-  consequenceSchema, factionSchema, idSchema, locationSchema, npcSchema, slotSchema, tableSchema,
+  consequenceSchema, factionSchema, idSchema, locationSchema, npcSchema, rulesetRefSchema, slotSchema, tableSchema,
 } from "@astarion/package-schema";
 import { z } from "zod";
 import { drawSchema, seedSchema } from "./rng.js";
@@ -16,6 +16,7 @@ const snapshotSchema = z.strictObject({
   rngAlgorithm: z.literal("splitmix64-indexed-v1"),
   seed: seedSchema,
   campaignId: idSchema,
+  ruleset: rulesetRefSchema,
   locations: z.array(locationSchema),
   travel: z.array(z.strictObject({ from: idSchema, to: idSchema })),
   slots: z.array(slotSchema),

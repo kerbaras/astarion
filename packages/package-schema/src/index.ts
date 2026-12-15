@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const idSchema = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const text = z.string().trim().min(1);
+export const rulesetRefSchema = z.strictObject({ id: idSchema, version: text });
 const named = { id: idSchema, name: text };
 const assetPath = z.string().regex(/^[\w.-]+(?:\/[\w.-]+)*$/)
   .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".."));
@@ -40,7 +41,7 @@ export const campaignPackageSchema = z.strictObject({
   schemaVersion: z.literal(1),
   id: idSchema,
   title: text,
-  ruleset: z.strictObject({ id: idSchema, version: text }),
+  ruleset: rulesetRefSchema,
   language: text,
   toneNotes: z.array(text),
   contentToAvoid: z.array(text),
