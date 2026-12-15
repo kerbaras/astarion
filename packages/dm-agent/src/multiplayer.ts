@@ -173,7 +173,11 @@ export class MultiplayerGame {
       } else {
         this.#phase = "waiting";
         this.#turn++;
-        if (view.combat.active) this.#arm();
+        const hero = view.party.find(({ id }) => id === view.combat.currentActor);
+        if (hero) {
+          this.#say("dm", `¿Qué hacés, ${hero.name}?`, hero.id);
+          this.#arm();
+        }
       }
     }).catch(() => {
       this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });

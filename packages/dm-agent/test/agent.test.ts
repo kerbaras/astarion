@@ -792,7 +792,7 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
   assert.deepEqual(results, [true, false, true, true]);
 });
 
-function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone = heroZone) {
+function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone: typeof heroZone | "lejos" = heroZone) {
   const log = disposableD20Log();
   log.initialize(d20Campaign, 42, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
@@ -963,6 +963,64 @@ test("an explicit attack without moving does not let the model approach", async 
     text: "Sin moverme, ataco a la Reina Druida con la maza",
   });
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].zone, "cerca");
+});
+
+test("a rejected hero attack cannot invite another action before advancing initiative", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const draft = "el guerrero retrocede un paso, pero no logra atacar, así que decime si preferís esquivar o realizar otra acción antes de terminar tu turno.";
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "lejos" }),
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say(draft), say(draft),
+  ]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Retrocedo y trato de atacar.",
+  }, (call, result) => results.push([call.name, result.ok]));
+  assert.deepEqual(results, [["combat_move", true], ["attack", false], ["next_turn", true]]);
+  assert.doesNotMatch(narration, /decime si preferís|antes de terminar tu turno/i);
+  assert.match(narration, /en tu próximo turno/i);
+  assert.match(narration, /(?:retrocedés|te movés).*zona lejana.*en tu próximo turno/i);
+  const { combat, party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(party[0].zone, "lejos");
+  assert.equal(combat.currentActor, "queen");
+});
+
+test("a deferred engagement is narrated as closing the distance, not entering melee", async () => {
+  using log = queenAtRange("cerca", "lejos");
+  const draft = "te acercás a la reina, pero el golpe no llega.";
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "queen" }),
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say(draft), say(draft),
+  ]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Cargo contra la reina y trato de atacarla.",
+  }, (call, result) => results.push([call.name, result.ok]));
+  assert.deepEqual(results, [["combat_move", true], ["attack", false], ["next_turn", true]]);
+  const move = log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === "move");
+  assert.equal(move?.type, "rule_resolved");
+  assert.equal((move.payload.outcome as { deferredEngagement?: boolean }).deferredEngagement, true);
+  assert.match(narration, /te acercás.*no llegás a trabarte.*en tu próximo turno/i);
+  assert.doesNotMatch(narration, /te movés a cuerpo a cuerpo/i);
+});
+
+test("a text-only first monster turn still resolves attacks against an eligible hero in reach", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo");
+  const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...ana, hp: 60, maxHp: 60 } }, context);
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), say("sigue el combate."), say("la reina se prepara."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const results: [string, boolean][] = [];
+  const narration = await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  }, (call, result) => results.push([call.name, result.ok]));
+  assert.deepEqual(results, [["attack", true], ["attack", true], ["attack", true], ["next_turn", true]]);
+  assert.match(narration, /ataca a Ana/i);
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "ana");
 });
 
 test("the hosted Queen finishes her attacks before advancing even if the model narrates after one", async () => {

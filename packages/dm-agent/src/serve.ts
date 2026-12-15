@@ -24,8 +24,8 @@ Poll every 2–5 seconds with after set to the last cursor you received (initial
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
-in one shared scene when everyone acts or time runs out. Combat actions are new submissions
-on initiative turns, after the exploration scene resolves.
+in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
+combat and resolve before the regular initiative turns.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
 deadline is Unix time in milliseconds or null. Stop when phase is finished.
 Games are held in memory; the host keeps a separate transcript log. Narration is in Spanish.

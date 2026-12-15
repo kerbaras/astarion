@@ -532,6 +532,11 @@ const SKILL_EFFECTS: Record<string, SkillEffect> = {
   milagro_vital: { type: "heal_ally", dice: { count: 3, sides: 10 }, stat: "INT", maxRange: "cerca" },
 };
 
+export function isHostileJobSkill(skillId: string): boolean {
+  const effect = SKILL_EFFECTS[skillId]?.type;
+  return effect === "weapon_attack" || effect === "magic_attack" || effect === "inflict_condition";
+}
+
 export function resolveUseSkill(
   proposal: Extract<D20Proposal, { kind: "use_skill" }>,
   draw: DrawFn,
