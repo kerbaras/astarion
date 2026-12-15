@@ -231,7 +231,7 @@ export function resolveInitiative(
     if (b.total !== a.total) return b.total - a.total;
     if (b.agi !== a.agi) return b.agi - a.agi;
     if (a.isPlayer !== b.isPlayer) return a.isPlayer ? -1 : 1;
-    return a.id.localeCompare(b.id);
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   return {
     kind: "initiative_rolled",
