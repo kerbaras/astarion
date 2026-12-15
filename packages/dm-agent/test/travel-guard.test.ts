@@ -31,7 +31,7 @@ test("only a matched arrival covers a recorded move", () => {
   assert.deepEqual(checkTravelNarration("tras una marcha silenciosa, llegan frente a la [[ruin]].", locations, travel),
     { valid: true, covered: new Set([3]) });
   assert.deepEqual(checkTravelNarration("el grupo sale del [[river]].", locations, travel),
-    { valid: true, covered: new Set() });
+    { valid: true, covered: new Set(), departed: true });
 });
 
 test("directions and preparations do not claim travel", () => {

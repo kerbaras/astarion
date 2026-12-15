@@ -22,6 +22,7 @@ export function checkTravelNarration(draft: string, locations: readonly TravelLo
     return aliases.find(({ match }) => match.test(text) || match.test(bare))?.id;
   };
   const covered = new Set<number>();
+  let departed = false;
   const narration = normalize(draft).replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
   for (const clause of narration.split(/[.!?;\n]/u)) {
     for (const [pattern, kind] of [[departure, "from"], [routeDeparture, "route"], [arrival, "to"]] as const) {
@@ -33,6 +34,7 @@ export function checkTravelNarration(draft: string, locations: readonly TravelLo
           if (destination ? !travel.some(({ to }) => to === destination) : !travel.length && viaRoute.test(following)) {
             return { valid: false } as const;
           }
+          departed ||= Boolean(destination) || viaRoute.test(following);
           continue;
         }
         const location = locationAt(kind === "to" ? following.replace(arrivalComplement, "") : following);
@@ -40,8 +42,9 @@ export function checkTravelNarration(draft: string, locations: readonly TravelLo
         const committed = travel.find((move) => move[kind] === location);
         if (!committed) return { valid: false } as const;
         if (kind === "to") covered.add(committed.record);
+        else departed = true;
       }
     }
   }
-  return { valid: true, covered } as const;
+  return { valid: true, covered, ...(departed && { departed }) } as const;
 }

@@ -184,6 +184,12 @@ for (const scenario of [
     expected: /^El grupo llega a Puerta del Musgo\. Tomás lidera la marcha, Lena observa la entrada y Mira vigila el camino\.$/,
   },
   {
+    name: "a recorded arrival follows narrated departure",
+    move: true,
+    draft: "el grupo abandona la [[crossroads]] y se interna por el sendero del sur. [[hero_1]] guía al grupo, [[hero_2]] observa el camino y [[hero_3]] vigila la retaguardia.",
+    expected: /^El grupo abandona la Encrucijada y se interna por el sendero del sur\..* El grupo llega a Puerta del Musgo\.$/,
+  },
+  {
     name: "direction and intent without a move",
     move: false,
     draft: "[[hero_1]] señala el camino a [[southern_dungeon]]. [[hero_2]] y [[hero_3]] quieren ir al sur.",

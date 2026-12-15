@@ -19,6 +19,8 @@ import type { RecordedTravel } from "./travel-guard.js";
 export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
 
+type CheckedNarration = GuardedNarration & { departed?: boolean };
+
 const instructions = `Sos quien dirige una aventura de rol. Narrá en español rioplatense, con voseo.
 El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
 Usá herramientas para proponer acciones y esperá sus resultados. No inventes tiradas, resultados ni cambios de estado.
@@ -545,19 +547,26 @@ export class DmAgent {
       }
       return lines.join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
     };
-    const completeTurn = (narration: string, monsterDelegated = false, removed = 0, covered?: ReadonlySet<number>) => {
+    const completeTurn = (narration: string, monsterDelegated = false, checked?: CheckedNarration) => {
+      const { removed, covered, departed } = checked ?? {};
       if (removed) onNarrationRepair?.(removed);
       const combatNarration = narratesCombat();
       if (managedMonster) {
         narration = settleMonsterTurn(monsterDelegated);
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const obstacle = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
+        const arrivals: string[] = [];
         const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
           if (record === undefined) return combatNarration ? [text] : [];
           if (covered?.has(record)) return [];
-          return combatNarration || records[record].outcome.kind === "party_moved" ? [text] : [];
+          const travel = records[record].outcome.kind === "party_moved";
+          if (travel && departed) {
+            arrivals.push(text);
+            return [];
+          }
+          return combatNarration || travel ? [text] : [];
         });
-        narration = [...(combatNarration ? turnStartLines : []), ...fallback, narration, obstacle].filter(Boolean).join(" ")
+        narration = [...(combatNarration ? turnStartLines : []), ...fallback, narration, ...arrivals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
       if (opening && combatNow().combat.active) {
@@ -611,7 +620,7 @@ export class DmAgent {
     const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
     const rejections = new Map<string, string>();
-    const checkNarration = (text: string): GuardedNarration => {
+    const checkNarration = (text: string): CheckedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
       if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
@@ -638,9 +647,13 @@ export class DmAgent {
         return { error: `El grupo está${location}. Narrá solo viajes confirmados por move_party; distinguí las intenciones de los hechos.` };
       }
       const guarded = guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
-      return travel?.covered.size && guarded.text !== undefined && !guarded.removed
-        ? { ...guarded, covered: new Set([...(guarded.covered ?? []), ...travel.covered]) }
-        : guarded;
+      if (!travel || guarded.text === undefined) return guarded;
+      const survivingTravel = guarded.removed ? checkTravelNarration(guarded.text, mapLocations, committedTravel) : travel;
+      return {
+        ...guarded,
+        ...(survivingTravel.valid && survivingTravel.departed && { departed: true }),
+        ...(travel.covered.size && !guarded.removed && { covered: new Set([...(guarded.covered ?? []), ...travel.covered]) }),
+      };
     };
     const prepareOpeningAction = (call: ToolCall, actorId: string, targetId?: string): ToolResult => {
       if (!actingPlayers.includes(actorId)) return { ok: false, error: "Ese héroe no declaró una acción" };
@@ -837,12 +850,12 @@ export class DmAgent {
       }
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
       const checked = checkNarration(reply.text ?? "");
-      if (checked.text !== undefined || checked.removed) return completeTurn(checked.text ?? "", false, checked.removed, checked.covered);
+      if (checked.text !== undefined || checked.removed) return completeTurn(checked.text ?? "", false, checked);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
       const revised = await this.model.generate(system, messages, []);
       if (!revised.calls?.length) {
         const guarded = checkNarration(revised.text ?? "");
-        if (guarded.text !== undefined || guarded.removed) return completeTurn(guarded.text ?? "", false, guarded.removed, guarded.covered);
+        if (guarded.text !== undefined || guarded.removed) return completeTurn(guarded.text ?? "", false, guarded);
       }
       if (d20) {
         const repairSystem = actions
@@ -858,7 +871,7 @@ export class DmAgent {
           }], []);
           if (clean.calls?.length) continue;
           const checkedClean = checkNarration(clean.text?.toLowerCase() ?? "");
-          if (checkedClean.text !== undefined || checkedClean.removed) return completeTurn(checkedClean.text ?? "", false, checkedClean.removed, checkedClean.covered);
+          if (checkedClean.text !== undefined || checkedClean.removed) return completeTurn(checkedClean.text ?? "", false, checkedClean);
           problem = checkedClean.error;
         }
       }
