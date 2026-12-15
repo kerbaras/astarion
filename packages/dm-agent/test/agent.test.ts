@@ -1249,7 +1249,7 @@ test("a shared round announces a recorded heal before deferred initiative", asyn
       stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
       trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
       consumables: { pocion_vida: 1, pocion_mana: 0 },
-    }, () => assert.fail("Character creation does not roll"));
+    }, rngDice(() => assert.fail("Character creation does not roll")));
     assert.equal(created.kind, "character_created");
     const hero = created.character;
     log.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: hero.maxHp - 5 } }, context);
