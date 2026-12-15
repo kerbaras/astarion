@@ -30,6 +30,9 @@ export function startTextSession(log: SqliteCanonLog, model: DmModel, seed: numb
   if (!usesD20(state.run.ruleset)) {
     throw new Error("El archivo no usa esta versión de d20. Usá replay para leerlo o elegí un archivo nuevo para jugar.");
   }
+  if (events.length && events[0].sessionId !== context.sessionId) {
+    throw new Error("El archivo no pertenece a una partida de texto. Usá un archivo nuevo para jugar.");
+  }
   if (!state.world.partyLocationId) log.record({ type: "move_party", locationId: "crossroads" }, setup, d20Ruleset);
   if (!state.party.has(starter.id)) {
     const event = log.record({ type: "resolve_rule", action: "create_character", args: starter }, setup, d20Ruleset);

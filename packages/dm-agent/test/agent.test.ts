@@ -335,6 +335,22 @@ test("legacy text logs can be replayed but are not silently converted for d20 pl
   }
 });
 
+test("text play refuses a d20 sim log without appending any text setup events", () => {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  try {
+    const setupContext = { sessionId: "sim", actor: "setup" };
+    log.initialize(d20Campaign, 42, setupContext);
+    log.record({ type: "move_party", locationId: "crossroads" }, setupContext);
+    const original = log.read();
+    const snapshot = textSnapshot(log);
+    assert.throws(() => startTextSession(log, new Script([]), 42), /no pertenece a una partida de texto/);
+    assert.deepEqual(log.read(), original);
+    assert.equal(textSnapshot(log), snapshot);
+  } finally {
+    log.close();
+  }
+});
+
 test("d20 checks, turns and lethal attacks survive SQLite replay and apply the faction consequence", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-d20-dm-"));
   const path = join(dir, "fight.sqlite");
