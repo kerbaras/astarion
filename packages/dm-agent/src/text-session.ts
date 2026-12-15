@@ -18,11 +18,15 @@ const starter = {
   consumables: { pocion_vida: 1, pocion_mana: 0 },
 };
 
-export function startTextSession(log: SqliteCanonLog, model: DmModel, seed: number) {
-  const campaign = parseCampaignPackage({
+export function loadDemoCampaign() {
+  return parseCampaignPackage({
     ...JSON.parse(readFileSync(campaignFile, "utf8")),
     ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
   });
+}
+
+export function startTextSession(log: SqliteCanonLog, model: DmModel, seed: number) {
+  const campaign = loadDemoCampaign();
   const setup = { ...context, actor: "arranque" };
   const events = log.read();
   const state = projectTextLog(events.length ? events : log.initialize(campaign, seed, setup));

@@ -77,6 +77,7 @@ export type AddressedTurn = {
   mode: "exploracion" | "social" | "combate";
   confirmedDeath?: string;
   autoAdvanceCombat?: boolean;
+  stopAtCombatStart?: boolean;
 };
 
 type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
@@ -261,9 +262,12 @@ export class DmAgent {
     const declared = new Set<string>();
     const toolRounds = 6;
     let actionReminder = false;
+    let combatStarted = false;
     for (let round = 0; round <= toolRounds; round++) {
-      const narrationOnly = round === toolRounds;
-      if (narrationOnly) {
+      const narrationOnly = combatStarted || round === toolRounds;
+      if (combatStarted) {
+        messages.push({ role: "user", text: "Narrá solo la iniciativa confirmada; todavía no se resolvió ningún ataque ni movimiento de combate." });
+      } else if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
       const reply = await this.model.generate(system, messages, narrationOnly ? [] : available);
@@ -271,10 +275,13 @@ export class DmAgent {
       if (reply.calls?.length) {
         if (narrationOnly) break;
         for (const call of reply.calls) {
-          const result: ToolResult = managedActor && call.name === "next_turn"
+          const result: ToolResult = combatStarted
+            ? { ok: false, error: "La iniciativa ya está fijada; los combatientes actúan en turnos separados" }
+            : managedActor && call.name === "next_turn"
             ? { ok: false, error: "La mesa pasa el turno automáticamente después de la narración" }
             : this.#execute(call, turn);
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
+          if (turn.stopAtCombatStart && call.name === "start_combat" && result.ok) combatStarted = true;
           trace?.(call, result);
           messages.push({ role: "tool", call, result });
         }
