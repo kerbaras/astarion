@@ -14,7 +14,10 @@ const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,
 const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|intent(?:a|as|an|o|aste|aron)|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const generalCombatPressure = /\bla presion del combate (?:le|te) impide\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const backstep = /\b(?:(?:da|das|dan|dio|diste|dieron)\s+(?:\w+\s+)?)?pasos? (?:hacia )?atras\b/u;
-const arrival = /(?<!no )\blleg(?:as|a|an|aste|aron|o)(?=\s+a\s+(?:(?:el|la)\s+)?\[\[)/u;
+const arrival = /(?<!no )\blleg\w*\b(?=\s+(?:a|hasta|hacia)\s+(?:(?:el|la)\s+)?\[\[)/u;
+const travelLeadIn = /^(?:(?:por fin|al fin|a continuacion|por ultimo|de pronto|sin embargo|aun asi|mientras tanto|entonces|despues|luego|ya|\w+mente)\s+)+/u;
+const travelPlan = /(?:^|\s)(?:va(?:n|s)? a|planea(?:n|s)?|quiere(?:n|s)?)\s*$/u;
+const completedTravel = /^(?:avanz|lleg)(?:a|as|an|aste|aron|o)$/u;
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|trastabill\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = (text: string) => /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u.test(text) || backstep.test(text);
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
@@ -137,29 +140,41 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     if (dodgeMatch && !matchingDodges.length) return false;
     let matchingMoves: typeof moves = [];
     let coveredArrival: number | undefined;
-    const motionMatch = motion.exec(movementClaim) ?? backstep.exec(movementClaim)
-      ?? (arrivals.length ? arrival.exec(movementClaim) : null);
+    const combatMotion = motion.exec(movementClaim) ?? backstep.exec(movementClaim);
+    const arrivalMotion = arrivals.length ? arrival.exec(movementClaim) : null;
+    const motionMatch = arrivalMotion && (!combatMotion || arrivalMotion.index < combatMotion.index) ? arrivalMotion : combatMotion;
     if (motionMatch) {
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
       const motionLead = movementClaim.slice(0, motionMatch.index);
-      const subject = motionLead.split(/[,;]|\b(?:y|pero|mientras|asi que)\b/u).at(-1)!.trim().replace(/^(?:el|la|los|las)\s+/u, "");
+      const travelVerb = /^(?:avanz|lleg)/u.test(motionMatch[0]);
+      const clauseLead = motionLead.split(/[,;]|\b(?:y|pero|asi que|mientras(?!\s+tanto\b))\b/u).at(-1)!.trim();
+      const plan = travelVerb ? travelPlan.exec(clauseLead) : null;
+      const subject = (travelVerb ? clauseLead.replace(travelLeadIn, "").replace(travelPlan, "").trim() : clauseLead)
+        .replace(/^(?:el|la|los|las)\s+/u, "");
       const named = state.filter(({ name, role }) => subject === normalize(name) || subject === role);
-      const secondPerson = /^(?:te\b|retrocedes\b|avanzas\b|llegas\b|llegaste\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0]);
+      const secondPerson = /^(?:te\b|retrocedes\b|avanza(?:s|ste)\b|llega(?:s|ste)\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0])
+        || (plan && /\b(?:vas|planeas|quieres)\b/u.test(plan[0]));
       const motionSubject = secondPerson ? addressedId
         : /^\[\[([a-z][a-z0-9_-]*)\]\]$/u.exec(subject)?.[1] ?? (named.length === 1 ? named[0].id : undefined);
       const afterMotion = movementClaim.slice(motionMatch.index + motionMatch[0].length);
-      const destination = /^\s+(?:a|hasta)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/u.exec(afterMotion)?.[1];
-      const recordedArrival = arrivals.find(({ locationId }) => locationId === destination);
-      const partyAdvance = arrivals.length > 0 && (/^avanz/u.test(motionMatch[0]) || /^lleg/u.test(motionMatch[0]) && recordedArrival)
+      const partyTravel = travelVerb && arrivals.length > 0
         && !away(movementClaim) && !hasImpact && !motion.test(afterMotion) && !arrival.test(afterMotion)
         && (motionSubject ? partyTravelers.includes(motionSubject) : partyTravelers.length > 0 && /^(?:grupo|heroes|ustedes)$/u.test(subject));
-      if (partyAdvance) coveredArrival = recordedArrival?.index;
-      matchingMoves = partyAdvance ? [] : moves.filter(({ id, toward, delta }) =>
-        motionSubject === id
-        && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
-          .every(([, target]) => target === toward)
-        && (!away(movementClaim) || delta > 0) && (!closer.test(movementClaim) || delta < 0 || Boolean(toward)));
-      if (!matchingMoves.length && !partyAdvance) return false;
+      if (partyTravel) {
+        const travelTail = afterMotion.split(/[,;]|\b(?:y|pero|mientras)\b/u, 1)[0];
+        for (const [, direction, destination] of travelTail.matchAll(/\b(a|hasta|hacia)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)) {
+          const recorded = arrivals.find(({ locationId }) => locationId === destination);
+          if (!recorded) return false;
+          if (!plan && direction !== "hacia" && completedTravel.test(motionMatch[0])) coveredArrival = recorded.index;
+        }
+      } else {
+        matchingMoves = moves.filter(({ id, toward, delta }) =>
+          motionSubject === id
+          && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
+            .every(([, target]) => target === toward)
+          && (!away(movementClaim) || delta > 0) && (!closer.test(movementClaim) || delta < 0 || Boolean(toward)));
+        if (!matchingMoves.length) return false;
+      }
     }
     for (const [effect, pattern] of conditions) {
       if (!pattern.test(line)) continue;

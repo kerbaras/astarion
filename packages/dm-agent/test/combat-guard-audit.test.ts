@@ -141,16 +141,37 @@ test("a hero's recorded retreat cannot cover a retreat attributed to the Queen",
   }
 });
 
+const partyArrival = {
+  addressedId: "hero_3", partyTravelers: ["hero_1", "hero_2", "hero_3"], combatants: actors,
+  records: [{ outcome: { kind: "party_moved", locationId: "southern_dungeon" }, args: {} }],
+} satisfies CombatNarrationContext;
+
 test("an arrival is covered only when surviving party prose conveys the destination", () => {
-  const context = {
-    addressedId: "hero_3", partyTravelers: ["hero_1", "hero_2", "hero_3"], combatants: actors,
-    records: [{ outcome: { kind: "party_moved", locationId: "southern_dungeon" }, args: {} }],
-  } satisfies CombatNarrationContext;
   for (const draft of ["llegás a [[southern_dungeon]].", "los héroes avanzan hasta [[southern_dungeon]]."]) {
-    const result = filterCombatProse(draft, context);
+    const result = filterCombatProse(draft, partyArrival);
     assert.equal(result.text, draft);
     assert.deepEqual([...result.covered], [0]);
   }
-  assert.deepEqual([...filterCombatProse("ustedes avanzan en silencio.", context).covered], []);
-  assert.equal(filterCombatProse("la [[queen]] llega a [[southern_dungeon]].", context).text, "");
+  assert.deepEqual([...filterCombatProse("ustedes avanzan en silencio.", partyArrival).covered], []);
+  assert.equal(filterCombatProse("la [[queen]] llega a [[southern_dungeon]].", partyArrival).text, "");
+});
+
+test("party travel keeps arrival and exploration prose after a leading adverbial", () => {
+  const draft = "Por fin los héroes llegan a [[southern_dungeon]] y encuentran huellas frescas.";
+  const result = filterCombatProse(draft, partyArrival);
+  assert.equal(result.text, draft);
+  assert.deepEqual([...result.covered], [0]);
+});
+
+test("party travel cannot name a destination other than the recorded one", () => {
+  const result = filterCombatProse("los héroes avanzan hasta [[crossroads]].", partyArrival);
+  assert.equal(result.text, "");
+  assert.deepEqual([...result.covered], []);
+});
+
+test("party travel plans do not cover the recorded arrival", () => {
+  const draft = "el grupo avanzará hasta [[southern_dungeon]].";
+  const result = filterCombatProse(draft, partyArrival);
+  assert.equal(result.text, draft);
+  assert.deepEqual([...result.covered], []);
 });
