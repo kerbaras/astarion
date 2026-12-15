@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { propose, replay, startRun } from "./index.js";
 import { eventSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext } from "./events.js";
+import type { Ruleset } from "./ruleset.js";
 
 export class SqliteCanonLog {
   readonly #db: DatabaseSync;
@@ -50,8 +51,8 @@ export class SqliteCanonLog {
     });
   }
 
-  record(command: Command, context: EventContext): CanonEvent {
-    return this.#append((log) => [propose(log, command, context)])[0];
+  record(command: Command, context: EventContext, ruleset?: Ruleset): CanonEvent {
+    return this.#append((log) => [propose(log, command, context, ruleset)])[0];
   }
 
   #append(plan: (log: readonly CanonEvent[]) => CanonEvent[]): CanonEvent[] {

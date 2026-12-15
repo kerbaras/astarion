@@ -14,6 +14,8 @@ type Session = { sceneId: string | null; initiative: string[] };
 type DiceRoll = { seq: number; count: number; sides: number; faces: number[]; total: number };
 type QuestFlag = Extract<CanonEvent, { type: "quest_set" }>["payload"]["flag"];
 type TableValue = Snapshot["tables"][number]["entries"][number]["value"];
+type Fact = Extract<CanonEvent, { type: "fact_declared" }>["payload"];
+type RuleResult = Extract<CanonEvent, { type: "rule_resolved" }>["payload"];
 
 export type Projection = {
   run: Snapshot;
@@ -25,12 +27,14 @@ export type Projection = {
     partyLocationId: string | null;
     npcs: Map<string, Npc>;
     factions: Map<string, Faction>;
+    facts: Map<string, Fact>;
     quests: Map<string, QuestFlag>;
   };
   party: Map<string, Player>;
   sessions: Map<string, Session>;
   dice: DiceRoll[];
   tableResults: { seq: number; tableId: string; entryIndex: number; value: TableValue }[];
+  ruleResults: { seq: number; result: RuleResult }[];
 };
 
 function initialState(event: RunStarted): Projection {
@@ -45,12 +49,14 @@ function initialState(event: RunStarted): Projection {
       partyLocationId: null,
       npcs: new Map(run.npcs.map((npc) => [npc.id, { ...npc, alive: true }])),
       factions: new Map(run.factions.map((faction) => [faction.id, { ...faction }])),
+      facts: new Map(),
       quests: new Map(),
     },
     party: new Map(),
     sessions: new Map([[event.sessionId, { sceneId: null, initiative: [] }]]),
     dice: [],
     tableResults: [],
+    ruleResults: [],
   };
 }
 
@@ -118,6 +124,25 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
       }
       break;
     }
+    case "fact_declared": {
+      const { id, locationId, name, kind } = event.payload;
+      if (!world.locations.has(locationId)) throw new Error(`Unknown location: ${locationId}`);
+      const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+      const aliases = new Set([normalize(id), normalize(name)]);
+      if (aliases.has("")) throw new Error("Fact name must contain a letter or number");
+      const existing = [...world.locations.values(), ...world.npcs.values(), ...world.factions.values(),
+        ...world.facts.values()];
+      if (existing.some((entity) => aliases.has(normalize(entity.id)) || aliases.has(normalize(entity.name)))) {
+        throw new Error(`Fact conflicts with an existing entity: ${name}`);
+      }
+      world.facts.set(id, event.payload);
+      if (kind === "npc") world.npcs.set(id, { id, name, locationId, goals: [], secrets: [], alive: true });
+      break;
+    }
+    case "rule_resolved":
+      expectedDraws = event.rng.map(({ bound }, offset) => draw(run.seed, state.nextDrawIndex + offset, bound));
+      state.ruleResults.push({ seq: event.seq, result: event.payload });
+      break;
     case "dice_rolled": {
       const { count, sides } = event.payload;
       expectedDraws = Array.from({ length: count }, (_, i) => draw(run.seed, state.nextDrawIndex + i, sides));

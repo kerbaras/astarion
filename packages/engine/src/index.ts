@@ -3,6 +3,8 @@ import { commandSchema, eventSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RunStarted } from "./events.js";
 import { applyEvent, createLocation, drawTable, replay } from "./projections.js";
 import { draw } from "./rng.js";
+import type { Draw } from "./rng.js";
+import type { Ruleset } from "./ruleset.js";
 
 export type { CanonEvent, Command, EventContext } from "./events.js";
 export type { Projection } from "./projections.js";
@@ -30,7 +32,9 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
   return events;
 }
 
-export function propose(log: readonly unknown[], input: Command, context: EventContext): CanonEvent {
+export function propose(
+  log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset,
+): CanonEvent {
   const state = replay(log);
   const command = commandSchema.parse(input);
   const { type, ...payload } = command;
@@ -45,6 +49,19 @@ export function propose(log: readonly unknown[], input: Command, context: EventC
       case "set_quest": return { ...envelope, type: "quest_set", payload };
       case "set_scene": return { ...envelope, type: "scene_set", payload };
       case "set_initiative": return { ...envelope, type: "initiative_set", payload };
+      case "declare_fact": return { ...envelope, type: "fact_declared", payload };
+      case "resolve_rule": {
+        if (!ruleset || ruleset.id !== state.run.ruleset.id || ruleset.version !== state.run.ruleset.version) {
+          throw new Error("No matching ruleset is configured");
+        }
+        const rng: Draw[] = [];
+        const outcome = ruleset.resolve({ action: command.action, args: command.args }, (bound) => {
+          const result = draw(state.run.seed, state.nextDrawIndex + rng.length, bound);
+          rng.push(result);
+          return result.value;
+        });
+        return { ...envelope, type: "rule_resolved", payload: { ...payload, outcome }, rng };
+      }
       case "roll_dice": {
         const { count, sides } = command;
         const rng = Array.from({ length: count }, (_, i) => draw(state.run.seed, state.nextDrawIndex + i, sides));

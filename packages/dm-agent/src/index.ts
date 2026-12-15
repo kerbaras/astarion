@@ -1,0 +1,217 @@
+import { replay } from "@astarion/engine";
+import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
+import type { CampaignPackage } from "@astarion/package-schema";
+import { z } from "zod";
+import { guardNarration } from "./guard.js";
+import type { NarrationEntity } from "./guard.js";
+import type { DmModel, Message, ToolCall } from "./model.js";
+
+export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
+
+const instructions = `Sos quien dirige una aventura de rol. Narrá en español rioplatense, con voseo.
+El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
+Usá herramientas para proponer acciones y esperá sus resultados. No inventes tiradas, resultados ni cambios de estado.
+Si el jugador dice que va a otro lugar conectado, usá move_party primero, antes de proponer acciones ahí.
+En el mapa, un valor y menor queda más al sur. No confundas una pregunta por el camino con una orden de moverse.
+No cambies el mapa ni las actitudes de las facciones. Si hubo una muerte confirmada por el árbitro, registrala con kill_npc.
+Para inventar un PNJ con nombre o un detalle con nombre de un lugar, primero usá declare_fact.
+Cuando registres un hecho nuevo, incluilo en la narración como [[id]], sin traducir ni sustituir el nombre.
+Cada nombre propio (incluyendo lugares, PNJ, facciones y detalles) se escribe SOLO como [[id]] en la narración.
+No escribas los nombres propios literalmente, no inventes IDs y no menciones entidades muertas por nombre.
+Escribí TODO en minúsculas incluso al empezar cada oración: la interfaz se ocupa de capitalizar. Sin encabezados.
+Devolvé solo la narración final, breve, y una pregunta para el jugador.
+Ante un rechazo, narrá a partir del canon y del resultado real. No repitas una acción ya registrada.`;
+
+const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
+const label = z.string().trim().min(1).max(80);
+const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
+const catalog = {
+  look_up: tool(z.strictObject({ id }), "Consultá una entidad, una tabla o una misión por su ID."),
+  move_party: tool(z.strictObject({ locationId: id }), "Mové el grupo a una ubicación canónica conectada."),
+  declare_fact: tool(z.strictObject({ id, name: label, kind: z.enum(["npc", "place_detail"]), locationId: id }),
+    "Declaración aditiva: registrá un PNJ o detalle con un nombre nuevo en la ubicación actual."),
+  kill_npc: tool(z.strictObject({ npcId: id }), "Registrá una muerte ya confirmada por el árbitro. No resuelve ataques."),
+  advance_beat: tool(z.strictObject({ beatId: id }), "Avanzá a una salida del hito actual si se cumplieron sus condiciones."),
+  give_item: tool(z.strictObject({ playerId: id, itemId: id, amount: z.int().positive() }), "Entregá un objeto del paquete."),
+  grant_xp: tool(z.strictObject({ playerId: id, amount: z.int().positive() }), "Registrá XP ya adjudicada."),
+  roll_table: tool(z.strictObject({ tableId: id }), "Tirá en una tabla, sin volver a generar el mapa."),
+  request_check: tool(z.strictObject({ playerId: id, skill: id, dc: z.int(), reason: label }), "Proponé una prueba al módulo de reglas."),
+  attack: tool(z.strictObject({ attackerId: id, targetId: id }), "Proponé un ataque al módulo de reglas."),
+  apply_damage: tool(z.strictObject({ targetId: id, amount: z.int().positive() }), "Proponé daño al módulo de reglas."),
+  start_combat: tool(z.strictObject({ participants: z.array(id).min(2) }), "Proponé iniciar un combate al módulo de reglas."),
+  next_turn: tool(z.strictObject({}), "Pedile al módulo de reglas que avance el turno de combate."),
+};
+
+type ToolName = keyof typeof catalog;
+const tools = Object.entries(catalog).map(([name, { description, schema }]) => {
+  const { $schema: _dialect, ...parameters } = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
+  return { name, description, parameters };
+});
+
+export interface CanonStore {
+  read(): readonly CanonEvent[];
+  record(command: Command, context: EventContext, ruleset?: Ruleset): CanonEvent;
+}
+
+export type AddressedTurn = {
+  playerId: string;
+  text: string;
+  mode: "exploracion" | "social" | "combate";
+  confirmedDeath?: string;
+};
+
+type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
+type Trace = (call: ToolCall, result: ToolResult) => void;
+
+function entities(state: Projection): Map<string, NarrationEntity> {
+  return new Map<string, NarrationEntity>([
+    ...state.world.locations, ...state.world.factions, ...state.world.facts, ...state.world.npcs,
+  ]);
+}
+
+export class DmAgent {
+  #previousNarration?: string;
+
+  constructor(
+    readonly model: DmModel,
+    readonly canon: CanonStore,
+    readonly campaign: CampaignPackage,
+    readonly context: EventContext,
+    readonly ruleset?: Ruleset,
+  ) {}
+
+  #rememberNarration(text: string): string {
+    this.#previousNarration = text;
+    return text;
+  }
+
+  #beat(state: Projection) {
+    const id = state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId;
+    return this.campaign.spine.acts.flatMap((act) => act.chapters.flatMap((chapter) => chapter.beats))
+      .find((beat) => beat.id === id);
+  }
+
+  #execute(call: ToolCall, turn: AddressedTurn): ToolResult {
+    try {
+      if (!Object.hasOwn(catalog, call.name)) throw new Error("Herramienta desconocida");
+      const name = call.name as ToolName;
+      const log = this.canon.read();
+      const state = replay(log);
+      const record = (command: Command): ToolResult => {
+        const event = this.canon.record(command, this.context, this.ruleset);
+        const projected = replay(this.canon.read());
+        const value = event.type === "npc_killed" ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude }))
+          : event.type === "table_rolled" ? projected.tableResults.find(({ seq }) => seq === event.seq)?.value : undefined;
+        return { ok: true, event, ...(value !== undefined && { value }) };
+      };
+      switch (name) {
+        case "look_up": {
+          const { id } = catalog.look_up.schema.parse(call.args);
+          const { world } = state;
+          const faction = world.factions.get(id);
+          const npc = world.npcs.get(id);
+          const value = faction ? { id, name: faction.name, attitude: faction.attitude }
+            : npc ? { id, name: npc.name, alive: npc.alive, locationId: npc.locationId, factionId: npc.factionId }
+            : world.locations.get(id) ?? world.facts.get(id)
+              ?? state.run.tables.find((table) => table.id === id) ?? world.quests.get(id);
+          if (value === undefined) throw new Error(`No existe: ${id}`);
+          return { ok: true, value };
+        }
+        case "move_party": return record({ type: name, ...catalog.move_party.schema.parse(call.args) });
+        case "declare_fact": {
+          const args = catalog.declare_fact.schema.parse(call.args);
+          if (args.locationId !== state.world.partyLocationId) throw new Error("Solo podés declarar en la ubicación actual");
+          return record({ type: name, ...args });
+        }
+        case "kill_npc": {
+          const args = catalog.kill_npc.schema.parse(call.args);
+          if (!turn.confirmedDeath || args.npcId !== turn.confirmedDeath) throw new Error("El árbitro no confirmó esa muerte");
+          return record({ type: name, ...args });
+        }
+        case "advance_beat": {
+          const { beatId } = catalog.advance_beat.schema.parse(call.args);
+          const beat = this.#beat(state);
+          const next = this.campaign.spine.acts.flatMap((act) => act.chapters.flatMap((chapter) => chapter.beats))
+            .find(({ id }) => id === beatId);
+          if (!beat || !next || ![...beat.exits, ...beat.failForward].includes(beatId)) throw new Error("No es una salida del hito actual");
+          if (next.entryConditions.length) throw new Error("No hay un evaluador para las condiciones de ese hito");
+          return record({ type: "set_scene", sceneId: beatId });
+        }
+        case "give_item": {
+          const { playerId, itemId, amount } = catalog.give_item.schema.parse(call.args);
+          if (!Object.hasOwn(this.campaign.rules.items, itemId)) throw new Error(`Objeto no disponible: ${itemId}`);
+          const quantity = (state.party.get(playerId)?.inventory.get(itemId) ?? 0) + amount;
+          return record({ type: "set_inventory", playerId, itemId, quantity });
+        }
+        case "grant_xp": return record({ type: name, ...catalog.grant_xp.schema.parse(call.args) });
+        case "roll_table": {
+          const args = catalog.roll_table.schema.parse(call.args);
+          if (state.run.slots.some(({ tableId }) => tableId === args.tableId)) throw new Error("Esa tabla se usa solo al generar el mapa");
+          return record({ type: name, ...args });
+        }
+        default: return record({ type: "resolve_rule", action: name, args: catalog[name].schema.parse(call.args) });
+      }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "El motor rechazó la propuesta" };
+    }
+  }
+
+  async turn(turn: AddressedTurn, trace?: Trace): Promise<string> {
+    const log = this.canon.read();
+    const state = replay(log);
+    const { world } = state;
+    const player = state.party.get(turn.playerId);
+    const system = `${instructions}\nCampaña: ${JSON.stringify({
+      title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
+    })}`;
+    const messages: Message[] = [{ role: "user", text: JSON.stringify({
+      canon: {
+        beat: this.#beat(state), here: world.partyLocationId,
+        travel: state.run.travel, map: [...world.locations.values()],
+        npcs: [...world.npcs.values()].map(({ secrets: _secrets, ...npc }) => npc),
+        factions: [...world.factions.values()].map(({ id, name, attitude }) => ({ id, name, attitude })),
+        facts: [...world.facts.values()], quests: [...world.quests],
+        recentEvents: log.slice(-20).filter(({ type }) => type !== "run_started")
+          .map(({ seq, type, payload }) => ({ seq, type, payload })),
+      },
+      player: {
+        id: turn.playerId, mode: turn.mode,
+        ...(player && { sheet: player.sheet, xp: player.xp, inventory: Object.fromEntries(player.inventory) }),
+      },
+      refereeConfirmedDeath: turn.confirmedDeath ?? null,
+      previousNarration: this.#previousNarration,
+      playerInput: turn.text,
+    }) }];
+    const available = tools.filter(({ name }) => name !== "kill_npc" || turn.confirmedDeath !== undefined);
+    const declared = new Set<string>();
+    const toolRounds = 6;
+    for (let round = 0; round <= toolRounds; round++) {
+      const narrationOnly = round === toolRounds;
+      if (narrationOnly) {
+        messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
+      }
+      const reply = await this.model.generate(system, messages, narrationOnly ? [] : available);
+      messages.push({ role: "assistant", reply });
+      if (reply.calls?.length) {
+        if (narrationOnly) break;
+        for (const call of reply.calls) {
+          const result = this.#execute(call, turn);
+          if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
+          trace?.(call, result);
+          messages.push({ role: "tool", call, result });
+        }
+        continue;
+      }
+      const checked = guardNarration(reply.text ?? "", entities(replay(this.canon.read())), declared);
+      if ("text" in checked && checked.text !== undefined) return this.#rememberNarration(checked.text);
+      messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
+      const revised = await this.model.generate(system, messages, []);
+      if (!revised.calls?.length) {
+        const guarded = guardNarration(revised.text ?? "", entities(replay(this.canon.read())), declared);
+        if ("text" in guarded && guarded.text !== undefined) return this.#rememberNarration(guarded.text);
+      }
+      break;
+    }
+    return this.#rememberNarration("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");
+  }
+}

@@ -1,0 +1,90 @@
+import type { DmModel, ToolCall } from "./model.js";
+
+async function request(url: string, headers: Record<string, string>, body: object, provider: string) {
+  const response = await fetch(url, {
+    method: "POST", headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(45_000),
+  });
+  if (!response.ok) throw new Error(`${provider}: HTTP ${response.status}`);
+  return response.json();
+}
+
+type GeminiPart = {
+  text?: string;
+  thought?: boolean;
+  functionCall?: { id?: string; name: string; args?: object };
+};
+
+export const defaultGeminiModel = "gemini-3.1-flash-lite";
+export const defaultOpenAiModel = "gpt-4.1-mini";
+
+export function gemini(key: string, model = defaultGeminiModel): DmModel {
+  return {
+    async generate(system, messages, tools) {
+      const contents: { role: string; parts: unknown[] }[] = [];
+      for (const message of messages) {
+        if (message.role === "assistant") {
+          contents.push(message.reply.providerData as { role: string; parts: GeminiPart[] });
+        } else if (message.role === "user") {
+          contents.push({ role: "user", parts: [{ text: message.text }] });
+        } else {
+          const part = { functionResponse: {
+            name: message.call.name, ...(message.call.id && { id: message.call.id }), response: message.result,
+          } };
+          const last = contents.at(-1);
+          if (last?.role === "user") last.parts.push(part);
+          else contents.push({ role: "user", parts: [part] });
+        }
+      }
+      const data = await request(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        { "x-goog-api-key": key },
+        {
+          systemInstruction: { parts: [{ text: system }] }, contents,
+          ...(tools.length && { tools: [{ functionDeclarations: tools.map(({ name, description, parameters }) => ({
+            name, description, parametersJsonSchema: parameters,
+          })) }] }),
+          generationConfig: {
+            temperature: 0.2, maxOutputTokens: 800,
+            ...(model === defaultGeminiModel && { thinkingConfig: { thinkingLevel: "MINIMAL" } }),
+          },
+        },
+        "Gemini",
+      );
+      const candidate = data.candidates?.[0];
+      const content: { role: string; parts: GeminiPart[] } | undefined = candidate?.content;
+      if (!content?.parts?.length) throw new Error(`Gemini no devolvió contenido (${candidate?.finishReason ?? "sin respuesta"})`);
+      const calls = content.parts.flatMap(({ functionCall: call }) =>
+        call ? [{ id: call.id ?? "", name: call.name, args: call.args ?? {} }] : []);
+      return { providerData: content, calls, text: content.parts.filter((part) => !part.thought).map((part) => part.text ?? "").join("") };
+    },
+  };
+}
+
+type OpenAiMessage = { content: string | null; refusal?: string; tool_calls?: {
+  id: string; function: { name: string; arguments: string };
+}[] };
+
+export function openai(key: string, model = defaultOpenAiModel): DmModel {
+  return {
+    async generate(system, messages, tools) {
+      const data = await request("https://api.openai.com/v1/chat/completions", { Authorization: `Bearer ${key}` }, {
+        model, max_completion_tokens: 800,
+        messages: [{ role: "system", content: system }, ...messages.map((message) => {
+          if (message.role === "user") return { role: "user", content: message.text };
+          if (message.role === "assistant") return { ...message.reply.providerData as OpenAiMessage, role: "assistant" };
+          return { role: "tool", tool_call_id: message.call.id, content: JSON.stringify(message.result) };
+        })],
+        ...(tools.length && { tools: tools.map((tool) => ({ type: "function", function: tool })) }),
+      }, "OpenAI");
+      const reply: OpenAiMessage | undefined = data.choices?.[0]?.message;
+      if (!reply || reply.refusal) throw new Error("OpenAI no devolvió contenido");
+      const calls: ToolCall[] = (reply.tool_calls ?? []).map(({ id, function: call }) => {
+        let args: unknown;
+        try { args = JSON.parse(call.arguments); } catch { args = null; }
+        return { id, name: call.name, args };
+      });
+      return { providerData: reply, calls, text: reply.content ?? "" };
+    },
+  };
+}
