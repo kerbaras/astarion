@@ -1203,6 +1203,22 @@ test("a resolved weapon attack only narrates its recorded effects", async () => 
   assert.equal(narration, `Atacás a Reina Druida y le causás ${outcome.damage} puntos de daño. El eco del acero llena la sala.`);
 });
 
+test("the engine narrates a recorded hit when pruning its quoted ending leaves an unfinished lead", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const model = new Script([call("attack", { attackerId: "ana", targetId: "queen" })]);
+  let attack: AttackOutcome | undefined;
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Ataco con mi mandoble.",
+  }, (_call, result) => {
+    if (result.ok && result.event?.type === "rule_resolved" && result.event.payload.action === "attack") {
+      attack = result.event.payload.outcome as AttackOutcome;
+      model.replies.push(say(`[[ana]] golpea a la [[queen]] y le causa ${attack.damage} puntos de daño, dejando a la [[queen]] a merced de su grito «¡Caé!»`));
+    }
+  });
+  assert.ok(attack?.hit);
+  assert.equal(narration, `Atacás a Reina Druida y le causás ${attack.damage} puntos de daño.`);
+});
+
 test("a recorded combat heal is narrated once, even when the model restates it", async () => {
   using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 44);
   const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
