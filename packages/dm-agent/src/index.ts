@@ -35,6 +35,7 @@ Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso l
 Si le toca a un monstruo, dirigí su turno con combat_move y attack. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
+Si pide retroceder o alejarse, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos; si ya está en lejos, solo da un paso a cerca para romper un contacto existente. No conviertas una retirada en un acercamiento para atacar.
 Si hay un deathSave en el turno actual, narrá su resultado confirmado sin volver a tirar. Si deathWarning es verdadero, advertí que un fallo más mata al héroe.
 Podés atacar cuerpo a cuerpo si ambos están en cuerpo_a_cuerpo o si su par aparece en engagements, salvo el objetivo diferido en deferredEngagementTarget por haberte acercado a alguien que estaba lejos. Para acercarte a un adversario, pasá su targetId a combat_move. Un movimiento no gasta la acción.
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
@@ -132,6 +133,17 @@ function namedOpeningTarget(name: string, targets: readonly { id: string; name: 
   const targetText = name.replace(/^(?:el |la )/u, "");
   const matches = targets.filter((target) => targetText === openingPhrase(target.name).replace(/^(?:el |la )/u, ""));
   return matches.length === 1 ? matches[0].id : undefined;
+}
+
+function explicitRetreat(text: string, adversaries: readonly { name: string }[]) {
+  const input = openingPhrase(text).replace(/[.!]+$/u, "");
+  const retreat = /^(?:(?:quiero |intento )(?:retroceder|alejarme|retirarme)|retrocedo|me (?:alejo|retiro|aparto)|doy un paso (?:hacia )?atras)(?: un poco)?(?: de (.+))?$/u.exec(input);
+  if (!retreat) return false;
+  const from = retreat[1]?.replace(/^(?:el |la )/u, "");
+  return !from || adversaries.some(({ name }) => {
+    const adversary = openingPhrase(name).replace(/^(?:el |la )/u, "");
+    return adversary === from || adversary.startsWith(`${from} `);
+  });
 }
 
 function explicitOpeningIntent(text: string, targets: readonly { id: string; name: string }[], knownSkills: readonly string[], equippedWeapon: string) {
@@ -569,6 +581,17 @@ export class DmAgent {
       }
       return this.#rememberNarration(narration.trim());
     };
+    if (managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
+      const engaged = canon20.combat.engagements.some((pair) => pair.includes(managedActor));
+      if (playerSheet.zone === "lejos" && !engaged) return completeTurn("Ya estás a distancia y mantenés tu posición.");
+      const call: ToolCall = {
+        id: "player-retreat", name: "combat_move",
+        args: { actorId: managedActor, action: "step", targetZone: playerSheet.zone === "cerca" ? "lejos" : "cerca" },
+      };
+      const result = this.#execute(call, confirmedDeath, actingPlayers);
+      reportResult(call, result);
+      return completeTurn(result.ok ? resolvedHeroManeuvers.join(" ") : describeRejection(result.error, canon20.combat, true));
+    }
     if (dodgeInPlace) {
       const call: ToolCall = { id: "player-dodge", name: "dodge", args: { actorId: managedActor } };
       const result = this.#execute(call, confirmedDeath, actingPlayers);
