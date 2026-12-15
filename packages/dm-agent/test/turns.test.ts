@@ -62,14 +62,15 @@ test("a turn the engine started before the session stopped is resumed, not skipp
   assert.deepEqual(turnsStarted(), [first, second]);
 });
 
-test("a fight saved before the turn machine continues from its current actor", () => {
-  const { log, first, second, startTurn, nextTurn, turnsStarted } = fight();
+test("a fight saved before the turn machine continues from its current actor and round", () => {
+  const { log, first, second, startTurn, nextTurn } = fight();
   const legacy = { ...context, seq: log.at(-1)!.seq + 1, rng: [], type: "initiative_set", payload: { order: [first, second] } };
   log.push(legacy as CanonEvent);
-  startTurn(first);
+  for (const id of [first, second, first]) startTurn(id);
   assert.equal(nextTurn(), second);
-  assert.deepEqual(turnsStarted(), [first, second]);
-  assert.equal(replay(log, d20Ruleset).sessions.get(context.sessionId)?.combat?.actor, second);
+  const engineTurns = log.flatMap((event) => event.type === "turn_started" ? [event.payload] : []);
+  assert.deepEqual(engineTurns, [{ actor: second, round: 2 }]);
+  assert.deepEqual(replay(log, d20Ruleset).sessions.get(context.sessionId)?.combat?.round, 2);
 });
 
 test("a combatant who left on their pending turn is not resumed", () => {

@@ -70,6 +70,13 @@ test("combat must be started before turns and ended before the next one", () => 
   assert.throws(() => turn(), /No combatant can take a turn/);
 });
 
+test("a combat resumed mid-fight continues from its actor and round", () => {
+  const { record, turn } = run();
+  assert.throws(() => record({ type: "start_combat", order, resume: { actor: "wolf", round: 3 } }), /wolf is not in the combat order/);
+  record({ type: "start_combat", order, resume: { actor: "goblin", round: 3 } });
+  assert.deepEqual([turn(), turn()], ["3:beto", "4:ana"]);
+});
+
 test("replay rejects a turn that skips the combatant whose turn it is", () => {
   const { log, record, turn } = run();
   record({ type: "start_combat", order });

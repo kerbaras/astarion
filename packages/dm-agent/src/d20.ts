@@ -360,26 +360,34 @@ export function resolveD20Tool(
       record({ type: "leave_combat", id, reason: "dead" });
     }
   };
-  /** A fight saved before the turn machine has only its initiative order: start its engine turns and catch up to the current actor. */
+  /** A fight saved before the turn machine has only its initiative order: start its engine turns at the current actor and round. */
   const adoptLegacyCombat = () => {
     let rolled: Extract<D20Outcome, { kind: "initiative_rolled" }> | undefined;
+    let round = 0;
+    let previous = -1;
     for (const entry of log) {
       if (entry.sessionId !== sessionId || entry.type !== "rule_resolved") continue;
       const outcome = outcomeOf(entry);
-      if (outcome.kind === "initiative_rolled") rolled = outcome;
+      if (outcome.kind === "initiative_rolled") {
+        rolled = outcome;
+        round = 0;
+        previous = -1;
+      } else if (outcome.kind === "turn_started") {
+        const index = combat.order.indexOf(outcome.actor.sheet.id);
+        if (!round || index <= previous) round++;
+        previous = index;
+      }
     }
     const totals = new Map(rolled?.entries.map(({ id, total }) => [id, total]));
-    record({ type: "start_combat", order: combat.order.map((id) => {
-      const initiative = totals.get(id);
-      if (initiative === undefined) throw new Error(`No hay tirada de iniciativa para ${id}`);
-      return { id, initiative };
-    }) });
-    if (!combat.currentActor) return;
-    for (const _ of combat.order) {
-      const turn = record({ type: "next_turn" });
-      if (turn.type === "turn_started" && turn.payload.actor === combat.currentActor) return;
-    }
-    throw new Error(`${combat.currentActor} no está en el orden de iniciativa`);
+    record({
+      type: "start_combat",
+      order: combat.order.map((id) => {
+        const initiative = totals.get(id);
+        if (initiative === undefined) throw new Error(`No hay tirada de iniciativa para ${id}`);
+        return { id, initiative };
+      }),
+      ...(combat.currentActor && { resume: { actor: combat.currentActor, round } }),
+    });
   };
   const finish = () => {
     if (!combat.order.length) return null;
