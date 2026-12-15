@@ -321,6 +321,10 @@ for (const [label, draft, records] of [
   ["hosted seed 44 solid blow on a recorded hit",
     "[[hero_3]] arremete con su maza, conectando un golpe sólido que resuena contra la armadura de la [[queen]], dejándola visiblemente herida.",
     [event(attack("hero_3", true, 11))]],
+  ["a blow that fails to connect on a recorded miss",
+    "[[hero_3]] arremete con su maza, pero no logra conectar el golpe contra la [[queen]].", [event(attack("hero_3", false, 0))]],
+  ["a stare that is not a strike",
+    "la [[queen]] clava la mirada en [[hero_1]], esperando su próximo movimiento.", [event(attack("hero_1", false, 0))]],
   ["the attacker's own effort",
     "[[hero_1]] carga contra la [[queen]], rugiendo con furia, pero el golpe no la alcanza.", [event(attack("hero_1", false, 0))]],
   ["a natural barrier that only deflects a recorded miss",
@@ -334,4 +338,11 @@ for (const [label, draft, records] of [
 test("a strike restated as a consequence clause is still checked against the recorded miss", () => {
   const result = clauses("[[hero_3]] arremete con su maza, conectando un golpe sólido contra la [[queen]]. el musgo cruje.", [event(attack("hero_3", false, 0))]);
   assert.equal(result.text, "el musgo cruje.");
+});
+
+test("an arrival keeps scenery that appears without any clash", () => {
+  const draft = "llegás a [[southern_dungeon]], donde unas huellas que aparecen en el barro delatan el paso de los druidas.";
+  const result = filterCombatProse(draft, partyArrival);
+  assert.equal(result.text, draft);
+  assert.deepEqual([...result.covered], [0]);
 });

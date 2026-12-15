@@ -36,8 +36,8 @@ function coordinatedTravelSubject(lead: string): string | undefined {
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|trastabill\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = (text: string) => /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u.test(text) || backstep.test(text);
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
-const impact = /\b(?:impact\w*|conect\w*|hund\w*|clav\w*|aciert\w*|acertas|alcanza\w*|asesta\w*|hiere\w*|herid\w*|sangr\w*|grun\w* de dolor|(?:caus|inflig|sufr|recib)\w* (?:\d+ (?:puntos? de )?)?dano)\b/u;
-const missed = /\b(?:fall[aoe]\w*|err(?:a|an|as|o|aron|ando|aste)|no (?:\w+ ){0,3}(?:impact\w*|alcanz\w*|acert\w*|atacar)|(?:golpe|ataque|proyectil) no llega|(?:se|lo|la) desvi\w*|(?:antes de|sin) (?:lograr )?(?:impactar\w*|hacer dano))\b/u;
+const impact = /\b(?:impact\w*|conect\w*|(?:hund|clav)\w* (?:su|tu) (?!mirada|vista)\p{L}+|aciert\w*|acertas|alcanza\w*|asesta\w*|hiere\w*|herid\w*|sangr\w*|grun\w* de dolor|(?:caus|inflig|sufr|recib)\w* (?:\d+ (?:puntos? de )?)?dano)\b/u;
+const missed = /\b(?:fall[aoe]\w*|err(?:a|an|as|o|aron|ando|aste)|no (?:\w+ ){0,3}(?:impact\w*|conect\w*|alcanz\w*|acert\w*|atacar)|(?:golpe|ataque|proyectil) no llega|(?:se|lo|la) desvi\w*|(?:antes de|sin) (?:lograr )?(?:impactar\w*|hacer dano))\b/u;
 const deathSave = /\b(?:salvacion contra la muerte|tirada de salvacion|fallos? (?:mas|acumulados))\b/u;
 const dead = /\b(?:muere\w*|murio|muerte|fallec\w*|sin (?:senales de )?vida|vida se (?:desvanec\w*|extingu\w*))\b/u;
 const stabilized = /\bestabiliz\w*\b/u;
@@ -115,8 +115,8 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   const recordedSkills = outcomes.flatMap((outcome) => outcome.kind === "skill_used"
     ? [`[[${outcome.skillId}]]`, ...(outcome.skillId in JOB_SKILLS ? [normalize(JOB_SKILLS[outcome.skillId].name)] : [])] : []);
   // A consequence clause acting on a combatant must make a claim the checks in keep() can verify against canon.
-  const unrecordedEffect = (clause: string, head: boolean) => {
-    if (conjured.test(clause) && !recordedSkills.some((skill) => clause.includes(skill))) return true;
+  const unrecordedEffect = (clause: string, head: boolean, clash: boolean) => {
+    if (clash && conjured.test(clause) && !recordedSkills.some((skill) => clause.includes(skill))) return true;
     const gerund = head ? null : consequence.exec(clause);
     if (!gerund || !(causative.test(gerund[1]) || /l[aeo]s?$/u.test(gerund[2]) || namesCombatant(clause))) return false;
     return !checkableClaims.some((claim) => clause.search(claim) >= 0);
@@ -130,12 +130,14 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       if (/[,;]/u.test(separator) || consequence.test(canonical(text))) clauses.push({ separator, text });
       else clauses[clauses.length - 1].text += separator + text;
     }
-    if (unrecordedEffect(canonical(clauses[0].text), true)) return undefined;
+    const sentence = canonical(body);
+    const clash = attacks.length > 0 && namesCombatant(sentence) && !arrival.test(sentence);
+    if (unrecordedEffect(canonical(clauses[0].text), true, clash)) return undefined;
     let kept = clauses[0].text;
     let dropped = 0;
     let carried: string | undefined;
     for (const { separator, text } of clauses.slice(1)) {
-      if (unrecordedEffect(canonical(text), false)) {
+      if (unrecordedEffect(canonical(text), false, clash)) {
         dropped++;
         carried ??= separator;
         continue;
