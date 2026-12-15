@@ -1,5 +1,6 @@
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
+import { characterSheetSchema } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { combatTools, d20Canon, encounterEntities, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
@@ -162,8 +163,16 @@ export class DmAgent {
       const append = (command: Command) => this.canon.record(command, this.context, this.ruleset);
       if (d20 && Object.hasOwn(combatTools, call.name)) {
         requireActiveAdventure();
-        if (call.name === "rest" && combatTools.rest.schema.parse(call.args).playerId !== turn.playerId) {
-          throw new Error("Solo podés descansar con tu propio personaje");
+        if (call.name === "rest") {
+          const { playerId, restKind } = combatTools.rest.schema.parse(call.args);
+          if (playerId !== turn.playerId) {
+            const actor = characterSheetSchema.safeParse(state.party.get(turn.playerId)?.sheet).data;
+            const ally = characterSheetSchema.safeParse(state.party.get(playerId)?.sheet).data;
+            if (restKind !== "corto" || !actor || actor.hp === 0 || actor.caido || actor.deathSaves.dead
+              || !ally || ally.hp !== 0 || !ally.caido || ally.deathSaves.dead) {
+              throw new Error("Solo podés descansar con tu propio personaje o ayudar a un aliado caído y vivo con un descanso corto");
+            }
+          }
         }
         const { event, killed, ended, firstTurn } = resolveD20Tool(
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append,

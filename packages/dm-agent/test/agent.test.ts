@@ -504,6 +504,45 @@ function disposableD20Log(path = ":memory:") {
   return log;
 }
 
+test("a standing hero can help a living downed ally take a short rest outside combat", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  const ana = created.character;
+  const downed = { ...ana, id: "beto", name: "Beto", hp: 0, mp: 0, caido: true,
+    deathSaves: { ...ana.deathSaves, failures: 1 } };
+  const standing = { ...ana, id: "lena", name: "Lena" };
+  const dead = { ...downed, id: "ivan", name: "Iván", deathSaves: { ...downed.deathSaves, failures: 3, dead: true } };
+  for (const sheet of [ana, downed, standing, dead]) {
+    log.record({ type: "set_sheet", playerId: sheet.id, sheet }, context);
+  }
+  const model = new Script([
+    call("rest", { playerId: standing.id, restKind: "corto" }),
+    call("rest", { playerId: dead.id, restKind: "corto" }),
+    call("rest", { playerId: downed.id, restKind: "largo" }),
+    call("rest", { playerId: downed.id, restKind: "corto" }),
+    say("tu aliado se recupera con un descanso corto."),
+  ]);
+  const accepted: boolean[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, text: "Ayudo a descansar a mi aliado." }, (_call, result) => accepted.push(result.ok));
+  assert.deepEqual(accepted, [false, false, false, true]);
+  const state = log.project();
+  const rested = characterSheetSchema.parse(state.party.get(downed.id)?.sheet);
+  assert.equal(rested.hp, Math.floor(downed.maxHp / 2));
+  assert.equal(rested.mp, Math.floor(downed.maxMp / 2));
+  assert.equal(rested.caido, false);
+  assert.deepEqual(rested.deathSaves, ana.deathSaves);
+  assert.deepEqual(state.party.get(standing.id)?.sheet, standing);
+  assert.deepEqual(state.party.get(dead.id)?.sheet, dead);
+});
+
 test("a managed combat turn waits for the current hero's action and advances once", async () => {
   using log = disposableD20Log();
   log.initialize(d20Campaign, 42, context);

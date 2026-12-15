@@ -32,7 +32,7 @@ export const combatTools = {
   medicina_revive: tool(z.strictObject({ healerId: id, targetId: id }),
     "Intentá levantar a un aliado caído con una prueba de medicina."),
   rest: tool(z.strictObject({ playerId: id, restKind: z.enum(["corto", "largo"]) }),
-    "Registrá el descanso del jugador fuera del combate. Corto: una vez por escena. Largo: solo en un lugar seguro."),
+    "Registrá tu descanso fuera del combate. Corto: una vez por escena; podés ayudar a un aliado caído que siga con vida. Largo: solo en un lugar seguro."),
   next_turn: tool(z.strictObject({}), "Terminá el turno y empezá el siguiente en orden de iniciativa."),
 };
 export type CombatToolName = keyof typeof combatTools;
