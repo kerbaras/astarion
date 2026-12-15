@@ -32,9 +32,9 @@ Options: 3 / 4 / up to 6. **Pick: 4, designed for 3 to 5.** More players lengthe
 
 **Pick: Web PWA first**; native wrapper only if phone audio fails in phase 3.
 
-## 5. Budget
+## 5. Budget — answered
 
-Proposal: **$10 per 3-hour session** (model expects ≈ $7), and a **build-phase cap of $100 per month** for simulated runs and rehearsals. See [risks-and-cost.md](risks-and-cost.md).
+Kerb approved on 15 Dec 2026: **$10 per 3-hour session** (model expects ≈ $7) and a **build-phase cap of $100 per month** for simulated runs and rehearsals, on the existing Gemini key for now. See [risks-and-cost.md](risks-and-cost.md).
 
 ## 6. Paid accounts to open (Kerb's decision)
 
@@ -42,7 +42,7 @@ Proposal: **$10 per 3-hour session** (model expects ≈ $7), and a **build-phase
 | --- | --- | --- | --- |
 | TTS | Narrator and NPC voices | ElevenLabs (best Spanish voices; may need a small monthly plan) / Google Cloud TTS (same Google bill as Gemini, fewer expressive voices) | **ElevenLabs**, pay-as-you-go if allowed |
 | STT | Live transcription of held speech | ElevenLabs Scribe Live ($0.22/h, same account as TTS) / Deepgram ($200 free credit) | **ElevenLabs Scribe** (one account) |
-| LLM | DM agent and Creator | Gemini (existing key) / Anthropic / OpenAI | **Gemini on a dedicated Astarion key** so its cost is reported separately from Spool |
+| LLM | DM agent and Creator | Gemini (existing key) / Anthropic / OpenAI | **Answered:** existing Gemini key for now; a dedicated key later would separate Astarion's cost from Spool's |
 | Voice room | WebRTC room | LiveKit Cloud free Build plan / self-hosted LiveKit server | **LiveKit Cloud free**, no card |
 
 Nothing is opened until Kerb says yes. Phase 2 needs only the LLM key.
