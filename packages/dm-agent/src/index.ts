@@ -70,6 +70,8 @@ function entities(state: Projection): Map<string, NarrationEntity> {
 }
 
 export class DmAgent {
+  #previousNarration?: string;
+
   constructor(
     readonly model: DmModel,
     readonly canon: CanonStore,
@@ -77,6 +79,11 @@ export class DmAgent {
     readonly context: EventContext,
     readonly ruleset?: Ruleset,
   ) {}
+
+  #rememberNarration(text: string): string {
+    this.#previousNarration = text;
+    return text;
+  }
 
   #beat(state: Projection) {
     const id = state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId;
@@ -168,6 +175,7 @@ export class DmAgent {
       },
       player: { id: turn.playerId, sheet: state.party.get(turn.playerId)?.sheet, mode: turn.mode },
       refereeConfirmedDeath: turn.confirmedDeath ?? null,
+      previousNarration: this.#previousNarration,
       playerInput: turn.text,
     }) }];
     const available = tools.filter(({ name }) => name !== "kill_npc" || turn.confirmedDeath !== undefined);
@@ -185,15 +193,15 @@ export class DmAgent {
         continue;
       }
       const checked = guardNarration(reply.text ?? "", entities(replay(this.canon.read())), declared);
-      if ("text" in checked && checked.text !== undefined) return checked.text;
+      if ("text" in checked && checked.text !== undefined) return this.#rememberNarration(checked.text);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
       const revised = await this.model.generate(system, messages, []);
       if (!revised.calls?.length) {
         const guarded = guardNarration(revised.text ?? "", entities(replay(this.canon.read())), declared);
-        if ("text" in guarded && guarded.text !== undefined) return guarded.text;
+        if ("text" in guarded && guarded.text !== undefined) return this.#rememberNarration(guarded.text);
       }
       break;
     }
-    return "No tengo una narración válida para ese turno. ¿Qué hacés ahora?";
+    return this.#rememberNarration("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");
   }
 }

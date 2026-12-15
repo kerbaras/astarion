@@ -123,6 +123,18 @@ test("accepted facts expand from canon, duplicates can't replace dead or authore
   assert.equal(model.replies.length, 0);
 });
 
+test("a follow-up receives the previous narration as it was shown to the player", async () => {
+  using log = disposableLog();
+  const model = new Script([say("elegí: entrar o volver."), say("das media vuelta.")]);
+  const dm = new DmAgent(model, log, campaign, context);
+  const options = await dm.turn({ ...player, text: "¿Qué opciones tengo?" });
+  await dm.turn({ ...player, text: "La segunda." });
+  const prompt = model.prompts[1].messages[0];
+  assert.equal(prompt.role, "user");
+  assert.equal(JSON.parse(prompt.text).previousNarration, options);
+  assert.equal(JSON.parse(prompt.text).playerInput, "La segunda.");
+});
+
 test("mechanical proposals use a matching ruleset, engine RNG and persisted outcomes", async () => {
   using log = disposableLog();
   const model = new Script([
