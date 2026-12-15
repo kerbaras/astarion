@@ -438,7 +438,7 @@ export class DmAgent {
     const preparedManeuvers: { call: ToolCall; actorId: string }[] = [];
     const resolvedSharedActions = new Set<string>();
     const unresolvedManeuvers = new Map<string, string>();
-    const resolvedManeuvers: string[] = [];
+    const resolvedManeuvers: { text: string; record?: number }[] = [];
     const turnStartLines: string[] = [];
     const records: CombatNarrationContext["records"][number][] = [];
     let partyMoved = false;
@@ -463,11 +463,14 @@ export class DmAgent {
         if (d20) {
           records.push({ outcome, args: result.event.payload.args });
           const description = describeCombatOutcome(outcome, result.event.payload.args, nameOf, addressedHeroId);
-          if (description) (outcome.kind === "turn_started" ? turnStartLines : resolvedManeuvers).push(description);
+          if (description) {
+            if (outcome.kind === "turn_started") turnStartLines.push(description);
+            else resolvedManeuvers.push({ text: description, record: records.length - 1 });
+          }
         }
       } else if (actions && result.ok && result.event?.type === "party_moved") {
         partyMoved = true;
-        resolvedManeuvers.push(`El grupo llega a ${nameOf(result.event.payload.locationId)}.`);
+        resolvedManeuvers.push({ text: `El grupo llega a ${nameOf(result.event.payload.locationId)}.` });
       }
       trace?.(call, result);
     };
@@ -529,13 +532,14 @@ export class DmAgent {
       }
       return lines.join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
     };
-    const completeTurn = (narration: string, monsterDelegated = false, removed = 0) => {
+    const completeTurn = (narration: string, monsterDelegated = false, removed = 0, covered?: ReadonlySet<number>) => {
       if (removed) onNarrationRepair?.(removed);
       if (managedMonster) {
         narration = settleMonsterTurn(monsterDelegated);
       } else if (ongoingCombat || opening) {
         const obstacle = [...unresolvedManeuvers.values()].at(-1);
-        const fallback = narration ? [] : resolvedManeuvers;
+        const fallback = resolvedManeuvers.flatMap(({ text, record }) =>
+          record === undefined || !covered?.has(record) ? [text] : []);
         narration = [...turnStartLines, ...fallback, narration, obstacle].filter(Boolean).join(" ")
           || "No se resolvió ninguna maniobra.";
       }
@@ -615,7 +619,7 @@ export class DmAgent {
         reportResult(call, result);
         if (result.ok) return { actorId, name: call.name, ok: true, event: result.event };
         const obstacle = describeRejection(result.error, combatNow().combat);
-        if (opening) resolvedManeuvers.push(`Maniobra de ${nameOf(actorId)}: ${obstacle}`);
+        if (opening) resolvedManeuvers.push({ text: `Maniobra de ${nameOf(actorId)}: ${obstacle}` });
         rejections.set(result.error, obstacle);
         return { actorId, name: call.name, ok: false, error: obstacle };
       });
@@ -779,12 +783,12 @@ export class DmAgent {
       }
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
       const checked = checkNarration(reply.text ?? "");
-      if (checked.text !== undefined || checked.removed) return completeTurn(checked.text ?? "", false, checked.removed);
+      if (checked.text !== undefined || checked.removed) return completeTurn(checked.text ?? "", false, checked.removed, checked.covered);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
       const revised = await this.model.generate(system, messages, []);
       if (!revised.calls?.length) {
         const guarded = checkNarration(revised.text ?? "");
-        if (guarded.text !== undefined || guarded.removed) return completeTurn(guarded.text ?? "", false, guarded.removed);
+        if (guarded.text !== undefined || guarded.removed) return completeTurn(guarded.text ?? "", false, guarded.removed, guarded.covered);
       }
       if (d20) {
         const repairSystem = actions
@@ -800,7 +804,7 @@ export class DmAgent {
           }], []);
           if (clean.calls?.length) continue;
           const checkedClean = checkNarration(clean.text?.toLowerCase() ?? "");
-          if (checkedClean.text !== undefined || checkedClean.removed) return completeTurn(checkedClean.text ?? "", false, checkedClean.removed);
+          if (checkedClean.text !== undefined || checkedClean.removed) return completeTurn(checkedClean.text ?? "", false, checkedClean.removed, checkedClean.covered);
           problem = checkedClean.error;
         }
       }

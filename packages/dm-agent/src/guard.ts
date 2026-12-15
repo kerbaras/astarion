@@ -13,7 +13,7 @@ export type NarrationEntity = {
   gender?: Gender;
 };
 
-export type GuardedNarration = { text?: string; error?: string; removed?: number };
+export type GuardedNarration = { text?: string; error?: string; removed?: number; covered?: ReadonlySet<number> };
 
 const MASC_ARTICLES = "el|un|al|del|este|ese|aquel";
 const MASC_DEFINITE = "el|al|del|este|ese|aquel";
@@ -33,7 +33,7 @@ export function guardNarration(
   sharedActors?: ReadonlySet<string>, combat?: CombatNarrationContext,
 ): GuardedNarration {
   if (!draft.trim() || draft.includes("\u0000")) return { error: "Falta una narración válida." } as const;
-  const filtered = combat ? filterCombatProse(draft, combat) : { text: draft, removed: 0 };
+  const filtered = combat ? filterCombatProse(draft, combat) : { text: draft, removed: 0, covered: undefined };
   if (!filtered.text.trim()) return { error: "Narrá solo efectos confirmados y no uses códigos de distancia.", removed: filtered.removed } as const;
   const errors: string[] = [];
   const references: string[] = [];
@@ -122,5 +122,5 @@ export function guardNarration(
     .replace(/(^|[.!?…]\s+|\n)([¿¡«“"—\s]*)(\p{Ll})/gu,
       (_match, start: string, punctuation: string, letter: string) => start + punctuation + letter.toUpperCase())
     .replace(/\u0000(\d+)\u0000/g, (_match, i: string) => references[Number(i)]);
-  return { text, ...(filtered.removed ? { removed: filtered.removed } : {}) } as const;
+  return { text, ...(filtered.removed ? { removed: filtered.removed } : {}), ...(filtered.covered && { covered: filtered.covered }) } as const;
 }

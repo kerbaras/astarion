@@ -85,3 +85,11 @@ test("a failed move does not mean the enemy blocked the retreat", () => {
   assert.equal(combatGuard("la [[queen]] bloquea cualquier intento de retirada, obligándote a mantener tu posición en la [[southern_dungeon]]. la luz tiembla cerca de las paredes.", []).text,
     "La luz tiembla cerca de las paredes.");
 });
+
+test("a correct damage claim covers its attack, but flavor alone does not", () => {
+  const result = combatGuard("el golpe le causa 7 puntos de daño a la [[queen]]. la druida gruñe.");
+  assert.equal(result.text, "El golpe le causa 7 puntos de daño a la Reina Druida. La druida gruñe.");
+  assert.deepEqual([...result.covered ?? []], [0]);
+  assert.deepEqual([...combatGuard("el golpe le arranca 7 puntos de vida a la [[queen]].").covered ?? []], [0]);
+  assert.deepEqual([...combatGuard("la druida gruñe.").covered ?? []], []);
+});

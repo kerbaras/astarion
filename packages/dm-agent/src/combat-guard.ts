@@ -1,4 +1,4 @@
-import { moveProposalSchema, ZONE_ORDER } from "@astarion/engine/rulesets/d20";
+import { JOB_SKILLS, moveProposalSchema, ZONE_ORDER } from "@astarion/engine/rulesets/d20";
 import type { AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/rulesets/d20";
 
 export type CombatNarrationContext = {
@@ -14,7 +14,7 @@ const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|se
 const away = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u;
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
 const impact = /\b(?:impact\w*|aciert\w*|acertas|alcanza\w*|asesta\w*|hiere\w*|herid\w*|sangr\w*|grun\w* de dolor|(?:caus|inflig|sufr|recib)\w* (?:\d+ (?:puntos? de )?)?dano)\b/u;
-const missed = /\b(?:fall[aoe]\w*|err[ao]\w*|no (?:\w+ ){0,3}(?:impact\w*|alcanz\w*|acert\w*|atacar)|(?:golpe|ataque|proyectil) no llega|(?:se|lo|la) desvi\w*|sin (?:impactar|hacer dano))\b/u;
+const missed = /\b(?:fall[aoe]\w*|err[ao]\w*|no (?:\w+ ){0,3}(?:impact\w*|alcanz\w*|acert\w*|atacar)|(?:golpe|ataque|proyectil) no llega|(?:se|lo|la) desvi\w*|(?:antes de|sin) (?:lograr )?(?:impactar\w*|hacer dano))\b/u;
 const death = /\b(?:salvacion contra la muerte|tirada de salvacion|fallos? (?:mas|acumulados)|muere\w*|murio|muerte|fallec\w*|sin (?:senales de )?vida|vida se (?:desvanec\w*|extingu\w*)|se estabiliz\w*)\b/u;
 const downed = /\b(?:cae inconsciente|queda inconsciente|pierde el conocimiento|no (?:puede|podra) (?:actuar|moverse|levantarse)|incapaz de (?:moverse|actuar|luchar)|fuera de combate|yac[ea]\w*|tendid[oa] en el suelo)\b/u;
 const casting = /\b(?:canaliz\w*|(?:lanz|conjur)\w* (?:\w+ ){0,3}(?:magia|conjuro|hechizo)|magia .* se disipa)\b/u;
@@ -28,11 +28,16 @@ const conditions: readonly [ConditionId, RegExp][] = [
 ];
 
 const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
+const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
+const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
+const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
 
 export function filterCombatProse(draft: string, { addressedId, partyMoved, records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
-  const attacks = outcomes.flatMap((outcome): AttackOutcome[] => outcome.kind === "attack_resolved" ? [outcome]
-    : outcome.kind === "skill_used" && outcome.attack ? [outcome.attack] : []);
+  const attacks = outcomes.flatMap((outcome, index): { attack: AttackOutcome; index: number }[] =>
+    outcome.kind === "attack_resolved" ? [{ attack: outcome, index }]
+      : outcome.kind === "skill_used" && outcome.attack ? [{ attack: outcome.attack, index }] : []);
   const effects = outcomes.flatMap((outcome) => outcome.kind === "skill_used" && outcome.appliedCondition && outcome.target
     ? [{ id: outcome.target.sheet.id, effect: outcome.appliedCondition }] : []);
   const heals = outcomes.flatMap((outcome) => {
@@ -44,55 +49,70 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, reco
     }
     return [];
   });
-  const moves = records.flatMap(({ outcome, args }) => {
+  const moves = records.flatMap(({ outcome, args }, index) => {
     if (outcome.kind !== "moved" || outcome.action !== "step") return [];
     const prior = moveProposalSchema.safeParse({ ...args, kind: "move" }).data;
     if (!prior) return [];
     return [{
-      id: outcome.actor.sheet.id, toward: outcome.engageTargetId,
+      id: outcome.actor.sheet.id, toward: outcome.engageTargetId, index,
+      deferred: outcome.deferredEngagement,
       delta: ZONE_ORDER[outcome.actor.sheet.zone] - ZONE_ORDER[prior.actor.sheet.zone],
     }];
   });
   const dodges = outcomes.flatMap((outcome) => outcome.kind === "dodged" ? [outcome.actorId] : []);
   const casters = outcomes.flatMap((outcome) => outcome.kind === "skill_used" ? [outcome.actor.id] : []);
   const combatants = new Set([
-    ...attacks.flatMap(({ attackerId, targetId }) => [attackerId, targetId]),
+    ...attacks.flatMap(({ attack: { attackerId, targetId } }) => [attackerId, targetId]),
     ...effects.map(({ id }) => id), ...heals.map(({ id }) => id), ...moves.flatMap(({ id, toward }) => toward ? [id, toward] : [id]), ...dodges,
     ...(addressedId ? [addressedId] : []),
   ]);
+  const covered = new Set<number>();
   const keep = (segment: string) => {
     const line = normalize(segment);
     if (zoneLabel.test(line) || death.test(line) || movementDenied.test(line)) return false;
     const refs = [...line.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].map((match) => match[1]);
-    const targetRefs = [...line.matchAll(/(?:\ba|\bcontra|\bsobre)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
+    const attackClause = line.split(/[,;]\s*(?:mientras|por su parte|y\s+\[\[)/u, 1)[0];
+    const targetRefs = [...attackClause.matchAll(/(?:\ba|\bcontra|\bsobre)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
       .map((match) => match[1]);
     const matchesTarget = (id: string) => targetRefs.length ? targetRefs.every((ref) => ref === id) : !refs.some((ref) => combatants.has(ref)) || refs.includes(id);
-    const matchingAttacks = attacks.filter(({ attackerId, targetId }) =>
+    const attackRefs = refs.filter((ref) => combatants.has(ref) && attackClause.includes(`[[${ref}]]`));
+    const matchingAttacks = attacks.filter(({ attack: { attackerId, targetId } }) =>
       targetRefs.every((ref) => ref === targetId)
-      && refs.filter((ref) => combatants.has(ref)).every((ref) => ref === targetId || ref === attackerId));
-    const landed = matchingAttacks.filter(({ hit }) => hit);
+      && attackRefs.every((ref) => ref === attackerId || ref === targetId));
+    const landed = matchingAttacks.filter(({ attack }) => attack.hit);
     if (casting.test(line) && !casters.some((id) => refs.includes(id) || (!refs.length && id === addressedId))) return false;
-    const miss = missed.test(line);
-    const hasImpact = impact.test(line);
-    if (miss && !matchingAttacks.some(({ hit }) => !hit)) return false;
+    const evadedAttack = /\besquiv(?:a|o|ando) (?:el acero|el golpe|el ataque|el proyectil)\b/u.test(line);
+    const miss = missed.test(line) || evadedAttack;
+    const hasImpact = impact.test(line.replace(/\b(?:por alcanzarte|alcanz\w* (?:una? |la )?(?:posicion|distancia|refugio))\b/gu, ""));
+    if (miss && !matchingAttacks.some(({ attack }) => !attack.hit)) return false;
     if (!miss && hasImpact && !landed.length) return false;
-    if (downed.test(line) && !landed.some(({ targetDowned, targetId }) => targetDowned && matchesTarget(targetId))) return false;
+    if (downed.test(line) && !landed.some(({ attack: { targetDowned, targetId } }) => targetDowned && matchesTarget(targetId))) return false;
     const healed = healing.test(line);
     if (healed && !heals.some(({ id }) => matchesTarget(id))) return false;
-    if (/\bcritic[oa]\b/u.test(line) && !landed.some(({ critical }) => critical)) return false;
-    if (dodge.test(line) && !dodges.some((id) => refs.includes(id) || (!refs.length && id === addressedId))) return false;
-    if (motion.test(line) && !(partyMoved && /\bavanz\w*\b/u.test(line) && !away.test(line) && !hasImpact)) {
-      if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || hasImpact || forcedMovement.test(line)) return false;
-      if (!moves.some(({ id, toward, delta }) =>
-        (refs.includes(id) || (!refs.some((ref) => combatants.has(ref) && ref !== toward) && id === addressedId))
-        && (!targetRefs.length || targetRefs.every((ref) => ref === toward))
-        && (!away.test(line) || delta >= 0) && (!closer.test(line) || delta < 0 || Boolean(toward)))) return false;
+    const critical = /\bgolpe critic[oa]\b/u.test(line);
+    if (critical && !landed.some(({ attack }) => attack.critical)) return false;
+    const dodging = !evadedAttack && dodge.test(line);
+    const matchingDodges = dodges.filter((id) => refs.includes(id)
+      || (id === addressedId && !refs.some((ref) => dodges.includes(ref))));
+    if (dodging && !matchingDodges.length) return false;
+    let matchingMoves: typeof moves = [];
+    const movementClaim = line.replace(/\b(?:no (?:podes|puede)|no hay forma de) (?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu, "");
+    if (motion.test(movementClaim) && !(partyMoved && /\bavanz\w*\b/u.test(line) && !away.test(line) && !hasImpact)) {
+      if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
+      matchingMoves = moves.filter(({ id, toward, delta }) =>
+        (refs.includes(id) || (id === addressedId && (/(?:^|[,;]\s*|\by\s+)te (?:acerc|alej|mov|retir)\w*/u.test(line)
+          || (!hasImpact && !refs.some((ref) => combatants.has(ref) && ref !== toward)))))
+        && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
+          .every(([, target]) => target === toward)
+        && (!away.test(line) || delta > 0) && (!closer.test(line) || delta < 0 || Boolean(toward)));
+      if (!matchingMoves.length) return false;
     }
     for (const [effect, pattern] of conditions) {
       if (!pattern.test(line)) continue;
       if (/\bdesestabiliz\w*\b/u.test(line) || !effects.some((applied) => applied.effect === effect && matchesTarget(applied.id))) return false;
     }
     if (forcedMovement.test(line) && !conditions[0][1].test(line)) return false;
+    const hpLoss = [...line.matchAll(healthLost)];
     for (const quantity of line.matchAll(/(?:(\d+)\s+(?:puntos? )?(?:de )?)?(dano|vida|salud|hp|pv)\b/gu)) {
       const [, number, kind] = quantity;
       if (!number) {
@@ -104,11 +124,40 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, reco
         if (!heals.some((entry) => entry.amount === amount && matchesTarget(entry.id))) return false;
         continue;
       }
-      if (!landed.some(({ target, damage }) => (kind === "dano" ? damage : target.sheet.hp) === amount)) return false;
+      const loss = hpLoss.some((match) => match.index + match[0].length === quantity.index + quantity[0].length);
+      if (!landed.some(({ attack: { target, damage } }) => (kind === "dano" || loss ? damage : target.sheet.hp) === amount)) return false;
+    }
+    const attackClaims = matchingAttacks.filter(({ attack }) => attack.hit
+      ? !miss && [...line.matchAll(damageAmount), ...hpLoss].some(([, amount]) => Number(amount) === attack.damage)
+        && (!attack.targetDowned || downed.test(line)) && (!attack.critical || critical)
+      : miss);
+    if (attackClaims.length === 1) {
+      const { index } = attackClaims[0];
+      const outcome = outcomes[index];
+      if (outcome.kind !== "skill_used" || (line.includes(normalize(JOB_SKILLS[outcome.skillId].name))
+        && !outcome.clearedConditions && !outcome.healed
+        && (!outcome.appliedCondition || conditions.some(([id, pattern]) => id === outcome.appliedCondition && pattern.test(line))))) {
+        covered.add(index);
+      }
+    }
+    if (matchingMoves.length === 1) {
+      const { index, toward, deferred } = matchingMoves[0];
+      if (!deferred && (away.test(line) || closer.test(line)) && (!toward || refs.includes(toward))) covered.add(index);
+    }
+    if (dodging && matchingDodges.length === 1) {
+      const index = outcomes.findIndex((outcome) => outcome.kind === "dodged" && outcome.actorId === matchingDodges[0]);
+      covered.add(index);
     }
     return true;
   };
   const sentences = draft.trim().split(/(?<=[.!?…])\s+|\n+/u);
-  const safe = sentences.filter(keep);
-  return { text: safe.length === sentences.length ? draft : safe.join(" ").trim(), removed: sentences.length - safe.length };
+  const safe: string[] = [];
+  let gap: boolean = false;
+  for (const sentence of sentences) {
+    const segment: string = gap ? sentence.replace(leadingConnector, "") : sentence;
+    if (gap && implicitSubject.test(normalize(segment))) continue;
+    gap = !keep(segment);
+    if (!gap) safe.push(segment);
+  }
+  return { text: safe.length === sentences.length ? draft : safe.join(" ").trim(), removed: sentences.length - safe.length, covered };
 }
