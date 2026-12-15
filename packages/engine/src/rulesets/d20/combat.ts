@@ -111,27 +111,27 @@ export type ConditionOutcome = {
   target: Combatant;
 };
 
-function hasCondition(combatant: Combatant, condition: ConditionId): boolean {
+export function hasCondition(combatant: Combatant, condition: ConditionId): boolean {
   return combatant.sheet.conditions.some((entry) => entry.kind === condition);
 }
 
-function addConditionToList(conditions: ActiveCondition[], next: ActiveCondition): ActiveCondition[] {
+export function addConditionToList(conditions: ActiveCondition[], next: ActiveCondition): ActiveCondition[] {
   const filtered = conditions.filter((entry) => entry.kind !== next.kind);
   return [...filtered, next];
 }
 
-function removeConditionFromList(conditions: ActiveCondition[], kind: ConditionId): ActiveCondition[] {
+export function removeConditionFromList(conditions: ActiveCondition[], kind: ConditionId): ActiveCondition[] {
   return conditions.filter((entry) => entry.kind !== kind);
 }
 
-function withConditions(combatant: Combatant, conditions: ActiveCondition[]): Combatant {
+export function withConditions(combatant: Combatant, conditions: ActiveCondition[]): Combatant {
   if (combatant.actorKind === "character") {
     return { actorKind: "character", sheet: { ...combatant.sheet, conditions } };
   }
   return { actorKind: "monster", sheet: { ...combatant.sheet, conditions } };
 }
 
-function isActorIncapacitated(combatant: Combatant): boolean {
+export function isActorIncapacitated(combatant: Combatant): boolean {
   if (combatant.actorKind === "character") {
     return combatant.sheet.caido || combatant.sheet.deathSaves.dead;
   }
@@ -149,7 +149,7 @@ export function combatDistance(a: ZoneId, b: ZoneId, engaged = false): number {
   return engaged ? 0 : Math.max(ZONE_ORDER[a], ZONE_ORDER[b]);
 }
 
-function applyDamage(target: Combatant, damage: number): { target: Combatant; downed: boolean } {
+export function applyDamage(target: Combatant, damage: number): { target: Combatant; downed: boolean } {
   if (damage <= 0) return { target, downed: false };
   if (target.actorKind === "character") {
     const nextHp = Math.max(0, target.sheet.hp - damage);
@@ -177,7 +177,7 @@ function applyDamage(target: Combatant, damage: number): { target: Combatant; do
   };
 }
 
-function applyHealingToCharacter(character: CharacterSheet, amount: number): { character: CharacterSheet; healed: number } {
+export function applyHealingToCharacter(character: CharacterSheet, amount: number): { character: CharacterSheet; healed: number } {
   if (character.deathSaves.dead) {
     throw new Error("Cannot heal a dead character");
   }
@@ -203,7 +203,7 @@ function applyHealingToCharacter(character: CharacterSheet, amount: number): { c
   };
 }
 
-function pickWeaponStat(character: CharacterSheet, requested: StatId | null | undefined): StatId {
+export function pickWeaponStat(character: CharacterSheet, requested: StatId | null | undefined): StatId {
   const weapon = WEAPONS[character.weapon];
   if (requested) {
     if (!weapon.stats.includes(requested)) {
@@ -305,11 +305,11 @@ export function resolveDodge(proposal: Extract<D20Proposal, { kind: "dodge" }>):
   return { kind: "dodged", actorId: proposal.actor.sheet.id };
 }
 
-function sumTerms(terms: RollOwner["terms"]): number {
+export function sumTerms(terms: RollOwner["terms"]): number {
   return terms.reduce((sum, { value }) => sum + value, 0);
 }
 
-function weaponTerms(sheet: CharacterSheet, stat: StatId) {
+export function weaponTerms(sheet: CharacterSheet, stat: StatId) {
   const statTerm = { label: stat, value: sheet.stats[stat] };
   return { attackTerms: [statTerm, { label: "rango", value: rangoForLevel(sheet.level) }], damageTerms: [statTerm] };
 }
@@ -318,22 +318,20 @@ function healingRoll(healer: CharacterSheet, stat: StatId): RollOwner {
   return { roller: healer.id, label: "curación", terms: [{ label: stat, value: healer.stats[stat] }] };
 }
 
-function executeAttack(
-  params: {
-    attacker: Combatant;
-    target: Combatant;
-    stat: StatId | null;
-    attackTerms: RollOwner["terms"];
-    damageDice: DiceSpec;
-    damageTerms: RollOwner["terms"];
-    bonusDamageDice?: DiceSpec | null;
-    maxRange: ZoneId;
-    advantage?: boolean;
-    disadvantage?: boolean;
-    engaged?: boolean;
-  },
-  dice: Dice,
-): AttackOutcome {
+export type AttackRollParams = {
+  attacker: Combatant;
+  target: Combatant;
+  attackTerms: RollOwner["terms"];
+  maxRange: ZoneId;
+  advantage?: boolean;
+  disadvantage?: boolean;
+  engaged?: boolean;
+};
+
+export type AttackRoll = Pick<AttackOutcome, "roll" | "attackBonus" | "total" | "targetDef" | "hit">;
+
+/** Checks that the attack is legal and rolls to hit; damage is up to the caller. */
+export function rollAttack(params: AttackRollParams, dice: Dice): AttackRoll {
   const { attacker, target } = params;
   if (isActorIncapacitated(attacker)) {
     throw new Error("An incapacitated combatant cannot attack");
@@ -354,13 +352,29 @@ function executeAttack(
   if (hasCondition(target, "derribado")) advantageSources++;
   if (hasCondition(attacker, "envenenado")) disadvantageSources++;
 
-  const roller = attacker.sheet.id;
-  const roll = rollD20(dice, { roller, label: "ataque", terms: params.attackTerms }, advantageSources, disadvantageSources);
+  const roll = rollD20(
+    dice, { roller: attacker.sheet.id, label: "ataque", terms: params.attackTerms }, advantageSources, disadvantageSources,
+  );
   const attackBonus = sumTerms(params.attackTerms);
-  const damageBonus = sumTerms(params.damageTerms);
   const targetDef = getDefense(target);
   const total = roll.kept + attackBonus;
   const hit = roll.natural20 ? true : roll.natural1 ? false : total >= targetDef;
+  return { roll, attackBonus, total, targetDef, hit };
+}
+
+function executeAttack(
+  params: AttackRollParams & {
+    stat: StatId | null;
+    damageDice: DiceSpec;
+    damageTerms: RollOwner["terms"];
+    bonusDamageDice?: DiceSpec | null;
+  },
+  dice: Dice,
+): AttackOutcome {
+  const { attacker, target } = params;
+  const { roll, attackBonus, total, targetDef, hit } = rollAttack(params, dice);
+  const roller = attacker.sheet.id;
+  const damageBonus = sumTerms(params.damageTerms);
 
   if (!hit) {
     return {
@@ -463,7 +477,7 @@ export function resolveAttack(
     : attack;
 }
 
-type SkillEffect =
+export type SkillEffect =
   | {
       type: "weapon_attack";
       advantage?: boolean;
@@ -499,7 +513,7 @@ type SkillEffect =
       maxRange: ZoneId;
     };
 
-const SKILL_EFFECTS: Record<string, SkillEffect> = {
+export const SKILL_EFFECTS: Record<string, SkillEffect> = {
   // Guerrero
   embestida: { type: "weapon_attack", conditionOnHit: "derribado" },
   golpe_demoledor: { type: "weapon_attack", bonusDice: { count: 1, sides: 8 } },

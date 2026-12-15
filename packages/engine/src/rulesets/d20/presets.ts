@@ -1,0 +1,142 @@
+import { CONSUMABLES, CONSUMABLE_IDS, DIFFICULTIES, JOB_SKILLS, WEAPONS } from "./constants.js";
+import { SKILL_EFFECTS } from "./combat.js";
+import type { SkillEffect } from "./combat.js";
+import type { DiceSpec } from "./constants.js";
+import type { Combatant, Improvisation, Preset, PresetEffect } from "./schemas.js";
+
+const dice = ({ count, sides }: DiceSpec) => `${count}d${sides}`;
+
+function skillPreset(id: string, effect: SkillEffect): Preset {
+  const { name, mpCost } = JOB_SKILLS[id];
+  const base = { id, name, kind: "skill" as const, cost: [{ stat: "mp" as const, amount: mpCost }] };
+  const condition = (value: Extract<PresetEffect, { op: "set"; stat: "condition" }>["value"], when: "hit" | "always") =>
+    ({ when, to: "target", stat: "condition", op: "set", value }) as const;
+  switch (effect.type) {
+    case "weapon_attack":
+    case "magic_attack": {
+      const damage = effect.type === "weapon_attack"
+        ? ["@weapon", ...(effect.bonusDice ? [dice(effect.bonusDice)] : []), "@stat"].join(" + ")
+        : `${dice(effect.dice)} + @stat`;
+      const range = effect.type === "weapon_attack" ? effect.maxRangeOverride ?? "weapon" : effect.maxRange;
+      return {
+        ...base,
+        range,
+        target: "enemy",
+        ...(effect.type === "weapon_attack" && effect.requireShadowCondition
+          ? { requires: { flag: "unseen_or_flanked" as const } } : {}),
+        roll: {
+          kind: "attack",
+          stat: effect.type === "weapon_attack" ? "weapon" : "INT",
+          ...(effect.advantage ? { advantage: true } : {}),
+        },
+        effects: [
+          { when: "hit", to: "target", stat: "hp", op: "sub", value: damage },
+          ...(effect.conditionOnHit ? [condition(effect.conditionOnHit, "hit")] : []),
+        ],
+      };
+    }
+    case "heal_ally":
+    case "heal_self": {
+      const to = effect.type === "heal_ally" ? "target" as const : "self" as const;
+      const cleared = effect.clearConditions ? "all" : effect.type === "heal_self" && effect.clearDerribado ? "derribado" : null;
+      return {
+        ...base,
+        range: effect.type === "heal_ally" ? effect.maxRange : "self",
+        target: effect.type === "heal_ally" ? "ally" : "self",
+        effects: [
+          { when: "always", to, stat: "hp", op: "add", value: `${dice(effect.dice)} + @${effect.stat}` },
+          ...(cleared ? [{ when: "always", to, stat: "condition", op: "sub", value: cleared } as const] : []),
+        ],
+      };
+    }
+    case "inflict_condition":
+      return { ...base, range: effect.maxRange, target: "enemy", effects: [condition(effect.condition, "always")] };
+  }
+}
+
+const POTIONS: Preset[] = CONSUMABLE_IDS.map((id) => {
+  const spec = CONSUMABLES[id];
+  return {
+    id,
+    name: spec.name,
+    kind: "item",
+    cost: [{ stat: `item:${id}`, amount: 1 }],
+    range: "lejos",
+    target: "ally",
+    effects: [{ when: "always", to: "target", stat: spec.resource, op: "add", value: `${dice(spec.dice)} + ${spec.bonus}` }],
+  };
+});
+
+const REANIMAR: Preset = {
+  id: "reanimar",
+  name: "Reanimar",
+  kind: "action",
+  range: "lejos",
+  target: "ally",
+  requires: { target: "downed" },
+  roll: { kind: "check", stat: "INT", skill: "medicina", difficulty: "media" },
+  effects: [{ when: "success", to: "target", stat: "hp", op: "set", value: 1 }],
+};
+
+/** The presets an actor can use without any campaign data: its weapon, known job skills, potions and Reanimar. */
+export function builtinPresets(actor: Combatant): Preset[] {
+  const strike = (name: string): Preset => ({
+    id: "atacar",
+    name,
+    kind: "weapon",
+    range: actor.actorKind === "character" ? "weapon" : "cuerpo_a_cuerpo",
+    target: "enemy",
+    roll: { kind: "attack", stat: "weapon" },
+    effects: [{ when: "hit", to: "target", stat: "hp", op: "sub", value: "@weapon + @stat" }],
+  });
+  if (actor.actorKind === "monster") return [strike("Golpe")];
+  const skills = actor.sheet.jobSkills.flatMap((id) => SKILL_EFFECTS[id] ? [skillPreset(id, SKILL_EFFECTS[id])] : []);
+  return [strike(`Atacar con ${WEAPONS[actor.sheet.weapon].name.toLowerCase()}`), ...skills, ...POTIONS, REANIMAR];
+}
+
+export const BUILTIN_PRESET_IDS: ReadonlySet<string> = new Set([
+  "atacar", ...Object.keys(SKILL_EFFECTS), ...CONSUMABLE_IDS, REANIMAR.id,
+]);
+
+const DAMAGE = { leve: "1d4", media: "@weapon + @stat", grave: "@weapon + 1d6 + @stat" } as const;
+const HEALING = { leve: "1d4", media: "1d6 + @stat", grave: "2d6 + @stat" } as const;
+const GRAVE_MP = 2;
+
+/**
+ * Turns an improvised action into a preset from fixed tables, so the model picks
+ * tiers and the engine picks numbers. Damage and conditions only land on a
+ * successful roll, at most one effect deals damage, and a grave tier costs MP
+ * unless the roll is a check at `dificil` or harder.
+ */
+export function priceImprovisation(input: Improvisation): Preset {
+  const { roll } = input;
+  if (input.target === "self" && roll?.kind === "attack") throw new Error("An improvised attack needs another target");
+  const onSuccess = roll?.kind === "attack" ? "hit" as const : "success" as const;
+  const damaging = input.effects.filter(({ kind }) => kind === "damage").length;
+  if (damaging > 1) throw new Error("An improvised action deals damage at most once");
+  let mp = 0;
+  const effects = input.effects.map((effect): PresetEffect => {
+    if (effect.kind === "healing") {
+      if (effect.to === "target" && input.target === "enemy") throw new Error("Healing cannot target an enemy");
+      if (effect.tier === "grave") mp = GRAVE_MP;
+      const value = roll ? HEALING[effect.tier] : HEALING[effect.tier].replace(" + @stat", "");
+      return { when: roll ? onSuccess : "always", to: effect.to, stat: "hp", op: "add", value };
+    }
+    if (!roll) throw new Error(`Improvised ${effect.kind} needs a roll`);
+    if (input.target === "self") throw new Error(`Improvised ${effect.kind} needs another target`);
+    if (effect.kind === "condition") return { when: onSuccess, to: "target", stat: "condition", op: "set", value: effect.condition };
+    const hardCheck = roll.kind === "check" && DIFFICULTIES[roll.difficulty] >= DIFFICULTIES.dificil;
+    if (effect.tier === "grave" && !hardCheck) mp = GRAVE_MP;
+    return { when: onSuccess, to: "target", stat: "hp", op: "sub", value: DAMAGE[effect.tier] };
+  });
+  return {
+    id: input.id,
+    name: input.name,
+    kind: "action",
+    ...(mp ? { cost: [{ stat: "mp", amount: mp }] } : {}),
+    range: input.target === "self" ? "self" : roll?.kind === "attack" ? input.range ?? "weapon" : input.range ?? "cerca",
+    target: input.target,
+    ...(roll ? { roll } : {}),
+    effects,
+  };
+}
