@@ -38,6 +38,7 @@ test("quoted NPC dialogue still has to pass the other narration checks", () => {
 });
 
 const combatEntities = new Map([...entities,
+  ["hero_2", { id: "hero_2", name: "Tomás", allowLiteral: true }],
   ["queen", { id: "queen", name: "Reina Druida", allowLiteral: true }],
   ["southern_dungeon", { id: "southern_dungeon", name: "Puerta del Musgo", allowLiteral: true }],
 ]);
@@ -97,6 +98,14 @@ test("combat prose preserves a completed quote before a cut-off sentence", () =>
   const result = combatGuard("la [[queen]] dice: «nadie cruza.» el viento sopla, pero", []);
   assert.equal(result.text, "La Reina Druida dice: «nadie cruza.»");
   assert.equal(result.removed, 1);
+});
+
+test("a quote within a sentence does not detach the actor from an attack claim", () => {
+  const draft = "[[hero_2]] grita «¡rendite!» y falla contra la [[queen]].";
+  const otherHeroHit = { ...hit, attackerId: "hero_2" };
+  const result = combatGuard(draft, [{ ...hit, hit: false }, otherHeroHit]);
+  assert.deepEqual([...result.covered ?? []], []);
+  assert.equal(result.text, undefined);
 });
 
 test("a failed move does not mean the enemy blocked the retreat", () => {
