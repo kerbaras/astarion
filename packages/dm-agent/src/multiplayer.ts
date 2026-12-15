@@ -204,7 +204,7 @@ export class MultiplayerGame {
     const narration = await this.#dm.turn(turn, (call, result) => this.audit({
       event: "tool", gameId: this.id, turn: this.#turn, playerId, name: call.name,
       ok: result.ok, ...(result.ok && { seq: result.event?.seq }),
-    }));
+    }), (removed) => this.audit({ event: "narration_repair", gameId: this.id, turn: this.#turn, playerId, removed }));
     this.#say("dm", narration, playerId);
   }
 

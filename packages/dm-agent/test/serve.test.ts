@@ -169,7 +169,7 @@ test("a shared round resolves every submitted action before committing initiativ
         if (messages.at(-1)?.role === "user") {
           assert.deepEqual(tools, []);
           assert.match(JSON.stringify(messages.at(-1)), /tercera persona/);
-          return { text: "[[hero_1]] avanza; [[hero_2]] examina las runas y [[hero_3]] sigue las huellas." };
+          return { text: "los héroes avanzan entre las raíces. el grupo avanza bajo las ramas. ustedes avanzan en silencio. la [[queen]] avanza hacia los héroes. [[hero_1]] avanza; [[hero_2]] examina las runas y [[hero_3]] sigue las huellas." };
         }
         return { text: "[[hero_1]] avanza y [[hero_2]] examina las runas. yo, [[hero_3]], busco huellas." };
       }
@@ -199,6 +199,9 @@ test("a shared round resolves every submitted action before committing initiativ
   const shared = resolved.narration.filter(({ kind, playerId }: { kind: string; playerId?: string }) => kind === "dm" && !playerId);
   assert.equal(shared.length, 1);
   assert.match(shared[0].text, /Tomás.*Lena.*Mira/s);
+  assert.match(shared[0].text, /Los héroes avanzan entre las raíces\. El grupo avanza bajo las ramas\. Ustedes avanzan en silencio\./);
+  assert.match(shared[0].text, /^El grupo llega a Puerta del Musgo\..*El enfrentamiento estalla:/s);
+  assert.doesNotMatch(shared[0].text, /Reina Druida avanza/);
   assert.doesNotMatch(shared[0].text, /\byo\b/i);
   assert.ok(resolved.narration.every(({ kind }: { kind: string }) => kind !== "table"));
   assert.deepEqual(audit.filter(({ event, name, ok }) =>
@@ -284,7 +287,7 @@ test("a charge and a spell resolve in the shared round that starts combat", asyn
         { id: "charge", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
         { id: "spell", name: "use_skill", args: { actorId: "hero_2", skillId: "proyectil_arcano", targetId: "queen" } },
       ] };
-      return { text: "[[hero_1]] carga, [[hero_2]] dispara su proyectil y [[hero_3]] se queda atrás." };
+      return { text: "[[hero_1]] carga, [[hero_2]] hace retroceder a la reina con su proyectil. mientras tanto, [[hero_3]] observa entre las sombras." };
     },
   });
   const game = await create(3);
@@ -302,6 +305,11 @@ test("a charge and a spell resolve in the shared round that starts combat", asyn
   const caster = resolved.party.find(({ id }: { id: string }) => id === second.playerId);
   assert.ok(caster.mp < caster.maxMp);
   assert.doesNotMatch(resolved.narration.map(({ text }: { text: string }) => text).join(" "), /desean iniciar|Iniciativa:/i);
+  const shared = resolved.narration.find(({ playerId }: { playerId?: string }) => !playerId).text;
+  assert.doesNotMatch(shared, /retroced|contraataque/i);
+  assert.match(shared, /Tomás.*Lena.*Proyectil arcano/i);
+  assert.match(shared, /Mira observa entre las sombras/);
+  assert.doesNotMatch(shared, /mientras tanto/i);
 });
 
 for (const [index, [attack, defense, narration, recoversAttack = true]] of ([

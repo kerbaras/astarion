@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { guardNarration } from "../src/guard.js";
 
 const entities = new Map([["hero_1", { id: "hero_1", name: "Mira", allowLiteral: true }]]);
@@ -34,4 +35,104 @@ test("quoted NPC dialogue still has to pass the other narration checks", () => {
   const checked = guard("la reina grita: «¡Mi bosque de [[lugar_inventado]]!» mientras [[hero_1]] retrocede.");
   assert.match(checked.error ?? "", /Mayúscula fuera de una referencia: Mi/);
   assert.match(checked.error ?? "", /Referencia desconocida o muerta: lugar_inventado/);
+});
+
+const combatEntities = new Map([...entities,
+  ["queen", { id: "queen", name: "Reina Druida", allowLiteral: true }],
+  ["southern_dungeon", { id: "southern_dungeon", name: "Puerta del Musgo", allowLiteral: true }],
+]);
+const hit = {
+  kind: "attack_resolved", attackerId: "hero_1", targetId: "queen", hit: true, damage: 7,
+  target: { actorKind: "monster", sheet: { id: "queen", hp: 40 } },
+} as AttackOutcome;
+const combatGuard = (draft: string, outcomes: readonly D20Outcome[] = [hit]) =>
+  guardNarration(draft, combatEntities, new Set(), undefined, {
+    addressedId: "hero_1", records: outcomes.map((outcome) => ({ outcome, args: {} })),
+  });
+
+for (const [turn, draft, surviving] of [
+  [4, "tu mandoblazo impacta con fuerza en el pecho de la [[queen]], logrando que retroceda un paso mientras la sangre brota de su túnica. el golpe parece haberla desestabilizado, pero la amenaza de su ataque especial sigue latente.", undefined],
+  [9, "el proyectil de energía pura impacta de lleno en la [[queen]], que retrocede un paso mientras su túnica humea por el impacto arcano.", undefined],
+  [12, "el proyectil de energía pura impacta de lleno en el pecho de la [[queen]], haciéndola retroceder mientras un destello arcano ilumina la penumbra de la [[southern_dungeon]]. la druida gruñe de dolor, visiblemente herida, pero se mantiene en pie.",
+    "La druida gruñe de dolor, visiblemente herida, pero se mantiene en pie."],
+  [13, "el proyectil de energía arcana impacta de lleno en el pecho de la [[queen]], haciéndola retroceder mientras un destello violeta recorre su túnica. la [[queen]] gruñe de dolor, visiblemente herida, pero se mantiene firme en su posición.",
+    "La Reina Druida gruñe de dolor, visiblemente herida, pero se mantiene firme en su posición."],
+  [15, "el proyectil de energía pura impacta de lleno en el pecho de la [[queen]], haciéndola retroceder mientras un destello arcano ilumina la penumbra de la [[southern_dungeon]]. la druida gruñe de dolor, pero se mantiene en pie, observando con desprecio a quienes osaron desafiarla.",
+    "La druida gruñe de dolor, pero se mantiene en pie, observando con desprecio a quienes osaron desafiarla."],
+] as const) test(`combat prose filters unsupported effects from playtest turn ${turn}`, () => {
+  assert.equal(combatGuard(draft).text, surviving);
+});
+
+test("turn 14's zone label is removed without filtering natural uses of cerca", () => {
+  assert.equal(combatGuard("[[queen]] se mueve a cerca. la luz tiembla cerca de las paredes.", []).text,
+    "La luz tiembla cerca de las paredes.");
+});
+
+test("combat prose checks hit, target, exact damage and newly applied conditions", () => {
+  const { text } = combatGuard("el golpe le causa 7 puntos de daño a la [[queen]]. le quedan 40 puntos de vida. la [[queen]] queda aturdida. le causás 7 puntos de daño a [[hero_1]]. le infligís 8 puntos de daño a la [[queen]].");
+  assert.equal(text, "El golpe le causa 7 puntos de daño a la Reina Druida. Le quedan 40 puntos de vida.");
+  assert.equal(combatGuard("la [[queen]] queda derribada.", [{
+    kind: "skill_used", actor: { id: "hero_1" }, target: hit.target, appliedCondition: "derribado", attack: hit,
+  } as D20Outcome]).text, "La Reina Druida queda derribada.");
+});
+
+test("the legitimate miss description from turn 11 survives unchanged", () => {
+  assert.equal(combatGuard("el proyectil arcano de la maga se desvía inofensivamente al rozar una barrera natural de la [[queen]]. la maga mantiene su distancia, pero el ataque no logra impactar.", [{ ...hit, hit: false }]).text,
+    "El proyectil arcano de la maga se desvía inofensivamente al rozar una barrera natural de la Reina Druida. La maga mantiene su distancia, pero el ataque no logra impactar.");
+});
+
+test("a failed move does not mean the enemy blocked the retreat", () => {
+  assert.equal(combatGuard("la [[queen]] bloquea cualquier intento de retirada, obligándote a mantener tu posición en la [[southern_dungeon]]. la luz tiembla cerca de las paredes.", []).text,
+    "La luz tiembla cerca de las paredes.");
+});
+
+test("a correct damage claim covers its attack, but flavor alone does not", () => {
+  const result = combatGuard("el golpe le causa 7 puntos de daño a la [[queen]]. la druida gruñe.");
+  assert.equal(result.text, "El golpe le causa 7 puntos de daño a la Reina Druida. La druida gruñe.");
+  assert.deepEqual([...result.covered ?? []], [0]);
+  assert.deepEqual([...combatGuard("el golpe le arranca 7 puntos de vida a la [[queen]].").covered ?? []], [0]);
+  assert.deepEqual([...combatGuard("la druida gruñe.").covered ?? []], []);
+});
+
+test("damage is not attributed to the recorded target as attacker", () => {
+  for (const draft of [
+    "la [[queen]] te causa 7 puntos de daño.",
+    "la [[queen]] ataca a [[hero_1]] y le causa 7 puntos de daño.",
+  ]) {
+    const result = combatGuard(draft);
+    assert.equal(result.text, undefined, draft);
+    assert.deepEqual([...result.covered ?? []], []);
+  }
+  const result = combatGuard("[[hero_1]] ataca a la [[queen]] y le causa 7 puntos de daño.");
+  assert.equal(result.text, "Mira ataca a la Reina Druida y le causa 7 puntos de daño.");
+  assert.deepEqual([...result.covered ?? []], [0]);
+});
+
+test("a hit without movement does not make the target step back or stagger", () => {
+  for (const movement of ["la reina da un paso atrás.", "la [[queen]] trastabilla.", "la reina da dos pasos hacia atrás."]) {
+    const result = combatGuard(`${movement} la druida gruñe de dolor.`);
+    assert.equal(result.text, "La druida gruñe de dolor.", movement);
+    assert.equal(result.removed, 1);
+  }
+});
+
+test("only the hero who dodged can be narrated as preparing to dodge", () => {
+  const records = [{ kind: "dodged", actorId: "hero_1" }] as const;
+  for (const draft of [
+    "la [[queen]] se prepara para esquivar.",
+    "la [[queen]] se mantiene alerta y se prepara para esquivar los ataques de [[hero_1]].",
+  ]) {
+    const result = combatGuard(draft, records);
+    assert.equal(result.text, undefined, draft);
+    assert.deepEqual([...result.covered ?? []], []);
+  }
+  for (const draft of [
+    "[[hero_1]] se prepara para esquivar a la [[queen]].",
+    "te preparás para esquivar cualquier ataque de la [[queen]].",
+    "te mantenés alerta ante la [[queen]] mientras te preparás para esquivar.",
+  ]) {
+    const result = combatGuard(draft, records);
+    assert.ok(result.text, draft);
+    assert.deepEqual([...result.covered ?? []], [0]);
+  }
 });

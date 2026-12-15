@@ -1,0 +1,266 @@
+import { JOB_SKILLS, moveProposalSchema, ZONE_ORDER } from "@astarion/engine/rulesets/d20";
+import type { AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/rulesets/d20";
+
+export type CombatNarrationContext = {
+  addressedId?: string;
+  partyTravelers?: readonly string[];
+  combatants?: readonly { id: string; name: string; role?: string; downed?: boolean; dead?: boolean; stabilized?: boolean }[];
+  records: readonly { outcome: D20Outcome | { kind: "party_moved"; locationId: string }; args: object }[];
+};
+
+const zoneLabel = /\bcuerpo_a_cuerpo\b|\b(?:a|hacia|en|desde|hasta)\s+["'«“`]?\s*(?:cerca|lejos)\b(?!\s+de\b)|\b(?:zona|rango|distancia)\s+(?:de\s+)?["'«“`]?(?:cerca|lejos)\b|["'«“`](?:cerca|lejos)["'»”`]/u;
+const forcedMovement = /\b(?:empuj\w*|desplaz\w*|arrastr\w*|derrib\w*|lanz\w+ por los aires)\b/u;
+const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*|ganar (?:mas )?distancia|mantener (?:tu|su) posicion)\b|\b(?:te (?:presiona|tiene) demasiado cerca|te mantiene acorralad\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*)\b/u;
+const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|intent(?:a|as|an|o|aste|aron)|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
+const generalCombatPressure = /\bla presion del combate (?:le|te) impide\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
+const backstep = /\b(?:(?:da|das|dan|dio|diste|dieron)\s+(?:\w+\s+)?)?pasos? (?:hacia )?atras\b/u;
+const travelDestination = /\b(a|al|hasta|hacia)\s+(?:(?:el|la|los|las)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu;
+const destinationComplement = `\\s+(?:\\w+mente\\s+)*${travelDestination.source}`;
+const arrival = new RegExp(`(?<!no )\\blleg\\w*\\b(?=${destinationComplement})`, "u");
+const travelDestinations = new RegExp(`^${destinationComplement}(?:\\s+(?:y|e)${destinationComplement})*`, "u");
+const travelerRef = /\[\[([a-z][a-z0-9_-]*)\]\]/gu;
+const travelerList = `${travelerRef.source}(?:\\s*(?:,|\\by\\b|\\be\\b)\\s*(?:(?:el|la)\\s+)?${travelerRef.source})`;
+const coordinatedTravelers = new RegExp(`^(?:(?:el|la)\\s+)?${travelerList}+$`, "u");
+const leadingTravelers = new RegExp(`^${travelerList}*`, "u");
+const motionClauseBoundary = /[,;]|\b(?:y|pero|asi que|mientras(?!\s+tanto\b))\b/gu;
+const travelLeadIn = /^(?:(?:por fin|al fin|a continuacion|por ultimo|de pronto|sin embargo|aun asi|mientras tanto|entonces|despues|luego|ya|\w+mente)\s+)+/u;
+const travelPlan = /(?:^|\s)(?:va(?:n|s)? a|planea(?:n|s)?|quiere(?:n|s)?)\s*$/u;
+const completedTravel = /^(?:avanz|lleg)(?:a|as|an|aste|aron|o)$/u;
+const travelSubjectText = (lead: string) => lead.trim().replace(travelLeadIn, "").replace(travelPlan, "").trim();
+
+function coordinatedTravelSubject(lead: string): string | undefined {
+  const starts = [0, ...[...lead.matchAll(motionClauseBoundary)].map(({ index, 0: separator }) => index + separator.length)];
+  return starts.map((start) => travelSubjectText(lead.slice(start))).find((subject) => coordinatedTravelers.test(subject));
+}
+
+const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|trastabill\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
+const away = (text: string) => /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u.test(text) || backstep.test(text);
+const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
+const impact = /\b(?:impact\w*|aciert\w*|acertas|alcanza\w*|asesta\w*|hiere\w*|herid\w*|sangr\w*|grun\w* de dolor|(?:caus|inflig|sufr|recib)\w* (?:\d+ (?:puntos? de )?)?dano)\b/u;
+const missed = /\b(?:fall[aoe]\w*|err(?:a|an|as|o|aron|ando|aste)|no (?:\w+ ){0,3}(?:impact\w*|alcanz\w*|acert\w*|atacar)|(?:golpe|ataque|proyectil) no llega|(?:se|lo|la) desvi\w*|(?:antes de|sin) (?:lograr )?(?:impactar\w*|hacer dano))\b/u;
+const deathSave = /\b(?:salvacion contra la muerte|tirada de salvacion|fallos? (?:mas|acumulados))\b/u;
+const dead = /\b(?:muere\w*|murio|muerte|fallec\w*|sin (?:senales de )?vida|vida se (?:desvanec\w*|extingu\w*))\b/u;
+const stabilized = /\bestabiliz\w*\b/u;
+const newlyDowned = /\b(?:cae inconsciente|queda inconsciente|pierde el conocimiento|se desploma)\b/u;
+const downed = /\b(?:no (?:puede|podra) (?:actuar|moverse|levantarse)|incapaz de (?:moverse|actuar|luchar)|fuera de combate|yac[ea]\w*|tendid[oa] en el suelo)\b/u;
+const lingeringWounds = /\b(?:sus heridas son graves|la gravedad de sus heridas|la sangre (?:se mezcla|tine))\b/gu;
+const newRecovery = /\breciente recuperacion\b/u;
+const casting = /\b(?:canaliz\w*|(?:lanz|conjur)\w* (?:\w+ ){0,3}(?:magia|conjuro|hechizo)|magia .* se disipa)\b/u;
+const healing = /\b(?:san[ao]\w*|cur[ao]\w*|recuper\w*|restaur\w*) (?:\d+ (?:puntos? )?(?:de )?)?(?:vida|salud|hp|pv)\b/u;
+const dodge = /\b(?:esquiv\w*|se pone en guardia|te pones en guardia|se prepara para defenderse)\b/u;
+const conditions: readonly [ConditionId, RegExp][] = [
+  ["derribado", /\b(?:derrib\w*|tumb\w*|(?:cae|caes|caen|queda|quedas|quedan) (?:de rodillas|al suelo|en el suelo|boca (?:arriba|abajo)))\b/u],
+  ["aturdido", /\b(?:aturd\w*|aturdimiento|aturull\w*|desestabiliz\w*|tambale\w*|maread\w*|desorient\w*|pierde el equilibrio)\b/u],
+  ["envenenado", /\b(?:envenen\w*|intoxic\w*)\b/u],
+  ["asustado", /\b(?:asust\w*|aterroriz\w*|atemoriz\w*|paraliz\w* de miedo)\b/u],
+];
+
+const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
+const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
+const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
+const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
+
+export function filterCombatProse(draft: string, { addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
+  const outcomes = records.map(({ outcome }) => outcome);
+  const arrivals = outcomes.flatMap((outcome, index) =>
+    outcome.kind === "party_moved" ? [{ locationId: outcome.locationId, index }] : []);
+  const attacks = outcomes.flatMap((outcome, index): { attack: AttackOutcome; index: number }[] =>
+    outcome.kind === "attack_resolved" ? [{ attack: outcome, index }]
+      : outcome.kind === "skill_used" && outcome.attack ? [{ attack: outcome.attack, index }] : []);
+  const effects = outcomes.flatMap((outcome) => outcome.kind === "skill_used" && outcome.appliedCondition && outcome.target
+    ? [{ id: outcome.target.sheet.id, effect: outcome.appliedCondition }] : []);
+  const heals = outcomes.flatMap((outcome) => {
+    if (outcome.kind === "skill_used" && outcome.healed > 0 && outcome.target) {
+      return [{ id: outcome.target.sheet.id, amount: outcome.healed }];
+    }
+    if (outcome.kind === "item_used" && outcome.itemId === "pocion_vida" && outcome.amount > 0) {
+      return [{ id: outcome.target.id, amount: outcome.amount }];
+    }
+    return [];
+  });
+  const moves = records.flatMap(({ outcome, args }, index) => {
+    if (outcome.kind !== "moved" || outcome.action !== "step") return [];
+    const prior = moveProposalSchema.safeParse({ ...args, kind: "move" }).data;
+    if (!prior) return [];
+    return [{
+      id: outcome.actor.sheet.id, toward: outcome.engageTargetId, index,
+      deferred: outcome.deferredEngagement,
+      delta: ZONE_ORDER[outcome.actor.sheet.zone] - ZONE_ORDER[prior.actor.sheet.zone],
+    }];
+  });
+  const dodges = outcomes.flatMap((outcome) => outcome.kind === "dodged" ? [outcome.actorId] : []);
+  const casters = outcomes.flatMap((outcome) => outcome.kind === "skill_used" ? [outcome.actor.id] : []);
+  const combatants = new Set([
+    ...state.map(({ id }) => id),
+    ...attacks.flatMap(({ attack: { attackerId, targetId } }) => [attackerId, targetId]),
+    ...effects.map(({ id }) => id), ...heals.map(({ id }) => id), ...moves.flatMap(({ id, toward }) => toward ? [id, toward] : [id]), ...dodges,
+    ...(addressedId ? [addressedId] : []),
+  ]);
+  const covered = new Set<number>();
+  const keep = (segment: string) => {
+    const line = normalize(segment).replace(/\[\[([^\]\n]+)\]\]/gu, (reference, name: string) => {
+      if (combatants.has(name)) return reference;
+      const aliases = state.filter((actor) => normalize(actor.name) === name);
+      return aliases.length === 1 ? `[[${aliases[0].id}]]` : reference;
+    });
+    const movementClaim = line.replace(generalCombatPressure, "").replace(attemptedMovement, "").replace(/\bzona (?:mas )?alejad[ao]\b/gu, "");
+    if (zoneLabel.test(line) || deathSave.test(line) || movementDenied.test(line.replace(generalCombatPressure, ""))) return false;
+    const refs = [...line.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].map((match) => match[1]);
+    const stateFor = (claim: RegExp) => {
+      const match = claim.exec(line);
+      if (!match) return undefined;
+      const before = line.slice(0, match.index);
+      const subject = [...before.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
+        .filter(([, id]) => combatants.has(id)).at(-1)?.[1];
+      return state.find(({ id }) => id === (subject ?? addressedId));
+    };
+    if (dead.test(line) && !stateFor(dead)?.dead) return false;
+    if (stabilized.test(line) && !stateFor(stabilized)?.stabilized) return false;
+    const attackClause = line.split(/[,;]\s*(?:mientras|por su parte|y\s+\[\[)/u, 1)[0];
+    const attackTargets = [...attackClause.matchAll(/(?:\ba|\bcontra|\bsobre)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)];
+    const targetRefs = attackTargets.map((match) => match[1]);
+    const attackerRefs = [...attackClause.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]\s+(?:(?:te|le|lo|la)\s+)?(?:atac|golpe|impact|aciert|asest|hiere|caus|inflig|arranc|quit|rest|dispar|descarg|arremet|lanz|conjur|fall)\w*\b/gu)]
+      .filter((match) => combatants.has(match[1]) && !attackTargets.some((target) => target.index + target[0].length > match.index && target.index <= match.index))
+      .map((match) => match[1]);
+    const hitsAddressed = addressedId && /\bte (?:atac|golpe|impact|asest|hiere|caus|inflig|arranc|quit|rest)\w*\b/u.test(attackClause);
+    const matchesTarget = (id: string) => targetRefs.length ? targetRefs.every((ref) => ref === id) : !refs.some((ref) => combatants.has(ref)) || refs.includes(id);
+    const attackRefs = refs.filter((ref) => combatants.has(ref) && attackClause.includes(`[[${ref}]]`));
+    const matchingAttacks = attacks.filter(({ attack: { attackerId, targetId } }) =>
+      targetRefs.every((ref) => ref === targetId)
+      && attackerRefs.every((ref) => ref === attackerId)
+      && (!hitsAddressed || targetId === addressedId)
+      && attackRefs.every((ref) => ref === attackerId || ref === targetId));
+    const landed = matchingAttacks.filter(({ attack }) => attack.hit);
+    if (casting.test(line) && !casters.some((id) => refs.includes(id) || (!refs.length && id === addressedId))) return false;
+    const evadedAttack = /\besquiv(?:a|o|ando) (?:el acero|el golpe|el ataque|el proyectil)\b/u.test(line);
+    const miss = missed.test(line) || evadedAttack;
+    const action = line.replace(/\b(?:por|que intente|que pueda) alcanz\w*\b|\balcanz\w* (?:una? |la )?(?:posicion|distancia|refugio)\b/gu, "");
+    const describesDowned = downed.test(line) && stateFor(downed)?.downed;
+    const staticInjury = stateFor(/\b(?:sus heridas son graves|la gravedad de sus heridas)\b/u)?.downed;
+    const hasImpact = impact.test(describesDowned || staticInjury ? action.replace(lingeringWounds, "") : action);
+    if (miss && !matchingAttacks.some(({ attack }) => !attack.hit)) return false;
+    if (!miss && hasImpact && !landed.length) return false;
+    if ((newlyDowned.test(line) || (downed.test(line) && !describesDowned))
+      && !landed.some(({ attack: { targetDowned, targetId } }) => targetDowned && matchesTarget(targetId))) return false;
+    const healed = healing.test(line);
+    if ((healed || newRecovery.test(line)) && !heals.some(({ id }) => matchesTarget(id))) return false;
+    const critical = /\bgolpe critic[oa]\b/u.test(line);
+    if (critical && !landed.some(({ attack }) => attack.critical)) return false;
+    const dodgeMatch = evadedAttack ? null : dodge.exec(line);
+    const dodgeLead = dodgeMatch ? line.slice(0, dodgeMatch.index + dodgeMatch[0].length) : "";
+    const dodgeSubjects = [...dodgeLead.matchAll(/(?:^|[,;]|\b(?:y|pero|mientras|asi que)\b)\s*(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]|\b(?:te (?:preparas|pones|mantenes|concentras)|esquivas)\b/gu)];
+    const dodgeSubject = dodgeSubjects.at(-1)?.[1] ?? addressedId;
+    const matchingDodges = dodges.filter((id) => id === dodgeSubject);
+    if (dodgeMatch && !matchingDodges.length) return false;
+    let matchingMoves: typeof moves = [];
+    let coveredArrival: number | undefined;
+    const combatMotion = motion.exec(movementClaim) ?? backstep.exec(movementClaim);
+    const arrivalMotion = arrival.exec(movementClaim);
+    const motionMatch = arrivalMotion && (!combatMotion || arrivalMotion.index < combatMotion.index) ? arrivalMotion : combatMotion;
+    if (motionMatch) {
+      if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
+      const motionLead = movementClaim.slice(0, motionMatch.index);
+      const travelVerb = /^(?:avanz|lleg)/u.test(motionMatch[0]);
+      const clauseLead = motionLead.split(motionClauseBoundary).at(-1)!.trim();
+      const plan = travelVerb ? travelPlan.exec(clauseLead) : null;
+      const travelLead = travelVerb ? clauseLead.replace(travelLeadIn, "") : clauseLead;
+      const subject = (travelVerb ? travelSubjectText(clauseLead) : clauseLead)
+        .replace(/^(?:el|la|los|las)\s+/u, "");
+      const named = state.filter(({ name, role }) => subject === normalize(name) || subject === role);
+      const secondPerson = /^(?:te\b|retrocedes\b|avanza(?:s|ste)\b|llega(?:s|ste)\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0])
+        || (plan && /\b(?:vas|planeas|quieres)\b/u.test(plan[0]));
+      const namedSubject = /^\[\[([a-z][a-z0-9_-]*)\]\]$/u.exec(subject)?.[1] ?? (named.length === 1 ? named[0].id : undefined);
+      const motionSubject = travelVerb
+        ? namedSubject ?? (secondPerson && /^(?:vos|tu)?$/u.test(subject) ? addressedId : undefined)
+        : secondPerson ? addressedId : namedSubject;
+      const afterMotion = movementClaim.slice(motionMatch.index + motionMatch[0].length);
+      const destinations = travelVerb
+        ? [...(travelDestinations.exec(afterMotion)?.[0] ?? "").matchAll(travelDestination)]
+        : [];
+      const coordinated = travelVerb ? coordinatedTravelSubject(motionLead) : undefined;
+      const implicitArrival = (motionMatch[0] === "llegar" && travelLead === "al")
+        || (motionMatch[0] === "llegando" && !travelLead);
+      const partySubject = coordinated
+        ? [...coordinated.matchAll(travelerRef)].every(([, id]) => partyTravelers.includes(id))
+        : motionSubject ? partyTravelers.includes(motionSubject) : /^(?:grupo|heroes|ustedes)$/u.test(subject) || implicitArrival;
+      const partyTravel = travelVerb && arrivals.length > 0
+        && !away(movementClaim) && !hasImpact && !motion.test(afterMotion) && !arrival.test(afterMotion)
+        && partyTravelers.length > 0 && partySubject;
+      if (partyTravel) {
+        if (implicitArrival) {
+          const continuation = afterMotion.split(/,\s*/u, 2)[1]?.replace(travelLeadIn, "").replace(/^(?:el|la)\s+/u, "") ?? "";
+          const namedArrivals = leadingTravelers.exec(continuation)?.[0];
+          if (namedArrivals ? [...namedArrivals.matchAll(travelerRef)].some(([, id]) => !partyTravelers.includes(id))
+            : state.some(({ id, name }) => !partyTravelers.includes(id) && continuation.startsWith(`${normalize(name)} `))) return false;
+        }
+        for (const [, direction, destination] of destinations) {
+          const recorded = arrivals.find(({ locationId }) => locationId === destination);
+          if (!recorded) return false;
+          if (!plan && direction !== "hacia" && (implicitArrival || completedTravel.test(motionMatch[0]))) coveredArrival = recorded.index;
+        }
+      } else {
+        matchingMoves = moves.filter(({ id, toward, delta }) =>
+          !coordinated && motionSubject === id
+          && destinations.every(([, , destination]) => destination === toward)
+          && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
+            .every(([, target]) => target === toward)
+          && (!away(movementClaim) || delta > 0) && (!closer.test(movementClaim) || delta < 0 || Boolean(toward)));
+        if (!matchingMoves.length) return false;
+      }
+    }
+    for (const [effect, pattern] of conditions) {
+      if (!pattern.test(line)) continue;
+      if (/\bdesestabiliz\w*\b/u.test(line) || !effects.some((applied) => applied.effect === effect && matchesTarget(applied.id))) return false;
+    }
+    if (forcedMovement.test(line) && !conditions[0][1].test(line)) return false;
+    const hpLoss = [...line.matchAll(healthLost)];
+    for (const quantity of line.matchAll(/(?:(\d+)\s+(?:puntos? )?(?:de )?)?(dano|vida|salud|hp|pv)\b/gu)) {
+      const [, number, kind] = quantity;
+      if (!number) {
+        if (/^(?:hp|pv)$/u.test(kind) || /\bpuntos? de (?:dano|vida|salud)\b/u.test(line)) return false;
+        continue;
+      }
+      const amount = Number(number);
+      if (healed && kind !== "dano") {
+        if (!heals.some((entry) => entry.amount === amount && matchesTarget(entry.id))) return false;
+        continue;
+      }
+      const loss = hpLoss.some((match) => match.index + match[0].length === quantity.index + quantity[0].length);
+      if (!landed.some(({ attack: { target, damage } }) => (kind === "dano" || loss ? damage : target.sheet.hp) === amount)) return false;
+    }
+    const attackClaims = matchingAttacks.filter(({ attack }) => attack.hit
+      ? !miss && [...line.matchAll(damageAmount), ...hpLoss].some(([, amount]) => Number(amount) === attack.damage)
+        && (!attack.targetDowned || downed.test(line)) && (!attack.critical || critical)
+      : miss);
+    if (attackClaims.length === 1) {
+      const { index } = attackClaims[0];
+      const outcome = outcomes[index];
+      if (outcome.kind !== "skill_used" || (line.includes(normalize(JOB_SKILLS[outcome.skillId].name))
+        && !outcome.clearedConditions && !outcome.healed
+        && (!outcome.appliedCondition || conditions.some(([id, pattern]) => id === outcome.appliedCondition && pattern.test(line))))) {
+        covered.add(index);
+      }
+    }
+    if (matchingMoves.length === 1) {
+      const { index, toward, deferred } = matchingMoves[0];
+      if (!deferred && (away(movementClaim) || closer.test(movementClaim)) && (!toward || refs.includes(toward))) covered.add(index);
+    }
+    if (dodgeMatch && matchingDodges.length === 1) {
+      const index = outcomes.findIndex((outcome) => outcome.kind === "dodged" && outcome.actorId === matchingDodges[0]);
+      covered.add(index);
+    }
+    if (coveredArrival !== undefined) covered.add(coveredArrival);
+    return true;
+  };
+  const sentences = draft.trim().split(/(?<=[.!?…])\s+|\n+/u);
+  const safe: string[] = [];
+  let gap: boolean = false;
+  for (const sentence of sentences) {
+    const segment: string = gap ? sentence.replace(leadingConnector, "") : sentence;
+    if (gap && implicitSubject.test(normalize(segment))) continue;
+    gap = !keep(segment);
+    if (!gap) safe.push(segment);
+  }
+  return { text: safe.length === sentences.length ? draft : safe.join(" ").trim(), removed: sentences.length - safe.length, covered };
+}

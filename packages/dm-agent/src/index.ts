@@ -1,14 +1,16 @@
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
-import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
+import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat } from "./combat-intent.js";
+import { describeCombatOutcome } from "./combat-narration.js";
 import { combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
-import type { NarrationEntity } from "./guard.js";
+import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import type { DmModel, Message, ToolCall } from "./model.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 
@@ -37,12 +39,12 @@ Si le toca a un monstruo, dirigí su turno con combat_move y attack. Si specialR
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
 Si pide retroceder o alejarse, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
-Si hay un deathSave en el turno actual, narrá su resultado confirmado sin volver a tirar. Si deathWarning es verdadero, advertí que un fallo más mata al héroe.
+Si hay un deathSave en el turno actual, no vuelvas a tirar: la mesa anuncia el resultado.
 Podés atacar cuerpo a cuerpo si ambos están en cuerpo_a_cuerpo o si su par aparece en engagements, salvo el objetivo diferido en deferredEngagementTarget por haberte acercado a alguien que estaba lejos. Para acercarte a un adversario, pasá su targetId a combat_move. Un movimiento no gasta la acción.
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
 El motor adjudica la experiencia y las monedas por victoria; no vuelvas a otorgarlas.
-En combate escribí una o dos frases cortas: nombrá solo resultados que confirmaron las herramientas y no describas turnos futuros.
+En combate narrá con detalles sensoriales, en frases cortas separadas de los efectos mecánicos. Los efectos nuevos deben estar confirmados por las herramientas EN ESTE turno; podés describir estados que ya constan en el canon. Hacer daño no mueve, derriba ni aturde por sí solo. Describí la distancia con palabras naturales sin repetir los valores internos de zone.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
@@ -209,30 +211,6 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
   return advice("No encontrás una oportunidad para esa maniobra.", "Podés intentar otra táctica.");
 }
 
-function describeResolvedHeroManeuver(outcome: D20Outcome): string | undefined {
-  switch (outcome.kind) {
-    case "moved":
-      if (outcome.action === "stand_up") return "Te levantás.";
-      if (outcome.deferredEngagement) return "Te acercás, pero todavía no llegás a trabarte en combate.";
-      if (outcome.actor.sheet.zone === "cuerpo_a_cuerpo") return "Te movés a cuerpo a cuerpo.";
-      return `Te movés a la zona ${outcome.actor.sheet.zone === "cerca" ? "cercana" : "lejana"}.`;
-    case "attack_resolved":
-      return outcome.hit ? `Tu ataque alcanza a ${outcome.target.sheet.name}.` : "Tu ataque falla.";
-    case "dodged":
-      return "Te preparás para esquivar.";
-    case "skill_used": {
-      const skill = JOB_SKILLS[outcome.skillId].name;
-      return outcome.attack ? `Usás ${skill} y ${outcome.attack.hit ? "acertás" : "fallás"}.` : `Usás ${skill}.`;
-    }
-    case "item_used":
-      return `Usás una ${CONSUMABLES[outcome.itemId].name.toLowerCase()}.`;
-    case "medicina_revive_resolved":
-      return outcome.revived ? `Ayudás a ${outcome.target.name} a reincorporarse.` : "Tu intento de reanimación no resulta.";
-    case "check_resolved":
-      return outcome.success ? "Superás la prueba." : "No superás la prueba.";
-  }
-}
-
 function entities(state: Projection, monsters: NarrationEntity[] = []): Map<string, NarrationEntity> {
   return new Map<string, NarrationEntity>([
     ...monsters.map((monster) => [monster.id, monster] as const),
@@ -267,7 +245,7 @@ export class DmAgent {
 
   formatNarration(draft: string): string {
     const checked = guardNarration(draft, entities(replay(this.canon.read())), new Set());
-    if ("error" in checked) throw new Error(`Narración estática inválida: ${checked.error}`);
+    if (checked.text === undefined) throw new Error(`Narración estática inválida: ${checked.error}`);
     return checked.text;
   }
 
@@ -393,7 +371,7 @@ export class DmAgent {
     }
   }
 
-  async turn(turn: DmTurn, trace?: Trace): Promise<string> {
+  async turn(turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void): Promise<string> {
     const log = this.canon.read();
     const state = replay(log);
     const { world } = state;
@@ -408,6 +386,7 @@ export class DmAgent {
     const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
     const managedMonster = canon20?.combat.monsters.find(({ id }) => id === managedActor);
     const managedHero = Boolean(managedActor && !managedMonster);
+    const ongoingCombat = Boolean(canon20?.combat.active);
     const willTelegraph = managedMonster && !managedMonster.specialReady && managedMonster.telegraphedSpecial;
     const playerIntent = managedActor && playerSheet?.id === managedActor
       ? addressed!.text.toLowerCase().trim() : "";
@@ -461,18 +440,40 @@ export class DmAgent {
     const preparedManeuvers: { call: ToolCall; actorId: string }[] = [];
     const resolvedSharedActions = new Set<string>();
     const unresolvedManeuvers = new Map<string, string>();
-    const resolvedHeroManeuvers: string[] = [];
-    const monsterActions: D20Outcome[] = [];
+    const resolvedManeuvers: { text: string; record?: number }[] = [];
+    const turnStartLines: string[] = [];
+    const records: CombatNarrationContext["records"][number][] = [];
+    const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
+    const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
+    const addressedHeroId = managedMonster ? undefined : addressed?.playerId;
+    if (managedHero) {
+      const currentTurn = [...log].reverse().find((event) => event.sessionId === this.context.sessionId
+        && event.type === "rule_resolved" && event.payload.action === "start_turn");
+      if (currentTurn?.type === "rule_resolved") {
+        const outcome = currentTurn.payload.outcome as D20Outcome;
+        if (outcome.kind === "turn_started" && outcome.actor.sheet.id === managedActor) {
+          const description = describeCombatOutcome(outcome, currentTurn.payload.args, nameOf, addressedHeroId);
+          if (description) turnStartLines.push(description);
+        }
+      }
+    }
     let monsterAttackAttempted = false;
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
       if (result.ok && result.event?.type === "rule_resolved") {
         const outcome = result.event.payload.outcome as D20Outcome;
-        if (managedMonster) monsterActions.push(outcome);
-        else if (managedHero) {
-          const description = describeResolvedHeroManeuver(outcome);
-          if (description) resolvedHeroManeuvers.push(description);
+        if (d20) {
+          records.push({ outcome, args: result.event.payload.args });
+          const description = describeCombatOutcome(outcome, result.event.payload.args, nameOf, addressedHeroId);
+          if (description) {
+            if (outcome.kind === "turn_started") turnStartLines.push(description);
+            else resolvedManeuvers.push({ text: description, record: records.length - 1 });
+          }
         }
+      } else if (result.ok && result.event?.type === "party_moved") {
+        const { locationId } = result.event.payload;
+        records.push({ outcome: { kind: "party_moved", locationId }, args: {} });
+        resolvedManeuvers.push({ text: `${actions ? "El grupo llega" : "Llegás"} a ${nameOf(locationId)}.`, record: records.length - 1 });
       }
       trace?.(call, result);
     };
@@ -493,7 +494,7 @@ export class DmAgent {
         return result.ok;
       };
       const frame = monsterTargets();
-      const alreadyAttacked = monsterActions.some(({ kind }) => kind === "attack_resolved");
+      const alreadyAttacked = records.some(({ outcome }) => outcome.kind === "attack_resolved");
       const pursuing = frame.monster?.isBoss && (frame.inReach.length ? frame.inReach : frame.targets)
         .some(({ zone }) => zone === "lejos");
       if ((frame.inReach.length || monsterDelegated || monsterAttackAttempted || frame.monster?.specialReady || pursuing)
@@ -518,14 +519,10 @@ export class DmAgent {
           if (!target || !perform("attack", { attackerId: managedActor, targetId: target.id })) break;
         }
       }
-      const names = new Map(canon20?.party.map(({ id, name }) => [id, name]));
-      const lines = monsterActions.flatMap((outcome) => {
+      const lines = records.flatMap(({ outcome, args }) => {
         if (outcome.kind === "moved") {
-          if (outcome.action === "stand_up") return [`${managedMonster.name} se levanta.`];
-          const target = outcome.engageTargetId && names.get(outcome.engageTargetId);
-          return [target
-            ? `${managedMonster.name} se acerca a ${target}.`
-            : `${managedMonster.name} se mueve a ${outcome.actor.sheet.zone.replaceAll("_", " ")}.`];
+          const movement = describeCombatOutcome(outcome, args, nameOf);
+          return movement ? [movement] : [];
         }
         if (outcome.kind !== "attack_resolved") return [];
         const attack = outcome.special ? `usa «${outcome.special.name}» contra` : "ataca a";
@@ -538,7 +535,21 @@ export class DmAgent {
       }
       return lines.join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
     };
-    const completeTurn = (narration: string, monsterDelegated = false) => {
+    const completeTurn = (narration: string, monsterDelegated = false, removed = 0, covered?: ReadonlySet<number>) => {
+      if (removed) onNarrationRepair?.(removed);
+      const combatNarration = narratesCombat();
+      if (managedMonster) {
+        narration = settleMonsterTurn(monsterDelegated);
+      } else if (combatNarration || pendingCombat) {
+        const obstacle = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
+        const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
+          if (record === undefined) return combatNarration ? [text] : [];
+          if (covered?.has(record)) return [];
+          return combatNarration || records[record].outcome.kind === "party_moved" ? [text] : [];
+        });
+        narration = [...(combatNarration ? turnStartLines : []), ...fallback, narration, obstacle].filter(Boolean).join(" ")
+          || (combatNarration ? "No se resolvió ninguna maniobra." : "");
+      }
       if (opening && combatNow().combat.active) {
         const call: ToolCall = { id: "first-turn", name: "next_turn", args: {} };
         const result = this.#execute(call);
@@ -559,11 +570,6 @@ export class DmAgent {
           narration = `${withoutTurnPrompts(narration)} El enfrentamiento estalla: ${order[0]} toma la delantera; detrás va ${order.slice(1).join(", ")}.`;
         }
       }
-      if (managedActor) narration = withoutTurnPrompts(narration);
-      if (managedHero && unresolvedManeuvers.size) {
-        narration = [...resolvedHeroManeuvers, [...unresolvedManeuvers.values()].at(-1)!].join(" ");
-      }
-      if (managedMonster) narration = settleMonsterTurn(monsterDelegated);
       if (managedActor && combatNow().combat.currentActor === managedActor) {
         const call: ToolCall = { id: "auto-next-turn", name: "next_turn", args: {} };
         const result = this.#execute(call, confirmedDeath);
@@ -584,24 +590,34 @@ export class DmAgent {
       };
       const result = this.#execute(call, confirmedDeath, actingPlayers);
       reportResult(call, result);
-      return completeTurn(result.ok ? resolvedHeroManeuvers.join(" ") : describeRejection(result.error, canon20.combat, true));
+      return completeTurn(result.ok ? "" : describeRejection(result.error, canon20.combat, true));
     }
     if (dodgeInPlace) {
       const call: ToolCall = { id: "player-dodge", name: "dodge", args: { actorId: managedActor } };
       const result = this.#execute(call, confirmedDeath, actingPlayers);
       reportResult(call, result);
-      if (result.ok) return completeTurn(`${playerSheet!.name} mantiene su posición y se prepara para esquivar.`);
+      if (result.ok) return completeTurn("");
     }
     const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
     const rejections = new Map<string, string>();
-    const checkNarration = (text: string) => {
+    const checkNarration = (text: string): GuardedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
       if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
       }
-      return guardNarration(draft, narrationEntities(), declared, sharedActors);
+      let combatContext: CombatNarrationContext | undefined;
+      if (narratesCombat() || pendingCombat) {
+        const { party, combat } = combatNow();
+        combatContext = { addressedId: addressedHeroId, partyTravelers: party.map(({ id }) => id), records, combatants: [
+          ...party.map(({ id, name, job, gender, caido, deathSaves }) => ({
+            id, name, role: gender && JOB_LABELS[job][gender], downed: caido, dead: deathSaves.dead, stabilized: deathSaves.stabilized,
+          })),
+          ...combat.monsters.map(({ id, name, defeated }) => ({ id, name, downed: defeated, dead: defeated })),
+        ] };
+      }
+      return guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
     };
     const prepareOpeningAction = (call: ToolCall, actorId: string, targetId?: string): ToolResult => {
       if (!actingPlayers.includes(actorId)) return { ok: false, error: "Ese héroe no declaró una acción" };
@@ -631,9 +647,10 @@ export class DmAgent {
       const results = maneuvers.map(({ call, actorId }) => {
         const result: ToolResult = opening ? executeOpeningAction(call, actorId)
           : { ok: false, error: "No hay un combate activo para esquivar" };
-        trace?.(call, result);
+        reportResult(call, result);
         if (result.ok) return { actorId, name: call.name, ok: true, event: result.event };
         const obstacle = describeRejection(result.error, combatNow().combat);
+        if (opening) resolvedManeuvers.push({ text: `Maniobra de ${nameOf(actorId)}: ${obstacle}` });
         rejections.set(result.error, obstacle);
         return { actorId, name: call.name, ok: false, error: obstacle };
       });
@@ -795,14 +812,14 @@ export class DmAgent {
           continue;
         }
       }
-      if (managedHero && unresolvedManeuvers.size) return completeTurn("");
+      if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
       const checked = checkNarration(reply.text ?? "");
-      if ("text" in checked && checked.text !== undefined) return completeTurn(checked.text);
+      if (checked.text !== undefined || checked.removed) return completeTurn(checked.text ?? "", false, checked.removed, checked.covered);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
       const revised = await this.model.generate(system, messages, []);
       if (!revised.calls?.length) {
         const guarded = checkNarration(revised.text ?? "");
-        if ("text" in guarded && guarded.text !== undefined) return completeTurn(guarded.text);
+        if (guarded.text !== undefined || guarded.removed) return completeTurn(guarded.text ?? "", false, guarded.removed, guarded.covered);
       }
       if (d20) {
         const repairSystem = actions
@@ -818,12 +835,13 @@ export class DmAgent {
           }], []);
           if (clean.calls?.length) continue;
           const checkedClean = checkNarration(clean.text?.toLowerCase() ?? "");
-          if ("text" in checkedClean && checkedClean.text !== undefined) return completeTurn(checkedClean.text);
+          if (checkedClean.text !== undefined || checkedClean.removed) return completeTurn(checkedClean.text ?? "", false, checkedClean.removed, checkedClean.covered);
           problem = checkedClean.error;
         }
       }
       break;
     }
+    if (narratesCombat()) return completeTurn("");
     if (actions) {
       const entities = narrationEntities();
       const names = actions.map(({ playerId }) => entities.get(playerId)?.name ?? playerId);
