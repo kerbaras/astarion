@@ -1,6 +1,11 @@
-export type DrawFn = (bound: number) => number;
+import type { Dice, RollRequest } from "../../dice.js";
+
+export type { Dice } from "../../dice.js";
 
 export type RollMode = "normal" | "ventaja" | "desventaja";
+
+/** Who rolls, what the roll is for, and the bonuses added to it, shown to the roller. */
+export type RollOwner = Pick<RollRequest, "roller" | "label" | "terms">;
 
 export type D20RollResult = {
   mode: RollMode;
@@ -13,7 +18,8 @@ export type D20RollResult = {
 export type DiceRollResult = {
   count: number;
   sides: number;
-  faces: number[];
+  /** Null when the player reported only the sum of the dice. */
+  faces: number[] | null;
   total: number;
 };
 
@@ -25,27 +31,22 @@ export function resolveRollMode(advantageSources: number, disadvantageSources: n
   return "normal";
 }
 
-export function rollD20(draw: DrawFn, advantageSources = 0, disadvantageSources = 0): D20RollResult {
+export function rollD20(dice: Dice, owner: RollOwner, advantageSources = 0, disadvantageSources = 0): D20RollResult {
   const mode = resolveRollMode(advantageSources, disadvantageSources);
   if (mode === "normal") {
-    const roll = draw(20);
+    const { total: roll } = dice.roll({ ...owner, count: 1, sides: 20 });
     return { mode, rolls: [roll], kept: roll, natural20: roll === 20, natural1: roll === 1 };
   }
-  const first = draw(20);
-  const second = draw(20);
+  const keep = mode === "ventaja" ? "highest" : "lowest";
+  const { faces } = dice.roll({ ...owner, count: 2, sides: 20, keep });
+  const [first, second] = faces!;
   const kept = mode === "ventaja" ? Math.max(first, second) : Math.min(first, second);
   return { mode, rolls: [first, second], kept, natural20: kept === 20, natural1: kept === 1 };
 }
 
-export function rollDice(draw: DrawFn, count: number, sides: number): DiceRollResult {
+export function rollDice(dice: Dice, owner: RollOwner, count: number, sides: number): DiceRollResult {
   if (!Number.isInteger(count) || count < 1) throw new Error(`Invalid dice count: ${count}`);
   if (!Number.isInteger(sides) || sides < 2) throw new Error(`Invalid dice sides: ${sides}`);
-  const faces: number[] = [];
-  let total = 0;
-  for (let i = 0; i < count; i++) {
-    const face = draw(sides);
-    faces.push(face);
-    total += face;
-  }
+  const { faces, total } = dice.roll({ ...owner, count, sides });
   return { count, sides, faces, total };
 }

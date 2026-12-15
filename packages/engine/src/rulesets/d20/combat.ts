@@ -8,7 +8,7 @@ import {
 } from "./constants.js";
 import type { ConditionId, DiceSpec, StatId, ZoneId } from "./constants.js";
 import { rollD20, rollDice } from "./dice.js";
-import type { D20RollResult, DiceRollResult, DrawFn } from "./dice.js";
+import type { D20RollResult, Dice, DiceRollResult, RollOwner } from "./dice.js";
 import type {
   ActiveCondition,
   CharacterSheet,
@@ -220,7 +220,7 @@ function pickWeaponStat(character: CharacterSheet, requested: StatId | null | un
 
 export function resolveInitiative(
   proposal: Extract<D20Proposal, { kind: "roll_initiative" }>,
-  draw: DrawFn,
+  dice: Dice,
 ): InitiativeOutcome {
   const ids = new Set<string>();
   const entries: InitiativeEntry[] = proposal.combatants.map((combatant) => {
@@ -230,7 +230,7 @@ export function resolveInitiative(
       throw new Error(`Invalid monster in initiative: ${id}`);
     }
     ids.add(combatant.id);
-    const roll = draw(20);
+    const { kept: roll } = rollD20(dice, { roller: id, label: "iniciativa", terms: [{ label: "AGI", value: agi }] });
     return {
       id: combatant.id,
       roll,
@@ -305,21 +305,34 @@ export function resolveDodge(proposal: Extract<D20Proposal, { kind: "dodge" }>):
   return { kind: "dodged", actorId: proposal.actor.sheet.id };
 }
 
+function sumTerms(terms: RollOwner["terms"]): number {
+  return terms.reduce((sum, { value }) => sum + value, 0);
+}
+
+function weaponTerms(sheet: CharacterSheet, stat: StatId) {
+  const statTerm = { label: stat, value: sheet.stats[stat] };
+  return { attackTerms: [statTerm, { label: "rango", value: rangoForLevel(sheet.level) }], damageTerms: [statTerm] };
+}
+
+function healingRoll(healer: CharacterSheet, stat: StatId): RollOwner {
+  return { roller: healer.id, label: "curación", terms: [{ label: stat, value: healer.stats[stat] }] };
+}
+
 function executeAttack(
   params: {
     attacker: Combatant;
     target: Combatant;
     stat: StatId | null;
-    attackBonus: number;
+    attackTerms: RollOwner["terms"];
     damageDice: DiceSpec;
-    damageBonus: number;
+    damageTerms: RollOwner["terms"];
     bonusDamageDice?: DiceSpec | null;
     maxRange: ZoneId;
     advantage?: boolean;
     disadvantage?: boolean;
     engaged?: boolean;
   },
-  draw: DrawFn,
+  dice: Dice,
 ): AttackOutcome {
   const { attacker, target } = params;
   if (isActorIncapacitated(attacker)) {
@@ -341,9 +354,12 @@ function executeAttack(
   if (hasCondition(target, "derribado")) advantageSources++;
   if (hasCondition(attacker, "envenenado")) disadvantageSources++;
 
-  const roll = rollD20(draw, advantageSources, disadvantageSources);
+  const roller = attacker.sheet.id;
+  const roll = rollD20(dice, { roller, label: "ataque", terms: params.attackTerms }, advantageSources, disadvantageSources);
+  const attackBonus = sumTerms(params.attackTerms);
+  const damageBonus = sumTerms(params.damageTerms);
   const targetDef = getDefense(target);
-  const total = roll.kept + params.attackBonus;
+  const total = roll.kept + attackBonus;
   const hit = roll.natural20 ? true : roll.natural1 ? false : total >= targetDef;
 
   if (!hit) {
@@ -353,7 +369,7 @@ function executeAttack(
       targetId: target.sheet.id,
       stat: params.stat,
       roll,
-      attackBonus: params.attackBonus,
+      attackBonus,
       total,
       targetDef,
       hit: false,
@@ -361,7 +377,7 @@ function executeAttack(
       failForwardComplication: roll.natural1,
       damageRolls: null,
       bonusDamageRolls: null,
-      damageBonus: params.damageBonus,
+      damageBonus,
       damage: 0,
       target,
       targetDowned: false,
@@ -369,11 +385,14 @@ function executeAttack(
   }
 
   const diceMult = roll.natural20 ? 2 : 1;
-  const damageRolls = rollDice(draw, params.damageDice.count * diceMult, params.damageDice.sides);
+  const damageRolls = rollDice(
+    dice, { roller, label: "daño", terms: params.damageTerms }, params.damageDice.count * diceMult, params.damageDice.sides,
+  );
   const bonusDamageRolls = params.bonusDamageDice
-    ? rollDice(draw, params.bonusDamageDice.count * diceMult, params.bonusDamageDice.sides)
+    ? rollDice(dice, { roller, label: "daño extra", terms: [] },
+      params.bonusDamageDice.count * diceMult, params.bonusDamageDice.sides)
     : null;
-  const rawDamage = damageRolls.total + (bonusDamageRolls?.total ?? 0) + params.damageBonus;
+  const rawDamage = damageRolls.total + (bonusDamageRolls?.total ?? 0) + damageBonus;
   const damage = Math.max(1, rawDamage);
   const applied = applyDamage(target, damage);
 
@@ -383,7 +402,7 @@ function executeAttack(
     targetId: target.sheet.id,
     stat: params.stat,
     roll,
-    attackBonus: params.attackBonus,
+    attackBonus,
     total,
     targetDef,
     hit: true,
@@ -391,7 +410,7 @@ function executeAttack(
     failForwardComplication: false,
     damageRolls,
     bonusDamageRolls,
-    damageBonus: params.damageBonus,
+    damageBonus,
     damage,
     target: applied.target,
     targetDowned: applied.downed,
@@ -400,7 +419,7 @@ function executeAttack(
 
 export function resolveAttack(
   proposal: Extract<D20Proposal, { kind: "attack" }>,
-  draw: DrawFn,
+  dice: Dice,
 ): AttackOutcome {
   const { attacker, target } = proposal;
   const special = proposal.special && attacker.actorKind === "monster" && attacker.sheet.isBoss
@@ -409,21 +428,19 @@ export function resolveAttack(
   if (attacker.actorKind === "character") {
     const weapon = WEAPONS[attacker.sheet.weapon];
     const stat = pickWeaponStat(attacker.sheet, proposal.stat);
-    const statMod = attacker.sheet.stats[stat];
     return executeAttack(
       {
         attacker,
         target,
         stat,
-        attackBonus: statMod + rangoForLevel(attacker.sheet.level),
+        ...weaponTerms(attacker.sheet, stat),
         damageDice: weapon.damage,
-        damageBonus: statMod,
         maxRange: weapon.maxRange,
         advantage: proposal.advantage,
         disadvantage: proposal.disadvantage,
         engaged: proposal.engaged,
       },
-      draw,
+      dice,
     );
   }
   const attack = executeAttack(
@@ -431,15 +448,15 @@ export function resolveAttack(
       attacker,
       target,
       stat: null,
-      attackBonus: attacker.sheet.attackBonus,
+      attackTerms: [{ label: "ataque", value: attacker.sheet.attackBonus }],
       damageDice: attacker.sheet.damageDice,
-      damageBonus: attacker.sheet.damageBonus,
+      damageTerms: [{ label: "daño", value: attacker.sheet.damageBonus }],
       maxRange: "cuerpo_a_cuerpo",
       advantage: proposal.advantage,
       disadvantage: proposal.disadvantage,
       engaged: proposal.engaged,
     },
-    draw,
+    dice,
   );
   return special
     ? { ...attack, special: { name: special, attacker: { ...attacker.sheet, telegraphedSpecial: null } } }
@@ -539,7 +556,7 @@ export function isHostileJobSkill(skillId: string): boolean {
 
 export function resolveUseSkill(
   proposal: Extract<D20Proposal, { kind: "use_skill" }>,
-  draw: DrawFn,
+  dice: Dice,
 ): UseSkillOutcome {
   const { actor, skillId } = proposal;
   if (actor.caido || actor.deathSaves.dead) {
@@ -568,22 +585,20 @@ export function resolveUseSkill(
     }
     const weapon = WEAPONS[spentActor.weapon];
     const stat = pickWeaponStat(spentActor, null);
-    const statMod = spentActor.stats[stat];
     const attack = executeAttack(
       {
         attacker: actorCombatant,
         target,
         stat,
-        attackBonus: statMod + rangoForLevel(spentActor.level),
+        ...weaponTerms(spentActor, stat),
         damageDice: weapon.damage,
-        damageBonus: statMod,
         bonusDamageDice: effect.bonusDice ?? null,
         maxRange: effect.maxRangeOverride ?? weapon.maxRange,
         advantage: Boolean(proposal.advantage || effect.advantage),
         disadvantage: proposal.disadvantage,
         engaged: proposal.engaged,
       },
-      draw,
+      dice,
     );
     let updatedTarget = attack.target;
     let appliedCondition: ConditionId | null = null;
@@ -614,21 +629,19 @@ export function resolveUseSkill(
   if (effect.type === "magic_attack") {
     const target = proposal.target ?? null;
     if (!target) throw new Error(`Skill '${skillId}' requires a target`);
-    const intMod = spentActor.stats.INT;
     const attack = executeAttack(
       {
         attacker: actorCombatant,
         target,
         stat: "INT",
-        attackBonus: intMod + rangoForLevel(spentActor.level),
+        ...weaponTerms(spentActor, "INT"),
         damageDice: effect.dice,
-        damageBonus: intMod,
         maxRange: effect.maxRange,
         advantage: Boolean(proposal.advantage || effect.advantage),
         disadvantage: proposal.disadvantage,
         engaged: proposal.engaged,
       },
-      draw,
+      dice,
     );
     let updatedTarget = attack.target;
     let appliedCondition: ConditionId | null = null;
@@ -666,7 +679,7 @@ export function resolveUseSkill(
       throw new Error(`Ally is out of reach for '${skillId}' (max ${effect.maxRange})`);
     }
     const baseTarget = target.sheet.id === spentActor.id ? spentActor : target.sheet;
-    const healRolls = rollDice(draw, effect.dice.count, effect.dice.sides);
+    const healRolls = rollDice(dice, healingRoll(spentActor, effect.stat), effect.dice.count, effect.dice.sides);
     const { character: healedChar, healed } = applyHealingToCharacter(
       baseTarget,
       healRolls.total + spentActor.stats[effect.stat],
@@ -690,7 +703,7 @@ export function resolveUseSkill(
   }
 
   if (effect.type === "heal_self") {
-    const healRolls = rollDice(draw, effect.dice.count, effect.dice.sides);
+    const healRolls = rollDice(dice, healingRoll(spentActor, effect.stat), effect.dice.count, effect.dice.sides);
     const { character: healedChar, healed } = applyHealingToCharacter(
       spentActor,
       healRolls.total + spentActor.stats[effect.stat],
@@ -739,7 +752,7 @@ export function resolveUseSkill(
 
 export function resolveUseItem(
   proposal: Extract<D20Proposal, { kind: "use_item" }>,
-  draw: DrawFn,
+  dice: Dice,
 ): UseItemOutcome {
   const { actor, itemId } = proposal;
   if (actor.caido || actor.deathSaves.dead) {
@@ -750,7 +763,8 @@ export function resolveUseItem(
     throw new Error(`Character '${actor.id}' has no '${itemId}' left`);
   }
   const spec = CONSUMABLES[itemId];
-  const rolls = rollDice(draw, spec.dice.count, spec.dice.sides);
+  const owner = { roller: actor.id, label: spec.name.toLowerCase(), terms: [{ label: "poción", value: spec.bonus }] };
+  const rolls = rollDice(dice, owner, spec.dice.count, spec.dice.sides);
   const rawAmount = rolls.total + spec.bonus;
 
   const updatedActor: CharacterSheet = {
@@ -791,7 +805,7 @@ export function resolveUseItem(
 
 export function resolveStartTurn(
   proposal: Extract<D20Proposal, { kind: "start_turn" }>,
-  draw: DrawFn,
+  dice: Dice,
 ): StartTurnOutcome {
   let actor = proposal.actor;
   const wasCaido = actor.actorKind === "character" && actor.sheet.caido;
@@ -801,7 +815,7 @@ export function resolveStartTurn(
   let deathSave: DeathSaveOutcome | null = null;
 
   if (hasCondition(actor, "envenenado") && actor.sheet.hp > 0) {
-    poisonRoll = rollDice(draw, 1, 4);
+    poisonRoll = rollDice(dice, { roller: "engine", label: "veneno", terms: [] }, 1, 4);
     poisonDamage = poisonRoll.total;
     actor = applyDamage(actor, poisonDamage).target;
   }
@@ -813,7 +827,8 @@ export function resolveStartTurn(
     !actor.sheet.deathSaves.stabilized &&
     !actor.sheet.deathSaves.dead
   ) {
-    const roll = draw(20);
+    const owner = { roller: actor.sheet.id, label: "salvación contra la muerte", terms: [] };
+    const { kept: roll } = rollD20(dice, owner);
     const success = roll >= 10;
     const prev = actor.sheet.deathSaves;
     const successes = success ? Math.min(3, prev.successes + 1) : prev.successes;

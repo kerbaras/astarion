@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { replay } from "@astarion/engine";
+import { replay, rngDice } from "@astarion/engine";
 import type { Command } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
@@ -197,9 +197,9 @@ test("mechanical proposals use a matching ruleset, engine RNG and persisted outc
   ]);
   const dm = new DmAgent(model, log, campaign, context, {
     ...campaign.ruleset,
-    resolve(proposal, draw) {
+    resolve(proposal, dice) {
       assert.deepEqual(proposal, { action: "request_check", args: { playerId: "ana", skill: "notice", dc: 10, reason: "Escuchar" } });
-      return { fixture: draw(6) };
+      return { fixture: dice.roll({ roller: "engine", label: "fixture", count: 1, sides: 6, terms: [] }).total };
     },
   });
   await dm.turn({ ...player, text: "Escucho." });
@@ -446,7 +446,7 @@ test("d20 checks, turns and lethal attacks survive SQLite replay and apply the f
       stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
       trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
       consumables: { pocion_vida: 1, pocion_mana: 0 },
-    }, () => assert.fail("Character creation does not roll"));
+    }, rngDice(() => assert.fail("Character creation does not roll")));
     assert.equal(created.kind, "character_created");
     log.record({ type: "set_sheet", playerId: "ana", sheet: { ...created.character, zone: "cuerpo_a_cuerpo" } }, context);
     const model = new Script([
@@ -560,7 +560,7 @@ test("a shared round does not start pending combat after reaching a terminal sce
     kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
     stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
     trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
-  }, () => assert.fail("Character creation does not roll"));
+  }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   log.record({ type: "set_sheet", playerId: "ana", sheet: created.character }, context);
   const model = new Script([
@@ -590,7 +590,7 @@ test("a standing hero can help a living downed ally take a short rest outside co
     kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
     stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
     trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
-  }, () => assert.fail("Character creation does not roll"));
+  }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   const ana = created.character;
   const downed = { ...ana, id: "beto", name: "Beto", hp: 0, mp: 0, caido: true,
@@ -629,7 +629,7 @@ test("a managed combat turn waits for the current hero's action and advances onc
     kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
     stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
     trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
-  }, () => assert.fail("Character creation does not roll"));
+  }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   log.record({ type: "set_sheet", playerId: "ana", sheet: created.character }, context);
   await new DmAgent(new Script([
@@ -666,7 +666,7 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
     kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
     stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
     trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
-  }, () => assert.fail("Character creation does not roll"));
+  }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   const ana = created.character;
   const beto = {
@@ -730,7 +730,7 @@ test("d20 narration can reference heroes whose IDs are also Spanish words", asyn
     kind: "create_character", id: "mira", name: "Mira", job: "sanador",
     stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
     trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "maza",
-  }, () => assert.fail("Character creation does not roll"));
+  }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   log.record({ type: "set_sheet", playerId: "mira", sheet: created.character }, context);
   const model = new Script([say("mira el sendero con [[mira]].")]);
@@ -751,7 +751,7 @@ test("d20 guard rejects lowercase literal hero names, hero IDs, and misgendered 
       kind: "create_character", id, name, job, gender,
       stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
       trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon,
-    }, () => assert.fail("Character creation does not roll"));
+    }, rngDice(() => assert.fail("Character creation does not roll")));
     assert.equal(created.kind, "character_created");
     log.record({ type: "set_sheet", playerId: id, sheet: created.character }, context);
   }
@@ -814,7 +814,7 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
       kind: "create_character", id, name, job: "guerrero",
       stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
       trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
-    }, () => assert.fail("Character creation does not roll"));
+    }, rngDice(() => assert.fail("Character creation does not roll")));
     assert.equal(created.kind, "character_created");
     log.record({ type: "set_sheet", playerId: id, sheet: { ...created.character, zone: "cuerpo_a_cuerpo" } }, context);
   }
@@ -849,7 +849,7 @@ function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca",
     kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
     stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
     trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
-  }, () => assert.fail("Character creation does not roll"));
+  }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   const hero = { ...created.character, zone: heroZone };
   const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone });
@@ -872,7 +872,7 @@ for (const isBoss of [true, false]) {
       kind: "create_character", id: "lena", name: "Lena", job: "mago",
       stats: { FUE: -1, AGI: 2, PER: 1, VIT: 0, INT: 3 },
       trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston",
-    }, () => assert.fail("Character creation does not roll"));
+    }, rngDice(() => assert.fail("Character creation does not roll")));
     assert.equal(created.kind, "character_created");
     const lena = { ...created.character, zone: "cuerpo_a_cuerpo" as const };
     const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss, zone: "cuerpo_a_cuerpo" });
@@ -1041,7 +1041,7 @@ test("an engaged mage with an action left resolves a staff attack despite an inv
     kind: "create_character", id: "hero_2", name: "Lena", job: "mago", gender: "femenino",
     stats: { FUE: -1, AGI: 2, PER: 1, VIT: 0, INT: 3 },
     trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston",
-  }, () => assert.fail("Character creation does not roll"));
+  }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   const lena = { ...created.character, hp: 4, mp: 0, zone: "lejos" };
   const queen = { ...createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: "cuerpo_a_cuerpo" }), hp: 1 };

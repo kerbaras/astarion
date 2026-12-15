@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { propose, replay, startRun } from "../src/index.js";
+import { propose, replay, rngDice, startRun } from "../src/index.js";
+import type { Dice } from "../src/index.js";
 import { draw as engineDraw } from "../src/rng.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 import {
@@ -30,19 +31,19 @@ const d20Campaign = {
   ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
 };
 
-function scriptedDraw(values: number[]): (bound: number) => number {
+function scriptedDraw(values: number[]): Dice {
   let cursor = 0;
-  return (bound: number) => {
+  return rngDice((bound: number) => {
     if (cursor >= values.length) throw new Error(`Out of scripted draws (bound=${bound})`);
     const value = values[cursor++];
     assert.ok(value >= 1 && value <= bound, `Scripted value ${value} out of [1, ${bound}]`);
     return value;
-  };
+  });
 }
 
-function seededDraw(seed: number): (bound: number) => number {
+function seededDraw(seed: number): Dice {
   let index = 0;
-  return (bound: number) => engineDraw(seed, index++, bound).value;
+  return rngDice((bound: number) => engineDraw(seed, index++, bound).value);
 }
 
 function makeCharacter(overrides?: Partial<Extract<D20Proposal, { kind: "create_character" }>>): CharacterSheet {
@@ -478,28 +479,29 @@ test("property: rollD20 bounds, ventaja/desventaja cancellation, and ordering ov
   let sumAdv = 0;
   let sumDis = 0;
   const trials = 2000;
+  const owner = { roller: "ana", label: "prueba", terms: [] };
 
   for (let i = 0; i < trials; i++) {
-    const n = rollD20(draw, 0, 0);
+    const n = rollD20(draw, owner, 0, 0);
     assert.equal(n.mode, "normal");
     assert.equal(n.rolls.length, 1);
     assert.ok(n.kept >= 1 && n.kept <= 20);
     sumNormal += n.kept;
 
-    const a = rollD20(draw, 2, 0);
+    const a = rollD20(draw, owner, 2, 0);
     assert.equal(a.mode, "ventaja");
     assert.equal(a.rolls.length, 2);
     assert.equal(a.kept, Math.max(a.rolls[0], a.rolls[1]));
     sumAdv += a.kept;
 
-    const d = rollD20(draw, 0, 3);
+    const d = rollD20(draw, owner, 0, 3);
     assert.equal(d.mode, "desventaja");
     assert.equal(d.rolls.length, 2);
     assert.equal(d.kept, Math.min(d.rolls[0], d.rolls[1]));
     sumDis += d.kept;
 
     // Any positive advantage + positive disadvantage cancel to 1 draw
-    const c = rollD20(draw, (i % 4) + 1, ((i + 1) % 4) + 1);
+    const c = rollD20(draw, owner, (i % 4) + 1, ((i + 1) % 4) + 1);
     assert.equal(c.mode, "normal");
     assert.equal(c.rolls.length, 1);
   }

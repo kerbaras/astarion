@@ -2,14 +2,26 @@ import { parseCampaignPackage } from "@astarion/package-schema";
 import { commandSchema, eventSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RunStarted } from "./events.js";
 import { applyEvent, createLocation, drawTable, replay } from "./projections.js";
+import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
-import type { Draw } from "./rng.js";
+import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
 
-export type { CanonEvent, Command, EventContext } from "./events.js";
+export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
+export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
+export type { CanonEvent, Command, EventContext, RuleRequest } from "./events.js";
 export type { Projection } from "./projections.js";
-export type { Ruleset } from "./ruleset.js";
+export type { RollRecord } from "./rolls.js";
+export type { JsonValue, Ruleset } from "./ruleset.js";
+export { openRoll } from "./rolls.js";
 export { replay } from "./projections.js";
+
+/** The command that continues the action waiting on `rollId` once that roll is answered. */
+export function resumeRule(state: Projection, rollId: string): Extract<Command, { type: "resolve_rule" }> {
+  const roll = state.rolls.get(rollId);
+  if (roll?.status !== "answered") throw new Error(`Roll ${rollId} is not answered`);
+  return { type: "resolve_rule", ...roll.pending, rolls: [...(roll.pending.rolls ?? []), rollId] };
+}
 
 export function startRun(campaignInput: unknown, seed: number, context: EventContext): CanonEvent[] {
   const campaign = parseCampaignPackage(campaignInput);
@@ -51,17 +63,29 @@ export function propose(
       case "set_initiative": return { ...envelope, type: "initiative_set", payload };
       case "declare_fact": return { ...envelope, type: "fact_declared", payload };
       case "resolve_rule": {
-        if (!ruleset || ruleset.id !== state.run.ruleset.id || ruleset.version !== state.run.ruleset.version) {
-          throw new Error("No matching ruleset is configured");
+        const { type: _, ...rule } = command;
+        const resolution = resolveRule(state, ruleset, rule);
+        if (resolution.kind === "roll_needed") {
+          return {
+            ...envelope, type: "roll_requested",
+            payload: { rollId: `roll-${envelope.seq}`, request: resolution.request, pending: rule },
+          };
         }
-        const rng: Draw[] = [];
-        const outcome = ruleset.resolve({ action: command.action, args: command.args }, (bound) => {
-          const result = draw(state.run.seed, state.nextDrawIndex + rng.length, bound);
-          rng.push(result);
-          return result.value;
-        });
-        return { ...envelope, type: "rule_resolved", payload: { ...payload, outcome }, rng };
+        return { ...envelope, type: "rule_resolved", payload: { ...rule, outcome: resolution.outcome }, rng: resolution.rng };
       }
+      case "answer_roll": {
+        const { rollId, answer } = command;
+        const roll = state.rolls.get(rollId);
+        if (roll?.status !== "pending") throw new Error(`Roll ${rollId} is not waiting for an answer`);
+        if (answer) return { ...envelope, type: "roll_answered", payload: { rollId, by: "player", answer } };
+        const rng = Array.from({ length: roll.request.count },
+          (_, i) => draw(state.run.seed, state.nextDrawIndex + i, roll.request.sides));
+        return {
+          ...envelope, type: "roll_answered", rng,
+          payload: { rollId, by: "engine", answer: { faces: rng.map(({ value }) => value) } },
+        };
+      }
+      case "cancel_roll": return { ...envelope, type: "roll_cancelled", payload };
       case "roll_dice": {
         const { count, sides } = command;
         const rng = Array.from({ length: count }, (_, i) => draw(state.run.seed, state.nextDrawIndex + i, sides));

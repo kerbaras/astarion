@@ -1,3 +1,4 @@
+import { rngDice } from "../src/dice.js";
 import { draw as engineDraw } from "../src/rng.js";
 import {
   JOBS,
@@ -68,9 +69,9 @@ const PARTY_BUILDS: {
 ];
 
 function buildParty(level: number): CharacterSheet[] {
-  const noDraw = () => {
+  const noDraw = rngDice(() => {
     throw new Error("Unexpected draw during party build");
-  };
+  });
   return PARTY_BUILDS.map((b) => {
     const created = d20Ruleset.resolve({
       kind: "create_character",
@@ -121,6 +122,7 @@ function simulateFight(
   monstersSpec: { rank: MonsterRankId; isBoss?: boolean }[],
 ): FightResult {
   const draw = makeRng(seed);
+  const dice = rngDice(draw);
   const party = new Map<string, CharacterSheet>(
     buildParty(partyLevel).map((c) => [c.id, { ...c, zone: "cuerpo_a_cuerpo" }]),
   );
@@ -145,7 +147,7 @@ function simulateFight(
       ...[...party.values()].map((c) => ({ id: c.id, agi: c.stats.AGI, isPlayer: true })),
       ...[...monsters.values()].map((m) => ({ id: m.id, agi: m.agi, isPlayer: false })),
     ],
-  }, draw);
+  }, dice);
   if (init.kind !== "initiative_rolled") throw new Error("Expected initiative");
 
   let hadCaido = false;
@@ -166,14 +168,14 @@ function simulateFight(
       if (monsters.has(id)) {
         let m = monsters.get(id)!;
         if (m.hp <= 0) continue;
-        const start = d20Ruleset.resolve({ kind: "start_turn", actor: { actorKind: "monster", sheet: m } }, draw);
+        const start = d20Ruleset.resolve({ kind: "start_turn", actor: { actorKind: "monster", sheet: m } }, dice);
         if (start.kind !== "turn_started") throw new Error("Expected turn_started");
         m = (start.actor as { actorKind: "monster"; sheet: MonsterSheet }).sheet;
         monsters.set(id, m);
         if (m.hp <= 0) continue;
 
         if (m.conditions.some((c) => c.kind === "derribado")) {
-          const stood = d20Ruleset.resolve({ kind: "move", actor: { actorKind: "monster", sheet: m }, action: "stand_up" }, draw);
+          const stood = d20Ruleset.resolve({ kind: "move", actor: { actorKind: "monster", sheet: m }, action: "stand_up" }, dice);
           if (stood.kind === "moved") {
             m = (stood.actor as { actorKind: "monster"; sheet: MonsterSheet }).sheet;
             monsters.set(id, m);
@@ -192,7 +194,7 @@ function simulateFight(
             kind: "attack",
             attacker: { actorKind: "monster", sheet: m },
             target: { actorKind: "character", sheet: target },
-          }, draw);
+          }, dice);
           if (atk.kind !== "attack_resolved") throw new Error("Expected attack_resolved");
           const nextTarget = (atk.target as { actorKind: "character"; sheet: CharacterSheet }).sheet;
           if (nextTarget.caido) hadCaido = true;
@@ -204,7 +206,7 @@ function simulateFight(
 
       let hero = party.get(id)!;
       if (hero.deathSaves.dead) continue;
-      const start = d20Ruleset.resolve({ kind: "start_turn", actor: { actorKind: "character", sheet: hero } }, draw);
+      const start = d20Ruleset.resolve({ kind: "start_turn", actor: { actorKind: "character", sheet: hero } }, dice);
       if (start.kind !== "turn_started") throw new Error("Expected turn_started");
       hero = (start.actor as { actorKind: "character"; sheet: CharacterSheet }).sheet;
       party.set(id, hero);
@@ -237,7 +239,7 @@ function simulateFight(
             actor: hero,
             skillId: bestHeal,
             target: { actorKind: "character", sheet: healTarget },
-          }, draw);
+          }, dice);
           if (out.kind === "skill_used" && out.target?.actorKind === "character") {
             hero = out.actor;
             party.set(out.target.sheet.id, out.target.sheet);
@@ -248,7 +250,7 @@ function simulateFight(
             kind: "medicina_revive",
             healer: hero,
             target: downed,
-          }, draw);
+          }, dice);
           if (out.kind === "medicina_revive_resolved" && out.revived) {
             party.set(out.target.id, out.target);
             contribution.sanador.healing += 1;
@@ -259,7 +261,7 @@ function simulateFight(
             actor: hero,
             skillId: "llama_sagrada",
             target: { actorKind: "monster", sheet: targetMonster },
-          }, draw);
+          }, dice);
           if (out.kind === "skill_used" && out.target?.actorKind === "monster") {
             hero = out.actor;
             monsters.set(targetMonster.id, out.target.sheet);
@@ -270,7 +272,7 @@ function simulateFight(
             kind: "attack",
             attacker: { actorKind: "character", sheet: hero },
             target: { actorKind: "monster", sheet: targetMonster },
-          }, draw);
+          }, dice);
           if (out.kind === "attack_resolved" && out.target.actorKind === "monster") {
             monsters.set(targetMonster.id, out.target.sheet);
             contribution.sanador.damage += out.damage;
@@ -309,7 +311,7 @@ function simulateFight(
             target: { actorKind: "monster", sheet: targetMonster },
             targetHasNotActed,
             targetEngagedWithAlly: allyEngaged,
-          }, draw);
+          }, dice);
           if (out.kind === "skill_used" && out.target?.actorKind === "monster") {
             hero = out.actor;
             monsters.set(targetMonster.id, out.target.sheet);
@@ -320,7 +322,7 @@ function simulateFight(
             kind: "attack",
             attacker: { actorKind: "character", sheet: hero },
             target: { actorKind: "monster", sheet: targetMonster },
-          }, draw);
+          }, dice);
           if (out.kind === "attack_resolved" && out.target.actorKind === "monster") {
             monsters.set(targetMonster.id, out.target.sheet);
             contribution[hero.job].damage += out.damage;
@@ -408,7 +410,7 @@ console.log("Target: ~60-70% success");
 const sampleChar = buildParty(1)[0]; // FUE +3, VIT +2, trained atletismo
 let primaryOk = 0;
 let secondaryOk = 0;
-const checkDraw = makeRng(4242);
+const checkDraw = rngDice(makeRng(4242));
 for (let i = 0; i < 1000; i++) {
   const r1 = d20Ruleset.resolve({
     kind: "check",

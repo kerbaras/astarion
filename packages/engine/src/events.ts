@@ -2,6 +2,7 @@ import {
   consequenceSchema, factionSchema, idSchema, locationSchema, npcSchema, rulesetRefSchema, slotSchema, tableSchema,
 } from "@astarion/package-schema";
 import { z } from "zod";
+import { rollAnswerSchema, rollRequestSchema } from "./dice.js";
 import { drawSchema, seedSchema } from "./rng.js";
 
 const envelope = {
@@ -50,7 +51,11 @@ const resolveRule = z.strictObject({
   args: z.unknown()
     .refine((value) => !hasProtoKey(value), { message: "JSON must not contain a __proto__ key" })
     .pipe(z.record(z.string(), safeJson)),
+  manual: z.array(z.string().min(1).max(64)).min(1).max(16).optional(),
+  rolls: z.array(idSchema).min(1).max(32).optional(),
 });
+const answerRoll = z.strictObject({ rollId: idSchema, answer: rollAnswerSchema.optional() });
+const cancelRoll = z.strictObject({ rollId: idSchema });
 const sheetSchema = z.unknown()
   .refine((value) => !hasProtoKey(value), { message: "Sheet must not contain a __proto__ key" })
   .pipe(z.record(z.string(), z.json()));
@@ -74,6 +79,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   setInitiative.extend({ type: z.literal("set_initiative") }),
   declareFact.extend({ type: z.literal("declare_fact") }),
   resolveRule.extend({ type: z.literal("resolve_rule") }),
+  answerRoll.extend({ type: z.literal("answer_roll") }),
+  cancelRoll.extend({ type: z.literal("cancel_roll") }),
 ]);
 
 export const eventSchema = z.discriminatedUnion("type", [
@@ -98,9 +105,19 @@ export const eventSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...envelope, type: z.literal("rule_resolved"), payload: resolveRule.extend({ outcome: safeJson }),
   }),
+  z.strictObject({
+    ...envelope, type: z.literal("roll_requested"),
+    payload: z.strictObject({ rollId: idSchema, request: rollRequestSchema, pending: resolveRule }),
+  }),
+  z.strictObject({
+    ...envelope, type: z.literal("roll_answered"),
+    payload: z.strictObject({ rollId: idSchema, by: z.enum(["player", "engine"]), answer: rollAnswerSchema }),
+  }),
+  z.strictObject({ ...envelope, type: z.literal("roll_cancelled"), payload: cancelRoll }),
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
 export type CanonEvent = z.infer<typeof eventSchema>;
 export type RunStarted = Extract<CanonEvent, { type: "run_started" }>;
+export type RuleRequest = z.infer<typeof resolveRule>;
 export type EventContext = Pick<CanonEvent, "sessionId" | "actor">;

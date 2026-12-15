@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { DmModel, Reply } from "@astarion/dm-agent";
+import { rngDice } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { campaign, estimatedUsd, players, runSession } from "../src/session.js";
@@ -186,7 +187,7 @@ test("post-death druid attitudes are contradictions only when asserted", () => {
 test("only d20 checks before the dungeon journey or initiative count as exploration", () => {
   const context = { sessionId: "sim", actor: "test" };
   const { style: _style, ...proposal } = players[0];
-  const created = d20Ruleset.resolve(proposal, () => assert.fail("Character creation does not roll"));
+  const created = d20Ruleset.resolve(proposal, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   for (const boundary of ["before", "travel", "initiative"] as const) {
     const log = new SqliteCanonLog(":memory:", d20Ruleset);
