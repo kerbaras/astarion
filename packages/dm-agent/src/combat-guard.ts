@@ -14,7 +14,13 @@ const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,
 const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|intent(?:a|as|an|o|aste|aron)|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const generalCombatPressure = /\bla presion del combate (?:le|te) impide\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const backstep = /\b(?:(?:da|das|dan|dio|diste|dieron)\s+(?:\w+\s+)?)?pasos? (?:hacia )?atras\b/u;
-const arrival = /(?<!no )\blleg\w*\b(?=\s+(?:a|hasta|hacia)\s+(?:(?:el|la)\s+)?\[\[)/u;
+const travelDestination = /\b(a|al|hasta|hacia)\s+(?:(?:el|la|los|las)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu;
+const arrival = new RegExp(`(?<!no )\\blleg\\w*\\b(?=\\s+${travelDestination.source})`, "u");
+const travelClauseEnd = new RegExp(`[,;]|\\b(?:pero|mientras|y(?!\\s+${travelDestination.source}))\\b`, "u");
+const travelerRef = /\[\[([a-z][a-z0-9_-]*)\]\]/gu;
+const travelerList = `${travelerRef.source}(?:\\s*(?:,|\\by\\b|\\be\\b)\\s*(?:(?:el|la)\\s+)?${travelerRef.source})`;
+const coordinatedTravelers = new RegExp(`${travelerList}+$`, "u");
+const leadingTravelers = new RegExp(`^${travelerList}*`, "u");
 const travelLeadIn = /^(?:(?:por fin|al fin|a continuacion|por ultimo|de pronto|sin embargo|aun asi|mientras tanto|entonces|despues|luego|ya|\w+mente)\s+)+/u;
 const travelPlan = /(?:^|\s)(?:va(?:n|s)? a|planea(?:n|s)?|quiere(?:n|s)?)\s*$/u;
 const completedTravel = /^(?:avanz|lleg)(?:a|as|an|aste|aron|o)$/u;
@@ -141,7 +147,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     let matchingMoves: typeof moves = [];
     let coveredArrival: number | undefined;
     const combatMotion = motion.exec(movementClaim) ?? backstep.exec(movementClaim);
-    const arrivalMotion = arrivals.length ? arrival.exec(movementClaim) : null;
+    const arrivalMotion = arrival.exec(movementClaim);
     const motionMatch = arrivalMotion && (!combatMotion || arrivalMotion.index < combatMotion.index) ? arrivalMotion : combatMotion;
     if (motionMatch) {
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
@@ -155,30 +161,40 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       const named = state.filter(({ name, role }) => subject === normalize(name) || subject === role);
       const secondPerson = /^(?:te\b|retrocedes\b|avanza(?:s|ste)\b|llega(?:s|ste)\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0])
         || (plan && /\b(?:vas|planeas|quieres)\b/u.test(plan[0]));
-      const motionSubject = secondPerson ? addressedId
-        : /^\[\[([a-z][a-z0-9_-]*)\]\]$/u.exec(subject)?.[1] ?? (named.length === 1 ? named[0].id : undefined);
+      const namedSubject = /^\[\[([a-z][a-z0-9_-]*)\]\]$/u.exec(subject)?.[1] ?? (named.length === 1 ? named[0].id : undefined);
+      const motionSubject = travelVerb
+        ? namedSubject ?? (secondPerson && /^(?:vos|tu)?$/u.test(subject) ? addressedId : undefined)
+        : secondPerson ? addressedId : namedSubject;
       const afterMotion = movementClaim.slice(motionMatch.index + motionMatch[0].length);
+      const travelEnd = travelVerb ? afterMotion.search(travelClauseEnd) : -1;
+      const destinations = travelVerb
+        ? [...afterMotion.slice(0, travelEnd < 0 ? undefined : travelEnd).matchAll(travelDestination)]
+        : [];
+      const coordinated = travelVerb ? coordinatedTravelers.exec(motionLead.trim().replace(travelPlan, "").trim())?.[0] : undefined;
       const implicitArrival = (motionMatch[0] === "llegar" && travelLead === "al")
         || (motionMatch[0] === "llegando" && !travelLead);
+      const partySubject = coordinated
+        ? [...coordinated.matchAll(travelerRef)].every(([, id]) => partyTravelers.includes(id))
+        : motionSubject ? partyTravelers.includes(motionSubject) : /^(?:grupo|heroes|ustedes)$/u.test(subject) || implicitArrival;
       const partyTravel = travelVerb && arrivals.length > 0
         && !away(movementClaim) && !hasImpact && !motion.test(afterMotion) && !arrival.test(afterMotion)
-        && (motionSubject ? partyTravelers.includes(motionSubject)
-          : partyTravelers.length > 0 && (implicitArrival || /^(?:grupo|heroes|ustedes)$/u.test(subject)));
+        && partyTravelers.length > 0 && partySubject;
       if (partyTravel) {
         if (implicitArrival) {
-          const continuation = afterMotion.split(/,\s*(?:(?:el|la)\s+)?/u, 2)[1];
-          if (continuation && state.some(({ id, name }) => !partyTravelers.includes(id)
-            && [`[[${id}]]`, normalize(name)].some((actor) => continuation.startsWith(`${actor} `)))) return false;
+          const continuation = afterMotion.split(/,\s*/u, 2)[1]?.replace(travelLeadIn, "").replace(/^(?:el|la)\s+/u, "") ?? "";
+          const namedArrivals = leadingTravelers.exec(continuation)?.[0];
+          if (namedArrivals ? [...namedArrivals.matchAll(travelerRef)].some(([, id]) => !partyTravelers.includes(id))
+            : state.some(({ id, name }) => !partyTravelers.includes(id) && continuation.startsWith(`${normalize(name)} `))) return false;
         }
-        const travelTail = afterMotion.split(/[,;]|\b(?:y|pero|mientras)\b/u, 1)[0];
-        for (const [, direction, destination] of travelTail.matchAll(/\b(a|hasta|hacia)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)) {
+        for (const [, direction, destination] of destinations) {
           const recorded = arrivals.find(({ locationId }) => locationId === destination);
           if (!recorded) return false;
           if (!plan && direction !== "hacia" && (implicitArrival || completedTravel.test(motionMatch[0]))) coveredArrival = recorded.index;
         }
       } else {
         matchingMoves = moves.filter(({ id, toward, delta }) =>
-          motionSubject === id
+          !coordinated && motionSubject === id
+          && destinations.every(([, , destination]) => destination === toward)
           && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
             .every(([, target]) => target === toward)
           && (!away(movementClaim) || delta > 0) && (!closer.test(movementClaim) || delta < 0 || Boolean(toward)));

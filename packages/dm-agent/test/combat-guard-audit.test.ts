@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { filterCombatProse } from "../src/combat-guard.js";
 import type { CombatNarrationContext } from "../src/combat-guard.js";
+import { guardNarration } from "../src/guard.js";
 
 const actors = [{ id: "hero_1", name: "Tomás" }, { id: "hero_2", name: "Lena" }, { id: "hero_3", name: "Mira", role: "sanadora" },
   { id: "queen", name: "Reina Druida" }];
@@ -185,4 +186,58 @@ test("subjectless party arrivals preserve exploration clues at the recorded dest
     assert.equal(filterCombatProse(draft.replace("southern_dungeon", "crossroads"), partyArrival).text, "");
     assert.equal(filterCombatProse(draft.replace("descubren", "la [[queen]] descubre"), partyArrival).text, "");
   }
+});
+
+test("an off-roster NPC cannot take credit for recorded party travel", () => {
+  const entities = new Map([
+    ["hero_3", actors[2]],
+    ["some_npc", { id: "some_npc", name: "Guardián" }],
+    ["southern_dungeon", { id: "southern_dungeon", name: "Puerta del Musgo" }],
+  ]);
+  for (const claim of [
+    "[[some_npc]] llega a [[southern_dungeon]].",
+    "al llegar a [[southern_dungeon]], [[some_npc]] descubre huellas.",
+    "al llegar a [[southern_dungeon]], [[hero_3]] y [[some_npc]] descubren huellas.",
+  ]) {
+    const result = guardNarration(`${claim} sopla un viento frío.`, entities, new Set(), undefined, partyArrival);
+    assert.equal(result.text, "Sopla un viento frío.", claim);
+    assert.deepEqual([...result.covered!], []);
+  }
+});
+
+test("unrecorded arrivals are removed even if the turn records another kind of movement", () => {
+  for (const draft of [
+    "[[some_npc]] llega a [[southern_dungeon]].",
+    "[[hero_1]] avanza hasta [[southern_dungeon]].",
+  ]) {
+    const result = filterCombatProse(draft, { ...partyArrival, records: [moves[0]] });
+    assert.equal(result.text, "", draft);
+    assert.deepEqual([...result.covered], []);
+  }
+});
+
+test("party travel checks contracted destinations and does not credit negated movement", () => {
+  assert.equal(filterCombatProse("los héroes avanzan al [[crossroads]].", partyArrival).text, "");
+  assert.deepEqual([...filterCombatProse("los héroes llegan al [[southern_dungeon]].", partyArrival).covered], [0]);
+  assert.deepEqual([...filterCombatProse("los héroes no avanzan hasta [[southern_dungeon]].", partyArrival).covered], []);
+});
+
+test("an explicit non-traveler takes precedence over second-person verb inflection", () => {
+  const result = filterCombatProse("[[some_npc]] llegás a [[southern_dungeon]].", partyArrival);
+  assert.equal(result.text, "");
+  assert.deepEqual([...result.covered], []);
+});
+
+test("all explicitly coordinated travelers must belong to the party", () => {
+  const draft = "[[hero_1]], [[hero_2]] y [[hero_3]] llegan a [[southern_dungeon]].";
+  assert.deepEqual([...filterCombatProse(draft, partyArrival).covered], [0]);
+  const mixed = filterCombatProse(draft.replace("hero_1", "some_npc"), partyArrival);
+  assert.equal(mixed.text, "");
+  assert.deepEqual([...mixed.covered], []);
+});
+
+test("coordinated destinations cannot introduce an unrecorded stop", () => {
+  const result = filterCombatProse("los héroes avanzan hasta [[southern_dungeon]] y hasta [[crossroads]].", partyArrival);
+  assert.equal(result.text, "");
+  assert.deepEqual([...result.covered], []);
 });
