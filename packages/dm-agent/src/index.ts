@@ -4,7 +4,7 @@ import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, J
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
-import { combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
+import { combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { NarrationEntity } from "./guard.js";
@@ -477,7 +477,7 @@ export class DmAgent {
     const monsterTargets = () => {
       const { combat, party } = combatNow();
       const monster = combat.monsters.find(({ id }) => id === managedActor);
-      const targets = party.filter(({ id, hp, caido }) => combat.initiative.includes(id) && hp > 0 && !caido);
+      const targets = party.filter((hero) => combat.initiative.includes(hero.id) && isStandingHero(hero));
       const inReach = targets.filter(({ id, zone }) => monster
         && combatDistance(monster.zone, zone, engagedForAttack(combat, monster.id, id)) === 0);
       return { combat, monster, targets, inReach };

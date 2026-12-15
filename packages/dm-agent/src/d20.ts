@@ -21,7 +21,7 @@ export const combatTools = {
   start_combat: tool(z.strictObject({ participants: z.array(id).min(2) }),
     "Tirá iniciativa e iniciá el primer turno. Incluí los IDs de los héroes y de sus adversarios canónicos en el lugar."),
   attack: tool(z.strictObject({ attackerId: id, targetId: id, stat: statIdSchema.optional() }),
-    "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño. Un jefe reparte sus ataques entre distintos héroes en pie en su zona cuando hay más de uno."),
+    "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño. Los monstruos solo atacan a héroes en pie; los jefes reparten sus ataques entre ellos cuando hay más de uno al alcance."),
   combat_move: tool(z.strictObject({
     actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(), targetId: id.optional(),
   }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado. Para trabarte cuerpo a cuerpo con un adversario, usá step, targetZone cuerpo_a_cuerpo y su targetId. Si el objetivo está lejos, no podés atacarlo cuerpo a cuerpo hasta tu próximo turno. Si vos estás lejos, primero da un paso a cerca. Para romper el contacto sin irte lejos, usá step a cerca sin targetId, aun si ya figurás en cerca."),
@@ -187,6 +187,10 @@ export function engagedForAttack(
   combat: Pick<ReturnType<typeof projectCombat>, "engagements" | "deferredEngagementTarget">, actorId: string, targetId: string,
 ) {
   return combat.deferredEngagementTarget !== targetId && engagedWith(combat.engagements, actorId, targetId);
+}
+
+export function isStandingHero(sheet: CharacterSheet): boolean {
+  return sheet.hp > 0 && !sheet.caido && !sheet.deathSaves.dead;
 }
 
 function combatView(combat: ReturnType<typeof projectCombat>) {
@@ -383,15 +387,18 @@ export function resolveD20Tool(
       const attacker = ready(attackerId, "action");
       const target = combatant(targetId);
       if (attackerId === targetId || attacker.actorKind === target.actorKind) throw new Error("Elegí a un adversario");
-      if (attacker.actorKind === "monster" && attacker.sheet.isBoss && combat.attackedThisTurn.has(targetId)) {
-        const anotherInRange = combat.order.some((id) => {
-          if (id === targetId || combat.attackedThisTurn.has(id)) return false;
-          const sheet = party.get(id);
-          return sheet && !sheet.caido && !sheet.deathSaves.dead
-            && combatDistance(attacker.sheet.zone, sheet.zone, engagedForAttack(combat, attackerId, id)) === 0;
-        });
-        if (anotherInRange) {
-          throw new Error(`El jefe ya atacó a ${targetId} en este turno; elegí a otro héroe en pie en su zona`);
+      if (attacker.actorKind === "monster" && target.actorKind === "character") {
+        if (!isStandingHero(target.sheet)) throw new Error("Los monstruos solo atacan a héroes en pie");
+        if (attacker.sheet.isBoss && combat.attackedThisTurn.has(targetId)) {
+          const anotherInRange = combat.order.some((id) => {
+            if (id === targetId || combat.attackedThisTurn.has(id)) return false;
+            const sheet = party.get(id);
+            return sheet && isStandingHero(sheet)
+              && combatDistance(attacker.sheet.zone, sheet.zone, engagedForAttack(combat, attackerId, id)) === 0;
+          });
+          if (anotherInRange) {
+            throw new Error(`El jefe ya atacó a ${targetId} en este turno; elegí a otro héroe en pie en su zona`);
+          }
         }
       }
       const special = attacker.actorKind === "monster" && attacker.sheet.isBoss
