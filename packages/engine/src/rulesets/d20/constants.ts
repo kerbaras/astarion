@@ -611,7 +611,7 @@ export const MONSTER_RANKS: Record<MonsterRankId, MonsterRankSpec> = {
   },
   D: {
     rank: "D",
-    hp: 22,
+    hp: 23,
     def: 12,
     attackBonus: 6,
     damageDice: { count: 1, sides: 10 },

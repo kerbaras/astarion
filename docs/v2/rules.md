@@ -66,7 +66,7 @@ Monsters and dungeon gates have a rank. A stat block is: rank, HP, DEF, attack b
 | Rank | HP | DEF | Attack | Damage | XP each | Fair fight for a party of 4 at level |
 | --- | --- | --- | --- | --- | --- | --- |
 | E | 12 | 11 | +4 | 1d6 + 2 | 25 | 1 to 2 |
-| D | 22 | 12 | +6 | 1d10 + 5 | 50 | 3 to 4 |
+| D | 23 | 12 | +6 | 1d10 + 5 | 50 | 3 to 4 |
 | C | 28 | 13 | +7 | 2d8 + 6 | 75 | 5 to 6 |
 | B | 36 | 14 | +8 | 3d8 + 4 | 100 | 7 to 8 |
 | A | 46 | 15 | +9 | 3d8 + 7 | 150 | 9 to 10 |
