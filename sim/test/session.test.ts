@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { DmModel, Reply } from "@astarion/dm-agent";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { campaign, estimatedUsd, runSession } from "../src/session.js";
+import { campaign, estimatedUsd, players, runSession } from "../src/session.js";
 import { fingerprint, verifyCanon, verifyReplay } from "../src/verification.js";
 
 test("token estimates separate uncached input, cached input and output", () => {
@@ -114,5 +114,32 @@ test("canon verification checks narration against the generated dungeon name and
     ]);
   } finally {
     log.close();
+  }
+});
+
+test("only d20 checks before the dungeon journey or initiative count as exploration", () => {
+  const context = { sessionId: "sim", actor: "test" };
+  const { style: _style, ...proposal } = players[0];
+  const created = d20Ruleset.resolve(proposal, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  for (const boundary of ["before", "travel", "initiative"] as const) {
+    const log = new SqliteCanonLog(":memory:", d20Ruleset);
+    try {
+      log.initialize(campaign, 42, context);
+      log.record({ type: "move_party", locationId: "crossroads" }, context);
+      if (boundary === "travel") log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+      if (boundary === "initiative") log.record({ type: "resolve_rule", action: "roll_initiative", args: {
+        combatants: [{ id: "kael", isPlayer: true, agi: 1 }, { id: "queen", isPlayer: false, agi: 0 }],
+      } }, context);
+      log.record({ type: "resolve_rule", action: "check", args: {
+        character: created.character, stat: "PER", skill: "percibir", difficulty: 12,
+      } }, context);
+      if (boundary === "before") log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+      const result = verifyCanon(log.read(), [], "sim");
+      assert.equal(result.checks, boundary === "before" ? 1 : 0);
+      assert.equal(result.incomplete.includes("No hubo pruebas d20 antes del viaje al calabozo o del combate"), boundary !== "before");
+    } finally {
+      log.close();
+    }
   }
 });
