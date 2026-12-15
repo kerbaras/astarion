@@ -123,6 +123,21 @@ test("accepted facts expand from canon, duplicates can't replace dead or authore
   assert.equal(model.replies.length, 0);
 });
 
+test("a numeric fact name does not collide with reference positions", async () => {
+  using log = disposableLog();
+  log.record({ type: "declare_fact", id: "marker", name: "1", kind: "place_detail", locationId: "crossroads" }, context);
+  const model = new Script([
+    say("ves [[marker]] en [[crossroads]]."),
+    say("ves 1 en [[crossroads]]."),
+    say("ves [[marker]] en [[crossroads]]."),
+  ]);
+  const dm = new DmAgent(model, log, campaign, context);
+  assert.equal(await dm.turn({ ...player, text: "¿Qué ves?" }), "Ves 1 en Crossroads.");
+  assert.equal(model.prompts.length, 1);
+  assert.equal(await dm.turn({ ...player, text: "¿Dónde?" }), "Ves 1 en Crossroads.");
+  assert.match(JSON.stringify(model.prompts[2].messages.at(-1)), /nombre o ID literal: 1/);
+});
+
 test("a follow-up receives the previous narration as it was shown to the player", async () => {
   using log = disposableLog();
   const model = new Script([say("elegí: entrar o volver."), say("das media vuelta.")]);
