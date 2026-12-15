@@ -21,7 +21,10 @@ export function guardNarration(
     for (const id of sharedActors) {
       if (!mentioned.has(id)) errors.push(`Narrá el resultado de la acción de [[${id}]].`);
     }
-    if (/(?<!\p{L})(?:yo|me|mí|mi|mis|conmigo|nosotros|nosotras|nos|nuestros?|nuestras?)(?!\p{L})/iu.test(withoutReferences)) {
+    const outsideDialogue = withoutReferences.replace(
+      /“[^”]*”|"[^"]*"|«[^»]*»|—[^—\r\n]*—|(?:^|(?<=[:.!?…]))[ \t]*—[^\r\n]*/gm, " ",
+    );
+    if (/(?<!\p{L})(?:yo|me|mí|mi|mis|conmigo|nosotros|nosotras|nos|nuestros?|nuestras?)(?!\p{L})/iu.test(outsideDialogue)) {
       errors.push("Narrá en tercera persona, sin hablar en nombre de un personaje jugador.");
     }
   }
