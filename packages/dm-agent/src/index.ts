@@ -119,20 +119,23 @@ function openingPhrase(text: string) {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
 }
 
+function openingDeclaration(text: string) {
+  const input = openingPhrase(text).split(/[.!;]/u, 1)[0].trim();
+  return input && !/[¿?]/u.test(input) && !/\b(?:si|no)\b/u.test(input) ? input : undefined;
+}
+
 function explicitOpeningIntent(text: string, targets: readonly { id: string; name: string }[], knownSkills: readonly string[]) {
-  const input = openingPhrase(text).split(/[.!?;]/u, 1)[0];
-  if (!input || /\b(?:si|no)\b/.test(input) || /^[¿¡]/u.test(input)) return;
+  const declaration = openingDeclaration(text);
+  if (!declaration) return;
+  const input = declaration.replace(/(?: ahora| en esta ronda)?(?: con mi \p{L}+)?(?: ahora| en esta ronda)?$/u, "");
   const skillName = /^(?:le )?(?:lanzo|conjuro|uso) (?:el |la )?(.+?) (?:directamente )?(?:contra|a|sobre) (.+)$/u.exec(input);
-  const charge = /^cargo contra (.+)$/u.exec(input);
-  const approach = /^me acerco (?:cuerpo a cuerpo )?a (.+?) y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe)\b/u.exec(input);
+  const charge = /^cargo contra (.+?)(?: y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe))?$/u.exec(input);
+  const approach = /^me acerco (?:cuerpo a cuerpo )?a (.+?) y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe)$/u.exec(input);
   const attack = /^(?:ataco|golpeo|le pego) a (.+)$/u.exec(input);
   const named = skillName?.[2] ?? charge?.[1] ?? approach?.[1] ?? attack?.[1];
   if (!named) return;
   const targetText = named.replace(/^(?:el |la )/u, "");
-  const matches = targets.filter(({ name }) => {
-    const normalized = openingPhrase(name).replace(/^(?:el |la )/u, "");
-    return targetText === normalized || targetText.startsWith(`${normalized} `);
-  });
+  const matches = targets.filter(({ name }) => targetText === openingPhrase(name).replace(/^(?:el |la )/u, ""));
   if (matches.length !== 1) return;
   if (skillName) {
     const skillId = knownSkills.find((id) => isHostileJobSkill(id) && openingPhrase(JOB_SKILLS[id].name) === skillName[1]);

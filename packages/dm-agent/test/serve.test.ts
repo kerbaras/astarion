@@ -345,6 +345,36 @@ for (const [index, [attack, defense, narration]] of [
   assert.doesNotMatch(resolved.narration.map(({ text }: { text: string }) => text).join(" "), /desean confirmar/i);
 });
 
+for (const declaration of [
+  "¿Le pego a la Reina Druida?",
+  "Le pego a la Reina Druida?",
+  "Ataco a la Reina Druida después.",
+  "Ataco a la Reina Druida más tarde.",
+  "Ataco a la Reina Druida si se acerca.",
+  "Ataco a la Reina Druida en caso de que se acerque.",
+]) test(`text-only narration does not execute a tentative opening: ${declaration}`, async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages, tools) {
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (tools.length && messages.length === 1 && actions?.[0].text === "Voy al sur.") {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      return { text: "[[hero_1]] y [[hero_2]] observan." };
+    },
+  });
+  const game = await create(2);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  await game.act(1, "Voy al sur.", tomas.token);
+  await game.act(1, "Lo sigo.", lena.token);
+  await poll(() => game.state(1), ({ turn }) => turn === 2);
+  await game.act(2, declaration, tomas.token);
+  await game.act(2, "Espero.", lena.token);
+  const resolved = await poll(() => game.state(2), ({ turn }) => turn === 3);
+  assert.deepEqual(audit.filter(({ event, turn }) => event === "tool" && turn === 2).map(({ name }) => name), []);
+  assert.equal(resolved.combat.active, false);
+});
+
 test("a dodge declared before a hostile tool call applies in the combat opening", async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages) {
