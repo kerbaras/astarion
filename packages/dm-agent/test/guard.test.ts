@@ -88,6 +88,17 @@ test("a cut-off combat sentence cannot replace the recorded outcome", () => {
   assert.deepEqual([...result.covered ?? []], []);
 });
 
+test("combat prose keeps the speaker introduction across a dialogue line break", () => {
+  const result = combatGuard("la [[queen]] dice:\n«nadie cruza.»", []);
+  assert.equal(result.text, "La Reina Druida dice:\n«Nadie cruza.»");
+});
+
+test("combat prose preserves a completed quote before a cut-off sentence", () => {
+  const result = combatGuard("la [[queen]] dice: «nadie cruza.» el viento sopla, pero", []);
+  assert.equal(result.text, "La Reina Druida dice: «nadie cruza.»");
+  assert.equal(result.removed, 1);
+});
+
 test("a failed move does not mean the enemy blocked the retreat", () => {
   assert.equal(combatGuard("la [[queen]] bloquea cualquier intento de retirada, obligándote a mantener tu posición en la [[southern_dungeon]]. la luz tiembla cerca de las paredes.", []).text,
     "La luz tiembla cerca de las paredes.");

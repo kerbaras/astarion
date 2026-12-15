@@ -65,7 +65,9 @@ const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
 const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
 const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
 const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
-const sentenceEnd = /[.!?…][»”"'’)\]]*$/u;
+const sentencePunctuation = /[.!?…][»”"'’)\]]*/u.source;
+const sentenceEnd = new RegExp(sentencePunctuation + "$", "u");
+const sentenceBoundary = new RegExp("(?<=" + sentencePunctuation + ")\\s+|(?<!:\\s*)\\n+", "u");
 
 export function filterCombatProse(draft: string, { addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
@@ -246,7 +248,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     if (coveredArrival !== undefined) covered.add(coveredArrival);
     return true;
   };
-  const sentences = draft.trim().split(/(?<=[.!?…])\s+|\n+/u);
+  const sentences = draft.trim().split(sentenceBoundary);
   const safe: string[] = [];
   let gap: boolean = false;
   for (const sentence of sentences) {
