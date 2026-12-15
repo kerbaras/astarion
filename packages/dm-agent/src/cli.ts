@@ -4,6 +4,7 @@ import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai } from "./providers.js";
+import { serve } from "./serve.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 
 async function main() {
@@ -12,11 +13,13 @@ async function main() {
     options: {
       log: { type: "string" }, seed: { type: "string" }, provider: { type: "string" },
       model: { type: "string" }, trace: { type: "boolean" },
+      port: { type: "string" }, "turn-timeout": { type: "string" },
     },
   });
   const [action = "play"] = positionals;
-  if (!values.log || positionals.length > 1 || !["play", "replay"].includes(action)) {
-    throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--provider gemini|openai] [--model nombre] [--seed n] [--trace]");
+  if (!values.log || positionals.length > 1 || !["play", "replay", "serve"].includes(action)) {
+    throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--provider gemini|openai] [--model nombre] [--seed n] [--trace]\n"
+      + "     pnpm dm serve --log <archivo.jsonl> [--port 8787] [--turn-timeout 90] [--provider gemini|openai] [--model nombre] [--seed n]");
   }
   if (action === "replay") {
     const log = new SqliteCanonLog(values.log);
@@ -34,6 +37,16 @@ async function main() {
   if (!key) throw new Error(`Falta la variable ${keyEnv}`);
   const modelName = values.model ?? (provider === "gemini" ? defaultGeminiModel : defaultOpenAiModel);
   const model = provider === "gemini" ? gemini(key, modelName) : openai(key, modelName);
+  if (action === "serve") {
+    const port = Number(values.port ?? "8787");
+    const timeout = Number(values["turn-timeout"] ?? "90");
+    const seed = Number(values.seed ?? "42");
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Puerto inválido");
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
+    if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Semilla inválida");
+    await serve(model, values.log, port, seed, timeout * 1000);
+    return;
+  }
   const log = new SqliteCanonLog(values.log);
   try {
     const { agent, playerId, playerName } = startTextSession(log, model, Number(values.seed ?? "42"));

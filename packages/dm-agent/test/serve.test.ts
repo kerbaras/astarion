@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { DmModel } from "../src/index.js";
+import { createGameServer } from "../src/serve.js";
+
+async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000) {
+  const audit: Record<string, unknown>[] = [];
+  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, audit: (event) => audit.push(event) });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(close);
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const request = async (path: string, status: number, input?: object, token?: string) => {
+    const response = await fetch(base + path, input && {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) },
+    });
+    assert.equal(response.status, status, path);
+    return path === "/" ? response.text() : response.json();
+  };
+  const create = async (size?: number) => {
+    const { gameId } = await request("/games", 201, { size });
+    const path = `/games/${gameId}`;
+    return {
+      join: (name: string, job: string, status = 201) => request(path + "/join", status, { name, job }),
+      state: (after = 0) => request(path + `?after=${after}`, 200),
+      act: (turn: number, text: string, token?: string, status = 202) =>
+        request(path + "/actions", status, { turn, text }, token),
+    };
+  };
+  return { request, create, audit };
+}
+
+async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
+  const deadline = Date.now() + 3_000;
+  do {
+    const state = await read();
+    if (ready(state)) return state;
+    await delay(10);
+  } while (Date.now() < deadline);
+  throw new Error("Game state did not advance");
+}
+
+test("three seats share actions and incremental narration without sharing player credentials", async (t) => {
+  const addressed: string[] = [];
+  const { request, create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const { player } = JSON.parse((messages[0] as { text: string }).text);
+      addressed.push(player.id);
+      return { text: "explorás el sendero." };
+    },
+  });
+  assert.match(await request("/", 200), /Authorization: Bearer/);
+  const game = await create();
+  const first = await game.join("Irma", "guerrero");
+  assert.equal((await game.state()).phase, "lobby");
+  await game.join("irma", "mago", 409);
+  await game.join("Amira", "invalid", 400);
+  const second = await game.join("Amira", "mago");
+  const third = await game.join("Beto", "sanador");
+  await game.join("Cuarto", "asesino", 409);
+  const initial = await game.state();
+  assert.equal(initial.phase, "waiting");
+  assert.deepEqual(initial.eligible, [first.playerId, second.playerId, third.playerId]);
+  assert.equal(initial.narration[0].cursor, 1);
+  assert.deepEqual(initial.party.map(({ job }: { job: string }) => job), ["guerrero", "mago", "sanador"]);
+
+  await game.act(1, "Escucho.", third.token);
+  await game.act(1, "Repito.", third.token, 409);
+  await game.act(1, "Sin credencial.", undefined, 401);
+  await game.act(1, "Busco huellas.", first.token);
+  assert.deepEqual(addressed, []);
+  await game.act(1, "Miro hacia el sur.", second.token);
+  const resolved = await poll(() => game.state(initial.cursor), ({ turn }) => turn === 2);
+  assert.deepEqual(addressed, [first.playerId, second.playerId, third.playerId]);
+  assert.equal(resolved.narration.length, 3);
+  assert.deepEqual(resolved.submitted, []);
+  assert.deepEqual((await game.state(resolved.cursor)).narration, []);
+  await game.act(1, "Turno anterior.", second.token, 409);
+  assert.equal(audit.filter(({ event }) => event === "action").length, 3);
+  assert.equal(audit.filter(({ event }) => event === "narration").length, 4);
+  assert.ok(audit.some(({ event, status }) => event === "request" && status === 401));
+  const publicData = JSON.stringify({ initial, resolved, audit });
+  for (const { token } of [first, second, third]) assert.ok(!publicData.includes(token));
+});
+
+test("an idle player cannot block an exploration round", async (t) => {
+  const { create } = await setup(t, { async generate() { return { text: "seguís explorando." }; } }, 100);
+  const game = await create(2);
+  const idle = await game.join("Irma", "guerrero");
+  const active = await game.join("Beto", "asesino");
+  await game.act(1, "Busco huellas.", active.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(resolved.deadline, null);
+  assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
+  assert.deepEqual(resolved.narration.map(({ playerId }: { playerId: string }) => playerId), [active.playerId]);
+});
+
+test("initiative accepts only the current hero and the DM takes monster turns", async (t) => {
+  const { create } = await setup(t, {
+    async generate(_system, messages) {
+      const { canon, player } = JSON.parse((messages[0] as { text: string }).text);
+      if (player.mode === "exploracion") {
+        const toolCount = messages.filter(({ role }) => role === "tool").length;
+        if (toolCount === 0) {
+          return { calls: [{ id: "move", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+        }
+        if (toolCount === 1) {
+          return { calls: [{ id: "combat", name: "start_combat", args: { participants: [...canon.party.map(({ id }: { id: string }) => id), "queen"] } }] };
+        }
+      }
+      return { text: "el combate continúa." };
+    },
+  }, 1_000);
+  const game = await create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Beto", "asesino");
+  await game.act(1, "Viajo al sur y desafío a la reina.", first.token);
+  await game.act(1, "Espero.", second.token);
+  const combat = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(combat.locationId, "southern_dungeon");
+  assert.equal(combat.combat.active, true);
+  assert.deepEqual(combat.eligible, [combat.combat.currentActor]);
+  assert.ok(combat.narration.some(({ kind }: { kind: string }) => kind === "table"));
+  const [current, other] = first.playerId === combat.combat.currentActor ? [first, second] : [second, first];
+  await game.act(2, "Ataco.", other.token, 409);
+  await game.act(2, "Cedo el turno.", current.token);
+  const afterAction = await poll(() => game.state(), ({ turn }) => turn === 3);
+  assert.deepEqual(afterAction.eligible, [other.playerId]);
+  const afterTimeout = await poll(() => game.state(afterAction.cursor), ({ turn }) => turn === 4);
+  assert.deepEqual(afterTimeout.eligible, [current.playerId]);
+  assert.ok([...afterAction.narration, ...afterTimeout.narration]
+    .some(({ playerId }: { playerId: string }) => playerId === "queen"));
+  assert.ok(afterTimeout.narration.some(({ kind, playerId }: { kind: string; playerId: string }) =>
+    kind === "table" && playerId === other.playerId));
+});

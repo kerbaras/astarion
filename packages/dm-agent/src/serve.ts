@@ -1,0 +1,149 @@
+import { appendFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { z } from "zod";
+import { GameError, MultiplayerGame } from "./multiplayer.js";
+import type { Audit } from "./multiplayer.js";
+import type { DmModel } from "./index.js";
+
+const help = `Astarion multiplayer playtest
+
+Host only: POST /games with {"size":3} (2 or 3, default 3); share the returned gameId.
+Players set BASE to this URL and GAME to the gameId supplied by your host.
+
+  curl -s "$BASE/games/$GAME/join" -H 'Content-Type: application/json' \\
+    -d '{"name":"Mira","job":"sanador"}'
+  curl -s "$BASE/games/$GAME?after=0"
+  curl -s "$BASE/games/$GAME/actions" -H "Authorization: Bearer $TOKEN" \\
+    -H 'Content-Type: application/json' -d '{"turn":1,"text":"Busco huellas en el sendero."}'
+
+Choose guerrero, asesino, mago or sanador. Keep your token private; it lets you act as your playerId.
+Poll every 2–5 seconds with after set to the last cursor you received (initially 0).
+Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
+Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
+In exploration, the first action starts the deadline; the DM resolves in seat order when
+everyone acts or time runs out. If combat starts, submit again on your initiative turn.
+In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
+deadline is Unix time in milliseconds or null. Stop when phase is finished.
+Games are held in memory; the host keeps a separate transcript log. Narration is in Spanish.
+`;
+
+const createInput = z.strictObject({ size: z.int().min(2).max(3).default(3) });
+const joinInput = z.strictObject({
+  name: z.string().trim().min(1).max(32).regex(/^[\p{L}][\p{L}\p{M}\p{N} '-]*$/u),
+  job: z.enum(["guerrero", "asesino", "mago", "sanador"]),
+});
+const actionInput = z.strictObject({ turn: z.int().positive(), text: z.string().trim().min(1).max(1000) });
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions))?$/;
+
+async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): Promise<z.output<S>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > 4096) throw new GameError(413, "Request body is too large.");
+    chunks.push(chunk);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new GameError(400, "Supply a JSON request body.");
+  }
+  const result = schema.safeParse(raw);
+  if (!result.success) throw new GameError(400, "Invalid fields; see GET / for the request format.");
+  return result.data;
+}
+
+function send(response: ServerResponse, status: number, data: unknown) {
+  const plain = typeof data === "string";
+  response.writeHead(status, {
+    "content-type": plain ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  });
+  response.end(plain ? data : JSON.stringify(data));
+}
+
+export function fileAudit(path: string): Audit {
+  appendFileSync(path, "", { mode: 0o600 });
+  return (event) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n");
+}
+
+export function createGameServer(model: DmModel, options: { audit: Audit; seed: number; timeoutMs: number }) {
+  const games = new Map<string, MultiplayerGame>();
+  const server = createServer(async (request, response) => {
+    const method = request.method;
+    let route = "unknown";
+    let gameId: string | undefined;
+    try {
+      const url = new URL(request.url ?? "/", "http://localhost");
+      if (url.pathname === "/") {
+        route = "help";
+        if (method === "GET") return send(response, 200, help);
+      }
+      if (url.pathname === "/games") {
+        route = "create";
+        if (method === "POST") {
+          const { size } = await body(request, createInput);
+          if (games.size >= 8) throw new GameError(503, "This playtest server has reached its game limit.");
+          const game = new MultiplayerGame(model, options.seed, size, options.timeoutMs, options.audit);
+          games.set(game.id, game);
+          gameId = game.id;
+          return send(response, 201, { gameId, size });
+        }
+      }
+      const match = gamePath.exec(url.pathname);
+      if (match) {
+        gameId = match[1];
+        route = match[2] ?? "state";
+        const game = games.get(gameId);
+        if (!game) throw new GameError(404, "Game not found.");
+        if (route === "state" && method === "GET") {
+          const after = url.searchParams.get("after") ?? "0";
+          const cursor = Number(after);
+          if (!/^\d+$/.test(after) || !Number.isSafeInteger(cursor)) throw new GameError(400, "Invalid after cursor.");
+          return send(response, 200, game.state(cursor));
+        }
+        if (route === "join" && method === "POST") {
+          const { name, job } = await body(request, joinInput);
+          return send(response, 201, game.join(name, job));
+        }
+        if (route === "actions" && method === "POST") {
+          const { turn, text } = await body(request, actionInput);
+          game.submit(/^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1], turn, text);
+          return send(response, 202, { accepted: true, turn });
+        }
+      }
+      throw new GameError(route === "unknown" ? 404 : 405, "See GET / for available endpoints.");
+    } catch (error) {
+      if (error instanceof GameError) send(response, error.status, { error: error.message });
+      else send(response, 500, { error: "The server could not process the request." });
+    } finally {
+      request.resume();
+      options.audit({ event: "request", method, route, gameId, status: response.statusCode });
+    }
+  });
+  server.requestTimeout = 15_000;
+  return {
+    server,
+    async close() {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await Promise.all([...games.values()].map((game) => game.close()));
+    },
+  };
+}
+
+export async function serve(model: DmModel, path: string, port: number, seed: number, timeoutMs: number) {
+  const game = createGameServer(model, { audit: fileAudit(path), seed, timeoutMs });
+  await new Promise<void>((resolve, reject) => {
+    game.server.once("error", reject);
+    game.server.listen(port, "127.0.0.1", () => {
+      game.server.off("error", reject);
+      resolve();
+    });
+  });
+  console.log(`Astarion multiplayer: http://127.0.0.1:${port} (audit: ${path})`);
+  const stop = () => { void game.close().catch(() => { process.exitCode = 1; }); };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+}

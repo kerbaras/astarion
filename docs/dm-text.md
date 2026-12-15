@@ -49,3 +49,27 @@ referencia y referencias a PNJ muertos, y pide correcciones sin herramientas.
 No es una comprobación semántica de cada frase: las declaraciones solo admiten
 un PNJ o detalle nuevo, con nombre y ubicación, sin posibilidad de reescribir
 campos existentes. No incluye chat web, voz ni simulación de jugadores.
+
+## Playtest multijugador por HTTP
+
+```sh
+pnpm dm serve --log playtest.jsonl --port 8787 --turn-timeout 90
+curl http://127.0.0.1:8787/
+```
+
+La API escucha solo en loopback. Para jugar desde otras máquinas, el anfitrión
+puede reenviarla por una red privada (por ejemplo, Tailscale Serve, no Funnel).
+La guía en `GET /` muestra cómo crear una mesa de dos o tres jugadores, unirse
+con nombre y clase, consultar la narración incremental y enviar acciones.
+Compartí el ID de la mesa con los jugadores; cada jugador guarda su propio token.
+
+En exploración cada jugador propone una acción y el DM resuelve en orden de
+entrada cuando todos enviaron la suya o vence el plazo desde la primera acción.
+En combate manda la iniciativa: el DM dirige los monstruos y cede los turnos
+de jugadores que no enviaron una acción a tiempo. La partida termina en un
+hito terminal, cuando el grupo queda fuera de combate o si se agotan tantos
+turnos de jugador consecutivos en combate como integrantes tiene la mesa.
+
+El estado vive en memoria y se pierde al reiniciar el proceso. El archivo JSONL
+conserva solicitudes, acciones y narraciones para observar la partida; no
+registra cabeceras de autenticación ni permite reanudarla.
