@@ -4,7 +4,7 @@ import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { filterCombatProse } from "../src/combat-guard.js";
 import type { CombatNarrationContext } from "../src/combat-guard.js";
 
-const actors = [{ id: "hero_1", name: "Tomás" }, { id: "hero_2", name: "Lena" }, { id: "hero_3", name: "Mira" },
+const actors = [{ id: "hero_1", name: "Tomás" }, { id: "hero_2", name: "Lena" }, { id: "hero_3", name: "Mira", role: "sanadora" },
   { id: "queen", name: "Reina Druida" }];
 const attack = (attackerId: string, hit: boolean, damage: number): AttackOutcome => ({
   kind: "attack_resolved", attackerId, targetId: "queen", hit, damage,
@@ -125,4 +125,18 @@ for (const [run, rows] of [["baseline", baseline], ["revised", revised], ["state
 test("a generic failed retreat keeps the subject of the following dodge prose", () => {
   const draft = "[[mira]] intenta retroceder, pero la presión del combate le impide alejarse más de su posición actual. se mantiene alerta y adopta una postura defensiva, preparándose para esquivar cualquier ataque.";
   assert.equal(filterCombatProse(draft, { addressedId: "hero_3", combatants: actors, records: [dodge("hero_3")] }).text, draft);
+});
+
+test("a hero's recorded retreat cannot cover a retreat attributed to the Queen", () => {
+  const context = { addressedId: "hero_3", combatants: actors, records: [moves[2]] };
+  for (const claim of ["la reina da un paso atrás.", "la reina retrocede.", "la [[queen]] da un paso atrás."]) {
+    const result = filterCombatProse(`${claim} el eco del acero llena la sala.`, context);
+    assert.equal(result.text, "el eco del acero llena la sala.", claim);
+    assert.deepEqual([...result.covered], []);
+  }
+  for (const claim of ["das un paso atrás.", "la sanadora da un paso atrás.", "[[hero_3]] da un paso atrás."]) {
+    const result = filterCombatProse(claim, context);
+    assert.equal(result.text, claim);
+    assert.deepEqual([...result.covered], [0]);
+  }
 });

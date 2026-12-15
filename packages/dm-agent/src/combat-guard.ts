@@ -4,7 +4,7 @@ import type { AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/ru
 export type CombatNarrationContext = {
   addressedId?: string;
   partyMoved?: boolean;
-  combatants?: readonly { id: string; name: string; downed?: boolean; dead?: boolean; stabilized?: boolean }[];
+  combatants?: readonly { id: string; name: string; role?: string; downed?: boolean; dead?: boolean; stabilized?: boolean }[];
   records: readonly { outcome: D20Outcome; args: object }[];
 };
 
@@ -13,7 +13,7 @@ const forcedMovement = /\b(?:empuj\w*|desplaz\w*|arrastr\w*|derrib\w*|lanz\w+ po
 const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*|ganar (?:mas )?distancia|mantener (?:tu|su) posicion)\b|\b(?:te (?:presiona|tiene) demasiado cerca|te mantiene acorralad\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*)\b/u;
 const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|intent(?:a|as|an|o|aste|aron)|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const generalCombatPressure = /\bla presion del combate (?:le|te) impide\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
-const backstep = /\bpasos? (?:hacia )?atras\b/u;
+const backstep = /\b(?:(?:da|das|dan|dio|diste|dieron)\s+(?:\w+\s+)?)?pasos? (?:hacia )?atras\b/u;
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|trastabill\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = (text: string) => /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u.test(text) || backstep.test(text);
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
@@ -136,11 +136,14 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
     const motionMatch = motion.exec(movementClaim) ?? backstep.exec(movementClaim);
     if (motionMatch && !(partyMoved && /\bavanz\w*\b/u.test(movementClaim) && !away(movementClaim) && !hasImpact)) {
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
-      const motionSubject = [...movementClaim.slice(0, motionMatch.index).matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
-        .filter(([, id]) => combatants.has(id)).at(-1)?.[1];
+      const motionLead = movementClaim.slice(0, motionMatch.index);
+      const subject = motionLead.split(/[,;]|\b(?:y|pero|mientras|asi que)\b/u).at(-1)!.trim().replace(/^(?:el|la)\s+/u, "");
+      const named = state.filter(({ name, role }) => subject === normalize(name) || subject === role);
+      const secondPerson = /^(?:te\b|retrocedes\b|avanzas\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0]);
+      const motionSubject = secondPerson ? addressedId
+        : /^\[\[([a-z][a-z0-9_-]*)\]\]$/u.exec(subject)?.[1] ?? (named.length === 1 ? named[0].id : undefined);
       matchingMoves = moves.filter(({ id, toward, delta }) =>
-        (motionSubject === id || (id === addressedId && (/(?:^|[,;]\s*|\by\s+)te (?:acerc|alej|mov|retir)\w*/u.test(line)
-          || (!hasImpact && !motionSubject))))
+        motionSubject === id
         && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
           .every(([, target]) => target === toward)
         && (!away(movementClaim) || delta > 0) && (!closer.test(movementClaim) || delta < 0 || Boolean(toward)));

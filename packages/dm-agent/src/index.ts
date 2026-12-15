@@ -1,6 +1,6 @@
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
-import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -607,8 +607,8 @@ export class DmAgent {
       if (narratesCombat() || pendingCombat) {
         const { party, combat } = combatNow();
         combatContext = { addressedId: addressedHeroId, partyMoved, records, combatants: [
-          ...party.map(({ id, name, caido, deathSaves }) => ({
-            id, name, downed: caido, dead: deathSaves.dead, stabilized: deathSaves.stabilized,
+          ...party.map(({ id, name, job, gender, caido, deathSaves }) => ({
+            id, name, role: gender && JOB_LABELS[job][gender], downed: caido, dead: deathSaves.dead, stabilized: deathSaves.stabilized,
           })),
           ...combat.monsters.map(({ id, name, defeated }) => ({ id, name, downed: defeated, dead: defeated })),
         ] };
