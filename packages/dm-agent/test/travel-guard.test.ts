@@ -41,6 +41,38 @@ test("an arrival recap agrees with an unchanged starting location without coveri
   assert.deepEqual(checkTravelNarration("el grupo llega al vado del río.", locations, travel, "river"), { valid: false });
 });
 
+test("only a confirmed destination interior covers travel", () => {
+  assert.deepEqual(checkTravelNarration("el grupo ya está en el interior de [[ruin]].", locations, travel),
+    { valid: true, covered: new Set([3]) });
+  assert.deepEqual(checkTravelNarration("ya dentro de [[dock]], el grupo busca refugio.", locations, travel), { valid: false });
+  assert.deepEqual(checkTravelNarration("si el grupo está dentro de [[dock]], podría buscar refugio.", locations, travel),
+    { valid: true, covered: new Set() });
+});
+
+test("interior descriptions without actual party placement do not claim travel", () => {
+  for (const draft of [
+    "dentro de [[ruin]] podría haber trampas.",
+    "en el interior de [[ruin]] hay trampas.",
+    "quizá el grupo ya está dentro de [[ruin]].",
+    "si el grupo ya está en el interior de [[ruin]], podrá buscar refugio.",
+  ]) {
+    for (const moves of [[], travel]) {
+      assert.deepEqual(checkTravelNarration(draft, locations, moves, "river"), { valid: true, covered: new Set() }, draft);
+    }
+  }
+});
+
+test("uncertainty in a later clause does not erase confirmed party placement", () => {
+  for (const draft of [
+    "ya dentro de [[ruin]], quizá el grupo pueda buscar refugio.",
+    "ya dentro de [[ruin]], podría haber trampas.",
+    "ya dentro de [[ruin]] y quizá todavía haya trampas.",
+  ]) {
+    assert.deepEqual(checkTravelNarration(draft, locations, travel), { valid: true, covered: new Set([3]) }, draft);
+    assert.deepEqual(checkTravelNarration(draft, locations, [], "river"), { valid: false }, draft);
+  }
+});
+
 test("directions and preparations do not claim travel", () => {
   for (const draft of [
     "señalan el camino hacia [[ruin]] y quieren ir al sur.",
