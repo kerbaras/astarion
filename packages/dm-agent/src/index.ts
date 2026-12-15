@@ -1,6 +1,6 @@
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
-import { characterSheetSchema, combatDistance } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, combatDistance, CONSUMABLES, JOB_SKILLS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -139,6 +139,29 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
     return advice("No te queda energía para ese conjuro.", "Probá un ataque que no dependa de la magia.");
   }
   return advice("No encontrás una oportunidad para esa maniobra.", "Podés intentar otra táctica.");
+}
+
+function describeResolvedHeroManeuver(outcome: D20Outcome): string | undefined {
+  switch (outcome.kind) {
+    case "moved":
+      if (outcome.action === "stand_up") return "Te levantás.";
+      if (outcome.actor.sheet.zone === "cuerpo_a_cuerpo") return "Te movés a cuerpo a cuerpo.";
+      return `Te movés a la zona ${outcome.actor.sheet.zone === "cerca" ? "cercana" : "lejana"}.`;
+    case "attack_resolved":
+      return outcome.hit ? `Tu ataque alcanza a ${outcome.target.sheet.name}.` : "Tu ataque falla.";
+    case "dodged":
+      return "Te preparás para esquivar.";
+    case "skill_used": {
+      const skill = JOB_SKILLS[outcome.skillId].name;
+      return outcome.attack ? `Usás ${skill} y ${outcome.attack.hit ? "acertás" : "fallás"}.` : `Usás ${skill}.`;
+    }
+    case "item_used":
+      return `Usás una ${CONSUMABLES[outcome.itemId].name.toLowerCase()}.`;
+    case "medicina_revive_resolved":
+      return outcome.revived ? `Ayudás a ${outcome.target.name} a reincorporarse.` : "Tu intento de reanimación no resulta.";
+    case "check_resolved":
+      return outcome.success ? "Superás la prueba." : "No superás la prueba.";
+  }
 }
 
 function entities(state: Projection, monsters: NarrationEntity[] = []): Map<string, NarrationEntity> {
@@ -368,12 +391,18 @@ export class DmAgent {
     const openingTargets = new Set<string>();
     const preparedManeuvers: { call: ToolCall; actorId: string }[] = [];
     const unresolvedManeuvers = new Map<string, string>();
+    const resolvedHeroManeuvers: string[] = [];
     const monsterActions: D20Outcome[] = [];
     let monsterAttackAttempted = false;
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
-      if (managedMonster && result.ok && result.event?.type === "rule_resolved") {
-        monsterActions.push(result.event.payload.outcome as D20Outcome);
+      if (result.ok && result.event?.type === "rule_resolved") {
+        const outcome = result.event.payload.outcome as D20Outcome;
+        if (managedMonster) monsterActions.push(outcome);
+        else if (managedHero) {
+          const description = describeResolvedHeroManeuver(outcome);
+          if (description) resolvedHeroManeuvers.push(description);
+        }
       }
       trace?.(call, result);
     };
@@ -462,7 +491,7 @@ export class DmAgent {
       }
       if (managedActor) narration = withoutTurnPrompts(narration);
       if (managedHero && unresolvedManeuvers.size) {
-        narration = [...unresolvedManeuvers.values()].at(-1)!;
+        narration = [...resolvedHeroManeuvers, [...unresolvedManeuvers.values()].at(-1)!].join(" ");
       }
       if (managedMonster) narration = settleMonsterTurn(monsterDelegated);
       if (managedActor && combatNow().combat.currentActor === managedActor) {

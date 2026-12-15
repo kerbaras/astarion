@@ -980,7 +980,10 @@ test("a rejected hero attack cannot invite another action before advancing initi
   assert.deepEqual(results, [["combat_move", true], ["attack", false], ["next_turn", true]]);
   assert.doesNotMatch(narration, /decime si preferís|antes de terminar tu turno/i);
   assert.match(narration, /en tu próximo turno/i);
-  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "queen");
+  assert.match(narration, /(?:retrocedés|te movés).*zona lejana.*en tu próximo turno/i);
+  const { combat, party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(party[0].zone, "lejos");
+  assert.equal(combat.currentActor, "queen");
 });
 
 test("a text-only first monster turn still resolves attacks against an eligible hero in reach", async () => {
