@@ -39,6 +39,7 @@ Ante un rechazo, contá el obstáculo en la ficción y ofrecé una maniobra que 
 
 const combatInstructions = `En combate respetá currentActor, actionsRemaining y movementUsed; nunca elijas por otro héroe.
 Fuera de una ronda compartida, iniciá combate con start_combat antes de atacar.
+No anuncies el inicio del combate ni la iniciativa antes de que el motor confirme el enfrentamiento.
 Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso largo solo en un lugar seguro.
 Si le toca a un monstruo, dirigí su turno con combat_move y attack. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
@@ -127,6 +128,17 @@ function withoutTurnPrompts(text: string) {
 
 function openingPhrase(text: string) {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
+}
+
+const fight = "(?:el\\s+|la\\s+|un\\s+|una\\s+)?(?:combate|pelea|enfrentamiento|batalla)";
+const startsFight = "(?:inici|arranc|comienz|comenz|empiez|empez)(?:a|an|as|amos|o|aron|aba|aban|ando)";
+const fightOpening = new RegExp(`\\b(?:${startsFight}\\s+${fight}|${fight}\\s+(?:se\\s+)?(?:${startsFight}|estall(?:a|o|aba)|da\\s+comienzo)|da(?:n|mos)?\\s+inicio\\s+(?:al|a\\s+la)\\s+${fight})\\b`, "gu");
+const nonActualOpening = /\b(?:si|cuando|no|casi|para|sin|antes de|a punto de)(?:\s+(?!y\b|pero\b)\p{L}+){0,4}\s+$/u;
+
+function announcesCombatOpening(text: string) {
+  const narration = openingPhrase(text).replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
+  return narration.split(/[.!?;\n]/u).some((sentence) =>
+    [...sentence.matchAll(fightOpening)].some(({ index }) => !nonActualOpening.test(sentence.slice(0, index))));
 }
 
 const immediateOpeningSuffix = / (?:ahora|en esta ronda)$/u;
@@ -628,6 +640,9 @@ export class DmAgent {
     const rejections = new Map<string, string>();
     const checkNarration = (text: string): CheckedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
+      if (d20 && !narratesCombat() && announcesCombatOpening(draft)) {
+        return { error: "El motor todavía no confirmó el combate. Narrá la tensión o las intenciones sin anunciar el inicio del enfrentamiento ni la iniciativa." };
+      }
       if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
@@ -658,7 +673,9 @@ export class DmAgent {
       return {
         ...guarded,
         ...(survivingTravel.valid && survivingTravel.departed && { departed: true }),
-        ...(travel.covered.size && !guarded.removed && { covered: new Set([...(guarded.covered ?? []), ...travel.covered]) }),
+        ...(survivingTravel.valid && survivingTravel.covered.size && {
+          covered: new Set([...(guarded.covered ?? []), ...survivingTravel.covered]),
+        }),
       };
     };
     const prepareOpeningAction = (call: ToolCall, actorId: string, targetId?: string): ToolResult => {

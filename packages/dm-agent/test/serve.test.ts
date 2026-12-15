@@ -190,6 +190,12 @@ for (const scenario of [
     expected: /^El grupo abandona la Encrucijada y se interna por el sendero del sur\..* El grupo llega a Puerta del Musgo\.$/,
   },
   {
+    name: "a confirmed destination interior does not need an extra arrival line",
+    move: true,
+    draft: "el grupo abandona la [[crossroads]] y se interna por el sendero del sur. ya dentro de [[southern_dungeon]], [[hero_1]] examina la piedra, [[hero_2]] observa las raíces y [[hero_3]] escucha.",
+    expected: /^El grupo abandona la Encrucijada y se interna por el sendero del sur\. Ya dentro de Puerta del Musgo, Tomás examina la piedra, Lena observa las raíces y Mira escucha\.$/,
+  },
+  {
     name: "direction and intent without a move",
     move: false,
     draft: "[[hero_1]] señala el camino a [[southern_dungeon]]. [[hero_2]] y [[hero_3]] quieren ir al sur.",
@@ -224,6 +230,49 @@ for (const scenario of [
   const narration = resolved.narration[0].text;
   assert.match(narration, scenario.expected);
   if (scenario.forbidden) assert.doesNotMatch(narration, scenario.forbidden);
+});
+
+test("shared narration cannot announce combat before the engine starts it", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages, tools) {
+      const { actions, canon } = JSON.parse((messages[0] as { text: string }).text);
+      if (!actions) return { text: "el combate continúa." };
+      if (actions.some(({ text }: { text: string }) => text === "Desafío a la reina.")) {
+        if (messages.length === 1) return { calls: [
+          { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+        ] };
+        return { text: "[[hero_1]] desafía a la [[queen]] mientras [[hero_2]] toma posición." };
+      }
+      if (canon.here === "crossroads" && messages.length === 1) return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+      ] };
+      if (canon.here === "crossroads") return { text: "[[hero_1]] guía a [[hero_2]] hasta [[southern_dungeon]]." };
+      return { text: tools.length
+        ? "[[hero_1]] observa a la [[queen]] mientras [[hero_2]] baja la voz. iniciando combate contra la [[queen]]."
+        : "[[hero_1]] observa a la [[queen]] mientras [[hero_2]] baja la voz. la pelea todavía no empieza. ¿qué hacen?" };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Voy al calabozo del sur.", first.token);
+  await game.act(1, "Te acompaño.", second.token);
+  await poll(() => game.state(), ({ turn }) => turn === 2);
+  await game.act(2, "Observo a la reina.", first.token);
+  await game.act(2, "Bajo la voz.", second.token);
+  const exploration = await poll(() => game.state(), ({ turn }) => turn === 3);
+  assert.equal(exploration.combat.active, false);
+  assert.deepEqual(audit.filter(({ event, turn }) => event === "tool" && turn === 2), []);
+  assert.equal(exploration.narration.findLast(({ turn }: { turn: number }) => turn === 2).text,
+    "Tomás observa a la Reina Druida mientras Lena baja la voz. La pelea todavía no empieza. ¿Qué hacen?");
+
+  await game.act(3, "Desafío a la reina.", first.token);
+  await game.act(3, "Tomo posición.", second.token);
+  const opening = await poll(() => game.state(), ({ turn }) => turn === 4);
+  assert.equal(opening.combat.active, true);
+  assert.ok(audit.some(({ event, turn, name, ok, seq }) => event === "tool" && turn === 3
+    && name === "start_combat" && ok && seq));
+  assert.match(opening.narration.find(({ turn }: { turn: number }) => turn === 3).text, /El enfrentamiento estalla:/);
 });
 
 test("a shared round resolves every submitted action before committing initiative", async (t) => {
