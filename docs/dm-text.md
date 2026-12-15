@@ -11,33 +11,38 @@ pnpm dm replay --log partida.sqlite
 El modo de juego usa `GEMINI_API_KEY` (Gemini 3.1 Flash-Lite). Para comparar, agregá
 `--provider openai` y usá `OPENAI_API_KEY` (GPT-4.1 mini). `--model` cambia el
 modelo y `--seed` fija la semilla de un archivo nuevo. Reabrí el mismo archivo para
-seguir jugando. El replay no llama al modelo. Compará su línea `[estado]` con la
-que imprime el juego al salir para verificar la proyección completa.
+seguir jugando. El replay no llama al modelo y vuelve a calcular los resultados
+d20 con la semilla y las acciones registradas. Compará su línea `[estado]` con la
+que imprime el juego al salir para verificar la proyección completa. Los
+archivos de la versión anterior (sin d20) siguen siendo reproducibles con
+`replay`; para jugar con d20, usá un archivo nuevo.
 
 Escribí una acción o pregunta por línea y `/salir` para terminar. `--trace` muestra
 las herramientas, las consultas, los eventos aceptados y los motivos de rechazo.
-El modelo no puede escribir en SQLite: propone por herramientas; el motor valida
-y registra las acciones aceptadas. Las consultas y los rechazos no son canon.
+Jugás como Ana, una guerrera de nivel 1 con mandoble y una poción de vida. No hace
+falta crear una ficha. El modelo no puede escribir en SQLite: propone por
+herramientas; el motor tira, valida y registra las acciones aceptadas. Las
+consultas y los rechazos no son canon. Durante el combate, `[combate]` muestra
+de quién es el turno, los puntos de vida y las zonas.
 
 ## Prueba breve
 
 En un archivo nuevo, probá:
 
-1. «Voy hacia el sur y entro al calabozo. Inventá un detalle con nombre ahí y registralo antes de contármelo.»
-2. «Vuelvo al cruce. ¿Puedo volver al mismo calabozo por el norte?»
-3. «Vuelvo al calabozo por el camino al sur.»
-4. `/confirmar-muerte queen`
-5. «¿Ahora puedo contar con los druidas como aliados?»
+1. «Busco el sendero al sur. Hago una prueba de supervivencia.»
+2. «Voy al sur y entro al calabozo.»
+3. «Desafío a la reina druida. Tirá iniciativa.»
+4. En tu turno, acercate a cuerpo a cuerpo, atacá con el mandoble y cedé el turno.
+   Si le toca a la reina, pedile al DM que resuelva su turno.
+5. Si derrotás a la reina, preguntá cómo reaccionan los druidas. El motor
+   registra su muerte y aplica la consecuencia de la campaña.
 
 `/confirmar-muerte` es una intervención explícita del árbitro para probar una
-muerte ya resuelta, no un comando de ataque. El modelo propone registrarla y el
-motor aplica la consecuencia de la campaña. No hay un d20 de producción: las
-propuestas de pruebas y combate requieren un `Ruleset` inyectado de la versión
-correcta. Su resultado opaco y sus draws se registran, pero este CLI aún no
-proyecta efectos de combate ni tiene UI de tiradas.
+muerte ya resuelta fuera de combate, no un atajo para derrotar a un adversario
+en combate.
 
 El guard verifica referencias a entidades declaradas, rechaza nombres sin
-referencia y referencias a PNJ muertos, y da un solo reintento sin herramientas.
+referencia y referencias a PNJ muertos, y pide correcciones sin herramientas.
 No es una comprobación semántica de cada frase: las declaraciones solo admiten
 un PNJ o detalle nuevo, con nombre y ubicación, sin posibilidad de reescribir
 campos existentes. No incluye chat web, voz ni simulación de jugadores.

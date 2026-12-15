@@ -9,6 +9,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
+import { startTextSession, textSnapshot } from "../src/text-session.js";
 
 const campaign = parseCampaignPackage(JSON.parse(readFileSync(
   new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url), "utf8",
@@ -213,6 +214,78 @@ function disposableLog() {
 }
 
 const d20Campaign = { ...campaign, ruleset: { id: d20Ruleset.id, version: d20Ruleset.version } };
+
+test("text play provisions a solo d20 hero who can check, fight and replay the run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-text-"));
+  const path = join(dir, "play.sqlite");
+  try {
+    let live: string;
+    const log = new SqliteCanonLog(path);
+    try {
+      const model = new Script([]);
+      const { agent, playerId } = startTextSession(log, model, 42);
+      const initial = log.project(d20Ruleset);
+      assert.deepEqual(initial.run.ruleset, d20Campaign.ruleset);
+      assert.equal(initial.world.partyLocationId, "crossroads");
+      assert.equal(characterSheetSchema.parse(initial.party.get(playerId)?.sheet).job, "guerrero");
+      const view = () => d20Canon(log.project(d20Ruleset), log.read(), agent.context.sessionId, agent.campaign);
+      const turn = async (...replies: Reply[]) => {
+        model.replies.push(...replies, say("seguís adelante."));
+        const results: boolean[] = [];
+        await agent.turn({ playerId, mode: view().combat.active ? "combate" : "exploracion", text: "Sigo." },
+          (_call, result) => results.push(result.ok));
+        assert.deepEqual(results, replies.map(() => true));
+      };
+      await turn(call("request_check", { playerId, skill: "percibir", dc: 12, reason: "Buscar el sendero" }));
+      await turn(call("move_party", { locationId: "southern_dungeon" }));
+      await turn(call("start_combat", { participants: [playerId, "queen"] }));
+      for (let i = 0; view().combat.active && i < 12; i++) {
+        const { combat, party: [hero] } = view();
+        assert.ok(hero);
+        if (combat.currentActor === playerId) {
+          if (hero.zone !== "cuerpo_a_cuerpo") {
+            await turn(call("combat_move", { actorId: playerId, action: "step", targetZone: "cuerpo_a_cuerpo" }));
+          }
+          await turn(call("attack", { attackerId: playerId, targetId: "queen" }));
+        } else if (hero.zone === "cuerpo_a_cuerpo") {
+          await turn(call("attack", { attackerId: "queen", targetId: playerId }));
+        }
+        if (view().combat.active) await turn(call("next_turn", {}));
+      }
+      const final = log.project(d20Ruleset);
+      assert.ok(final.ruleResults.some(({ result }) => result.action === "check"));
+      assert.equal(view().combat.active, false);
+      assert.equal(final.world.npcs.get("queen")?.alive, false);
+      assert.equal(final.world.factions.get("druids")?.attitude, "hostile");
+      live = textSnapshot(log);
+    } finally {
+      log.close();
+    }
+    const reopened = new SqliteCanonLog(path);
+    try {
+      assert.equal(textSnapshot(reopened), live);
+      startTextSession(reopened, new Script([]), 1);
+      assert.equal(textSnapshot(reopened), live);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy text logs can be replayed but are not silently converted for d20 play", () => {
+  const log = new SqliteCanonLog(":memory:");
+  try {
+    setup(log);
+    log.record({ type: "set_sheet", playerId: "ana", sheet: { name: "Ana" } }, context);
+    const legacy = textSnapshot(log);
+    assert.throws(() => startTextSession(log, new Script([]), 42), /no usa esta versión de d20/);
+    assert.equal(textSnapshot(log), legacy);
+  } finally {
+    log.close();
+  }
+});
 
 test("d20 checks, turns and lethal attacks survive SQLite replay and apply the faction consequence", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-d20-dm-"));
