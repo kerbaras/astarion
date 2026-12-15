@@ -81,6 +81,13 @@ test("the legitimate miss description from turn 11 survives unchanged", () => {
     "El proyectil arcano de la maga se desvía inofensivamente al rozar una barrera natural de la Reina Druida. La maga mantiene su distancia, pero el ataque no logra impactar.");
 });
 
+test("a cut-off combat sentence cannot replace the recorded outcome", () => {
+  const miss = { ...hit, hit: false };
+  const result = combatGuard("el eco del acero llena la sala. el mandoble no alcanza a la [[queen]], mientras la soberana observa el fallo con una sonrisa gélida, así que", [miss]);
+  assert.equal(result.text, "El eco del acero llena la sala.");
+  assert.deepEqual([...result.covered ?? []], []);
+});
+
 test("a failed move does not mean the enemy blocked the retreat", () => {
   assert.equal(combatGuard("la [[queen]] bloquea cualquier intento de retirada, obligándote a mantener tu posición en la [[southern_dungeon]]. la luz tiembla cerca de las paredes.", []).text,
     "La luz tiembla cerca de las paredes.");

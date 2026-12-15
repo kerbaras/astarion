@@ -1203,6 +1203,26 @@ test("a resolved weapon attack only narrates its recorded effects", async () => 
   assert.equal(narration, `Atacás a Reina Druida y le causás ${outcome.damage} puntos de daño. El eco del acero llena la sala.`);
 });
 
+test("a recorded combat heal is narrated once, even when the model restates it", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 44);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({
+    type: "set_sheet", playerId: hero.id, sheet: {
+      ...hero, name: "Tomás", gender: "masculino", hp: hero.maxHp - 5,
+      inventory: { ...hero.inventory, consumables: { ...hero.inventory.consumables, pocion_vida: 1 } },
+    },
+  }, context);
+  const model = new Script([
+    call("use_item", { actorId: hero.id, itemId: "pocion_vida" }),
+    say("el guerrero recupera 5 puntos de vida, quedando en plena forma. el vidrio tintinea contra su armadura."),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Tomo una poción de vida.",
+  });
+  assert.equal(characterSheetSchema.parse(log.project().party.get(hero.id)?.sheet).hp, hero.maxHp);
+  assert.equal(narration, "Usás una poción de vida. Tomás recupera 5 de vida. El vidrio tintinea contra su armadura.");
+});
+
 test("a monster's recorded movement uses natural Spanish without a zone ID", async () => {
   using log = queenAtRange("cerca", "lejos");
   const dm = new DmAgent(new Script([

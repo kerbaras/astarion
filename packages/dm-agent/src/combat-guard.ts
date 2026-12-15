@@ -60,6 +60,7 @@ const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
 const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
 const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
 const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
+const sentenceEnd = /[.!?…][»”"'’)\]]*$/u;
 
 export function filterCombatProse(draft: string, { addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
@@ -72,10 +73,10 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     ? [{ id: outcome.target.sheet.id, effect: outcome.appliedCondition }] : []);
   const heals = outcomes.flatMap((outcome) => {
     if (outcome.kind === "skill_used" && outcome.healed > 0 && outcome.target) {
-      return [{ id: outcome.target.sheet.id, amount: outcome.healed }];
+      return [outcome.target.sheet.id];
     }
     if (outcome.kind === "item_used" && outcome.itemId === "pocion_vida" && outcome.amount > 0) {
-      return [{ id: outcome.target.id, amount: outcome.amount }];
+      return [outcome.target.id];
     }
     return [];
   });
@@ -94,7 +95,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   const combatants = new Set([
     ...state.map(({ id }) => id),
     ...attacks.flatMap(({ attack: { attackerId, targetId } }) => [attackerId, targetId]),
-    ...effects.map(({ id }) => id), ...heals.map(({ id }) => id), ...moves.flatMap(({ id, toward }) => toward ? [id, toward] : [id]), ...dodges,
+    ...effects.map(({ id }) => id), ...heals, ...moves.flatMap(({ id, toward }) => toward ? [id, toward] : [id]), ...dodges,
     ...(addressedId ? [addressedId] : []),
   ]);
   const covered = new Set<number>();
@@ -143,8 +144,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     if (!miss && hasImpact && !landed.length) return false;
     if ((newlyDowned.test(line) || (downed.test(line) && !describesDowned))
       && !landed.some(({ attack: { targetDowned, targetId } }) => targetDowned && matchesTarget(targetId))) return false;
-    const healed = healing.test(line);
-    if ((healed || newRecovery.test(line)) && !heals.some(({ id }) => matchesTarget(id))) return false;
+    if (healing.test(line) || (newRecovery.test(line) && !heals.some(matchesTarget))) return false;
     const critical = /\bgolpe critic[oa]\b/u.test(line);
     if (critical && !landed.some(({ attack }) => attack.critical)) return false;
     const dodgeMatch = evadedAttack ? null : dodge.exec(line);
@@ -222,10 +222,6 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
         continue;
       }
       const amount = Number(number);
-      if (healed && kind !== "dano") {
-        if (!heals.some((entry) => entry.amount === amount && matchesTarget(entry.id))) return false;
-        continue;
-      }
       const loss = hpLoss.some((match) => match.index + match[0].length === quantity.index + quantity[0].length);
       if (!landed.some(({ attack: { target, damage } }) => (kind === "dano" || loss ? damage : target.sheet.hp) === amount)) return false;
     }
@@ -259,7 +255,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   for (const sentence of sentences) {
     const segment: string = gap ? sentence.replace(leadingConnector, "") : sentence;
     if (gap && implicitSubject.test(normalize(segment))) continue;
-    gap = !keep(segment);
+    gap = !sentenceEnd.test(segment.trimEnd()) || !keep(segment);
     if (!gap) safe.push(segment);
   }
   return { text: safe.length === sentences.length ? draft : safe.join(" ").trim(), removed: sentences.length - safe.length, covered };
