@@ -4,11 +4,12 @@ import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, J
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
+import type { CombatNarrationContext } from "./combat-guard.js";
 import { describeCombatOutcome } from "./combat-narration.js";
 import { combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
-import type { NarrationEntity } from "./guard.js";
+import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import type { DmModel, Message, ToolCall } from "./model.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 
@@ -41,7 +42,7 @@ Podés atacar cuerpo a cuerpo si ambos están en cuerpo_a_cuerpo o si su par apa
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
 El motor adjudica la experiencia y las monedas por victoria; no vuelvas a otorgarlas.
-En combate, la mesa narra el resultado de las maniobras a partir del motor. No des por hechos movimientos, daño ni condiciones que no haya registrado.
+En combate narrá con detalles sensoriales, en frases cortas separadas de los efectos mecánicos. Contá solo movimientos, golpes, daño y condiciones confirmados por las herramientas EN ESTE turno. Hacer daño no mueve, derriba ni aturde por sí solo. Describí la distancia con palabras naturales sin repetir los valores internos de zone.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
@@ -242,7 +243,7 @@ export class DmAgent {
 
   formatNarration(draft: string): string {
     const checked = guardNarration(draft, entities(replay(this.canon.read())), new Set());
-    if ("error" in checked) throw new Error(`Narración estática inválida: ${checked.error}`);
+    if (checked.text === undefined) throw new Error(`Narración estática inválida: ${checked.error}`);
     return checked.text;
   }
 
@@ -368,7 +369,7 @@ export class DmAgent {
     }
   }
 
-  async turn(turn: DmTurn, trace?: Trace): Promise<string> {
+  async turn(turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void): Promise<string> {
     const log = this.canon.read();
     const state = replay(log);
     const { world } = state;
@@ -438,6 +439,9 @@ export class DmAgent {
     const resolvedSharedActions = new Set<string>();
     const unresolvedManeuvers = new Map<string, string>();
     const resolvedManeuvers: string[] = [];
+    const turnStartLines: string[] = [];
+    const records: CombatNarrationContext["records"][number][] = [];
+    let partyMoved = false;
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
     const addressedHeroId = managedMonster ? undefined : addressed?.playerId;
     if (managedHero) {
@@ -447,22 +451,22 @@ export class DmAgent {
         const outcome = currentTurn.payload.outcome as D20Outcome;
         if (outcome.kind === "turn_started" && outcome.actor.sheet.id === managedActor) {
           const description = describeCombatOutcome(outcome, currentTurn.payload.args, nameOf, addressedHeroId);
-          if (description) resolvedManeuvers.push(description);
+          if (description) turnStartLines.push(description);
         }
       }
     }
-    const monsterActions: D20Outcome[] = [];
     let monsterAttackAttempted = false;
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
       if (result.ok && result.event?.type === "rule_resolved") {
         const outcome = result.event.payload.outcome as D20Outcome;
-        if (managedMonster) monsterActions.push(outcome);
         if (d20) {
+          records.push({ outcome, args: result.event.payload.args });
           const description = describeCombatOutcome(outcome, result.event.payload.args, nameOf, addressedHeroId);
-          if (description) resolvedManeuvers.push(description);
+          if (description) (outcome.kind === "turn_started" ? turnStartLines : resolvedManeuvers).push(description);
         }
       } else if (actions && result.ok && result.event?.type === "party_moved") {
+        partyMoved = true;
         resolvedManeuvers.push(`El grupo llega a ${nameOf(result.event.payload.locationId)}.`);
       }
       trace?.(call, result);
@@ -484,7 +488,7 @@ export class DmAgent {
         return result.ok;
       };
       const frame = monsterTargets();
-      const alreadyAttacked = monsterActions.some(({ kind }) => kind === "attack_resolved");
+      const alreadyAttacked = records.some(({ outcome }) => outcome.kind === "attack_resolved");
       const pursuing = frame.monster?.isBoss && (frame.inReach.length ? frame.inReach : frame.targets)
         .some(({ zone }) => zone === "lejos");
       if ((frame.inReach.length || monsterDelegated || monsterAttackAttempted || frame.monster?.specialReady || pursuing)
@@ -509,17 +513,31 @@ export class DmAgent {
           if (!target || !perform("attack", { attackerId: managedActor, targetId: target.id })) break;
         }
       }
+      const lines = records.flatMap(({ outcome, args }) => {
+        if (outcome.kind === "moved") {
+          const movement = describeCombatOutcome(outcome, args, nameOf);
+          return movement ? [movement] : [];
+        }
+        if (outcome.kind !== "attack_resolved") return [];
+        const attack = outcome.special ? `usa «${outcome.special.name}» contra` : "ataca a";
+        return [`${managedMonster.name} ${attack} ${outcome.target.sheet.name} y ${outcome.hit
+          ? `le causa ${outcome.damage} puntos de daño${outcome.targetDowned ? " y le deja sin poder actuar" : ""}`
+          : "falla"}.`];
+      });
       if (willTelegraph && combatNow().combat.active) {
-        resolvedManeuvers.push(`${managedMonster.name} prepara «${willTelegraph}» para su próximo turno.`);
+        lines.push(`${managedMonster.name} prepara «${willTelegraph}» para su próximo turno.`);
       }
-      return resolvedManeuvers.join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
+      return lines.join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
     };
-    const completeTurn = (narration: string, monsterDelegated = false) => {
+    const completeTurn = (narration: string, monsterDelegated = false, removed = 0) => {
+      if (removed) onNarrationRepair?.(removed);
       if (managedMonster) {
         narration = settleMonsterTurn(monsterDelegated);
       } else if (ongoingCombat || opening) {
         const obstacle = [...unresolvedManeuvers.values()].at(-1);
-        narration = [...resolvedManeuvers, ...(obstacle ? [obstacle] : [])].join(" ") || "No se resolvió ninguna maniobra.";
+        const fallback = narration ? [] : resolvedManeuvers;
+        narration = [...turnStartLines, ...fallback, narration, obstacle].filter(Boolean).join(" ")
+          || "No se resolvió ninguna maniobra.";
       }
       if (opening && combatNow().combat.active) {
         const call: ToolCall = { id: "first-turn", name: "next_turn", args: {} };
@@ -557,13 +575,14 @@ export class DmAgent {
     const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
     const rejections = new Map<string, string>();
-    const checkNarration = (text: string) => {
+    const checkNarration = (text: string): GuardedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
       if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
       }
-      return guardNarration(draft, narrationEntities(), declared, sharedActors);
+      return guardNarration(draft, narrationEntities(), declared, sharedActors,
+        ongoingCombat || opening || pendingCombat ? { addressedId: addressedHeroId, partyMoved, records } : undefined);
     };
     const prepareOpeningAction = (call: ToolCall, actorId: string, targetId?: string): ToolResult => {
       if (!actingPlayers.includes(actorId)) return { ok: false, error: "Ese héroe no declaró una acción" };
@@ -758,14 +777,14 @@ export class DmAgent {
           continue;
         }
       }
-      if (ongoingCombat || opening) return completeTurn("");
+      if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
       const checked = checkNarration(reply.text ?? "");
-      if ("text" in checked && checked.text !== undefined) return completeTurn(checked.text);
+      if (checked.text !== undefined || checked.removed) return completeTurn(checked.text ?? "", false, checked.removed);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
       const revised = await this.model.generate(system, messages, []);
       if (!revised.calls?.length) {
         const guarded = checkNarration(revised.text ?? "");
-        if ("text" in guarded && guarded.text !== undefined) return completeTurn(guarded.text);
+        if (guarded.text !== undefined || guarded.removed) return completeTurn(guarded.text ?? "", false, guarded.removed);
       }
       if (d20) {
         const repairSystem = actions
@@ -781,7 +800,7 @@ export class DmAgent {
           }], []);
           if (clean.calls?.length) continue;
           const checkedClean = checkNarration(clean.text?.toLowerCase() ?? "");
-          if ("text" in checkedClean && checkedClean.text !== undefined) return completeTurn(checkedClean.text);
+          if (checkedClean.text !== undefined || checkedClean.removed) return completeTurn(checkedClean.text ?? "", false, checkedClean.removed);
           problem = checkedClean.error;
         }
       }

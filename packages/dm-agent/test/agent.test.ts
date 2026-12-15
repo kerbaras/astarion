@@ -612,7 +612,7 @@ test("a managed combat turn waits for the current hero's action and advances onc
   assert.equal(view().combat.currentActor, "queen");
   const check = log.read().find((event) => event.type === "rule_resolved" && event.payload.action === "check");
   assert.equal(check?.type, "rule_resolved");
-  assert.equal(result, (check.payload.outcome as { success: boolean }).success ? "Superás la prueba." : "No superás la prueba.");
+  assert.equal(result, "Examinás a tu adversaria.");
 });
 
 test("an automatic turn advance puts the next hero's death-save warning in the DM prompt", async () => {
@@ -641,7 +641,7 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
   const model = new Script([
     call("request_check", { playerId: "ana", skill: "percibir", dc: 12, reason: "Mirar" }),
     say("mirás con atención."),
-    say("fallaste la salvación; un fallo más sería mortal."),
+    say("el hombre yace en el suelo, incapaz de moverse tras los ataques, y ella observa qué hacer. el hombre yace en el suelo, incapaz de moverse o luchar mientras su vida se desvanece y el turno pasa a la siguiente persona. la magia que intentó canalizar se disipa sin efecto alguno. el eco queda suspendido en la sala."),
   ]);
   const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
   const turn = { mode: "combate", autoAdvanceCombat: true } as const;
@@ -655,6 +655,8 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
   assert.equal(combat.deathSave.deathWarning, true);
   assert.match(narration, /un fallo más sería mortal/);
   assert.match(narration, new RegExp(`Beto falla la tirada de salvación contra la muerte \\(sacó ${combat.deathSave.roll}\\)\\. Lleva 0 éxitos y 2 fallos\\.`));
+  assert.match(narration, /El eco queda suspendido en la sala\./);
+  assert.doesNotMatch(narration, /yace|vida se desvanece|canalizar/);
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.deathSave, null);
 });
 
@@ -1013,7 +1015,7 @@ test("a resolved weapon attack only narrates its recorded effects", async () => 
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const model = new Script([
     call("attack", { attackerId: "ana", targetId: "queen" }),
-    say("tu golpe alcanza a [[queen]], logrando que retroceda un paso. el golpe parece haberla desestabilizado."),
+    say("tu mandoblazo impacta con fuerza en el pecho de la [[queen]], logrando que retroceda un paso mientras la sangre brota de su túnica. el golpe parece haberla desestabilizado, pero la amenaza de su ataque especial sigue latente. el eco del acero llena la sala."),
   ]);
   const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
     ...player, mode: "combate", autoAdvanceCombat: true, text: "Ataco con mi mandoble.",
@@ -1023,7 +1025,7 @@ test("a resolved weapon attack only narrates its recorded effects", async () => 
   const outcome = attack.payload.outcome as { hit: boolean; damage: number };
   assert.ok(outcome.hit);
   assert.doesNotMatch(narration, /retroced|desestabiliz/i);
-  assert.match(narration, new RegExp(`Reina Druida y le causás ${outcome.damage} puntos? de daño`));
+  assert.equal(narration, "El eco del acero llena la sala.");
 });
 
 test("a monster's recorded movement uses natural Spanish without a zone ID", async () => {
