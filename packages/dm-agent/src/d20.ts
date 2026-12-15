@@ -359,6 +359,27 @@ export function resolveD20Tool(
       record({ type: "leave_combat", id, reason: "dead" });
     }
   };
+  /** A fight saved before the turn machine has only its initiative order: start its engine turns and catch up to the current actor. */
+  const adoptLegacyCombat = () => {
+    let rolled: Extract<D20Outcome, { kind: "initiative_rolled" }> | undefined;
+    for (const entry of log) {
+      if (entry.sessionId !== sessionId || entry.type !== "rule_resolved") continue;
+      const outcome = outcomeOf(entry);
+      if (outcome.kind === "initiative_rolled") rolled = outcome;
+    }
+    const totals = new Map(rolled?.entries.map(({ id, total }) => [id, total]));
+    record({ type: "start_combat", order: combat.order.map((id) => {
+      const initiative = totals.get(id);
+      if (initiative === undefined) throw new Error(`No hay tirada de iniciativa para ${id}`);
+      return { id, initiative };
+    }) });
+    if (!combat.currentActor) return;
+    for (const _ of combat.order) {
+      const turn = record({ type: "next_turn" });
+      if (turn.type === "turn_started" && turn.payload.actor === combat.currentActor) return;
+    }
+    throw new Error(`${combat.currentActor} no está en el orden de iniciativa`);
+  };
   const finish = () => {
     if (!combat.order.length) return null;
     const outcome = [...combat.monsters.values()].every(({ hp }) => hp === 0) ? "party_won"
@@ -379,6 +400,8 @@ export function resolveD20Tool(
     }
     return outcome;
   };
+
+  if (active && !state.sessions.get(sessionId)?.combat) adoptLegacyCombat();
 
   let event: RuleEvent;
   switch (name) {
