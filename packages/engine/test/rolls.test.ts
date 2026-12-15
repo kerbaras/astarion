@@ -188,3 +188,25 @@ test("cancelling any roll of a multi-player action closes the whole action", () 
   const again = record({ type: "resolve_rule", action: "check", args: climb, manual: ["valen", "ana"] });
   assert.equal(again.type, "roll_requested");
 });
+
+test("cancelling an attack after both its rolls are answered closes the damage roll too", () => {
+  const { log, record } = run();
+  const goblin = createMonster("E", { id: "goblin", name: "Goblin", zone: "cuerpo_a_cuerpo" });
+  const attack = {
+    attacker: { actorKind: "character", sheet: valen },
+    target: { actorKind: "monster", sheet: goblin },
+  };
+  const toHit = record({ type: "resolve_rule", action: "attack", args: attack, manual: ["valen"] });
+  assert.equal(toHit.type, "roll_requested");
+  record({ type: "answer_roll", rollId: toHit.payload.rollId, answer: { faces: [15] } });
+  const damage = record(resumeRule(replay(log, d20Ruleset), toHit.payload.rollId));
+  assert.equal(damage.type, "roll_requested");
+  record({ type: "answer_roll", rollId: damage.payload.rollId, answer: { total: 5 } });
+
+  record({ type: "cancel_roll", rollId: toHit.payload.rollId });
+  const state = replay(log, d20Ruleset);
+  assert.equal(state.rolls.get(damage.payload.rollId)?.status, "cancelled");
+  assert.equal(openRoll(state, "valen"), undefined);
+  const again = record({ type: "resolve_rule", action: "check", args: climb, manual: ["valen"] });
+  assert.equal(again.type, "roll_requested");
+});

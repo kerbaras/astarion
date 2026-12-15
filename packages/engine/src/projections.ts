@@ -199,8 +199,11 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
       const { rollId } = event.payload;
       const roll = state.rolls.get(rollId);
       if (roll?.status !== "pending" && roll?.status !== "answered") throw new Error(`Roll ${rollId} is not open`);
-      const [tailId, tail] = [...state.rolls].find(([id, other]) => other.status === "pending"
-        && (id === rollId || other.pending.rolls?.includes(rollId))) ?? [rollId, roll];
+      const chainLength = (record: RollRecord) => record.pending.rolls?.length ?? 0;
+      const [tailId, tail] = [...state.rolls]
+        .filter(([id, other]) => (other.status === "pending" || other.status === "answered")
+          && (id === rollId || other.pending.rolls?.includes(rollId)))
+        .reduce((last, next) => chainLength(next[1]) > chainLength(last[1]) ? next : last);
       for (const id of [...(tail.pending.rolls ?? []), tailId]) state.rolls.get(id)!.status = "cancelled";
       break;
     }
