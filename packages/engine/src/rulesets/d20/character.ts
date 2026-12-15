@@ -114,7 +114,6 @@ export function createCharacter(
     deathSaves: { successes: 0, failures: 0, stabilized: false, dead: false },
     caido: false,
     zone: "cerca",
-    engagedWith: null,
   };
   return {
     kind: "character_created",
@@ -283,7 +282,6 @@ export function createMonster(
     telegraphedSpecial: isBoss ? (options.telegraphedSpecial ?? "Golpe devastador telegrafiado") : null,
     conditions: [],
     zone: options.zone ?? "cerca",
-    engagedWith: null,
     agi: spec.agi,
   };
 }

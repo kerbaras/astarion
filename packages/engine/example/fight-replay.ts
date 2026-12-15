@@ -178,7 +178,6 @@ try {
             actor: { actorKind: "character", sheet: hero },
             action: "step",
             targetZone: "cuerpo_a_cuerpo",
-            engageWith: boss.id,
           });
           assert.equal(moved.kind, "moved");
           hero = (moved.actor as { actorKind: "character"; sheet: CharacterSheet }).sheet;
@@ -284,7 +283,6 @@ try {
                 actor: { actorKind: "character", sheet: hero },
                 action: "step",
                 targetZone: "cuerpo_a_cuerpo",
-                engageWith: boss.id,
               }) as Extract<D20Outcome, { kind: "moved" }>).actor as { actorKind: "character"; sheet: CharacterSheet }).sheet;
             const atk = resolveAndLog(writer, {
               kind: "attack",

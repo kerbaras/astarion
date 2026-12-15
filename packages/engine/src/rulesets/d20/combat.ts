@@ -277,11 +277,10 @@ export function resolveMove(
       throw new Error("An Asustado combatant cannot approach the source of fear");
     }
   }
-  const engagedWith = targetZone === "cuerpo_a_cuerpo" ? (proposal.engageWith ?? actor.sheet.engagedWith) : null;
   const updated: Combatant =
     actor.actorKind === "character"
-      ? { actorKind: "character", sheet: { ...actor.sheet, zone: targetZone, engagedWith } }
-      : { actorKind: "monster", sheet: { ...actor.sheet, zone: targetZone, engagedWith } };
+      ? { actorKind: "character", sheet: { ...actor.sheet, zone: targetZone } }
+      : { actorKind: "monster", sheet: { ...actor.sheet, zone: targetZone } };
   return { kind: "moved", action: "step", actor: updated };
 }
 

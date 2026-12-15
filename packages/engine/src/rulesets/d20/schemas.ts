@@ -80,7 +80,6 @@ export const characterSheetSchema = z.strictObject({
   deathSaves: deathSavesSchema,
   caido: z.boolean(),
   zone: zoneIdSchema,
-  engagedWith: z.string().min(1).nullable(),
 });
 export type CharacterSheet = z.infer<typeof characterSheetSchema>;
 
@@ -106,7 +105,6 @@ export const monsterSheetSchema = z.strictObject({
   telegraphedSpecial: z.string().min(1).nullable(),
   conditions: z.array(activeConditionSchema),
   zone: zoneIdSchema,
-  engagedWith: z.string().min(1).nullable(),
   agi: z.int(),
 });
 export type MonsterSheet = z.infer<typeof monsterSheetSchema>;
@@ -167,7 +165,6 @@ export const moveProposalSchema = z.strictObject({
   actor: combatantSchema,
   action: z.enum(["step", "stand_up"]),
   targetZone: zoneIdSchema.nullable().optional(),
-  engageWith: z.string().min(1).nullable().optional(),
   fearSourceZone: zoneIdSchema.nullable().optional(),
 });
 

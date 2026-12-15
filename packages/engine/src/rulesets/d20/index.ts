@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type { Ruleset } from "../../ruleset.js";
 import { createCharacter, levelUpCharacter, restCharacter } from "./character.js";
 import type { CreateCharacterOutcome, LevelUpOutcome, RestOutcome } from "./character.js";
@@ -40,19 +41,25 @@ export type D20Outcome =
   | StartTurnOutcome
   | ConditionOutcome;
 
-export type D20RuleEnvelope = { action: string; args: Record<string, unknown> };
+type JsonValue = z.infer<ReturnType<typeof z.json>>;
+export type D20RuleEnvelope = { action: string; args: Record<string, JsonValue> };
 
-function unwrapProposal(input: D20Proposal | D20RuleEnvelope): unknown {
+function unwrapProposal(input: unknown): unknown {
   if (input && typeof input === "object" && "action" in input && "args" in input && !("kind" in input)) {
-    return { kind: input.action, ...input.args };
+    const { action, args } = input as { action: unknown; args: unknown };
+    if (args && typeof args === "object" && !Array.isArray(args)) {
+      return { kind: action, ...(args as Record<string, unknown>) };
+    }
   }
   return input;
 }
 
-export const d20Ruleset: Ruleset<D20Proposal | D20RuleEnvelope, D20Outcome> = {
+export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
+  resolve(input: D20Proposal | D20RuleEnvelope | JsonValue, draw: (bound: number) => number): D20Outcome;
+} = {
   id: D20_RULESET_ID,
   version: D20_RULESET_VERSION,
-  resolve(input: D20Proposal | D20RuleEnvelope, draw: (bound: number) => number): D20Outcome {
+  resolve(input: D20Proposal | D20RuleEnvelope | JsonValue, draw: (bound: number) => number): D20Outcome {
     const proposal = d20ProposalSchema.parse(unwrapProposal(input));
     switch (proposal.kind) {
       case "create_character":

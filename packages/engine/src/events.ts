@@ -47,7 +47,9 @@ const safeJson = z.unknown()
   .pipe(z.json());
 const resolveRule = z.strictObject({
   action: z.string().trim().min(1).max(64),
-  args: z.record(z.string(), safeJson),
+  args: z.unknown()
+    .refine((value) => !hasProtoKey(value), { message: "JSON must not contain a __proto__ key" })
+    .pipe(z.record(z.string(), safeJson)),
 });
 const sheetSchema = z.unknown()
   .refine((value) => !hasProtoKey(value), { message: "Sheet must not contain a __proto__ key" })

@@ -285,8 +285,8 @@ test("zones, standing up from Derribado, and Asustado movement rules", () => {
   assert.equal(stood.kind, "moved");
   assert.equal(stood.actor.sheet.conditions.length, 0);
 
-  // Retreating to Cerca breaks melee range even if attacker still holds stale engagedWith
-  const engagedAttacker: CharacterSheet = { ...makeCharacter(), zone: "cuerpo_a_cuerpo", engagedWith: "goblin" };
+  // Retreating to Cerca breaks melee range immediately
+  const meleeAttacker: CharacterSheet = { ...makeCharacter(), zone: "cuerpo_a_cuerpo" };
   const retreatingGoblin = createMonster("E", { id: "goblin", name: "Goblin", zone: "cuerpo_a_cuerpo" });
   const retreated = d20Ruleset.resolve({
     kind: "move",
@@ -297,13 +297,13 @@ test("zones, standing up from Derribado, and Asustado movement rules", () => {
   assert.equal(retreated.kind, "moved");
   assert.throws(() => d20Ruleset.resolve({
     kind: "attack",
-    attacker: { actorKind: "character", sheet: engagedAttacker },
+    attacker: { actorKind: "character", sheet: meleeAttacker },
     target: retreated.actor,
   }, scriptedDraw([15])), /out of range/);
 });
 
 test("attacks, crits, signature skills, potions, conditions, Caído death saves, Medicina, and rests", () => {
-  const guerrero = { ...makeCharacter(), zone: "cuerpo_a_cuerpo" as const, engagedWith: "goblin" };
+  const guerrero = { ...makeCharacter(), zone: "cuerpo_a_cuerpo" as const };
   const goblin = createMonster("E", { id: "goblin", name: "Goblin", zone: "cuerpo_a_cuerpo" });
 
   // Crit doubles weapon dice (espada 1d8 -> 2d8) but not FUE (+3)
