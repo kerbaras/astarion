@@ -92,7 +92,7 @@ test("a capped session preserves the engine transcript and reports missing compl
   } };
   const result = await runSession(path, 42, dm, player, 0);
   assert.equal(result.outcome, "turn_cap");
-  assert.equal(result.queenHp, 72);
+  assert.equal(result.queenHp, 60);
   assert.equal(result.verification.checks, 1);
   assert.deepEqual(result.verification.contradictions, []);
   assert.deepEqual(result.verification.incomplete, ["No se completó un combate d20"]);

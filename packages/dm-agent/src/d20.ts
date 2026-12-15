@@ -19,7 +19,7 @@ export const combatTools = {
   start_combat: tool(z.strictObject({ participants: z.array(id).min(2) }),
     "Tirá iniciativa e iniciá el primer turno. Incluí los IDs de los héroes y de sus adversarios canónicos en el lugar."),
   attack: tool(z.strictObject({ attackerId: id, targetId: id, stat: statIdSchema.optional() }),
-    "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño."),
+    "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño. Un jefe reparte sus ataques entre distintos héroes en pie en su zona cuando hay más de uno."),
   combat_move: tool(z.strictObject({
     actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(),
   }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado."),
@@ -100,6 +100,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
   let deathSave: Extract<D20Outcome, { kind: "turn_started" }>["deathSave"] = null;
   let actionCount = 0;
   let moved = false;
+  const attackedThisTurn = new Set<string>();
   const actedThisRound = new Set<string>();
   for (const event of log) {
     if (event.sessionId !== sessionId) continue;
@@ -115,6 +116,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       for (const { monster } of combatants) if (monster) monsters.set(monster.id, monster);
       currentActor = null;
       deathSave = null;
+      attackedThisTurn.clear();
       actedThisRound.clear();
     } else if (order.length) {
       for (const actor of updatedCombatants(outcome)) {
@@ -127,14 +129,18 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
         currentActor = next;
         deathSave = outcome.deathSave;
         moved = false;
+        attackedThisTurn.clear();
         actionCount = outcome.losesAction ? 1 : 0;
       } else if (outcome.kind === "moved") moved = true;
       else if (["attack_resolved", "skill_used", "item_used", "medicina_revive_resolved", "check_resolved"]
-        .includes(outcome.kind)) actionCount++;
+        .includes(outcome.kind)) {
+        if (outcome.kind === "attack_resolved") attackedThisTurn.add(outcome.target.sheet.id);
+        actionCount++;
+      }
     }
   }
   return { order, monsters, currentActor: order.length ? currentActor : null, deathSave: order.length ? deathSave : null,
-    actionCount, moved, actedThisRound };
+    actionCount, moved, attackedThisTurn, actedThisRound };
 }
 
 function combatView(combat: ReturnType<typeof projectCombat>) {
@@ -143,6 +149,7 @@ function combatView(combat: ReturnType<typeof projectCombat>) {
   return {
     active: order.length > 0, initiative: order, currentActor, deathSave: combat.deathSave,
     actionsRemaining: Math.max(0, maxActions - actionCount), movementUsed: moved,
+    attackedThisTurn: [...combat.attackedThisTurn],
     monsters: [...monsters.values()].map(({
       id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial,
     }) => ({ id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial, defeated: hp === 0 })),
@@ -291,6 +298,16 @@ export function resolveD20Tool(
       const attacker = ready(attackerId, "action");
       const target = combatant(targetId);
       if (attackerId === targetId || attacker.actorKind === target.actorKind) throw new Error("Elegí a un adversario");
+      if (attacker.actorKind === "monster" && attacker.sheet.isBoss && combat.attackedThisTurn.has(targetId)) {
+        const anotherInRange = combat.order.some((id) => {
+          if (id === targetId || combat.attackedThisTurn.has(id)) return false;
+          const sheet = party.get(id);
+          return sheet && !sheet.caido && !sheet.deathSaves.dead && sheet.zone === attacker.sheet.zone;
+        });
+        if (anotherInRange) {
+          throw new Error(`El jefe ya atacó a ${targetId} en este turno; elegí a otro héroe en pie en su zona`);
+        }
+      }
       event = resolve({ kind: "attack", attacker, target, ...(stat && { stat }) });
       break;
     }
