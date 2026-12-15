@@ -1,0 +1,10 @@
+{
+  "name": "@astarion/sim",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@astarion/dm-agent": "workspace:*",
+    "@astarion/engine": "workspace:*",
+    "@astarion/package-schema": "workspace:*"
+  }
+}
