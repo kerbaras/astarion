@@ -93,3 +93,17 @@ test("a correct damage claim covers its attack, but flavor alone does not", () =
   assert.deepEqual([...combatGuard("el golpe le arranca 7 puntos de vida a la [[queen]].").covered ?? []], [0]);
   assert.deepEqual([...combatGuard("la druida gruñe.").covered ?? []], []);
 });
+
+test("damage is not attributed to the recorded target as attacker", () => {
+  for (const draft of [
+    "la [[queen]] te causa 7 puntos de daño.",
+    "la [[queen]] ataca a [[hero_1]] y le causa 7 puntos de daño.",
+  ]) {
+    const result = combatGuard(draft);
+    assert.equal(result.text, undefined, draft);
+    assert.deepEqual([...result.covered ?? []], []);
+  }
+  const result = combatGuard("[[hero_1]] ataca a la [[queen]] y le causa 7 puntos de daño.");
+  assert.equal(result.text, "Mira ataca a la Reina Druida y le causa 7 puntos de daño.");
+  assert.deepEqual([...result.covered ?? []], [0]);
+});

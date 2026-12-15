@@ -96,12 +96,18 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
     if (dead.test(line) && !stateFor(dead)?.dead) return false;
     if (stabilized.test(line) && !stateFor(stabilized)?.stabilized) return false;
     const attackClause = line.split(/[,;]\s*(?:mientras|por su parte|y\s+\[\[)/u, 1)[0];
-    const targetRefs = [...attackClause.matchAll(/(?:\ba|\bcontra|\bsobre)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
+    const attackTargets = [...attackClause.matchAll(/(?:\ba|\bcontra|\bsobre)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)];
+    const targetRefs = attackTargets.map((match) => match[1]);
+    const attackerRefs = [...attackClause.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]\s+(?:(?:te|le|lo|la)\s+)?(?:atac|golpe|impact|aciert|asest|hiere|caus|inflig|arranc|quit|rest|dispar|descarg|arremet|lanz|conjur|fall)\w*\b/gu)]
+      .filter((match) => combatants.has(match[1]) && !attackTargets.some((target) => target.index + target[0].length > match.index && target.index <= match.index))
       .map((match) => match[1]);
+    const hitsAddressed = addressedId && /\bte (?:atac|golpe|impact|asest|hiere|caus|inflig|arranc|quit|rest)\w*\b/u.test(attackClause);
     const matchesTarget = (id: string) => targetRefs.length ? targetRefs.every((ref) => ref === id) : !refs.some((ref) => combatants.has(ref)) || refs.includes(id);
     const attackRefs = refs.filter((ref) => combatants.has(ref) && attackClause.includes(`[[${ref}]]`));
     const matchingAttacks = attacks.filter(({ attack: { attackerId, targetId } }) =>
       targetRefs.every((ref) => ref === targetId)
+      && attackerRefs.every((ref) => ref === attackerId)
+      && (!hitsAddressed || targetId === addressedId)
       && attackRefs.every((ref) => ref === attackerId || ref === targetId));
     const landed = matchingAttacks.filter(({ attack }) => attack.hit);
     if (casting.test(line) && !casters.some((id) => refs.includes(id) || (!refs.length && id === addressedId))) return false;
