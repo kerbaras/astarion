@@ -122,7 +122,7 @@ export class DmAgent {
   }
 
   formatNarration(draft: string): string {
-    const checked = guardNarration(draft, this.#narrationEntities(), new Set());
+    const checked = guardNarration(draft, entities(replay(this.canon.read())), new Set());
     if ("error" in checked) throw new Error(`Narración estática inválida: ${checked.error}`);
     return checked.text;
   }

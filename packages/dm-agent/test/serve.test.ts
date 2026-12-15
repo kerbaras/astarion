@@ -215,3 +215,17 @@ test("join capitalizes lowercase character names, stores optional gender, and re
   assert.equal(initial.locations.find(({ id }: { id: string }) => id === "crossroads")?.name, "Encrucijada");
   assert.equal(initial.npcs.find(({ id }: { id: string }) => id === "queen")?.name, "Reina Druida");
 });
+
+test("final join succeeds when a hero name matches a common word in the opening line", async (t) => {
+  const { create } = await setup(t, { async generate() { return { text: "observan el camino." }; } });
+  const game = await create(2);
+  await game.join("Mira", "sanador", 201, "femenino");
+  const last = await game.join("Sur", "guerrero", 201, "masculino");
+  assert.ok(last.token);
+  const initial = await game.state();
+  assert.equal(initial.phase, "waiting");
+  assert.equal(
+    initial.narration[0].text,
+    "El grupo se reúne en Encrucijada. Hacia el sur, entre los árboles, se esconde un calabozo. ¿Qué hacen?",
+  );
+});
