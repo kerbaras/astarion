@@ -89,7 +89,7 @@ Layout: `packages/engine`, `packages/package-schema`, `packages/dm-agent`, `apps
 
 ## 9. Order of work (phases 2 and 3)
 
-1. Engine core: log, RNG, projections, ruleset v0.
+1. Engine core: log, RNG, projections, the ruleset in [rules.md](rules.md).
 2. Package schema and a hand-written 1-hour adventure (original, not Solo Leveling IP).
 3. DM agent in text (CLI and a minimal web chat) with the tool set.
 4. Simulated players and the canon regression suite; iterate until 20 clean runs.

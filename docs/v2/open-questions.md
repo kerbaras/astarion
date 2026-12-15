@@ -1,8 +1,10 @@
 # Open questions for Kerb
 
-Each question has options, what speaks for and against, and my pick. Until answered, work proceeds on the pick, except the ruleset, which blocks phase 2's rules engine.
+Each question has options, what speaks for and against, and my pick. Until answered, work proceeds on the pick.
 
-## 1. Ruleset for v1 (blocking)
+## 1. Ruleset for v1 — answered: B, small custom d20
+
+Kerb chose option B on 15 Dec 2026. The one-page spec is [rules.md](rules.md), for his approval before balancing in phase 2.
 
 | Option | For | Against |
 | --- | --- | --- |
