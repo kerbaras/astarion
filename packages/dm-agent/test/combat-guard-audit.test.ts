@@ -379,6 +379,13 @@ test("two recorded hits can each deal the same amount of damage", () => {
   assert.deepEqual([...result.covered], [0, 1]);
 });
 
+test("an ambiguous recap does not cover another hero's equal-damage hit", () => {
+  const firstHit = "[[hero_1]] golpea a la [[queen]] y le causa 6 puntos de daño.";
+  const result = clauses(`${firstHit} La [[queen]] pierde 6 puntos de vida. El musgo cruje.`,
+    [event(attack("hero_1", true, 6)), event(attack("hero_2", true, 6))]);
+  assert.deepEqual(result, { text: `${firstHit} El musgo cruje.`, removed: 1, covered: new Set([0]) });
+});
+
 test("an arrival keeps scenery that appears without any clash", () => {
   const draft = "llegás a [[southern_dungeon]], donde unas huellas que aparecen en el barro delatan el paso de los druidas.";
   const result = filterCombatProse(draft, partyArrival);

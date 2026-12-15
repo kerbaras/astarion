@@ -280,8 +280,12 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     };
     const damageClaims = new Set<number>();
     for (const [, amount] of [...line.matchAll(damageAmount), ...hpLoss]) {
-      const hit = landed.find(({ attack, index }) => !miss && attack.damage === Number(amount)
-        && (!attack.targetDowned || downed.test(line)) && (!attack.critical || critical)
+      const sameDamageHits = landed.filter(({ attack }) => attack.damage === Number(amount));
+      const first = sameDamageHits[0]?.attack;
+      if (miss || !first || sameDamageHits.some(({ attack }) =>
+        attack.attackerId !== first.attackerId || attack.targetId !== first.targetId)) return false;
+      const hit = sameDamageHits.find(({ attack, index }) =>
+        (!attack.targetDowned || downed.test(line)) && (!attack.critical || critical)
         && attackCovered(index) && !covered.has(index) && !damageClaims.has(index));
       if (!hit) return false;
       damageClaims.add(hit.index);
