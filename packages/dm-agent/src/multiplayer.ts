@@ -153,23 +153,28 @@ export class MultiplayerGame {
     this.#clearTimer();
     this.#phase = "resolving";
     this.#work = this.#play().then(() => {
-      const { party, combat, sceneId } = this.#view();
-      if (!party.some(({ hp }) => hp > 0)) {
-        this.#finish("El grupo quedó fuera de combate.");
-      } else if (this.#dm.campaign.spine.acts.some(({ chapters }) =>
-        chapters.some(({ beats }) => beats.some(({ id, terminal }) => id === sceneId && terminal)))) {
-        this.#finish("El grupo llegó al final de la aventura.");
-      } else if (this.#idleCombatTurns >= this.size) {
-        this.#finish("La partida terminó por inactividad en combate.");
+      const view = this.#view();
+      const ending = this.#ending(view);
+      if (ending) {
+        this.#finish(ending);
       } else {
         this.#phase = "waiting";
         this.#turn++;
-        if (combat.active) this.#arm();
+        if (view.combat.active) this.#arm();
       }
     }).catch(() => {
       this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
       this.#finish("No se pudo completar el turno. Consultá el último estado registrado.");
     }).finally(() => this.#pending.clear());
+  }
+
+  #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">) {
+    if (!party.some(({ hp }) => hp > 0)) return "El grupo quedó fuera de combate.";
+    if (this.#dm.campaign.spine.acts.some(({ chapters }) =>
+      chapters.some(({ beats }) => beats.some(({ id, terminal }) => id === sceneId && terminal)))) {
+      return "El grupo llegó al final de la aventura.";
+    }
+    if (this.#idleCombatTurns >= this.size) return "La partida terminó por inactividad en combate.";
   }
 
   #finish(text: string) {
@@ -196,6 +201,7 @@ export class MultiplayerGame {
       if (text) await this.#narrate(id, text, true);
       else {
         this.#say("table", "Se agotó el tiempo de este turno.", id);
+        if (this.#idleCombatTurns >= this.size) return;
         const events = this.#store.read();
         resolveD20Tool("next_turn", {}, events, replay(events), this.#dm.campaign, this.id,
           (command) => this.#store.record(command, this.#dm.context));
@@ -204,15 +210,20 @@ export class MultiplayerGame {
       this.#idleCombatTurns = 0;
       for (const { id } of party) {
         const text = this.#pending.get(id);
-        if (text && this.#view().combat.active) {
+        if (!text) continue;
+        const view = this.#view();
+        if (this.#ending(view)) return;
+        if (view.combat.active) {
           this.#say("table", "Empezó el combate; volvé a elegir tu acción cuando te toque.", id);
-        } else if (text) {
+        } else {
           await this.#narrate(id, `Acción del jugador: ${text}\nSi se inicia un combate, incluí a todos los héroes disponibles y narrá solo la iniciativa, sin jugar el primer turno.`, false);
         }
       }
     }
     for (let step = 0; ; step++) {
-      const { combat: next, party: heroes } = this.#view();
+      const view = this.#view();
+      if (this.#ending(view)) return;
+      const { combat: next, party: heroes } = view;
       const id = next.currentActor;
       const monster = next.monsters.find((entry) => entry.id === id);
       const hero = heroes.find((entry) => entry.id === id);

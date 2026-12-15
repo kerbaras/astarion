@@ -118,7 +118,7 @@ test("audit write failures do not break requests or game resolution", async (t) 
   assert.equal(resolved.narration.length, 2);
 });
 
-test("finished games stay readable without using an active game slot", async (t) => {
+test("a terminal beat skips queued actions and frees capacity while remaining readable", async (t) => {
   const { create, request } = await setup(t, {
     async generate(_system, messages) {
       if (!messages.some(({ role }) => role === "tool")) {
@@ -132,7 +132,11 @@ test("finished games stay readable without using an active game slot", async (t)
   const second = await game.join("Beto", "asesino");
   await game.act(1, "Avanzo al hito final.", first.token);
   await game.act(1, "Te sigo.", second.token);
-  await poll(() => game.state(), ({ phase }) => phase === "finished");
+  const finished = await poll(() => game.state(), ({ phase }) => phase === "finished");
+  assert.equal(finished.sceneId, "gate");
+  assert.deepEqual(finished.narration
+    .filter(({ kind, playerId }: { kind: string; playerId?: string }) => kind === "dm" && playerId)
+    .map(({ playerId }: { playerId: string }) => playerId), [first.playerId]);
   for (let i = 0; i < 8; i++) await create();
   await request("/games", 503, { size: 2 }, hostToken);
   assert.equal((await game.state()).phase, "finished");
@@ -182,4 +186,8 @@ test("initiative accepts only the current hero and the DM takes monster turns", 
     .some(({ playerId }: { playerId: string }) => playerId === "queen"));
   assert.ok(afterTimeout.narration.some(({ kind, playerId }: { kind: string; playerId: string }) =>
     kind === "table" && playerId === other.playerId));
+  const finished = await poll(() => game.state(afterTimeout.cursor), ({ phase }) => phase === "finished");
+  assert.equal(finished.combat.currentActor, current.playerId);
+  assert.ok(finished.narration.every(({ kind }: { kind: string }) => kind === "table"));
+  assert.match(finished.narration.at(-1).text, /inactividad/);
 });
