@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { replay } from "@astarion/engine";
+import type { Command } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { guardNarration } from "../src/guard.js";
@@ -903,6 +905,58 @@ test("a hero engaged by the Queen can spend their move to disengage while stayin
   assert.equal(view().combat.movementUsed, true);
   assert.equal(view().combat.actionsRemaining, 1);
   assert.deepEqual(view().combat.engagements, []);
+});
+
+test("an engaged mage with an action left resolves a staff attack despite an invalid model-chosen stat", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "hero_2", name: "Lena", job: "mago", gender: "femenino",
+    stats: { FUE: -1, AGI: 2, PER: 1, VIT: 0, INT: 3 },
+    trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  const lena = { ...created.character, hp: 4, mp: 0, zone: "lejos" };
+  const queen = { ...createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: "cuerpo_a_cuerpo" }), hp: 1 };
+  const recordRule = (action: string, args: Extract<Command, { type: "resolve_rule" }>["args"]) =>
+    log.record({ type: "resolve_rule", action, args }, context);
+  log.record({ type: "set_sheet", playerId: lena.id, sheet: lena }, context);
+  recordRule("roll_initiative", { combatants: [
+    { id: lena.id, isPlayer: true, agi: lena.stats.AGI },
+    { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+  ] });
+  log.record({ type: "set_initiative", order: [lena.id, queen.id] }, context);
+  const boss = { actorKind: "monster", sheet: queen };
+  recordRule("start_turn", { actor: boss });
+  recordRule("move", { actor: boss, action: "step", targetZone: queen.zone, engageTargetId: lena.id, engageTargetZone: lena.zone });
+  recordRule("start_turn", { actor: { actorKind: "character", sheet: lena } });
+
+  const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(combat.currentActor, lena.id);
+  assert.equal(combat.actionsRemaining, 1);
+  assert.equal(combat.movementUsed, false);
+  assert.deepEqual(combat.engagements, [[queen.id, lena.id]]);
+  assert.equal(combat.deferredEngagementTarget, null);
+
+  const model: DmModel = { async generate(_system, messages) {
+    if (messages.length === 1) return call("attack", { attackerId: lena.id, targetId: queen.id, stat: "AGI" });
+    const last = messages.at(-1);
+    if (last?.role === "tool" && last.call.name === "attack" && "ok" in last.result && last.result.ok === false) {
+      return call("combat_move", { actorId: lena.id, action: "step", targetZone: queen.zone, targetId: queen.id });
+    }
+    return say("[[hero_2]] intenta golpear.");
+  } };
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const rejections: string[] = [];
+  await dm.turn({
+    playerId: lena.id, mode: "combate", autoAdvanceCombat: true,
+    text: "Ya no me queda energía para hechizos, así que te voy a bajar de un bastonazo antes de que te recuperes. ¡Se terminó tu reinado, bruja!",
+  }, (call, result) => { if (!result.ok) rejections.push(`${call.name}: ${result.error}`); });
+  const attack = log.read().find((event) => event.type === "rule_resolved" && event.payload.action === "attack");
+  assert.ok(attack?.type === "rule_resolved", rejections.join("\n"));
+  const outcome = attack.payload.outcome as AttackOutcome;
+  assert.deepEqual([outcome.kind, outcome.attackerId, outcome.targetId, outcome.stat], ["attack_resolved", lena.id, queen.id, "INT"]);
 });
 
 test("a same-zone step does not consume the hero's only movement", async () => {

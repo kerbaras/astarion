@@ -1,7 +1,7 @@
 import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import {
   characterSheetSchema, combatDistance, consumableIdSchema, createMonster, d20Ruleset, initiativeProposalSchema,
-  monsterRankIdSchema, monsterSheetSchema, skillIdSchema, statIdSchema, zoneIdSchema,
+  monsterRankIdSchema, monsterSheetSchema, skillIdSchema, statIdSchema, WEAPONS, zoneIdSchema,
 } from "@astarion/engine/rulesets/d20";
 import type {
   CharacterSheet, Combatant, D20Outcome, D20Proposal, MonsterSheet, SkillId, StatId,
@@ -20,7 +20,11 @@ export const combatTools = {
   }), "Resolvé una prueba d20 con un atributo (FUE, AGI, PER, VIT, INT), habilidad opcional y CD (8/12/16/20/24)."),
   start_combat: tool(z.strictObject({ participants: z.array(id).min(2) }),
     "Tirá iniciativa e iniciá el primer turno. Incluí los IDs de los héroes y de sus adversarios canónicos en el lugar."),
-  attack: tool(z.strictObject({ attackerId: id, targetId: id, stat: statIdSchema.optional() }),
+  attack: tool(z.strictObject({
+    attackerId: id, targetId: id,
+    stat: statIdSchema.optional().describe("Omití para que el motor elija el mejor atributo del arma equipada. "
+      + `Atributos por arma: ${Object.values(WEAPONS).map(({ id, stats }) => `${id}: ${stats.join("/")}`).join("; ")}.`),
+  }),
     "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño. Un jefe reparte sus ataques entre distintos héroes en pie en su zona cuando hay más de uno."),
   combat_move: tool(z.strictObject({
     actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(), targetId: id.optional(),
@@ -382,6 +386,7 @@ export function resolveD20Tool(
       const { attackerId, targetId, stat } = combatTools.attack.schema.parse(input);
       const attacker = ready(attackerId, "action");
       const target = combatant(targetId);
+      const weaponStat = stat && attacker.actorKind === "character" && WEAPONS[attacker.sheet.weapon].stats.includes(stat) ? stat : undefined;
       if (attackerId === targetId || attacker.actorKind === target.actorKind) throw new Error("Elegí a un adversario");
       if (attacker.actorKind === "monster" && attacker.sheet.isBoss && combat.attackedThisTurn.has(targetId)) {
         const anotherInRange = combat.order.some((id) => {
@@ -397,7 +402,7 @@ export function resolveD20Tool(
       const special = attacker.actorKind === "monster" && attacker.sheet.isBoss
         && attacker.sheet.telegraphedSpecial && combat.completedMonsterTurns.has(attackerId);
       event = resolve({
-        kind: "attack", attacker, target, ...(stat && { stat }), ...(special && { special: true }),
+        kind: "attack", attacker, target, ...(weaponStat && { stat: weaponStat }), ...(special && { special: true }),
         ...(engagedForAttack(combat, attackerId, targetId) && { engaged: true }),
         ...(combat.dodging.has(targetId) && { disadvantage: true }),
       });
