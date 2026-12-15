@@ -1,0 +1,96 @@
+import { CONSUMABLES, JOB_SKILLS, moveProposalSchema } from "@astarion/engine/rulesets/d20";
+import type { AttackOutcome, ConditionId, DeathSaveOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
+
+const conditions: Record<ConditionId, string> = {
+  derribado: "cae al suelo",
+  aturdido: "queda bajo un efecto de aturdimiento",
+  envenenado: "sufre el efecto del veneno",
+  asustado: "queda bajo un efecto de miedo",
+};
+
+function damage(points: number) {
+  return `${points} ${points === 1 ? "punto" : "puntos"} de daño`;
+}
+
+function attackResult(outcome: AttackOutcome, voseo: boolean) {
+  const { target, damage: points, hit, targetDowned, critical } = outcome;
+  if (!hit) return voseo ? "fallás" : "falla";
+  const result = `le causa ${damage(points)}${critical ? " con un golpe crítico" : ""}`;
+  if (targetDowned) return `${result}. ${target.sheet.name} ${target.actorKind === "monster" ? "queda fuera de combate" : "ya no puede actuar"}`;
+  return result;
+}
+
+export function describeDeathSave(hero: string, save: DeathSaveOutcome) {
+  const { roll, success, successes, failures, stabilized, dead, deathWarning } = save;
+  const result = `${hero} ${success ? "supera" : "falla"} la tirada de salvación contra la muerte (sacó ${roll}).`;
+  const count = `Lleva ${successes} ${successes === 1 ? "éxito" : "éxitos"} y ${failures} ${failures === 1 ? "fallo" : "fallos"}.`;
+  const status = dead ? ` ${hero} muere.` : stabilized ? ` ${hero} se estabiliza, pero sigue sin poder actuar.`
+    : deathWarning ? " Ojo: un fallo más sería mortal." : "";
+  return `${result} ${count}${status}`;
+}
+
+export function describeCombatOutcome(
+  outcome: D20Outcome, args: object, nameOf: (id: string) => string, addressedId?: string,
+): string | undefined {
+  const verb = (id: string, voseo: string, thirdPerson: string) =>
+    id === addressedId ? voseo : `${nameOf(id)} ${thirdPerson}`;
+  switch (outcome.kind) {
+    case "moved": {
+      const { id, zone } = outcome.actor.sheet;
+      if (outcome.action === "stand_up") return `${verb(id, "Te levantás", "se levanta")}.`;
+      if (outcome.deferredEngagement) {
+        return `${verb(id, "Te acercás, pero todavía no llegás a trabarte", "se acerca, pero todavía no llega a trabarse")} en combate.`;
+      }
+      if (outcome.engageTargetId) return `${verb(id, "Te acercás a", "se acerca a")} ${nameOf(outcome.engageTargetId)}.`;
+      if (zone === "cuerpo_a_cuerpo") return `${verb(id, "Entrás", "entra")} en combate cuerpo a cuerpo.`;
+      const { actor } = moveProposalSchema.parse({ kind: "move", ...args });
+      return `${zone === "lejos" || actor.sheet.zone !== "lejos"
+        ? verb(id, "Te alejás", "se aleja") : verb(id, "Te acercás", "se acerca")}.`;
+    }
+    case "attack_resolved": {
+      const { attackerId, special, target } = outcome;
+      const attack = special
+        ? verb(attackerId, `Usás «${special.name}» contra`, `usa «${special.name}» contra`)
+        : verb(attackerId, "Atacás a", "ataca a");
+      return `${attack} ${target.sheet.name} y ${attackResult(outcome, attackerId === addressedId)}.`;
+    }
+    case "dodged":
+      return `${verb(outcome.actorId, "Te preparás", "se prepara")} para esquivar.`;
+    case "skill_used": {
+      const { actor, target, attack, appliedCondition, healed, clearedConditions } = outcome;
+      const skill = JOB_SKILLS[outcome.skillId].name;
+      const action = verb(actor.id, `Usás «${skill}»`, `usa «${skill}»`);
+      const targetName = target?.sheet.name;
+      if (attack) {
+        const condition = appliedCondition ? ` ${attack.target.sheet.name} ${conditions[appliedCondition]}.` : "";
+        return `${action} contra ${attack.target.sheet.name} y ${attackResult(attack, actor.id === addressedId)}.${condition}`;
+      }
+      const healing = healed > 0 ? ` ${targetName} recupera ${healed} de vida.` : "";
+      const cleared = clearedConditions ? ` Se disipan los efectos que afectaban a ${targetName}.` : "";
+      return `${action}${targetName ? ` sobre ${targetName}` : ""}.${healing}${cleared}`;
+    }
+    case "item_used": {
+      const { actor, target, itemId, amount } = outcome;
+      const item = CONSUMABLES[itemId].name.toLowerCase();
+      const resource = itemId === "pocion_vida" ? "vida" : "energía mágica";
+      return `${verb(actor.id, "Usás", "usa")} una ${item}. ${target.name} recupera ${amount} de ${resource}.`;
+    }
+    case "medicina_revive_resolved":
+      return outcome.revived
+        ? `${verb(outcome.check.actorId, "Ayudás", "ayuda")} a ${outcome.target.name} a reincorporarse.`
+        : `${verb(outcome.check.actorId, "No conseguís", "no consigue")} reanimar a ${outcome.target.name}.`;
+    case "check_resolved":
+      return outcome.success
+        ? `${verb(outcome.actorId, "Superás", "supera")} la prueba.`
+        : `${verb(outcome.actorId, "No superás", "no supera")} la prueba.`;
+    case "turn_started": {
+      const { actor, deathSave, poisonDamage, losesAction } = outcome;
+      const { name } = actor.sheet;
+      return [
+        poisonDamage > 0 ? `${name} sufre ${damage(poisonDamage)} por el veneno.` : "",
+        losesAction ? `${name} pierde su acción por el aturdimiento.` : "",
+        deathSave ? describeDeathSave(name, deathSave) : "",
+      ].filter(Boolean).join(" ") || undefined;
+    }
+  }
+}

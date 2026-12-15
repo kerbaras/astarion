@@ -284,7 +284,7 @@ test("a charge and a spell resolve in the shared round that starts combat", asyn
         { id: "charge", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
         { id: "spell", name: "use_skill", args: { actorId: "hero_2", skillId: "proyectil_arcano", targetId: "queen" } },
       ] };
-      return { text: "[[hero_1]] carga, [[hero_2]] dispara su proyectil y [[hero_3]] se queda atrás." };
+      return { text: "[[hero_1]] carga, [[hero_2]] hace retroceder a la reina con su proyectil y [[hero_3]] esquiva un contraataque." };
     },
   });
   const game = await create(3);
@@ -302,6 +302,9 @@ test("a charge and a spell resolve in the shared round that starts combat", asyn
   const caster = resolved.party.find(({ id }: { id: string }) => id === second.playerId);
   assert.ok(caster.mp < caster.maxMp);
   assert.doesNotMatch(resolved.narration.map(({ text }: { text: string }) => text).join(" "), /desean iniciar|Iniciativa:/i);
+  const shared = resolved.narration.find(({ playerId }: { playerId?: string }) => !playerId).text;
+  assert.doesNotMatch(shared, /retroced|contraataque/i);
+  assert.match(shared, /Tomás.*Lena.*Proyectil arcano/i);
 });
 
 for (const [index, [attack, defense, narration, recoversAttack = true]] of ([

@@ -610,7 +610,9 @@ test("a managed combat turn waits for the current hero's action and advances onc
   assert.deepEqual(calls, ["request_check", "next_turn"]);
   assert.equal(model.prompts[0].tools.some(({ name }) => name === "next_turn"), false);
   assert.equal(view().combat.currentActor, "queen");
-  assert.equal(result, "Examinás a tu adversaria.");
+  const check = log.read().find((event) => event.type === "rule_resolved" && event.payload.action === "check");
+  assert.equal(check?.type, "rule_resolved");
+  assert.equal(result, (check.payload.outcome as { success: boolean }).success ? "Superás la prueba." : "No superás la prueba.");
 });
 
 test("an automatic turn advance puts the next hero's death-save warning in the DM prompt", async () => {
@@ -652,6 +654,7 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
   assert.equal(combat.deathSave.failures, 2);
   assert.equal(combat.deathSave.deathWarning, true);
   assert.match(narration, /un fallo más sería mortal/);
+  assert.match(narration, new RegExp(`Beto falla la tirada de salvación contra la muerte \\(sacó ${combat.deathSave.roll}\\)\\. Lleva 0 éxitos y 2 fallos\\.`));
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.deathSave, null);
 });
 
@@ -980,7 +983,7 @@ test("a rejected hero attack cannot invite another action before advancing initi
   assert.deepEqual(results, [["combat_move", true], ["attack", false], ["next_turn", true]]);
   assert.doesNotMatch(narration, /decime si preferís|antes de terminar tu turno/i);
   assert.match(narration, /en tu próximo turno/i);
-  assert.match(narration, /(?:retrocedés|te movés).*zona lejana.*en tu próximo turno/i);
+  assert.match(narration, /te alejás.*en tu próximo turno/i);
   const { combat, party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
   assert.equal(party[0].zone, "lejos");
   assert.equal(combat.currentActor, "queen");
@@ -1004,6 +1007,38 @@ test("a deferred engagement is narrated as closing the distance, not entering me
   assert.equal((move.payload.outcome as { deferredEngagement?: boolean }).deferredEngagement, true);
   assert.match(narration, /te acercás.*no llegás a trabarte.*en tu próximo turno/i);
   assert.doesNotMatch(narration, /te movés a cuerpo a cuerpo/i);
+});
+
+test("a resolved weapon attack only narrates its recorded effects", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo");
+  const model = new Script([
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say("tu golpe alcanza a [[queen]], logrando que retroceda un paso. el golpe parece haberla desestabilizado."),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Ataco con mi mandoble.",
+  });
+  const attack = log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === "attack");
+  assert.equal(attack?.type, "rule_resolved");
+  const outcome = attack.payload.outcome as { hit: boolean; damage: number };
+  assert.doesNotMatch(narration, /retroced|desestabiliz/i);
+  assert.match(narration, outcome.hit ? new RegExp(`Reina Druida.*${outcome.damage} puntos? de daño`) : /Reina Druida y fallás/);
+});
+
+test("a monster's recorded movement uses natural Spanish without a zone ID", async () => {
+  using log = queenAtRange("cerca", "lejos");
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cerca" }),
+    say("la reina se mueve a cerca."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const narration = await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  });
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.monsters[0].zone, "cerca");
+  assert.match(narration, /Reina Druida se acerca\./);
+  assert.doesNotMatch(narration, /se mueve a cerca|cuerpo_a_cuerpo/i);
 });
 
 test("a text-only first monster turn still resolves attacks against an eligible hero in reach", async () => {
