@@ -1,6 +1,7 @@
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
 import { characterSheetSchema } from "@astarion/engine/rulesets/d20";
+import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { combatTools, d20Canon, encounterEntities, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
@@ -26,10 +27,10 @@ No escribas los nombres propios literalmente, no inventes IDs y no menciones ent
 Respetá el género gramatical de cada personaje (usá su campo gender si está presente; si no, inferilo del nombre). Los valores de job (guerrero, asesino, mago, sanador) son códigos internos: al narrar, flexionalos según el género del personaje (por ejemplo, guerrera, asesina, maga, sanadora) o nombralo con [[id]].
 Escribí TODO en minúsculas incluso al empezar cada oración: la interfaz se ocupa de capitalizar. Sin encabezados.
 Devolvé solo la narración final, breve, y una pregunta para el jugador.
-Ante un rechazo, narrá a partir del canon y del resultado real. No repitas una acción ya registrada.`;
+Ante un rechazo, contá el obstáculo en la ficción y ofrecé una maniobra que todavía pueda intentar. No copies diagnósticos ni vendas un intento fallido como un resultado. No repitas una acción ya registrada.`;
 
 const combatInstructions = `En combate respetá currentActor, actionsRemaining y movementUsed; nunca elijas por otro héroe.
-Iniciá combate con start_combat antes de atacar: tira iniciativa y empieza el primer turno.
+Fuera de una ronda compartida, iniciá combate con start_combat antes de atacar.
 Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso largo solo en un lugar seguro.
 Si le toca a un monstruo, dirigí su turno, anunciá el ataque telegráfico si corresponde, y luego usá next_turn.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
@@ -47,7 +48,8 @@ Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usa
 Combiná los intentos sobre un mismo objeto sin resolver dos veces el mismo cambio. Conservá los hechos previos; registrá detalles persistentes con declare_fact. Si una acción debe ocurrir antes de viajar, resolvela en origen antes de move_party; las acciones en destino van después.
 Sin un move_party confirmado, el grupo sigue en canon.here: no narres que partió, dejó atrás ese lugar ni llegó a otro. Indicar un rumbo o prepararse para viajar no equivale a partir.
 Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
-start_combat solo propone una transición pendiente. Incluí a todos los héroes disponibles y terminá de resolver las acciones de exploración antes de narrar. No juegues turnos de combate, no anuncies iniciativa ni preguntes qué hace la mesa si hay una propuesta pendiente: el motor informa si empieza el combate y de quién es el primer turno.`;
+Un ataque o un conjuro ofensivo ya declarado inicia el enfrentamiento: usá attack o use_skill contra el adversario en esta misma ronda, sin pedir confirmación ni esperar la iniciativa. Proponé todas las acciones hostiles declaradas, una por héroe; el orden normal de turnos empieza después. Resolvé el viaje o las pruebas de exploración que deban ocurrir antes del ataque primero. Si el héroe pide cargar o acercarse antes de atacar, proponé combat_move antes de su ataque; el movimiento queda preparado para cuando arranque el combate.
+Para un enfrentamiento sin ataque declarado, start_combat deja una transición pendiente; incluí a los héroes disponibles. No juegues turnos de iniciativa ni preguntes cómo empezar el combate: la mesa anuncia a quién le toca.`;
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const label = z.string().trim().min(1).max(80);
@@ -104,6 +106,30 @@ const spanishHomographs = new Set([
   "luna", "luz", "mar", "marco", "mira", "paz", "rosa", "sol", "vale", "vera",
 ]);
 
+function withoutTurnPrompts(text: string) {
+  return text.replace(/¿[^?]*\?/gu, "")
+    .replace(/(?:^|(?<=[.!?])\s+)[^.!?]*\?/gu, "")
+    .replace(/(?:^|(?<=[.!?])\s+)es el turno de\b[^.!?]*[.!]?/giu, "").trim();
+}
+
+function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["combat"]) {
+  if (/movimiento del turno/i.test(error)) {
+    return "No hay tiempo para dar otro paso. Todavía podés actuar desde donde estás.";
+  }
+  if (/out of (?:range|reach)|fuera de alcance/i.test(error)) {
+    return combat?.movementUsed
+      ? "El golpe no llega hasta ahí. Probá algo que alcance desde donde estás."
+      : "El objetivo queda fuera de tu alcance. Podés acercarte o intentar algo a distancia.";
+  }
+  if (/no hay adversario canónico|no está vivo en la ubicación/i.test(error)) {
+    return "No hay un adversario al que enfrentar acá. Podés buscarlo en otro lugar.";
+  }
+  if (/not enough MP/i.test(error)) {
+    return "No te queda energía para ese conjuro. Probá un ataque que no dependa de la magia.";
+  }
+  return "No encontrás una oportunidad para esa maniobra. Podés intentar otra táctica.";
+}
+
 function entities(state: Projection, monsters: NarrationEntity[] = []): Map<string, NarrationEntity> {
   return new Map<string, NarrationEntity>([
     ...monsters.map((monster) => [monster.id, monster] as const),
@@ -151,7 +177,7 @@ export class DmAgent {
     return findBeat(this.campaign, state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId);
   }
 
-  #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = []): ToolResult {
+  #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {
     try {
       const log = this.canon.read();
       const state = replay(log);
@@ -178,7 +204,7 @@ export class DmAgent {
           }
         }
         const { event, killed, ended, firstTurn } = resolveD20Tool(
-          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append,
+          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append, opening,
         );
         const updated = this.canon.read();
         const projected = replay(updated);
@@ -277,12 +303,16 @@ export class DmAgent {
     const canon20 = d20 ? d20Canon(state, log, this.context.sessionId, this.campaign) : undefined;
     const playerSheet = canon20?.party.find(({ id }) => id === addressed?.playerId);
     const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
+    const managedMonster = canon20?.combat.monsters.find(({ id }) => id === managedActor);
     const combatNow = () => {
       const latest = this.canon.read();
       return d20Canon(replay(latest), latest, this.context.sessionId, this.campaign);
     };
     const narrationEntities = () => this.#narrationEntities();
-    const managed = managedActor ? "\nEste turno es de un solo actor. La mesa pasa al siguiente automáticamente después de tu narración; no llames next_turn. No narres acciones que todavía no resolvió una herramienta." : "";
+    const managed = managedActor
+      ? "\nLa mesa anuncia el próximo turno: no digas a quién le toca, no hagas preguntas ni llames next_turn. No narres acciones que todavía no resolvió una herramienta."
+        + (managedMonster ? "\nVos controlás al monstruo del turno. Elegí su objetivo y resolvé sus ataques o su movimiento con herramientas; no delegues la decisión a la mesa." : "")
+      : "";
     const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}${actions ? `\n${sharedRoundInstructions}` : ""}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
     })}`;
@@ -312,31 +342,98 @@ export class DmAgent {
       (name !== "kill_npc" || confirmedDeath !== undefined) && (!(managedActor || actions) || name !== "next_turn")
       && (!managedActor || name !== "start_combat"));
     let pendingCombat: ToolCall | undefined;
+    let opening = false;
+    let openingOrder: string[] = [];
+    const openedWith = new Set<string>();
+    const openingMoves = new Set<string>();
+    const preparedMoves = new Map<string, ToolCall>();
+    const preparedResults: string[] = [];
+    const unresolvedManeuvers = new Map<string, string>();
     const completeTurn = (narration: string) => {
-      if (pendingCombat && !this.#beat(replay(this.canon.read()))?.terminal) {
+      if (opening && combatNow().combat.active) {
+        const call: ToolCall = { id: "first-turn", name: "next_turn", args: {} };
+        const result = this.#execute(call);
+        trace?.(call, result);
+      } else if (pendingCombat && !opening && !this.#beat(replay(this.canon.read()))?.terminal) {
         const result = this.#execute(pendingCombat);
         trace?.(pendingCombat, result);
         if (!result.ok) {
-          narration += ` No se inició el combate: ${result.error}.`;
+          narration = `${withoutTurnPrompts(narration)} ${describeRejection(result.error)}`;
         } else {
-          const { combat, party } = combatNow();
-          const names = new Map([...party, ...combat.monsters].map(({ id, name }) => [id, name]));
-          const order = combat.initiative.map((id) => names.get(id) ?? id);
-          if (combat.currentActor) {
-            narration += ` Empieza el combate. Iniciativa: ${order.join(", ")}. Primer turno: ${names.get(combat.currentActor)}.`;
-          }
+          openingOrder = combatNow().combat.initiative;
         }
+      }
+      if (openingOrder.length) {
+        const names = narrationEntities();
+        const order = openingOrder.flatMap((id) => names.get(id)?.name ?? []);
+        if (order.length > 1) {
+          narration = `${withoutTurnPrompts(narration)} El enfrentamiento estalla: ${order[0]} toma la delantera; detrás va ${order.slice(1).join(", ")}.`;
+        }
+      }
+      if (managedActor) narration = withoutTurnPrompts(narration);
+      if (managedActor && !managedMonster && unresolvedManeuvers.size) {
+        const obstacle = [...unresolvedManeuvers.values()].at(-1)!;
+        const option = obstacle.slice(obstacle.indexOf(". ") + 2);
+        if (!narration.toLowerCase().includes(option.toLowerCase())) narration += ` ${option}`;
       }
       if (managedActor && combatNow().combat.currentActor === managedActor) {
         const call: ToolCall = { id: "auto-next-turn", name: "next_turn", args: {} };
         const result = this.#execute(call, confirmedDeath);
         trace?.(call, result);
       }
-      return this.#rememberNarration(narration);
+      return this.#rememberNarration(narration.trim());
     };
     const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
-    const checkNarration = (text: string) => guardNarration(text, narrationEntities(), declared, sharedActors);
+    const rejections = new Map<string, string>();
+    const checkNarration = (text: string) => {
+      const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
+      if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
+        || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
+        return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
+      }
+      return guardNarration(draft, narrationEntities(), declared, sharedActors);
+    };
+    const executeOpeningAction = (call: ToolCall, actorId: string, targetId: string | undefined): ToolResult => {
+      if (!actingPlayers.includes(actorId)) return { ok: false, error: "Ese héroe no declaró una acción" };
+      const current = combatNow();
+      if (targetId && current.party.some(({ id }) => id === targetId)) {
+        return { ok: false, error: "Elegí a un adversario" };
+      }
+      if (!opening) {
+        if (!targetId) return { ok: false, error: "Falta un adversario para empezar el enfrentamiento" };
+        const participants = [...new Set([
+          ...current.party.filter(({ deathSaves }) => !deathSaves.dead).map(({ id }) => id),
+          ...(pendingCombat ? combatTools.start_combat.schema.parse(pendingCombat.args).participants : []),
+          targetId,
+        ])];
+        const start = { id: "opening-combat", name: "start_combat", args: { participants } };
+        const started = this.#execute(start, confirmedDeath, actingPlayers, true);
+        trace?.(start, started);
+        if (!started.ok) return started;
+        opening = true;
+        openingOrder = combatNow().combat.initiative;
+        pendingCombat = undefined;
+        for (const [id, move] of preparedMoves) {
+          const result = executeOpeningAction(move, id, undefined);
+          trace?.(move, result);
+          if (result.ok) {
+            preparedResults.push(`El movimiento preparado de [[${id}]] se realizó.`);
+          } else {
+            const obstacle = describeRejection(result.error, combatNow().combat);
+            rejections.set(result.error, obstacle);
+            preparedResults.push(`El movimiento preparado de [[${id}]] no sucedió. ${obstacle}`);
+          }
+        }
+        preparedMoves.clear();
+      }
+      const used = call.name === "combat_move" ? openingMoves : openedWith;
+      if (used.has(actorId)) return { ok: false, error: call.name === "combat_move"
+        ? "Ya usó el movimiento del turno" : "No le quedan acciones en este turno" };
+      const result = this.#execute(call, confirmedDeath, actingPlayers, true);
+      if (result.ok) used.add(actorId);
+      return result;
+    };
     const toolRounds = 6;
     let actionReminder = false;
     for (let round = 0; round <= toolRounds; round++) {
@@ -350,7 +447,7 @@ export class DmAgent {
         if (narrationOnly) break;
         for (const call of reply.calls) {
           let result: ToolResult;
-          if (actions && d20 && call.name === "start_combat") {
+          if (actions && d20 && call.name === "start_combat" && !opening) {
             try {
               if (pendingCombat) throw new Error("Ya hay una propuesta de combate pendiente");
               prepareCombatRoster(call.args, replay(this.canon.read()), this.campaign, this.context.sessionId);
@@ -363,16 +460,41 @@ export class DmAgent {
           } else {
             if ((managedActor || actions) && call.name === "next_turn") {
               result = { ok: false, error: "La mesa administra los turnos de combate automáticamente" };
-            } else if (managedActor && call.name === "start_combat") {
+            } else if ((managedActor || opening) && call.name === "start_combat") {
               result = { ok: false, error: "No se puede iniciar otro combate durante un turno de combate" };
+            } else if (actions && d20 && !canon20?.combat.active) {
+              const attack = call.name === "attack" ? combatTools.attack.schema.safeParse(call.args).data : undefined;
+              const skill = call.name === "use_skill" ? combatTools.use_skill.schema.safeParse(call.args).data : undefined;
+              const move = call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
+              if (attack) result = executeOpeningAction(call, attack.attackerId, attack.targetId);
+              else if (skill?.targetId && !canon20?.party.some(({ id }) => id === skill.targetId)) {
+                result = executeOpeningAction(call, skill.actorId, skill.targetId);
+              } else if (opening && move) result = executeOpeningAction(call, move.actorId, undefined);
+              else if (move && actingPlayers.includes(move.actorId) && !preparedMoves.has(move.actorId)) {
+                preparedMoves.set(move.actorId, call);
+                messages.push({ role: "tool", call, result: {
+                  ok: true, value: "Movimiento preparado, aún no realizado. Proponé el ataque declarado para iniciar el enfrentamiento.",
+                } });
+                continue;
+              }
+              else result = this.#execute(call, confirmedDeath, actingPlayers, opening && call.name === "request_check");
             } else {
               result = this.#execute(call, confirmedDeath, actingPlayers);
             }
             trace?.(call, result);
           }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
-          messages.push({ role: "tool", call, result });
+          if (result.ok) {
+            unresolvedManeuvers.delete(call.name);
+            messages.push({ role: "tool", call, result });
+          } else {
+            const obstacle = describeRejection(result.error, d20 ? combatNow().combat : undefined);
+            rejections.set(result.error, obstacle);
+            if (Object.hasOwn(combatTools, call.name)) unresolvedManeuvers.set(call.name, obstacle);
+            messages.push({ role: "tool", call, result: { ok: false, error: obstacle } });
+          }
         }
+        if (preparedResults.length) messages.push({ role: "user", text: preparedResults.splice(0).join(" ") });
         continue;
       }
       if (managedActor && !actionReminder && !narrationOnly) {
@@ -383,8 +505,28 @@ export class DmAgent {
           && party.some(({ id, hp, zone }) => combat.initiative.includes(id) && hp > 0 && zone === "cuerpo_a_cuerpo"));
         if (combat.currentActor === managedActor && combat.actionsRemaining > 0 && !hero?.caido && attackPossible) {
           actionReminder = true;
-          messages.push({ role: "user", text: "Todavía quedan acciones para este actor. Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado." });
+          messages.push({ role: "user", text: monster
+            ? "Al monstruo todavía le quedan acciones. Elegí vos un héroe a su alcance y usá attack antes de narrar."
+            : "Todavía quedan acciones para este actor. Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado." });
           continue;
+        }
+      }
+      if (managedMonster && /\?/.test(reply.text ?? "")) {
+        const { combat, party } = combatNow();
+        if (combat.actionsRemaining > 0) {
+          for (const target of party) {
+            if (!combat.initiative.includes(target.id) || target.hp <= 0) continue;
+            const call = { id: "monster-attack", name: "attack", args: { attackerId: managedMonster.id, targetId: target.id } };
+            const result = this.#execute(call);
+            trace?.(call, result);
+            if (result.ok && result.event?.type === "rule_resolved") {
+              const outcome = result.event.payload.outcome as D20Outcome;
+              if (outcome.kind === "attack_resolved") return completeTurn(outcome.hit
+                ? `${managedMonster.name} arremete contra ${target.name} y le asesta un golpe.`
+                : `${managedMonster.name} arremete contra ${target.name}, pero su golpe falla.`);
+            }
+          }
+          return completeTurn(`${managedMonster.name} acecha, sin encontrar una abertura para atacar.`);
         }
       }
       const checked = checkNarration(reply.text ?? "");
@@ -420,6 +562,7 @@ export class DmAgent {
       const names = actions.map(({ playerId }) => entities.get(playerId)?.name ?? playerId);
       return completeTurn(`No se pudieron narrar las acciones de ${names.join(", ")}. Consulten el último estado registrado.`);
     }
+    if (rejections.size) return completeTurn([...rejections.values()].at(-1)!);
     return completeTurn("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");
   }
 }

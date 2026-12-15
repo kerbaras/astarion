@@ -219,7 +219,7 @@ export function prepareCombatRoster(
 
 export function resolveD20Tool(
   name: CombatToolName, input: unknown, log: readonly CanonEvent[], state: Projection, campaign: CampaignPackage,
-  sessionId: string, record: (command: Command) => CanonEvent,
+  sessionId: string, record: (command: Command) => CanonEvent, opening = false,
 ) {
   const party = sheets(state);
   const combat = projectCombat(log, sessionId);
@@ -236,11 +236,14 @@ export function resolveD20Tool(
     return { actorKind: "character", sheet: character(id) };
   };
   const ready = (id: string, use: "action" | "move") => {
-    if (id !== combat.currentActor) throw new Error(`No es el turno de ${id}`);
+    if (opening ? !active || combat.currentActor !== null : id !== combat.currentActor) {
+      throw new Error(`No es el turno de ${id}`);
+    }
     const actor = combatant(id);
     if (actor.sheet.hp <= 0 || (actor.actorKind === "character" && actor.sheet.caido)) {
       throw new Error(`No puede actuar: ${id}`);
     }
+    if (opening) return actor;
     if (use === "move" && combat.moved) throw new Error("Ya usó el movimiento del turno");
     const limit = actor.actorKind === "monster" ? actor.sheet.actionsPerRound : 1;
     if (use === "action" && combat.actionCount >= limit) throw new Error("No le quedan acciones en este turno");
@@ -296,7 +299,7 @@ export function resolveD20Tool(
   switch (name) {
     case "request_check": {
       const { playerId, stat, skill, dc } = combatTools.request_check.schema.parse(input);
-      if (active) ready(playerId, "action");
+      if (active && !opening) ready(playerId, "action");
       const sheet = character(playerId);
       if (sheet.caido || sheet.deathSaves.dead) throw new Error(`No puede hacer una prueba: ${playerId}`);
       if (!stat && !skill) throw new Error("Indicá un atributo o una habilidad");
@@ -315,6 +318,7 @@ export function resolveD20Tool(
       const initiative = outcomeOf(event);
       if (initiative.kind !== "initiative_rolled") throw new Error("Se esperaba la iniciativa");
       record({ type: "set_initiative", order: initiative.order });
+      if (opening) return { event, killed: [], ended: null };
       const start = resolve({ kind: "start_turn", actor: roster.get(initiative.order[0])! });
       combat.order = initiative.order;
       for (const actor of actors) if (actor.actorKind === "monster") combat.monsters.set(actor.sheet.id, actor.sheet);

@@ -207,7 +207,7 @@ test("a shared round resolves every submitted action before committing initiativ
   assert.ok(audit.some(({ event, name, ok }) => event === "tool" && name === "next_turn" && !ok));
   const { initiative, currentActor } = resolved.combat;
   assert.equal(initiative.length, 4);
-  assert.match(shared[0].text, /Empieza el combate\. Iniciativa:/);
+  assert.match(shared[0].text, /El enfrentamiento estalla: .+ toma la delantera/);
   assert.equal(currentActor, initiative.find((id: string) => id !== "queen"));
   assert.deepEqual(resolved.eligible, [currentActor]);
   assert.deepEqual(resolved.submitted, []);
@@ -218,7 +218,7 @@ test("the DM can correct an invalid deferred combat roster", async (t) => {
     async generate(_system, messages) {
       const last = messages.at(-1);
       if (last?.role === "tool" && last.call.id === "invalid") {
-        assert.deepEqual(last.result, { ok: false, error: "No hay adversario canónico con ID desconocido" });
+        assert.deepEqual(last.result, { ok: false, error: "No hay un adversario al que enfrentar acá. Podés buscarlo en otro lugar." });
         return { calls: [{ id: "corrected", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } }] };
       }
       if (messages.length === 1 && JSON.parse((messages[0] as { text: string }).text).actions) {
@@ -267,10 +267,121 @@ test("a valid deferred fight starts even when shared narration cannot be repaire
   assert.equal(resolved.locationId, "southern_dungeon");
   assert.equal(resolved.combat.active, true);
   assert.deepEqual(resolved.eligible, [resolved.combat.currentActor]);
-  assert.match(resolved.narration[0].text, /No se pudieron narrar las acciones de Irma, Beto.*Empieza el combate\. Iniciativa:/);
+  assert.match(resolved.narration[0].text, /No se pudieron narrar las acciones de Irma, Beto.*El enfrentamiento estalla:/);
   assert.deepEqual(audit.filter(({ event, name, ok }) =>
     event === "tool" && ok && (name === "request_check" || name === "start_combat")).map(({ name }) => name),
   ["request_check", "start_combat"]);
+});
+
+test("a charge and a spell resolve in the shared round that starts combat", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (!actions) return { text: "el combate continúa." };
+      if (messages.length === 1) return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "approach", name: "combat_move", args: { actorId: "hero_1", action: "step", targetZone: "cuerpo_a_cuerpo" } },
+        { id: "charge", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
+        { id: "spell", name: "use_skill", args: { actorId: "hero_2", skillId: "proyectil_arcano", targetId: "queen" } },
+      ] };
+      return { text: "[[hero_1]] carga, [[hero_2]] dispara su proyectil y [[hero_3]] se queda atrás." };
+    },
+  });
+  const game = await create(3);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  const third = await game.join("Mira", "sanador");
+  await game.act(1, "Voy al sur y cargo contra la reina con mi mandoble.", first.token);
+  await game.act(1, "Le lanzo proyectil arcano a la reina.", second.token);
+  await game.act(1, "Me quedo atrás.", third.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(resolved.combat.active, true);
+  assert.deepEqual(audit.filter(({ event, ok, playerId, name }) =>
+    event === "tool" && ok && !playerId && ["start_combat", "attack", "use_skill"].includes(String(name))).map(({ name }) => name),
+  ["start_combat", "attack", "use_skill"]);
+  const caster = resolved.party.find(({ id }: { id: string }) => id === second.playerId);
+  assert.ok(caster.mp < caster.maxMp);
+  assert.doesNotMatch(resolved.narration.map(({ text }: { text: string }) => text).join(" "), /desean iniciar|Iniciativa:/i);
+});
+
+test("combat narration leaves monster decisions to the DM and addresses the next hero", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const { actions, player } = JSON.parse((messages[0] as { text: string }).text);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+      ] };
+      if (actions) return { text: "[[hero_1]] encara a la reina y [[hero_2]] se prepara. es el turno de [[queen]]. ¿quién tomará la iniciativa?" };
+      if (player.id === "queen") return { text: "la reina aprieta los puños. ¿qué hace [[queen]]?" };
+      if (messages.length === 1) return { calls: [
+        { id: "approach", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "cuerpo_a_cuerpo" } },
+      ] };
+      return { text: "la tensión crece. ¿qué hacés ahora, [[hero_1]]?" };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Llego al calabozo y desafío a la reina.", first.token);
+  await game.act(1, "Me preparo.", second.token);
+  let resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  const opening = resolved.narration.map(({ text }: { text: string }) => text).join(" ");
+  const prompts = [];
+  for (const turn of [2, 3]) {
+    const seat = resolved.combat.currentActor === first.playerId ? first : second;
+    await game.act(turn, "Me acerco a la reina.", seat.token);
+    resolved = await poll(() => game.state(resolved.cursor), (state) => state.turn === turn + 1);
+    const next = resolved.combat.currentActor === first.playerId ? "Tomás" : "Lena";
+    const questions = resolved.narration.flatMap(({ text }: { text: string }) => text.match(/¿[^?]+\?/g) ?? []);
+    prompts.push({ actual: questions, expected: [`¿Qué hacés, ${next}?`] });
+  }
+  assert.deepEqual({
+    misleadingOpening: opening.match(/quién tomará la iniciativa|Iniciativa:|es el turno de (?:la )?Reina Druida/gi) ?? [],
+    prompts: prompts.map(({ actual }) => actual),
+    monsterAttack: audit.some(({ event, ok, name, playerId }) => event === "tool" && ok && name === "attack" && playerId === "queen"),
+  }, {
+    misleadingOpening: [],
+    prompts: prompts.map(({ expected }) => expected),
+    monsterAttack: true,
+  });
+});
+
+test("a rejected second movement is narrated as an obstacle with a remaining option", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const prompt = (messages[0] as { text: string }).text;
+      if (!prompt.startsWith("{") || messages.at(-1)?.role === "user" && messages.length > 1) {
+        return { text: "la distancia se mantiene." };
+      }
+      const { actions, player } = JSON.parse(prompt);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+      ] };
+      if (actions) return { text: "[[hero_1]] y [[hero_2]] encaran a la reina." };
+      if (player.id === "queen") return { text: "la reina toma aire." };
+      if (messages.length === 1) return { calls: [
+        { id: "step", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "cerca" } },
+        { id: "step-again", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "lejos" } },
+      ] };
+      return { text: "ya usó el movimiento del turno." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Llego al calabozo y desafío a la reina.", first.token);
+  await game.act(1, "Me preparo.", second.token);
+  const combat = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  const seat = combat.combat.currentActor === first.playerId ? first : second;
+  await game.act(2, "Retrocedo dos veces.", seat.token);
+  const resolved = await poll(() => game.state(combat.cursor), ({ turn }) => turn === 3);
+  assert.deepEqual(audit.filter(({ event, name, playerId }) =>
+    event === "tool" && name === "combat_move" && playerId === seat.playerId).map(({ ok }) => ok), [true, false]);
+  const narration = resolved.narration.find(({ playerId }: { playerId?: string }) => playerId === seat.playerId).text;
+  assert.doesNotMatch(narration, /usó el movimiento|utilizó su movimiento/i);
+  assert.match(narration, /desde (ahí|donde estás)/i);
 });
 
 test("audit write failures do not break requests or game resolution", async (t) => {
