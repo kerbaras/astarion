@@ -179,7 +179,7 @@ export class MultiplayerGame {
 
   async #narrate(playerId: string, text: string, combat: boolean) {
     const narration = await this.#dm.turn({
-      playerId, text, mode: combat ? "combate" : "exploracion", autoAdvanceCombat: combat,
+      playerId, text, mode: combat ? "combate" : "exploracion", autoAdvanceCombat: combat, stopAtCombatStart: !combat,
     }, (call, result) => this.audit({
       event: "tool", gameId: this.id, turn: this.#turn, playerId, name: call.name,
       ok: result.ok, ...(result.ok && { seq: result.event?.seq }),

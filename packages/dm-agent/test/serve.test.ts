@@ -139,8 +139,8 @@ test("finished games stay readable without using an active game slot", async (t)
 });
 
 test("initiative accepts only the current hero and the DM takes monster turns", async (t) => {
-  const { create } = await setup(t, {
-    async generate(_system, messages) {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages, tools) {
       const { canon, player } = JSON.parse((messages[0] as { text: string }).text);
       if (player.mode === "exploracion") {
         const toolCount = messages.filter(({ role }) => role === "tool").length;
@@ -148,8 +148,13 @@ test("initiative accepts only the current hero and the DM takes monster turns", 
           return { calls: [{ id: "move", name: "move_party", args: { locationId: "southern_dungeon" } }] };
         }
         if (toolCount === 1) {
-          return { calls: [{ id: "combat", name: "start_combat", args: { participants: [...canon.party.map(({ id }: { id: string }) => id), "queen"] } }] };
+          return { calls: [
+            { id: "combat", name: "start_combat", args: { participants: [...canon.party.map(({ id }: { id: string }) => id), "queen"] } },
+            { id: "skip", name: "next_turn", args: {} },
+          ] };
         }
+        assert.deepEqual(tools, []);
+        assert.match((messages.at(-1) as { text: string }).text, /solo la iniciativa/);
       }
       return { text: "el combate continúa." };
     },
@@ -164,6 +169,8 @@ test("initiative accepts only the current hero and the DM takes monster turns", 
   assert.equal(combat.combat.active, true);
   assert.deepEqual(combat.eligible, [combat.combat.currentActor]);
   assert.ok(combat.narration.some(({ kind }: { kind: string }) => kind === "table"));
+  assert.ok(audit.some(({ event, playerId, name, ok }) =>
+    event === "tool" && playerId === first.playerId && name === "next_turn" && !ok));
   const [current, other] = first.playerId === combat.combat.currentActor ? [first, second] : [second, first];
   await game.act(2, "Ataco.", other.token, 409);
   await game.act(2, "Cedo el turno.", current.token);
