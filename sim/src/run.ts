@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultGeminiModel, gemini } from "@astarion/dm-agent/providers";
-import { pricing, runSession } from "./session.js";
+import { createSessionUsage, pricing, runSession, sessionUsd } from "./session.js";
 import type { SessionResult } from "./session.js";
 
 async function main() {
@@ -28,7 +28,7 @@ async function main() {
   mkdirSync(outDir, { recursive: true });
   const model = gemini(key, defaultGeminiModel);
   const sessions: SessionResult[] = [];
-  const errors: { file: string; seed: number; error: string }[] = [];
+  const errors: { file: string; seed: number; error: string; usage: SessionResult["usage"]; usd: SessionResult["usd"] }[] = [];
   console.log(`${runs} sesión(es) con ${defaultGeminiModel}; salida: ${outDir}`);
   console.log(`USD/1M: entrada $${pricing.input}, lectura de caché $${pricing.cached}, salida $${pricing.output}.`);
   let next = 0;
@@ -36,11 +36,12 @@ async function main() {
   async function runOne(i: number) {
     const name = `session-${String(i + 1).padStart(3, "0")}`;
     const file = `${name}.sqlite`;
+    const usage = createSessionUsage();
     console.log(`${file}: iniciando (seed=${seed + i})`);
     try {
-      const { transcript, ...session } = await runSession(join(outDir, file), seed + i, model, model);
-      sessions.push(session);
+      const { transcript, ...session } = await runSession(join(outDir, file), seed + i, model, model, undefined, usage);
       writeFileSync(join(outDir, `${name}.transcript.json`), JSON.stringify(transcript, null, 2) + "\n");
+      sessions.push(session);
       console.log(`${file}: ${session.outcome}; ${session.combatTurns} turnos de combate; HP reina=${session.queenHp}; `
         + `caídos=${session.heroesDowned.join(",") || "ninguno"}; ${session.events} eventos; `
         + `canon=${session.verification.contradictions.length} contradicciones, ${session.verification.incomplete.length} incompletos; `
@@ -49,12 +50,13 @@ async function main() {
       for (const message of [...session.verification.contradictions, ...session.verification.incomplete]) console.error(message);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      errors.push({ file, seed: seed + i, error: message });
+      errors.push({ file, seed: seed + i, error: message, usage, usd: sessionUsd(usage) });
       console.error(`${file}: ${message}`);
     }
     sessions.sort((a, b) => a.seed - b.seed);
     errors.sort((a, b) => a.seed - b.seed);
-    total = sessions.reduce((sum, session) => sum + session.usd.dm + session.usd.players, 0);
+    const usd = sessionUsd(usage);
+    total += usd.dm + usd.players;
     writeFileSync(join(outDir, "report.json"), JSON.stringify({
       model: defaultGeminiModel, pricing, estimatedUsd: total, sessions, errors,
       combatExcerpt: sessions.find((session) => session.combatExcerpt)?.combatExcerpt ?? null,

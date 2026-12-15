@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,6 +14,37 @@ import { fingerprint, verifyCanon, verifyReplay } from "../src/verification.js";
 test("token estimates separate uncached input, cached input and output", () => {
   assert.equal(estimatedUsd({ inputTokens: 2_000_000, cachedTokens: 1_000_000, outputTokens: 1_000_000 }), 1.775);
   assert.equal(estimatedUsd({ inputTokens: 0, cachedTokens: 0, outputTokens: 0 }), 0);
+});
+
+test("partial DM and player usage from a failed session counts toward batch spend and the cap", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-budget-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mock = `
+    let calls = 0;
+    globalThis.fetch = async () => {
+      if (++calls === 3) throw new Error("mock model unavailable");
+      return Response.json({
+        candidates: [{ content: { role: "model", parts: [{ text: "mirás el sendero." }] } }],
+        usageMetadata: { promptTokenCount: 240_000_000, cachedContentTokenCount: 0, candidatesTokenCount: 0 },
+      });
+    };
+  `;
+  const preload = `data:text/javascript,${encodeURIComponent(mock)}`;
+  const cli = fileURLToPath(new URL("../src/run.js", import.meta.url));
+  const result = spawnSync(process.execPath, ["--import", preload, cli, "--runs", "2", "--out-dir", dir], {
+    encoding: "utf8", env: { ...process.env, GEMINI_API_KEY: "test", ASTARION_SIM_JOBS: "1" },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /mock model unavailable/);
+  assert.match(result.stderr, /Se alcanzó el tope de USD 100/);
+  assert.doesNotMatch(result.stdout, /session-002/);
+  const report = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+  assert.deepEqual(report.sessions, []);
+  assert.equal(report.estimatedUsd, 120);
+  assert.equal(report.errors.length, 1);
+  assert.deepEqual(report.errors[0].usd, { dm: 60, players: 60 });
+  assert.equal(report.errors[0].usage.dm.inputTokens, 240_000_000);
+  assert.equal(report.errors[0].usage.players.inputTokens, 240_000_000);
 });
 
 test("replay fails if a reported session log is absent", (t) => {

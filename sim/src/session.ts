@@ -58,6 +58,7 @@ export const pricing = {
 
 type Usage = { calls: number; inputTokens: number; outputTokens: number; cachedTokens: number; callsWithoutUsage: number };
 const emptyUsage = (): Usage => ({ calls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, callsWithoutUsage: 0 });
+export const createSessionUsage = () => ({ dm: emptyUsage(), players: emptyUsage() });
 function collect(usage: Usage, reply: Reply) {
   usage.calls++;
   if (!reply.usage) {
@@ -71,6 +72,9 @@ function collect(usage: Usage, reply: Reply) {
 export function estimatedUsd(usage: Pick<Usage, "inputTokens" | "outputTokens" | "cachedTokens">) {
   return ((usage.inputTokens - usage.cachedTokens) * pricing.input + usage.cachedTokens * pricing.cached
     + usage.outputTokens * pricing.output) / 1_000_000;
+}
+export function sessionUsd({ dm, players }: ReturnType<typeof createSessionUsage>) {
+  return { dm: estimatedUsd(dm), players: estimatedUsd(players) };
 }
 
 type Turn = {
@@ -96,9 +100,8 @@ function excerpt(events: readonly CanonEvent[], transcript: readonly Turn[]) {
 }
 
 export async function runSession(
-  path: string, seed: number, dmModel: DmModel, playerModel: DmModel, turnCap = 60,
+  path: string, seed: number, dmModel: DmModel, playerModel: DmModel, turnCap = 60, usage = createSessionUsage(),
 ) {
-  const usage = { dm: emptyUsage(), players: emptyUsage() };
   const wrap = (model: DmModel, bucket: Usage): DmModel => ({
     async generate(...args) {
       const reply = await model.generate(...args);
@@ -254,7 +257,7 @@ No pidas huir, esperar, conversar con la reina ni hacer más de una acción.`,
     file: basename(path), seed, outcome, queenDefeated, combatTurns, queenHp: final.combat.monsters[0]?.hp ?? null,
     dungeon: recorded.world.locations.get("southern_dungeon")?.name, druids: recorded.world.factions.get("druids")?.attitude,
     heroesDowned: [...downed], events: events.length, verification, replaySha256, replayError,
-    usage, usd: { dm: estimatedUsd(usage.dm), players: estimatedUsd(usage.players) },
+    usage, usd: sessionUsd(usage),
     combatExcerpt: excerpt(events, transcript), transcript,
   };
 }
