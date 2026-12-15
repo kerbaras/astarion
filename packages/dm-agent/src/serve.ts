@@ -23,8 +23,9 @@ Choose guerrero, asesino, mago or sanador (optional gender: femenino, masculino 
 Poll every 2–5 seconds with after set to the last cursor you received (initially 0).
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
-In exploration, the first action starts the deadline; the DM resolves in seat order when
-everyone acts or time runs out. If combat starts, submit again on your initiative turn.
+In exploration, the first action starts the deadline; the DM resolves all submitted actions
+in one shared scene when everyone acts or time runs out. Combat actions are new submissions
+on initiative turns, after the exploration scene resolves.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
 deadline is Unix time in milliseconds or null. Stop when phase is finished.
 Games are held in memory; the host keeps a separate transcript log. Narration is in Spanish.

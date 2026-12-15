@@ -2,7 +2,7 @@ import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
-import { combatTools, d20Canon, encounterEntities, isSoloDefeated, resolveD20Tool, usesD20 } from "./d20.js";
+import { combatTools, d20Canon, encounterEntities, isSoloDefeated, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { NarrationEntity } from "./guard.js";
@@ -36,6 +36,14 @@ No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambi
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
 En combate escribí una o dos frases cortas: nombrá solo resultados que confirmaron las herramientas y no describas turnos futuros.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
+
+const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
+Narrá una sola escena en tercera persona, desde tu rol de DM. Nunca hables ni hagas preguntas en primera persona como un personaje jugador; no imites ni cites sus frases.
+Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usando su ID real. Si no se puede resolver, explicá en la escena qué la impide. No decidas por nadie ni inventes acciones de quienes no enviaron una.
+Combiná los intentos sobre un mismo objeto sin resolver dos veces el mismo cambio. Conservá los hechos previos; registrá detalles persistentes con declare_fact. Si una acción debe ocurrir antes de viajar, resolvela en origen antes de move_party; las acciones en destino van después.
+Sin un move_party confirmado, el grupo sigue en canon.here: no narres que partió, dejó atrás ese lugar ni llegó a otro. Indicar un rumbo o prepararse para viajar no equivale a partir.
+Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
+start_combat solo propone una transición pendiente. Incluí a todos los héroes disponibles y terminá de resolver las acciones de exploración antes de narrar. No juegues turnos de combate, no anuncies iniciativa ni preguntes qué hace la mesa si hay una propuesta pendiente: el motor informa si empieza el combate y de quién es el primer turno.`;
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const label = z.string().trim().min(1).max(80);
@@ -78,7 +86,10 @@ export type AddressedTurn = {
   mode: "exploracion" | "social" | "combate";
   confirmedDeath?: string;
   autoAdvanceCombat?: boolean;
-  stopAtCombatStart?: boolean;
+};
+
+export type DmTurn = AddressedTurn | {
+  actions: readonly { playerId: string; text: string }[];
 };
 
 type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
@@ -138,7 +149,7 @@ export class DmAgent {
       .find((beat) => beat.id === id);
   }
 
-  #execute(call: ToolCall, turn: AddressedTurn): ToolResult {
+  #execute(call: ToolCall, confirmedDeath?: string): ToolResult {
     try {
       const log = this.canon.read();
       const state = replay(log);
@@ -195,7 +206,7 @@ export class DmAgent {
         }
         case "kill_npc": {
           const args = catalog.kill_npc.schema.parse(call.args);
-          if (!turn.confirmedDeath || args.npcId !== turn.confirmedDeath) throw new Error("El árbitro no confirmó esa muerte");
+          if (!confirmedDeath || args.npcId !== confirmedDeath) throw new Error("El árbitro no confirmó esa muerte");
           if (d20 && state.sessions.get(this.context.sessionId)?.initiative.includes(args.npcId)) {
             throw new Error("El motor registra la muerte de este combatiente");
           }
@@ -229,21 +240,24 @@ export class DmAgent {
     }
   }
 
-  async turn(turn: AddressedTurn, trace?: Trace): Promise<string> {
+  async turn(turn: DmTurn, trace?: Trace): Promise<string> {
     const log = this.canon.read();
     const state = replay(log);
     const { world } = state;
-    const player = state.party.get(turn.playerId);
+    const actions = "actions" in turn ? turn.actions : undefined;
+    const addressed = "playerId" in turn ? turn : undefined;
+    const player = addressed && state.party.get(addressed.playerId);
+    const confirmedDeath = addressed?.confirmedDeath;
     const d20 = usesD20(this.ruleset);
     const canon20 = d20 ? d20Canon(state, log, this.context.sessionId, this.campaign) : undefined;
-    const managedActor = turn.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
+    const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
     const combatNow = () => {
       const latest = this.canon.read();
       return d20Canon(replay(latest), latest, this.context.sessionId, this.campaign);
     };
     const narrationEntities = () => this.#narrationEntities();
     const managed = managedActor ? "\nEste turno es de un solo actor. La mesa pasa al siguiente automáticamente después de tu narración; no llames next_turn. No narres acciones que todavía no resolvió una herramienta." : "";
-    const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}\nCampaña: ${JSON.stringify({
+    const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}${actions ? `\n${sharedRoundInstructions}` : ""}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
     })}`;
     const messages: Message[] = [{ role: "user", text: JSON.stringify({
@@ -258,33 +272,50 @@ export class DmAgent {
           .slice(-20).filter(({ type }) => type !== "run_started")
           .map(({ seq, type, payload }) => ({ seq, type, payload })),
       },
-      player: {
-        id: turn.playerId, mode: turn.mode,
-        ...(player && { sheet: player.sheet, xp: player.xp, inventory: Object.fromEntries(player.inventory) }),
-      },
-      refereeConfirmedDeath: turn.confirmedDeath ?? null,
+      ...(addressed ? {
+        player: {
+          id: addressed.playerId, mode: addressed.mode,
+          ...(player && { sheet: player.sheet, xp: player.xp, inventory: Object.fromEntries(player.inventory) }),
+        },
+        refereeConfirmedDeath: confirmedDeath ?? null,
+        playerInput: addressed.text,
+      } : { actions }),
       previousNarration: this.#previousNarration,
-      playerInput: turn.text,
     }) }];
     const available = (d20 ? d20Tools : tools).filter(({ name }) =>
-      (name !== "kill_npc" || turn.confirmedDeath !== undefined) && (!managedActor || name !== "next_turn"));
+      (name !== "kill_npc" || confirmedDeath !== undefined) && (!(managedActor || actions) || name !== "next_turn")
+      && (!managedActor || name !== "start_combat"));
+    let pendingCombat: ToolCall | undefined;
     const completeTurn = (narration: string) => {
+      if (pendingCombat && !this.#beat(replay(this.canon.read()))?.terminal) {
+        const result = this.#execute(pendingCombat);
+        trace?.(pendingCombat, result);
+        if (!result.ok) {
+          narration += ` No se inició el combate: ${result.error}.`;
+        } else {
+          const { combat, party } = combatNow();
+          const names = new Map([...party, ...combat.monsters].map(({ id, name }) => [id, name]));
+          const order = combat.initiative.map((id) => names.get(id) ?? id);
+          if (combat.currentActor) {
+            narration += ` Empieza el combate. Iniciativa: ${order.join(", ")}. Primer turno: ${names.get(combat.currentActor)}.`;
+          }
+        }
+      }
       if (managedActor && combatNow().combat.currentActor === managedActor) {
         const call: ToolCall = { id: "auto-next-turn", name: "next_turn", args: {} };
-        const result = this.#execute(call, turn);
+        const result = this.#execute(call, confirmedDeath);
         trace?.(call, result);
       }
       return this.#rememberNarration(narration);
     };
     const declared = new Set<string>();
+    const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
+    const checkNarration = (text: string) => guardNarration(text, narrationEntities(), declared, sharedActors);
     const toolRounds = 6;
     let actionReminder = false;
-    let combatStarted = false;
     for (let round = 0; round <= toolRounds; round++) {
-      const narrationOnly = combatStarted || round === toolRounds;
-      if (combatStarted) {
-        messages.push({ role: "user", text: "Narrá solo la iniciativa confirmada; todavía no se resolvió ningún ataque ni movimiento de combate." });
-      } else if (narrationOnly) {
+      const narrationOnly = round === toolRounds;
+      if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
       const reply = await this.model.generate(system, messages, narrationOnly ? [] : available);
@@ -292,14 +323,28 @@ export class DmAgent {
       if (reply.calls?.length) {
         if (narrationOnly) break;
         for (const call of reply.calls) {
-          const result: ToolResult = combatStarted
-            ? { ok: false, error: "La iniciativa ya está fijada; los combatientes actúan en turnos separados" }
-            : managedActor && call.name === "next_turn"
-            ? { ok: false, error: "La mesa pasa el turno automáticamente después de la narración" }
-            : this.#execute(call, turn);
+          let result: ToolResult;
+          if (actions && d20 && call.name === "start_combat") {
+            try {
+              if (pendingCombat) throw new Error("Ya hay una propuesta de combate pendiente");
+              prepareCombatRoster(call.args, replay(this.canon.read()), this.campaign, this.context.sessionId);
+              pendingCombat = call;
+              result = { ok: true, value: "Combate pendiente; aún no hay iniciativa. Resolvé todas las acciones de exploración antes de narrar." };
+            } catch (error) {
+              result = { ok: false, error: error instanceof Error ? error.message : "Participantes inválidos" };
+              trace?.(call, result);
+            }
+          } else {
+            if ((managedActor || actions) && call.name === "next_turn") {
+              result = { ok: false, error: "La mesa administra los turnos de combate automáticamente" };
+            } else if (managedActor && call.name === "start_combat") {
+              result = { ok: false, error: "No se puede iniciar otro combate durante un turno de combate" };
+            } else {
+              result = this.#execute(call, confirmedDeath);
+            }
+            trace?.(call, result);
+          }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
-          if (turn.stopAtCombatStart && call.name === "start_combat" && result.ok) combatStarted = true;
-          trace?.(call, result);
           messages.push({ role: "tool", call, result });
         }
         continue;
@@ -316,18 +361,20 @@ export class DmAgent {
           continue;
         }
       }
-      const checked = guardNarration(reply.text ?? "", narrationEntities(), declared);
+      const checked = checkNarration(reply.text ?? "");
       if ("text" in checked && checked.text !== undefined) return completeTurn(checked.text);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
       const revised = await this.model.generate(system, messages, []);
       if (!revised.calls?.length) {
-        const guarded = guardNarration(revised.text ?? "", narrationEntities(), declared);
+        const guarded = checkNarration(revised.text ?? "");
         if ("text" in guarded && guarded.text !== undefined) return completeTurn(guarded.text);
       }
       if (d20) {
-        const repairSystem = "Sos editor de una narración de rol en español rioplatense. Devolvé una única frase breve de texto plano. No inventes, cambies ni agregues acciones ni resultados; omití lo que no puedas reescribir sin errores.";
+        const repairSystem = actions
+          ? "Sos editor de una narración de rol en español rioplatense. Conservá el resultado de cada acción en una escena breve de texto plano en tercera persona, nunca desde la voz de un personaje jugador. No inventes acciones ni resultados."
+          : "Sos editor de una narración de rol en español rioplatense. Devolvé una única frase breve de texto plano. No inventes, cambies ni agregues acciones ni resultados; omití lo que no puedas reescribir sin errores.";
         const draft = revised.text ?? reply.text ?? "";
-        const required = [...declared].map((id) => `[[${id}]]`).join(", ");
+        const required = [...declared, ...(sharedActors ?? [])].map((id) => `[[${id}]]`).join(", ");
         let problem = checked.error;
         for (let attempt = 0; attempt < 2; attempt++) {
           const clean = await this.model.generate(repairSystem, [{
@@ -335,12 +382,17 @@ export class DmAgent {
             text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}`,
           }], []);
           if (clean.calls?.length) continue;
-          const checkedClean = guardNarration(clean.text?.toLowerCase() ?? "", narrationEntities(), declared);
+          const checkedClean = checkNarration(clean.text?.toLowerCase() ?? "");
           if ("text" in checkedClean && checkedClean.text !== undefined) return completeTurn(checkedClean.text);
           problem = checkedClean.error;
         }
       }
       break;
+    }
+    if (actions) {
+      const entities = narrationEntities();
+      const names = actions.map(({ playerId }) => entities.get(playerId)?.name ?? playerId);
+      return completeTurn(`No se pudieron narrar las acciones de ${names.join(", ")}. Consulten el último estado registrado.`);
     }
     return completeTurn("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");
   }

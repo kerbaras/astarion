@@ -26,6 +26,7 @@ function wrongJobPhrases(job: JobId, gender: Gender, definiteOnly: boolean): { p
 
 export function guardNarration(
   draft: string, entities: ReadonlyMap<string, NarrationEntity>, required: ReadonlySet<string>,
+  sharedActors?: ReadonlySet<string>,
 ) {
   if (!draft.trim() || draft.includes("\u0000")) return { error: "Falta una narración válida." } as const;
   const errors: string[] = [];
@@ -41,6 +42,17 @@ export function guardNarration(
   });
   for (const id of required) {
     if (!mentioned.has(id)) errors.push(`Mencioná el hecho recién declarado como [[${id}]].`);
+  }
+  if (sharedActors) {
+    for (const id of sharedActors) {
+      if (!mentioned.has(id)) errors.push(`Narrá el resultado de la acción de [[${id}]].`);
+    }
+    const outsideDialogue = withoutReferences.replace(
+      /“[^”]*”|"[^"]*"|«[^»]*»|—[^—\r\n]*—|(?:^|(?<=[:.!?…]))[ \t]*—[^\r\n]*/gm, " ",
+    );
+    if (/(?<!\p{L})(?:yo|me|mí|mi|mis|conmigo|nosotros|nosotras|nos|nuestros?|nuestras?)(?!\p{L})/iu.test(outsideDialogue)) {
+      errors.push("Narrá en tercera persona, sin hablar en nombre de un personaje jugador.");
+    }
   }
   if (/[\[\]]/.test(withoutReferences)) errors.push("Hay referencias mal formadas.");
   const literalParts = withoutReferences.split(/\u0000\d+\u0000/g);
