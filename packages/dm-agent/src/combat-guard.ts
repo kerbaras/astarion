@@ -8,6 +8,11 @@ export type CombatNarrationContext = {
   records: readonly { outcome: D20Outcome | { kind: "party_moved"; locationId: string }; args: object }[];
 };
 
+export function healthRecoveryTarget(outcome: CombatNarrationContext["records"][number]["outcome"]): string | undefined {
+  if (outcome.kind === "skill_used" && outcome.healed > 0) return outcome.target?.sheet.id;
+  if (outcome.kind === "item_used" && outcome.itemId === "pocion_vida" && outcome.amount > 0) return outcome.target.id;
+}
+
 const zoneLabel = /\bcuerpo_a_cuerpo\b|\b(?:a|hacia|en|desde|hasta)\s+["'«“`]?\s*(?:cerca|lejos)\b(?!\s+de\b)|\b(?:zona|rango|distancia)\s+(?:de\s+)?["'«“`]?(?:cerca|lejos)\b|["'«“`](?:cerca|lejos)["'»”`]/u;
 const forcedMovement = /\b(?:empuj\w*|desplaz\w*|arrastr\w*|derrib\w*|lanz\w+ por los aires)\b/u;
 const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*|ganar (?:mas )?distancia|mantener (?:tu|su) posicion)\b|\b(?:te (?:presiona|tiene) demasiado cerca|te mantiene acorralad\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*)\b/u;
@@ -71,15 +76,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       : outcome.kind === "skill_used" && outcome.attack ? [{ attack: outcome.attack, index }] : []);
   const effects = outcomes.flatMap((outcome) => outcome.kind === "skill_used" && outcome.appliedCondition && outcome.target
     ? [{ id: outcome.target.sheet.id, effect: outcome.appliedCondition }] : []);
-  const heals = outcomes.flatMap((outcome) => {
-    if (outcome.kind === "skill_used" && outcome.healed > 0 && outcome.target) {
-      return [outcome.target.sheet.id];
-    }
-    if (outcome.kind === "item_used" && outcome.itemId === "pocion_vida" && outcome.amount > 0) {
-      return [outcome.target.id];
-    }
-    return [];
-  });
+  const heals = outcomes.flatMap((outcome) => healthRecoveryTarget(outcome) ?? []);
   const moves = records.flatMap(({ outcome, args }, index) => {
     if (outcome.kind !== "moved" || outcome.action !== "step") return [];
     const prior = moveProposalSchema.safeParse({ ...args, kind: "move" }).data;

@@ -4,6 +4,7 @@ import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, J
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
+import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat } from "./combat-intent.js";
 import { describeCombatOutcome } from "./combat-narration.js";
@@ -546,7 +547,8 @@ export class DmAgent {
         const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
           if (record === undefined) return combatNarration ? [text] : [];
           if (covered?.has(record)) return [];
-          return combatNarration || records[record].outcome.kind === "party_moved" ? [text] : [];
+          const { outcome } = records[record];
+          return combatNarration || outcome.kind === "party_moved" || healthRecoveryTarget(outcome) !== undefined ? [text] : [];
         });
         narration = [...(combatNarration ? turnStartLines : []), ...fallback, narration, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");

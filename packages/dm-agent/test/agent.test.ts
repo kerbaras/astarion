@@ -1223,6 +1223,37 @@ test("a recorded combat heal is narrated once, even when the model restates it",
   assert.equal(narration, "Usás una poción de vida. Tomás recupera 5 de vida. El vidrio tintinea contra su armadura.");
 });
 
+test("a shared round announces a recorded heal before deferred initiative", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 44, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  for (const [id, name] of [["tomas", "Tomás"], ["beto", "Beto"]] as const) {
+    const created = d20Ruleset.resolve({
+      kind: "create_character", id, name, job: "guerrero",
+      stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+      trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+      consumables: { pocion_vida: 1, pocion_mana: 0 },
+    }, () => assert.fail("Character creation does not roll"));
+    assert.equal(created.kind, "character_created");
+    const hero = created.character;
+    log.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: hero.maxHp - 5 } }, context);
+  }
+  const model = new Script([
+    call("start_combat", { participants: ["tomas", "beto", "queen"] }),
+    call("use_item", { actorId: "tomas", itemId: "pocion_vida" }),
+    say("[[tomas]] recupera 5 puntos de vida. [[beto]] desafía a la soberana."),
+  ]);
+  const resolved: string[] = [];
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "tomas", text: "Tomo una poción de vida." }, { playerId: "beto", text: "Desafío a la reina." }],
+  }, (tool, result) => { if (result.ok) resolved.push(tool.name); });
+  assert.deepEqual(resolved, ["use_item", "start_combat"]);
+  const hero = characterSheetSchema.parse(log.project().party.get("tomas")?.sheet);
+  assert.equal(hero.hp, hero.maxHp);
+  assert.equal([...narration.matchAll(/recupera 5 (?:puntos )?de vida/g)].length, 1, narration);
+  assert.match(narration, /Tomás recupera 5 (?:puntos )?de vida\. .*El enfrentamiento estalla:/);
+});
+
 test("a monster's recorded movement uses natural Spanish without a zone ID", async () => {
   using log = queenAtRange("cerca", "lejos");
   const dm = new DmAgent(new Script([
