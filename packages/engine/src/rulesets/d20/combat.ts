@@ -137,11 +137,7 @@ function getDefense(combatant: Combatant): number {
 }
 
 function effectiveDistance(a: Combatant, b: Combatant): number {
-  if (
-    a.sheet.engagedWith === b.sheet.id ||
-    b.sheet.engagedWith === a.sheet.id ||
-    (a.sheet.zone === "cuerpo_a_cuerpo" && b.sheet.zone === "cuerpo_a_cuerpo")
-  ) {
+  if (a.sheet.zone === "cuerpo_a_cuerpo" && b.sheet.zone === "cuerpo_a_cuerpo") {
     return 0;
   }
   return Math.max(ZONE_ORDER[a.sheet.zone], ZONE_ORDER[b.sheet.zone]);

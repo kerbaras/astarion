@@ -284,6 +284,22 @@ test("zones, standing up from Derribado, and Asustado movement rules", () => {
   }, scriptedDraw([]));
   assert.equal(stood.kind, "moved");
   assert.equal(stood.actor.sheet.conditions.length, 0);
+
+  // Retreating to Cerca breaks melee range even if attacker still holds stale engagedWith
+  const engagedAttacker: CharacterSheet = { ...makeCharacter(), zone: "cuerpo_a_cuerpo", engagedWith: "goblin" };
+  const retreatingGoblin = createMonster("E", { id: "goblin", name: "Goblin", zone: "cuerpo_a_cuerpo" });
+  const retreated = d20Ruleset.resolve({
+    kind: "move",
+    actor: { actorKind: "monster", sheet: retreatingGoblin },
+    action: "step",
+    targetZone: "cerca",
+  }, scriptedDraw([]));
+  assert.equal(retreated.kind, "moved");
+  assert.throws(() => d20Ruleset.resolve({
+    kind: "attack",
+    attacker: { actorKind: "character", sheet: engagedAttacker },
+    target: retreated.actor,
+  }, scriptedDraw([15])), /out of range/);
 });
 
 test("attacks, crits, signature skills, potions, conditions, Caído death saves, Medicina, and rests", () => {
