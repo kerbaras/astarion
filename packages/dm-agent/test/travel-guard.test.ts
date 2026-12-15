@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkTravelNarration } from "../src/travel-guard.js";
+
+const locations = [
+  { id: "river", name: "Vado del Río" },
+  { id: "ruin", name: "Atalaya de Mármol" },
+  { id: "dock", name: "Muelle del Alba" },
+];
+const travel = [{ record: 3, from: "river", to: "ruin" }];
+
+test("travel claims must use the recorded origin and destination", () => {
+  for (const draft of [
+    "el grupo abandona el [[river]] y se interna por el sendero.",
+    "lena y mira llegan ante la entrada de la atalaya de mármol.",
+    "el grupo cruza el umbral de [[ruin]].",
+    "los héroes se desplazan por la senda hasta alcanzar la atalaya de mármol.",
+  ]) {
+    assert.equal(checkTravelNarration(draft, locations, []).valid, false, draft);
+    assert.equal(checkTravelNarration(draft, locations, travel).valid, true, draft);
+  }
+  for (const draft of ["el grupo deja atrás el [[dock]].", "el grupo ingresa en el muelle del alba.",
+    "el grupo llega a [[river]].", "el grupo llega a [[ruin]] y luego llega al muelle del alba."]) {
+    assert.equal(checkTravelNarration(draft, locations, travel).valid, false, draft);
+  }
+});
+
+test("only a matched arrival covers a recorded move", () => {
+  assert.deepEqual(checkTravelNarration("el grupo llega a la atalaya de mármol.", locations, travel),
+    { valid: true, covered: new Set([3]) });
+  assert.deepEqual(checkTravelNarration("tras una marcha silenciosa, llegan frente a la [[ruin]].", locations, travel),
+    { valid: true, covered: new Set([3]) });
+  assert.deepEqual(checkTravelNarration("el grupo sale del [[river]].", locations, travel),
+    { valid: true, covered: new Set(), departed: true });
+});
+
+test("an arrival recap agrees with an unchanged starting location without covering a move", () => {
+  assert.deepEqual(checkTravelNarration("ya llegaron a la atalaya de mármol.", locations, [], "ruin"),
+    { valid: true, covered: new Set() });
+  assert.deepEqual(checkTravelNarration("el grupo abandona la atalaya de mármol.", locations, [], "ruin"), { valid: false });
+  assert.deepEqual(checkTravelNarration("el grupo llega al vado del río.", locations, travel, "river"), { valid: false });
+});
+
+test("directions and preparations do not claim travel", () => {
+  for (const draft of [
+    "señalan el camino hacia [[ruin]] y quieren ir al sur.",
+    "se preparan para llegar al muelle del alba.",
+    "planean abandonar el vado del río.",
+    "si llegan a la atalaya de mármol, podrían buscar refugio.",
+    "no llegan a la atalaya de mármol.",
+    "¿salen del vado del río?",
+    "una bandada sale de entre las ramas.",
+  ]) assert.deepEqual(checkTravelNarration(draft, locations, []), { valid: true, covered: new Set() }, draft);
+});
+
+test("temporal clauses distinguish completed trips from future or conditional trips", () => {
+  for (const draft of [
+    "cuando el grupo llega a la atalaya de mármol, podrá buscar refugio.",
+    "apenas salen del vado del río, les convendría mirar atrás.",
+    "después de que el grupo llega a la atalaya de mármol, podría buscar refugio.",
+    "si el grupo llegó a la atalaya de mármol, habrá huellas.",
+    "el grupo casi llegó a la atalaya de mármol.",
+    "el grupo no llegó a la atalaya de mármol.",
+  ]) assert.deepEqual(checkTravelNarration(draft, locations, []), { valid: true, covered: new Set() }, draft);
+
+  for (const draft of [
+    "cuando el grupo llegó a la atalaya de mármol, encontró huellas.",
+    "apenas salieron del vado del río, oyeron un grito.",
+    "después de que el grupo llegó a la atalaya de mármol, empezó a llover.",
+  ]) {
+    assert.equal(checkTravelNarration(draft, locations, []).valid, false, draft);
+    assert.equal(checkTravelNarration(draft, locations, travel).valid, true, draft);
+  }
+});
