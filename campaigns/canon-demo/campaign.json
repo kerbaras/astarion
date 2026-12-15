@@ -19,7 +19,8 @@
           "goals": ["Encontrar el calabozo del sur", "Derrotar a la Reina Druida"], "exits": ["gate"], "failForward": ["gate"]
         }, {
           "id": "gate", "name": "El Portal", "entryConditions": [{ "type": "npc_killed", "npcId": "queen" }],
-          "goals": [], "exits": [], "failForward": [], "terminal": true
+          "goals": [], "exits": [], "failForward": [], "terminal": true,
+          "closingNarration": "La Reina Druida cae. El último eco del combate se pierde en el calabozo y, entre las raíces, se abre el portal. Si mirás por el umbral, alcanzás a ver cómo el viento mueve las copas de los Bosques del Sur. Después de todo lo que les costó llegar hasta acá, el camino de vuelta está a un paso."
         }]
       }]
     }]
