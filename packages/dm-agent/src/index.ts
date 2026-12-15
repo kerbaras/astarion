@@ -123,8 +123,10 @@ const openingWeaponNames = new Set(Object.values(WEAPONS).map(({ name }) => open
 const immediateOpeningSuffix = / (?:ahora|en esta ronda)$/u;
 
 function openingDeclaration(text: string) {
-  const input = openingPhrase(text).split(/[.!;]/u, 1)[0].trim();
-  return input && !/[¿?]/u.test(input) && !/\b(?:si|no)\b/u.test(input) ? input : undefined;
+  const normalized = openingPhrase(text);
+  if (/[¿?]|\bo\b/u.test(normalized)) return;
+  const input = normalized.split(/[.!;]/u, 1)[0].trim();
+  return input && !/\b(?:si|no)\b/u.test(input) ? input : undefined;
 }
 
 function namedOpeningTarget(name: string, targets: readonly { id: string; name: string }[]) {

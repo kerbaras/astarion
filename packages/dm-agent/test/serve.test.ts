@@ -456,7 +456,11 @@ test("healing and potions resolve when another hero opens combat first", async (
   assert.ok(resolved.party[2].mp < resolved.party[2].maxMp);
 });
 
-test("text-only opening recovery resolves a declared potion and heal alongside the attack", async (t) => {
+for (const [potion, takesPotion] of [
+  ["Tomo una poción de vida.", true],
+  ["Tomo una poción de vida... ¿o la guardo?", false],
+  ["Tomo una poción de vida; o la guardo.", false],
+] as const) test(`text-only opening recovery only spends a confirmed potion: ${potion}`, async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages, tools) {
       const { actions } = JSON.parse((messages[0] as { text: string }).text);
@@ -476,13 +480,13 @@ test("text-only opening recovery resolves a declared potion and heal alongside t
   await game.act(1, "Voy con ellos.", mira.token);
   await poll(() => game.state(1), ({ turn }) => turn === 2);
   await game.act(2, "Cargo contra la Reina Druida.", tomas.token);
-  await game.act(2, "Tomo una poción de vida.", lena.token);
+  await game.act(2, potion, lena.token);
   await game.act(2, "Uso curar en Tomás.", mira.token);
   const resolved = await poll(() => game.state(2), ({ turn }) => turn === 3);
   assert.deepEqual(audit.filter(({ event, turn, playerId, name }) => event === "tool" && turn === 2 && !playerId
     && ["attack", "use_item", "use_skill"].includes(String(name))).map(({ name, ok }) => [name, ok]),
-  [["attack", true], ["use_item", true], ["use_skill", true]]);
-  assert.equal(resolved.party[1].inventory.consumables.pocion_vida, 0);
+  [["attack", true], ...(takesPotion ? [["use_item", true]] : []), ["use_skill", true]]);
+  assert.equal(resolved.party[1].inventory.consumables.pocion_vida, takesPotion ? 0 : 1);
   assert.ok(resolved.party[2].mp < resolved.party[2].maxMp);
 });
 
