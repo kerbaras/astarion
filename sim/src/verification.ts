@@ -80,7 +80,8 @@ export function verifyCanon(log: readonly CanonEvent[], narrations: readonly Nar
     .filter((event) => event.type === "rule_resolved" && event.payload.action === "check").length;
   const combatActions = log.filter((event) => event.type === "rule_resolved"
     && ["attack", "use_skill"].includes(event.payload.action)).length;
-  const combats = log.filter((event) => event.type === "initiative_set" && !event.payload.order.length).length;
+  const combats = log.filter((event) => event.type === "combat_ended"
+    || (event.type === "initiative_set" && !event.payload.order.length)).length;
   const state = replay(log);
   if (!checks) incomplete.push("No hubo pruebas d20 antes del viaje al calabozo o del combate");
   if (!combatActions || !combats) incomplete.push("No se completó un combate d20");

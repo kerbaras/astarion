@@ -104,7 +104,7 @@ try {
       ],
     });
     assert.equal(initOut.kind, "initiative_rolled");
-    writer.record({ type: "set_initiative", order: initOut.order }, context);
+    writer.record({ type: "start_combat", order: initOut.entries.map(({ id, total }) => ({ id, initiative: total })) }, context);
     transcript.push(
       `Initiative: ${initOut.entries.map((e) => `${e.id}(${e.total})`).join(" -> ")}`,
     );
@@ -116,6 +116,7 @@ try {
       for (const id of initOut.order) {
         if (boss.hp <= 0) break;
         if (id === boss.id) {
+          writer.record({ type: "next_turn" }, context);
           const start = resolveAndLog(writer, {
             kind: "start_turn",
             actor: { actorKind: "monster", sheet: boss },
@@ -154,6 +155,7 @@ try {
         }
 
         let hero = party.get(id)!;
+        writer.record({ type: "next_turn" }, context);
         const start = resolveAndLog(writer, {
           kind: "start_turn",
           actor: { actorKind: "character", sheet: hero },

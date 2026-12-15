@@ -680,7 +680,8 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
     { id: beto.id, isPlayer: true, agi: beto.stats.AGI },
     { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
   ] } }, context);
-  log.record({ type: "set_initiative", order: [ana.id, beto.id, queen.id] }, context);
+  log.record({ type: "start_combat", order: [ana.id, beto.id, queen.id].map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
   log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: ana } } }, context);
   const model = new Script([
     call("request_check", { playerId: "ana", skill: "percibir", dc: 12, reason: "Mirar" }),
@@ -858,7 +859,8 @@ function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca",
     { id: hero.id, isPlayer: true, agi: hero.stats.AGI },
     { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
   ] } }, context);
-  log.record({ type: "set_initiative", order: [hero.id, queen.id] }, context);
+  log.record({ type: "start_combat", order: [hero.id, queen.id].map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
   log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: hero } } }, context);
   return log;
 }
@@ -884,7 +886,8 @@ for (const isBoss of [true, false]) {
       ...["tomas", "mira", "lena"].map((id) => ({ id, isPlayer: true, agi: lena.stats.AGI })),
       { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
     ] } }, context);
-    log.record({ type: "set_initiative", order: ["tomas", "mira", "queen", "lena"] }, context);
+    log.record({ type: "start_combat", order: ["tomas", "mira", "queen", "lena"].map((id, i) => ({ id, initiative: -i })) }, context);
+    for (let turn = 0; turn < 3; turn++) log.record({ type: "next_turn" }, context);
     log.record({
       type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "monster", sheet: queen } },
     }, context);
@@ -1052,10 +1055,12 @@ test("an engaged mage with an action left resolves a staff attack despite an inv
     { id: lena.id, isPlayer: true, agi: lena.stats.AGI },
     { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
   ] });
-  log.record({ type: "set_initiative", order: [lena.id, queen.id] }, context);
+  log.record({ type: "start_combat", order: [queen.id, lena.id].map((id, i) => ({ id, initiative: -i })) }, context);
   const boss = { actorKind: "monster", sheet: queen };
+  log.record({ type: "next_turn" }, context);
   recordRule("start_turn", { actor: boss });
   recordRule("move", { actor: boss, action: "step", targetZone: queen.zone, engageTargetId: lena.id, engageTargetZone: lena.zone });
+  log.record({ type: "next_turn" }, context);
   recordRule("start_turn", { actor: { actorKind: "character", sheet: lena } });
 
   const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
@@ -1325,7 +1330,7 @@ test("the hosted Queen finishes her attacks before advancing even if the model n
   const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
   log.record({ type: "set_sheet", playerId: "ana", sheet: { ...ana, hp: 30, maxHp: 30 } }, context);
   log.record({ type: "set_sheet", playerId: "beto", sheet: { ...ana, id: "beto", name: "Beto" } }, context);
-  log.record({ type: "set_initiative", order: ["ana", "queen", "beto"] }, context);
+  log.record({ type: "join_combat", id: "beto", initiative: -2 }, context);
   const dm = new DmAgent(new Script([
     call("next_turn", {}), say("sigue el combate."),
     call("attack", { attackerId: "queen", targetId: "ana" }),

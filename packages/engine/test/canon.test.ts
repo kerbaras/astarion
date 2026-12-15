@@ -113,7 +113,7 @@ test("replays world flags, party sheets, inventory, XP and session-scoped scene 
   log.push(propose(log, { type: "grant_xp", playerId: "ana", amount: 10 }, first));
   log.push(propose(log, { type: "set_sheet", playerId: "ana", sheet: { name: "Ana", ready: true } }, second));
   log.push(propose(log, { type: "set_scene", sceneId: "first_scene" }, first));
-  log.push(propose(log, { type: "set_initiative", order: ["ana", "queen"] }, first));
+  log.push(propose(log, { type: "start_combat", order: [{ id: "ana", initiative: 14 }, { id: "queen", initiative: 9 }] }, first));
   log.push(propose(log, { type: "set_scene", sceneId: "second_scene" }, second));
   log.push(propose(log, { type: "set_quest", questId: "find_gate", flag: "open" }, second));
   const state = replay(log);
@@ -121,7 +121,10 @@ test("replays world flags, party sheets, inventory, XP and session-scoped scene 
     sheet: { name: "Ana", ready: true }, inventory: new Map([["torch", 2]]), xp: 10,
   });
   assert.equal(state.world.quests.get("find_gate"), "open");
-  assert.deepEqual(state.sessions.get("first"), { sceneId: "first_scene", initiative: ["ana", "queen"] });
+  assert.deepEqual(state.sessions.get("first"), {
+    sceneId: "first_scene", initiative: ["ana", "queen"],
+    combat: { round: 1, actor: null, order: [{ id: "ana", initiative: 14, active: true }, { id: "queen", initiative: 9, active: true }] },
+  });
   assert.deepEqual(state.sessions.get("second"), { sceneId: "second_scene", initiative: [] });
 });
 

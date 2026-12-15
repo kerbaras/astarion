@@ -8,6 +8,8 @@ import type { Draw } from "./rng.js";
 import { answeredRolls, resolveRule } from "./rolls.js";
 import type { RollRecord } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
+import { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
+import type { Combat } from "./turns.js";
 
 type Snapshot = RunStarted["payload"];
 type Location = Snapshot["locations"][number] & { visited: boolean };
@@ -15,7 +17,8 @@ type Faction = Snapshot["factions"][number];
 type Npc = Snapshot["npcs"][number] & { alive: boolean };
 type Sheet = Extract<CanonEvent, { type: "sheet_set" }>["payload"]["sheet"];
 type Player = { sheet: Sheet; inventory: Map<string, number>; xp: number };
-type Session = { sceneId: string | null; initiative: string[] };
+/** `initiative` lists every combatant in turn order, including those who left; `combat` is unset outside combat. */
+type Session = { sceneId: string | null; initiative: string[]; combat?: Combat };
 type DiceRoll = { seq: number; count: number; sides: number; faces: number[]; total: number };
 type QuestFlag = Extract<CanonEvent, { type: "quest_set" }>["payload"]["flag"];
 type TableValue = Snapshot["tables"][number]["entries"][number]["value"];
@@ -255,6 +258,34 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
         throw new Error("Duplicate initiative participant");
       }
       session.initiative = event.payload.order;
+      break;
+    case "combat_started":
+      if (session.combat) throw new Error("A combat is already in progress");
+      session.combat = startCombat(event.payload);
+      session.initiative = session.combat.order.map(({ id }) => id);
+      break;
+    case "turn_started": {
+      if (!session.combat) throw new Error("No combat in progress");
+      const expected = nextTurn(session.combat);
+      if (!isDeepStrictEqual(event.payload, expected)) {
+        throw new Error(`Turn replay mismatch at event ${event.seq}: expected ${expected.actor} in round ${expected.round}`);
+      }
+      session.combat = { ...session.combat, ...expected };
+      break;
+    }
+    case "combatant_joined":
+    case "combatant_left": {
+      if (!session.combat) throw new Error("No combat in progress");
+      session.combat = event.type === "combatant_joined"
+        ? joinCombat(session.combat, event.payload)
+        : leaveCombat(session.combat, event.payload);
+      session.initiative = session.combat.order.map(({ id }) => id);
+      break;
+    }
+    case "combat_ended":
+      if (!session.combat) throw new Error("No combat in progress");
+      delete session.combat;
+      session.initiative = [];
       break;
   }
   if (event.rng.length !== expectedDraws.length) throw new Error(`Wrong RNG draw count at event ${event.seq}`);
