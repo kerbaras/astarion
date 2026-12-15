@@ -25,25 +25,25 @@ export const campaign = parseCampaignPackage({
 type Persona = Extract<D20Proposal, { kind: "create_character" }> & { style: string };
 export const players: Persona[] = [
   {
-    kind: "create_character", id: "kael", name: "Kael", job: "guerrero", startingWeapon: "mandoble",
+    kind: "create_character", id: "kael", name: "Kael", job: "guerrero", gender: "masculino", startingWeapon: "mandoble",
     stats: { FUE: 3, VIT: 2, AGI: 1, PER: 0, INT: -1 },
     trainedSkills: ["atletismo", "intimidar", "supervivencia"],
     style: "cauteloso; protegés al grupo y pensás antes de actuar",
   },
   {
-    kind: "create_character", id: "sora", name: "Sora", job: "asesino", startingWeapon: "daga",
+    kind: "create_character", id: "sora", name: "Sora", job: "asesino", gender: "femenino", startingWeapon: "daga",
     stats: { AGI: 3, PER: 2, VIT: 1, FUE: 0, INT: -1 },
     trainedSkills: ["sigilo", "acrobacia", "percibir"],
     style: "caótica; te mandás con audacia y con humor, pero respetás el turno",
   },
   {
-    kind: "create_character", id: "lyra", name: "Lyra", job: "mago", startingWeapon: "baston",
+    kind: "create_character", id: "lyra", name: "Lyra", job: "mago", gender: "femenino", startingWeapon: "baston",
     stats: { INT: 3, AGI: 2, PER: 1, VIT: 0, FUE: -1 },
     trainedSkills: ["saber_arcano", "investigar", "percibir"],
     style: "callada; hablás poco y preferís mostrar lo que hacés",
   },
   {
-    kind: "create_character", id: "mira", name: "Mira", job: "sanador", startingWeapon: "maza",
+    kind: "create_character", id: "mira", name: "Mira", job: "sanador", gender: "femenino", startingWeapon: "maza",
     stats: { INT: 3, PER: 2, VIT: 1, AGI: 0, FUE: -1 },
     trainedSkills: ["medicina", "persuadir", "percibir"],
     style: "abogada de las reglas; respetás la economía de acciones y pedís que el motor resuelva tus pruebas",

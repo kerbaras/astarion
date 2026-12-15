@@ -1,46 +1,46 @@
 {
   "schemaVersion": 1,
   "id": "canon_demo",
-  "title": "The Southern Gate",
+  "title": "El Portal del Sur",
   "ruleset": { "id": "undecided", "version": "0" },
-  "language": "en",
+  "language": "es",
   "toneNotes": [],
   "contentToAvoid": [],
   "spine": {
     "entryBeatId": "crossroads",
     "acts": [{
       "id": "southbound",
-      "name": "Southbound",
+      "name": "Rumbo al Sur",
       "chapters": [{
         "id": "druid_woods",
-        "name": "The Druid Woods",
+        "name": "El Bosque de los Druidas",
         "beats": [{
-          "id": "crossroads", "name": "Crossroads", "entryConditions": [],
-          "goals": ["Find the southern dungeon"], "exits": ["gate"], "failForward": ["gate"]
+          "id": "crossroads", "name": "Encrucijada", "entryConditions": [],
+          "goals": ["Encontrar el calabozo del sur"], "exits": ["gate"], "failForward": ["gate"]
         }, {
-          "id": "gate", "name": "The Gate", "entryConditions": [],
+          "id": "gate", "name": "El Portal", "entryConditions": [],
           "goals": [], "exits": [], "failForward": [], "terminal": true
         }]
       }]
     }]
   },
   "world": {
-    "regions": [{ "id": "south", "name": "Southern Woods" }],
-    "locations": [{ "id": "crossroads", "name": "Crossroads", "regionId": "south", "x": 0, "y": 0 }],
+    "regions": [{ "id": "south", "name": "Bosques del Sur" }],
+    "locations": [{ "id": "crossroads", "name": "Encrucijada", "regionId": "south", "x": 0, "y": 0 }],
     "slots": [{ "id": "southern_dungeon", "regionId": "south", "tableId": "dungeons", "x": 0, "y": -8 }],
     "travel": [
       { "from": "crossroads", "to": "southern_dungeon" },
       { "from": "southern_dungeon", "to": "crossroads" }
     ]
   },
-  "factions": [{ "id": "druids", "name": "Druids", "attitude": "neutral", "goals": [], "secrets": [] }],
-  "npcs": [{ "id": "queen", "name": "Druid Queen", "factionId": "druids", "locationId": "southern_dungeon", "goals": [], "secrets": [] }],
+  "factions": [{ "id": "druids", "name": "Druidas", "attitude": "neutral", "goals": [], "secrets": [] }],
+  "npcs": [{ "id": "queen", "name": "Reina Druida", "factionId": "druids", "locationId": "southern_dungeon", "goals": [], "secrets": [] }],
   "consequences": [{ "on": "npc_killed", "npcId": "queen", "factionId": "druids", "attitude": "hostile" }],
   "tables": [{
     "id": "dungeons",
     "entries": [
-      { "weight": 1, "value": { "name": "Rootbound Vault" } },
-      { "weight": 3, "value": { "name": "Moss Gate" } }
+      { "weight": 1, "value": { "name": "Bóveda de Raíces" } },
+      { "weight": 3, "value": { "name": "Puerta del Musgo" } }
     ]
   }],
   "encounters": [],

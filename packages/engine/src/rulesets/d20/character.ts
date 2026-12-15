@@ -98,6 +98,7 @@ export function createCharacter(
     id: proposal.id,
     name: proposal.name,
     job: proposal.job,
+    ...(proposal.gender && { gender: proposal.gender }),
     level: 1,
     xp: 0,
     stats: { ...proposal.stats },

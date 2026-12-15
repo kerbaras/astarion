@@ -4,6 +4,7 @@ import {
   CONDITIONS,
   CONSUMABLE_IDS,
   DIFFICULTIES,
+  GENDERS,
   JOB_IDS,
   MAX_LEVEL,
   MAX_STAT,
@@ -24,6 +25,7 @@ export const weaponIdSchema = z.enum(WEAPON_IDS);
 export const armorIdSchema = z.enum(ARMOR_IDS);
 export const consumableIdSchema = z.enum(CONSUMABLE_IDS);
 export const jobIdSchema = z.enum(JOB_IDS);
+export const genderSchema = z.enum(GENDERS);
 export const monsterRankIdSchema = z.enum(MONSTER_RANK_IDS);
 
 export const statBlockSchema = z.strictObject({
@@ -64,6 +66,7 @@ export const characterSheetSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   job: jobIdSchema,
+  gender: genderSchema.optional(),
   level: z.int().min(MIN_LEVEL).max(MAX_LEVEL),
   xp: z.int().nonnegative(),
   stats: statBlockSchema,
@@ -127,6 +130,7 @@ export const createCharacterProposalSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   job: jobIdSchema,
+  gender: genderSchema.optional(),
   stats: statBlockSchema,
   trainedSkills: z.array(skillIdSchema).length(3),
   startingWeapon: weaponIdSchema,

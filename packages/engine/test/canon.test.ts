@@ -103,7 +103,7 @@ test("new runs can roll a different dungeon, but different seeds never move the 
     variants.add(dungeon.name);
     assert.deepEqual([dungeon.x, dungeon.y], [0, -8]);
   }
-  assert.deepEqual(variants, new Set(["Moss Gate", "Rootbound Vault"]));
+  assert.deepEqual(variants, new Set(["Puerta del Musgo", "Bóveda de Raíces"]));
 });
 
 test("replays world flags, party sheets, inventory, XP and session-scoped scene and initiative", () => {

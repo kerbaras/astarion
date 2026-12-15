@@ -30,7 +30,8 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
     const { gameId } = await request("/games", 201, { size }, hostToken);
     const path = `/games/${gameId}`;
     return {
-      join: (name: string, job: string, status = 201) => request(path + "/join", status, { name, job }),
+      join: (name: string, job: string, status = 201, gender?: string) =>
+        request(path + "/join", status, { name, job, ...(gender && { gender }) }),
       state: (after = 0) => request(path + `?after=${after}`, 200),
       act: (turn: number, text: string, token?: string, status = 202) =>
         request(path + "/actions", status, { turn, text }, token),
@@ -73,6 +74,11 @@ test("three seats share actions and incremental narration without sharing player
   assert.equal(initial.phase, "waiting");
   assert.deepEqual(initial.eligible, [first.playerId, second.playerId, third.playerId]);
   assert.equal(initial.narration[0].cursor, 1);
+  assert.equal(
+    initial.narration[0].text,
+    "El grupo se reúne en Encrucijada. Hacia el sur, entre los árboles, se esconde un calabozo. ¿Qué hacen?",
+  );
+  assert.doesNotMatch(initial.narration[0].text, /\[\[|\]\]/);
   assert.deepEqual(initial.party.map(({ job }: { job: string }) => job), ["guerrero", "mago", "sanador"]);
 
   await game.act(1, "Escucho.", third.token);
@@ -190,4 +196,22 @@ test("initiative accepts only the current hero and the DM takes monster turns", 
   assert.equal(finished.combat.currentActor, current.playerId);
   assert.ok(finished.narration.every(({ kind }: { kind: string }) => kind === "table"));
   assert.match(finished.narration.at(-1).text, /inactividad/);
+});
+
+test("join capitalizes lowercase character names, stores optional gender, and resolves opening markup in Spanish", async (t) => {
+  const { create } = await setup(t, { async generate() { return { text: "[[hero_1]] y [[hero_2]] observan [[crossroads]]." }; } });
+  const game = await create(2);
+  await game.join("mira", "sanador", 201, "femenino");
+  await game.join("tomás", "guerrero", 201, "masculino");
+  const initial = await game.state();
+  assert.deepEqual(
+    initial.party.map(({ name, gender }: { name: string; gender?: string }) => ({ name, gender })),
+    [{ name: "Mira", gender: "femenino" }, { name: "Tomás", gender: "masculino" }],
+  );
+  assert.equal(
+    initial.narration[0].text,
+    "El grupo se reúne en Encrucijada. Hacia el sur, entre los árboles, se esconde un calabozo. ¿Qué hacen?",
+  );
+  assert.equal(initial.locations.find(({ id }: { id: string }) => id === "crossroads")?.name, "Encrucijada");
+  assert.equal(initial.npcs.find(({ id }: { id: string }) => id === "queen")?.name, "Reina Druida");
 });

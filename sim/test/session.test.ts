@@ -132,7 +132,7 @@ test("canon verification checks narration against the generated dungeon name and
     const narrations = [
       { narration: "Los druidas son neutrales.", lastSeq: death.seq - 1 },
       { narration: `Ves ${dungeon.name} al sur. Podés volver hacia el norte.`, lastSeq: death.seq },
-      { narration: "Los Druids son hostiles. Tus aliados descansan.", lastSeq: death.seq },
+      { narration: "Los Druidas son hostiles. Tus aliados descansan.", lastSeq: death.seq },
       { narration: `${dungeon.name} queda hacia el norte.`, lastSeq: death.seq },
       { narration: "El calabozo del sur se encuentra al norte.", lastSeq: death.seq },
       { narration: "Después de la pelea, los druidas siguen siendo pacíficos.", lastSeq: death.seq },

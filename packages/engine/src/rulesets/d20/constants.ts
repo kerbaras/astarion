@@ -176,6 +176,16 @@ export const CONSUMABLES: Record<ConsumableId, ConsumableSpec> = {
 export const JOB_IDS = ["guerrero", "asesino", "mago", "sanador"] as const;
 export type JobId = (typeof JOB_IDS)[number];
 
+export const GENDERS = ["femenino", "masculino", "neutro"] as const;
+export type Gender = (typeof GENDERS)[number];
+
+export const JOB_LABELS: Record<JobId, Record<Gender, string>> = {
+  guerrero: { femenino: "guerrera", masculino: "guerrero", neutro: "guerrere" },
+  asesino: { femenino: "asesina", masculino: "asesino", neutro: "asesine" },
+  mago: { femenino: "maga", masculino: "mago", neutro: "mague" },
+  sanador: { femenino: "sanadora", masculino: "sanador", neutro: "sanadore" },
+};
+
 export type JobSkillSpec = {
   readonly id: string;
   readonly name: string;
