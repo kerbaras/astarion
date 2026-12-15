@@ -442,6 +442,8 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
   };
 
   let state = await game.state();
+  assert.equal(state.phase, "waiting");
+  assert.deepEqual(state.factions, [{ id: "druids", name: "Druids", attitude: "neutral" }]);
   traceStep("2. Defeat the guard: both heroes earn 25 XP and 1 coin");
   state = await round(state, "Desafiar al guardia.");
   state = await win(state);
@@ -451,10 +453,12 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
   });
   const mageBefore = state.party[0];
   assert.ok(mageBefore.mp < mageBefore.maxMp, "the mage must spend MP before resting");
+  assert.equal(mageBefore.mp, 9);
   traceStep("3. Take a short rest: recover the mage's spent MP");
   state = await round(state, "Descanso.");
   await t.test("a short rest restores MP without granting another combat reward", () => {
     assert.equal(state.party[0].mp, Math.min(mageBefore.maxMp, mageBefore.mp + Math.floor(mageBefore.maxMp / 2)));
+    assert.equal(state.party[0].mp, 10);
     assert.equal(state.party[0].xp, mageBefore.xp);
     assert.equal(state.party[0].inventory.coins, mageBefore.inventory.coins);
   });
@@ -466,6 +470,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.equal(queen.id, "queen");
     assert.equal(queen.rank, "E");
     assert.equal(queen.isBoss, true);
+    assert.equal(queen.hp, 60);
     assert.equal(queen.maxHp, 60);
   });
   traceStep("5. Defeat the Queen: finish at gate with the druids hostile");
