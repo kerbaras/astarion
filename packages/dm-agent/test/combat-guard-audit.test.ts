@@ -175,3 +175,14 @@ test("party travel plans do not cover the recorded arrival", () => {
   assert.equal(result.text, draft);
   assert.deepEqual([...result.covered], []);
 });
+
+test("subjectless party arrivals preserve exploration clues at the recorded destination", () => {
+  for (const phrase of ["Al llegar", "Llegando"]) {
+    const draft = `${phrase} a [[southern_dungeon]], descubren huellas frescas.`;
+    const result = filterCombatProse(draft, partyArrival);
+    assert.equal(result.text, draft);
+    assert.deepEqual([...result.covered], [0]);
+    assert.equal(filterCombatProse(draft.replace("southern_dungeon", "crossroads"), partyArrival).text, "");
+    assert.equal(filterCombatProse(draft.replace("descubren", "la [[queen]] descubre"), partyArrival).text, "");
+  }
+});
