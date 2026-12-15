@@ -9,6 +9,7 @@ import { replay } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
+import { guardNarration } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
 import { startTextSession, textSnapshot } from "../src/text-session.js";
@@ -639,6 +640,32 @@ test("d20 guard rejects lowercase literal hero names, hero IDs, and misgendered 
   assert.match(retryFeedback, /Lena/);
   assert.match(retryFeedback, /hero_1/);
   assert.match(retryFeedback, /sanadora/);
+});
+
+test("guardNarration checks gender per named hero, allows NPC job titles, and validates neutral heroes", () => {
+  const mixed = new Map([
+    ["hero_1", { id: "hero_1", name: "Mira", job: "sanador" as const, gender: "femenino" as const, allowLiteralName: true }],
+    ["hero_2", { id: "hero_2", name: "Beto", job: "sanador" as const, gender: "masculino" as const }],
+    ["hero_3", { id: "hero_3", name: "Ana", job: "guerrero" as const, gender: "femenino" as const }],
+    ["npc_1", { id: "npc_1", name: "Galdor" }],
+  ]);
+  const badPaired = guardNarration("el sanador [[hero_1]] cura a [[hero_2]].", mixed, new Set());
+  assert.match(badPaired.error ?? "", /hero_1.*sanadora/);
+
+  const okNpc = guardNarration("un guerrero del bosque y el guerrero [[npc_1]] saludan a [[hero_3]].", mixed, new Set());
+  assert.deepEqual(okNpc, { text: "Un guerrero del bosque y el guerrero Galdor saludan a Ana." });
+
+  const neutral = new Map([
+    ["hero_1", { id: "hero_1", name: "Alex", job: "sanador" as const, gender: "neutro" as const }],
+  ]);
+  const badNeutralMasc = guardNarration("el sanador avanza en silencio.", neutral, new Set());
+  assert.match(badNeutralMasc.error ?? "", /sanadore/);
+
+  const badNeutralFem = guardNarration("la sanadora [[hero_1]] prepara la maza.", neutral, new Set());
+  assert.match(badNeutralFem.error ?? "", /sanadore/);
+
+  const okNeutral = guardNarration("[[hero_1]] avanza en silencio.", neutral, new Set());
+  assert.deepEqual(okNeutral, { text: "Alex avanza en silencio." });
 });
 
 test("d20 boss spreads multi-attacks across standing heroes in its zone", async () => {
