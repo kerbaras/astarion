@@ -391,7 +391,7 @@ export function resolveD20Tool(
     return actor;
   };
   const engaged = (a: string, b: string) => engagedWith(combat.engagements, a, b);
-  const actOn = (actorId: string, targetId?: string) => {
+  const actOn = (actorId: string, targetId: string | undefined, attacks: boolean) => {
     const actor: Combatant = active ? ready(actorId, "action") : { actorKind: "character", sheet: character(actorId) };
     const target: Combatant | null = !targetId ? null
       : active ? combatant(targetId) : { actorKind: "character", sheet: character(targetId) };
@@ -399,7 +399,7 @@ export function resolveD20Tool(
       actor, target,
       ...(active && target && {
         ...(engagedForAttack(combat, actorId, target.sheet.id) && { engaged: true }),
-        ...(combat.dodging.has(target.sheet.id) && { disadvantage: true }),
+        ...(attacks && combat.dodging.has(target.sheet.id) && { disadvantage: true }),
       }),
     };
   };
@@ -617,12 +617,13 @@ export function resolveD20Tool(
       const { actorId, abilityId, targetId, stat } = combatTools.act.schema.parse(input);
       const preset = registeredPresets(log).get(abilityId);
       if (!preset) throw new Error(`No hay una habilidad con ID ${abilityId}`);
-      event = resolve({ kind: "act", ...actOn(actorId, targetId), preset, ...(stat && { stat }) });
+      event = resolve({ kind: "act", ...actOn(actorId, targetId, preset.roll?.kind === "attack"), preset, ...(stat && { stat }) });
       break;
     }
     case "improvise": {
       const { actorId, targetId, ...improvised } = combatTools.improvise.schema.parse(input);
-      event = resolve({ kind: "improvise", ...actOn(actorId, targetId), improvisation: toImprovisation(improvised) });
+      const improvisation = toImprovisation(improvised);
+      event = resolve({ kind: "improvise", ...actOn(actorId, targetId, improvisation.roll?.kind === "attack"), improvisation });
       break;
     }
     case "register_ability": {

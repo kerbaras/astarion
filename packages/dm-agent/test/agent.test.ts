@@ -1452,3 +1452,20 @@ test("a registered ability aimed at an enemy opens combat in a shared round", as
   assert.equal(acted?.type, "rule_resolved");
   assert.equal((acted.payload.outcome as { kind: string }).kind, "acted");
 });
+
+test("a dodging target imposes disadvantage on attacks, not on checks against it", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const glare = { id: "mirada", name: "Mirada feroz", target: "enemy", roll: "check", stat: "PER", difficulty: "media", condition: "asustado" };
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), call("dodge", { actorId: "queen" }), call("next_turn", {}), say("la reina se cubre."),
+    call("register_ability", glare),
+    call("act", { actorId: "ana", abilityId: "mirada", targetId: "queen" }),
+    say("la mirás fijo."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  assert.ok(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.dodging.includes("queen"));
+  await dm.turn({ ...player, mode: "combate", text: "Le clavo una mirada feroz a la reina." });
+  const acted = resolvedRule(log, "act");
+  assert.equal(acted?.type, "rule_resolved");
+  assert.equal(acted.payload.args.disadvantage, undefined);
+});
