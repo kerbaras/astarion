@@ -304,6 +304,55 @@ test("a charge and a spell resolve in the shared round that starts combat", asyn
   assert.doesNotMatch(resolved.narration.map(({ text }: { text: string }) => text).join(" "), /desean iniciar|Iniciativa:/i);
 });
 
+test("a dodge declared before a hostile tool call applies in the combat opening", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      if (messages.length === 1) return { calls: [
+        { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "dodge", name: "dodge", args: { actorId: "hero_3" } },
+        { id: "approach", name: "combat_move", args: { actorId: "hero_1", action: "step", targetZone: "cuerpo_a_cuerpo" } },
+        { id: "attack", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
+      ] };
+      return { text: "[[hero_1]] ataca mientras [[hero_2]] observa y [[hero_3]] se prepara para esquivar." };
+    },
+  });
+  const game = await create(3);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  const third = await game.join("Mira", "sanador");
+  await game.act(1, "Viajo al sur y cargo contra la reina.", first.token);
+  await game.act(1, "Observo.", second.token);
+  await game.act(1, "Me quedo atrás, a la defensiva.", third.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.deepEqual(audit.filter(({ event, playerId, name }) =>
+    event === "tool" && !playerId && ["start_combat", "dodge", "attack"].includes(String(name)))
+    .map(({ name, ok }) => [name, ok]), [["start_combat", true], ["dodge", true], ["attack", true]]);
+  assert.deepEqual(resolved.combat.dodging, [third.playerId]);
+});
+
+test("a prepared dodge without a fight is explained without an engine rejection", async (t) => {
+  const { create } = await setup(t, {
+    async generate(_system, messages, tools) {
+      if (messages.length === 1) return { calls: [{ id: "dodge", name: "dodge", args: { actorId: "hero_2" } }] };
+      return tools.length ? { text: "[[hero_1]] observa y [[hero_2]] espera." } : {
+        text: `[[hero_1]] observa y [[hero_2]] se mantiene alerta. ${messages.some((message) =>
+          message.role === "user" && message.text.includes("No hay ningún ataque que esquivar."))
+          ? "no hay ningún ataque que esquivar." : "la maniobra queda sin resolver."}`,
+      };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Mira", "sanador");
+  await game.act(1, "Observo el camino.", first.token);
+  await game.act(1, "Me quedo atrás, a la defensiva.", second.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(resolved.combat.active, false);
+  const narration = resolved.narration.map(({ text }: { text: string }) => text).join(" ");
+  assert.match(narration, /no hay ningún ataque que esquivar/i);
+  assert.doesNotMatch(narration, /no hay un combate activo|no es el turno/i);
+});
+
 test("healing and potions resolve when another hero opens combat first", async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages) {

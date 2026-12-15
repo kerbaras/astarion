@@ -132,6 +132,9 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
   if (/no podés viajar durante un combate/i.test(error)) {
     return advice("El enfrentamiento impide que el grupo se marche.", "Podés buscar una posición segura acá.");
   }
+  if (/no hay un combate activo para esquivar/i.test(error)) {
+    return advice("No hay ningún ataque que esquivar.", "Podés mantenerte alerta.");
+  }
   if (/not enough MP/i.test(error)) {
     return advice("No te queda energía para ese conjuro.", "Probá un ataque que no dependa de la magia.");
   }
@@ -358,6 +361,7 @@ export class DmAgent {
       && (!managedActor || name !== "start_combat") && (!holdPosition || name !== "combat_move"));
     let pendingCombat: ToolCall | undefined;
     let opening = false;
+    let openingResultsReady = false;
     let openingOrder: string[] = [];
     const openedWith = new Set<string>();
     const openingMoves = new Set<string>();
@@ -509,7 +513,26 @@ export class DmAgent {
       if (result.ok) used.add(actorId);
       return result;
     };
+    const reportOpeningManeuvers = (maneuvers: typeof preparedManeuvers) => {
+      const results = maneuvers.map(({ call, actorId }) => {
+        const result: ToolResult = opening ? executeOpeningAction(call, actorId)
+          : { ok: false, error: "No hay un combate activo para esquivar" };
+        trace?.(call, result);
+        if (result.ok) return { actorId, name: call.name, ok: true, event: result.event };
+        const obstacle = describeRejection(result.error, combatNow().combat);
+        rejections.set(result.error, obstacle);
+        return { actorId, name: call.name, ok: false, error: obstacle };
+      });
+      messages.push({ role: "user", text: `Resultados definitivos de la apertura: ${JSON.stringify(results)}` });
+      openingResultsReady = true;
+    };
+    const needsOpeningResolution = () => !openingResultsReady
+      && (openingTargets.size > 0 || preparedManeuvers.some(({ call }) => call.name === "dodge"));
     const resolveOpening = () => {
+      if (!openingTargets.size) {
+        reportOpeningManeuvers(preparedManeuvers.filter(({ call }) => call.name === "dodge"));
+        return;
+      }
       const { party } = combatNow();
       const participants = [...new Set([
         ...party.filter(({ deathSaves }) => !deathSaves.dead).map(({ id }) => id),
@@ -529,21 +552,13 @@ export class DmAgent {
       opening = true;
       openingOrder = combatNow().combat.initiative;
       pendingCombat = undefined;
-      const results = preparedManeuvers.map(({ call, actorId }) => {
-        const result = executeOpeningAction(call, actorId);
-        trace?.(call, result);
-        if (result.ok) return { actorId, name: call.name, ok: true, event: result.event };
-        const obstacle = describeRejection(result.error, combatNow().combat);
-        rejections.set(result.error, obstacle);
-        return { actorId, name: call.name, ok: false, error: obstacle };
-      });
-      messages.push({ role: "user", text: `Resultados definitivos de la apertura: ${JSON.stringify(results)}` });
+      reportOpeningManeuvers(preparedManeuvers);
     };
     const toolRounds = 6;
     let actionReminder = false;
     for (let round = 0; round <= toolRounds; round++) {
-      if (round === toolRounds && openingTargets.size) resolveOpening();
-      const narrationOnly = opening || round === toolRounds;
+      if (round === toolRounds && needsOpeningResolution()) resolveOpening();
+      const narrationOnly = openingResultsReady || round === toolRounds;
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
@@ -578,11 +593,12 @@ export class DmAgent {
               const move = call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
               const item = call.name === "use_item" ? combatTools.use_item.schema.safeParse(call.args).data : undefined;
               const revive = call.name === "medicina_revive" ? combatTools.medicina_revive.schema.safeParse(call.args).data : undefined;
-              const actorId = (skill ?? move ?? item)?.actorId ?? revive?.healerId;
+              const dodge = call.name === "dodge" ? combatTools.dodge.schema.safeParse(call.args).data : undefined;
+              const actorId = (skill ?? move ?? item ?? dodge)?.actorId ?? revive?.healerId;
               if (attack) result = prepareOpeningAction(call, attack.attackerId, attack.targetId);
               else if (skill?.targetId && !canon20?.party.some(({ id }) => id === skill.targetId)) {
                 result = prepareOpeningAction(call, skill.actorId, skill.targetId);
-              } else if (actorId && (move || openingTargets.size)) result = prepareOpeningAction(call, actorId);
+              } else if (actorId && (move || dodge || openingTargets.size)) result = prepareOpeningAction(call, actorId);
               else result = this.#execute(call, confirmedDeath, actingPlayers);
             } else {
               result = this.#execute(call, confirmedDeath, actingPlayers);
@@ -602,7 +618,7 @@ export class DmAgent {
         }
         continue;
       }
-      if (openingTargets.size) {
+      if (needsOpeningResolution() && !narrationOnly) {
         resolveOpening();
         continue;
       }
