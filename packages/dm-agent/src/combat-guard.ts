@@ -36,7 +36,7 @@ function coordinatedTravelSubject(lead: string): string | undefined {
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|trastabill\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = (text: string) => /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u.test(text) || backstep.test(text);
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
-const impact = /\b(?:impact\w*|aciert\w*|acertas|alcanza\w*|asesta\w*|hiere\w*|herid\w*|sangr\w*|grun\w* de dolor|(?:caus|inflig|sufr|recib)\w* (?:\d+ (?:puntos? de )?)?dano)\b/u;
+const impact = /\b(?:impact\w*|conect\w*|hund\w*|clav\w*|aciert\w*|acertas|alcanza\w*|asesta\w*|hiere\w*|herid\w*|sangr\w*|grun\w* de dolor|(?:caus|inflig|sufr|recib)\w* (?:\d+ (?:puntos? de )?)?dano)\b/u;
 const missed = /\b(?:fall[aoe]\w*|err(?:a|an|as|o|aron|ando|aste)|no (?:\w+ ){0,3}(?:impact\w*|alcanz\w*|acert\w*|atacar)|(?:golpe|ataque|proyectil) no llega|(?:se|lo|la) desvi\w*|(?:antes de|sin) (?:lograr )?(?:impactar\w*|hacer dano))\b/u;
 const deathSave = /\b(?:salvacion contra la muerte|tirada de salvacion|fallos? (?:mas|acumulados))\b/u;
 const dead = /\b(?:muere\w*|murio|muerte|fallec\w*|sin (?:senales de )?vida|vida se (?:desvanec\w*|extingu\w*))\b/u;
@@ -55,6 +55,10 @@ const conditions: readonly [ConditionId, RegExp][] = [
   ["asustado", /\b(?:asust\w*|aterroriz\w*|atemoriz\w*|paraliz\w* de miedo)\b/u],
 ];
 
+const consequence = /^(?:(?:y|e)\s+)?(?:\p{L}+mente\s+)?(?!(?:cuando|mando|comando|bando|blando|contrabando)\b)(\p{L}+?)(?:ando|iendo|yendo)((?:me|te|se|nos)?(?:l[aeo]s?)?)\b/u;
+const causative = /^(?:dej|hac|provoc|caus|logr|oblig|forz|pon|volv|convirt|impid)$/u;
+const conjured = /(?<!\bsangre )\bque (?:se )?(?:brot|surg|emerg|aparec|materializ|alz|levant|form|despleg|interpon)\w*|\bde la nada\b/u;
+const clauseSeparator = /(\s*[,;]\s*|\s+(?:y|e)\s+)/u;
 const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
 const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
@@ -98,12 +102,51 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     ...(addressedId ? [addressedId] : []),
   ]);
   const covered = new Set<number>();
+  const canonical = (segment: string) => normalize(segment).replace(/\[\[([^\]\n]+)\]\]/gu, (reference, name: string) => {
+    if (combatants.has(name)) return reference;
+    const aliases = state.filter((actor) => normalize(actor.name) === name);
+    return aliases.length === 1 ? `[[${aliases[0].id}]]` : reference;
+  });
+  const checkableClaims = [zoneLabel, deathSave, movementDenied, impact, missed, dead, stabilized, newlyDowned, downed, healing, dodge, motion, backstep, forcedMovement,
+    casting, damageAmount, healthLost, ...conditions.map(([, pattern]) => pattern)];
+  const combatantNames = state.flatMap(({ name, role }) => [normalize(name), ...(role ? [normalize(role)] : [])]);
+  const namesCombatant = (clause: string) => [...clause.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].some(([, id]) => combatants.has(id))
+    || combatantNames.some((name) => new RegExp(`(?<!\\p{L})${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?!\\p{L})`, "u").test(clause));
+  const recordedSkills = outcomes.flatMap((outcome) => outcome.kind === "skill_used"
+    ? [`[[${outcome.skillId}]]`, ...(outcome.skillId in JOB_SKILLS ? [normalize(JOB_SKILLS[outcome.skillId].name)] : [])] : []);
+  // A consequence clause acting on a combatant must make a claim the checks in keep() can verify against canon.
+  const unrecordedEffect = (clause: string, head: boolean) => {
+    if (conjured.test(clause) && !recordedSkills.some((skill) => clause.includes(skill))) return true;
+    const gerund = head ? null : consequence.exec(clause);
+    if (!gerund || !(causative.test(gerund[1]) || /l[aeo]s?$/u.test(gerund[2]) || namesCombatant(clause))) return false;
+    return !checkableClaims.some((claim) => clause.search(claim) >= 0);
+  };
+  const prune = (segment: string) => {
+    const [body, terminal] = /^(.*?)([.!?…]*)$/su.exec(segment)!.slice(1);
+    const [head, ...rest] = body.split(clauseSeparator);
+    const clauses = [{ separator: "", text: head }];
+    for (let index = 0; index < rest.length; index += 2) {
+      const [separator, text] = [rest[index], rest[index + 1]];
+      if (/[,;]/u.test(separator) || consequence.test(canonical(text))) clauses.push({ separator, text });
+      else clauses[clauses.length - 1].text += separator + text;
+    }
+    if (unrecordedEffect(canonical(clauses[0].text), true)) return undefined;
+    let kept = clauses[0].text;
+    let dropped = 0;
+    let carried: string | undefined;
+    for (const { separator, text } of clauses.slice(1)) {
+      if (unrecordedEffect(canonical(text), false)) {
+        dropped++;
+        carried ??= separator;
+        continue;
+      }
+      kept += (carried && /[,;]/u.test(carried) ? carried : separator) + text;
+      carried = undefined;
+    }
+    return { text: kept + terminal, dropped };
+  };
   const keep = (segment: string) => {
-    const line = normalize(segment).replace(/\[\[([^\]\n]+)\]\]/gu, (reference, name: string) => {
-      if (combatants.has(name)) return reference;
-      const aliases = state.filter((actor) => normalize(actor.name) === name);
-      return aliases.length === 1 ? `[[${aliases[0].id}]]` : reference;
-    });
+    const line = canonical(segment);
     const movementClaim = line.replace(generalCombatPressure, "").replace(attemptedMovement, "").replace(/\bzona (?:mas )?alejad[ao]\b/gu, "");
     if (zoneLabel.test(line) || deathSave.test(line) || movementDenied.test(line.replace(generalCombatPressure, ""))) return false;
     const refs = [...line.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].map((match) => match[1]);
@@ -256,11 +299,16 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   const sentences = draft.trim().split(/(?<=[.!?…])\s+|\n+/u);
   const safe: string[] = [];
   let gap: boolean = false;
+  let clipped = 0;
   for (const sentence of sentences) {
     const segment: string = gap ? sentence.replace(leadingConnector, "") : sentence;
     if (gap && implicitSubject.test(normalize(segment))) continue;
-    gap = !keep(segment);
-    if (!gap) safe.push(segment);
+    const pruned = prune(segment);
+    gap = !pruned || !keep(pruned.text);
+    if (!pruned || gap) continue;
+    safe.push(pruned.text);
+    clipped += pruned.dropped;
   }
-  return { text: safe.length === sentences.length ? draft : safe.join(" ").trim(), removed: sentences.length - safe.length, covered };
+  const removed = sentences.length - safe.length + clipped;
+  return { text: removed ? safe.join(" ").trim() : draft, removed, covered };
 }
