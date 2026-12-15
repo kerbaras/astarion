@@ -11,7 +11,9 @@ const arrival = /\b(?:(?:han? |habian? )llegado|lleg(?:a|an|o|aron)|alcanz(?:a|a
 const viaRoute = /^\s*(?:(?:por|en|hacia|al|a)\s+(?:(?:el|la|un|una)\s+)?(?:sendero|senda|camino|sur|norte|este|oeste)\b|\s*[.!?]|$)/u;
 const arrivalComplement = /^(?:(?:al?|en|hasta|ante|de|frente a|delante de)\s+)?(?:(?:el |la |los |las )?(?:entrada|umbral|puertas?|ruinas?|muros?)\s+d(?:e|el)\s+)?/u;
 const article = /^(?:el|la|los|las)\s+/u;
-const hypothetical = /\b(?:si|cuando|cuando por fin|apenas|antes de que|despues de que|no|casi)(?:\s+(?!y\b|pero\b)[\p{L}]+){0,5}\s+$/u;
+const nonActual = /\b(?:si|no|casi)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
+const temporal = /\b(?:cuando|cuando por fin|apenas|antes de que|despues de que)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
+const pastTravel = /\b(?:(?:abandon|dej|intern|adentr|encamin|desplaz|lleg|alcanz|entr|ingres|avanz|cruz)(?:o|aron)|(?:sal|part|emprend)(?:io|ieron)|(?:han?|habian?) llegado)\b/u;
 
 export function checkTravelNarration(draft: string, locations: readonly TravelLocation[], travel: readonly RecordedTravel[]) {
   const aliases = locations.flatMap(({ id, name }) => [`[[${id}]]`, id, name].map((alias) => ({
@@ -27,7 +29,8 @@ export function checkTravelNarration(draft: string, locations: readonly TravelLo
   for (const clause of narration.split(/[.!?;\n]/u)) {
     for (const [pattern, kind] of [[departure, "from"], [routeDeparture, "route"], [arrival, "to"]] as const) {
       for (const match of clause.matchAll(pattern)) {
-        if (hypothetical.test(clause.slice(0, match.index))) continue;
+        const lead = clause.slice(0, match.index);
+        if (nonActual.test(lead) || (temporal.test(lead) && !pastTravel.test(match[0]))) continue;
         const following = clause.slice(match.index + match[0].length);
         if (kind === "route") {
           const destination = locationAt(following.trimStart().replace(/^(?:al?|en|hacia)\s+/u, ""));

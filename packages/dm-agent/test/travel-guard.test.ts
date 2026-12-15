@@ -45,3 +45,23 @@ test("directions and preparations do not claim travel", () => {
     "una bandada sale de entre las ramas.",
   ]) assert.deepEqual(checkTravelNarration(draft, locations, []), { valid: true, covered: new Set() }, draft);
 });
+
+test("temporal clauses distinguish completed trips from future or conditional trips", () => {
+  for (const draft of [
+    "cuando el grupo llega a la atalaya de mármol, podrá buscar refugio.",
+    "apenas salen del vado del río, les convendría mirar atrás.",
+    "después de que el grupo llega a la atalaya de mármol, podría buscar refugio.",
+    "si el grupo llegó a la atalaya de mármol, habrá huellas.",
+    "el grupo casi llegó a la atalaya de mármol.",
+    "el grupo no llegó a la atalaya de mármol.",
+  ]) assert.deepEqual(checkTravelNarration(draft, locations, []), { valid: true, covered: new Set() }, draft);
+
+  for (const draft of [
+    "cuando el grupo llegó a la atalaya de mármol, encontró huellas.",
+    "apenas salieron del vado del río, oyeron un grito.",
+    "después de que el grupo llegó a la atalaya de mármol, empezó a llover.",
+  ]) {
+    assert.equal(checkTravelNarration(draft, locations, []).valid, false, draft);
+    assert.equal(checkTravelNarration(draft, locations, travel).valid, true, draft);
+  }
+});
