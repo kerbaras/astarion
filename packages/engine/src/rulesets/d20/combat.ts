@@ -179,17 +179,23 @@ function applyHealingToCharacter(character: CharacterSheet, amount: number): { c
   if (character.deathSaves.dead) {
     throw new Error("Cannot heal a dead character");
   }
+  if (character.caido) {
+    return {
+      character: {
+        ...character,
+        hp: 1,
+        caido: false,
+        deathSaves: { successes: 0, failures: 0, stabilized: false, dead: false },
+      },
+      healed: Math.max(0, 1 - character.hp),
+    };
+  }
   const effective = Math.max(1, amount);
   const nextHp = Math.min(character.maxHp, character.hp + effective);
-  const woke = character.caido && nextHp > 0;
   return {
     character: {
       ...character,
       hp: nextHp,
-      caido: woke ? false : character.caido,
-      deathSaves: woke
-        ? { successes: 0, failures: 0, stabilized: false, dead: false }
-        : { ...character.deathSaves },
     },
     healed: nextHp - character.hp,
   };

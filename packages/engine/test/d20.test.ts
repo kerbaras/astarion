@@ -406,7 +406,19 @@ test("attacks, crits, signature skills, potions, conditions, Caído death saves,
   assert.equal(revived.target.caido, false);
   assert.equal(revived.target.deathSaves.failures, 0);
 
-  // Curar heals 1d8 + INT
+  // Curar on a Caído ally wakes them with 1 HP (per rules.md)
+  const wokeByHeal = d20Ruleset.resolve({
+    kind: "use_skill",
+    actor: sanador,
+    skillId: "curar",
+    target: { actorKind: "character", sheet: (fail2.actor as { actorKind: "character"; sheet: CharacterSheet }).sheet },
+  }, scriptedDraw([8]));
+  assert.equal(wokeByHeal.kind, "skill_used");
+  assert.equal(wokeByHeal.target?.sheet.hp, 1);
+  assert.equal((wokeByHeal.target as { actorKind: "character"; sheet: CharacterSheet }).sheet.caido, false);
+  assert.equal(wokeByHeal.healed, 1);
+
+  // Curar heals 1d8 + INT on a standing ally
   const healed = d20Ruleset.resolve({
     kind: "use_skill",
     actor: sanador,
