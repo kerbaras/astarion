@@ -37,6 +37,7 @@ const beatSchema = z.strictObject({
     text, z.strictObject({ type: z.literal("npc_killed"), npcId: idSchema }),
   ])), goals: z.array(text),
   exits: z.array(idSchema), failForward: z.array(idSchema), terminal: z.boolean().optional(),
+  closingNarration: text.optional(),
 });
 
 export const campaignPackageSchema = z.strictObject({

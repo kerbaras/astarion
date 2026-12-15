@@ -6,6 +6,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { resolveD20Tool } from "./d20.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
+import { findBeat } from "./spine.js";
 import { loadDemoCampaign } from "./text-session.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
@@ -169,7 +170,7 @@ export class MultiplayerGame {
       const view = this.#view();
       const ending = this.#ending(view);
       if (ending) {
-        this.#finish(ending);
+        this.#finish(ending.text, ending.kind);
       } else {
         this.#phase = "waiting";
         this.#turn++;
@@ -185,18 +186,21 @@ export class MultiplayerGame {
     }).finally(() => this.#pending.clear());
   }
 
-  #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">) {
-    if (!party.some(({ hp }) => hp > 0)) return "El grupo quedó fuera de combate.";
-    if (this.#dm.campaign.spine.acts.some(({ chapters }) =>
-      chapters.some(({ beats }) => beats.some(({ id, terminal }) => id === sceneId && terminal)))) {
-      return "El grupo llegó al final de la aventura.";
+  #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">):
+    Pick<Entry, "kind" | "text"> | undefined {
+    if (!party.some(({ hp }) => hp > 0)) return { kind: "table", text: "El grupo quedó fuera de combate." };
+    const beat = findBeat(this.#dm.campaign, sceneId);
+    if (beat?.terminal) {
+      return beat.closingNarration
+        ? { kind: "dm", text: beat.closingNarration }
+        : { kind: "table", text: "El grupo llegó al final de la aventura." };
     }
-    if (this.#idleCombatTurns >= this.size) return "La partida terminó por inactividad en combate.";
+    if (this.#idleCombatTurns >= this.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
   }
 
-  #finish(text: string) {
+  #finish(text: string, kind: Entry["kind"] = "table") {
     this.#phase = "finished";
-    this.#say("table", text);
+    this.#say(kind, text);
   }
 
   async #narrate(turn: DmTurn) {
