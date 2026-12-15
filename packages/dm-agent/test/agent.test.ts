@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { replay } from "@astarion/engine";
-import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { d20Canon, DmAgent } from "../src/index.js";
@@ -357,6 +357,48 @@ test("a managed combat turn waits for the current hero's action and advances onc
   assert.equal(model.prompts[0].tools.some(({ name }) => name === "next_turn"), false);
   assert.equal(view().combat.currentActor, "queen");
   assert.equal(result, "Examinás a tu adversaria.");
+});
+
+test("an automatic turn advance puts the next hero's death-save warning in the DM prompt", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  const ana = created.character;
+  const beto = {
+    ...ana, id: "beto", name: "Beto", hp: 0, caido: true,
+    deathSaves: { ...ana.deathSaves, failures: 1 },
+  };
+  for (const sheet of [ana, beto]) log.record({ type: "set_sheet", playerId: sheet.id, sheet }, context);
+  const queen = createMonster("E", { id: "queen", name: "Druid Queen" });
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: ana.id, isPlayer: true, agi: ana.stats.AGI },
+    { id: beto.id, isPlayer: true, agi: beto.stats.AGI },
+    { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+  ] } }, context);
+  log.record({ type: "set_initiative", order: [ana.id, beto.id, queen.id] }, context);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: ana } } }, context);
+  const model = new Script([
+    call("request_check", { playerId: "ana", skill: "percibir", dc: 12, reason: "Mirar" }),
+    say("mirás con atención."),
+    say("fallaste la salvación; un fallo más sería mortal."),
+  ]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const turn = { mode: "combate", autoAdvanceCombat: true } as const;
+  await dm.turn({ ...turn, playerId: ana.id, text: "¿Qué veo?" });
+  const narration = await dm.turn({ ...turn, playerId: beto.id, text: "Estoy caído." });
+  const prompt = model.prompts[2].messages[0];
+  assert.equal(prompt.role, "user");
+  const combat = JSON.parse(prompt.text).canon.combat;
+  assert.equal(combat.currentActor, "beto");
+  assert.equal(combat.deathSave.failures, 2);
+  assert.equal(combat.deathSave.deathWarning, true);
+  assert.match(narration, /un fallo más sería mortal/);
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.deathSave, null);
 });
 
 test("d20 repairs narration in a tool-free editor and still validates the result", async () => {

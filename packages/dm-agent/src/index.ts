@@ -29,6 +29,7 @@ const combatInstructions = `En combate respetá currentActor, actionsRemaining y
 Iniciá combate con start_combat antes de atacar: tira iniciativa y empieza el primer turno.
 Si le toca a un monstruo, dirigí su turno, anunciá el ataque telegráfico si corresponde, y luego usá next_turn.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
+Si hay un deathSave en el turno actual, narrá su resultado confirmado sin volver a tirar. Si deathWarning es verdadero, advertí que un fallo más mata al héroe.
 Para un ataque cuerpo a cuerpo, ambos deben estar en cuerpo_a_cuerpo. Leé las zonas antes de proponer el ataque.
 No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).

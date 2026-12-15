@@ -97,6 +97,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
   let order: string[] = [];
   const monsters = new Map<string, MonsterSheet>();
   let currentActor: string | null = null;
+  let deathSave: Extract<D20Outcome, { kind: "turn_started" }>["deathSave"] = null;
   let actionCount = 0;
   let moved = false;
   const actedThisRound = new Set<string>();
@@ -113,6 +114,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       const { combatants } = initiativeProposalSchema.parse({ kind: "roll_initiative", ...event.payload.args });
       for (const { monster } of combatants) if (monster) monsters.set(monster.id, monster);
       currentActor = null;
+      deathSave = null;
       actedThisRound.clear();
     } else if (order.length) {
       for (const actor of updatedCombatants(outcome)) {
@@ -123,6 +125,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
         if (currentActor && order.indexOf(next) <= order.indexOf(currentActor)) actedThisRound.clear();
         else if (currentActor) actedThisRound.add(currentActor);
         currentActor = next;
+        deathSave = outcome.deathSave;
         moved = false;
         actionCount = outcome.losesAction ? 1 : 0;
       } else if (outcome.kind === "moved") moved = true;
@@ -130,14 +133,15 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
         .includes(outcome.kind)) actionCount++;
     }
   }
-  return { order, monsters, currentActor: order.length ? currentActor : null, actionCount, moved, actedThisRound };
+  return { order, monsters, currentActor: order.length ? currentActor : null, deathSave: order.length ? deathSave : null,
+    actionCount, moved, actedThisRound };
 }
 
 function combatView(combat: ReturnType<typeof projectCombat>) {
   const { order, monsters, currentActor, actionCount, moved } = combat;
   const maxActions = currentActor ? monsters.get(currentActor)?.actionsPerRound ?? 1 : 0;
   return {
-    active: order.length > 0, initiative: order, currentActor,
+    active: order.length > 0, initiative: order, currentActor, deathSave: combat.deathSave,
     actionsRemaining: Math.max(0, maxActions - actionCount), movementUsed: moved,
     monsters: [...monsters.values()].map(({
       id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial,
