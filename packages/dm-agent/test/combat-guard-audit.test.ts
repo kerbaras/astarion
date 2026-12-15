@@ -265,3 +265,92 @@ test("the recipient of a separate action is not a travel destination", () => {
     assert.deepEqual([...result.covered], [0]);
   }
 });
+
+const cast = [...actors.filter(({ id }) => id !== "hero_1"), { id: "hero_1", name: "Tomás", role: "guerrero" }];
+const clauses = (draft: string, records: CombatNarrationContext["records"]) =>
+  filterCombatProse(draft, { combatants: cast, records });
+
+for (const [label, draft, records, kept] of [
+  ["seed 42 T3 off-balance after a miss",
+    "[[hero_3]] intenta golpear con su maza, pero la [[queen]] esquiva el ataque con un giro elegante, dejando a la sanadora fuera de balance.",
+    [event(attack("hero_3", false, 0))],
+    "[[hero_3]] intenta golpear con su maza, pero la [[queen]] esquiva el ataque con un giro elegante."],
+  ["seed 43 T2 root barrier leaving the warrior exposed",
+    "[[hero_1]] carga con furia contra la [[queen]], pero su mandoble resbala contra una barrera de raíces que brota del suelo en el último instante, dejando al guerrero expuesto.",
+    [event(attack("hero_1", false, 0))],
+    "[[hero_1]] carga con furia contra la [[queen]]."],
+  ["seed 44 T3 protective bark from nowhere",
+    "[[hero_1]] carga contra la [[queen]], pero su mandoble resbala contra una corteza protectora que surge de la nada, fallando el impacto.",
+    [event(attack("hero_1", false, 0))],
+    "[[hero_1]] carga contra la [[queen]], fallando el impacto."],
+  ["seed 44 T3 fractured defense on a damage-only hit",
+    "[[hero_3]] se suma al asalto y conecta un golpe certero con su maza, fracturando la defensa de la [[queen]] y dejándola visiblemente herida.",
+    [event(attack("hero_3", true, 11))],
+    "[[hero_3]] se suma al asalto y conecta un golpe certero con su maza, dejándola visiblemente herida."],
+  ["a parried blow opening a gap in a hero's guard",
+    "la [[queen]] desvía el golpe de [[hero_1]], abriéndole un hueco en la guardia.",
+    [event(attack("hero_1", false, 0))],
+    "la [[queen]] desvía el golpe de [[hero_1]]."],
+  ["a hit that breaks the Queen's rhythm",
+    "tu mandoble impacta en la [[queen]], haciendo que pierda el ritmo de su danza, mientras el musgo cruje bajo tus botas.",
+    [event(attack("hero_1", true, 9))],
+    "tu mandoble impacta en la [[queen]], mientras el musgo cruje bajo tus botas."],
+  ["hosted seed 42 breach in the Queen's defenses",
+    "tomás descarga un tajo potente sobre la [[queen]], logrando abrir una brecha en sus defensas y causándole 10 puntos de daño.",
+    [event(attack("hero_1", true, 10))],
+    "tomás descarga un tajo potente sobre la [[queen]], causándole 10 puntos de daño."],
+  ["a summoned wall of thorns",
+    "un muro de espinas aparece de la nada y detiene el ataque de [[hero_1]]. el eco del acero llena la sala.",
+    [event(attack("hero_1", false, 0))],
+    "el eco del acero llena la sala."],
+] as const) test(`combat prose drops unrecorded effect clauses: ${label}`, () => {
+  const result = clauses(draft, records);
+  assert.equal(result.text, kept);
+  assert.ok(result.removed > 0);
+});
+
+for (const [label, draft, records] of [
+  ["a recorded miss restated as a consequence",
+    "[[hero_1]] carga contra la [[queen]], fallando el impacto por un palmo.", [event(attack("hero_1", false, 0))]],
+  ["the wounded state of a recorded hit",
+    "tu mandoble impacta en la [[queen]], abriéndole una herida que la hace gruñir de dolor.", [event(attack("hero_1", true, 9))]],
+  ["blood flowing from a recorded wound",
+    "tu mandoble impacta en la [[queen]], y la sangre que brota de la herida mancha el musgo.", [event(attack("hero_1", true, 9))]],
+  ["hosted seed 42 mace sinking into a recorded hit",
+    "[[hero_3]] golpea con precisión, hundiendo su maza en el costado de la [[queen]].", [event(attack("hero_3", true, 8))]],
+  ["hosted seed 44 solid blow on a recorded hit",
+    "[[hero_3]] arremete con su maza, conectando un golpe sólido que resuena contra la armadura de la [[queen]], dejándola visiblemente herida.",
+    [event(attack("hero_3", true, 11))]],
+  ["a blow that fails to connect on a recorded miss",
+    "[[hero_3]] arremete con su maza, pero no logra conectar el golpe contra la [[queen]].", [event(attack("hero_3", false, 0))]],
+  ["a stare that is not a strike",
+    "la [[queen]] clava la mirada en [[hero_1]], esperando su próximo movimiento.", [event(attack("hero_1", false, 0))]],
+  ["the attacker's own effort",
+    "[[hero_1]] carga contra la [[queen]], rugiendo con furia, pero el golpe no la alcanza.", [event(attack("hero_1", false, 0))]],
+  ["a natural barrier that only deflects a recorded miss",
+    "el proyectil de [[hero_2]] se desvía al rozar una barrera natural de la [[queen]], perdiéndose entre las raíces.", [event(attack("hero_2", false, 0))]],
+] as const) test(`combat prose keeps flavor clauses that assert no new effect: ${label}`, () => {
+  const result = clauses(draft, records);
+  assert.equal(result.text, draft);
+  assert.equal(result.removed, 0);
+});
+
+test("a strike restated as a consequence clause is still checked against the recorded miss", () => {
+  const result = clauses("[[hero_3]] arremete con su maza, conectando un golpe sólido contra la [[queen]]. el musgo cruje.", [event(attack("hero_3", false, 0))]);
+  assert.equal(result.text, "el musgo cruje.");
+});
+
+test("an arrival keeps scenery that appears without any clash", () => {
+  const draft = "llegás a [[southern_dungeon]], donde unas huellas que aparecen en el barro delatan el paso de los druidas.";
+  const result = filterCombatProse(draft, partyArrival);
+  assert.equal(result.text, draft);
+  assert.deepEqual([...result.covered], [0]);
+});
+
+for (const [label, draft, records] of [
+  ["on a dodge-only turn", "una barrera de raíces brota de la nada frente a [[hero_3]]. el musgo cruje.", [dodge("hero_3")]],
+  ["in an attack sentence naming no combatant", "el proyectil se desvía contra un muro de espinas que brota del suelo. el musgo cruje.",
+    [event(attack("hero_2", false, 0))]],
+] as const) test(`combat prose drops a conjured barrier ${label}`, () => {
+  assert.equal(clauses(draft, records).text, "el musgo cruje.");
+});
