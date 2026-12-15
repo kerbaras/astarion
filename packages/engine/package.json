@@ -1,0 +1,8 @@
+{
+  "name": "@astarion/engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./dist/src/index.js", "./sqlite": "./dist/src/sqlite.js" },
+  "dependencies": { "@astarion/package-schema": "workspace:*", "zod": "^4.6.7" }
+}

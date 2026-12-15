@@ -1,5 +1,7 @@
 # Astarion 🧛
 
+**Astarion v2:** See [the engine quick start](docs/engine-core.md) to run the TypeScript tests and replay a campaign. The Python project described below is retired; the original tree is preserved at the `legacy-2025` tag.
+
 <p align="center">
   <img src="docs/astarion-logo.png" alt="Astarion Logo" width="200"/>
 </p>

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "canon_demo",
+  "title": "The Southern Gate",
+  "ruleset": { "id": "undecided", "version": "0" },
+  "language": "en",
+  "toneNotes": [],
+  "contentToAvoid": [],
+  "spine": {
+    "entryBeatId": "crossroads",
+    "acts": [{
+      "id": "southbound",
+      "name": "Southbound",
+      "chapters": [{
+        "id": "druid_woods",
+        "name": "The Druid Woods",
+        "beats": [{
+          "id": "crossroads", "name": "Crossroads", "entryConditions": [],
+          "goals": ["Find the southern dungeon"], "exits": ["gate"], "failForward": ["gate"]
+        }, {
+          "id": "gate", "name": "The Gate", "entryConditions": [],
+          "goals": [], "exits": [], "failForward": [], "terminal": true
+        }]
+      }]
+    }]
+  },
+  "world": {
+    "regions": [{ "id": "south", "name": "Southern Woods" }],
+    "locations": [{ "id": "crossroads", "name": "Crossroads", "regionId": "south", "x": 0, "y": 0 }],
+    "slots": [{ "id": "southern_dungeon", "regionId": "south", "tableId": "dungeons", "x": 0, "y": -8 }],
+    "travel": [
+      { "from": "crossroads", "to": "southern_dungeon" },
+      { "from": "southern_dungeon", "to": "crossroads" }
+    ]
+  },
+  "factions": [{ "id": "druids", "name": "Druids", "attitude": "neutral", "goals": [], "secrets": [] }],
+  "npcs": [{ "id": "queen", "name": "Druid Queen", "factionId": "druids", "locationId": "southern_dungeon", "goals": [], "secrets": [] }],
+  "consequences": [{ "on": "npc_killed", "npcId": "queen", "factionId": "druids", "attitude": "hostile" }],
+  "tables": [{
+    "id": "dungeons",
+    "entries": [
+      { "weight": 1, "value": { "name": "Rootbound Vault" } },
+      { "weight": 3, "value": { "name": "Moss Gate" } }
+    ]
+  }],
+  "encounters": [],
+  "puzzles": [],
+  "rules": { "classes": {}, "skills": {}, "items": {} },
+  "audio": { "narratorVoiceId": "placeholder", "cues": {} },
+  "art": { "scenes": {}, "mapTiles": {} }
+}

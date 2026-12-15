@@ -1,0 +1,75 @@
+import {
+  consequenceSchema, factionSchema, idSchema, locationSchema, npcSchema, slotSchema, tableSchema,
+} from "@astarion/package-schema";
+import { z } from "zod";
+import { drawSchema, seedSchema } from "./rng.js";
+
+const envelope = {
+  seq: z.int().positive(),
+  sessionId: idSchema,
+  actor: z.string().min(1),
+  rng: z.array(drawSchema),
+};
+
+const snapshotSchema = z.strictObject({
+  eventVersion: z.literal(1),
+  rngAlgorithm: z.literal("splitmix64-indexed-v1"),
+  seed: seedSchema,
+  campaignId: idSchema,
+  locations: z.array(locationSchema),
+  travel: z.array(z.strictObject({ from: idSchema, to: idSchema })),
+  slots: z.array(slotSchema),
+  tables: z.array(tableSchema),
+  factions: z.array(factionSchema),
+  npcs: z.array(npcSchema),
+  consequences: z.array(consequenceSchema),
+});
+
+const moveParty = z.strictObject({ locationId: idSchema });
+const killNpc = z.strictObject({ npcId: idSchema });
+const rollDice = z.strictObject({ count: z.int().min(1).max(1000), sides: z.int().min(2).max(Math.floor(Number.MAX_SAFE_INTEGER / 1000)) });
+const rollTable = z.strictObject({ tableId: idSchema });
+const setSheet = z.strictObject({ playerId: idSchema, sheet: z.record(z.string(), z.json()) });
+const setInventory = z.strictObject({ playerId: idSchema, itemId: idSchema, quantity: z.int().nonnegative() });
+const grantXp = z.strictObject({ playerId: idSchema, amount: z.int().positive() });
+const setQuest = z.strictObject({ questId: idSchema, flag: z.json() });
+const setScene = z.strictObject({ sceneId: idSchema });
+const setInitiative = z.strictObject({ order: z.array(idSchema) });
+
+export const commandSchema = z.discriminatedUnion("type", [
+  moveParty.extend({ type: z.literal("move_party") }),
+  killNpc.extend({ type: z.literal("kill_npc") }),
+  rollDice.extend({ type: z.literal("roll_dice") }),
+  rollTable.extend({ type: z.literal("roll_table") }),
+  setSheet.extend({ type: z.literal("set_sheet") }),
+  setInventory.extend({ type: z.literal("set_inventory") }),
+  grantXp.extend({ type: z.literal("grant_xp") }),
+  setQuest.extend({ type: z.literal("set_quest") }),
+  setScene.extend({ type: z.literal("set_scene") }),
+  setInitiative.extend({ type: z.literal("set_initiative") }),
+]);
+
+export const eventSchema = z.discriminatedUnion("type", [
+  z.strictObject({ ...envelope, type: z.literal("run_started"), payload: snapshotSchema }),
+  z.strictObject({
+    ...envelope, type: z.literal("location_instantiated"), payload: locationSchema,
+  }),
+  z.strictObject({ ...envelope, type: z.literal("party_moved"), payload: moveParty }),
+  z.strictObject({ ...envelope, type: z.literal("npc_killed"), payload: killNpc }),
+  z.strictObject({ ...envelope, type: z.literal("dice_rolled"), payload: rollDice }),
+  z.strictObject({
+    ...envelope, type: z.literal("table_rolled"),
+    payload: z.strictObject({ tableId: idSchema, entryIndex: z.int().nonnegative() }),
+  }),
+  z.strictObject({ ...envelope, type: z.literal("sheet_set"), payload: setSheet }),
+  z.strictObject({ ...envelope, type: z.literal("inventory_set"), payload: setInventory }),
+  z.strictObject({ ...envelope, type: z.literal("xp_granted"), payload: grantXp }),
+  z.strictObject({ ...envelope, type: z.literal("quest_set"), payload: setQuest }),
+  z.strictObject({ ...envelope, type: z.literal("scene_set"), payload: setScene }),
+  z.strictObject({ ...envelope, type: z.literal("initiative_set"), payload: setInitiative }),
+]);
+
+export type Command = z.infer<typeof commandSchema>;
+export type CanonEvent = z.infer<typeof eventSchema>;
+export type RunStarted = Extract<CanonEvent, { type: "run_started" }>;
+export type EventContext = Pick<CanonEvent, "sessionId" | "actor">;

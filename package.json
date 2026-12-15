@@ -1,0 +1,16 @@
+{
+  "name": "astarion-v2",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": { "node": ">=22.13.0 <23" },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "pnpm build && node --test packages/*/dist/test/*.test.js",
+    "replay": "pnpm build && node packages/engine/dist/example/replay.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "typescript": "~5.9.3"
+  }
+}
