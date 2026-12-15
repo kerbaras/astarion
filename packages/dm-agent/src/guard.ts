@@ -61,7 +61,7 @@ export function guardNarration(
     if (!entity?.job || !entity.gender || entity.alive === false) continue;
     const { phrases, expected } = wrongJobPhrases(entity.job, entity.gender, false);
     const union = phrases.join("|");
-    const before = new RegExp(`(?<![\\p{L}\\p{N}_-])(${union})(?:,\\s*|\\s+)\\u0000${index}\\u0000`, "iu");
+    const before = new RegExp(`(?<![\\p{L}\\p{N}_-])(${union})\\s+\\u0000${index}\\u0000`, "iu");
     const after = new RegExp(`\\u0000${index}\\u0000(?:,\\s*|\\s+)(${union})(?![\\p{L}\\p{N}_-])`, "iu");
     const match = before.exec(withoutReferences)?.[1] ?? after.exec(withoutReferences)?.[1];
     if (match) {
@@ -73,7 +73,7 @@ export function guardNarration(
     `(?:${FEM_ARTICLES})\\s+${femenino}`,
   ]).join("|");
   const unpaired = withoutReferences
-    .replace(new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${allJobForms})(?:,\\s*|\\s+)\\u0000\\d+\\u0000`, "giu"), " ")
+    .replace(new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${allJobForms})\\s+\\u0000\\d+\\u0000`, "giu"), " ")
     .replace(new RegExp(`\\u0000\\d+\\u0000(?:,\\s*|\\s+)(?:${allJobForms})(?![\\p{L}\\p{N}_-])`, "giu"), " ");
   const byJob = new Map<JobId, NarrationEntity[]>();
   for (const entity of entities.values()) {

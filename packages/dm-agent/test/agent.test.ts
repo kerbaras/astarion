@@ -655,6 +655,9 @@ test("guardNarration checks gender per named hero, allows NPC job titles, and va
   const okNpc = guardNarration("un guerrero del bosque y el guerrero [[npc_1]] saludan a [[hero_3]].", mixed, new Set());
   assert.deepEqual(okNpc, { text: "Un guerrero del bosque y el guerrero Galdor saludan a Ana." });
 
+  const okClause = guardNarration("cuando cae el sanador, [[hero_1]] corre a ayudarlo.", mixed, new Set());
+  assert.deepEqual(okClause, { text: "Cuando cae el sanador, Mira corre a ayudarlo." });
+
   const neutral = new Map([
     ["hero_1", { id: "hero_1", name: "Alex", job: "sanador" as const, gender: "neutro" as const }],
   ]);
