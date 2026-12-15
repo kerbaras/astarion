@@ -395,6 +395,20 @@ test("an explicit critical hit distinguishes equal damage without moving it ahea
   assert.deepEqual(result, { text: draft, removed: 0, covered: new Set([0, 1]) });
 });
 
+test("a critical hit does not make the other damage claim in its sentence critical", () => {
+  const first = attack("hero_1", true, 6);
+  const second = attack("hero_2", true, 8);
+  for (const [draft, attacks] of [
+    ["El primer golpe le resta 6 puntos de vida y el segundo le causa 8 puntos de daño con un golpe crítico.",
+      [first, { ...second, critical: true }]],
+    ["Un golpe crítico le causa 6 puntos de daño, mientras el segundo le resta 8 puntos de vida.",
+      [{ ...first, critical: true }, second]],
+  ] as const) {
+    const result = clauses(draft, attacks.map(event));
+    assert.deepEqual(result, { text: draft, removed: 0, covered: new Set([0, 1]) });
+  }
+});
+
 test("an arrival keeps scenery that appears without any clash", () => {
   const draft = "llegás a [[southern_dungeon]], donde unas huellas que aparecen en el barro delatan el paso de los druidas.";
   const result = filterCombatProse(draft, partyArrival);
