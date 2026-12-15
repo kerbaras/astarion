@@ -444,7 +444,6 @@ export class DmAgent {
     const turnStartLines: string[] = [];
     const records: CombatNarrationContext["records"][number][] = [];
     const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
-    let partyMoved = false;
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
     const addressedHeroId = managedMonster ? undefined : addressed?.playerId;
     if (managedHero) {
@@ -472,8 +471,9 @@ export class DmAgent {
           }
         }
       } else if (result.ok && result.event?.type === "party_moved") {
-        partyMoved = true;
-        resolvedManeuvers.push({ text: `${actions ? "El grupo llega" : "Llegás"} a ${nameOf(result.event.payload.locationId)}.` });
+        const { locationId } = result.event.payload;
+        records.push({ outcome: { kind: "party_moved", locationId }, args: {} });
+        resolvedManeuvers.push({ text: `${actions ? "El grupo llega" : "Llegás"} a ${nameOf(locationId)}.`, record: records.length - 1 });
       }
       trace?.(call, result);
     };
@@ -537,14 +537,18 @@ export class DmAgent {
     };
     const completeTurn = (narration: string, monsterDelegated = false, removed = 0, covered?: ReadonlySet<number>) => {
       if (removed) onNarrationRepair?.(removed);
+      const combatNarration = narratesCombat();
       if (managedMonster) {
         narration = settleMonsterTurn(monsterDelegated);
-      } else if (narratesCombat()) {
-        const obstacle = [...unresolvedManeuvers.values()].at(-1);
-        const fallback = resolvedManeuvers.flatMap(({ text, record }) =>
-          record === undefined || !covered?.has(record) ? [text] : []);
-        narration = [...turnStartLines, ...fallback, narration, obstacle].filter(Boolean).join(" ")
-          || "No se resolvió ninguna maniobra.";
+      } else if (combatNarration || pendingCombat) {
+        const obstacle = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
+        const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
+          if (record === undefined) return combatNarration ? [text] : [];
+          if (covered?.has(record)) return [];
+          return combatNarration || records[record].outcome.kind === "party_moved" ? [text] : [];
+        });
+        narration = [...(combatNarration ? turnStartLines : []), ...fallback, narration, obstacle].filter(Boolean).join(" ")
+          || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
       if (opening && combatNow().combat.active) {
         const call: ToolCall = { id: "first-turn", name: "next_turn", args: {} };
@@ -606,7 +610,7 @@ export class DmAgent {
       let combatContext: CombatNarrationContext | undefined;
       if (narratesCombat() || pendingCombat) {
         const { party, combat } = combatNow();
-        combatContext = { addressedId: addressedHeroId, partyTravelers: partyMoved ? party.map(({ id }) => id) : undefined, records, combatants: [
+        combatContext = { addressedId: addressedHeroId, partyTravelers: party.map(({ id }) => id), records, combatants: [
           ...party.map(({ id, name, job, gender, caido, deathSaves }) => ({
             id, name, role: gender && JOB_LABELS[job][gender], downed: caido, dead: deathSaves.dead, stabilized: deathSaves.stabilized,
           })),

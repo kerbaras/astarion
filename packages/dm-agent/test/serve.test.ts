@@ -169,7 +169,7 @@ test("a shared round resolves every submitted action before committing initiativ
         if (messages.at(-1)?.role === "user") {
           assert.deepEqual(tools, []);
           assert.match(JSON.stringify(messages.at(-1)), /tercera persona/);
-          return { text: "[[hero_1]] avanza; [[hero_2]] examina las runas y [[hero_3]] sigue las huellas." };
+          return { text: "los héroes avanzan entre las raíces. el grupo avanza bajo las ramas. ustedes avanzan en silencio. la [[queen]] avanza hacia los héroes. [[hero_1]] avanza; [[hero_2]] examina las runas y [[hero_3]] sigue las huellas." };
         }
         return { text: "[[hero_1]] avanza y [[hero_2]] examina las runas. yo, [[hero_3]], busco huellas." };
       }
@@ -199,6 +199,9 @@ test("a shared round resolves every submitted action before committing initiativ
   const shared = resolved.narration.filter(({ kind, playerId }: { kind: string; playerId?: string }) => kind === "dm" && !playerId);
   assert.equal(shared.length, 1);
   assert.match(shared[0].text, /Tomás.*Lena.*Mira/s);
+  assert.match(shared[0].text, /Los héroes avanzan entre las raíces\. El grupo avanza bajo las ramas\. Ustedes avanzan en silencio\./);
+  assert.match(shared[0].text, /^El grupo llega a Puerta del Musgo\..*El enfrentamiento estalla:/s);
+  assert.doesNotMatch(shared[0].text, /Reina Druida avanza/);
   assert.doesNotMatch(shared[0].text, /\byo\b/i);
   assert.ok(resolved.narration.every(({ kind }: { kind: string }) => kind !== "table"));
   assert.deepEqual(audit.filter(({ event, name, ok }) =>

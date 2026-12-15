@@ -5,7 +5,7 @@ export type CombatNarrationContext = {
   addressedId?: string;
   partyTravelers?: readonly string[];
   combatants?: readonly { id: string; name: string; role?: string; downed?: boolean; dead?: boolean; stabilized?: boolean }[];
-  records: readonly { outcome: D20Outcome; args: object }[];
+  records: readonly { outcome: D20Outcome | { kind: "party_moved"; locationId: string }; args: object }[];
 };
 
 const zoneLabel = /\bcuerpo_a_cuerpo\b|\b(?:a|hacia|en|desde|hasta)\s+["'«“`]?\s*(?:cerca|lejos)\b(?!\s+de\b)|\b(?:zona|rango|distancia)\s+(?:de\s+)?["'«“`]?(?:cerca|lejos)\b|["'«“`](?:cerca|lejos)["'»”`]/u;
@@ -14,6 +14,7 @@ const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,
 const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|intent(?:a|as|an|o|aste|aron)|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const generalCombatPressure = /\bla presion del combate (?:le|te) impide\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const backstep = /\b(?:(?:da|das|dan|dio|diste|dieron)\s+(?:\w+\s+)?)?pasos? (?:hacia )?atras\b/u;
+const arrival = /(?<!no )\blleg(?:as|a|an|aste|aron|o)(?=\s+a\s+(?:(?:el|la)\s+)?\[\[)/u;
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|trastabill\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = (text: string) => /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u.test(text) || backstep.test(text);
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
@@ -44,6 +45,8 @@ const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|p
 
 export function filterCombatProse(draft: string, { addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
+  const arrivals = outcomes.flatMap((outcome, index) =>
+    outcome.kind === "party_moved" ? [{ locationId: outcome.locationId, index }] : []);
   const attacks = outcomes.flatMap((outcome, index): { attack: AttackOutcome; index: number }[] =>
     outcome.kind === "attack_resolved" ? [{ attack: outcome, index }]
       : outcome.kind === "skill_used" && outcome.attack ? [{ attack: outcome.attack, index }] : []);
@@ -133,18 +136,24 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     const matchingDodges = dodges.filter((id) => id === dodgeSubject);
     if (dodgeMatch && !matchingDodges.length) return false;
     let matchingMoves: typeof moves = [];
-    const motionMatch = motion.exec(movementClaim) ?? backstep.exec(movementClaim);
+    let coveredArrival: number | undefined;
+    const motionMatch = motion.exec(movementClaim) ?? backstep.exec(movementClaim)
+      ?? (arrivals.length ? arrival.exec(movementClaim) : null);
     if (motionMatch) {
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
       const motionLead = movementClaim.slice(0, motionMatch.index);
-      const subject = motionLead.split(/[,;]|\b(?:y|pero|mientras|asi que)\b/u).at(-1)!.trim().replace(/^(?:el|la)\s+/u, "");
+      const subject = motionLead.split(/[,;]|\b(?:y|pero|mientras|asi que)\b/u).at(-1)!.trim().replace(/^(?:el|la|los|las)\s+/u, "");
       const named = state.filter(({ name, role }) => subject === normalize(name) || subject === role);
-      const secondPerson = /^(?:te\b|retrocedes\b|avanzas\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0]);
+      const secondPerson = /^(?:te\b|retrocedes\b|avanzas\b|llegas\b|llegaste\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0]);
       const motionSubject = secondPerson ? addressedId
         : /^\[\[([a-z][a-z0-9_-]*)\]\]$/u.exec(subject)?.[1] ?? (named.length === 1 ? named[0].id : undefined);
-      const partyAdvance = /^avanz/u.test(motionMatch[0]) && !away(movementClaim) && !hasImpact
-        && !motion.test(movementClaim.slice(motionMatch.index + motionMatch[0].length))
-        && (motionSubject ? partyTravelers.includes(motionSubject) : subject === "grupo" && partyTravelers.length > 0);
+      const afterMotion = movementClaim.slice(motionMatch.index + motionMatch[0].length);
+      const destination = /^\s+(?:a|hasta)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/u.exec(afterMotion)?.[1];
+      const recordedArrival = arrivals.find(({ locationId }) => locationId === destination);
+      const partyAdvance = arrivals.length > 0 && (/^avanz/u.test(motionMatch[0]) || /^lleg/u.test(motionMatch[0]) && recordedArrival)
+        && !away(movementClaim) && !hasImpact && !motion.test(afterMotion) && !arrival.test(afterMotion)
+        && (motionSubject ? partyTravelers.includes(motionSubject) : partyTravelers.length > 0 && /^(?:grupo|heroes|ustedes)$/u.test(subject));
+      if (partyAdvance) coveredArrival = recordedArrival?.index;
       matchingMoves = partyAdvance ? [] : moves.filter(({ id, toward, delta }) =>
         motionSubject === id
         && [...line.matchAll(/\bacerc\w*\s+a\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
@@ -193,6 +202,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       const index = outcomes.findIndex((outcome) => outcome.kind === "dodged" && outcome.actorId === matchingDodges[0]);
       covered.add(index);
     }
+    if (coveredArrival !== undefined) covered.add(coveredArrival);
     return true;
   };
   const sentences = draft.trim().split(/(?<=[.!?…])\s+|\n+/u);

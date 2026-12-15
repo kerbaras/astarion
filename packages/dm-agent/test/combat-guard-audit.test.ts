@@ -140,3 +140,17 @@ test("a hero's recorded retreat cannot cover a retreat attributed to the Queen",
     assert.deepEqual([...result.covered], [0]);
   }
 });
+
+test("an arrival is covered only when surviving party prose conveys the destination", () => {
+  const context = {
+    addressedId: "hero_3", partyTravelers: ["hero_1", "hero_2", "hero_3"], combatants: actors,
+    records: [{ outcome: { kind: "party_moved", locationId: "southern_dungeon" }, args: {} }],
+  } satisfies CombatNarrationContext;
+  for (const draft of ["llegás a [[southern_dungeon]].", "los héroes avanzan hasta [[southern_dungeon]]."]) {
+    const result = filterCombatProse(draft, context);
+    assert.equal(result.text, draft);
+    assert.deepEqual([...result.covered], [0]);
+  }
+  assert.deepEqual([...filterCombatProse("ustedes avanzan en silencio.", context).covered], []);
+  assert.equal(filterCombatProse("la [[queen]] llega a [[southern_dungeon]].", context).text, "");
+});
