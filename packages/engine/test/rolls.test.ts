@@ -166,3 +166,25 @@ test("replay rejects a resolution that does not follow from the answered rolls",
   request.payload.request.terms[0].value = 6;
   assert.throws(() => replay(stray, d20Ruleset), /Roll request replay mismatch/);
 });
+
+test("cancelling any roll of a multi-player action closes the whole action", () => {
+  const { log, record } = run();
+  const initiative = {
+    combatants: [{ id: "valen", agi: 1, isPlayer: true }, { id: "ana", agi: 2, isPlayer: true }],
+  };
+  const first = record({ type: "resolve_rule", action: "roll_initiative", args: initiative, manual: ["valen", "ana"] });
+  assert.equal(first.type, "roll_requested");
+  assert.equal(first.payload.request.roller, "valen");
+  record({ type: "answer_roll", rollId: first.payload.rollId, answer: { faces: [12] } });
+  const second = record(resumeRule(replay(log, d20Ruleset), first.payload.rollId));
+  assert.equal(second.type, "roll_requested");
+  assert.equal(second.payload.request.roller, "ana");
+
+  record({ type: "cancel_roll", rollId: first.payload.rollId });
+  const state = replay(log, d20Ruleset);
+  assert.equal(state.rolls.get(first.payload.rollId)?.status, "cancelled");
+  assert.equal(state.rolls.get(second.payload.rollId)?.status, "cancelled");
+  assert.equal(openRoll(state, "ana"), undefined);
+  const again = record({ type: "resolve_rule", action: "check", args: climb, manual: ["valen", "ana"] });
+  assert.equal(again.type, "roll_requested");
+});

@@ -199,11 +199,9 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
       const { rollId } = event.payload;
       const roll = state.rolls.get(rollId);
       if (roll?.status !== "pending" && roll?.status !== "answered") throw new Error(`Roll ${rollId} is not open`);
-      for (const other of state.rolls.values()) {
-        if (other.request.roller === roll.request.roller && (other.status === "pending" || other.status === "answered")) {
-          other.status = "cancelled";
-        }
-      }
+      const [tailId, tail] = [...state.rolls].find(([id, other]) => other.status === "pending"
+        && (id === rollId || other.pending.rolls?.includes(rollId))) ?? [rollId, roll];
+      for (const id of [...(tail.pending.rolls ?? []), tailId]) state.rolls.get(id)!.status = "cancelled";
       break;
     }
     case "dice_rolled": {
