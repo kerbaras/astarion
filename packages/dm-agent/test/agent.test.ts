@@ -1263,8 +1263,8 @@ test("a recorded combat heal is narrated once, even when the model restates it",
   assert.equal(narration, "Usás una poción de vida. Tomás recupera 5 de vida. El vidrio tintinea contra su armadura.");
 });
 
-test("a shared round announces a recorded heal before deferred initiative", async () => {
-  using log = disposableD20Log();
+function guerrerosAtTheQueen(hpLost = 0) {
+  const log = disposableD20Log();
   log.initialize(d20Campaign, 44, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   for (const [id, name] of [["tomas", "Tomás"], ["beto", "Beto"]] as const) {
@@ -1276,8 +1276,13 @@ test("a shared round announces a recorded heal before deferred initiative", asyn
     }, rngDice(() => assert.fail("Character creation does not roll")));
     assert.equal(created.kind, "character_created");
     const hero = created.character;
-    log.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: hero.maxHp - 5 } }, context);
+    log.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: hero.maxHp - hpLost } }, context);
   }
+  return log;
+}
+
+test("a shared round announces a recorded heal before deferred initiative", async () => {
+  using log = guerrerosAtTheQueen(5);
   const model = new Script([
     call("start_combat", { participants: ["tomas", "beto", "queen"] }),
     call("use_item", { actorId: "tomas", itemId: "pocion_vida" }),
@@ -1428,4 +1433,22 @@ test("a registered ability is listed for the party and used with act", async () 
   assert.equal((acted.payload.outcome as { kind: string }).kind, "acted");
   const { party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
   assert.ok(party[0].abilities.some(({ id }) => id === "antorcha"));
+});
+
+test("a registered ability aimed at an enemy opens combat in a shared round", async () => {
+  using log = guerrerosAtTheQueen();
+  const thrown = { ...torch, range: "lejos" };
+  const model = new Script([
+    call("register_ability", thrown),
+    call("act", { actorId: "tomas", abilityId: "antorcha", targetId: "queen" }),
+    ...Array.from({ length: 12 }, () => say("[[tomas]] arroja la antorcha.")),
+  ]);
+  const resolved: string[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "tomas", text: "Le tiro la antorcha a la reina." }, { playerId: "beto", text: "Observo." }],
+  }, (tool, result) => { if (result.ok) resolved.push(tool.name); });
+  assert.ok(resolved.includes("start_combat"), resolved.join());
+  const acted = resolvedRule(log, "act");
+  assert.equal(acted?.type, "rule_resolved");
+  assert.equal((acted.payload.outcome as { kind: string }).kind, "acted");
 });

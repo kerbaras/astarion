@@ -830,10 +830,13 @@ export class DmAgent {
               const item = call.name === "use_item" ? combatTools.use_item.schema.safeParse(call.args).data : undefined;
               const revive = call.name === "medicina_revive" ? combatTools.medicina_revive.schema.safeParse(call.args).data : undefined;
               const dodge = call.name === "dodge" ? combatTools.dodge.schema.safeParse(call.args).data : undefined;
-              const actorId = (skill ?? move ?? item ?? dodge)?.actorId ?? revive?.healerId;
+              const acted = call.name === "act" || call.name === "improvise"
+                ? combatTools[call.name].schema.safeParse(call.args).data : undefined;
+              const actorId = (skill ?? move ?? item ?? dodge ?? acted)?.actorId ?? revive?.healerId;
+              const enemy = (skill ?? acted)?.targetId;
               if (attack) result = prepareOpeningAction(call, attack.attackerId, attack.targetId);
-              else if (skill?.targetId && !canon20?.party.some(({ id }) => id === skill.targetId)) {
-                result = prepareOpeningAction(call, skill.actorId, skill.targetId);
+              else if (actorId && enemy && !canon20?.party.some(({ id }) => id === enemy)) {
+                result = prepareOpeningAction(call, actorId, enemy);
               } else if (actorId && (move || dodge || openingTargets.size)) result = prepareOpeningAction(call, actorId);
               else {
                 result = this.#execute(call, confirmedDeath, actingPlayers);
