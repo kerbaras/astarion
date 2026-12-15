@@ -1,6 +1,6 @@
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
-import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_SKILLS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -119,6 +119,9 @@ function openingPhrase(text: string) {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
 }
 
+const openingWeaponNames = new Set(Object.values(WEAPONS).map(({ name }) => openingPhrase(name)));
+const immediateOpeningSuffix = / (?:ahora|en esta ronda)$/u;
+
 function openingDeclaration(text: string) {
   const input = openingPhrase(text).split(/[.!;]/u, 1)[0].trim();
   return input && !/[¿?]/u.test(input) && !/\b(?:si|no)\b/u.test(input) ? input : undefined;
@@ -133,7 +136,10 @@ function namedOpeningTarget(name: string, targets: readonly { id: string; name: 
 function explicitOpeningIntent(text: string, targets: readonly { id: string; name: string }[], knownSkills: readonly string[]) {
   const declaration = openingDeclaration(text);
   if (!declaration) return;
-  const input = declaration.replace(/(?: ahora| en esta ronda)?(?: con mi \p{L}+)?(?: ahora| en esta ronda)?$/u, "");
+  const input = declaration.replace(immediateOpeningSuffix, "")
+    .replace(/ con (?:el|la|un|una|mi|tu|su|nuestr[oa]|vuestr[oa]) (.+)$/u,
+      (clause, weapon: string) => openingWeaponNames.has(weapon) ? "" : clause)
+    .replace(immediateOpeningSuffix, "");
   const skillName = /^(?:le )?(?:lanzo|conjuro|uso) (?:el |la )?(.+?) (?:directamente )?(?:contra|a|sobre) (.+)$/u.exec(input);
   const charge = /^cargo contra (.+?)(?: y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe))?$/u.exec(input);
   const approach = /^me acerco (?:cuerpo a cuerpo )?a (.+?) y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe)$/u.exec(input);

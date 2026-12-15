@@ -311,6 +311,8 @@ for (const [index, [attack, defense, narration]] of [
   ["Me acerco cuerpo a cuerpo a la Reina Druida y la ataco ahora con mi mandoble.",
     "Me quedo atrás sin moverme y uso mi acción para esquivar (dodge).",
     "[[hero_1]] se lanza al combate, [[hero_2]] prepara su magia y [[hero_3]] se pone en guardia. ¿Desean confirmar el inicio del enfrentamiento con estos participantes?"],
+  ["Me acerco a la Reina Druida y la ataco con el mandoble.", "Esquivo.", "[[hero_1]], [[hero_2]] y [[hero_3]] se preparan."],
+  ["Cargo contra la Reina Druida y la golpeo con la maza.", "Esquivo.", "[[hero_1]], [[hero_2]] y [[hero_3]] se preparan."],
 ].entries()) test(`explicit hostile declarations resolve after a text-only model reply (${index + 1})`, async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages, tools) {
