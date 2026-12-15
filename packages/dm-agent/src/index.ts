@@ -161,13 +161,15 @@ function explicitOpeningSupport(text: string, actorId: string, allies: readonly 
   const input = openingDeclaration(text);
   if (!input) return;
   const id = `opening-support-${actorId}`;
+  const supportTarget = (reference: string) => /^(?:mi(?: mism[oa])?|me|yo)$/u.test(reference)
+    ? actorId : namedOpeningTarget(reference, allies);
   if (/^(?:(?:me quedo (?:atras|en mi lugar) sin moverme y )?uso mi accion para esquivar|esquivo)(?: \(dodge\))?$/u.test(input)) {
     return { id, name: "dodge", args: { actorId } };
   }
   const potion = /^(?:(?:me )?(?:tomo|bebo|uso) |(?:le )?doy )(?:una |la )?(.+?)(?: a (.+))?$/u.exec(input);
   if (potion) {
     const item = Object.values(CONSUMABLES).find(({ name }) => openingPhrase(name) === potion[1]);
-    const targetId = potion[2] && namedOpeningTarget(potion[2], allies);
+    const targetId = potion[2] && supportTarget(potion[2]);
     if (item && (targetId || (!potion[2] && !/^(?:le )?doy /u.test(input)))) {
       return { id, name: "use_item", args: { actorId, itemId: item.id, ...(targetId && { targetId }) } };
     }
@@ -175,7 +177,7 @@ function explicitOpeningSupport(text: string, actorId: string, allies: readonly 
   const heal = /^(?:le )?(?:uso|lanzo|conjuro) (?:el |la )?(.+?) (?:en|a|sobre) (.+)$/u.exec(input);
   if (heal) {
     const skillId = knownSkills.find((skill) => !isHostileJobSkill(skill) && openingPhrase(JOB_SKILLS[skill]?.name ?? "") === heal[1]);
-    const targetId = namedOpeningTarget(heal[2], allies);
+    const targetId = supportTarget(heal[2]);
     if (skillId && targetId) return { id, name: "use_skill", args: { actorId, skillId, targetId } };
   }
 }

@@ -456,17 +456,26 @@ test("healing and potions resolve when another hero opens combat first", async (
   assert.ok(resolved.party[2].mp < resolved.party[2].maxMp);
 });
 
-for (const [potion, takesPotion] of [
-  ["Tomo una poción de vida.", true],
-  ["Tomo una poción de vida... ¿o la guardo?", false],
-  ["Tomo una poción de vida; o la guardo.", false],
-] as const) test(`text-only opening recovery only spends a confirmed potion: ${potion}`, async (t) => {
+for (const [potion, takesPotion, healTarget, healedHero] of [
+  ["Tomo una poción de vida.", true, "Tomás", "hero_1"],
+  ["Tomo una poción de vida... ¿o la guardo?", false, "Tomás", "hero_1"],
+  ["Tomo una poción de vida; o la guardo.", false, "Tomás", "hero_1"],
+  ...["mí", "mí mismo", "mí misma", "me", "yo"].map((target) => ["Tomo una poción de vida.", true, target, "hero_3"] as const),
+] as const) test(`text-only opening recovery resolves support declarations: ${potion} Uso curar en ${healTarget}.`, async (t) => {
+  let recordedHealTarget: string | undefined;
   const { create, audit } = await setup(t, {
     async generate(_system, messages, tools) {
       const { actions } = JSON.parse((messages[0] as { text: string }).text);
       if (!actions) return { text: "el combate continúa." };
       if (tools.length && messages.length === 1 && actions[0].text === "Voy al sur.") {
         return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      const prefix = "Resultados definitivos de la apertura: ";
+      const results = messages.find((message) => message.role === "user" && message.text.startsWith(prefix));
+      if (results?.role === "user") {
+        const maneuvers: { name: string; event?: { payload: { outcome: { target?: { sheet: { id: string } } } } } }[] =
+          JSON.parse(results.text.slice(prefix.length));
+        recordedHealTarget = maneuvers.find(({ name }) => name === "use_skill")?.event?.payload.outcome.target?.sheet.id;
       }
       return { text: "[[hero_1]], [[hero_2]] y [[hero_3]] siguen juntos." };
     },
@@ -481,13 +490,14 @@ for (const [potion, takesPotion] of [
   await poll(() => game.state(1), ({ turn }) => turn === 2);
   await game.act(2, "Cargo contra la Reina Druida.", tomas.token);
   await game.act(2, potion, lena.token);
-  await game.act(2, "Uso curar en Tomás.", mira.token);
+  await game.act(2, `Uso curar en ${healTarget}.`, mira.token);
   const resolved = await poll(() => game.state(2), ({ turn }) => turn === 3);
   assert.deepEqual(audit.filter(({ event, turn, playerId, name }) => event === "tool" && turn === 2 && !playerId
     && ["attack", "use_item", "use_skill"].includes(String(name))).map(({ name, ok }) => [name, ok]),
   [["attack", true], ...(takesPotion ? [["use_item", true]] : []), ["use_skill", true]]);
   assert.equal(resolved.party[1].inventory.consumables.pocion_vida, takesPotion ? 0 : 1);
   assert.ok(resolved.party[2].mp < resolved.party[2].maxMp);
+  assert.equal(recordedHealTarget, healedHero);
 });
 
 test("distinct adversaries declared in separate tool replies join the same opening combat", async (t) => {
