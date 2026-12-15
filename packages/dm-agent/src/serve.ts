@@ -68,12 +68,20 @@ function send(response: ServerResponse, status: number, data: unknown) {
 }
 
 export function fileAudit(path: string): Audit {
-  appendFileSync(path, "", { mode: 0o600 });
-  return (event) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n");
+  return (event) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n", { mode: 0o600 });
 }
 
 export function createGameServer(model: DmModel, options: { audit: Audit; seed: number; timeoutMs: number; hostToken: string }) {
   const games = new Map<string, MultiplayerGame>();
+  let auditWarning = false;
+  const audit: Audit = (event) => {
+    try {
+      options.audit(event);
+    } catch {
+      if (!auditWarning) console.warn("Astarion could not write to the audit log.");
+      auditWarning = true;
+    }
+  };
   const server = createServer(async (request, response) => {
     const method = request.method;
     let route = "unknown";
@@ -90,7 +98,7 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
           if (bearer(request) !== options.hostToken) throw new GameError(401, "Supply the host token as a Bearer credential.");
           const { size } = await body(request, createInput);
           if (games.size >= 8) throw new GameError(503, "This playtest server has reached its game limit.");
-          const game = new MultiplayerGame(model, options.seed, size, options.timeoutMs, options.audit);
+          const game = new MultiplayerGame(model, options.seed, size, options.timeoutMs, audit);
           games.set(game.id, game);
           gameId = game.id;
           return send(response, 201, { gameId, size });
@@ -124,7 +132,7 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
       else send(response, 500, { error: "The server could not process the request." });
     } finally {
       request.resume();
-      options.audit({ event: "request", method, route, gameId, status: response.statusCode });
+      audit({ event: "request", method, route, gameId, status: response.statusCode });
     }
   });
   server.requestTimeout = 15_000;

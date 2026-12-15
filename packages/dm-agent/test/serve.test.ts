@@ -8,9 +8,12 @@ import { createGameServer } from "../src/serve.js";
 
 const hostToken = "test-host-token";
 
-async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000) {
+async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void) {
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, hostToken, audit: (event) => audit.push(event) });
+  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, hostToken, audit: (event) => {
+    audit.push(event);
+    auditWrite?.();
+  } });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(close);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -101,6 +104,18 @@ test("an idle player cannot block an exploration round", async (t) => {
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
   assert.deepEqual(resolved.narration.map(({ playerId }: { playerId: string }) => playerId), [active.playerId]);
+});
+
+test("audit write failures do not break requests or game resolution", async (t) => {
+  const { create } = await setup(t, { async generate() { return { text: "seguís explorando." }; } },
+    2_000, () => { throw new Error("ENOSPC"); });
+  const game = await create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Beto", "asesino");
+  await game.act(1, "Busco huellas.", first.token);
+  await game.act(1, "Escucho.", second.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(resolved.narration.length, 2);
 });
 
 test("initiative accepts only the current hero and the DM takes monster turns", async (t) => {
