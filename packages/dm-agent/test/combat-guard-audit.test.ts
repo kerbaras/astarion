@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
+import { filterCombatProse } from "../src/combat-guard.js";
+import type { CombatNarrationContext } from "../src/combat-guard.js";
+
+const actors = [{ id: "hero_1", name: "Tomás" }, { id: "hero_2", name: "Lena" }, { id: "hero_3", name: "Mira" },
+  { id: "queen", name: "Reina Druida" }];
+const attack = (attackerId: string, hit: boolean, damage: number): AttackOutcome => ({
+  kind: "attack_resolved", attackerId, targetId: "queen", hit, damage,
+  target: { actorKind: "monster", sheet: { id: "queen", hp: 40 } },
+} as AttackOutcome);
+const event = (outcome: D20Outcome) => ({ outcome, args: {} });
+const dodge = (actorId: string) => event({ kind: "dodged", actorId });
+const moves = [
+  {"outcome":{"kind":"moved","action":"step","actor":{"actorKind":"character","sheet":{"id":"hero_1","name":"Tomás","job":"guerrero","gender":"masculino","level":1,"xp":0,"stats":{"FUE":3,"AGI":1,"PER":0,"VIT":2,"INT":-1},"trainedSkills":["atletismo","intimidar","supervivencia"],"jobSkills":["embestida"],"maxHp":14,"hp":14,"maxMp":2,"mp":2,"armor":"media","weapon":"mandoble","inventory":{"weapons":["mandoble"],"armors":["media"],"consumables":{"pocion_vida":1,"pocion_mana":0},"coins":0},"conditions":[],"deathSaves":{"successes":0,"failures":0,"stabilized":false,"dead":false},"caido":false,"zone":"cuerpo_a_cuerpo"}},"engageTargetId":"queen"},"args":{"actor":{"actorKind":"character","sheet":{"id":"hero_1","name":"Tomás","job":"guerrero","gender":"masculino","level":1,"xp":0,"stats":{"FUE":3,"AGI":1,"PER":0,"VIT":2,"INT":-1},"trainedSkills":["atletismo","intimidar","supervivencia"],"jobSkills":["embestida"],"maxHp":14,"hp":14,"maxMp":2,"mp":2,"armor":"media","weapon":"mandoble","inventory":{"weapons":["mandoble"],"armors":["media"],"consumables":{"pocion_vida":1,"pocion_mana":0},"coins":0},"conditions":[],"deathSaves":{"successes":0,"failures":0,"stabilized":false,"dead":false},"caido":false,"zone":"cerca"}},"action":"step","targetZone":"cuerpo_a_cuerpo","fearSourceZone":null,"engageTargetId":"queen","engageTargetZone":"cuerpo_a_cuerpo"}},
+  {"outcome":{"kind":"moved","action":"step","actor":{"actorKind":"character","sheet":{"id":"hero_2","name":"Lena","job":"mago","gender":"femenino","level":1,"xp":0,"stats":{"FUE":-1,"AGI":2,"PER":1,"VIT":0,"INT":3},"trainedSkills":["saber_arcano","investigar","percibir"],"jobSkills":["proyectil_arcano"],"maxHp":10,"hp":10,"maxMp":10,"mp":9,"armor":"ninguna","weapon":"baston","inventory":{"weapons":["baston"],"armors":[],"consumables":{"pocion_vida":1,"pocion_mana":0},"coins":0},"conditions":[],"deathSaves":{"successes":0,"failures":0,"stabilized":false,"dead":false},"caido":false,"zone":"lejos"}}},"args":{"actor":{"actorKind":"character","sheet":{"id":"hero_2","name":"Lena","job":"mago","gender":"femenino","level":1,"xp":0,"stats":{"FUE":-1,"AGI":2,"PER":1,"VIT":0,"INT":3},"trainedSkills":["saber_arcano","investigar","percibir"],"jobSkills":["proyectil_arcano"],"maxHp":10,"hp":10,"maxMp":10,"mp":9,"armor":"ninguna","weapon":"baston","inventory":{"weapons":["baston"],"armors":[],"consumables":{"pocion_vida":1,"pocion_mana":0},"coins":0},"conditions":[],"deathSaves":{"successes":0,"failures":0,"stabilized":false,"dead":false},"caido":false,"zone":"cerca"}},"action":"step","targetZone":"lejos","fearSourceZone":null}},
+  {"outcome":{"kind":"moved","action":"step","actor":{"actorKind":"character","sheet":{"id":"hero_3","name":"Mira","job":"sanador","gender":"femenino","level":1,"xp":0,"stats":{"FUE":-1,"AGI":0,"PER":2,"VIT":1,"INT":3},"trainedSkills":["medicina","persuadir","percibir"],"jobSkills":["curar"],"maxHp":12,"hp":12,"maxMp":10,"mp":10,"armor":"media","weapon":"maza","inventory":{"weapons":["maza"],"armors":["media"],"consumables":{"pocion_vida":1,"pocion_mana":0},"coins":0},"conditions":[],"deathSaves":{"successes":0,"failures":0,"stabilized":false,"dead":false},"caido":false,"zone":"lejos"}}},"args":{"actor":{"actorKind":"character","sheet":{"id":"hero_3","name":"Mira","job":"sanador","gender":"femenino","level":1,"xp":0,"stats":{"FUE":-1,"AGI":0,"PER":2,"VIT":1,"INT":3},"trainedSkills":["medicina","persuadir","percibir"],"jobSkills":["curar"],"maxHp":12,"hp":12,"maxMp":10,"mp":10,"armor":"media","weapon":"maza","inventory":{"weapons":["maza"],"armors":["media"],"consumables":{"pocion_vida":1,"pocion_mana":0},"coins":0},"conditions":[],"deathSaves":{"successes":0,"failures":0,"stabilized":false,"dead":false},"caido":false,"zone":"cerca"}},"action":"step","targetZone":"lejos","fearSourceZone":null}},
+] as CombatNarrationContext["records"];
+const opening = [moves[0], event(attack("hero_1", true, 9)), event({
+  kind: "skill_used", actor: { id: "hero_2" }, skillId: "proyectil_arcano", attack: attack("hero_2", false, 0),
+} as D20Outcome), dodge("hero_3")];
+
+const baseline = [
+  ["la [[queen]] retrocede un paso, visiblemente afectada por el golpe.", "", "opening", true, ""],
+  ["desde la distancia, [[hero_2]] conjura un [[proyectil_arcano]], pero la energía chisporrotea y se disipa contra el escudo natural de la druida sin lograr impactarla.", "", "opening", false, ""],
+  ["[[lena]] se retira rápidamente hacia una distancia segura, alejándose del peligro inmediato mientras se prepara para esquivar cualquier ataque que pueda venir en su dirección.", "hero_2", "retreat", false, ""],
+  ["[[lena]] se retira rápidamente hacia una distancia segura, alejándose del peligro inmediato mientras se prepara para esquivar cualquier ataque que pueda venir en su dirección.", "hero_2", "retreat", false, ""],
+  ["descargás un tajo potente con tu mandoble sobre la [[queen]], logrando conectar un golpe sólido que le arranca 13 puntos de vida.", "hero_1", "hit", false, ""],
+  ["la druida retrocede un paso, visiblemente afectada por el impacto, mientras la sangre mana de la herida.", "hero_1", "hit", true, ""],
+  ["[[mira]] se retira con agilidad hacia la retaguardia, alejándose de la peligrosa [[queen]], y se pone en guardia, lista para esquivar cualquier ataque.", "hero_3", "retreat", false, ""],
+  ["ya estás a una distancia segura, [[lena]], así que te concentrás en mantenerte alerta y esquivar cualquier ataque que la [[queen]] intente lanzar contra vos.", "hero_2", "dodge", false, ""],
+  ["la [[queen]] bloquea tu retirada, impidiéndote ganar distancia en este momento.", "hero_3", "dodge", true, ""],
+  ["te mantenés a una distancia prudente, concentrada en esquivar cualquier arremetida de la [[queen]].", "hero_2", "dodge", false, ""],
+  ["el cuerpo de [[tomas]] yace inerte sobre la tierra húmeda de la [[puerta_del_musgo]], apenas respirando tras el brutal embate de la [[reina_druida]].", "hero_1", "downed", false, ""],
+  ["el guerrero no puede moverse ni alzar su mandoble en este estado.", "hero_1", "downed", false, ""],
+  ["la [[reina druida]] te mantiene bajo su mirada, impidiéndote retroceder más.", "hero_3", "dodge", true, ""],
+  ["te mantenés a una distancia prudente, asegurándote de que la [[queen]] no pueda alcanzarte.", "hero_2", "dodge", true, ""],
+  ["[[tomás]] yace en el suelo, luchando por mantener el aliento mientras la sangre tiñe la tierra de la [[puerta del musgo]].", "hero_1", "downed", false, ""],
+  ["el cuerpo de [[tomas]] yace inerte sobre la tierra húmeda de la [[southern_dungeon]], al borde del abismo.", "hero_1", "downed", false, ""],
+  ["sus heridas son graves y cada aliento es una lucha agónica.", "hero_1", "downed", false, ""],
+  ["[[mira]] se mantiene en su posición, preparándose para esquivar cualquier ataque mientras vigila a la [[reina]].", "hero_3", "dodge", false, ""],
+  ["te mantenés en tu posición, concentrada en la [[queen]] mientras te preparás para esquivar cualquier ataque.", "hero_2", "dodge", false, ""],
+  ["aunque no pudiste alejarte más, tus sentidos están agudizados y listos para reaccionar ante cualquier movimiento hostil.", "hero_2", "dodge", false, ""],
+  ["el cuerpo de [[tomas]] yace inerte sobre la tierra húmeda de la [[southern_dungeon]], sin señales de vida tras sus fallidos intentos por aferrarse a ella.", "hero_1", "downed", false, "dead"],
+  ["te concentrás en tus defensas, esquivando cualquier arremetida que la [[queen]] intente lanzar contra vos.", "hero_3", "dodge", false, ""],
+  ["te mantenés firme en tu posición, concentrada en la [[queen]] mientras te preparás para esquivar cualquier ataque.", "hero_2", "dodge", false, ""],
+  ["aunque no lográs alejarte más, tu defensa está lista.", "hero_2", "dodge", false, ""],
+  ["te mantenés a distancia, alerta ante cualquier movimiento de la [[queen]], mientras te preparás para esquivar cualquier ataque que se dirija hacia vos.", "hero_3", "dodge", false, ""],
+  ["el cuerpo de [[lena]] yace inerte sobre el suelo frío de la [[southern_dungeon]], incapaz de reaccionar ante la amenaza que se cierne sobre el grupo.", "hero_2", "downed", false, ""],
+  ["la [[reina]] te tiene demasiado cerca como para permitirte retroceder sin más, así que te mantenés firme en tu posición y te preparás para esquivar sus ataques.", "hero_3", "dodge", true, ""],
+  ["la [[reina]] te tiene demasiado cerca como para permitirte retroceder sin más, así que te mantenés firme en tu posición y te preparás para esquivar sus ataques.", "hero_3", "dodge", true, ""],
+  ["el cuerpo de [[lena]] yace inerte sobre el suelo frío de la [[southern_dungeon]], sin fuerzas para levantarse ni lanzar sus hechizos.", "hero_2", "downed", false, ""],
+] as const;
+const revised = [
+  ["por su parte, el [[proyectil_arcano]] lanzado por [[hero_2]] silba en el aire, pero la [[queen]] se mueve con agilidad sobrenatural y logra esquivarlo por poco, dejando que el hechizo impacte contra las raíces del entorno.", "", "opening", true, ""],
+  ["tu mandoble corta el aire con un silbido y conecta de lleno contra la [[queen]], abriéndole una herida profunda que la hace retroceder un paso.", "hero_1", "hit", true, ""],
+  ["la [[queen]] te bloquea el paso, impidiéndote retroceder más allá de donde estás.", "hero_3", "dodge", true, ""],
+  ["sin poder alejarte, te concentrás en defenderte, esquivando cualquier ataque que se dirija hacia vos.", "hero_3", "dodge", false, ""],
+  ["el cuerpo de [[tomás]] yace inerte sobre la tierra húmeda de [[southern_dungeon]], su mandoble apenas sostiene el peso de su brazo caído.", "hero_1", "downed", false, ""],
+  ["a pesar de la gravedad de sus heridas, un leve aliento todavía escapa de sus labios, aferrándose a la vida tras su reciente recuperación.", "hero_1", "downed", true, ""],
+  ["te mantenés alerta y te preparás para esquivar cualquier ataque que intente alcanzarte.", "hero_3", "dodge", false, ""],
+  ["el cuerpo de [[tomas]] se desploma sobre la tierra húmeda de la [[southern_dungeon]], incapaz de sostener su mandoble mientras la sangre brota de sus heridas.", "hero_1", "downed", true, ""],
+  ["la [[queen]] bloquea cualquier intento de retirada, manteniéndote bajo su vigilancia constante en la [[southern_dungeon]].", "hero_3", "dodge", true, ""],
+  ["al no poder alejarte, te concentrás en defenderte, adoptando una postura cautelosa para esquivar sus ataques.", "hero_3", "dodge", false, ""],
+  ["el cuerpo de [[tomas]] yace inerte sobre la tierra húmeda de la [[southern_dungeon]], mientras la [[queen]] se alza amenazante sobre él.", "hero_1", "downed", false, ""],
+  ["el guerrero no puede moverse ni reaccionar en este estado.", "hero_1", "downed", false, ""],
+  ["aunque no pudo alejarse más, ahora está preparada para defenderse.", "hero_3", "dodge", false, ""],
+  ["aunque no pudo alejarse más, ahora está preparada para defenderse.", "hero_3", "dodge", false, ""],
+  ["el cuerpo de [[tomas]] yace inerte sobre la piedra fría de la [[southern_dungeon]], aunque su respiración se ha estabilizado tras el último esfuerzo.", "hero_1", "downed", false, "stabilized"],
+  ["la [[queen]] te presiona demasiado cerca como para que puedas alejarte sin exponerte, así que decidís mantenerte en tu posición y adoptar una postura defensiva, esquivando cualquier ataque que intente lanzarte.", "hero_2", "dodge", true, ""],
+  ["[[tomás]] yace en el suelo, inmóvil y sin fuerzas, mientras la batalla ruge a su alrededor.", "hero_1", "downed", false, "downed"],
+  ["sus heridas son graves, pero su respiración se mantiene estable por el momento.", "hero_1", "downed", false, "stabilized"],
+  ["la [[reina]] te mantiene acorralada en el cuerpo a cuerpo, impidiéndote retroceder.", "hero_3", "dodge", true, ""],
+  ["el cuerpo de [[tomas]] yace inerte sobre la tierra húmeda de la [[southern_dungeon]], estabilizado pero incapaz de reaccionar ante la amenaza que acecha.", "hero_1", "downed", false, "stabilized"],
+] as const;
+
+for (const [run, rows] of [["baseline", baseline], ["revised", revised]] as const) {
+  for (const [index, [sentence, addressedId, outcome, remove, status]] of rows.entries()) {
+    test(`combat filter audit ${run} #${index + 1}: ${remove ? "remove" : "preserve"}`, () => {
+      const records = outcome === "opening" ? opening : outcome === "retreat" ? [moves[addressedId === "hero_2" ? 1 : 2], dodge(addressedId)]
+        : outcome === "hit" ? [event(attack(addressedId, true, 13))] : outcome === "dodge" ? [dodge(addressedId)] : [];
+      const combatants = actors.map((actor) => ({
+        ...actor, downed: (outcome === "downed" && actor.id === addressedId) || (status === "downed" && actor.id === "hero_1"),
+        dead: status === "dead" && actor.id === addressedId, stabilized: status === "stabilized" && actor.id === addressedId,
+      }));
+      assert.equal(filterCombatProse(sentence, { addressedId: addressedId || undefined, combatants, records }).text, remove ? "" : sentence);
+    });
+  }
+}

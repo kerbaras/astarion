@@ -4,19 +4,26 @@ import type { AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/ru
 export type CombatNarrationContext = {
   addressedId?: string;
   partyMoved?: boolean;
+  combatants?: readonly { id: string; name: string; downed?: boolean; dead?: boolean; stabilized?: boolean }[];
   records: readonly { outcome: D20Outcome; args: object }[];
 };
 
 const zoneLabel = /\bcuerpo_a_cuerpo\b|\b(?:a|hacia|en|desde|hasta)\s+["'«“`]?\s*(?:cerca|lejos)\b(?!\s+de\b)|\b(?:zona|rango|distancia)\s+(?:de\s+)?["'«“`]?(?:cerca|lejos)\b|["'«“`](?:cerca|lejos)["'»”`]/u;
 const forcedMovement = /\b(?:empuj\w*|desplaz\w*|arrastr\w*|derrib\w*|lanz\w+ por los aires)\b/u;
-const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*|ganar (?:mas )?distancia|mantener (?:tu|su) posicion)\b/u;
+const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*|ganar (?:mas )?distancia|mantener (?:tu|su) posicion)\b|\b(?:te (?:presiona|tiene) demasiado cerca|te mantiene acorralad\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*)\b/u;
+const attemptedMovement = /\b(?:sin (?:poder|lograr)|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u;
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
 const impact = /\b(?:impact\w*|aciert\w*|acertas|alcanza\w*|asesta\w*|hiere\w*|herid\w*|sangr\w*|grun\w* de dolor|(?:caus|inflig|sufr|recib)\w* (?:\d+ (?:puntos? de )?)?dano)\b/u;
 const missed = /\b(?:fall[aoe]\w*|err[ao]\w*|no (?:\w+ ){0,3}(?:impact\w*|alcanz\w*|acert\w*|atacar)|(?:golpe|ataque|proyectil) no llega|(?:se|lo|la) desvi\w*|(?:antes de|sin) (?:lograr )?(?:impactar\w*|hacer dano))\b/u;
-const death = /\b(?:salvacion contra la muerte|tirada de salvacion|fallos? (?:mas|acumulados)|muere\w*|murio|muerte|fallec\w*|sin (?:senales de )?vida|vida se (?:desvanec\w*|extingu\w*)|estabiliz\w*)\b/u;
-const downed = /\b(?:cae inconsciente|queda inconsciente|pierde el conocimiento|no (?:puede|podra) (?:actuar|moverse|levantarse)|incapaz de (?:moverse|actuar|luchar)|fuera de combate|yac[ea]\w*|tendid[oa] en el suelo)\b/u;
+const deathSave = /\b(?:salvacion contra la muerte|tirada de salvacion|fallos? (?:mas|acumulados))\b/u;
+const dead = /\b(?:muere\w*|murio|muerte|fallec\w*|sin (?:senales de )?vida|vida se (?:desvanec\w*|extingu\w*))\b/u;
+const stabilized = /\bestabiliz\w*\b/u;
+const newlyDowned = /\b(?:cae inconsciente|queda inconsciente|pierde el conocimiento|se desploma)\b/u;
+const downed = /\b(?:no (?:puede|podra) (?:actuar|moverse|levantarse)|incapaz de (?:moverse|actuar|luchar)|fuera de combate|yac[ea]\w*|tendid[oa] en el suelo)\b/u;
+const lingeringWounds = /\b(?:sus heridas son graves|la gravedad de sus heridas|la sangre (?:se mezcla|tine))\b/gu;
+const newRecovery = /\breciente recuperacion\b/u;
 const casting = /\b(?:canaliz\w*|(?:lanz|conjur)\w* (?:\w+ ){0,3}(?:magia|conjuro|hechizo)|magia .* se disipa)\b/u;
 const healing = /\b(?:san[ao]\w*|cur[ao]\w*|recuper\w*|restaur\w*) (?:\d+ (?:puntos? )?(?:de )?)?(?:vida|salud|hp|pv)\b/u;
 const dodge = /\b(?:esquiv\w*|se pone en guardia|te pones en guardia|se prepara para defenderse)\b/u;
@@ -33,7 +40,7 @@ const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )
 const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
 const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
 
-export function filterCombatProse(draft: string, { addressedId, partyMoved, records }: CombatNarrationContext) {
+export function filterCombatProse(draft: string, { addressedId, partyMoved, combatants: state = [], records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
   const attacks = outcomes.flatMap((outcome, index): { attack: AttackOutcome; index: number }[] =>
     outcome.kind === "attack_resolved" ? [{ attack: outcome, index }]
@@ -62,15 +69,30 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, reco
   const dodges = outcomes.flatMap((outcome) => outcome.kind === "dodged" ? [outcome.actorId] : []);
   const casters = outcomes.flatMap((outcome) => outcome.kind === "skill_used" ? [outcome.actor.id] : []);
   const combatants = new Set([
+    ...state.map(({ id }) => id),
     ...attacks.flatMap(({ attack: { attackerId, targetId } }) => [attackerId, targetId]),
     ...effects.map(({ id }) => id), ...heals.map(({ id }) => id), ...moves.flatMap(({ id, toward }) => toward ? [id, toward] : [id]), ...dodges,
     ...(addressedId ? [addressedId] : []),
   ]);
   const covered = new Set<number>();
   const keep = (segment: string) => {
-    const line = normalize(segment);
-    if (zoneLabel.test(line) || death.test(line) || movementDenied.test(line)) return false;
+    const line = normalize(segment).replace(/\[\[([^\]\n]+)\]\]/gu, (reference, name: string) => {
+      if (combatants.has(name)) return reference;
+      const aliases = state.filter((actor) => normalize(actor.name) === name);
+      return aliases.length === 1 ? `[[${aliases[0].id}]]` : reference;
+    });
+    if (zoneLabel.test(line) || deathSave.test(line) || movementDenied.test(line)) return false;
     const refs = [...line.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].map((match) => match[1]);
+    const stateFor = (claim: RegExp) => {
+      const match = claim.exec(line);
+      if (!match) return undefined;
+      const before = line.slice(0, match.index);
+      const subject = [...before.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
+        .filter(([, id]) => combatants.has(id)).at(-1)?.[1];
+      return state.find(({ id }) => id === (subject ?? addressedId));
+    };
+    if (dead.test(line) && !stateFor(dead)?.dead) return false;
+    if (stabilized.test(line) && !stateFor(stabilized)?.stabilized) return false;
     const attackClause = line.split(/[,;]\s*(?:mientras|por su parte|y\s+\[\[)/u, 1)[0];
     const targetRefs = [...attackClause.matchAll(/(?:\ba|\bcontra|\bsobre)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
       .map((match) => match[1]);
@@ -83,12 +105,16 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, reco
     if (casting.test(line) && !casters.some((id) => refs.includes(id) || (!refs.length && id === addressedId))) return false;
     const evadedAttack = /\besquiv(?:a|o|ando) (?:el acero|el golpe|el ataque|el proyectil)\b/u.test(line);
     const miss = missed.test(line) || evadedAttack;
-    const hasImpact = impact.test(line.replace(/\b(?:por alcanzarte|alcanz\w* (?:una? |la )?(?:posicion|distancia|refugio))\b/gu, ""));
+    const action = line.replace(/\b(?:por|que intente|que pueda) alcanz\w*\b|\balcanz\w* (?:una? |la )?(?:posicion|distancia|refugio)\b/gu, "");
+    const describesDowned = downed.test(line) && stateFor(downed)?.downed;
+    const staticInjury = stateFor(/\b(?:sus heridas son graves|la gravedad de sus heridas)\b/u)?.downed;
+    const hasImpact = impact.test(describesDowned || staticInjury ? action.replace(lingeringWounds, "") : action);
     if (miss && !matchingAttacks.some(({ attack }) => !attack.hit)) return false;
     if (!miss && hasImpact && !landed.length) return false;
-    if (downed.test(line) && !landed.some(({ attack: { targetDowned, targetId } }) => targetDowned && matchesTarget(targetId))) return false;
+    if ((newlyDowned.test(line) || (downed.test(line) && !describesDowned))
+      && !landed.some(({ attack: { targetDowned, targetId } }) => targetDowned && matchesTarget(targetId))) return false;
     const healed = healing.test(line);
-    if (healed && !heals.some(({ id }) => matchesTarget(id))) return false;
+    if ((healed || newRecovery.test(line)) && !heals.some(({ id }) => matchesTarget(id))) return false;
     const critical = /\bgolpe critic[oa]\b/u.test(line);
     if (critical && !landed.some(({ attack }) => attack.critical)) return false;
     const dodging = !evadedAttack && dodge.test(line);
@@ -96,7 +122,7 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, reco
       || (id === addressedId && !refs.some((ref) => dodges.includes(ref))));
     if (dodging && !matchingDodges.length) return false;
     let matchingMoves: typeof moves = [];
-    const movementClaim = line.replace(/\b(?:no (?:podes|puede)|no hay forma de) (?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu, "");
+    const movementClaim = line.replace(attemptedMovement, "");
     if (motion.test(movementClaim) && !(partyMoved && /\bavanz\w*\b/u.test(line) && !away.test(line) && !hasImpact)) {
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
       matchingMoves = moves.filter(({ id, toward, delta }) =>

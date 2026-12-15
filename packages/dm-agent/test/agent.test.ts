@@ -658,7 +658,7 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
   assert.match(narration, /un fallo más sería mortal/);
   assert.match(narration, new RegExp(`Beto falla la tirada de salvación contra la muerte \\(sacó ${combat.deathSave.roll}\\)\\. Lleva 0 éxitos y 2 fallos\\.`));
   assert.match(narration, /El eco queda suspendido en la sala\./);
-  assert.doesNotMatch(narration, /yace|vida se desvanece|canalizar|estabilizarse/);
+  assert.doesNotMatch(narration, /vida se desvanece|canalizar|estabilizarse/);
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.deathSave, null);
 });
 
