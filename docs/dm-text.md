@@ -61,7 +61,10 @@ La API escucha solo en loopback. Para jugar desde otras máquinas, el anfitrión
 puede reenviarla por una red privada (por ejemplo, Tailscale Serve, no Funnel).
 La guía en `GET /` muestra cómo crear una mesa de dos o tres jugadores, unirse
 con nombre y clase, consultar la narración incremental y enviar acciones.
-Compartí el ID de la mesa con los jugadores; cada jugador guarda su propio token.
+Para crear una mesa, enviá el token del anfitrión como `Authorization: Bearer`.
+Podés fijarlo con `ASTARION_HOST_TOKEN`; si no, el servidor genera uno y solo
+lo muestra en su consola al arrancar. Compartí el ID de la mesa, no ese token.
+Cada jugador guarda su propio token.
 
 En exploración cada jugador propone una acción y el DM resuelve en orden de
 entrada cuando todos enviaron la suya o vence el plazo desde la primera acción.

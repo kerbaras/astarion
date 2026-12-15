@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -8,7 +9,8 @@ import type { DmModel } from "./index.js";
 
 const help = `Astarion multiplayer playtest
 
-Host only: POST /games with {"size":3} (2 or 3, default 3); share the returned gameId.
+Host: POST /games with {"size":3} (2 or 3, default 3) and Authorization: Bearer $HOST_TOKEN.
+Share only the returned gameId, not the host token.
 Players set BASE to this URL and GAME to the gameId supplied by your host.
 
   curl -s "$BASE/games/$GAME/join" -H 'Content-Type: application/json' \\
@@ -35,6 +37,7 @@ const joinInput = z.strictObject({
 });
 const actionInput = z.strictObject({ turn: z.int().positive(), text: z.string().trim().min(1).max(1000) });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions))?$/;
+const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 
 async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): Promise<z.output<S>> {
   const chunks: Buffer[] = [];
@@ -69,7 +72,7 @@ export function fileAudit(path: string): Audit {
   return (event) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n");
 }
 
-export function createGameServer(model: DmModel, options: { audit: Audit; seed: number; timeoutMs: number }) {
+export function createGameServer(model: DmModel, options: { audit: Audit; seed: number; timeoutMs: number; hostToken: string }) {
   const games = new Map<string, MultiplayerGame>();
   const server = createServer(async (request, response) => {
     const method = request.method;
@@ -84,6 +87,7 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
       if (url.pathname === "/games") {
         route = "create";
         if (method === "POST") {
+          if (bearer(request) !== options.hostToken) throw new GameError(401, "Supply the host token as a Bearer credential.");
           const { size } = await body(request, createInput);
           if (games.size >= 8) throw new GameError(503, "This playtest server has reached its game limit.");
           const game = new MultiplayerGame(model, options.seed, size, options.timeoutMs, options.audit);
@@ -110,7 +114,7 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
         }
         if (route === "actions" && method === "POST") {
           const { turn, text } = await body(request, actionInput);
-          game.submit(/^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1], turn, text);
+          game.submit(bearer(request), turn, text);
           return send(response, 202, { accepted: true, turn });
         }
       }
@@ -134,7 +138,12 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
 }
 
 export async function serve(model: DmModel, path: string, port: number, seed: number, timeoutMs: number) {
-  const game = createGameServer(model, { audit: fileAudit(path), seed, timeoutMs });
+  const configuredToken = process.env.ASTARION_HOST_TOKEN;
+  if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
+    throw new Error("ASTARION_HOST_TOKEN must be nonempty and contain no whitespace.");
+  }
+  const hostToken = configuredToken ?? randomBytes(32).toString("hex");
+  const game = createGameServer(model, { audit: fileAudit(path), seed, timeoutMs, hostToken });
   await new Promise<void>((resolve, reject) => {
     game.server.once("error", reject);
     game.server.listen(port, "127.0.0.1", () => {
@@ -143,6 +152,7 @@ export async function serve(model: DmModel, path: string, port: number, seed: nu
     });
   });
   console.log(`Astarion multiplayer: http://127.0.0.1:${port} (audit: ${path})`);
+  if (!configuredToken) console.log(`Host token (keep private): ${hostToken}`);
   const stop = () => { void game.close().catch(() => { process.exitCode = 1; }); };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);

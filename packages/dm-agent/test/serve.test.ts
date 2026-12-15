@@ -6,9 +6,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { DmModel } from "../src/index.js";
 import { createGameServer } from "../src/serve.js";
 
+const hostToken = "test-host-token";
+
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000) {
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, audit: (event) => audit.push(event) });
+  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, hostToken, audit: (event) => audit.push(event) });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(close);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -22,7 +24,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000) {
     return path === "/" ? response.text() : response.json();
   };
   const create = async (size?: number) => {
-    const { gameId } = await request("/games", 201, { size });
+    const { gameId } = await request("/games", 201, { size }, hostToken);
     const path = `/games/${gameId}`;
     return {
       join: (name: string, job: string, status = 201) => request(path + "/join", status, { name, job }),
@@ -54,8 +56,10 @@ test("three seats share actions and incremental narration without sharing player
     },
   });
   assert.match(await request("/", 200), /Authorization: Bearer/);
+  await request("/games", 401, { size: 3 });
   const game = await create();
   const first = await game.join("Irma", "guerrero");
+  await request("/games", 401, { size: 3 }, first.token);
   assert.equal((await game.state()).phase, "lobby");
   await game.join("irma", "mago", 409);
   await game.join("Amira", "invalid", 400);
@@ -84,7 +88,7 @@ test("three seats share actions and incremental narration without sharing player
   assert.equal(audit.filter(({ event }) => event === "narration").length, 4);
   assert.ok(audit.some(({ event, status }) => event === "request" && status === 401));
   const publicData = JSON.stringify({ initial, resolved, audit });
-  for (const { token } of [first, second, third]) assert.ok(!publicData.includes(token));
+  for (const token of [hostToken, first.token, second.token, third.token]) assert.ok(!publicData.includes(token));
 });
 
 test("an idle player cannot block an exploration round", async (t) => {
