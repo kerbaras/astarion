@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { DmModel, Reply } from "@astarion/dm-agent";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -12,6 +14,25 @@ import { fingerprint, verifyCanon, verifyReplay } from "../src/verification.js";
 test("token estimates separate uncached input, cached input and output", () => {
   assert.equal(estimatedUsd({ inputTokens: 2_000_000, cachedTokens: 1_000_000, outputTokens: 1_000_000 }), 1.775);
   assert.equal(estimatedUsd({ inputTokens: 0, cachedTokens: 0, outputTokens: 0 }), 0);
+});
+
+test("replay fails if a reported session log is absent", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-replay-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = new SqliteCanonLog(join(dir, "present.sqlite"), d20Ruleset);
+  log.initialize(campaign, 42, { sessionId: "sim", actor: "test" });
+  const replaySha256 = fingerprint(log.project());
+  log.close();
+  writeFileSync(join(dir, "report.json"), JSON.stringify({ sessions: [
+    { file: "present.sqlite", replaySha256 },
+    { file: "missing.sqlite", replaySha256 },
+  ] }));
+  const cli = fileURLToPath(new URL("../src/replay.js", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, "--dir", dir], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /missing\.sqlite: falta el log declarado en report\.json/);
+  assert.match(result.stdout, /present\.sqlite: replay OK/);
+  assert.match(result.stdout, /Replay: 1\/2 logs OK/);
 });
 
 test("a capped session preserves the engine transcript and reports missing completion separately from contradictions", async (t) => {

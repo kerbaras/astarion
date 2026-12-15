@@ -9,10 +9,12 @@ try {
   if (!dir) throw new Error("Uso: pnpm sim:replay --dir <directorio>");
   const files = readdirSync(dir, { withFileTypes: true }).filter((file) => file.isFile() && file.name.endsWith(".sqlite"))
     .map((file) => file.name).sort();
-  if (!files.length) throw new Error("No hay logs .sqlite para verificar");
   const reportPath = join(dir, "report.json");
   const sessions: SessionResult[] = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, "utf8")).sessions : [];
   const recorded = new Map(sessions.map((session) => [session.file, session.replaySha256]));
+  const missing = [...recorded.keys()].filter((file) => !files.includes(file));
+  for (const file of missing) console.error(`${file}: falta el log declarado en report.json`);
+  if (!files.length && !missing.length) throw new Error("No hay logs .sqlite para verificar");
   let mismatches = 0;
   for (const file of files) {
     try {
@@ -24,8 +26,8 @@ try {
       console.error(`${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  console.log(`Replay: ${files.length - mismatches}/${files.length} logs OK; ${mismatches} logs con reglas o canon no coincidentes.`);
-  if (mismatches) process.exitCode = 1;
+  console.log(`Replay: ${files.length - mismatches}/${files.length + missing.length} logs OK; ${mismatches} logs con reglas o canon no coincidentes.`);
+  if (mismatches || missing.length) process.exitCode = 1;
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
