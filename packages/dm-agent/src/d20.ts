@@ -1,6 +1,6 @@
 import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import {
-  characterSheetSchema, consumableIdSchema, createMonster, d20Ruleset, initiativeProposalSchema,
+  characterSheetSchema, combatDistance, consumableIdSchema, createMonster, d20Ruleset, initiativeProposalSchema,
   monsterRankIdSchema, monsterSheetSchema, skillIdSchema, statIdSchema, zoneIdSchema,
 } from "@astarion/engine/rulesets/d20";
 import type {
@@ -23,8 +23,10 @@ export const combatTools = {
   attack: tool(z.strictObject({ attackerId: id, targetId: id, stat: statIdSchema.optional() }),
     "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño. Un jefe reparte sus ataques entre distintos héroes en pie en su zona cuando hay más de uno."),
   combat_move: tool(z.strictObject({
-    actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(),
-  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado."),
+    actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(), targetId: id.optional(),
+  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado. Para trabarte cuerpo a cuerpo con un adversario, usá step, targetZone cuerpo_a_cuerpo y su targetId. Si el objetivo está lejos, no podés atacarlo cuerpo a cuerpo hasta tu próximo turno. Si vos estás lejos, primero da un paso a cerca. Para romper el contacto sin irte lejos, usá step a cerca sin targetId, aun si ya figurás en cerca."),
+  dodge: tool(z.strictObject({ actorId: id }),
+    "Gastá una acción para esquivar o defenderte sin moverte. Los ataques contra el actor tienen desventaja hasta su próximo turno."),
   use_skill: tool(z.strictObject({ actorId: id, skillId: id, targetId: id.optional() }),
     "Usá una habilidad de profesión conocida por el héroe del turno; el motor descuenta el maná."),
   use_item: tool(z.strictObject({ actorId: id, itemId: consumableIdSchema, targetId: id.optional() }),
@@ -93,7 +95,10 @@ function outcomeOf(event: RuleEvent): D20Outcome {
 function updatedCombatants(outcome: D20Outcome): Combatant[] {
   const character = (sheet: CharacterSheet): Combatant => ({ actorKind: "character", sheet });
   switch (outcome.kind) {
-    case "attack_resolved": case "condition_updated": return [outcome.target];
+    case "attack_resolved": return outcome.special ? [
+      outcome.target, { actorKind: "monster", sheet: outcome.special.attacker },
+    ] : [outcome.target];
+    case "condition_updated": return [outcome.target];
     case "moved": case "turn_started": return [outcome.actor];
     case "skill_used": return [...(outcome.target ? [outcome.target] : []), character(outcome.actor)];
     case "item_used": return [character(outcome.target), character(outcome.actor)];
@@ -112,6 +117,10 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
   let moved = false;
   const attackedThisTurn = new Set<string>();
   const actedThisRound = new Set<string>();
+  const completedMonsterTurns = new Set<string>();
+  const dodging = new Set<string>();
+  let engagements: [string, string][] = [];
+  let deferredEngagementTarget: string | null = null;
   for (const event of log) {
     if (event.sessionId !== sessionId) continue;
     if (event.type === "initiative_set") {
@@ -128,29 +137,56 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       deathSave = null;
       attackedThisTurn.clear();
       actedThisRound.clear();
+      completedMonsterTurns.clear();
+      dodging.clear();
+      engagements = [];
+      deferredEngagementTarget = null;
     } else if (order.length) {
       for (const actor of updatedCombatants(outcome)) {
         if (actor.actorKind === "monster") monsters.set(actor.sheet.id, actor.sheet);
       }
       if (outcome.kind === "turn_started") {
         const next = outcome.actor.sheet.id;
+        if (currentActor && monsters.has(currentActor)) completedMonsterTurns.add(currentActor);
+        dodging.delete(next);
         if (currentActor && order.indexOf(next) <= order.indexOf(currentActor)) actedThisRound.clear();
         else if (currentActor) actedThisRound.add(currentActor);
         currentActor = next;
         deathSave = outcome.deathSave;
         moved = false;
+        deferredEngagementTarget = null;
         attackedThisTurn.clear();
         actionCount = outcome.losesAction ? 1 : 0;
-      } else if (outcome.kind === "moved") moved = true;
-      else if (["attack_resolved", "skill_used", "item_used", "medicina_revive_resolved", "check_resolved"]
+      } else if (outcome.kind === "moved") {
+        moved = true;
+        if (outcome.action === "step") {
+          const id = outcome.actor.sheet.id;
+          engagements = engagements.filter((pair) => !pair.includes(id));
+          if (outcome.engageTargetId) {
+            engagements.push([id, outcome.engageTargetId]);
+            if (outcome.deferredEngagement) deferredEngagementTarget = outcome.engageTargetId;
+          }
+        }
+      } else if (["attack_resolved", "skill_used", "item_used", "medicina_revive_resolved", "check_resolved", "dodged"]
         .includes(outcome.kind)) {
         if (outcome.kind === "attack_resolved") attackedThisTurn.add(outcome.target.sheet.id);
+        if (outcome.kind === "dodged") dodging.add(outcome.actorId);
         actionCount++;
       }
     }
   }
   return { order, monsters, currentActor: order.length ? currentActor : null, deathSave: order.length ? deathSave : null,
-    actionCount, moved, attackedThisTurn, actedThisRound };
+    actionCount, moved, attackedThisTurn, actedThisRound, completedMonsterTurns, dodging, engagements, deferredEngagementTarget };
+}
+
+export function engagedWith(engagements: readonly [string, string][], a: string, b: string) {
+  return engagements.some((pair) => pair.includes(a) && pair.includes(b));
+}
+
+export function engagedForAttack(
+  combat: Pick<ReturnType<typeof projectCombat>, "engagements" | "deferredEngagementTarget">, actorId: string, targetId: string,
+) {
+  return combat.deferredEngagementTarget !== targetId && engagedWith(combat.engagements, actorId, targetId);
 }
 
 function combatView(combat: ReturnType<typeof projectCombat>) {
@@ -160,9 +196,15 @@ function combatView(combat: ReturnType<typeof projectCombat>) {
     active: order.length > 0, initiative: order, currentActor, deathSave: combat.deathSave,
     actionsRemaining: Math.max(0, maxActions - actionCount), movementUsed: moved,
     attackedThisTurn: [...combat.attackedThisTurn],
+    engagements: order.length ? combat.engagements : [],
+    deferredEngagementTarget: order.length ? combat.deferredEngagementTarget : null,
+    dodging: order.length ? [...combat.dodging] : [],
     monsters: [...monsters.values()].map(({
       id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial,
-    }) => ({ id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial, defeated: hp === 0 })),
+    }) => ({
+      id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial, defeated: hp === 0,
+      specialReady: Boolean(telegraphedSpecial && combat.completedMonsterTurns.has(id)),
+    })),
   };
 }
 
@@ -246,6 +288,7 @@ export function resolveD20Tool(
     if (use === "action" && combat.actionCount >= limit) throw new Error("No le quedan acciones en este turno");
     return actor;
   };
+  const engaged = (a: string, b: string) => engagedWith(combat.engagements, a, b);
   const resolve = (proposal: D20Proposal) => {
     const { kind, ...args } = proposal;
     const event = record({ type: "resolve_rule", action: kind, args });
@@ -340,21 +383,63 @@ export function resolveD20Tool(
         const anotherInRange = combat.order.some((id) => {
           if (id === targetId || combat.attackedThisTurn.has(id)) return false;
           const sheet = party.get(id);
-          return sheet && !sheet.caido && !sheet.deathSaves.dead && sheet.zone === attacker.sheet.zone;
+          return sheet && !sheet.caido && !sheet.deathSaves.dead
+            && combatDistance(attacker.sheet.zone, sheet.zone, engagedForAttack(combat, attackerId, id)) === 0;
         });
         if (anotherInRange) {
           throw new Error(`El jefe ya atacó a ${targetId} en este turno; elegí a otro héroe en pie en su zona`);
         }
       }
-      event = resolve({ kind: "attack", attacker, target, ...(stat && { stat }) });
+      const special = attacker.actorKind === "monster" && attacker.sheet.isBoss
+        && attacker.sheet.telegraphedSpecial && combat.completedMonsterTurns.has(attackerId);
+      event = resolve({
+        kind: "attack", attacker, target, ...(stat && { stat }), ...(special && { special: true }),
+        ...(engagedForAttack(combat, attackerId, targetId) && { engaged: true }),
+        ...(combat.dodging.has(targetId) && { disadvantage: true }),
+      });
       break;
     }
     case "combat_move": {
-      const { actorId, action, targetZone } = combatTools.combat_move.schema.parse(input);
+      const { actorId, action, targetZone, targetId } = combatTools.combat_move.schema.parse(input);
       const actor = ready(actorId, "move");
       const fearSource = actor.sheet.conditions.find(({ kind }) => kind === "asustado")?.sourceId;
       const fearSourceZone = fearSource && combat.order.includes(fearSource) ? combatant(fearSource).sheet.zone : null;
-      event = resolve({ kind: "move", actor, action, targetZone: targetZone ?? null, fearSourceZone });
+      if (targetId && (action !== "step" || targetZone !== "cuerpo_a_cuerpo")) {
+        throw new Error("Indicá un adversario solo al entrar en cuerpo a cuerpo");
+      }
+      let engageTargetId = targetId;
+      if (action === "step" && targetZone === "cuerpo_a_cuerpo" && !engageTargetId) {
+        const enemies = combat.order.map(combatant).filter((target) =>
+          target.actorKind !== actor.actorKind && target.sheet.hp > 0);
+        if (enemies.length === 1) {
+          const [enemy] = enemies;
+          if (combatDistance(actor.sheet.zone, enemy.sheet.zone, engaged(actorId, enemy.sheet.id)) > 0) {
+            engageTargetId = enemy.sheet.id;
+          }
+        }
+      }
+      const target = engageTargetId ? combatant(engageTargetId) : null;
+      if (target) {
+        if (actor.actorKind === target.actorKind || target.sheet.hp <= 0) throw new Error("Elegí a un adversario en pie");
+        if (target.sheet.id === fearSource) throw new Error("No podés acercarte a la fuente del miedo");
+        if (actor.sheet.zone === "cuerpo_a_cuerpo"
+          && combatDistance(actor.sheet.zone, target.sheet.zone, engaged(actorId, target.sheet.id)) === 0) {
+          throw new Error("Ya estás cuerpo a cuerpo con ese adversario");
+        }
+      }
+      const disengaging = targetZone === "cerca" && combat.engagements.some((pair) => pair.includes(actorId));
+      if (action === "step" && targetZone === actor.sheet.zone && !engageTargetId && !disengaging) {
+        throw new Error("Elegí una zona distinta para moverte");
+      }
+      event = resolve({
+        kind: "move", actor, action, targetZone: targetZone ?? null, fearSourceZone,
+        ...(target && { engageTargetId: target.sheet.id, engageTargetZone: target.sheet.zone }),
+      });
+      break;
+    }
+    case "dodge": {
+      const { actorId } = combatTools.dodge.schema.parse(input);
+      event = resolve({ kind: "dodge", actor: ready(actorId, "action") });
       break;
     }
     case "use_skill": {
@@ -366,8 +451,13 @@ export function resolveD20Tool(
         kind: "use_skill", actor, skillId, target,
         ...(active && target && {
           targetHasNotActed: targetId !== actorId && !combat.actedThisRound.has(target.sheet.id),
-          targetEngagedWithAlly: target.actorKind === "monster" && target.sheet.zone === "cuerpo_a_cuerpo"
-            && combat.order.some((id) => id !== actorId && party.get(id)?.zone === "cuerpo_a_cuerpo" && (party.get(id)?.hp ?? 0) > 0),
+          targetEngagedWithAlly: target.actorKind === "monster" && combat.order.some((id) => {
+            const ally = party.get(id);
+            return id !== actorId && ally && ally.hp > 0
+              && combatDistance(ally.zone, target.sheet.zone, engaged(id, target.sheet.id)) === 0;
+          }),
+          ...(engagedForAttack(combat, actorId, target.sheet.id) && { engaged: true }),
+          ...(combat.dodging.has(target.sheet.id) && { disadvantage: true }),
         }),
       });
       break;
