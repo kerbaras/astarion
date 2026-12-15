@@ -50,6 +50,7 @@ Sin un move_party confirmado, el grupo sigue en canon.here: no narres que parti�
 Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
 Un ataque o un conjuro ofensivo ya declarado inicia el enfrentamiento: usá attack o use_skill contra el adversario en esta misma ronda, sin pedir confirmación ni esperar la iniciativa. Proponé todas las acciones hostiles declaradas, una por héroe; el orden normal de turnos empieza después. Resolvé el viaje o las pruebas de exploración que deban ocurrir antes del ataque primero. Si el héroe pide cargar o acercarse antes de atacar, proponé combat_move antes de su ataque; el movimiento queda preparado para cuando arranque el combate.
 Una maniobra preparada todavía no sucedió. Proponé las demás acciones de la ronda; cuando terminen las propuestas, vas a recibir los resultados definitivos antes de narrar.
+Si ya preparaste un ataque contra un adversario del lugar, el grupo se queda ahí: no propongas viajar ni actuar en destino.
 Para un enfrentamiento sin ataque declarado, start_combat deja una transición pendiente; incluí a los héroes disponibles. No juegues turnos de iniciativa ni preguntes cómo empezar el combate: la mesa anuncia a quién le toca.`;
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
@@ -126,6 +127,9 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
   }
   if (/no hay adversario canónico|no está vivo en la ubicación/i.test(error)) {
     return advice("No hay un adversario al que enfrentar acá.", "Podés buscarlo en otro lugar.");
+  }
+  if (/no podés viajar durante un combate/i.test(error)) {
+    return advice("El enfrentamiento impide que el grupo se marche.", "Podés buscar una posición segura acá.");
   }
   if (/not enough MP/i.test(error)) {
     return advice("No te queda energía para ese conjuro.", "Probá un ataque que no dependa de la magia.");
@@ -485,6 +489,8 @@ export class DmAgent {
               result = { ok: false, error: "La mesa administra los turnos de combate automáticamente" };
             } else if ((managedActor || opening) && call.name === "start_combat") {
               result = { ok: false, error: "No se puede iniciar otro combate durante un turno de combate" };
+            } else if (openingTargets.size && call.name === "move_party") {
+              result = { ok: false, error: "No podés viajar durante un combate activo" };
             } else if (actions && d20 && !canon20?.combat.active) {
               const attack = call.name === "attack" ? combatTools.attack.schema.safeParse(call.args).data : undefined;
               const skill = call.name === "use_skill" ? combatTools.use_skill.schema.safeParse(call.args).data : undefined;

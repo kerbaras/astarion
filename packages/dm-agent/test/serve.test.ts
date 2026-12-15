@@ -365,6 +365,41 @@ test("distinct adversaries declared in separate tool replies join the same openi
   assert.ok(resolved.party[1].mp < resolved.party[1].maxMp);
 });
 
+test("travel cannot displace a hostile opening in the same shared round", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages, tools) {
+      if (!tools.length) return { text: "[[hero_1]] y [[hero_2]] se preparan ante el [[guard]]." };
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (!actions) return { text: "el combate continúa." };
+      if (messages.length === 1) return { calls: [
+        { id: "guard", name: "declare_fact", args: { id: "guard", name: "Centinela", kind: "npc", locationId: "crossroads" } },
+        { id: "approach", name: "combat_move", args: { actorId: "hero_1", action: "step", targetZone: "cuerpo_a_cuerpo" } },
+        { id: "swing", name: "attack", args: { attackerId: "hero_1", targetId: "guard" } },
+      ] };
+      if (!messages.some((message) => message.role === "tool" && message.call.id === "travel")) {
+        return { calls: [
+          { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+          { id: "spell", name: "use_skill", args: { actorId: "hero_2", skillId: "proyectil_arcano", targetId: "queen" } },
+        ] };
+      }
+      return { text: "[[hero_1]] y [[hero_2]] se preparan ante el [[guard]]." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Ataco al centinela de la encrucijada.", first.token);
+  await game.act(1, "Viajo al sur y lanzo proyectil arcano a la reina.", second.token);
+  const resolved = await poll(() => game.state(1), ({ turn, phase }) => turn === 2 || phase === "finished");
+  assert.deepEqual(audit.filter(({ event, playerId, name }) =>
+    event === "tool" && !playerId && ["move_party", "use_skill", "start_combat", "attack"].includes(String(name)))
+    .map(({ name, ok }) => [name, ok]), [["move_party", false], ["use_skill", false], ["start_combat", true], ["attack", true]]);
+  assert.equal(resolved.turn, 2);
+  assert.equal(resolved.locationId, "crossroads");
+  assert.ok(!resolved.combat.initiative.includes("queen"));
+  assert.equal(resolved.party[1].mp, resolved.party[1].maxMp);
+});
+
 test("combat narration leaves monster decisions to the DM and addresses the next hero", async (t) => {
   const { create, audit } = await setup(t, {
     async generate(_system, messages) {
