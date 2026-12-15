@@ -269,8 +269,8 @@ export class DmAgent {
       (name !== "kill_npc" || confirmedDeath !== undefined) && (!(managedActor || actions) || name !== "next_turn")
       && (!managedActor || name !== "start_combat"));
     let pendingCombat: ToolCall | undefined;
-    const completeTurn = (narration: string, valid = true) => {
-      if (valid && pendingCombat && !this.#beat(replay(this.canon.read()))?.terminal) {
+    const completeTurn = (narration: string) => {
+      if (pendingCombat && !this.#beat(replay(this.canon.read()))?.terminal) {
         const result = this.#execute(pendingCombat);
         trace?.(pendingCombat, result);
         if (!result.ok) {
@@ -375,8 +375,7 @@ export class DmAgent {
     if (actions) {
       const entities = narrationEntities();
       const names = actions.map(({ playerId }) => entities.get(playerId)?.name ?? playerId);
-      return completeTurn(`No se pudieron narrar las acciones de ${names.join(", ")}. Consulten el último estado registrado.`
-        + (pendingCombat ? " No se inició el combate." : ""), false);
+      return completeTurn(`No se pudieron narrar las acciones de ${names.join(", ")}. Consulten el último estado registrado.`);
     }
     return completeTurn("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");
   }

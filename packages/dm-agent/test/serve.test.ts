@@ -199,6 +199,37 @@ test("the DM can correct an invalid deferred combat roster", async (t) => {
     .map(({ ok }) => ok), [false, true]);
 });
 
+test("a valid deferred fight starts even when shared narration cannot be repaired", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages, tools) {
+      const { actions, player } = JSON.parse(messages[0].role === "user" && messages[0].text.startsWith("{")
+        ? messages[0].text : "{}");
+      if (player?.mode === "combate") return { text: "el combate continúa." };
+      if (actions && messages.length === 1 && tools.length) {
+        return { calls: [
+          { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+          { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+          { id: "check", name: "request_check", args: { playerId: "hero_2", stat: "PER", dc: 12, reason: "huellas" } },
+        ] };
+      }
+      return { text: "yo abro el cofre." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Beto", "asesino");
+  await game.act(1, "Viajo al sur y desafío a la reina.", first.token);
+  await game.act(1, "Busco huellas.", second.token);
+  const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(resolved.locationId, "southern_dungeon");
+  assert.equal(resolved.combat.active, true);
+  assert.deepEqual(resolved.eligible, [resolved.combat.currentActor]);
+  assert.match(resolved.narration[0].text, /No se pudieron narrar las acciones de Irma, Beto.*Empieza el combate\. Iniciativa:/);
+  assert.deepEqual(audit.filter(({ event, name, ok }) =>
+    event === "tool" && ok && (name === "request_check" || name === "start_combat")).map(({ name }) => name),
+  ["request_check", "start_combat"]);
+});
+
 test("audit write failures do not break requests or game resolution", async (t) => {
   const { create } = await setup(t, { async generate() { return { text: "[[hero_1]] explora mientras [[hero_2]] escucha." }; } },
     2_000, () => { throw new Error("ENOSPC"); });
