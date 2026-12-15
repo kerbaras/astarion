@@ -9,6 +9,7 @@ export type CombatNarrationContext = {
 
 const zoneLabel = /\bcuerpo_a_cuerpo\b|\b(?:a|hacia|en|desde|hasta)\s+["'«“`]?\s*(?:cerca|lejos)\b(?!\s+de\b)|\b(?:zona|rango|distancia)\s+(?:de\s+)?["'«“`]?(?:cerca|lejos)\b|["'«“`](?:cerca|lejos)["'»”`]/u;
 const forcedMovement = /\b(?:empuj\w*|desplaz\w*|arrastr\w*|derrib\w*|lanz\w+ por los aires)\b/u;
+const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*|ganar (?:mas )?distancia|mantener (?:tu|su) posicion)\b/u;
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u;
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
@@ -61,7 +62,7 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, reco
   ]);
   const keep = (segment: string) => {
     const line = normalize(segment);
-    if (zoneLabel.test(line) || death.test(line)) return false;
+    if (zoneLabel.test(line) || death.test(line) || movementDenied.test(line)) return false;
     const refs = [...line.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].map((match) => match[1]);
     const targetRefs = [...line.matchAll(/(?:\ba|\bcontra|\bsobre)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)]
       .map((match) => match[1]);

@@ -80,3 +80,8 @@ test("the legitimate miss description from turn 11 survives unchanged", () => {
   assert.equal(combatGuard("el proyectil arcano de la maga se desvía inofensivamente al rozar una barrera natural de la [[queen]]. la maga mantiene su distancia, pero el ataque no logra impactar.", [{ ...hit, hit: false }]).text,
     "El proyectil arcano de la maga se desvía inofensivamente al rozar una barrera natural de la Reina Druida. La maga mantiene su distancia, pero el ataque no logra impactar.");
 });
+
+test("a failed move does not mean the enemy blocked the retreat", () => {
+  assert.equal(combatGuard("la [[queen]] bloquea cualquier intento de retirada, obligándote a mantener tu posición en la [[southern_dungeon]]. la luz tiembla cerca de las paredes.", []).text,
+    "La luz tiembla cerca de las paredes.");
+});
