@@ -205,7 +205,7 @@ No pidas huir, esperar, conversar con la reina ni hacer más de una acción.`,
       const hero = party.find(({ id }) => id === actor);
       if (actor === "queen") {
         await address("turno_boss", "kael",
-          "Pausa de mesa: jugá el turno de la reina. Usá attack para cada acción disponible, eligiendo al héroe en pie con menos vida que esté en cuerpo a cuerpo. Después de derribarlo, elegí a otro héroe en pie a alcance. Si no hay un objetivo a alcance, no inventes ataques.", "combate");
+          "Pausa de mesa: jugá el turno de la reina. Usá act con atacar para cada acción disponible, eligiendo al héroe en pie con menos vida que esté en cuerpo a cuerpo. Después de derribarlo, elegí a otro héroe en pie a alcance. Si no hay un objetivo a alcance, no inventes ataques.", "combate");
       } else if (hero?.caido) {
         await address("turno_caido", actor,
           "Estoy caído y no puedo actuar. No hagas otra tirada ni describas una salvación si la mesa no confirma una.", "combate");
