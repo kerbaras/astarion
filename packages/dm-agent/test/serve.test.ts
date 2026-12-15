@@ -685,18 +685,29 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
       if (enemy.id === "guardia" && hero.job !== "mago" && canon.party[0].mp === canon.party[0].maxMp) {
         return { text: "esperás el ataque de tu aliada." };
       }
+      if (enemy.id === "queen") {
+        const wounded = canon.party.find(({ hp, maxHp }: { hp: number; maxHp: number }) => hp * 2 <= maxHp);
+        if (wounded && hero.inventory.consumables.pocion_vida) {
+          return { calls: [call("use_item", { actorId: hero.id, itemId: "pocion_vida", targetId: wounded.id })] };
+        }
+        if (wounded && hero.job === "sanador" && hero.mp >= 2) {
+          return { calls: [call("use_skill", { actorId: hero.id, skillId: "curar", targetId: wounded.id })] };
+        }
+      }
       if (hero.job === "mago" && hero.mp > 0) return { calls: [
         call("use_skill", { actorId: hero.id, targetId: enemy.id, skillId: "proyectil_arcano" }),
       ] };
       return { calls: [
         ...(hero.zone !== enemy.zone ? [call("combat_move", { actorId: hero.id, action: "step", targetZone: enemy.zone })] : []),
-        call("attack", { attackerId: hero.id, targetId: enemy.id }),
+        enemy.id === "queen" && hero.job === "guerrero" && hero.mp >= 2
+          ? call("use_skill", { actorId: hero.id, targetId: enemy.id, skillId: "embestida" })
+          : call("attack", { attackerId: hero.id, targetId: enemy.id }),
       ] };
     },
   });
-  traceStep("1. Create a hosted game and join as two players");
-  const game = await create(2);
-  const seats = [await game.join("Lena", "mago"), await game.join("Tomás", "guerrero")];
+  traceStep("1. Create a hosted game and join as three players");
+  const game = await create(3);
+  const seats = [await game.join("Lena", "mago"), await game.join("Tomás", "guerrero"), await game.join("Mira", "sanador")];
   const round = async (state: Awaited<ReturnType<typeof game.state>>, text: string, other = "Espero.") => {
     for (const [index, id] of state.eligible.entries()) {
       await game.act(state.turn, index === 0 ? text : other, seats.find(({ playerId }) => playerId === id).token);
@@ -704,7 +715,10 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     return poll(() => game.state(state.cursor), ({ turn, phase }) => turn > state.turn || phase === "finished");
   };
   const win = async (state: Awaited<ReturnType<typeof game.state>>) => {
-    for (let i = 0; state.combat.active && i < 30; i++) state = await round(state, "Ataco.");
+    for (let i = 0; state.combat.active && i < 30; i++) {
+      state = await round(state, state.combat.monsters.some(({ id }: { id: string }) => id === "queen")
+        ? "Ataco con mi mejor técnica o uso una poción si alguien está malherido." : "Ataco.");
+    }
     assert.equal(state.combat.active, false);
     return state;
   };
@@ -712,12 +726,12 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
   let state = await game.state();
   assert.equal(state.phase, "waiting");
   assert.deepEqual(state.factions, [{ id: "druids", name: "Druidas", attitude: "neutral" }]);
-  traceStep("2. Defeat the guard: both heroes earn 25 XP and 1 coin");
+  traceStep("2. Defeat the guard: each hero earns 25 XP and 1 coin");
   state = await round(state, "Desafiar al guardia.");
   state = await win(state);
   await t.test("victory awards each participant XP and coins", () => {
-    assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [25, 25]);
-    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [1, 1]);
+    assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [25, 25, 25]);
+    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [1, 1, 1]);
   });
   const mageBefore = state.party[0];
   assert.ok(mageBefore.mp < mageBefore.maxMp, "the mage must spend MP before resting");
@@ -751,8 +765,8 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.deepEqual(state.eligible, []);
     assert.deepEqual(state.submitted, []);
     assert.deepEqual(state.factions, [{ id: "druids", name: "Druidas", attitude: "hostile" }]);
-    assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [50, 50]);
-    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [2, 2]);
+    assert.deepEqual(state.party.map(({ xp }: { xp: number }) => xp), [50, 50, 50]);
+    assert.deepEqual(state.party.map(({ inventory }: { inventory: { coins: number } }) => inventory.coins), [2, 2, 2]);
     traceStep("6. Verify finished games reject actions and free capacity");
     await game.act(state.turn, "Sigo.", seats[0].token, 409);
     for (let i = 0; i < 8; i++) await create();

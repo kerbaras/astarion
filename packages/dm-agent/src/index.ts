@@ -397,7 +397,7 @@ export class DmAgent {
       const alreadyAttacked = monsterActions.some(({ kind }) => kind === "attack_resolved");
       const pursuing = frame.monster?.isBoss && (frame.inReach.length ? frame.inReach : frame.targets)
         .some(({ zone }) => zone === "lejos");
-      if ((monsterDelegated || monsterAttackAttempted || frame.monster?.specialReady || pursuing)
+      if ((frame.inReach.length || monsterDelegated || monsterAttackAttempted || frame.monster?.specialReady || pursuing)
         && frame.combat.currentActor === managedActor && frame.combat.actionsRemaining > 0) {
         if (!alreadyAttacked && !frame.inReach.length && !frame.combat.movementUsed && frame.monster && frame.targets.length) {
           const { id, zone, conditions } = frame.monster;

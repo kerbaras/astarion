@@ -983,6 +983,23 @@ test("a rejected hero attack cannot invite another action before advancing initi
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "queen");
 });
 
+test("a text-only first monster turn still resolves attacks against an eligible hero in reach", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo");
+  const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...ana, hp: 60, maxHp: 60 } }, context);
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), say("sigue el combate."), say("la reina se prepara."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const results: [string, boolean][] = [];
+  const narration = await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  }, (call, result) => results.push([call.name, result.ok]));
+  assert.deepEqual(results, [["attack", true], ["attack", true], ["attack", true], ["next_turn", true]]);
+  assert.match(narration, /ataca a Ana/i);
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "ana");
+});
+
 test("the hosted Queen finishes her attacks before advancing even if the model narrates after one", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo");
   const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
