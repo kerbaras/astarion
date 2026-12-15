@@ -165,6 +165,22 @@ test("an action committed in the sixth tool round still gets guarded narration",
   assert.match(JSON.stringify(model.prompts[6].messages.at(-2)), /party_moved/);
 });
 
+test("the prompt includes projected player state even after XP awards leave recent history", async () => {
+  using log = disposableLog();
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { name: "Ana" } }, context);
+  log.record({ type: "set_inventory", playerId: "ana", itemId: "lantern", quantity: 1 }, context);
+  log.record({ type: "grant_xp", playerId: "ana", amount: 23 }, context);
+  for (let flag = 0; flag < 20; flag++) log.record({ type: "set_quest", questId: "quest", flag }, context);
+  const model = new Script([say("tenés veintitrés puntos de experiencia.")]);
+  const dm = new DmAgent(model, log, campaign, context);
+  await dm.turn({ ...player, text: "¿Cuánta experiencia tengo?" });
+  const message = model.prompts[0].messages[0];
+  assert.equal(message.role, "user");
+  const prompt = JSON.parse(message.text);
+  assert.equal(prompt.canon.recentEvents.some(({ type }: { type: string }) => type === "xp_granted"), false);
+  assert.deepEqual(prompt.player, { id: "ana", mode: "exploracion", sheet: { name: "Ana" }, xp: 23, inventory: { lantern: 1 } });
+});
+
 test("mechanical proposals use a matching ruleset, engine RNG and persisted outcomes", async () => {
   using log = disposableLog();
   const model = new Script([

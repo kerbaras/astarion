@@ -160,6 +160,7 @@ export class DmAgent {
     const log = this.canon.read();
     const state = replay(log);
     const { world } = state;
+    const player = state.party.get(turn.playerId);
     const system = `${instructions}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
     })}`;
@@ -173,7 +174,10 @@ export class DmAgent {
         recentEvents: log.slice(-20).filter(({ type }) => type !== "run_started")
           .map(({ seq, type, payload }) => ({ seq, type, payload })),
       },
-      player: { id: turn.playerId, sheet: state.party.get(turn.playerId)?.sheet, mode: turn.mode },
+      player: {
+        id: turn.playerId, mode: turn.mode,
+        ...(player && { sheet: player.sheet, xp: player.xp, inventory: Object.fromEntries(player.inventory) }),
+      },
       refereeConfirmedDeath: turn.confirmedDeath ?? null,
       previousNarration: this.#previousNarration,
       playerInput: turn.text,
