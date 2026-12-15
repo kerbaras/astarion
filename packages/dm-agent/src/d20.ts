@@ -1,12 +1,12 @@
 import { joinCombat, startCombat } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, Projection } from "@astarion/engine";
 import {
-  builtinPresets, characterSheetSchema, combatDistance, consumableIdSchema, createMonster, d20Ruleset, improvisationSchema,
-  initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, skillIdSchema, statIdSchema,
+  builtinPresets, characterSheetSchema, combatDistance, conditionIdSchema, consumableIdSchema, createMonster, d20Ruleset,
+  difficultyIdSchema, improvisationSchema, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, skillIdSchema, statIdSchema,
   WEAPONS, zoneIdSchema,
 } from "@astarion/engine/rulesets/d20";
 import type {
-  CharacterSheet, Combatant, D20Outcome, D20Proposal, MonsterSheet, Preset, SkillId, StatId,
+  CharacterSheet, Combatant, D20Outcome, D20Proposal, Improvisation, MonsterSheet, Preset, SkillId, StatId,
 } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -16,16 +16,50 @@ import { completedEnding } from "./spine.js";
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const coinItemId = "coins";
 const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
+/** The model writes an improvisation flat: providers follow plain enums more reliably than nested tagged unions. */
+const improvisedActionSchema = z.strictObject({
+  id: presetIdSchema.describe("ID nuevo en snake_case."),
+  name: z.string().trim().min(1).max(60),
+  target: z.enum(["self", "ally", "enemy", "any"]),
+  range: zoneIdSchema.optional(),
+  roll: z.enum(["attack", "check", "none"])
+    .describe("attack: ataque contra la defensa del objetivo; check: prueba de atributo; none: sin tirada."),
+  stat: statIdSchema.optional().describe("Atributo de la tirada. En un ataque, omití para usar el del arma."),
+  difficulty: difficultyIdSchema.optional().describe("Dificultad de la prueba (check)."),
+  damage: improvisationTierSchema.optional(),
+  healing: improvisationTierSchema.optional(),
+  healSelf: z.boolean().optional().describe("La curación es para el actor en lugar del objetivo."),
+  condition: conditionIdSchema.optional(),
+});
+
+function toImprovisation(
+  { roll, stat, difficulty, damage, healing, healSelf, condition, ...preset }: z.infer<typeof improvisedActionSchema>,
+): Improvisation {
+  if (roll === "check" && (!stat || !difficulty)) throw new Error("Una prueba necesita stat y difficulty");
+  const effects = [
+    ...(damage ? [{ kind: "damage" as const, tier: damage }] : []),
+    ...(healing ? [{ kind: "healing" as const, to: healSelf ? "self" as const : "target" as const, tier: healing }] : []),
+    ...(condition ? [{ kind: "condition" as const, condition }] : []),
+  ];
+  if (!effects.length) throw new Error("Elegí al menos un efecto: damage, healing o condition");
+  return improvisationSchema.parse({
+    ...preset,
+    ...(roll === "attack" && { roll: { kind: "attack", stat: stat ?? "weapon" } }),
+    ...(roll === "check" && { roll: { kind: "check", stat, difficulty } }),
+    effects,
+  });
+}
+
 export const combatTools = {
   act: tool(z.strictObject({
     actorId: id, abilityId: presetIdSchema, targetId: id.optional(),
     stat: statIdSchema.optional().describe("Solo para atacar: omití para que el motor elija el mejor atributo del arma."),
   }), "El actor usa una de sus abilities: atacar con su arma o ataque de monstruo, una habilidad de profesión, una poción, "
     + "reanimar o una habilidad registrada. El motor valida alcance, costo y objetivo, y tira los dados."),
-  improvise: tool(z.strictObject({ actorId: id, targetId: id.optional(), improvisation: improvisationSchema }),
+  improvise: tool(z.strictObject({ actorId: id, targetId: id.optional(), ...improvisedActionSchema.shape }),
     "Una acción que no está en las abilities del actor. Elegí su tirada (ataque, o prueba con atributo y CD) y sus efectos "
     + "por nivel (leve, media, grave); el motor fija los dados y el costo de energía mágica."),
-  register_ability: tool(z.strictObject({ improvisation: improvisationSchema }),
+  register_ability: tool(improvisedActionSchema,
     "Registrá una acción improvisada que se va a repetir como habilidad de la campaña; después usala con act y su id."),
   request_check: tool(z.strictObject({
     playerId: id, stat: statIdSchema.optional(), skill: skillIdSchema.nullable().optional(),
@@ -587,12 +621,12 @@ export function resolveD20Tool(
       break;
     }
     case "improvise": {
-      const { actorId, targetId, improvisation } = combatTools.improvise.schema.parse(input);
-      event = resolve({ kind: "improvise", ...actOn(actorId, targetId), improvisation });
+      const { actorId, targetId, ...improvised } = combatTools.improvise.schema.parse(input);
+      event = resolve({ kind: "improvise", ...actOn(actorId, targetId), improvisation: toImprovisation(improvised) });
       break;
     }
     case "register_ability": {
-      const { improvisation } = combatTools.register_ability.schema.parse(input);
+      const improvisation = toImprovisation(combatTools.register_ability.schema.parse(input));
       if (registeredPresets(log).has(improvisation.id)) throw new Error(`Ya hay una habilidad con ID ${improvisation.id}`);
       event = resolve({ kind: "register_preset", improvisation });
       break;

@@ -1379,8 +1379,7 @@ test("the hosted boss warns, approaches through the engine, then deals special d
 });
 
 const torch = {
-  id: "antorcha", name: "Antorcha encendida", target: "enemy",
-  roll: { kind: "attack", stat: "AGI" }, effects: [{ kind: "damage", tier: "leve" }],
+  id: "antorcha", name: "Antorcha encendida", target: "enemy", roll: "attack", stat: "AGI", damage: "leve",
 };
 const resolvedRule = (log: { read(): readonly CanonEvent[] }, action: string) =>
   log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === action);
@@ -1401,7 +1400,7 @@ test("the model acts through act and improvise instead of per-kind action tools"
 
 test("an improvised action is priced and resolved by the engine and narrated by name", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
-  const model = new Script([call("improvise", { actorId: "ana", targetId: "queen", improvisation: torch }), say("la antorcha vuela.")]);
+  const model = new Script([call("improvise", { actorId: "ana", targetId: "queen", ...torch }), say("la antorcha vuela.")]);
   const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
     ...player, mode: "combate", autoAdvanceCombat: true, text: "Le tiro la antorcha a la reina.",
   });
@@ -1416,7 +1415,7 @@ test("an improvised action is priced and resolved by the engine and narrated by 
 test("a registered ability is listed for the party and used with act", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const model = new Script([
-    call("register_ability", { improvisation: torch }),
+    call("register_ability", torch),
     call("act", { actorId: "ana", abilityId: "antorcha", targetId: "queen" }),
     say("la antorcha vuela."),
   ]);
