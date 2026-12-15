@@ -241,3 +241,27 @@ test("coordinated destinations cannot introduce an unrecorded stop", () => {
   assert.equal(result.text, "");
   assert.deepEqual([...result.covered], []);
 });
+
+test("the recipient of an earlier action is not a traveler", () => {
+  for (const draft of [
+    "[[hero_1]] le habla a [[some_npc]] mientras [[hero_2]] llega a [[southern_dungeon]].",
+    "[[hero_1]] le habla a [[some_npc]] y [[hero_2]] llega a [[southern_dungeon]].",
+    "[[hero_1]] le habla a [[some_npc]], [[hero_2]] y [[hero_3]] llegan a [[southern_dungeon]].",
+  ]) {
+    const result = filterCombatProse(draft, partyArrival);
+    assert.equal(result.text, draft);
+    assert.deepEqual([...result.covered], [0]);
+  }
+});
+
+test("the recipient of a separate action is not a travel destination", () => {
+  for (const draft of [
+    "los héroes llegan a [[southern_dungeon]] y le entregan la carta a [[some_npc]].",
+    "los héroes llegan a [[southern_dungeon]] para entregarle la carta a [[some_npc]].",
+    "los héroes avanzan lentamente hasta [[southern_dungeon]] para entregarle la carta a [[some_npc]].",
+  ]) {
+    const result = filterCombatProse(draft, partyArrival);
+    assert.equal(result.text, draft);
+    assert.deepEqual([...result.covered], [0]);
+  }
+});

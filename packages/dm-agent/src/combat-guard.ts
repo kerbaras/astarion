@@ -15,15 +15,24 @@ const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|intent(?:a
 const generalCombatPressure = /\bla presion del combate (?:le|te) impide\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const backstep = /\b(?:(?:da|das|dan|dio|diste|dieron)\s+(?:\w+\s+)?)?pasos? (?:hacia )?atras\b/u;
 const travelDestination = /\b(a|al|hasta|hacia)\s+(?:(?:el|la|los|las)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu;
-const arrival = new RegExp(`(?<!no )\\blleg\\w*\\b(?=\\s+${travelDestination.source})`, "u");
-const travelClauseEnd = new RegExp(`[,;]|\\b(?:pero|mientras|y(?!\\s+${travelDestination.source}))\\b`, "u");
+const destinationComplement = `\\s+(?:\\w+mente\\s+)*${travelDestination.source}`;
+const arrival = new RegExp(`(?<!no )\\blleg\\w*\\b(?=${destinationComplement})`, "u");
+const travelDestinations = new RegExp(`^${destinationComplement}(?:\\s+(?:y|e)${destinationComplement})*`, "u");
 const travelerRef = /\[\[([a-z][a-z0-9_-]*)\]\]/gu;
 const travelerList = `${travelerRef.source}(?:\\s*(?:,|\\by\\b|\\be\\b)\\s*(?:(?:el|la)\\s+)?${travelerRef.source})`;
-const coordinatedTravelers = new RegExp(`${travelerList}+$`, "u");
+const coordinatedTravelers = new RegExp(`^(?:(?:el|la)\\s+)?${travelerList}+$`, "u");
 const leadingTravelers = new RegExp(`^${travelerList}*`, "u");
+const motionClauseBoundary = /[,;]|\b(?:y|pero|asi que|mientras(?!\s+tanto\b))\b/gu;
 const travelLeadIn = /^(?:(?:por fin|al fin|a continuacion|por ultimo|de pronto|sin embargo|aun asi|mientras tanto|entonces|despues|luego|ya|\w+mente)\s+)+/u;
 const travelPlan = /(?:^|\s)(?:va(?:n|s)? a|planea(?:n|s)?|quiere(?:n|s)?)\s*$/u;
 const completedTravel = /^(?:avanz|lleg)(?:a|as|an|aste|aron|o)$/u;
+const travelSubjectText = (lead: string) => lead.trim().replace(travelLeadIn, "").replace(travelPlan, "").trim();
+
+function coordinatedTravelSubject(lead: string): string | undefined {
+  const starts = [0, ...[...lead.matchAll(motionClauseBoundary)].map(({ index, 0: separator }) => index + separator.length)];
+  return starts.map((start) => travelSubjectText(lead.slice(start))).find((subject) => coordinatedTravelers.test(subject));
+}
+
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|trastabill\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = (text: string) => /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u.test(text) || backstep.test(text);
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
@@ -153,10 +162,10 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
       const motionLead = movementClaim.slice(0, motionMatch.index);
       const travelVerb = /^(?:avanz|lleg)/u.test(motionMatch[0]);
-      const clauseLead = motionLead.split(/[,;]|\b(?:y|pero|asi que|mientras(?!\s+tanto\b))\b/u).at(-1)!.trim();
+      const clauseLead = motionLead.split(motionClauseBoundary).at(-1)!.trim();
       const plan = travelVerb ? travelPlan.exec(clauseLead) : null;
       const travelLead = travelVerb ? clauseLead.replace(travelLeadIn, "") : clauseLead;
-      const subject = (travelVerb ? travelLead.replace(travelPlan, "").trim() : clauseLead)
+      const subject = (travelVerb ? travelSubjectText(clauseLead) : clauseLead)
         .replace(/^(?:el|la|los|las)\s+/u, "");
       const named = state.filter(({ name, role }) => subject === normalize(name) || subject === role);
       const secondPerson = /^(?:te\b|retrocedes\b|avanza(?:s|ste)\b|llega(?:s|ste)\b|trastabillas\b|das\b|diste\b)/u.test(motionMatch[0])
@@ -166,11 +175,10 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
         ? namedSubject ?? (secondPerson && /^(?:vos|tu)?$/u.test(subject) ? addressedId : undefined)
         : secondPerson ? addressedId : namedSubject;
       const afterMotion = movementClaim.slice(motionMatch.index + motionMatch[0].length);
-      const travelEnd = travelVerb ? afterMotion.search(travelClauseEnd) : -1;
       const destinations = travelVerb
-        ? [...afterMotion.slice(0, travelEnd < 0 ? undefined : travelEnd).matchAll(travelDestination)]
+        ? [...(travelDestinations.exec(afterMotion)?.[0] ?? "").matchAll(travelDestination)]
         : [];
-      const coordinated = travelVerb ? coordinatedTravelers.exec(motionLead.trim().replace(travelPlan, "").trim())?.[0] : undefined;
+      const coordinated = travelVerb ? coordinatedTravelSubject(motionLead) : undefined;
       const implicitArrival = (motionMatch[0] === "llegar" && travelLead === "al")
         || (motionMatch[0] === "llegando" && !travelLead);
       const partySubject = coordinated
