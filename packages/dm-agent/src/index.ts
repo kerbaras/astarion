@@ -145,6 +145,7 @@ function describeResolvedHeroManeuver(outcome: D20Outcome): string | undefined {
   switch (outcome.kind) {
     case "moved":
       if (outcome.action === "stand_up") return "Te levantás.";
+      if (outcome.deferredEngagement) return "Te acercás, pero todavía no llegás a trabarte en combate.";
       if (outcome.actor.sheet.zone === "cuerpo_a_cuerpo") return "Te movés a cuerpo a cuerpo.";
       return `Te movés a la zona ${outcome.actor.sheet.zone === "cerca" ? "cercana" : "lejana"}.`;
     case "attack_resolved":

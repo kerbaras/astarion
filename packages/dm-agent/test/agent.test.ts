@@ -792,7 +792,7 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
   assert.deepEqual(results, [true, false, true, true]);
 });
 
-function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone = heroZone) {
+function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone: typeof heroZone | "lejos" = heroZone) {
   const log = disposableD20Log();
   log.initialize(d20Campaign, 42, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
@@ -984,6 +984,26 @@ test("a rejected hero attack cannot invite another action before advancing initi
   const { combat, party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
   assert.equal(party[0].zone, "lejos");
   assert.equal(combat.currentActor, "queen");
+});
+
+test("a deferred engagement is narrated as closing the distance, not entering melee", async () => {
+  using log = queenAtRange("cerca", "lejos");
+  const draft = "te acercás a la reina, pero el golpe no llega.";
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "queen" }),
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say(draft), say(draft),
+  ]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Cargo contra la reina y trato de atacarla.",
+  }, (call, result) => results.push([call.name, result.ok]));
+  assert.deepEqual(results, [["combat_move", true], ["attack", false], ["next_turn", true]]);
+  const move = log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === "move");
+  assert.equal(move?.type, "rule_resolved");
+  assert.equal((move.payload.outcome as { deferredEngagement?: boolean }).deferredEngagement, true);
+  assert.match(narration, /te acercás.*no llegás a trabarte.*en tu próximo turno/i);
+  assert.doesNotMatch(narration, /te movés a cuerpo a cuerpo/i);
 });
 
 test("a text-only first monster turn still resolves attacks against an eligible hero in reach", async () => {
