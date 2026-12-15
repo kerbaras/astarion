@@ -1,4 +1,4 @@
-export type NarrationEntity = { id: string; name: string; alive?: boolean };
+export type NarrationEntity = { id: string; name: string; alive?: boolean; allowLiteral?: boolean };
 
 export function guardNarration(
   draft: string, entities: ReadonlyMap<string, NarrationEntity>, required: ReadonlySet<string>,
@@ -19,6 +19,7 @@ export function guardNarration(
   if (/[\[\]]/.test(withoutReferences)) errors.push("Hay referencias mal formadas.");
   const literalParts = withoutReferences.split(/\u0000\d+\u0000/g);
   for (const entity of entities.values()) {
+    if (entity.allowLiteral) continue;
     for (const alias of [entity.id, entity.name]) {
       const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const pattern = new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, "iu");

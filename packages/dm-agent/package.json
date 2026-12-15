@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./dist/src/index.js" },
+  "exports": { ".": "./dist/src/index.js", "./providers": "./dist/src/providers.js" },
   "dependencies": {
     "@astarion/engine": "workspace:*",
     "@astarion/package-schema": "workspace:*",

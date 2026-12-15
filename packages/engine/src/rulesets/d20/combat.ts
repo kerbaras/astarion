@@ -219,6 +219,10 @@ export function resolveInitiative(
   const ids = new Set<string>();
   const entries: InitiativeEntry[] = proposal.combatants.map((combatant) => {
     if (ids.has(combatant.id)) throw new Error(`Duplicate initiative combatant: ${combatant.id}`);
+    const { monster, id, agi, isPlayer } = combatant;
+    if (monster && (isPlayer || monster.id !== id || monster.agi !== agi || monster.hp <= 0)) {
+      throw new Error(`Invalid monster in initiative: ${id}`);
+    }
     ids.add(combatant.id);
     const roll = draw(20);
     return {

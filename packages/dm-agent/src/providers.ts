@@ -56,7 +56,15 @@ export function gemini(key: string, model = defaultGeminiModel): DmModel {
       if (!content?.parts?.length) throw new Error(`Gemini no devolvió contenido (${candidate?.finishReason ?? "sin respuesta"})`);
       const calls = content.parts.flatMap(({ functionCall: call }) =>
         call ? [{ id: call.id ?? "", name: call.name, args: call.args ?? {} }] : []);
-      return { providerData: content, calls, text: content.parts.filter((part) => !part.thought).map((part) => part.text ?? "").join("") };
+      const usage = data.usageMetadata;
+      return {
+        providerData: content, calls, text: content.parts.filter((part) => !part.thought).map((part) => part.text ?? "").join(""),
+        ...(usage && { usage: {
+          inputTokens: usage.promptTokenCount ?? 0,
+          outputTokens: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0),
+          cachedTokens: usage.cachedContentTokenCount,
+        } }),
+      };
     },
   };
 }
@@ -84,7 +92,15 @@ export function openai(key: string, model = defaultOpenAiModel): DmModel {
         try { args = JSON.parse(call.arguments); } catch { args = null; }
         return { id, name: call.name, args };
       });
-      return { providerData: reply, calls, text: reply.content ?? "" };
+      const usage = data.usage;
+      return {
+        providerData: reply, calls, text: reply.content ?? "",
+        ...(usage && { usage: {
+          inputTokens: usage.prompt_tokens ?? 0,
+          outputTokens: usage.completion_tokens ?? 0,
+          cachedTokens: usage.prompt_tokens_details?.cached_tokens,
+        } }),
+      };
     },
   };
 }

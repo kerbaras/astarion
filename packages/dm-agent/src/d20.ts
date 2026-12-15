@@ -1,0 +1,340 @@
+import type { CanonEvent, Command, Projection } from "@astarion/engine";
+import {
+  characterSheetSchema, consumableIdSchema, createMonster, d20Ruleset, initiativeProposalSchema,
+  monsterRankIdSchema, monsterSheetSchema, skillIdSchema, statIdSchema, zoneIdSchema,
+} from "@astarion/engine/rulesets/d20";
+import type {
+  CharacterSheet, Combatant, D20Outcome, D20Proposal, MonsterSheet, SkillId, StatId,
+} from "@astarion/engine/rulesets/d20";
+import type { CampaignPackage } from "@astarion/package-schema";
+import { z } from "zod";
+
+const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
+const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
+export const combatTools = {
+  request_check: tool(z.strictObject({
+    playerId: id, stat: statIdSchema.optional(), skill: skillIdSchema.nullable().optional(),
+    dc: z.int().min(1).max(40), reason: z.string().trim().min(1).max(80),
+  }), "Resolvé una prueba d20 con un atributo (FUE, AGI, PER, VIT, INT), habilidad opcional y CD (8/12/16/20/24)."),
+  start_combat: tool(z.strictObject({ participants: z.array(id).min(2) }),
+    "Tirá iniciativa e iniciá el primer turno. Incluí los IDs de los héroes y de sus adversarios canónicos en el lugar."),
+  attack: tool(z.strictObject({ attackerId: id, targetId: id, stat: statIdSchema.optional() }),
+    "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño."),
+  combat_move: tool(z.strictObject({
+    actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(),
+  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado."),
+  use_skill: tool(z.strictObject({ actorId: id, skillId: id, targetId: id.optional() }),
+    "Usá una habilidad de profesión conocida por el héroe del turno; el motor descuenta el maná."),
+  use_item: tool(z.strictObject({ actorId: id, itemId: consumableIdSchema, targetId: id.optional() }),
+    "Usá una poción del inventario del héroe. Sin objetivo, la usa sobre sí mismo."),
+  medicina_revive: tool(z.strictObject({ healerId: id, targetId: id }),
+    "Intentá levantar a un aliado caído con una prueba de medicina."),
+  next_turn: tool(z.strictObject({}), "Terminá el turno y empezá el siguiente en orden de iniciativa."),
+};
+export type CombatToolName = keyof typeof combatTools;
+
+const defaultStat: Record<SkillId, StatId> = {
+  atletismo: "FUE", sigilo: "AGI", acrobacia: "AGI", investigar: "INT", supervivencia: "PER",
+  percibir: "PER", persuadir: "INT", enganar: "INT", intimidar: "FUE", saber_arcano: "INT",
+  saber_de_mazmorras: "INT", medicina: "INT",
+};
+
+const monsterTemplate = z.strictObject({
+  id, name: z.string().min(1), rank: monsterRankIdSchema, isBoss: z.boolean().optional(),
+  traits: z.array(z.string().min(1)).max(2).optional(), telegraphedSpecial: z.string().min(1).nullable().optional(),
+  zone: zoneIdSchema.optional(),
+});
+
+function authoredMonsters(campaign: CampaignPackage): Map<string, MonsterSheet> {
+  const monsters = new Map<string, MonsterSheet>();
+  for (const { statBlocks } of campaign.encounters) {
+    for (const block of statBlocks) {
+      const sheet = monsterSheetSchema.safeParse(block);
+      if (sheet.success) {
+        monsters.set(sheet.data.id, sheet.data);
+        continue;
+      }
+      const template = monsterTemplate.safeParse(block);
+      if (template.success) monsters.set(template.data.id, createMonster(template.data.rank, template.data));
+    }
+  }
+  return monsters;
+}
+
+export function encounterEntities(campaign: CampaignPackage, log: readonly CanonEvent[], sessionId: string) {
+  const entities = authoredMonsters(campaign);
+  for (const [id, monster] of projectCombat(log, sessionId).monsters) entities.set(id, monster);
+  return [...entities.values()].map(({ id, name, hp }) => ({ id, name, alive: hp > 0 }));
+}
+
+function sheets(state: Projection) {
+  const result = new Map<string, CharacterSheet>();
+  for (const [id, { sheet }] of state.party) {
+    const parsed = characterSheetSchema.safeParse(sheet);
+    if (parsed.success && parsed.data.id === id) result.set(id, parsed.data);
+  }
+  return result;
+}
+
+type RuleEvent = Extract<CanonEvent, { type: "rule_resolved" }>;
+function outcomeOf(event: RuleEvent): D20Outcome {
+  return event.payload.outcome as D20Outcome;
+}
+
+function updatedCombatants(outcome: D20Outcome): Combatant[] {
+  const character = (sheet: CharacterSheet): Combatant => ({ actorKind: "character", sheet });
+  switch (outcome.kind) {
+    case "attack_resolved": case "condition_updated": return [outcome.target];
+    case "moved": case "turn_started": return [outcome.actor];
+    case "skill_used": return [...(outcome.target ? [outcome.target] : []), character(outcome.actor)];
+    case "item_used": return [character(outcome.target), character(outcome.actor)];
+    case "medicina_revive_resolved": return [character(outcome.target)];
+    default: return [];
+  }
+}
+
+function projectCombat(log: readonly CanonEvent[], sessionId: string) {
+  let order: string[] = [];
+  const monsters = new Map<string, MonsterSheet>();
+  let currentActor: string | null = null;
+  let actionCount = 0;
+  let moved = false;
+  const actedThisRound = new Set<string>();
+  for (const event of log) {
+    if (event.sessionId !== sessionId) continue;
+    if (event.type === "initiative_set") {
+      order = event.payload.order;
+      continue;
+    }
+    if (event.type !== "rule_resolved") continue;
+    const outcome = outcomeOf(event);
+    if (outcome.kind === "initiative_rolled") {
+      monsters.clear();
+      const { combatants } = initiativeProposalSchema.parse({ kind: "roll_initiative", ...event.payload.args });
+      for (const { monster } of combatants) if (monster) monsters.set(monster.id, monster);
+      currentActor = null;
+      actedThisRound.clear();
+    } else if (order.length) {
+      for (const actor of updatedCombatants(outcome)) {
+        if (actor.actorKind === "monster") monsters.set(actor.sheet.id, actor.sheet);
+      }
+      if (outcome.kind === "turn_started") {
+        const next = outcome.actor.sheet.id;
+        if (currentActor && order.indexOf(next) <= order.indexOf(currentActor)) actedThisRound.clear();
+        else if (currentActor) actedThisRound.add(currentActor);
+        currentActor = next;
+        moved = false;
+        actionCount = outcome.losesAction ? 1 : 0;
+      } else if (outcome.kind === "moved") moved = true;
+      else if (["attack_resolved", "skill_used", "item_used", "medicina_revive_resolved", "check_resolved"]
+        .includes(outcome.kind)) actionCount++;
+    }
+  }
+  return { order, monsters, currentActor: order.length ? currentActor : null, actionCount, moved, actedThisRound };
+}
+
+function combatView(combat: ReturnType<typeof projectCombat>) {
+  const { order, monsters, currentActor, actionCount, moved } = combat;
+  const maxActions = currentActor ? monsters.get(currentActor)?.actionsPerRound ?? 1 : 0;
+  return {
+    active: order.length > 0, initiative: order, currentActor,
+    actionsRemaining: Math.max(0, maxActions - actionCount), movementUsed: moved,
+    monsters: [...monsters.values()].map(({
+      id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial,
+    }) => ({ id, name, hp, maxHp, rank, isBoss, zone, conditions, telegraphedSpecial, defeated: hp === 0 })),
+  };
+}
+
+export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionId: string, campaign: CampaignPackage) {
+  const party = [...sheets(state).values()];
+  const combat = combatView(projectCombat(log, sessionId));
+  return {
+    party, combat,
+    encounterMonsters: [...authoredMonsters(campaign).values()]
+      .filter(({ id }) => !state.world.npcs.has(id) || state.world.npcs.get(id)?.alive)
+      .map(({ id, name, rank, isBoss }) => ({ id, name, rank, isBoss })),
+  };
+}
+
+export function resolveD20Tool(
+  name: CombatToolName, input: unknown, log: readonly CanonEvent[], state: Projection, campaign: CampaignPackage,
+  sessionId: string, record: (command: Command) => CanonEvent,
+) {
+  const party = sheets(state);
+  const combat = projectCombat(log, sessionId);
+  const active = combat.order.length > 0;
+  const character = (id: string) => {
+    const sheet = party.get(id);
+    if (!sheet) throw new Error(`No hay ficha d20 para ${id}`);
+    return sheet;
+  };
+  const combatant = (id: string): Combatant => {
+    if (!combat.order.includes(id)) throw new Error(`No participa en este combate: ${id}`);
+    const monster = combat.monsters.get(id);
+    if (monster) return { actorKind: "monster", sheet: monster };
+    return { actorKind: "character", sheet: character(id) };
+  };
+  const ready = (id: string, use: "action" | "move") => {
+    if (id !== combat.currentActor) throw new Error(`No es el turno de ${id}`);
+    const actor = combatant(id);
+    if (actor.sheet.hp <= 0 || (actor.actorKind === "character" && actor.sheet.caido)) {
+      throw new Error(`No puede actuar: ${id}`);
+    }
+    if (use === "move" && combat.moved) throw new Error("Ya usó el movimiento del turno");
+    const limit = actor.actorKind === "monster" ? actor.sheet.actionsPerRound : 1;
+    if (use === "action" && combat.actionCount >= limit) throw new Error("No le quedan acciones en este turno");
+    return actor;
+  };
+  const resolve = (proposal: D20Proposal) => {
+    const { kind, ...args } = proposal;
+    const event = record({ type: "resolve_rule", action: kind, args });
+    if (event.type !== "rule_resolved") throw new Error("Se esperaba un resultado de reglas");
+    return event;
+  };
+  const persist = (event: RuleEvent) => {
+    const updated = new Map(updatedCombatants(outcomeOf(event)).map((actor) => [actor.sheet.id, actor]));
+    const killed: string[] = [];
+    for (const [id, actor] of updated) {
+      if (actor.actorKind === "character") {
+        if (JSON.stringify(party.get(id)) !== JSON.stringify(actor.sheet)) {
+          record({ type: "set_sheet", playerId: id, sheet: actor.sheet });
+          party.set(id, actor.sheet);
+        }
+      } else {
+        combat.monsters.set(id, actor.sheet);
+        if (!actor.sheet.hp && state.world.npcs.get(id)?.alive) {
+          record({ type: "kill_npc", npcId: id });
+          killed.push(id);
+        }
+      }
+    }
+    return killed;
+  };
+  const finish = () => {
+    if (!combat.order.length) return null;
+    const outcome = [...combat.monsters.values()].every(({ hp }) => hp === 0) ? "party_won"
+      : combat.order.every((id) => (party.get(id)?.hp ?? 0) === 0) ? "party_defeated" : null;
+    if (outcome) record({ type: "set_initiative", order: [] });
+    return outcome;
+  };
+
+  let event: RuleEvent;
+  switch (name) {
+    case "request_check": {
+      const { playerId, stat, skill, dc } = combatTools.request_check.schema.parse(input);
+      if (active) ready(playerId, "action");
+      const sheet = character(playerId);
+      if (sheet.caido || sheet.deathSaves.dead) throw new Error(`No puede hacer una prueba: ${playerId}`);
+      if (!stat && !skill) throw new Error("Indicá un atributo o una habilidad");
+      event = resolve({ kind: "check", character: sheet, stat: stat ?? defaultStat[skill!], skill: skill ?? null, difficulty: dc });
+      break;
+    }
+    case "start_combat": {
+      const { participants } = combatTools.start_combat.schema.parse(input);
+      if (active) throw new Error("Ya hay un combate activo");
+      if (!state.world.partyLocationId) throw new Error("El grupo no está en una ubicación");
+      const authored = authoredMonsters(campaign);
+      const roster = new Map<string, Combatant>();
+      for (const id of participants) {
+        const sheet = party.get(id);
+        if (sheet) {
+          if (sheet.deathSaves.dead) throw new Error(`No puede participar: ${id}`);
+          roster.set(id, { actorKind: "character", sheet });
+          continue;
+        }
+        const npc = state.world.npcs.get(id);
+        if (npc && (!npc.alive || npc.locationId !== state.world.partyLocationId)) {
+          throw new Error(`Ese PNJ no está vivo en la ubicación actual: ${id}`);
+        }
+        const monster = authored.get(id) ?? (npc && createMonster("E", {
+          id, name: npc.name, zone: "cuerpo_a_cuerpo",
+        }));
+        if (!monster) throw new Error(`No hay adversario canónico con ID ${id}`);
+        roster.set(id, { actorKind: "monster", sheet: monster });
+      }
+      const actors = [...roster.values()];
+      if (actors.length !== participants.length || !actors.some((actor) => actor.actorKind === "monster")
+        || !actors.some((actor) => actor.actorKind === "character" && actor.sheet.hp > 0)) {
+        throw new Error("El combate requiere participantes distintos, al menos un héroe en pie y un adversario");
+      }
+      event = resolve({
+        kind: "roll_initiative",
+        combatants: actors.map((actor) => actor.actorKind === "monster"
+          ? { id: actor.sheet.id, isPlayer: false, agi: actor.sheet.agi, monster: actor.sheet }
+          : { id: actor.sheet.id, isPlayer: true, agi: actor.sheet.stats.AGI }),
+      });
+      const initiative = outcomeOf(event);
+      if (initiative.kind !== "initiative_rolled") throw new Error("Se esperaba la iniciativa");
+      record({ type: "set_initiative", order: initiative.order });
+      const start = resolve({ kind: "start_turn", actor: roster.get(initiative.order[0])! });
+      combat.order = initiative.order;
+      for (const actor of actors) if (actor.actorKind === "monster") combat.monsters.set(actor.sheet.id, actor.sheet);
+      return { event, firstTurn: outcomeOf(start), killed: persist(start), ended: finish() };
+    }
+    case "next_turn": {
+      combatTools.next_turn.schema.parse(input);
+      if (!active) throw new Error("No hay combate activo");
+      const index = combat.currentActor ? combat.order.indexOf(combat.currentActor) : -1;
+      const next = Array.from({ length: combat.order.length },
+        (_, offset) => combatant(combat.order[(index + 1 + offset) % combat.order.length]))
+        .find((actor) => actor.actorKind === "monster" ? actor.sheet.hp > 0 : !actor.sheet.deathSaves.dead);
+      if (!next) throw new Error("No hay otro turno disponible");
+      event = resolve({ kind: "start_turn", actor: next });
+      break;
+    }
+    case "attack": {
+      const { attackerId, targetId, stat } = combatTools.attack.schema.parse(input);
+      const attacker = ready(attackerId, "action");
+      const target = combatant(targetId);
+      if (attackerId === targetId || attacker.actorKind === target.actorKind) throw new Error("Elegí a un adversario");
+      event = resolve({ kind: "attack", attacker, target, ...(stat && { stat }) });
+      break;
+    }
+    case "combat_move": {
+      const { actorId, action, targetZone } = combatTools.combat_move.schema.parse(input);
+      const actor = ready(actorId, "move");
+      const fearSource = actor.sheet.conditions.find(({ kind }) => kind === "asustado")?.sourceId;
+      const fearSourceZone = fearSource && combat.order.includes(fearSource) ? combatant(fearSource).sheet.zone : null;
+      event = resolve({ kind: "move", actor, action, targetZone: targetZone ?? null, fearSourceZone });
+      break;
+    }
+    case "use_skill": {
+      const { actorId, skillId, targetId } = combatTools.use_skill.schema.parse(input);
+      if (active) ready(actorId, "action");
+      const actor = character(actorId);
+      const target = targetId ? (active ? combatant(targetId) : { actorKind: "character" as const, sheet: character(targetId) }) : null;
+      event = resolve({
+        kind: "use_skill", actor, skillId, target,
+        ...(active && target && {
+          targetHasNotActed: targetId !== actorId && !combat.actedThisRound.has(target.sheet.id),
+          targetEngagedWithAlly: target.actorKind === "monster" && target.sheet.zone === "cuerpo_a_cuerpo"
+            && combat.order.some((id) => id !== actorId && party.get(id)?.zone === "cuerpo_a_cuerpo" && (party.get(id)?.hp ?? 0) > 0),
+        }),
+      });
+      break;
+    }
+    case "use_item": {
+      const { actorId, itemId, targetId } = combatTools.use_item.schema.parse(input);
+      if (active) {
+        ready(actorId, "action");
+        if (targetId) combatant(targetId);
+      }
+      event = resolve({ kind: "use_item", actor: character(actorId), itemId, target: targetId ? character(targetId) : null });
+      break;
+    }
+    case "medicina_revive": {
+      const { healerId, targetId } = combatTools.medicina_revive.schema.parse(input);
+      if (active) {
+        ready(healerId, "action");
+        combatant(targetId);
+      }
+      event = resolve({ kind: "medicina_revive", healer: character(healerId), target: character(targetId) });
+      break;
+    }
+  }
+  return { event, killed: persist(event), ended: finish() };
+}
+
+export function usesD20(ruleset?: { id: string; version: string }) {
+  return ruleset?.id === d20Ruleset.id && ruleset.version === d20Ruleset.version;
+}

@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { DmModel, Reply } from "@astarion/dm-agent";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { campaign, estimatedUsd, runSession } from "../src/session.js";
+import { fingerprint, verifyCanon, verifyReplay } from "../src/verification.js";
+
+test("token estimates separate uncached input, cached input and output", () => {
+  assert.equal(estimatedUsd({ inputTokens: 2_000_000, cachedTokens: 1_000_000, outputTokens: 1_000_000 }), 1.775);
+  assert.equal(estimatedUsd({ inputTokens: 0, cachedTokens: 0, outputTokens: 0 }), 0);
+});
+
+test("a capped session preserves the engine transcript and reports missing completion separately from contradictions", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-harness-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "session.sqlite");
+  const call = (name: string, args: object): Reply => ({ calls: [{ id: "call", name, args }] });
+  const usage = { inputTokens: 10, outputTokens: 2, cachedTokens: 4 };
+  const replies: Reply[] = [
+    { text: "queda hacia el sur." },
+    call("request_check", { playerId: "sora", skill: "percibir", dc: 12, reason: "Buscar señales" }),
+    { text: "mirás el sendero." },
+    call("move_party", { locationId: "southern_dungeon" }),
+    { text: "llegás al calabozo." },
+    call("start_combat", { participants: ["kael", "sora", "lyra", "mira", "queen"] }),
+    { text: "empieza el combate." },
+  ];
+  const dm: DmModel = { async generate() {
+    const reply = replies.shift();
+    assert.ok(reply);
+    return { ...reply, usage };
+  } };
+  const player: DmModel = { async generate(system) {
+    assert.match(system, /Kael|Sora|Lyra|Mira/);
+    return { text: "miro hacia el sur.", usage };
+  } };
+  const result = await runSession(path, 42, dm, player, 0);
+  assert.equal(result.outcome, "turn_cap");
+  assert.equal(result.queenHp, 72);
+  assert.equal(result.verification.checks, 1);
+  assert.deepEqual(result.verification.contradictions, []);
+  assert.deepEqual(result.verification.incomplete, ["No se completó un combate d20"]);
+  assert.equal(result.replayError, null);
+  assert.equal(fingerprint(verifyReplay(path)), result.replaySha256);
+  assert.equal(result.usage.dm.calls, 7);
+  assert.equal(result.usage.players.calls, 4);
+  assert.equal(result.usage.players.cachedTokens, 16);
+  assert.equal(result.transcript[3].tools[0].name, "start_combat");
+});
+
+test("verification catches missing dungeon, fallback narration, and a non-d20 database", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-verify-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "old.sqlite");
+  const log = new SqliteCanonLog(path);
+  const context = { sessionId: "sim", actor: "test" };
+  try {
+    log.initialize({ ...campaign, ruleset: { id: "legacy", version: "1" }, world: { ...campaign.world, slots: [], travel: [] }, npcs: [], consequences: [] }, 42, context);
+    const result = verifyCanon(log.read(), ["No tengo una narración válida para ese turno."], "sim");
+    assert.deepEqual(result.contradictions, ["1 fallbacks del guard de narración", "Falta la ubicación southern_dungeon"]);
+  } finally {
+    log.close();
+  }
+  assert.throws(() => verifyReplay(path), { name: "AssertionError" });
+  assert.notEqual(campaign.ruleset.id, "legacy");
+  assert.equal(campaign.ruleset.id, d20Ruleset.id);
+});

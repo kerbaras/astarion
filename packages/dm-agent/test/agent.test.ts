@@ -3,9 +3,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { replay } from "@astarion/engine";
+import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
-import { DmAgent } from "../src/index.js";
+import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
 
 const campaign = parseCampaignPackage(JSON.parse(readFileSync(
@@ -209,3 +211,185 @@ function disposableLog() {
   setup(log);
   return log;
 }
+
+const d20Campaign = { ...campaign, ruleset: { id: d20Ruleset.id, version: d20Ruleset.version } };
+
+test("d20 checks, turns and lethal attacks survive SQLite replay and apply the faction consequence", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-d20-dm-"));
+  const path = join(dir, "fight.sqlite");
+  let log = new SqliteCanonLog(path, d20Ruleset);
+  try {
+    log.initialize(d20Campaign, 42, context);
+    log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+    const created = d20Ruleset.resolve({
+      kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+      stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+      trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+      consumables: { pocion_vida: 1, pocion_mana: 0 },
+    }, () => assert.fail("Character creation does not roll"));
+    assert.equal(created.kind, "character_created");
+    log.record({ type: "set_sheet", playerId: "ana", sheet: { ...created.character, zone: "cuerpo_a_cuerpo" } }, context);
+    const model = new Script([
+      call("request_check", { playerId: "ana", skill: "percibir", dc: 12, reason: "Escuchar" }),
+      say("escuchás con atención."),
+      call("start_combat", { participants: ["ana", "queen"] }),
+      say("te preparás para defenderte."),
+    ]);
+    const run = async (model: Script, results: boolean[] = []) => {
+      await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn(
+        { ...player, mode: "combate", text: "Sigo." }, (_call, result) => results.push(result.ok),
+      );
+      assert.equal(model.replies.length, 0);
+    };
+    const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+    await run(new Script(model.replies.splice(0, 2)));
+    const check = log.read().at(-1);
+    assert.equal(check?.type, "rule_resolved");
+    assert.equal(check.payload.action, "check");
+    assert.equal(check.rng[0].bound, 20);
+    await run(model);
+    const beforeRestart = { state: log.project(), canon: view() };
+    assert.equal(beforeRestart.canon.combat.active, true);
+    assert.equal(beforeRestart.canon.combat.monsters[0]?.hp, 12);
+    assert.equal(beforeRestart.canon.combat.currentActor, beforeRestart.canon.combat.initiative[0]);
+    log.close();
+    log = new SqliteCanonLog(path, d20Ruleset);
+    assert.deepEqual({ state: log.project(), canon: view() }, beforeRestart);
+
+    // Let the monster resolve an attack on the engine, then use and persist a real consumable.
+    if (view().combat.currentActor !== "queen") await run(new Script([call("next_turn", {}), say("le toca atacar.")]));
+    await run(new Script([
+      call("attack", { attackerId: "queen", targetId: "ana" }), call("next_turn", {}), say("vuelve tu turno."),
+    ]));
+    const skillsBefore = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+    const rejects: boolean[] = [];
+    const itemTurn = new Script([
+      call("use_item", { actorId: "ana", itemId: "pocion_vida" }),
+      call("attack", { attackerId: "ana", targetId: "queen" }),
+      call("move_party", { locationId: "crossroads" }),
+      say("guardás el frasco vacío."),
+    ]);
+    await run(itemTurn, rejects);
+    assert.deepEqual(rejects, [true, false, false]);
+    assert.deepEqual(JSON.parse((itemTurn.prompts[0].messages[0] as { text: string }).text).canon.party[0], skillsBefore);
+    assert.equal(view().party[0]?.inventory.consumables.pocion_vida, 0);
+
+    for (let attempt = 0; view().combat.active && attempt < 10; attempt++) {
+      const results: boolean[] = [];
+      await run(new Script([
+        call("next_turn", {}), call("next_turn", {}),
+        call("attack", { attackerId: "ana", targetId: "queen" }), say("blandís tu arma."),
+      ]), results);
+      assert.deepEqual(results, [true, true, true]);
+    }
+    const final = log.project();
+    assert.equal(view().combat.active, false);
+    assert.equal(view().combat.monsters[0]?.hp, 0);
+    assert.equal(final.world.npcs.get("queen")?.alive, false);
+    assert.equal(final.world.factions.get("druids")?.attitude, "hostile");
+    assert.equal(log.read().filter(({ type }) => type === "npc_killed").length, 1);
+    assert.deepEqual(replay(log.read(), d20Ruleset), final);
+    using reopened = disposableD20Log(path);
+    assert.deepEqual(reopened.project(), final);
+  } finally {
+    log.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("d20 rejects invalid or empty combat tools without changing canon", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "crossroads" }, context);
+  const before = log.read();
+  const model = new Script([
+    call("next_turn", {}),
+    call("start_combat", { participants: ["queen", "phantom"] }),
+    call("request_check", { playerId: "ana", stat: "PER", dc: 12, reason: "Escuchar" }),
+    call("apply_damage", { targetId: "queen", amount: 100 }),
+    say("todavía no hay combate."),
+  ]);
+  const results: object[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn(
+    { ...player, text: "Empecemos." }, (_call, result) => results.push(result),
+  );
+  assert.match(JSON.stringify(results), /No hay combate activo.*no está vivo en la ubicación actual.*No hay ficha d20.*Herramienta desconocida/);
+  assert.deepEqual(log.read(), before);
+  assert.equal(model.prompts[0].tools.some(({ name }) => name === "apply_damage"), false);
+});
+
+function disposableD20Log(path = ":memory:") {
+  const log = Object.assign(new SqliteCanonLog(path, d20Ruleset), { [Symbol.dispose]() { log.close(); } });
+  return log;
+}
+
+test("a managed combat turn waits for the current hero's action and advances once", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  log.record({ type: "set_sheet", playerId: "ana", sheet: created.character }, context);
+  await new DmAgent(new Script([
+    call("start_combat", { participants: ["ana", "queen"] }), say("empieza el combate."),
+  ]), log, d20Campaign, context, d20Ruleset).turn({ ...player, text: "Empieza la pelea." });
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  if (view().combat.currentActor !== "ana") {
+    await new DmAgent(new Script([call("next_turn", {}), say("te toca.")]), log, d20Campaign, context, d20Ruleset)
+      .turn({ ...player, text: "Pasá." });
+  }
+  const model = new Script([
+    say("observás con cuidado."),
+    call("request_check", { playerId: "ana", skill: "percibir", dc: 12, reason: "Mirar" }),
+    say("examinás a tu adversaria."),
+  ]);
+  const calls: string[] = [];
+  const result = await new DmAgent(model, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, text: "¿Veo algo?", autoAdvanceCombat: true }, (call, result) => {
+      assert.equal(result.ok, true);
+      calls.push(call.name);
+    });
+  assert.deepEqual(calls, ["request_check", "next_turn"]);
+  assert.equal(model.prompts[0].tools.some(({ name }) => name === "next_turn"), false);
+  assert.equal(view().combat.currentActor, "queen");
+  assert.equal(result, "Examinás a tu adversaria.");
+});
+
+test("d20 repairs narration in a tool-free editor and still validates the result", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  const model = new Script([
+    say("La Druid Queen está ahí."),
+    say("Ves a [[desconocido]]."),
+    say("Ves a [[desconocido]]."),
+    say("El sendero queda al sur."),
+  ]);
+  const before = log.read();
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, text: "¿Dónde está el sendero?" });
+  assert.equal(narration, "El sendero queda al sur.");
+  assert.deepEqual(model.prompts[2].tools, []);
+  assert.deepEqual(model.prompts[3].tools, []);
+  assert.match(JSON.stringify(model.prompts[3].messages), /Referencia desconocida o muerta: desconocido/);
+  assert.deepEqual(log.read(), before);
+});
+
+test("d20 narration can reference heroes whose IDs are also Spanish words", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "mira", name: "Mira", job: "sanador",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "maza",
+  }, () => assert.fail("Character creation does not roll"));
+  assert.equal(created.kind, "character_created");
+  log.record({ type: "set_sheet", playerId: "mira", sheet: created.character }, context);
+  const model = new Script([say("mira el sendero con [[mira]].")]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, text: "¿Quién te acompaña?" });
+  assert.equal(narration, "Mira el sendero con Mira.");
+});

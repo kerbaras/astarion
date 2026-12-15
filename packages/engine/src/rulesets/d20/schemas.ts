@@ -119,6 +119,7 @@ export const initiativeEntryInputSchema = z.strictObject({
   id: z.string().min(1),
   agi: z.int(),
   isPlayer: z.boolean(),
+  monster: monsterSheetSchema.optional(),
 });
 
 export const createCharacterProposalSchema = z.strictObject({

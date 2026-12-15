@@ -2,11 +2,14 @@ import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
+import { combatTools, d20Canon, encounterEntities, resolveD20Tool, usesD20 } from "./d20.js";
+import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { NarrationEntity } from "./guard.js";
 import type { DmModel, Message, ToolCall } from "./model.js";
 
 export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
+export { d20Canon } from "./d20.js";
 
 const instructions = `Sos quien dirige una aventura de rol. Narrá en español rioplatense, con voseo.
 El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
@@ -21,6 +24,16 @@ No escribas los nombres propios literalmente, no inventes IDs y no menciones ent
 Escribí TODO en minúsculas incluso al empezar cada oración: la interfaz se ocupa de capitalizar. Sin encabezados.
 Devolvé solo la narración final, breve, y una pregunta para el jugador.
 Ante un rechazo, narrá a partir del canon y del resultado real. No repitas una acción ya registrada.`;
+
+const combatInstructions = `En combate respetá currentActor, actionsRemaining y movementUsed; nunca elijas por otro héroe.
+Iniciá combate con start_combat antes de atacar: tira iniciativa y empieza el primer turno.
+Si le toca a un monstruo, dirigí su turno, anunciá el ataque telegráfico si corresponde, y luego usá next_turn.
+Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
+Para un ataque cuerpo a cuerpo, ambos deben estar en cuerpo_a_cuerpo. Leé las zonas antes de proponer el ataque.
+No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambies de lugar con move_party durante el combate.
+El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
+En combate escribí una o dos frases cortas: nombrá solo resultados que confirmaron las herramientas y no describas turnos futuros.
+Evitá listas, títulos, siglas como HP y MP, e IDs de héroes o habilidades; usá sustantivos comunes y referencias canónicas [[id]].`;
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const label = z.string().trim().min(1).max(80);
@@ -43,10 +56,14 @@ const catalog = {
 };
 
 type ToolName = keyof typeof catalog;
-const tools = Object.entries(catalog).map(([name, { description, schema }]) => {
-  const { $schema: _dialect, ...parameters } = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
-  return { name, description, parameters };
-});
+function describeTools(entries: Record<string, { description: string; schema: z.ZodObject }>) {
+  return Object.entries(entries).map(([name, { description, schema }]) => {
+    const { $schema: _dialect, ...parameters } = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
+    return { name, description, parameters };
+  });
+}
+const tools = describeTools(catalog);
+const d20Tools = describeTools({ ...catalog, ...combatTools }).filter(({ name }) => name !== "apply_damage");
 
 export interface CanonStore {
   read(): readonly CanonEvent[];
@@ -58,13 +75,15 @@ export type AddressedTurn = {
   text: string;
   mode: "exploracion" | "social" | "combate";
   confirmedDeath?: string;
+  autoAdvanceCombat?: boolean;
 };
 
 type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
 type Trace = (call: ToolCall, result: ToolResult) => void;
 
-function entities(state: Projection): Map<string, NarrationEntity> {
+function entities(state: Projection, monsters: NarrationEntity[] = []): Map<string, NarrationEntity> {
   return new Map<string, NarrationEntity>([
+    ...monsters.map((monster) => [monster.id, monster] as const),
     ...state.world.locations, ...state.world.factions, ...state.world.facts, ...state.world.npcs,
   ]);
 }
@@ -93,12 +112,26 @@ export class DmAgent {
 
   #execute(call: ToolCall, turn: AddressedTurn): ToolResult {
     try {
-      if (!Object.hasOwn(catalog, call.name)) throw new Error("Herramienta desconocida");
-      const name = call.name as ToolName;
       const log = this.canon.read();
       const state = replay(log);
+      const append = (command: Command) => this.canon.record(command, this.context, this.ruleset);
+      const d20 = usesD20(this.ruleset);
+      if (d20 && Object.hasOwn(combatTools, call.name)) {
+        const { event, killed, ended, firstTurn } = resolveD20Tool(
+          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append,
+        );
+        const updated = this.canon.read();
+        const projected = replay(updated);
+        const { combat, party } = d20Canon(projected, updated, this.context.sessionId, this.campaign);
+        const factions = killed.length ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude })) : undefined;
+        return { ok: true, event, value: { combat, party, firstTurn, killed, ended, factions } };
+      }
+      if (!Object.hasOwn(catalog, call.name) || (d20 && call.name === "apply_damage")) {
+        throw new Error("Herramienta desconocida");
+      }
+      const name = call.name as ToolName;
       const record = (command: Command): ToolResult => {
-        const event = this.canon.record(command, this.context, this.ruleset);
+        const event = append(command);
         const projected = replay(this.canon.read());
         const value = event.type === "npc_killed" ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude }))
           : event.type === "table_rolled" ? projected.tableResults.find(({ seq }) => seq === event.seq)?.value : undefined;
@@ -110,14 +143,20 @@ export class DmAgent {
           const { world } = state;
           const faction = world.factions.get(id);
           const npc = world.npcs.get(id);
+          const monster = d20 ? d20Canon(state, log, this.context.sessionId, this.campaign).combat.monsters
+            .find((monster) => monster.id === id) : undefined;
           const value = faction ? { id, name: faction.name, attitude: faction.attitude }
-            : npc ? { id, name: npc.name, alive: npc.alive, locationId: npc.locationId, factionId: npc.factionId }
-            : world.locations.get(id) ?? world.facts.get(id)
+            : npc ? { id, name: npc.name, alive: npc.alive, locationId: npc.locationId, factionId: npc.factionId, ...(monster && { combat: monster }) }
+            : monster ?? world.locations.get(id) ?? world.facts.get(id)
               ?? state.run.tables.find((table) => table.id === id) ?? world.quests.get(id);
           if (value === undefined) throw new Error(`No existe: ${id}`);
           return { ok: true, value };
         }
-        case "move_party": return record({ type: name, ...catalog.move_party.schema.parse(call.args) });
+        case "move_party":
+          if (d20 && state.sessions.get(this.context.sessionId)?.initiative.length) {
+            throw new Error("No podés viajar durante un combate activo");
+          }
+          return record({ type: name, ...catalog.move_party.schema.parse(call.args) });
         case "declare_fact": {
           const args = catalog.declare_fact.schema.parse(call.args);
           if (args.locationId !== state.world.partyLocationId) throw new Error("Solo podés declarar en la ubicación actual");
@@ -126,6 +165,9 @@ export class DmAgent {
         case "kill_npc": {
           const args = catalog.kill_npc.schema.parse(call.args);
           if (!turn.confirmedDeath || args.npcId !== turn.confirmedDeath) throw new Error("El árbitro no confirmó esa muerte");
+          if (d20 && state.sessions.get(this.context.sessionId)?.initiative.includes(args.npcId)) {
+            throw new Error("El motor registra la muerte de este combatiente");
+          }
           return record({ type: name, ...args });
         }
         case "advance_beat": {
@@ -161,7 +203,25 @@ export class DmAgent {
     const state = replay(log);
     const { world } = state;
     const player = state.party.get(turn.playerId);
-    const system = `${instructions}\nCampaña: ${JSON.stringify({
+    const d20 = usesD20(this.ruleset);
+    const canon20 = d20 ? d20Canon(state, log, this.context.sessionId, this.campaign) : undefined;
+    const managedActor = turn.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
+    const combatNow = () => {
+      const latest = this.canon.read();
+      return d20Canon(replay(latest), latest, this.context.sessionId, this.campaign);
+    };
+    const narrationEntities = () => {
+      const latest = this.canon.read();
+      const projected = replay(latest);
+      if (!d20) return entities(projected);
+      const heroes = d20Canon(projected, latest, this.context.sessionId, this.campaign).party;
+      return entities(projected, [
+        ...heroes.map(({ id, name, deathSaves }) => ({ id, name, alive: !deathSaves.dead, allowLiteral: true })),
+        ...encounterEntities(this.campaign, latest, this.context.sessionId),
+      ]);
+    };
+    const managed = managedActor ? "\nEste turno es de un solo actor. La mesa pasa al siguiente automáticamente después de tu narración; no llames next_turn. No narres acciones que todavía no resolvió una herramienta." : "";
+    const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
     })}`;
     const messages: Message[] = [{ role: "user", text: JSON.stringify({
@@ -171,7 +231,9 @@ export class DmAgent {
         npcs: [...world.npcs.values()].map(({ secrets: _secrets, ...npc }) => npc),
         factions: [...world.factions.values()].map(({ id, name, attitude }) => ({ id, name, attitude })),
         facts: [...world.facts.values()], quests: [...world.quests],
-        recentEvents: log.slice(-20).filter(({ type }) => type !== "run_started")
+        ...canon20,
+        recentEvents: (d20 ? log.filter(({ type }) => type !== "rule_resolved" && type !== "sheet_set") : log)
+          .slice(-20).filter(({ type }) => type !== "run_started")
           .map(({ seq, type, payload }) => ({ seq, type, payload })),
       },
       player: {
@@ -182,9 +244,19 @@ export class DmAgent {
       previousNarration: this.#previousNarration,
       playerInput: turn.text,
     }) }];
-    const available = tools.filter(({ name }) => name !== "kill_npc" || turn.confirmedDeath !== undefined);
+    const available = (d20 ? d20Tools : tools).filter(({ name }) =>
+      (name !== "kill_npc" || turn.confirmedDeath !== undefined) && (!managedActor || name !== "next_turn"));
+    const completeTurn = (narration: string) => {
+      if (managedActor && combatNow().combat.currentActor === managedActor) {
+        const call: ToolCall = { id: "auto-next-turn", name: "next_turn", args: {} };
+        const result = this.#execute(call, turn);
+        trace?.(call, result);
+      }
+      return this.#rememberNarration(narration);
+    };
     const declared = new Set<string>();
     const toolRounds = 6;
+    let actionReminder = false;
     for (let round = 0; round <= toolRounds; round++) {
       const narrationOnly = round === toolRounds;
       if (narrationOnly) {
@@ -195,23 +267,53 @@ export class DmAgent {
       if (reply.calls?.length) {
         if (narrationOnly) break;
         for (const call of reply.calls) {
-          const result = this.#execute(call, turn);
+          const result: ToolResult = managedActor && call.name === "next_turn"
+            ? { ok: false, error: "La mesa pasa el turno automáticamente después de la narración" }
+            : this.#execute(call, turn);
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
           trace?.(call, result);
           messages.push({ role: "tool", call, result });
         }
         continue;
       }
-      const checked = guardNarration(reply.text ?? "", entities(replay(this.canon.read())), declared);
-      if ("text" in checked && checked.text !== undefined) return this.#rememberNarration(checked.text);
+      if (managedActor && !actionReminder && !narrationOnly) {
+        const { combat, party } = combatNow();
+        const monster = combat.monsters.find(({ id }) => id === managedActor);
+        const hero = party.find(({ id }) => id === managedActor);
+        const attackPossible = !monster || (monster.zone === "cuerpo_a_cuerpo"
+          && party.some(({ id, hp, zone }) => combat.initiative.includes(id) && hp > 0 && zone === "cuerpo_a_cuerpo"));
+        if (combat.currentActor === managedActor && combat.actionsRemaining > 0 && !hero?.caido && attackPossible) {
+          actionReminder = true;
+          messages.push({ role: "user", text: "Todavía quedan acciones para este actor. Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado." });
+          continue;
+        }
+      }
+      const checked = guardNarration(reply.text ?? "", narrationEntities(), declared);
+      if ("text" in checked && checked.text !== undefined) return completeTurn(checked.text);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
       const revised = await this.model.generate(system, messages, []);
       if (!revised.calls?.length) {
-        const guarded = guardNarration(revised.text ?? "", entities(replay(this.canon.read())), declared);
-        if ("text" in guarded && guarded.text !== undefined) return this.#rememberNarration(guarded.text);
+        const guarded = guardNarration(revised.text ?? "", narrationEntities(), declared);
+        if ("text" in guarded && guarded.text !== undefined) return completeTurn(guarded.text);
+      }
+      if (d20) {
+        const repairSystem = "Sos editor de una narración de rol en español rioplatense. Devolvé una única frase breve de texto plano. No inventes, cambies ni agregues acciones ni resultados; omití lo que no puedas reescribir sin errores.";
+        const draft = revised.text ?? reply.text ?? "";
+        const required = [...declared].map((id) => `[[${id}]]`).join(", ");
+        let problem = checked.error;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const clean = await this.model.generate(repairSystem, [{
+            role: "user",
+            text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}`,
+          }], []);
+          if (clean.calls?.length) continue;
+          const checkedClean = guardNarration(clean.text?.toLowerCase() ?? "", narrationEntities(), declared);
+          if ("text" in checkedClean && checkedClean.text !== undefined) return completeTurn(checkedClean.text);
+          problem = checkedClean.error;
+        }
       }
       break;
     }
-    return this.#rememberNarration("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");
+    return completeTurn("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");
   }
 }
