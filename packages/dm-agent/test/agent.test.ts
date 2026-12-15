@@ -792,7 +792,7 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
   assert.deepEqual(results, [true, false, true, true]);
 });
 
-function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" = "cerca", queenZone: typeof heroZone | "lejos" = heroZone) {
+function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone) {
   const log = disposableD20Log();
   log.initialize(d20Campaign, 42, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
@@ -926,6 +926,38 @@ test("the Queen can close on a retreated archer at lejos and attack on her follo
     assert.ok(view().party[0].hp < hp);
   }
 });
+
+for (const zone of ["cuerpo_a_cuerpo", "lejos"] as const) {
+  test(`a hero engaged by the Queen retreats safely from ${zone}`, async () => {
+    using log = queenAtRange(zone, "cerca");
+    const script = new Script([
+      call("next_turn", {}),
+      call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" }),
+      call("next_turn", {}),
+      say("la reina se acerca."),
+    ]);
+    const dm = new DmAgent(script, log, d20Campaign, context, d20Ruleset);
+    const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+    await dm.turn({ ...player, mode: "combate", text: "Paso." });
+    assert.equal(view().combat.currentActor, "ana");
+    assert.deepEqual(view().combat.engagements, [["queen", "ana"]]);
+    assert.equal(view().party[0].zone, zone);
+    const moves: boolean[] = [];
+    const narration = await dm.turn({
+      ...player, mode: "combate", text: "Retrocedo.", autoAdvanceCombat: true,
+    }, (tool, result) => { if (tool.name === "combat_move") moves.push(result.ok); });
+    if (zone === "lejos") {
+      assert.equal(view().party[0].zone, "lejos");
+      assert.deepEqual(view().combat.engagements, [["queen", "ana"]]);
+      assert.deepEqual(moves, []);
+      assert.match(narration, /no podés retroceder más/i);
+    } else {
+      assert.equal(view().party[0].zone, "cerca");
+      assert.deepEqual(view().combat.engagements, []);
+      assert.deepEqual(moves, [true]);
+    }
+  });
+}
 
 test("a hero engaged by the Queen can spend their move to disengage while staying in cerca", async () => {
   using log = queenAtRange();
