@@ -1186,6 +1186,23 @@ test("a deferred engagement is narrated as closing the distance, not entering me
   assert.doesNotMatch(narration, /te movés a cuerpo a cuerpo/i);
 });
 
+test("seed 42 T8 a rejected attack after a valid move is not narrated as a miss", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const draft = "el acero apenas corta el aire. el musgo cruje.";
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "lejos" }),
+    call("attack", { attackerId: "ana", targetId: "ana" }),
+    say(draft), say(draft),
+  ]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Retrocedo y trato de atacar.",
+  }, (call, result) => results.push([call.name, result.ok]));
+  assert.deepEqual(results, [["combat_move", true], ["attack", false], ["next_turn", true]]);
+  assert.match(narration, /te alejás.*El musgo cruje\. No encontrás una oportunidad para esa maniobra\./i);
+  assert.doesNotMatch(narration, /El acero apenas corta el aire/i);
+});
+
 test("a resolved weapon attack only narrates its recorded effects", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const model = new Script([

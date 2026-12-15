@@ -299,6 +299,14 @@ for (const [label, draft, records, kept] of [
     "tomás descarga un tajo potente sobre la [[queen]], logrando abrir una brecha en sus defensas y causándole 10 puntos de daño.",
     [event(attack("hero_1", true, 10))],
     "tomás descarga un tajo potente sobre la [[queen]], causándole 10 puntos de daño."],
+  ["seed 42 T5 opening a breach in the Queen's defenses",
+    "tu mandoble impacta contra la [[queen]], abriendo una brecha en sus defensas y causándole 10 puntos de daño.",
+    [event(attack("hero_1", true, 10))],
+    "tu mandoble impacta contra la [[queen]], causándole 10 puntos de daño."],
+  ["seed 43 T8 the Queen's defense cracks",
+    "tu mandoble impacta contra la [[queen]]. Su defensa se resquebraja ante tu ataque.",
+    [event(attack("hero_1", true, 10))],
+    "tu mandoble impacta contra la [[queen]]."],
   ["a summoned wall of thorns",
     "un muro de espinas aparece de la nada y detiene el ataque de [[hero_1]]. el eco del acero llena la sala.",
     [event(attack("hero_1", false, 0))],
@@ -333,6 +341,10 @@ for (const [label, draft, records] of [
     "la [[queen]] clava la mirada en [[hero_1]], esperando su próximo movimiento.", [event(attack("hero_1", false, 0))]],
   ["the attacker's own effort",
     "[[hero_1]] carga contra la [[queen]], rugiendo con furia, pero el golpe no la alcanza.", [event(attack("hero_1", false, 0))]],
+  ["a blade cutting the air on a recorded miss",
+    "El acero apenas corta el aire.", [event(attack("hero_1", false, 0))]],
+  ["a blade cutting the air as it swings toward a hit",
+    "El acero corta el aire y conecta con la [[queen]].", [event(attack("hero_1", true, 6))]],
   ["a natural barrier that only deflects a recorded miss",
     "el proyectil de [[hero_2]] se desvía al rozar una barrera natural de la [[queen]], perdiéndose entre las raíces.", [event(attack("hero_2", false, 0))]],
 ] as const) test(`combat prose keeps flavor clauses that assert no new effect: ${label}`, () => {
@@ -344,6 +356,57 @@ for (const [label, draft, records] of [
 test("a strike restated as a consequence clause is still checked against the recorded miss", () => {
   const result = clauses("[[hero_3]] arremete con su maza, conectando un golpe sólido contra la [[queen]]. el musgo cruje.", [event(attack("hero_3", false, 0))]);
   assert.equal(result.text, "el musgo cruje.");
+});
+
+test("seed 44 T7 cannot describe one hit twice as damage and lost life", () => {
+  const draft = "Golpeás a la [[queen]] y le causás 6 puntos de daño. La maza impacta, restándole 6 puntos de vida. El musgo cruje.";
+  const result = clauses(draft, [event(attack("hero_1", true, 6))]);
+  assert.equal(result.text, "Golpeás a la [[queen]] y le causás 6 puntos de daño. El musgo cruje.");
+  assert.deepEqual([...result.covered], [0]);
+});
+
+test("repeating damage and lost life in one sentence falls back to the recorded hit", () => {
+  const result = clauses("Golpeás a la [[queen]] y le causás 6 puntos de daño, restándole 6 puntos de vida. El musgo cruje.",
+    [event(attack("hero_1", true, 6))]);
+  assert.equal(result.text, "El musgo cruje.");
+  assert.equal(result.covered.size, 0);
+});
+
+test("two recorded hits can each deal the same amount of damage", () => {
+  const draft = "[[hero_1]] golpea a la [[queen]] y le causa 6 puntos de daño. [[hero_3]] golpea a la [[queen]], restándole 6 puntos de vida.";
+  const result = clauses(draft, [event(attack("hero_1", true, 6)), event(attack("hero_3", true, 6))]);
+  assert.equal(result.text, draft);
+  assert.deepEqual([...result.covered], [0, 1]);
+});
+
+test("an ambiguous recap does not cover another hero's equal-damage hit", () => {
+  const firstHit = "[[hero_1]] golpea a la [[queen]] y le causa 6 puntos de daño.";
+  const result = clauses(`${firstHit} La [[queen]] pierde 6 puntos de vida. El musgo cruje.`,
+    [event(attack("hero_1", true, 6)), event(attack("hero_2", true, 6))]);
+  assert.deepEqual(result, { text: `${firstHit} El musgo cruje.`, removed: 1, covered: new Set([0]) });
+});
+
+test("an explicit critical hit distinguishes equal damage without moving it ahead of the first hit", () => {
+  const draft = "[[hero_1]] golpea a la [[queen]] y le causa 6 puntos de daño. La [[queen]] pierde 6 puntos de vida por un golpe crítico.";
+  const result = clauses(draft, [
+    event(attack("hero_1", true, 6)),
+    event({ ...attack("hero_2", true, 6), critical: true }),
+  ]);
+  assert.deepEqual(result, { text: draft, removed: 0, covered: new Set([0, 1]) });
+});
+
+test("a critical hit does not make the other damage claim in its sentence critical", () => {
+  const first = attack("hero_1", true, 6);
+  const second = attack("hero_2", true, 8);
+  for (const [draft, attacks] of [
+    ["El primer golpe le resta 6 puntos de vida y el segundo le causa 8 puntos de daño con un golpe crítico.",
+      [first, { ...second, critical: true }]],
+    ["Un golpe crítico le causa 6 puntos de daño, mientras el segundo le resta 8 puntos de vida.",
+      [{ ...first, critical: true }, second]],
+  ] as const) {
+    const result = clauses(draft, attacks.map(event));
+    assert.deepEqual(result, { text: draft, removed: 0, covered: new Set([0, 1]) });
+  }
 });
 
 test("an arrival keeps scenery that appears without any clash", () => {
