@@ -93,7 +93,22 @@ const stateAware = [
   ["la vida se le escapa a la sanadora entre las sombras de la [[southern_dungeon]], mientras la [[queen]] observa con frialdad cómo la aliada se desploma en el suelo.","hero_3","downed",true,""],
 ] as const;
 
-for (const [run, rows] of [["baseline", baseline], ["revised", revised], ["state-aware", stateAware]] as const) {
+const stateFinal = [
+  ["mientras tanto, [[hero_2]] intenta seguir el ataque con un [[proyectil_arcano]], pero la [[queen]] se mueve con agilidad sobrenatural y el destello de energía mágica se pierde inofensivamente contra las paredes de la [[southern_dungeon]].", "", "opening", true, ""],
+  ["[[mira]] intenta retroceder, pero la presión del combate le impide alejarse más de su posición actual.", "hero_3", "dodge", false, ""],
+  ["la [[queen]] se mueve con una gracia sobrenatural, buscando una apertura en la defensa de [[hero_1]], pero el guerrero logra mantener su posición y bloquear el embate.", "hero_2", "dodge", true, ""],
+  ["la mesa confirma que [[tomas]] ha superado su tirada de salvación contra la muerte.", "hero_1", "downed", true, ""],
+  ["la mesa confirma que el héroe ha superado su tirada de salvación contra la muerte.", "hero_1", "downed", true, ""],
+  ["el terreno es traicionero y no te permite alejarte más de la posición en la que ya te encontrás, pero lográs concentrarte para anticipar cualquier ataque, manteniendo una postura defensiva firme.", "hero_3", "dodge", true, ""],
+  ["el terreno es traicionero y no te permite alejarte más de la posición en la que ya te encontrás, pero lográs concentrarte para anticipar cualquier ataque, manteniendo una postura defensiva firme.", "hero_3", "dodge", true, ""],
+  ["el cuerpo de [[hero_1]] yace inerte sobre el suelo de la [[southern_dungeon]], sin mostrar señales de vida tras los intentos fallidos por estabilizarlo.", "hero_1", "downed", true, "dead"],
+  ["la [[queen]] te mantiene acorralada, impidiéndote retroceder más allá de tu posición actual.", "hero_3", "dodge", true, ""],
+  ["la [[queen]] bloquea cualquier intento de alejarte más, manteniéndote bajo su mirada vigilante en la [[southern_dungeon]].", "hero_2", "dodge", true, ""],
+  ["la [[reina druida]] te mantiene acorralada, impidiéndote retroceder.", "hero_3", "dodge", true, ""],
+  ["el cuerpo de [[mira]] se desploma sobre la tierra húmeda de la [[southern_dungeon]], incapaz de reaccionar ante la embestida de la [[queen]].", "hero_3", "downed", true, ""],
+] as const;
+
+for (const [run, rows] of [["baseline", baseline], ["revised", revised], ["state-aware", stateAware], ["state-final", stateFinal]] as const) {
   for (const [index, [sentence, addressedId, outcome, remove, status]] of rows.entries()) {
     test(`combat filter audit ${run} #${index + 1}: ${remove ? "remove" : "preserve"}`, () => {
       const records = outcome === "opening" ? opening : outcome === "retreat" ? [moves[addressedId === "hero_2" ? 1 : 2], dodge(addressedId)]
@@ -106,3 +121,8 @@ for (const [run, rows] of [["baseline", baseline], ["revised", revised], ["state
     });
   }
 }
+
+test("a generic failed retreat keeps the subject of the following dodge prose", () => {
+  const draft = "[[mira]] intenta retroceder, pero la presión del combate le impide alejarse más de su posición actual. se mantiene alerta y adopta una postura defensiva, preparándose para esquivar cualquier ataque.";
+  assert.equal(filterCombatProse(draft, { addressedId: "hero_3", combatants: actors, records: [dodge("hero_3")] }).text, draft);
+});

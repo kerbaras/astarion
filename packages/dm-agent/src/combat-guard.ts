@@ -11,7 +11,8 @@ export type CombatNarrationContext = {
 const zoneLabel = /\bcuerpo_a_cuerpo\b|\b(?:a|hacia|en|desde|hasta)\s+["'«“`]?\s*(?:cerca|lejos)\b(?!\s+de\b)|\b(?:zona|rango|distancia)\s+(?:de\s+)?["'«“`]?(?:cerca|lejos)\b|["'«“`](?:cerca|lejos)["'»”`]/u;
 const forcedMovement = /\b(?:empuj\w*|desplaz\w*|arrastr\w*|derrib\w*|lanz\w+ por los aires)\b/u;
 const movementDenied = /\b(?:bloque\w*|impid\w*|imped\w*|oblig\w*|forz\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*|ganar (?:mas )?distancia|mantener (?:tu|su) posicion)\b|\b(?:te (?:presiona|tiene) demasiado cerca|te mantiene acorralad\w*)\b.{0,90}\b(?:retir\w*|retroced\w*|alej\w*)\b/u;
-const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
+const attemptedMovement = /\b(?:sin (?:poder|lograr)|imposibilidad de|intent(?:a|as|an|o|aste|aron)|no (?:p(?:oder|odes|uede|udo|udiste|odias)|logr\w*|consigu\w*|hay forma de))\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
+const generalCombatPressure = /\bla presion del combate (?:le|te) impide\s+(?:alejar\w*|retroced\w*|mover\w*|retirar\w*)\b/gu;
 const motion = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|acerc\w*|avanz\w*|se mov\w*|te mov\w*|se mueve\w*|se retir\w*|te retir\w*|cierra la distancia|acorta la distancia)\b/u;
 const away = /\b(?:retroced\w*|repleg\w*|apart\w*|alej\w*|retir\w*)\b/u;
 const closer = /\b(?:acerc\w*|avanz\w*|cierra la distancia|acorta la distancia)\b/u;
@@ -81,7 +82,8 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
       const aliases = state.filter((actor) => normalize(actor.name) === name);
       return aliases.length === 1 ? `[[${aliases[0].id}]]` : reference;
     });
-    if (zoneLabel.test(line) || deathSave.test(line) || movementDenied.test(line)) return false;
+    const movementClaim = line.replace(generalCombatPressure, "").replace(attemptedMovement, "").replace(/\bzona (?:mas )?alejad[ao]\b/gu, "");
+    if (zoneLabel.test(line) || deathSave.test(line) || movementDenied.test(line.replace(generalCombatPressure, ""))) return false;
     const refs = [...line.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].map((match) => match[1]);
     const stateFor = (claim: RegExp) => {
       const match = claim.exec(line);
@@ -122,7 +124,6 @@ export function filterCombatProse(draft: string, { addressedId, partyMoved, comb
       || (id === addressedId && !refs.some((ref) => dodges.includes(ref))));
     if (dodging && !matchingDodges.length) return false;
     let matchingMoves: typeof moves = [];
-    const movementClaim = line.replace(attemptedMovement, "").replace(/\bzona (?:mas )?alejad[ao]\b/gu, "");
     const motionMatch = motion.exec(movementClaim);
     if (motionMatch && !(partyMoved && /\bavanz\w*\b/u.test(movementClaim) && !away.test(movementClaim) && !hasImpact)) {
       if (/\b(?:haciendol[oa]|logrando que|oblig\w*|forz\w*)\b/u.test(line) || forcedMovement.test(line)) return false;
