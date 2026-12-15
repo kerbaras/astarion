@@ -1,5 +1,5 @@
 export const D20_RULESET_ID = "astarion-d20" as const;
-export const D20_RULESET_VERSION = "0.1.0" as const;
+export const D20_RULESET_VERSION = "0.2.0" as const;
 
 export const STATS = ["FUE", "AGI", "PER", "VIT", "INT"] as const;
 export type StatId = (typeof STATS)[number];
@@ -97,7 +97,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   mandoble: {
     id: "mandoble",
     name: "Mandoble",
-    damage: { count: 2, sides: 6 },
+    damage: { count: 1, sides: 10 },
     stats: ["FUE"],
     maxRange: "cuerpo_a_cuerpo",
     twoHanded: true,
@@ -121,7 +121,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   maza: {
     id: "maza",
     name: "Maza",
-    damage: { count: 1, sides: 6 },
+    damage: { count: 1, sides: 8 },
     stats: ["FUE", "INT"],
     maxRange: "cuerpo_a_cuerpo",
     twoHanded: false,
@@ -193,7 +193,7 @@ export const JOB_SKILLS: Record<string, JobSkillSpec> = {
     job: "guerrero",
     tier: 1,
     mpCost: 2,
-    summary: "Ataque con Ventaja; si impacta, el objetivo queda Derribado.",
+    summary: "Ataque cuerpo a cuerpo; si impacta, el objetivo queda Derribado.",
   },
   golpe_demoledor: {
     id: "golpe_demoledor",
@@ -274,7 +274,7 @@ export const JOB_SKILLS: Record<string, JobSkillSpec> = {
     name: "Golpe en las sombras",
     job: "asesino",
     tier: 1,
-    mpCost: 2,
+    mpCost: 1,
     summary: "+1d6 de daño contra un objetivo que aún no actuó o está en cuerpo a cuerpo con un aliado.",
   },
   hoja_venenosa: {
@@ -438,8 +438,8 @@ export const JOB_SKILLS: Record<string, JobSkillSpec> = {
     name: "Curar",
     job: "sanador",
     tier: 1,
-    mpCost: 2,
-    summary: "Un aliado al alcance recupera 1d8 + INT de Vida.",
+    mpCost: 1,
+    summary: "Un aliado al alcance recupera 2d6 + INT de Vida.",
   },
   llama_sagrada: {
     id: "llama_sagrada",
@@ -569,7 +569,7 @@ export const JOBS: Record<JobId, JobSpec> = {
     id: "sanador",
     name: "Sanador",
     keyStats: ["INT", "PER"],
-    startingArmor: "ligera",
+    startingArmor: "media",
     startingWeaponOptions: [["maza"]],
     signatureSkill: "curar",
     tierSkills: {
@@ -599,11 +599,11 @@ export type MonsterRankSpec = {
 export const MONSTER_RANKS: Record<MonsterRankId, MonsterRankSpec> = {
   E: {
     rank: "E",
-    hp: 8,
+    hp: 12,
     def: 11,
-    attackBonus: 3,
+    attackBonus: 4,
     damageDice: { count: 1, sides: 6 },
-    damageBonus: 1,
+    damageBonus: 2,
     actionsPerRound: 1,
     xp: 25,
     partyLevelRange: [1, 2],
@@ -611,11 +611,11 @@ export const MONSTER_RANKS: Record<MonsterRankId, MonsterRankSpec> = {
   },
   D: {
     rank: "D",
-    hp: 18,
+    hp: 23,
     def: 12,
-    attackBonus: 4,
-    damageDice: { count: 1, sides: 8 },
-    damageBonus: 2,
+    attackBonus: 6,
+    damageDice: { count: 1, sides: 10 },
+    damageBonus: 5,
     actionsPerRound: 1,
     xp: 50,
     partyLevelRange: [3, 4],
@@ -623,53 +623,66 @@ export const MONSTER_RANKS: Record<MonsterRankId, MonsterRankSpec> = {
   },
   C: {
     rank: "C",
-    hp: 35,
-    def: 14,
-    attackBonus: 6,
-    damageDice: { count: 2, sides: 6 },
-    damageBonus: 3,
+    hp: 28,
+    def: 13,
+    attackBonus: 7,
+    damageDice: { count: 2, sides: 8 },
+    damageBonus: 6,
     actionsPerRound: 1,
-    xp: 100,
+    xp: 75,
     partyLevelRange: [5, 6],
     agi: 2,
   },
   B: {
     rank: "B",
-    hp: 60,
-    def: 15,
-    attackBonus: 7,
-    damageDice: { count: 2, sides: 8 },
+    hp: 36,
+    def: 14,
+    attackBonus: 8,
+    damageDice: { count: 3, sides: 8 },
     damageBonus: 4,
     actionsPerRound: 1,
-    xp: 200,
+    xp: 100,
     partyLevelRange: [7, 8],
     agi: 2,
   },
   A: {
     rank: "A",
-    hp: 100,
-    def: 17,
+    hp: 46,
+    def: 15,
     attackBonus: 9,
     damageDice: { count: 3, sides: 8 },
-    damageBonus: 5,
+    damageBonus: 7,
     actionsPerRound: 1,
-    xp: 400,
+    xp: 150,
     partyLevelRange: [9, 10],
     agi: 3,
   },
   S: {
     rank: "S",
-    hp: 200,
+    hp: 280,
     def: 18,
-    attackBonus: 11,
-    damageDice: { count: 4, sides: 8 },
-    damageBonus: 6,
-    actionsPerRound: 2,
-    xp: 1000,
+    attackBonus: 12,
+    damageDice: { count: 3, sides: 8 },
+    damageBonus: 8,
+    actionsPerRound: 3,
+    xp: 500,
     partyLevelRange: [10, 10],
     agi: 3,
   },
 };
+
+export const XP_THRESHOLDS: readonly number[] = [
+  0,
+  200,
+  400,
+  800,
+  1200,
+  2400,
+  3600,
+  5200,
+  6800,
+  9200,
+];
 
 export function rangoForLevel(level: number): number {
   if (!Number.isInteger(level) || level < MIN_LEVEL || level > MAX_LEVEL) {
@@ -682,7 +695,7 @@ export function xpForLevel(level: number): number {
   if (!Number.isInteger(level) || level < MIN_LEVEL || level > MAX_LEVEL) {
     throw new Error(`Invalid level: ${level}`);
   }
-  return (100 * (level - 1) * level) / 2;
+  return XP_THRESHOLDS[level - 1];
 }
 
 export function levelForXp(xp: number): number {
@@ -705,7 +718,7 @@ export function calcLevelUpHpGain(vit: number): number {
 }
 
 export function calcLevel1Mp(intStat: number): number {
-  return Math.max(1, 4 + 2 * intStat);
+  return Math.max(2, 4 + 2 * intStat);
 }
 
 export function calcLevelUpMpGain(intStat: number): number {

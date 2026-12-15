@@ -217,15 +217,15 @@ function simulateFight(
       if (!targetMonster) break;
 
       if (hero.job === "sanador") {
-        // Prioritize waking Caído allies, then healing allies below 65% HP, else cast offensive skill or attack
+        // Prioritize waking Caído allies, then healing allies below 50% HP, else cast offensive skill or attack
         const downed = [...party.values()].find((c) => c.caido && !c.deathSaves.dead);
         const hurt = [...party.values()]
-          .filter((c) => !c.deathSaves.dead && c.hp <= c.maxHp * 0.65)
+          .filter((c) => !c.deathSaves.dead && c.hp <= c.maxHp * 0.5)
           .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
         const healTarget = downed ?? hurt;
         const bestHeal = [...hero.jobSkills]
           .reverse()
-          .find((s) => (s === "restauracion_plena" && hero.mp >= 4) || (s === "curacion_mayor" && hero.mp >= 3) || (s === "curar" && hero.mp >= 2));
+          .find((s) => (s === "restauracion_plena" && hero.mp >= 4) || (s === "curacion_mayor" && hero.mp >= 3) || (s === "curar" && hero.mp >= 1));
 
         if (healTarget && bestHeal) {
           const out = d20Ruleset.resolve({
@@ -284,7 +284,7 @@ function simulateFight(
             if (hero.jobSkills.includes("marca_de_muerte") && hero.mp >= 4) return "marca_de_muerte";
             if (hero.jobSkills.includes("punalada_letal") && hero.mp >= 3) return "punalada_letal";
             if (hero.jobSkills.includes("hoja_venenosa") && hero.mp >= 2) return "hoja_venenosa";
-            if (hero.mp >= 2) return "golpe_en_las_sombras";
+            if (hero.mp >= 1) return "golpe_en_las_sombras";
           } else if (hero.job === "mago") {
             if (hero.jobSkills.includes("desintegrar") && hero.mp >= 4) return "desintegrar";
             if (hero.jobSkills.includes("rayo_concentrado") && hero.mp >= 3) return "rayo_concentrado";
