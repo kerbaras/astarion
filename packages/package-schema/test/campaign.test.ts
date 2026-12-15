@@ -17,6 +17,7 @@ test("linter catches unreachable or stranded beats and accepts fail-forward exit
   const input = parseCampaignPackage(campaign);
   const [entry, terminal] = input.spine.acts[0].chapters[0].beats;
   entry.exits = [];
+  entry.failForward = [terminal.id];
   assert.doesNotThrow(() => parseCampaignPackage(input));
   entry.failForward = [entry.id];
   assert.throws(() => parseCampaignPackage(input), /no path to a terminal beat: crossroads/);
@@ -27,6 +28,8 @@ test("linter rejects bad slot tables and consequence references", () => {
   const input = parseCampaignPackage(campaign);
   input.tables[0].entries[0].value = "not a location";
   input.consequences[0].npcId = "not_the_queen";
+  input.spine.acts[0].chapters[0].beats[1].entryConditions = [{ type: "npc_killed", npcId: "not_the_queen" }];
   assert.throws(() => parseCampaignPackage(input), /needs a table of location templates/);
   assert.throws(() => parseCampaignPackage(input), /Unknown NPC or faction in consequence/);
+  assert.throws(() => parseCampaignPackage(input), /Unknown NPC in entry condition for beat gate/);
 });

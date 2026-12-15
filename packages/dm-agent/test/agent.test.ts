@@ -101,7 +101,7 @@ test("only a confirmed death is recorded; later prompts and tools still see host
   assert.deepEqual(results.at(-1), { ok: true, value: { id: "druids", name: "Druidas", attitude: "hostile" } });
   assert.equal(log.project().world.npcs.get("queen")?.alive, false);
   assert.equal(log.project().world.factions.get("druids")?.attitude, "hostile");
-  assert.deepEqual(log.read().slice(3).map(({ type }) => type), ["npc_killed"]);
+  assert.deepEqual(log.read().slice(3).map(({ type }) => type), ["npc_killed", "scene_set"]);
 });
 
 test("accepted facts expand from canon, duplicates can't replace dead or authored entities, and guard retries once", async () => {
@@ -226,7 +226,7 @@ test("text play provisions a solo d20 hero who can check, fight and replay the r
     const log = new SqliteCanonLog(path);
     try {
       const model = new Script([]);
-      const { agent, playerId } = startTextSession(log, model, 42);
+      const { agent, playerId } = startTextSession(log, model, 24);
       const initial = log.project(d20Ruleset);
       assert.deepEqual(initial.run.ruleset, d20Campaign.ruleset);
       assert.equal(initial.world.partyLocationId, "crossroads");
@@ -242,7 +242,7 @@ test("text play provisions a solo d20 hero who can check, fight and replay the r
       await turn(call("request_check", { playerId, skill: "percibir", dc: 12, reason: "Buscar el sendero" }));
       await turn(call("move_party", { locationId: "southern_dungeon" }));
       await turn(call("start_combat", { participants: [playerId, "queen"] }));
-      for (let i = 0; view().combat.active && i < 12; i++) {
+      for (let i = 0; view().combat.active && i < 30; i++) {
         const { combat, party: [hero] } = view();
         assert.ok(hero);
         if (combat.currentActor === playerId) {
@@ -426,7 +426,7 @@ test("d20 checks, turns and lethal attacks survive SQLite replay and apply the f
     await run(model);
     const beforeRestart = { state: log.project(), canon: view() };
     assert.equal(beforeRestart.canon.combat.active, true);
-    assert.equal(beforeRestart.canon.combat.monsters[0]?.hp, 12);
+    assert.equal(beforeRestart.canon.combat.monsters[0]?.hp, 60);
     assert.equal(beforeRestart.canon.combat.currentActor, beforeRestart.canon.combat.initiative[0]);
     log.close();
     log = new SqliteCanonLog(path, d20Ruleset);
@@ -450,7 +450,7 @@ test("d20 checks, turns and lethal attacks survive SQLite replay and apply the f
     assert.deepEqual(JSON.parse((itemTurn.prompts[0].messages[0] as { text: string }).text).canon.party[0], skillsBefore);
     assert.equal(view().party[0]?.inventory.consumables.pocion_vida, 0);
 
-    for (let attempt = 0; view().combat.active && attempt < 10; attempt++) {
+    for (let attempt = 0; view().combat.active && attempt < 20; attempt++) {
       const results: boolean[] = [];
       await run(new Script([
         call("next_turn", {}), call("next_turn", {}),

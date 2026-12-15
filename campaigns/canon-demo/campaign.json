@@ -16,9 +16,9 @@
         "name": "El Bosque de los Druidas",
         "beats": [{
           "id": "crossroads", "name": "Encrucijada", "entryConditions": [],
-          "goals": ["Encontrar el calabozo del sur"], "exits": ["gate"], "failForward": ["gate"]
+          "goals": ["Encontrar el calabozo del sur", "Derrotar a la Reina Druida"], "exits": ["gate"], "failForward": []
         }, {
-          "id": "gate", "name": "El Portal", "entryConditions": [],
+          "id": "gate", "name": "El Portal", "entryConditions": [{ "type": "npc_killed", "npcId": "queen" }],
           "goals": [], "exits": [], "failForward": [], "terminal": true
         }]
       }]
@@ -43,7 +43,10 @@
       { "weight": 3, "value": { "name": "Puerta del Musgo" } }
     ]
   }],
-  "encounters": [],
+  "encounters": [{
+    "id": "queen_fight", "name": "Reina Druida",
+    "statBlocks": [{ "id": "queen", "name": "Reina Druida", "rank": "E", "isBoss": true, "zone": "cuerpo_a_cuerpo" }]
+  }],
   "puzzles": [],
   "rules": { "classes": {}, "skills": {}, "items": {} },
   "audio": { "narratorVoiceId": "placeholder", "cues": {} },

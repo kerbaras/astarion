@@ -111,7 +111,11 @@ test("verification catches missing dungeon, fallback narration, and a non-d20 da
   const log = new SqliteCanonLog(path);
   const context = { sessionId: "sim", actor: "test" };
   try {
-    log.initialize({ ...campaign, ruleset: { id: "legacy", version: "1" }, world: { ...campaign.world, slots: [], travel: [] }, npcs: [], consequences: [] }, 42, context);
+    log.initialize({
+      ...campaign, ruleset: { id: "legacy", version: "1" },
+      world: { ...campaign.world, slots: [], travel: [] },
+      npcs: campaign.npcs.map((npc) => ({ ...npc, locationId: "crossroads" })),
+    }, 42, context);
     const result = verifyCanon(log.read(), [{ narration: "No tengo una narración válida para ese turno.", lastSeq: 1 }], "sim");
     assert.deepEqual(result.contradictions, ["1 fallbacks del guard de narración", "Falta la ubicación southern_dungeon"]);
   } finally {

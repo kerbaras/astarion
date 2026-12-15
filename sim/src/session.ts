@@ -12,14 +12,9 @@ import { fingerprint, verifyCanon, verifyReplay } from "./verification.js";
 
 const file = new URL("../../../campaigns/canon-demo/campaign.json", import.meta.url);
 const base = parseCampaignPackage(JSON.parse(readFileSync(file, "utf8")));
-const queen = base.npcs.find(({ id }) => id === "queen")!;
 export const campaign = parseCampaignPackage({
   ...base,
   ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
-  encounters: [...base.encounters, {
-    id: "queen_fight", name: queen.name,
-    statBlocks: [{ id: queen.id, name: queen.name, rank: "E", isBoss: true, zone: "cuerpo_a_cuerpo" }],
-  }],
 });
 
 type Persona = Extract<D20Proposal, { kind: "create_character" }> & { style: string };
@@ -224,12 +219,8 @@ No pidas huir, esperar, conversar con la reina ni hacer más de una acción.`,
     }
 
     if (!contextView().combat.active) {
-      const dead = state().world.npcs.get("queen")?.alive === false;
       await play("epilogo", "sora", "Preguntá qué actitud tienen ahora los druidas y si el calabozo sigue al sur.",
-        `consultar la actitud canónica de druids y la ubicación de southern_dungeon con look_up.${dead ? " Usá advance_beat para avanzar al hito gate." : ""}`);
-      if (dead && state().sessions.get(context.sessionId)?.sceneId !== "gate") {
-        await address("epilogo", "sora", "La reina cayó y ya consultamos el canon. Usá advance_beat con el hito gate antes de narrar.", "exploracion");
-      }
+        "consultar la actitud canónica de druids y la ubicación de southern_dungeon con look_up.");
     }
     recorded = state();
     events = writer.read();
