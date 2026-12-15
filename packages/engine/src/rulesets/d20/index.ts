@@ -101,7 +101,7 @@ export * from "./constants.js";
 export * from "./dice.js";
 export * from "./schemas.js";
 export { calcInventorySlots, createMonster } from "./character.js";
-export { combatDistance } from "./combat.js";
+export { combatDistance, isHostileJobSkill } from "./combat.js";
 export type { CreateCharacterOutcome, LevelUpOutcome, RestOutcome } from "./character.js";
 export type { CheckOutcome, MedicinaReviveOutcome } from "./checks.js";
 export type {

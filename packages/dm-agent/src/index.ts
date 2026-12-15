@@ -1,6 +1,6 @@
 import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
-import { characterSheetSchema, combatDistance, CONSUMABLES, JOB_SKILLS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_SKILLS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -113,6 +113,33 @@ function withoutTurnPrompts(text: string) {
   return text.replace(/¿[^?]*\?/gu, "")
     .replace(/(?:^|(?<=[.!?])\s+)[^.!?]*\?/gu, "")
     .replace(/(?:^|(?<=[.!?])\s+)es el turno de\b[^.!?]*[.!]?/giu, "").trim();
+}
+
+function openingPhrase(text: string) {
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
+}
+
+function explicitOpeningIntent(text: string, targets: readonly { id: string; name: string }[], knownSkills: readonly string[]) {
+  const input = openingPhrase(text).split(/[.!?;]/u, 1)[0];
+  if (!input || /\b(?:si|no)\b/.test(input) || /^[¿¡]/u.test(input)) return;
+  const skillName = /^(?:le )?(?:lanzo|conjuro|uso) (?:el |la )?(.+?) (?:directamente )?(?:contra|a|sobre) (.+)$/u.exec(input);
+  const charge = /^cargo contra (.+)$/u.exec(input);
+  const approach = /^me acerco (?:cuerpo a cuerpo )?a (.+?) y (?:la |lo |le )?(?:ataco|golpeo|pego|doy un golpe)\b/u.exec(input);
+  const attack = /^(?:ataco|golpeo|le pego) a (.+)$/u.exec(input);
+  const named = skillName?.[2] ?? charge?.[1] ?? approach?.[1] ?? attack?.[1];
+  if (!named) return;
+  const targetText = named.replace(/^(?:el |la )/u, "");
+  const matches = targets.filter(({ name }) => {
+    const normalized = openingPhrase(name).replace(/^(?:el |la )/u, "");
+    return targetText === normalized || targetText.startsWith(`${normalized} `);
+  });
+  if (matches.length !== 1) return;
+  if (skillName) {
+    const skillId = knownSkills.find((id) => isHostileJobSkill(id) && openingPhrase(JOB_SKILLS[id].name) === skillName[1]);
+    if (skillId) return { targetId: matches[0].id, skillId };
+    return;
+  }
+  return { targetId: matches[0].id, approach: Boolean(charge || approach) };
 }
 
 function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["combat"], nextTurn = false) {
@@ -391,6 +418,7 @@ export class DmAgent {
     const openingMoves = new Set<string>();
     const openingTargets = new Set<string>();
     const preparedManeuvers: { call: ToolCall; actorId: string }[] = [];
+    const resolvedSharedActions = new Set<string>();
     const unresolvedManeuvers = new Map<string, string>();
     const resolvedHeroManeuvers: string[] = [];
     const monsterActions: D20Outcome[] = [];
@@ -556,6 +584,44 @@ export class DmAgent {
       messages.push({ role: "user", text: `Resultados definitivos de la apertura: ${JSON.stringify(results)}` });
       openingResultsReady = true;
     };
+    const prepareMissingOpeningManeuvers = () => {
+      if (!actions || !d20 || canon20?.combat.active || openingResultsReady || opening) return;
+      const latestLog = this.canon.read();
+      const latest = replay(latestLog);
+      const { party, encounterMonsters } = d20Canon(latest, latestLog, this.context.sessionId, this.campaign);
+      const targets = [...new Map([...encounterMonsters, ...latest.world.npcs.values()].map((npc) => [npc.id, npc])).values()]
+        .filter(({ id }) => {
+          const npc = latest.world.npcs.get(id);
+          return !npc || (npc.alive && npc.locationId === latest.world.partyLocationId);
+        });
+      const hasAction = (actorId: string) => resolvedSharedActions.has(actorId)
+        || preparedManeuvers.some((entry) => entry.actorId === actorId && entry.call.name !== "combat_move");
+      for (const { playerId, text } of actions) {
+        const hero = party.find(({ id }) => id === playerId);
+        if (!hero || hero.caido || hero.deathSaves.dead) continue;
+        const intent = explicitOpeningIntent(text, targets, hero.jobSkills);
+        if (!intent) continue;
+        const { targetId } = intent;
+        if (!hasAction(playerId)) {
+          const call: ToolCall = intent.skillId
+            ? { id: `opening-skill-${playerId}`, name: "use_skill", args: { actorId: playerId, skillId: intent.skillId, targetId } }
+            : { id: `opening-attack-${playerId}`, name: "attack", args: { attackerId: playerId, targetId } };
+          if (!prepareOpeningAction(call, playerId, targetId).ok) continue;
+        }
+        if (!intent.approach || preparedManeuvers.some(({ call, actorId }) => actorId === playerId && call.name === "combat_move")) continue;
+        const attackIndex = preparedManeuvers.findIndex(({ call, actorId }) => actorId === playerId
+          && call.name === "attack" && combatTools.attack.schema.safeParse(call.args).data?.targetId === targetId);
+        if (attackIndex < 0) continue;
+        preparedManeuvers.splice(attackIndex, 0, { actorId: playerId, call: {
+          id: `opening-approach-${playerId}`, name: "combat_move", args: { actorId: playerId, action: "step", targetZone: "cuerpo_a_cuerpo", targetId },
+        } });
+      }
+      if (!openingTargets.size) return;
+      for (const { playerId, text } of actions) {
+        if (hasAction(playerId) || !/^(?:(?:me quedo (?:atras|en mi lugar) sin moverme y )?uso mi accion para esquivar|esquivo)(?: \(dodge\))?[.!]?$/u.test(openingPhrase(text))) continue;
+        prepareOpeningAction({ id: `opening-dodge-${playerId}`, name: "dodge", args: { actorId: playerId } }, playerId);
+      }
+    };
     const needsOpeningResolution = () => !openingResultsReady
       && (openingTargets.size > 0 || preparedManeuvers.some(({ call }) => call.name === "dodge"));
     const resolveOpening = () => {
@@ -587,7 +653,10 @@ export class DmAgent {
     const toolRounds = 6;
     let actionReminder = false;
     for (let round = 0; round <= toolRounds; round++) {
-      if (round === toolRounds && needsOpeningResolution()) resolveOpening();
+      if (round === toolRounds) {
+        prepareMissingOpeningManeuvers();
+        if (needsOpeningResolution()) resolveOpening();
+      }
       const narrationOnly = openingResultsReady || round === toolRounds;
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
@@ -629,7 +698,10 @@ export class DmAgent {
               else if (skill?.targetId && !canon20?.party.some(({ id }) => id === skill.targetId)) {
                 result = prepareOpeningAction(call, skill.actorId, skill.targetId);
               } else if (actorId && (move || dodge || openingTargets.size)) result = prepareOpeningAction(call, actorId);
-              else result = this.#execute(call, confirmedDeath, actingPlayers);
+              else {
+                result = this.#execute(call, confirmedDeath, actingPlayers);
+                if (result.ok && actorId && !move) resolvedSharedActions.add(actorId);
+              }
             } else {
               result = this.#execute(call, confirmedDeath, actingPlayers);
             }
@@ -648,9 +720,12 @@ export class DmAgent {
         }
         continue;
       }
-      if (needsOpeningResolution() && !narrationOnly) {
-        resolveOpening();
-        continue;
+      if (!narrationOnly) {
+        prepareMissingOpeningManeuvers();
+        if (needsOpeningResolution()) {
+          resolveOpening();
+          continue;
+        }
       }
       if (managedMonster) return completeTurn("", /\?/.test(reply.text ?? ""));
       if (managedActor && !actionReminder && !narrationOnly) {
