@@ -350,7 +350,8 @@ export class DmAgent {
         && frame.combat.currentActor === managedActor && frame.combat.actionsRemaining > 0) {
         if (!frame.inReach.length && !frame.combat.movementUsed && frame.monster && frame.targets.length) {
           const { id, zone, conditions } = frame.monster;
-          const target = frame.targets.find(({ id }) => !conditions.some(({ kind, sourceId }) => kind === "asustado" && sourceId === id));
+          const target = frame.targets.find((target) => target.zone !== "lejos"
+            && !conditions.some(({ kind, sourceId }) => kind === "asustado" && sourceId === target.id));
           if (conditions.some(({ kind }) => kind === "derribado")) {
             perform("combat_move", { actorId: id, action: "stand_up" });
           } else if (target) {

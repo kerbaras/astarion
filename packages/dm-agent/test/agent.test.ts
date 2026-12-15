@@ -841,6 +841,28 @@ test("a hero in cerca can approach and use embestida after the Queen retreats to
   assert.equal(combat.monsters[0].zone, "cerca");
 });
 
+test("the Queen cannot engage or attack a hero who retreated to lejos in one move", async () => {
+  for (const queenZone of ["cerca", "cuerpo_a_cuerpo"] as const) {
+    using log = queenAtRange("cerca", queenZone);
+    const dm = new DmAgent(new Script([
+      call("combat_move", { actorId: "ana", action: "step", targetZone: "lejos" }),
+      call("next_turn", {}),
+      call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" }),
+      call("attack", { attackerId: "queen", targetId: "ana" }),
+      say("la reina queda lejos."),
+    ]), log, d20Campaign, context, d20Ruleset);
+    const successes: boolean[] = [];
+    await dm.turn({ ...player, mode: "combate", text: "Retrocedo a lejos." },
+      (_, result) => successes.push(result.ok));
+    assert.deepEqual(successes, [true, true, false, false], queenZone);
+    const { party, combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+    assert.equal(party[0].zone, "lejos");
+    assert.equal(combat.monsters[0].zone, queenZone);
+    assert.equal(combat.movementUsed, false);
+    assert.deepEqual(combat.engagements, []);
+  }
+});
+
 test("a same-zone step does not consume the hero's only movement", async () => {
   using log = queenAtRange();
   const script = new Script([

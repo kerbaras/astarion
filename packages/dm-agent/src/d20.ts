@@ -24,7 +24,7 @@ export const combatTools = {
     "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño. Un jefe reparte sus ataques entre distintos héroes en pie en su zona cuando hay más de uno."),
   combat_move: tool(z.strictObject({
     actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(), targetId: id.optional(),
-  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado. Para acercarte a un adversario usá step, targetZone cuerpo_a_cuerpo y su targetId. Si estás lejos, primero da un paso a cerca."),
+  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado. Para trabarte cuerpo a cuerpo con un adversario a un paso, usá step, targetZone cuerpo_a_cuerpo y su targetId. Si estás lejos, primero da un paso a cerca."),
   dodge: tool(z.strictObject({ actorId: id }),
     "Gastá una acción para esquivar o defenderte sin moverte. Los ataques contra el actor tienen desventaja hasta su próximo turno."),
   use_skill: tool(z.strictObject({ actorId: id, skillId: id, targetId: id.optional() }),
@@ -408,6 +408,7 @@ export function resolveD20Tool(
       if (engageTargetId) {
         const target = combatant(engageTargetId);
         if (actor.actorKind === target.actorKind || target.sheet.hp <= 0) throw new Error("Elegí a un adversario en pie");
+        if (target.sheet.zone === "lejos") throw new Error("Ese adversario está demasiado lejos para entrar en cuerpo a cuerpo en un paso");
         if (engageTargetId === fearSource) throw new Error("No podés acercarte a la fuente del miedo");
         if (actor.sheet.zone === "cuerpo_a_cuerpo"
           && combatDistance(actor.sheet.zone, target.sheet.zone, engaged(actorId, engageTargetId)) === 0) {
