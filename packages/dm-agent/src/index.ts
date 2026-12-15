@@ -1,5 +1,5 @@
-import { replay } from "@astarion/engine";
-import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
+import { formatRoll, openRoll, replay } from "@astarion/engine";
+import type { CanonEvent, Command, EventContext, Projection, RollRequest, Ruleset } from "@astarion/engine";
 import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
@@ -108,6 +108,8 @@ export type AddressedTurn = {
   mode: "exploracion" | "social" | "combate";
   confirmedDeath?: string;
   autoAdvanceCombat?: boolean;
+  /** The player rolls their own dice: the turn stops at a roll request and `/tirar` answers it. */
+  manualRolls?: boolean;
 };
 
 export type DmTurn = AddressedTurn | {
@@ -240,6 +242,7 @@ function entities(state: Projection, monsters: NarrationEntity[] = []): Map<stri
 
 export class DmAgent {
   #previousNarration?: string;
+  #rollers: readonly string[] = [];
 
   constructor(
     readonly model: DmModel,
@@ -278,6 +281,47 @@ export class DmAgent {
     return findBeat(this.campaign, state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId);
   }
 
+  #d20Result({ event, killed, ended, firstTurn }: ReturnType<typeof resolveD20Tool>): ToolResult {
+    if (event.type === "roll_requested") return { ok: true, event, value: { awaitingRoll: formatRoll(event.payload.request) } };
+    const updated = this.canon.read();
+    const projected = replay(updated);
+    const { combat, party } = d20Canon(projected, updated, this.context.sessionId, this.campaign);
+    const factions = killed.length ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude })) : undefined;
+    return { ok: true, event, value: { combat, party, firstTurn, killed, ended, factions } };
+  }
+
+  #rollPrompt({ request }: { request: RollRequest }) {
+    const name = this.#narrationEntities().get(request.roller)?.name ?? request.roller;
+    return `${name}, tirá ${request.label}: roll(${formatRoll(request)}). `
+      + "Respondé /tirar con lo que salió en los dados, o /tirar solo para que tire la mesa.";
+  }
+
+  /** Answers the player's open roll from `/tirar [dados]` and resumes the action that waited on it. */
+  #answerRoll({ playerId, text }: AddressedTurn): { call: ToolCall; result: ToolResult } | string | undefined {
+    const open = openRoll(replay(this.canon.read()), playerId);
+    const command = /^\/tirar(?:\s+(.*))?$/.exec(text.trim());
+    if (!command) return open && this.#rollPrompt(open[1]);
+    if (!open) throw new Error("No hay ninguna tirada pendiente");
+    const [rollId, { request, pending }] = open;
+    const dice = command[1]?.match(/\d+/g)?.map(Number);
+    if (command[1] && !dice) throw new Error(`Respondé /tirar con los números de roll(${formatRoll(request)})`);
+    const answer = !dice ? undefined : dice.length === 1 && request.count > 1 ? { total: dice[0] } : { faces: dice };
+    try {
+      this.canon.record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+    } catch (error) {
+      throw new Error(`Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`);
+    }
+    const log = this.canon.read();
+    let result: ToolResult;
+    try {
+      result = this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
+        this.context.sessionId, (next) => this.canon.record(next, this.context, this.ruleset)));
+    } catch (error) {
+      result = { ok: false, error: error instanceof Error ? error.message : "Error desconocido" };
+    }
+    return { call: { id: rollId, name: pending.action, args: pending.args }, result };
+  }
+
   #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {
     try {
       const log = this.canon.read();
@@ -304,14 +348,10 @@ export class DmAgent {
             }
           }
         }
-        const { event, killed, ended, firstTurn } = resolveD20Tool(
+        return this.#d20Result(resolveD20Tool(
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append, opening,
-        );
-        const updated = this.canon.read();
-        const projected = replay(updated);
-        const { combat, party } = d20Canon(projected, updated, this.context.sessionId, this.campaign);
-        const factions = killed.length ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude })) : undefined;
-        return { ok: true, event, value: { combat, party, firstTurn, killed, ended, factions } };
+          { manual: this.#rollers },
+        ));
       }
       if (!Object.hasOwn(catalog, call.name) || (d20 && call.name === "apply_damage")) {
         throw new Error("Herramienta desconocida");
@@ -392,6 +432,15 @@ export class DmAgent {
   }
 
   async turn(turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void): Promise<string> {
+    const d20Turn = usesD20(this.ruleset) && "playerId" in turn ? turn : undefined;
+    this.#rollers = d20Turn?.manualRolls ? [d20Turn.playerId] : [];
+    const answered = d20Turn && this.#answerRoll(d20Turn);
+    if (typeof answered === "string") return answered;
+    if (answered) {
+      if (!answered.result.ok || answered.result.event?.type === "roll_requested") trace?.(answered.call, answered.result);
+      if (!answered.result.ok) throw new Error(answered.result.error);
+      if (answered.result.event?.type === "roll_requested") return this.#rollPrompt(answered.result.event.payload);
+    }
     const log = this.canon.read();
     const state = replay(log);
     const { world } = state;
@@ -616,6 +665,10 @@ export class DmAgent {
       }
       return this.#rememberNarration(narration.trim());
     };
+    if (answered) {
+      reportResult(answered.call, answered.result);
+      messages.push({ role: "user", text: `La tirada del jugador ya resolvió su acción pendiente: ${JSON.stringify(answered.result)}. Narrá ese resultado; no vuelvas a resolver la acción.` });
+    }
     if (managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
       if (playerSheet.zone === "lejos") {
         const engaged = canon20.combat.engagements.some((pair) => pair.includes(managedActor));
@@ -846,6 +899,7 @@ export class DmAgent {
               result = this.#execute(call, confirmedDeath, actingPlayers);
             }
             if (!result.ok || preparedManeuvers.at(-1)?.call !== call) reportResult(call, result);
+            if (result.ok && result.event?.type === "roll_requested") return this.#rollPrompt(result.event.payload);
           }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
           if (result.ok) {

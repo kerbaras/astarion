@@ -1469,3 +1469,33 @@ test("a dodging target imposes disadvantage on attacks, not on checks against it
   assert.equal(acted?.type, "rule_resolved");
   assert.equal(acted.payload.args.disadvantage, undefined);
 });
+
+test("a manual roller answers the attack and damage rolls with /tirar", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const dm = new DmAgent(new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }),
+    say("tu golpe alcanza a la reina."),
+    say("tu golpe alcanza a la reina."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  assert.match(await turn("Ataco a la reina."), /^Ana, tirá .*roll\(1d20 \+ .*\/tirar/);
+  assert.equal(log.read().at(-1)?.type, "roll_requested");
+  assert.match(await turn("Espero."), /roll\(1d20/);
+  await assert.rejects(turn("/tirar 25"), /Esa tirada no vale para roll\(1d20/);
+  assert.match(await turn("/tirar 20"), /^Ana, tirá .*roll\(\d+d\d+/);
+  await turn("/tirar");
+  const answers = log.read().flatMap((event) => event.type === "roll_answered" ? [event.payload] : []);
+  assert.deepEqual(answers.map(({ by }) => by), ["player", "engine"]);
+  assert.deepEqual(answers[0].answer, { faces: [20] });
+  const attack = resolvedRule(log, "attack");
+  assert.equal(attack?.type, "rule_resolved");
+  assert.equal(attack.payload.rolls?.length, 2);
+  assert.equal((attack.payload.outcome as AttackOutcome).hit, true);
+  assert.doesNotThrow(() => replay(log.read(), d20Ruleset));
+});
+
+test("/tirar without an open roll is rejected before the model runs", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const dm = new DmAgent(new Script([]), log, d20Campaign, context, d20Ruleset);
+  await assert.rejects(dm.turn({ ...player, mode: "combate", text: "/tirar 12", manualRolls: true }), /No hay ninguna tirada pendiente/);
+});

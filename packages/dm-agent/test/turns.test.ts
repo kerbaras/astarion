@@ -46,6 +46,7 @@ function fight() {
   const startTurn = (id: string) => record({ type: "resolve_rule", action: "start_turn", args: { actor: actors[id] } });
   const nextTurn = () => {
     const { event } = resolveD20Tool("next_turn", {}, log, replay(log, d20Ruleset), campaign, context.sessionId, record);
+    assert.ok(event.type === "rule_resolved");
     return (event.payload.outcome as Extract<D20Outcome, { kind: "turn_started" }>).actor.sheet.id;
   };
   const turnsStarted = () => log.flatMap((event) => event.type === "turn_started" ? [event.payload.actor] : []);
