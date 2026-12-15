@@ -386,6 +386,15 @@ test("an ambiguous recap does not cover another hero's equal-damage hit", () => 
   assert.deepEqual(result, { text: `${firstHit} El musgo cruje.`, removed: 1, covered: new Set([0]) });
 });
 
+test("an explicit critical hit distinguishes equal damage without moving it ahead of the first hit", () => {
+  const draft = "[[hero_1]] golpea a la [[queen]] y le causa 6 puntos de daño. La [[queen]] pierde 6 puntos de vida por un golpe crítico.";
+  const result = clauses(draft, [
+    event(attack("hero_1", true, 6)),
+    event({ ...attack("hero_2", true, 6), critical: true }),
+  ]);
+  assert.deepEqual(result, { text: draft, removed: 0, covered: new Set([0, 1]) });
+});
+
 test("an arrival keeps scenery that appears without any clash", () => {
   const draft = "llegás a [[southern_dungeon]], donde unas huellas que aparecen en el barro delatan el paso de los druidas.";
   const result = filterCombatProse(draft, partyArrival);
