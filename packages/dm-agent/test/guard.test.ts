@@ -38,6 +38,7 @@ test("quoted NPC dialogue still has to pass the other narration checks", () => {
 });
 
 const combatEntities = new Map([...entities,
+  ["hero_2", { id: "hero_2", name: "Tomás", allowLiteral: true }],
   ["queen", { id: "queen", name: "Reina Druida", allowLiteral: true }],
   ["southern_dungeon", { id: "southern_dungeon", name: "Puerta del Musgo", allowLiteral: true }],
 ]);
@@ -79,6 +80,32 @@ test("combat prose checks hit, target, exact damage and newly applied conditions
 test("the legitimate miss description from turn 11 survives unchanged", () => {
   assert.equal(combatGuard("el proyectil arcano de la maga se desvía inofensivamente al rozar una barrera natural de la [[queen]]. la maga mantiene su distancia, pero el ataque no logra impactar.", [{ ...hit, hit: false }]).text,
     "El proyectil arcano de la maga se desvía inofensivamente al rozar una barrera natural de la Reina Druida. La maga mantiene su distancia, pero el ataque no logra impactar.");
+});
+
+test("a cut-off combat sentence cannot replace the recorded outcome", () => {
+  const miss = { ...hit, hit: false };
+  const result = combatGuard("el eco del acero llena la sala. el mandoble no alcanza a la [[queen]], mientras la soberana observa el fallo con una sonrisa gélida, así que", [miss]);
+  assert.equal(result.text, "El eco del acero llena la sala.");
+  assert.deepEqual([...result.covered ?? []], []);
+});
+
+test("combat prose keeps the speaker introduction across a dialogue line break", () => {
+  const result = combatGuard("la [[queen]] dice:\n«nadie cruza.»", []);
+  assert.equal(result.text, "La Reina Druida dice:\n«Nadie cruza.»");
+});
+
+test("combat prose preserves a completed quote before a cut-off sentence", () => {
+  const result = combatGuard("la [[queen]] dice: «nadie cruza.» el viento sopla, pero", []);
+  assert.equal(result.text, "La Reina Druida dice: «nadie cruza.»");
+  assert.equal(result.removed, 1);
+});
+
+test("a quote within a sentence does not detach the actor from an attack claim", () => {
+  const draft = "[[hero_2]] grita «¡rendite!» y falla contra la [[queen]].";
+  const otherHeroHit = { ...hit, attackerId: "hero_2" };
+  const result = combatGuard(draft, [{ ...hit, hit: false }, otherHeroHit]);
+  assert.deepEqual([...result.covered ?? []], []);
+  assert.equal(result.text, undefined);
 });
 
 test("a failed move does not mean the enemy blocked the retreat", () => {
