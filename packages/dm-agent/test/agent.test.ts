@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { replay } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
+import { startTextSession, textSnapshot } from "../src/text-session.js";
 
 const campaign = parseCampaignPackage(JSON.parse(readFileSync(
   new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url), "utf8",
@@ -213,6 +216,178 @@ function disposableLog() {
 }
 
 const d20Campaign = { ...campaign, ruleset: { id: d20Ruleset.id, version: d20Ruleset.version } };
+
+test("text play provisions a solo d20 hero who can check, fight and replay the run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-text-"));
+  const path = join(dir, "play.sqlite");
+  try {
+    let live: string;
+    const log = new SqliteCanonLog(path);
+    try {
+      const model = new Script([]);
+      const { agent, playerId } = startTextSession(log, model, 42);
+      const initial = log.project(d20Ruleset);
+      assert.deepEqual(initial.run.ruleset, d20Campaign.ruleset);
+      assert.equal(initial.world.partyLocationId, "crossroads");
+      assert.equal(characterSheetSchema.parse(initial.party.get(playerId)?.sheet).job, "guerrero");
+      const view = () => d20Canon(log.project(d20Ruleset), log.read(), agent.context.sessionId, agent.campaign);
+      const turn = async (...replies: Reply[]) => {
+        model.replies.push(...replies, say("seguís adelante."));
+        const results: boolean[] = [];
+        await agent.turn({ playerId, mode: view().combat.active ? "combate" : "exploracion", text: "Sigo." },
+          (_call, result) => results.push(result.ok));
+        assert.deepEqual(results, replies.map(() => true));
+      };
+      await turn(call("request_check", { playerId, skill: "percibir", dc: 12, reason: "Buscar el sendero" }));
+      await turn(call("move_party", { locationId: "southern_dungeon" }));
+      await turn(call("start_combat", { participants: [playerId, "queen"] }));
+      for (let i = 0; view().combat.active && i < 12; i++) {
+        const { combat, party: [hero] } = view();
+        assert.ok(hero);
+        if (combat.currentActor === playerId) {
+          if (hero.zone !== "cuerpo_a_cuerpo") {
+            await turn(call("combat_move", { actorId: playerId, action: "step", targetZone: "cuerpo_a_cuerpo" }));
+          }
+          await turn(call("attack", { attackerId: playerId, targetId: "queen" }));
+        } else if (hero.zone === "cuerpo_a_cuerpo") {
+          await turn(call("attack", { attackerId: "queen", targetId: playerId }));
+        }
+        if (view().combat.active) await turn(call("next_turn", {}));
+      }
+      const final = log.project(d20Ruleset);
+      assert.ok(final.ruleResults.some(({ result }) => result.action === "check"));
+      assert.equal(view().combat.active, false);
+      assert.equal(final.world.npcs.get("queen")?.alive, false);
+      assert.equal(final.world.factions.get("druids")?.attitude, "hostile");
+      live = textSnapshot(log);
+    } finally {
+      log.close();
+    }
+    const reopened = new SqliteCanonLog(path);
+    try {
+      assert.equal(textSnapshot(reopened), live);
+      startTextSession(reopened, new Script([]), 1);
+      assert.equal(textSnapshot(reopened), live);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("text play reports terminal defeat when reopening a run where Ana lost her solo fight", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-text-defeat-"));
+  const path = join(dir, "defeat.sqlite");
+  try {
+    const log = new SqliteCanonLog(path, d20Ruleset);
+    let snapshot: string;
+    try {
+      const model = new Script([]);
+      const { agent, playerId } = startTextSession(log, model, 42);
+      const setupContext = { ...agent.context, actor: "arranque" };
+      const hero = characterSheetSchema.parse(log.project().party.get(playerId)?.sheet);
+      log.record({ type: "set_sheet", playerId, sheet: { ...hero, hp: 1, zone: "cuerpo_a_cuerpo" } }, setupContext);
+      log.record({ type: "move_party", locationId: "southern_dungeon" }, setupContext);
+      const view = () => d20Canon(log.project(), log.read(), agent.context.sessionId, agent.campaign);
+      const turn = async (reply: Reply) => {
+        model.replies.push(reply, say("la pelea sigue."));
+        await agent.turn({ playerId, mode: "combate", text: "Sigo." }, (_call, result) => assert.equal(result.ok, true));
+      };
+      await turn(call("start_combat", { participants: [playerId, "queen"] }));
+      for (let i = 0; view().combat.active && i < 8; i++) {
+        if (view().combat.currentActor === "queen") {
+          await turn(call("attack", { attackerId: "queen", targetId: playerId }));
+        }
+        if (view().combat.active) await turn(call("next_turn", {}));
+      }
+      assert.equal(view().combat.active, false);
+      assert.equal(view().party[0]?.hp, 0);
+      assert.equal(view().party[0]?.deathSaves.dead, false);
+      snapshot = textSnapshot(log);
+    } finally {
+      log.close();
+    }
+    const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    const play = spawnSync(process.execPath, [cli, "play", "--log", path], {
+      encoding: "utf8", env: { ...process.env, GEMINI_API_KEY: "unused" }, input: "Me levanto.\n",
+      timeout: 5000,
+    });
+    assert.equal(play.status, 0, play.stderr);
+    assert.match(play.stdout, /^\[derrota\].*La partida terminó/m);
+    assert.doesNotMatch(play.stdout, /^Ana>/m);
+    assert.equal(play.stdout.trimEnd().split("\n").at(-1), `[estado] ${snapshot}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the DM cannot append canon after solo defeat, even within the same tool reply", async () => {
+  using log = disposableD20Log();
+  const model = new Script([]);
+  const { agent, playerId } = startTextSession(log, model, 42);
+  const hero = characterSheetSchema.parse(log.project().party.get(playerId)?.sheet);
+  log.record({ type: "set_sheet", playerId, sheet: { ...hero, hp: 1, zone: "cuerpo_a_cuerpo" } }, agent.context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, agent.context);
+  model.replies.push(
+    call("request_check", { playerId, skill: "percibir", dc: 12, reason: "Escuchar" }),
+    call("start_combat", { participants: [playerId, "queen"] }),
+    call("next_turn", {}),
+    say("la pelea empieza."),
+  );
+  await agent.turn({ playerId, mode: "exploracion", text: "Escucho y desafío a la reina." },
+    (_call, result) => assert.equal(result.ok, true));
+  const attack = { id: "attack", name: "attack", args: { attackerId: "queen", targetId: playerId } };
+  const retreat = { id: "retreat", name: "move_party", args: { locationId: "crossroads" } };
+  model.replies.push(
+    { calls: [attack, retreat] },
+    call("advance_beat", { beatId: "gate" }),
+    call("look_up", { id: "queen" }),
+    say("la pelea terminó."),
+  );
+  const results: boolean[] = [];
+  let defeatSeq: number | undefined;
+  await agent.turn({ playerId, mode: "combate", text: "Que responda la reina." }, (tool, result) => {
+    results.push(result.ok);
+    if (tool.name === "attack") defeatSeq = log.project().seq;
+    if (!result.ok) assert.match(result.error, /terminó en derrota/);
+  });
+  assert.deepEqual(results, [true, false, false, true]);
+  const state = log.project();
+  assert.equal(state.party.get(playerId)?.sheet.hp, 0);
+  assert.deepEqual(state.sessions.get(agent.context.sessionId)?.initiative, []);
+  assert.equal(state.world.partyLocationId, "southern_dungeon");
+  assert.equal(state.seq, defeatSeq);
+});
+
+test("legacy text logs can be replayed but are not silently converted for d20 play", () => {
+  const log = new SqliteCanonLog(":memory:");
+  try {
+    setup(log);
+    log.record({ type: "set_sheet", playerId: "ana", sheet: { name: "Ana" } }, context);
+    const legacy = textSnapshot(log);
+    assert.throws(() => startTextSession(log, new Script([]), 42), /no usa esta versión de d20/);
+    assert.equal(textSnapshot(log), legacy);
+  } finally {
+    log.close();
+  }
+});
+
+test("text play refuses a d20 sim log without appending any text setup events", () => {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  try {
+    const setupContext = { sessionId: "sim", actor: "setup" };
+    log.initialize(d20Campaign, 42, setupContext);
+    log.record({ type: "move_party", locationId: "crossroads" }, setupContext);
+    const original = log.read();
+    const snapshot = textSnapshot(log);
+    assert.throws(() => startTextSession(log, new Script([]), 42), /no pertenece a una partida de texto/);
+    assert.deepEqual(log.read(), original);
+    assert.equal(textSnapshot(log), snapshot);
+  } finally {
+    log.close();
+  }
+});
 
 test("d20 checks, turns and lethal attacks survive SQLite replay and apply the faction consequence", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-d20-dm-"));

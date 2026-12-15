@@ -1,16 +1,10 @@
-import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { parseCampaignPackage } from "@astarion/package-schema";
-import { DmAgent } from "./index.js";
+import { d20Canon, isSoloDefeated } from "./d20.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai } from "./providers.js";
-
-const campaignFile = new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url);
-
-function snapshot(log: SqliteCanonLog): string {
-  return JSON.stringify(log.project(), (_key, value: unknown) => value instanceof Map ? [...value] : value);
-}
+import { startTextSession, textSnapshot } from "./text-session.js";
 
 async function main() {
   const { positionals, values } = parseArgs({
@@ -27,7 +21,7 @@ async function main() {
   if (action === "replay") {
     const log = new SqliteCanonLog(values.log);
     try {
-      console.log(`[estado] ${snapshot(log)}`);
+      console.log(`[estado] ${textSnapshot(log)}`);
     } finally {
       log.close();
     }
@@ -40,21 +34,36 @@ async function main() {
   if (!key) throw new Error(`Falta la variable ${keyEnv}`);
   const modelName = values.model ?? (provider === "gemini" ? defaultGeminiModel : defaultOpenAiModel);
   const model = provider === "gemini" ? gemini(key, modelName) : openai(key, modelName);
-  const campaign = parseCampaignPackage(JSON.parse(readFileSync(campaignFile, "utf8")));
   const log = new SqliteCanonLog(values.log);
-  const context = { sessionId: "texto", actor: "dm" };
-  const playerId = "ana";
   try {
-    if (!log.read().length) {
-      log.initialize(campaign, Number(values.seed ?? "42"), { ...context, actor: "arranque" });
+    const { agent, playerId, playerName } = startTextSession(log, model, Number(values.seed ?? "42"));
+    const view = () => {
+      const events = log.read();
+      const state = replay(events);
+      return {
+        ...d20Canon(state, events, agent.context.sessionId, agent.campaign),
+        defeated: isSoloDefeated(state, agent.context.sessionId),
+      };
+    };
+    const showDefeat = ({ defeated }: ReturnType<typeof view>) => {
+      if (!defeated) return false;
+      console.log(`[derrota] ${playerName} quedó fuera de combate. La partida terminó. Usá un archivo nuevo para volver a jugar.`);
+      return true;
+    };
+    const showCombat = ({ combat, party }: ReturnType<typeof view>) => {
+      if (!combat.active) return;
+      const actors = [...party, ...combat.monsters].filter(({ id }) => combat.initiative.includes(id));
+      const current = actors.find(({ id }) => id === combat.currentActor);
+      console.log(`[combate] Turno: ${current?.name ?? "—"}. ${actors.map(({ name, hp, maxHp, zone }) =>
+        `${name}: ${hp}/${maxHp} PV (${zone.replaceAll("_", " ")})`).join(" · ")}`);
+    };
+    const initial = view();
+    if (showDefeat(initial)) {
+      console.log(`[estado] ${textSnapshot(log)}`);
+      return;
     }
-    const state = log.project();
-    if (state.run.campaignId !== campaign.id) throw new Error("El archivo no corresponde a canon-demo");
-    const setup = { ...context, actor: "arranque" };
-    if (!state.world.partyLocationId) log.record({ type: "move_party", locationId: "crossroads" }, setup);
-    if (!state.party.has(playerId)) log.record({ type: "set_sheet", playerId, sheet: { name: "Ana" } }, setup);
-    const agent = new DmAgent(model, log, campaign, context);
-    console.log(`La aventura está lista (${provider}/${modelName}). Contá qué hacés o escribí /salir.`);
+    console.log(`La aventura d20 está lista (${provider}/${modelName}). Jugás como ${playerName}. Contá qué hacés o escribí /salir.`);
+    showCombat(initial);
     const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
     try {
       for await (const line of input) {
@@ -66,10 +75,10 @@ async function main() {
           console.log("Comando desconocido.");
           continue;
         }
-        console.log(`Ana> ${text}`);
+        console.log(`${playerName}> ${text}`);
         try {
           const narration = await agent.turn({
-            playerId, mode: "exploracion", confirmedDeath,
+            playerId, mode: view().combat.active ? "combate" : "exploracion", confirmedDeath,
             text: confirmedDeath ? "El árbitro confirma una muerte ya resuelta. Registrala y narrá las consecuencias." : text,
           }, values.trace ? (call, result) => {
             console.log(`[tool] ${call.name} ${JSON.stringify(call.args)} → ${JSON.stringify(result)}`);
@@ -79,11 +88,14 @@ async function main() {
           console.error(`No se pudo completar el turno: ${error instanceof Error ? error.message : "error desconocido"}`);
           process.exitCode = 1;
         }
+        const current = view();
+        if (showDefeat(current)) break;
+        showCombat(current);
       }
     } finally {
       input.close();
     }
-    console.log(`[estado] ${snapshot(log)}`);
+    console.log(`[estado] ${textSnapshot(log)}`);
   } finally {
     log.close();
   }

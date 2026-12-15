@@ -76,6 +76,11 @@ function sheets(state: Projection) {
   return result;
 }
 
+export function isSoloDefeated(state: Projection, sessionId: string): boolean {
+  if (state.party.size !== 1 || state.sessions.get(sessionId)?.initiative.length) return false;
+  return [...sheets(state).values()].some(({ hp }) => hp === 0);
+}
+
 type RuleEvent = Extract<CanonEvent, { type: "rule_resolved" }>;
 function outcomeOf(event: RuleEvent): D20Outcome {
   return event.payload.outcome as D20Outcome;

@@ -2,7 +2,7 @@ import { replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
-import { combatTools, d20Canon, encounterEntities, resolveD20Tool, usesD20 } from "./d20.js";
+import { combatTools, d20Canon, encounterEntities, isSoloDefeated, resolveD20Tool, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { NarrationEntity } from "./guard.js";
@@ -115,8 +115,11 @@ export class DmAgent {
     try {
       const log = this.canon.read();
       const state = replay(log);
-      const append = (command: Command) => this.canon.record(command, this.context, this.ruleset);
       const d20 = usesD20(this.ruleset);
+      const append = (command: Command) => {
+        if (d20 && isSoloDefeated(state, this.context.sessionId)) throw new Error("La partida terminó en derrota");
+        return this.canon.record(command, this.context, this.ruleset);
+      };
       if (d20 && Object.hasOwn(combatTools, call.name)) {
         const { event, killed, ended, firstTurn } = resolveD20Tool(
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append,
