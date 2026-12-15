@@ -8,7 +8,7 @@ import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat } from "./combat-intent.js";
 import { describeCombatOutcome } from "./combat-narration.js";
-import { combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, usesD20 } from "./d20.js";
+import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
@@ -41,8 +41,9 @@ const combatInstructions = `En combate respetá currentActor, actionsRemaining y
 Fuera de una ronda compartida, iniciá combate con start_combat antes de atacar.
 No anuncies el inicio del combate ni la iniciativa antes de que el motor confirme el enfrentamiento.
 Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso largo solo en un lugar seguro.
-Si le toca a un monstruo, dirigí su turno con combat_move y attack. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
+Si le toca a un monstruo, dirigí su turno con combat_move y act con atacar. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
+Para atacar, usar una habilidad, tomar una poción o reanimar, usá act con un id de abilities. Si intenta algo que no está en sus abilities, usá improvise: vos elegís la tirada y los efectos, el motor pone los números. Si esa maniobra se va a repetir, registrala con register_ability.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
 Si pide retroceder o alejarse, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
 Si hay un deathSave en el turno actual, no vuelvas a tirar: la mesa anuncia el resultado.
@@ -60,7 +61,7 @@ Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usa
 Combiná los intentos sobre un mismo objeto sin resolver dos veces el mismo cambio. Conservá los hechos previos; registrá detalles persistentes con declare_fact. Si una acción debe ocurrir antes de viajar, resolvela en origen antes de move_party; las acciones en destino van después.
 Sin un move_party confirmado, el grupo sigue en canon.here: no narres que partió, dejó atrás ese lugar ni llegó a otro. Indicar un rumbo o prepararse para viajar no equivale a partir.
 Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
-Un ataque o un conjuro ofensivo ya declarado inicia el enfrentamiento: usá attack o use_skill contra el adversario en esta misma ronda, sin pedir confirmación ni esperar la iniciativa. Proponé todas las acciones hostiles declaradas, una por héroe; el orden normal de turnos empieza después. Resolvé el viaje o las pruebas de exploración que deban ocurrir antes del ataque primero. Si el héroe pide cargar o acercarse antes de atacar, proponé combat_move antes de su ataque; el movimiento queda preparado para cuando arranque el combate.
+Un ataque o un conjuro ofensivo ya declarado inicia el enfrentamiento: usá act (atacar o una habilidad ofensiva) contra el adversario en esta misma ronda, sin pedir confirmación ni esperar la iniciativa. Proponé todas las acciones hostiles declaradas, una por héroe; el orden normal de turnos empieza después. Resolvé el viaje o las pruebas de exploración que deban ocurrir antes del ataque primero. Si el héroe pide cargar o acercarse antes de atacar, proponé combat_move antes de su ataque; el movimiento queda preparado para cuando arranque el combate.
 Una maniobra preparada todavía no sucedió. Proponé las demás acciones de la ronda; cuando terminen las propuestas, vas a recibir los resultados definitivos antes de narrar.
 Si ya preparaste un ataque contra un adversario del lugar, el grupo se queda ahí: no propongas viajar ni actuar en destino.
 Para un enfrentamiento sin ataque declarado, start_combat deja una transición pendiente; incluí a los héroes disponibles. No juegues turnos de iniciativa ni preguntes cómo empezar el combate: la mesa anuncia a quién le toca.`;
@@ -93,7 +94,8 @@ function describeTools(entries: Record<string, { description: string; schema: z.
   });
 }
 const tools = describeTools(catalog);
-const d20Tools = describeTools({ ...catalog, ...combatTools }).filter(({ name }) => name !== "apply_damage");
+const d20Tools = describeTools({ ...catalog, ...combatTools })
+  .filter(({ name }) => name !== "apply_damage" && !builtinActionTools.has(name));
 
 export interface CanonStore {
   read(): readonly CanonEvent[];
@@ -799,7 +801,8 @@ export class DmAgent {
       messages.push({ role: "assistant", reply });
       if (reply.calls?.length) {
         if (narrationOnly) break;
-        for (const call of reply.calls) {
+        for (const proposed of reply.calls) {
+          const call = d20 ? routeAct(proposed) : proposed;
           let result: ToolResult;
           if (actions && d20 && call.name === "start_combat" && !opening) {
             try {
@@ -844,12 +847,12 @@ export class DmAgent {
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
           if (result.ok) {
             unresolvedManeuvers.delete(call.name);
-            messages.push({ role: "tool", call, result });
+            messages.push({ role: "tool", call: proposed, result });
           } else {
             const obstacle = describeRejection(result.error, d20 ? combatNow().combat : undefined, managedHero);
             rejections.set(result.error, obstacle);
             if (Object.hasOwn(combatTools, call.name)) unresolvedManeuvers.set(call.name, obstacle);
-            messages.push({ role: "tool", call, result: { ok: false, error: obstacle } });
+            messages.push({ role: "tool", call: proposed, result: { ok: false, error: obstacle } });
           }
         }
         continue;

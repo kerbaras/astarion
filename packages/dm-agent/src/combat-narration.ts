@@ -1,5 +1,5 @@
 import { CONSUMABLES, JOB_SKILLS, moveProposalSchema } from "@astarion/engine/rulesets/d20";
-import type { AttackOutcome, ConditionId, DeathSaveOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
+import type { ActOutcome, AttackOutcome, ConditionId, DeathSaveOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 
 const conditions: Record<ConditionId, string> = {
   derribado: "cae al suelo",
@@ -18,6 +18,23 @@ function attackResult(outcome: AttackOutcome, voseo: boolean) {
   const result = `le ${voseo ? "causás" : "causa"} ${damage(points)}${critical ? " con un golpe crítico" : ""}`;
   if (targetDowned) return `${result}. ${target.sheet.name} ${target.actorKind === "monster" ? "queda fuera de combate" : "ya no puede actuar"}`;
   return result;
+}
+
+function describeEffects({ actor, target, effects, attack }: ActOutcome) {
+  return effects.map((effect) => {
+    const name = effect.targetId === target.sheet.id ? target.sheet.name : actor.sheet.name;
+    const change = (effect.after ?? 0) - (effect.before ?? 0);
+    if (effect.stat === "condition") {
+      return effect.op === "sub" ? `Se disipan los efectos que afectaban a ${name}.` : `${name} ${conditions[effect.value as ConditionId]}.`;
+    }
+    const resource = effect.stat === "hp" ? "vida" : "energía mágica";
+    if (effect.stat === "hp" && effect.op === "sub") {
+      return `${name} recibe ${damage(effect.amount ?? -change)}${attack?.critical ? " con un golpe crítico" : ""}.`;
+    }
+    if (change > 0) return `${name} recupera ${change} de ${resource}.`;
+    if (change < 0) return `${name} pierde ${-change} de ${resource}.`;
+    return "";
+  }).filter(Boolean).join(" ");
 }
 
 export function describeDeathSave(hero: string, save: DeathSaveOutcome) {
@@ -79,6 +96,17 @@ export function describeCombatOutcome(
       return outcome.revived
         ? `${verb(outcome.check.actorId, "Ayudás", "ayuda")} a ${outcome.target.name} a reincorporarse.`
         : `${verb(outcome.check.actorId, "No conseguís", "no consigue")} reanimar a ${outcome.target.name}.`;
+    case "acted": {
+      const { actor, target, preset, attack, success, targetDowned } = outcome;
+      const actorId = actor.sheet.id;
+      const action = verb(actorId, `Usás «${preset.name}»`, `usa «${preset.name}»`);
+      const on = target.sheet.id === actorId ? "" : ` ${attack ? "contra" : "sobre"} ${target.sheet.name}`;
+      if (attack && !attack.hit) return `${action}${on} y ${actorId === addressedId ? "fallás" : "falla"}.`;
+      if (success === false) return `${action}${on}, pero ${actorId === addressedId ? "no lo conseguís" : "no lo consigue"}.`;
+      const downed = targetDowned
+        ? ` ${target.sheet.name} ${target.actorKind === "monster" ? "queda fuera de combate" : "ya no puede actuar"}.` : "";
+      return [`${action}${on}.`, describeEffects(outcome), downed.trim()].filter(Boolean).join(" ");
+    }
     case "check_resolved":
       return outcome.success
         ? `${verb(outcome.actorId, "Superás", "supera")} la prueba.`

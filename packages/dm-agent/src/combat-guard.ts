@@ -1,5 +1,5 @@
 import { JOB_SKILLS, moveProposalSchema, ZONE_ORDER } from "@astarion/engine/rulesets/d20";
-import type { AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/rulesets/d20";
+import type { ActOutcome, AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/rulesets/d20";
 
 export type CombatNarrationContext = {
   addressedId?: string;
@@ -8,8 +8,22 @@ export type CombatNarrationContext = {
   records: readonly { outcome: D20Outcome | { kind: "party_moved"; locationId: string }; args: object }[];
 };
 
+type RecordedAttack = Pick<AttackOutcome, "attackerId" | "targetId" | "hit" | "damage" | "targetDowned" | "critical" | "target">;
+
+function actedAttack({ actor, target, attack, effects, targetDowned }: ActOutcome): RecordedAttack {
+  const damage = effects.reduce((total, { stat, op, targetId, amount }) =>
+    stat === "hp" && op === "sub" && targetId === target.sheet.id ? total + (amount ?? 0) : total, 0);
+  return {
+    attackerId: actor.sheet.id, targetId: target.sheet.id, target,
+    hit: attack?.hit ?? false, critical: attack?.critical ?? false, damage, targetDowned,
+  };
+}
+
 export function healthRecoveryTarget(outcome: CombatNarrationContext["records"][number]["outcome"]): string | undefined {
   if (outcome.kind === "skill_used" && outcome.healed > 0) return outcome.target?.sheet.id;
+  if (outcome.kind === "acted") {
+    return outcome.effects.find(({ stat, after, before }) => stat === "hp" && (after ?? 0) > (before ?? 0))?.targetId;
+  }
   if (outcome.kind === "item_used" && outcome.itemId === "pocion_vida" && outcome.amount > 0) return outcome.target.id;
 }
 
@@ -80,11 +94,14 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   const outcomes = records.map(({ outcome }) => outcome);
   const arrivals = outcomes.flatMap((outcome, index) =>
     outcome.kind === "party_moved" ? [{ locationId: outcome.locationId, index }] : []);
-  const attacks = outcomes.flatMap((outcome, index): { attack: AttackOutcome; index: number }[] =>
+  const attacks = outcomes.flatMap((outcome, index): { attack: RecordedAttack; index: number }[] =>
     outcome.kind === "attack_resolved" ? [{ attack: outcome, index }]
-      : outcome.kind === "skill_used" && outcome.attack ? [{ attack: outcome.attack, index }] : []);
+      : outcome.kind === "skill_used" && outcome.attack ? [{ attack: outcome.attack, index }]
+        : outcome.kind === "acted" && outcome.attack ? [{ attack: actedAttack(outcome), index }] : []);
   const effects = outcomes.flatMap((outcome) => outcome.kind === "skill_used" && outcome.appliedCondition && outcome.target
-    ? [{ id: outcome.target.sheet.id, effect: outcome.appliedCondition }] : []);
+    ? [{ id: outcome.target.sheet.id, effect: outcome.appliedCondition }]
+    : outcome.kind === "acted" ? outcome.effects.flatMap(({ stat, op, targetId, value }) => stat === "condition" && op !== "sub"
+      ? [{ id: targetId, effect: value as ConditionId }] : []) : []);
   const heals = outcomes.flatMap((outcome) => healthRecoveryTarget(outcome) ?? []);
   const moves = records.flatMap(({ outcome, args }, index) => {
     if (outcome.kind !== "moved" || outcome.action !== "step") return [];
@@ -97,7 +114,8 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     }];
   });
   const dodges = outcomes.flatMap((outcome) => outcome.kind === "dodged" ? [outcome.actorId] : []);
-  const casters = outcomes.flatMap((outcome) => outcome.kind === "skill_used" ? [outcome.actor.id] : []);
+  const casters = outcomes.flatMap((outcome) => outcome.kind === "skill_used" ? [outcome.actor.id]
+    : outcome.kind === "acted" && (outcome.preset.kind === "skill" || outcome.improvised) ? [outcome.actor.sheet.id] : []);
   const combatants = new Set([
     ...state.map(({ id }) => id),
     ...attacks.flatMap(({ attack: { attackerId, targetId } }) => [attackerId, targetId]),
