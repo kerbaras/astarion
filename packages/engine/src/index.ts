@@ -35,7 +35,7 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
 export function propose(
   log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset,
 ): CanonEvent {
-  const state = replay(log);
+  const state = replay(log, ruleset);
   const command = commandSchema.parse(input);
   const { type, ...payload } = command;
   const envelope = { ...context, seq: state.seq + 1, rng: [] };
@@ -76,6 +76,6 @@ export function propose(
   })();
   const event = eventSchema.parse(candidate);
   if (event.type === "run_started") throw new Error("A command cannot start a run");
-  applyEvent(state, event);
+  applyEvent(state, event, ruleset);
   return event;
 }

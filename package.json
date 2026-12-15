@@ -8,6 +8,8 @@
     "build": "tsc -b",
     "test": "pnpm build && node --test packages/*/dist/test/*.test.js",
     "replay": "pnpm build && node packages/engine/dist/example/replay.js",
+    "replay:fight": "pnpm build && node packages/engine/dist/example/fight-replay.js",
+    "balance:sweep": "pnpm build && node packages/engine/dist/example/balance-sweep.js",
     "dm": "pnpm build && node packages/dm-agent/dist/src/cli.js"
   },
   "devDependencies": {
