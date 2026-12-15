@@ -863,6 +863,31 @@ test("the Queen cannot engage or attack a hero who retreated to lejos in one mov
   }
 });
 
+test("a hero engaged by the Queen can spend their move to disengage while staying in cerca", async () => {
+  using log = queenAtRange();
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" }),
+    call("next_turn", {}),
+    say("la reina se acerca."),
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cerca" }),
+    call("attack", { attackerId: "ana", targetId: "queen" }),
+    say("retrocedés fuera de su alcance."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  assert.deepEqual(view().combat.engagements, [["queen", "ana"]]);
+  assert.equal(view().party[0].zone, "cerca");
+  const successes: boolean[] = [];
+  await dm.turn({ ...player, mode: "combate", text: "Me separo de la reina sin irme lejos." },
+    (_, result) => successes.push(result.ok));
+  assert.deepEqual(successes, [true, false]);
+  assert.equal(view().party[0].zone, "cerca");
+  assert.equal(view().combat.movementUsed, true);
+  assert.equal(view().combat.actionsRemaining, 1);
+  assert.deepEqual(view().combat.engagements, []);
+});
+
 test("a same-zone step does not consume the hero's only movement", async () => {
   using log = queenAtRange();
   const script = new Script([

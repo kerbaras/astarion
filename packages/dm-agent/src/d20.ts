@@ -24,7 +24,7 @@ export const combatTools = {
     "El actor del turno ataca con su arma equipada o su ataque de monstruo. El motor tira ataque y daño. Un jefe reparte sus ataques entre distintos héroes en pie en su zona cuando hay más de uno."),
   combat_move: tool(z.strictObject({
     actorId: id, action: z.enum(["step", "stand_up"]), targetZone: zoneIdSchema.optional(), targetId: id.optional(),
-  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado. Para trabarte cuerpo a cuerpo con un adversario a un paso, usá step, targetZone cuerpo_a_cuerpo y su targetId. Si estás lejos, primero da un paso a cerca."),
+  }), "Usá el movimiento del turno: un paso a otra zona o levantarse de derribado. Para trabarte cuerpo a cuerpo con un adversario a un paso, usá step, targetZone cuerpo_a_cuerpo y su targetId. Si estás lejos, primero da un paso a cerca. Para romper el contacto sin irte lejos, usá step a cerca sin targetId, aun si ya figurás en cerca."),
   dodge: tool(z.strictObject({ actorId: id }),
     "Gastá una acción para esquivar o defenderte sin moverte. Los ataques contra el actor tienen desventaja hasta su próximo turno."),
   use_skill: tool(z.strictObject({ actorId: id, skillId: id, targetId: id.optional() }),
@@ -415,7 +415,8 @@ export function resolveD20Tool(
           throw new Error("Ya estás cuerpo a cuerpo con ese adversario");
         }
       }
-      if (action === "step" && targetZone === actor.sheet.zone && !engageTargetId) {
+      const disengaging = targetZone === "cerca" && combat.engagements.some((pair) => pair.includes(actorId));
+      if (action === "step" && targetZone === actor.sheet.zone && !engageTargetId && !disengaging) {
         throw new Error("Elegí una zona distinta para moverte");
       }
       event = resolve({
