@@ -1313,6 +1313,67 @@ test("combat narration leaves monster decisions to the DM and addresses the next
   });
 });
 
+test("the hosted table delivers recorded status and lets the same hero take their action afterward", async (t) => {
+  const { create, audit } = await setup(t, {
+    async verifyActionIntent() { return false; },
+    async generate(_system, messages) {
+      const { actions, player, playerInput } = JSON.parse((messages[0] as { text: string }).text);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "spells", name: "report_status", args: { heroId: "hero_2", fields: ["spells"] } },
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+      ] };
+      if (playerInput?.includes("cómo vengo de vida")) return messages.length === 1 ? { calls: [
+        { id: "hp", name: "report_status", args: { heroId: player.id, fields: ["hp", "items"] } },
+        { id: "pass", name: "next_turn", args: {} },
+      ] } : { text: "Podés actuar y moverte; consultar cómo viene la pelea no gastó tu acción." };
+      if (playerInput?.includes("cuánto maná")) return messages.length === 1 ? { calls: [
+        { id: "mp", name: "report_status", args: { heroId: player.id, fields: ["mp"] } },
+        { id: "attack", name: "attack", args: { attackerId: player.id, targetId: "queen" } },
+      ] } : { text: "Tu consulta no gastó una acción." };
+      if (playerInput?.includes("Esquivo") && messages.length === 1) return { calls: [
+        { id: "items", name: "report_status", args: { heroId: player.id, fields: ["items"] } },
+        { id: "dodge", name: "dodge", args: { actorId: player.id } },
+      ] };
+      return { text: "[[hero_1]] encara a la reina y [[hero_2]] se prepara." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Vero", "guerrero");
+  const second = await game.join("Luli", "mago");
+  await game.act(1, "Llego al calabozo y desafío a la reina.", first.token);
+  await game.act(1, "¿Qué hechizos tengo? Me preparo.", second.token);
+  const opened = await poll(() => game.state(), ({ turn }) => turn === 2);
+  assert.ok(opened.narration.some(({ text }: { text: string }) =>
+    /Luli, conocés estas habilidades: Proyectil arcano/u.test(text)));
+  const active = opened.combat.currentActor === first.playerId ? first : second;
+  const { hp, maxHp } = opened.party.find(({ id }: { id: string }) => id === active.playerId);
+  await game.act(2, "cómo vengo de vida y cuántas pociones me quedan", active.token);
+  const checked = await poll(() => game.state(opened.cursor, opened.rollCursor), ({ turn }) => turn === 3);
+  assert.equal(checked.combat.currentActor, active.playerId);
+  assert.equal(checked.combat.actionsRemaining, opened.combat.actionsRemaining);
+  assert.equal(checked.rollCursor, opened.rollCursor);
+  assert.deepEqual(checked.eligible, [active.playerId]);
+  const answer = checked.narration.find(({ playerId, text }: { playerId?: string; text: string }) =>
+    playerId === active.playerId && text.startsWith("Tenés"));
+  assert.match(answer?.text ?? "", new RegExp(`^Tenés ${hp} de ${maxHp} puntos de vida\\. En tu inventario: .*Poción de vida × 1.*Poción de maná × 0`, "u"));
+  assert.ok(audit.some(({ event, name, ok, playerId }) =>
+    event === "tool" && name === "next_turn" && !ok && playerId === active.playerId));
+  await game.act(3, "¿Y cuánto maná me queda?", active.token);
+  const rechecked = await poll(() => game.state(checked.cursor, checked.rollCursor), ({ turn }) => turn === 4);
+  assert.equal(rechecked.combat.currentActor, active.playerId);
+  assert.equal(rechecked.combat.actionsRemaining, opened.combat.actionsRemaining);
+  assert.deepEqual(rechecked.eligible, [active.playerId]);
+  assert.ok(audit.some(({ event, name, ok, playerId }) =>
+    event === "tool" && name === "attack" && !ok && playerId === active.playerId));
+  await game.act(4, "¿Qué tengo en mi inventario? Esquivo.", active.token);
+  const acted = await poll(() => game.state(rechecked.cursor), ({ turn }) => turn === 5);
+  assert.ok(acted.narration.some(({ text }: { text: string }) => /En tu inventario: .*Poción de vida × 1/u.test(text)));
+  assert.ok(audit.some(({ event, name, ok, playerId }) =>
+    event === "tool" && name === "dodge" && ok && playerId === active.playerId));
+  assert.notEqual(acted.combat.currentActor, active.playerId);
+});
+
 test("seed 44: the hosted table hands off to Mira once even when the narrator addresses her", async (t) => {
   const drafts = [
     ["las sombras tiemblan. [[hero_3]], es tu turno.", "Las sombras tiemblan."],
