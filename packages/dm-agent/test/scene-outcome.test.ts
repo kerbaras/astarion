@@ -1522,6 +1522,7 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     seen, outcomes, state, path, sessionId,
     join: (name: string) => game.join(name, "guerrero").token,
     action: (token: string, inputId: string, text: string, turn = state().turn) => game.message(token, { kind: "action", turn, inputId, text }),
+    ready: (token: string, inputId: string) => game.message(token, { kind: "ready", turn: state().turn, inputId }),
     submit: (token: string, text: string, commandId: string) => game.submit(token, state().turn, text, commandId),
     player: (token: string) => game.playerState(0, 0, 0, token),
     retry: (token: string) => game.retry(token, state().turn),
@@ -1825,6 +1826,29 @@ test("hosted route consent counts from any seat and is not asked for again", asy
   await table.until(({ turn }) => turn === 4);
   assert.equal(table.state().sceneId, "inside");
   assert.doesNotMatch(table.outcomes[2].invitation?.question ?? "", /¿Van con/u);
+});
+
+test("an exploration beat with only passes preserves pending travel consent", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.filter(({ text }) => text.startsWith("Voy")).map(({ seat, text }) =>
+      ({ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" })),
+  }), 2);
+  const mara = table.join("Mara");
+  const noa = table.join("Noa");
+  table.action(mara, "propose", "Voy hacia la sala de cadenas.");
+  table.action(noa, "listen", "Escucho.");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
+
+  table.ready(mara, "pass-mara");
+  table.ready(noa, "pass-noa");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.seen.length, 1);
+
+  table.action(mara, "pack", "Acomodo la mochila.");
+  table.action(noa, "follow", "Voy con Mara a la sala de cadenas.");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "inside");
 });
 
 test("an explicit empty selection defers actions and clarifications without losing buffered replies", async (t) => {
