@@ -62,7 +62,7 @@ function kit(): CampaignPackageV2 {
   };
 }
 
-function stakesFixture(t: TestContext, dc = 30, sideEffect?: "success" | "natural20") {
+function stakesFixture(t: TestContext, dc = 30, sideEffect?: "success" | "failure" | "natural20" | "success_and_natural20") {
   const door = { type: "feature", featureId: "door" };
   const release = { type: "feature", featureId: "brace", transitionId: "release" };
   const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
@@ -80,9 +80,9 @@ function stakesFixture(t: TestContext, dc = 30, sideEffect?: "success" | "natura
       id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
       help: "I brace the door",
       success: [{ ...door, transitionId: "force" },
-        ...(sideEffect === "success" ? [release] : [])],
-      failure,
-      natural20: sideEffect === "natural20" ? [release]
+        ...(sideEffect === "success" || sideEffect === "success_and_natural20" ? [release] : [])],
+      failure: sideEffect === "failure" ? [release] : failure,
+      natural20: sideEffect === "natural20" || sideEffect === "success_and_natural20" ? [release]
         : [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
       natural1: failure,
     }],
@@ -178,6 +178,23 @@ test("an already-satisfied natural 20 side effect does not invalidate a check", 
   reply(check(), [20]);
   assert.equal(scene().features.get("door")?.state, "forced");
   assert.equal(scene().features.get("brace")?.changedBy?.seq, released.seq);
+});
+
+test("a side effect already satisfied before rolling cannot be the sole consequence of failure", (t) => {
+  const { check, log, record } = stakesFixture(t, 30, "failure");
+  record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" });
+  record({ type: "stunt", sceneId: "yard", cause, actorId: "ana",
+    source: { kind: "feature", id: "brace" }, transitionId: "release" });
+  const before = log.read();
+  assert.throws(() => check(), /no meaningful stakes/);
+  assert.deepEqual(log.read(), before);
+});
+
+test("a side effect reached during ordinary success cannot satisfy the same roll's critical transition", (t) => {
+  const { check, log } = stakesFixture(t, 30, "success_and_natural20");
+  const before = log.read();
+  assert.throws(() => check(), /Cannot apply transition release from Feature state loose/);
+  assert.deepEqual(log.read(), before);
 });
 
 test("stakes check commits a failed consequence and disallows an unchanged retry", (t) => {
