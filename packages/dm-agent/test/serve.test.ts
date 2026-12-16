@@ -2004,6 +2004,7 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   const rollPath = `/games/${game.gameId}/messages`;
   const rejected = await request(rollPath, 400, { kind: "roll", turn: 3, inputId: "bad-roll", rollId, answer: "25" }, current.token);
   assert.match(rejected.error, /Esa tirada no vale/);
+  assert.match(rejected.error, /25 supera el máximo posible/);
   assert.equal((await game.state()).pendingRolls[0].rollId, rollId);
   await game.act(3, "/tirar 25", current.token);
   const corrected = await poll(() => game.state(), ({ turn }) => turn === 4);
