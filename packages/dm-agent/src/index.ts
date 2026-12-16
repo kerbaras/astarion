@@ -8,7 +8,7 @@ import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat, proposedManeuver } from "./combat-intent.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
-import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
+import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
@@ -944,11 +944,13 @@ export class DmAgent {
               const item = call.name === "use_item" ? combatTools.use_item.schema.safeParse(call.args).data : undefined;
               const revive = call.name === "medicina_revive" ? combatTools.medicina_revive.schema.safeParse(call.args).data : undefined;
               const dodge = call.name === "dodge" ? combatTools.dodge.schema.safeParse(call.args).data : undefined;
-              const acted = call.name === "act" || call.name === "improvise"
-                ? combatTools[call.name].schema.safeParse(call.args).data : undefined;
+              const improvisation = call.name === "improvise" ? combatTools.improvise.schema.safeParse(call.args).data : undefined;
+              const acted = call.name === "act" ? combatTools.act.schema.safeParse(call.args).data : improvisation;
               const actorId = (skill ?? move ?? item ?? dodge ?? acted)?.actorId ?? revive?.healerId;
               const enemy = (skill ?? acted)?.targetId;
-              if (attack) result = prepareOpeningAction(call, attack.attackerId, attack.targetId);
+              const checkError = improvisation && improvisationCheckError(improvisation);
+              if (checkError) result = { ok: false, error: checkError };
+              else if (attack) result = prepareOpeningAction(call, attack.attackerId, attack.targetId);
               else if (actorId && enemy && !canon20?.party.some(({ id }) => id === enemy)) {
                 result = prepareOpeningAction(call, actorId, enemy);
               } else if (actorId && (move || dodge || openingTargets.size)) result = prepareOpeningAction(call, actorId);

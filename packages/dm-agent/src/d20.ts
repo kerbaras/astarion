@@ -32,10 +32,15 @@ const improvisedActionSchema = z.strictObject({
   condition: conditionIdSchema.optional(),
 });
 
+export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer<typeof improvisedActionSchema>, "roll" | "stat" | "difficulty">) {
+  if (roll === "check" && (!stat || !difficulty)) return "Una prueba necesita stat y difficulty";
+}
+
 function toImprovisation(
   { roll, stat, difficulty, damage, healing, healSelf, condition, ...preset }: z.infer<typeof improvisedActionSchema>,
 ): Improvisation {
-  if (roll === "check" && (!stat || !difficulty)) throw new Error("Una prueba necesita stat y difficulty");
+  const checkError = improvisationCheckError({ roll, stat, difficulty });
+  if (checkError) throw new Error(checkError);
   const effects = [
     ...(damage ? [{ kind: "damage" as const, tier: damage }] : []),
     ...(healing ? [{ kind: "healing" as const, to: healSelf ? "self" as const : "target" as const, tier: healing }] : []),

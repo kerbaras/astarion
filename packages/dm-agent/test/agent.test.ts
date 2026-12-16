@@ -1559,6 +1559,28 @@ const facingTheQueen = {
   actions: [{ playerId: "tomas", text: "Intento prender fuego a las raíces." }, { playerId: "beto", text: "Me mantengo alerta." }],
 };
 
+test("an incomplete improvised check gets tool feedback before combat opens", async () => {
+  using log = guerrerosAtTheQueen();
+  const args = {
+    actorId: "tomas", targetId: "queen", id: "ceniza", name: "Cegar con ceniza", target: "enemy",
+    range: "lejos", roll: "check", condition: "aturdido",
+  };
+  const model = new Script([
+    call("improvise", args),
+    call("improvise", { ...args, stat: "AGI", difficulty: "media" }),
+    say(""), say("[[tomas]] arroja ceniza a los ojos de la [[queen]]."),
+  ]);
+  const results: [string, boolean][] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "tomas", text: "Tiro ceniza a los ojos de la Reina Druida para cegarla." }],
+  }, (tool, result) => { results.push([tool.name, result.ok]); });
+  assert.deepEqual(results.slice(0, 3), [["improvise", false], ["start_combat", true], ["improvise", true]]);
+  const feedback = model.prompts[1].messages.at(-1);
+  assert.equal(feedback?.role, "tool");
+  assert.match(JSON.stringify(feedback.result), /stat y difficulty.*misma maniobra/u);
+  assert.ok(resolvedRule(log, "improvise"));
+});
+
 test("a refused improvisation in a shared combat opening is narrated only in-story", async () => {
   using log = guerrerosAtTheQueen();
   const model = new Script([
