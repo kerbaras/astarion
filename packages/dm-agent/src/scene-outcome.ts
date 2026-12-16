@@ -1204,7 +1204,8 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       const { actor, feature, action } = beat.featureResult;
       const words = contentWords(feature + " " + action).map(stem);
       const onlyAttempted = /\b(?:intenta(?:n|ron)?|intentó|trata(?:n|ron)? de|trató de|no (?:logra|consigue|puede)n?|sin (?:lograr|conseguir))\b/iu.test(text);
-      if (onlyAttempted || !mentionsPhrase(text, actor)
+      const unchanged = /\b(?:sigue[n]? (?:cerrad[oa]s?|apagad[oa]s?|igual(?:es)?|sin cambios)|no (?:cede[n]?|se mueve[n]?)|nada cambia)\b/iu.test(text);
+      if (onlyAttempted || unchanged || !mentionsPhrase(text, actor)
         || (words.length && !contentWords(text).map(stem).some((word) => words.includes(word)))) {
         problems.push(`${ref}: falta el resultado confirmado: ${actor} completa «${action}» en ${feature}; contalo con tus palabras`);
       }

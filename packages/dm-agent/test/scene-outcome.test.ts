@@ -410,6 +410,15 @@ test("a completed feature allows natural narration and a natural deterministic r
   assert.match(narrated.text, /Bea prende el farol/);
   draft.beats[0].text = "Ana prende el farol.";
   assert.notDeepEqual(checkNarration(outcome, draft), []);
+  for (const text of [
+    "Bea toca el farol, pero la tapa sigue cerrada.",
+    "Bea empuja el farol, pero no cede.",
+    "Bea empuja el farol, pero no se mueve.",
+    "Bea toca el farol y nada cambia.",
+  ]) {
+    draft.beats[0].text = text;
+    assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/, text);
+  }
   const recap = await narrateSceneOutcome(narratorReturning(new Error("offline")).model, outcome, []);
   assert.equal(recap.fallback, true);
   assert.match(recap.text, /Bea consigue encender el farol/i);
