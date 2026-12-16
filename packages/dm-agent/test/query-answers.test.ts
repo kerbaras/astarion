@@ -69,3 +69,58 @@ test("resource targets are independent when the question names another seat", ()
   assert.doesNotMatch(answer, /7 de 12/);
   assert.match(answer, /3 de 10/);
 });
+
+test("table phrasing keeps each resource with its speaker or target", async (t) => {
+  const cases = [
+    ["¿PV?", ["pv"]],
+    ["¿PM?", ["pm"]],
+    ["¿Cuántos PV tengo?", ["pv"]],
+    ["Che, ¿cuántos puntos de vida me quedan?", ["pv"]],
+    ["¿Cuánto maná me queda?", ["pm"]],
+    ["¿Cuánto me queda de maná?", ["pm"]],
+    ["¿Mis puntos de vida?", ["pv"]],
+    ["¿Mis PM y mis PV?", ["pv", "pm"]],
+    ["¿Y yo, cuántos PV?", ["pv"]],
+    ["¿Cuánta vida le queda a mi personaje?", ["pv"]],
+    ["¿Cuántos PV tiene ahora mi personaje?", ["pv"]],
+    ["¿Cuánto maná tiene todavía mi personaje?", ["pm"]],
+    ["¿PV de mi personaje?", ["pv"]],
+    ["¿Cuántos PV y cuántos PM me quedan?", ["pv", "pm"]],
+    ["¿Cuánta vida y cuánto maná tiene ahora mi personaje?", ["pv", "pm"]],
+    ["¿Cómo estoy?", ["pv", "pm"]],
+    ["¿Cuánta vida tiene mi aliada?", ["refusal"]],
+    ["¿Cuántos PM le quedan a mi compañero?", ["refusal"]],
+    ["¿Sus PV y PM?", ["refusal"]],
+    ["¿PV de Bruno?", ["refusal"]],
+    ["¿Cuánta vida y cuánto maná le quedan a Brúno?", ["refusal"]],
+    ["¿PV de la Reina Druida?", ["refusal"]],
+    ["¿PV de Reina Druida?", ["refusal"]],
+    ["¿PM del vigía?", ["refusal"]],
+    ["¿Cuántos PM tiene la Reina Druida?", ["refusal"]],
+    ["¿PV y PM de la Reina Druida?", ["refusal"]],
+    ["¿Cuántos PV de Bruno y cuántos PM me quedan?", ["pm", "refusal"]],
+    ["¿Cuántos PV tengo yo y cuántos PM tiene la Reina Druida?", ["pv", "refusal"]],
+    ["¿Cuántos PV tiene mi aliado y cuánto maná me queda?", ["pm", "refusal"]],
+    ["¿Cuánto maná cuesta Curar y cuántos PV tengo?", ["pv", "curar"]],
+    ["¿Cuánto maná me queda y cuánto cuesta Curar?", ["pm", "curar"]],
+    ["¿Cuánta vida tiene la Reina Druida y cuánto cuesta Curar?", ["refusal", "curar"]],
+    ["¿PV? ¿Cuántos PM tiene la Reina Druida?", ["pv", "refusal"]],
+    ["¿PV de la Reina Druida? ¿PM?", ["pm", "refusal"]],
+    ["PV. ¿Cuántos PM tiene la Reina Druida?", ["pv", "refusal"]],
+    ["¿PV de Bruno? ¿Mis PV? ¿Cuánto maná cuesta Curar?", ["pv", "refusal", "curar"]],
+    ["¿Cuántos PV tiene mi aliada? ¿Y yo? ¿Cuánto maná me queda?", ["pm", "refusal"]],
+  ] as const;
+  const sections = {
+    pv: /Tenés 7 de 12 puntos de vida/,
+    pm: /Tenés 3 de 10 puntos de maná/,
+    refusal: /No puedo dar los puntos de vida/,
+    curar: /Curar: 1 PM/,
+  };
+  for (const [question, expected] of cases) {
+    await t.test(question, () => {
+      const answer = answerQuery(sheet, question, ["Bruno"]);
+      assert.deepEqual(Object.entries(sections).filter(([, pattern]) => pattern.test(answer)).map(([name]) => name),
+        [...expected], answer);
+    });
+  }
+});

@@ -14,40 +14,46 @@ const range = /\b(?:alcance|distancia|rango de ataque)\b/;
 const professions = /\b(?:habilidades(?! entrenad[ao]s?\b)|hechizos|conjuros)\b/;
 const training = /\b(?:entrenad[oa]s?|entrenamientos?)\b/;
 const resource = /\b(?:(mis?) (?:puntos de )?)?(pv|hp|vida|pm|mp|mana|estado|como estoy)\b/g;
-const self = /\b(?:(?:tienen?|le quedan?|le restan?) (?:a )?mi personaje|tengo|me quedan?|me restan?|yo|mi personaje)\b/;
-const thirdPerson = /\b(?:tienen?|le quedan?|le restan?|sus?|(?:aliad|companer|enemig)[oa]s?|otr[oa]s? (?:personajes?|jugador(?:a|es|as)?))\b/;
+const self = /\b(?:tengo|me quedan?|me restan?|yo|mi personaje)\b/;
+const anotherCharacter = /\b(?:sus?|(?:aliad|companer|enemig)[oa]s?|otr[oa]s? (?:personajes?|jugador(?:a|es|as)?))\b/;
+const thirdPerson = /\b(?:tienen?|le quedan?|le restan?)\b|^(?:de|del) \p{L}/u;
 
 const mentions = (text: string, name: string) => ` ${text} `.includes(` ${words(name)} `);
 
-function statusAnswers(sheet: QuerySheet, text: string, otherNames: readonly string[]): string[] {
-  const requests = [...text.matchAll(resource)];
-  if (!requests.length) return [];
+function statusAnswers(sheet: QuerySheet, question: string, otherNames: readonly string[]): string[] {
   const names = otherNames.map(words).filter(Boolean);
-  const other = names.length ? new RegExp(`${thirdPerson.source}|(?<!\\S)(?:${names.join("|")})(?!\\S)`, "u") : thirdPerson;
-  const firstCue = (context: string) => {
-    const cues = [["self", self], ["other", other], ["cost", cost]] as const;
+  const other = names.length ? new RegExp(`${anotherCharacter.source}|(?<!\\S)(?:${names.join("|")})(?!\\S)`, "u") : anotherCharacter;
+  const cues = [["self", self], ["other", other], ["cost", cost]] as const;
+  const targetIn = (context: string) => {
+    const text = context.trim();
     let first: (typeof cues)[number][0] | undefined;
     let offset = Infinity;
     for (const [kind, pattern] of cues) {
-      const index = context.search(pattern);
+      const index = text.search(pattern);
       if (index >= 0 && index < offset) {
         first = kind;
         offset = index;
       }
     }
-    return first;
+    const thirdPersonOffset = text.search(thirdPerson);
+    return first !== "self" && thirdPersonOffset >= 0 && thirdPersonOffset < offset ? "other" : first;
   };
-  const targets = requests.map(([match, possessive, field], i) => possessive || field === "como estoy"
-    ? "self" : firstCue(text.slice(requests[i].index + match.length, requests[i + 1]?.index)));
-  const sharedTarget = firstCue(text.slice(0, requests[0].index));
   const ownFields = new Set<string>();
   let denied = false;
-  let previousTarget: (typeof targets)[number];
-  for (const [i, [, , field]] of requests.entries()) {
-    const target = targets[i] ?? sharedTarget ?? targets.slice(i + 1).find(Boolean) ?? previousTarget;
-    if (target === "other") denied = true;
-    else if (target !== "cost") ownFields.add(field);
-    previousTarget = targets[i] ?? previousTarget;
+  for (const sentence of question.split(/[?!.\n]+/u)) {
+    const text = words(sentence);
+    const requests = [...text.matchAll(resource)];
+    if (!requests.length) continue;
+    const targets = requests.map(([match, possessive, field], i) => possessive || field === "como estoy"
+      ? "self" : targetIn(text.slice(requests[i].index + match.length, requests[i + 1]?.index)));
+    const sharedTarget = targetIn(text.slice(0, requests[0].index));
+    let previousTarget: (typeof targets)[number];
+    for (const [i, [, , field]] of requests.entries()) {
+      const target = targets[i] ?? sharedTarget ?? targets.slice(i + 1).find(Boolean) ?? previousTarget;
+      if (target === "other") denied = true;
+      else if (target !== "cost") ownFields.add(field);
+      previousTarget = targets[i] ?? previousTarget;
+    }
   }
   const answers: string[] = [];
   const general = ownFields.has("estado") || ownFields.has("como estoy");
@@ -64,7 +70,7 @@ function statusAnswers(sheet: QuerySheet, text: string, otherNames: readonly str
 export function answerQuery(sheet: QuerySheet, question: string, otherNames: readonly string[] = []): string {
   const text = words(question);
   const asks = (pattern: RegExp) => pattern.test(text);
-  const answers = statusAnswers(sheet, text, otherNames);
+  const answers = statusAnswers(sheet, question, otherNames);
   const skillList = asks(professions);
   const known = sheet.jobSkills.map((id) => JOB_SKILLS[id]).filter(Boolean);
   const detailsForList = skillList && (asks(range) || asks(cost));
