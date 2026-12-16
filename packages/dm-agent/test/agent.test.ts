@@ -442,7 +442,7 @@ test("Social seed 43: circling Bóveda de Raíces doesn't send the party to Encr
   const before = log.read().length;
   const jaz = "Si nadie sale, yo me sumo a la idea de Inés de rodear la Bóveda de Raíces, capaz encontramos algo más accesible por el otro lado. ¿Les parece si vamos todos juntos hacia el norte para darle la vuelta?";
   await agent.turn({ actions: [{ playerId, text: jaz }] });
-  await agent.turn({ actions: [{ playerId, text: "Vamos en silencio por el flanco norte de la bóveda." }] });
+  const flank = await agent.turn({ actions: [{ playerId, text: "Vamos en silencio por el flanco norte de la bóveda." }] });
   assert.deepEqual(log.read().slice(before).filter(({ type }) => type === "party_moved"), []);
   assert.equal(log.project().world.partyLocationId, "southern_dungeon");
   await agent.turn({ actions: [{ playerId, text: "Volvamos todos a Encrucijada." }] });
@@ -451,7 +451,8 @@ test("Social seed 43: circling Bóveda de Raíces doesn't send the party to Encr
     { from: { id: "southern_dungeon", name: "Bóveda de Raíces", x: 0, y: -8 },
       to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, partySize: 1, declarations: [jaz] },
     { from: { id: "southern_dungeon", name: "Bóveda de Raíces", x: 0, y: -8 },
-      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, partySize: 1, declarations: ["Volvamos todos a Encrucijada."] },
+      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, partySize: 1,
+      declarations: ["Volvamos todos a Encrucijada."], previousNarration: flank },
   ]);
 });
 
@@ -459,7 +460,7 @@ test("a lone hero's direction-only travel moves the party", async () => {
   using log = disposableD20Log();
   const script = new Script([
     call("move_party", { locationId: "southern_dungeon" }),
-    say("Llegás a [[southern_dungeon]]."),
+    say("llegás a [[southern_dungeon]]."),
   ]);
   const model = withActionIntentCheck({
     generate(system, messages, tools) {
@@ -475,6 +476,35 @@ test("a lone hero's direction-only travel moves the party", async () => {
   });
   const { agent, playerId } = startTextSession(log, model, 43);
   await agent.turn({ playerId, mode: "exploracion", text: "Voy al sur." });
+  assert.equal(log.read().at(-1)?.type, "party_moved");
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
+});
+
+test("accepting the DM's prior travel offer moves the party to the offered destination", async () => {
+  using log = disposableD20Log();
+  const script = new Script([
+    say("[[ana]] ve el sendero. ¿van hacia [[southern_dungeon]]?"),
+    call("move_party", { locationId: "southern_dungeon" }),
+    say("[[ana]] guía al grupo a [[southern_dungeon]]."),
+  ]);
+  let offer: string;
+  const model = withActionIntentCheck({
+    generate(system, messages, tools) {
+      if (system.startsWith("Comprobá si el grupo pidió viajar")) {
+        const message = messages[0];
+        assert.equal(message.role, "user");
+        const { to, declarations, previousNarration } = JSON.parse(message.text);
+        return Promise.resolve(say(previousNarration === offer && declarations[0] === "Sí, vamos."
+          && to.id === "southern_dungeon" && system.includes("si el grupo acepta") ? "SI" : "NO"));
+      }
+      return script.generate(system, messages, tools);
+    },
+  });
+  const { agent, playerId } = startTextSession(log, model, 43);
+  offer = await agent.turn({ actions: [{ playerId, text: "¿A dónde podemos ir?" }] });
+  assert.match(offer, /¿Van hacia Bóveda de Raíces\?/);
+  assert.equal(log.project().world.partyLocationId, "crossroads");
+  await agent.turn({ actions: [{ playerId, text: "Sí, vamos." }] });
   assert.equal(log.read().at(-1)?.type, "party_moved");
   assert.equal(log.project().world.partyLocationId, "southern_dungeon");
 });

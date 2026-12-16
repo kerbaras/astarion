@@ -623,6 +623,7 @@ export class DmAgent {
       try {
         matches = (await withModelRole("travel-intent", () => this.model.verifyTravelIntent!({
           from: endpoint(from), to: endpoint(to), partySize: state.party.size, declarations,
+          previousNarration: this.#previousNarration,
         }))) === true;
       } catch { /* No confirmes un viaje sin verificar el destino. */ }
       travelDecisions.set(key, matches);
