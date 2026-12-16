@@ -20,6 +20,7 @@ type Generation = Observation & {
 };
 type ToolSpan = Observation & { kind: "tool"; callId: string };
 export type TurnTrace = Observation & {
+  id?: string;
   sessionId: string;
   observations: (Generation | ToolSpan)[];
 };
@@ -29,7 +30,7 @@ type TraceScope = { trace: TurnTrace; role: Role; fallbackIds: Map<ToolCall, str
 const scope = new AsyncLocalStorage<TraceScope>();
 const redacted = "[REDACTED]";
 
-function redact(trace: TurnTrace, secrets: readonly string[]): TurnTrace {
+export function redact(trace: TurnTrace, secrets: readonly string[]): TurnTrace {
   const scrub = (value: string) => secrets.reduce((text, secret) => text.replaceAll(secret, redacted), value);
   return JSON.parse(JSON.stringify(trace, (key, value: unknown) => {
     if (/^(authorization|cookie|setcookie|(?:xgoog)?apikey|secretkey|password|accesstoken)$/i.test(key.replace(/[-_]/g, ""))) {

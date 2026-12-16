@@ -4,6 +4,7 @@ import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
 import { configureLangfuse } from "./langfuse.js";
+import { importLangfuse } from "./langfuse-import.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
 import { serve } from "./serve.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
@@ -37,7 +38,8 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      log: { type: "string" }, seed: { type: "string" }, provider: { type: "string" },
+      log: { type: "string" }, sqlite: { type: "string" }, game: { type: "string" },
+      seed: { type: "string" }, provider: { type: "string" },
       model: { type: "string" }, trace: { type: "boolean" }, "reasoning-effort": { type: "string" },
       "openrouter-provider": { type: "string" },
       "narrator-model": { type: "string" }, "narrator-provider": { type: "string" }, "narrator-reasoning-effort": { type: "string" },
@@ -46,10 +48,20 @@ async function main() {
     },
   });
   const [action = "play"] = positionals;
+  if (action === "langfuse-import") {
+    if (positionals.length !== 1 || !values.log || !values.sqlite || !values.game
+      || Object.keys(values).some((name) => !["log", "sqlite", "game"].includes(name))) {
+      throw new Error("Uso: pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>");
+    }
+    const turns = await importLangfuse(values.log, values.sqlite, values.game);
+    console.log(`Langfuse accepted ${turns} turn traces for ${values.game}.`);
+    return;
+  }
   const hosted = action === "serve" || action === "host";
   const narratorName = values["narrator-model"] ?? process.env.ASTARION_NARRATOR_MODEL;
   const openrouterProviderFlag = values["openrouter-provider"];
-  if (!values.log || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
+  if (!values.log || values.sqlite !== undefined || values.game !== undefined
+    || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
     || ((values["public-url"] !== undefined || values.bind !== undefined) && action !== "host")
     || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !narratorName)
@@ -57,6 +69,7 @@ async function main() {
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm [serve|host] --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
+      + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
       + "     host: [--public-url https://tu-túnel] [--bind 127.0.0.1] [ASTARION_GAME_PASSWORD en el entorno]\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"

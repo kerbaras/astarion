@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { importLangfuse } from "../src/langfuse-import.js";
 import { configureLangfuse } from "../src/langfuse.js";
 import { DmTracer } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
@@ -180,4 +184,47 @@ test("a failed exporter does not change the turn result", async () => {
   });
   assert.deepEqual(await play({ ...model, observability }), baseline);
   await exportFailed;
+});
+
+test("historical import preserves audit turns, links canon, and safely resumes after rejection", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-langfuse-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, "audit.jsonl");
+  const sqlite = join(dir, "canon.sqlite");
+  const store = new SqliteCanonLog(sqlite);
+  const { agent } = startTextSession(store, { generate: async () => ({ text: "hola" }) }, 42);
+  const canon = store.read().at(-1)!;
+  store.close();
+  const gameId = agent.context.sessionId;
+  const first = "2025-07-01T11:11:11.000Z";
+  const last = "2025-07-01T11:11:13.000Z";
+  const audit = [
+    { turn: 1, event: "action", playerId: "ana", text: input.text },
+    { turn: 1, event: "tool", name: "move_party", ok: true, seq: canon.seq },
+    { turn: 1, at: last, event: "narration", kind: "dm", text: "El viento sopla." },
+    { turn: 1, event: "request", secretKey: "do not send" },
+    { turn: 2, at: last, event: "turn_error" },
+    { turn: 3, gameId: "other", event: "action", playerId: "ana", text: "ignore another game" },
+  ];
+  writeFileSync(log, audit.map((row) => JSON.stringify({ gameId, at: first, ...row })).join("\n"));
+  const batches: { type: string; timestamp: string; body: Record<string, unknown> }[][] = [];
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    batches.push(JSON.parse(String(options.body)).batch);
+    return Response.json({ errors: batches.length === 2 ? [{}] : [] }, { status: 207 });
+  });
+  await assert.rejects(importLangfuse(log, sqlite, gameId, env), /stopped at turn 2 \(1 traces accepted\)/);
+  assert.equal(await importLangfuse(log, sqlite, gameId, env), 2);
+  assert.equal(fetch.mock.callCount(), 4);
+  const [trace, root, tool] = batches[0].map(({ body }) => body);
+  assert.equal(trace.sessionId, gameId);
+  assert.equal(trace.timestamp, first);
+  assert.equal(root.endTime, last);
+  assert.deepEqual(tool.output, { ok: true, seq: canon.seq, canonType: canon.type });
+  assert.deepEqual(trace.output, { narration: [{ kind: "dm", text: "El viento sopla.", at: last }] });
+  assert.equal(batches[3][1].body.level, "ERROR");
+  for (const [original, retry] of [[batches[0], batches[2]], [batches[1], batches[3]]]) {
+    assert.deepEqual(original.map(({ body }) => body), retry.map(({ body }) => body));
+  }
+  assert.doesNotMatch(JSON.stringify(batches), /openrouter-fixture-secret|do not send|ignore another game/);
+  assert.match(JSON.stringify(trace.input), /\[REDACTED\]/);
 });

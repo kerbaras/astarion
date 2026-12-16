@@ -87,6 +87,21 @@ Las trazas pueden contener acciones, narración y estado de la campaña: manten�
 privado el proyecto y sus volúmenes. No forman parte del canon, no se leen en
 `replay` y un fallo de exportación no interrumpe el turno.
 
+Para importar una partida multijugador pasada, usá una copia de su auditoría y
+de su SQLite, con las mismas variables `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY` y
+`LANGFUSE_SECRET_KEY`:
+
+```sh
+pnpm dm langfuse-import --log auditoria.jsonl --sqlite partida.sqlite --game game_ID
+```
+
+La importación agrupa las acciones, la narración y las herramientas por turno
+en la sesión del juego. Usa los horarios de la auditoría y vincula las
+herramientas con el tipo de evento canónico cuando existe. No vuelve a ejecutar
+la partida ni inventa generaciones, tokens o duraciones de herramientas: la
+auditoría no guarda esos datos. Si repetís la importación del mismo juego, se
+actualizan las mismas trazas.
+
 ## Prueba breve
 
 En un archivo nuevo, probá:
