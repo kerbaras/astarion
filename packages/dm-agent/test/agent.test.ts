@@ -1521,3 +1521,26 @@ test("a killing blow answered with /tirar is narrated as combat", async () => {
   assert.match(narration, /Reina Druida/);
   assert.match(narration, /daño|cae|derrot/);
 });
+
+test("a check answered with /tirar tells the model what the hero attempted", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const prompts: string[] = [];
+  const replies = [
+    call("request_check", { playerId: "ana", stat: "FUE", dc: 12, reason: "empujar la roca" }),
+    say("Ana empuja la roca."),
+  ];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      prompts.push(JSON.stringify(messages));
+      return replies.shift() ?? say("Ana empuja la roca.");
+    },
+  };
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  assert.match(await turn("Empujo la roca hacia la reina."), /tirá prueba de FUE: roll\(1d20/);
+  await turn("/tirar 15");
+  const check = resolvedRule(log, "check");
+  assert.equal(check?.type, "rule_resolved");
+  assert.equal(check.payload.args.reason, "empujar la roca");
+  assert.match(prompts.at(-1)!, /resolvió su acción pendiente \(empujar la roca\)/);
+});

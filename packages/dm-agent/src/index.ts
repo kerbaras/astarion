@@ -670,7 +670,8 @@ export class DmAgent {
     };
     if (answered) {
       reportResult(answered.call, answered.result);
-      messages.push({ role: "user", text: `La tirada del jugador ya resolvió su acción pendiente: ${JSON.stringify(answered.result)}. Narrá ese resultado; no vuelvas a resolver la acción.` });
+      const { reason } = answered.call.args as { reason?: string };
+      messages.push({ role: "user", text: `La tirada del jugador ya resolvió su acción pendiente${reason ? ` (${reason})` : ""}: ${JSON.stringify(answered.result)}. Narrá ese resultado; no vuelvas a resolver la acción.` });
     }
     if (managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
       if (playerSheet.zone === "lejos") {

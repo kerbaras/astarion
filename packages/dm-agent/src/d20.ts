@@ -533,12 +533,14 @@ export function resolveD20Tool(
     if (typeof name !== "string") event = settle(resumeRule(state, name.resume));
     else switch (name) {
       case "request_check": {
-        const { playerId, stat, skill, dc } = combatTools.request_check.schema.parse(input);
+        const { playerId, stat, skill, dc, reason } = combatTools.request_check.schema.parse(input);
         if (active && !opening) ready(playerId, "action");
         const sheet = character(playerId);
         if (sheet.caido || sheet.deathSaves.dead) throw new Error(`No puede hacer una prueba: ${playerId}`);
         if (!stat && !skill) throw new Error("Indicá un atributo o una habilidad");
-        event = resolve({ kind: "check", character: sheet, stat: stat ?? defaultStat[skill!], skill: skill ?? null, difficulty: dc });
+        event = resolve({
+          kind: "check", character: sheet, stat: stat ?? defaultStat[skill!], skill: skill ?? null, difficulty: dc, reason,
+        });
         break;
       }
       case "start_combat": {
