@@ -1456,6 +1456,24 @@ test("the shared opening does not repeat a rest whose recovery the narrator alre
   assert.equal(narration.match(/descanso corto/gu)?.length, 1, narration);
 });
 
+test("an opening attack omitted by the narrator follows the earlier narrated rest", async () => {
+  using log = guerrerosAtTheQueen(5);
+  const brain = new Script([
+    call("rest", { playerId: "beto", restKind: "corto" }),
+    call("combat_move", { actorId: "tomas", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "queen" }),
+    call("attack", { attackerId: "tomas", targetId: "queen" }),
+    say(""),
+  ]);
+  const narrator = new Script([say("[[beto]] hace un descanso corto y recupera parte de su vida. el aire vibra alrededor de [[tomas]].")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "beto", text: "Hago un descanso corto." }, { playerId: "tomas", text: "Me acerco a la Reina Druida y la ataco con mi mandoble." }],
+  });
+  assert.ok(resolvedRule(log, "rest"));
+  assert.ok(resolvedRule(log, "attack"));
+  assert.match(narration, /Beto hace un descanso corto y recupera parte de su vida\..*Tomás ataca a Reina Druida.*El enfrentamiento estalla:/u);
+  assert.equal(narration.match(/descanso corto/gu)?.length, 1, narration);
+});
+
 test("a combat lookup keeps the brain's guarded answer without handing the transcript to the narrator", async () => {
   using log = queenAtRange();
   const brain = new Script([

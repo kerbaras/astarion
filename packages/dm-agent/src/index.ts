@@ -679,39 +679,43 @@ export class DmAgent {
     };
     const telegraphLine = () => willTelegraph && combatNow().combat.active
       ? `${managedMonster.name} prepara «${willTelegraph}» para su próximo turno.` : undefined;
+    const orderedRecap = (
+      lines: (string | undefined)[], narration: string, covered?: ReadonlySet<number>, deferredArrivals?: ReadonlySet<number>,
+    ) => {
+      const firstCovered = lines.findIndex((_line, index) => covered?.has(index));
+      const anchor = firstCovered < 0 ? lines.length : firstCovered;
+      const lastCovered = Math.max(-1, ...(covered ?? []));
+      if (lines.some((_line, index) => index > anchor && index < lastCovered && !covered?.has(index))) return lines;
+      const deferred = (index: number) => deferredArrivals?.has(index);
+      return [
+        ...lines.slice(0, anchor).filter((_line, index) => !deferred(index)),
+        narration,
+        ...lines.slice(anchor).filter((_line, index) => !covered?.has(index + anchor) && !deferred(index + anchor)),
+        ...lines.filter((_line, index) => deferred(index) && !covered?.has(index)),
+      ];
+    };
     const completeTurn = (narration: string, checked?: CheckedNarration) => {
       const { removed, covered, departed } = checked ?? {};
       if (removed) onNarrationRepair?.(removed);
       const combatNarration = narratesCombat();
       if (managedMonster) {
-        const lines = records.map(describeRecord);
-        const firstCovered = lines.findIndex((_line, index) => covered?.has(index));
-        const anchor = firstCovered < 0 ? lines.length : firstCovered;
-        const lastCovered = Math.max(-1, ...(covered ?? []));
-        const gapped = lines.some((_line, index) => index > anchor && index < lastCovered && !covered?.has(index));
-        const recap = gapped ? lines : [
-          ...lines.slice(0, anchor),
-          narration,
-          ...lines.slice(anchor).filter((_line, index) => !covered?.has(index + anchor)),
-        ];
+        const recap = orderedRecap(records.map(describeRecord), narration, covered);
         narration = [...recap, telegraphLine()].filter(Boolean).join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
         const obstacle = unresolved && toldRefusal(unresolved, managedHero);
-        const arrivals: string[] = [];
-        const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
-          if (covered?.has(record)) return [];
+        const arrivals = new Set<number>();
+        const lines = new Array<string | undefined>(records.length);
+        for (const { text, record } of resolvedManeuvers) {
           const { outcome } = records[record];
           const travel = outcome.kind === "party_moved";
-          if (travel && departed) {
-            arrivals.push(text);
-            return [];
-          }
+          if (travel && departed) arrivals.add(record);
           const recoveryBeforeInitiative = pendingCombat && (outcome.kind === "rested" || healthRecoveryTarget(outcome) !== undefined);
-          return combatNarration || travel || recoveryBeforeInitiative ? [text] : [];
-        });
+          if (combatNarration || travel || recoveryBeforeInitiative) lines[record] = text;
+        }
+        const recap = orderedRecap(lines, narration, covered, arrivals);
         const refusals = !narration ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
-        narration = [...(combatNarration ? turnStartLines : []), ...fallback, ...refusals, narration, ...arrivals, obstacle].filter(Boolean).join(" ")
+        narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
       if (opening && combatNow().combat.active) {
