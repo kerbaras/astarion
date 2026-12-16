@@ -5,11 +5,14 @@ import { gemini, openai, openrouter } from "../src/providers.js";
 test("Gemini usage includes thought tokens and cached input", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json({
     candidates: [{ content: { role: "model", parts: [{ thought: true, text: "thought" }, { text: "hola" }] } }],
+    modelVersion: "gemini-3.1-flash-lite",
     usageMetadata: { promptTokenCount: 80, candidatesTokenCount: 12, thoughtsTokenCount: 6, cachedContentTokenCount: 20 },
   }));
   const reply = await gemini("test").generate("", [], []);
   assert.equal(reply.text, "hola");
-  assert.deepEqual(reply.usage, { inputTokens: 80, outputTokens: 18, cachedTokens: 20 });
+  assert.deepEqual(reply.usage, { inputTokens: 80, outputTokens: 18, cachedTokens: 20, reasoningTokens: 6 });
+  assert.deepEqual(reply.reasoningSummary, ["thought"]);
+  assert.equal(reply.model, "gemini-3.1-flash-lite");
 });
 
 test("OpenAI reports usage when present and leaves it absent when omitted", async (t) => {
@@ -96,4 +99,19 @@ test("OpenRouter pins a specific provider route without fallbacks when requested
   const [, init] = fetchMock.mock.calls[0].arguments as Parameters<typeof fetch>;
   const body = JSON.parse(String(init?.body));
   assert.deepEqual(body.provider, { only: ["openai/ultrafast"], allow_fallbacks: false });
+});
+
+test("OpenRouter includes upstream inference cost only for BYOK calls", async (t) => {
+  const usages = [
+    { cost: 0.002, is_byok: true, cost_details: { upstream_inference_cost: 0.008 } },
+    { cost: 0.002, is_byok: true },
+    { cost: 0.002, is_byok: false, cost_details: { upstream_inference_cost: 0.008 } },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    choices: [{ message: { content: "hola" } }], usage: usages.shift(),
+  }));
+  const model = openrouter("test", "openai/gpt-6.1-sol", "medium");
+  for (const costUsd of [0.01, 0.002, 0.002]) {
+    assert.equal((await model.generate("", [], [])).usage?.costUsd, costUsd);
+  }
 });

@@ -17,6 +17,7 @@ type Generation = Observation & {
   parameters: Record<string, string | number>;
   tools: readonly Tool[];
   usage?: Reply["usage"];
+  reasoningSummary?: Reply["reasoningSummary"];
 };
 type ToolSpan = Observation & { kind: "tool"; callId: string };
 export type TurnTrace = Observation & {
@@ -120,6 +121,8 @@ async function recordGeneration(
   try {
     const reply = await generate(system, messages, tools);
     generation.usage = reply.usage;
+    generation.model = reply.model || model;
+    generation.reasoningSummary = reply.reasoningSummary;
     try { generation.output = completion(reply, fallbackIds); } catch { /* Keep the original reply. */ }
     return reply;
   } catch (error) {
