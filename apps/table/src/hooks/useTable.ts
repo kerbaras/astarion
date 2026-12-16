@@ -8,6 +8,11 @@ export type Connection = { status: ConnectionStatus; detail?: string };
 
 type Submission = PlayerIntent extends infer Intent ? (Intent extends PlayerIntent ? Omit<Intent, "inputId" | "turn"> : never) : never;
 
+/** `crypto.randomUUID` needs a secure context, and players join over plain LAN HTTP. */
+function newInputId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function useTable(source: TableSource) {
   const [state, dispatch] = useReducer(applyTableEvent, emptyTable);
   const [connection, setConnection] = useState<Connection>({ status: "connecting" });
@@ -32,7 +37,7 @@ export function useTable(source: TableSource) {
 
   const send = useCallback(
     (submission: Submission) => {
-      const inputId = crypto.randomUUID();
+      const inputId = newInputId();
       sent.current.add(inputId);
       return source.send({ ...submission, inputId, turn: Math.max(1, turn.current) } as PlayerIntent);
     },
