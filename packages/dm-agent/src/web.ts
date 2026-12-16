@@ -74,7 +74,7 @@ function webClient() {
   type State = ReturnType<MultiplayerGame["state"]>;
   type Seat = ReturnType<MultiplayerGame["join"]> & { name: string };
   const api = "/games/" + location.pathname.split("/").at(-1);
-  const recoveryCode = new URLSearchParams(location.hash?.slice(1)).get("recovery");
+  let recoveryCode = new URLSearchParams(location.hash?.slice(1)).get("recovery");
   if (recoveryCode) history.replaceState(null, "", location.pathname);
   const unlock = document.querySelector<HTMLFormElement>("#unlock")!;
   const join = document.querySelector<HTMLFormElement>("#join")!;
@@ -107,7 +107,7 @@ function webClient() {
   let sending = false;
 
   class RequestError extends Error {
-    constructor(readonly status: number, message: string) { super(message); }
+    constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
   }
 
   function showError(cause: unknown) {
@@ -123,7 +123,7 @@ function webClient() {
       redirect: "error", signal: AbortSignal.timeout(10_000),
     });
     const data = await response.json();
-    if (!response.ok) throw new RequestError(response.status, data.error ?? "No se pudo conectar con la mesa.");
+    if (!response.ok) throw new RequestError(response.status, data.error ?? "No se pudo conectar con la mesa.", data.code);
     return data as T;
   }
 
@@ -228,11 +228,21 @@ function webClient() {
       updateAction();
       progress.hidden = true;
       if (cause instanceof RequestError && cause.status === 401) {
-        try { sessionStorage.removeItem(api); } catch { /* Session storage may be unavailable. */ }
-        status.textContent = "Esta pestaña ya no tiene acceso al asiento. Usá un enlace de recuperación o recargá la página.";
-        recovery.disabled = true;
-        recoveryLink.hidden = true;
-        return;
+        if (cause.code === "invalid_password") {
+          password = "";
+          game.hidden = true;
+          unlock.hidden = false;
+          showError(cause);
+          return;
+        }
+        if (cause.code === "invalid_seat") {
+          seat = undefined;
+          try { sessionStorage.removeItem(api); } catch { /* Session storage may be unavailable. */ }
+          status.textContent = "Esta pestaña ya no tiene acceso al asiento. Usá un enlace de recuperación o recargá la página.";
+          recovery.disabled = true;
+          recoveryLink.hidden = true;
+          return;
+        }
       }
       status.textContent = "Se perdió la conexión. Reintentando…";
     }
@@ -261,7 +271,9 @@ function webClient() {
     password = passwordInput.value;
     try {
       if (recoveryCode) {
-        remember(await request<Seat>("/recover", { code: recoveryCode }));
+        const player = await request<Seat>("/recover", { code: recoveryCode });
+        recoveryCode = null;
+        remember(player);
       } else {
         const state = await request<Pick<State, "phase">>("/lobby");
         try {

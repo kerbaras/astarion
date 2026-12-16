@@ -207,7 +207,7 @@ export function createGameServer(model: DmModel, options: {
         if (passwordDigest && !(route === "close" && method === "POST" && host)) {
           const password = request.headers["x-astarion-password"];
           if (typeof password !== "string" || !timingSafeEqual(passwordDigest, digest(password))) {
-            throw new GameError(401, "Contraseña de la mesa incorrecta.");
+            throw new GameError(401, "Contraseña de la mesa incorrecta.", "invalid_password");
           }
         }
         auditRequest = true;
@@ -248,7 +248,7 @@ export function createGameServer(model: DmModel, options: {
       }
       throw new GameError(route === "unknown" ? 404 : 405, "See GET / for available endpoints.");
     } catch (error) {
-      if (error instanceof GameError) send(response, error.status, { error: error.message });
+      if (error instanceof GameError) send(response, error.status, { error: error.message, code: error.code });
       else send(response, 500, { error: "The server could not process the request." });
     } finally {
       request.resume();

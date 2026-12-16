@@ -34,7 +34,7 @@ const recoveryLifetime = 5 * 60_000;
 const presenceLifetime = 5_000;
 
 export class GameError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: "invalid_password" | "invalid_seat") { super(message); }
 }
 
 export type Audit = (event: Record<string, unknown>) => void;
@@ -173,7 +173,7 @@ export class MultiplayerGame {
   #seat(token: string | undefined, party: ReturnType<typeof d20Canon>["party"]) {
     const seat = token && /^[a-f0-9]{64}$/.test(token) && party.find(({ id }) =>
       timingSafeEqual(Buffer.from(token, "hex"), Buffer.from(this.#playerToken(id), "hex")));
-    if (!seat) throw new GameError(401, "Supply your player token as a Bearer credential.");
+    if (!seat) throw new GameError(401, "Supply your player token as a Bearer credential.", "invalid_seat");
     this.#seen.set(seat.id, Date.now());
     return seat;
   }

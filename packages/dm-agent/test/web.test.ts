@@ -22,18 +22,22 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
     "status", "error", "seat", "password", "name", "job", "text", "recovery", "recovery-link", "ready"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
+  const storage = new Map([["/games/example", JSON.stringify({ playerId, name: "Tomás", token: "test" })]]);
+  const requests: { path: string; headers: Record<string, string> }[] = [];
   runInNewContext(gameScript, {
     document: { querySelector: (id: string) => elements.get(id), createElement: element },
     location: { pathname: "/play/example" },
-    sessionStorage: { getItem: () => JSON.stringify({ playerId, name: "Tomás", token: "test" }) },
+    sessionStorage: { getItem: (key: string) => storage.get(key), removeItem: (key: string) => storage.delete(key) },
     window: { setTimeout: (poll: () => void) => scheduled.push(poll) },
     AbortSignal,
     Date: { now },
     URLSearchParams,
-    async fetch(url: string) {
+    async fetch(url: string, { headers }: { headers: Record<string, string> }) {
       const path = url.slice("/games/example".length);
+      requests.push({ path, headers: { ...headers } });
       const state = states.get(path) ?? states.get(path === "/lobby" ? "?after=0" : path.replace(/&afterAction=0$/, ""));
-      return { ok: !!state, json: async () => state ?? { error: "Unexpected state request: " + url } };
+      return { ok: !!state && !("error" in state), status: state && "error" in state ? 401 : 200,
+        json: async () => state ?? { error: "Unexpected state request: " + url } };
     },
   });
   const turnOrder = elements.get("#turn-order")!;
@@ -48,7 +52,10 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
   await elements.get("#unlock")!.submit();
   await setImmediate();
   assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
-  return { turnOrder, exploration: elements.get("#exploration")!, readiness: elements.get("#readiness")!, log, status, poll, elements };
+  return {
+    turnOrder, exploration: elements.get("#exploration")!, readiness: elements.get("#readiness")!, log, status, poll, elements,
+    storage, requests,
+  };
 }
 
 const idle = {
@@ -57,6 +64,35 @@ const idle = {
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
   readiness: [{ playerId: "hero_1", ready: false, present: true }],
 };
+
+test("the browser asks for a rotated password without discarding its saved seat", async () => {
+  const next = "?after=0&afterRoll=4&afterAction=0";
+  const states = new Map<string, object>([["?after=0", idle], ["?after=0&afterRoll=0", idle]]);
+  const { elements, poll, requests, status, storage } = await openGame(states);
+  const original = storage.get("/games/example");
+  states.set(next, { code: "invalid_password", error: "Contraseña de la mesa incorrecta." });
+  await poll();
+  assert.equal(elements.get("#unlock")!.hidden, false);
+  assert.equal(elements.get("#game")!.hidden, true);
+  assert.match(elements.get("#error")!.textContent, /Contraseña de la mesa incorrecta/);
+  assert.equal(storage.get("/games/example"), original);
+
+  states.set(next, idle);
+  elements.get("#password")!.value = "new-password";
+  await elements.get("#unlock")!.submit();
+  await setImmediate();
+  assert.equal(elements.get("#unlock")!.hidden, true);
+  assert.equal(elements.get("#game")!.hidden, false);
+  assert.deepEqual(requests.at(-1), { path: next, headers: {
+    Authorization: "Bearer test", "X-Astarion-Password": "new-password", "ngrok-skip-browser-warning": "1",
+  } });
+  assert.match(status.textContent, /Escribí tu acción/);
+
+  states.set(next, { code: "invalid_seat", error: "Supply your player token as a Bearer credential." });
+  await poll();
+  assert.equal(storage.has("/games/example"), false);
+  assert.match(status.textContent, /ya no tiene acceso al asiento/);
+});
 
 test("typed table: a returning seat renders server-confirmed readiness, actions and deadline without duplicates", async () => {
   const state = {
