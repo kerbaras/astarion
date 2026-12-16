@@ -1305,8 +1305,8 @@ test("an idle player cannot block an exploration round", async (t) => {
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
   assert.deepEqual(resolved.narration, [
-    // Beto's action is resolved after the recap that serves it.
-    { cursor: 2, turn: 1, kind: "table", text: "Se agotó el tiempo de exploración. Sin respuesta: Irma.", seq: resolved.rollCursor - 1 },
+    // The notice follows Beto's acceptance record; his action is resolved after the recap that serves it.
+    { cursor: 2, turn: 1, kind: "table", text: "Se agotó el tiempo de exploración. Sin respuesta: Irma.", seq: resolved.actions[0].afterRoll + 1 },
     { cursor: 3, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor - 1 },
   ]);
   assert.deepEqual(resolved.actions, [{ playerId: active.playerId, text: "Busco huellas.", afterNarration: 1, afterRoll: 7 }]);
@@ -2797,6 +2797,44 @@ test("the hosted seed-44 victory tells the T18 rewards and faction consequence",
   assert.match(ending.text, /portal/i);
   for (const hero of ["Tomás", "Lena", "Mira"]) assert.match(ending.text, new RegExp(`${hero} recibe 25 XP y 1 moneda\\.`, "u"));
   assert.match(ending.text, /La facción Druidas se vuelve hostil hacia el grupo\./u);
+});
+
+test("a hosted victory over a relocated threat does not use its original location's ending", async (t) => {
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const model: DmModel = { async generate() { throw new Error("The ending is already in canon"); } };
+  const { create, stop } = await setup(t, model, 2_000, undefined, false, dataDir);
+  const game = await create(2);
+  const hero = await game.join("Lena", "mago");
+  await game.join("Mira", "sanador");
+  await stop();
+
+  const path = join(dataDir, `${game.gameId}.sqlite`);
+  const log = new SqliteCanonLog(path, d20Ruleset);
+  log.transaction((record) => {
+    const context = { sessionId: game.gameId, actor: "dm" };
+    record({ type: "bring_npc_to_party", npcId: "queen", path: ["southern_dungeon", "crossroads"] }, context);
+    record({ type: "start_combat", order: [{ id: hero.playerId, initiative: 20 }, { id: "queen", initiative: 18 }] }, context);
+    record({ type: "kill_npc", npcId: "queen" }, context);
+    record({ type: "grant_xp", playerId: hero.playerId, amount: 25 }, context);
+    record({ type: "end_combat", reason: "party_won" }, context);
+    record({ type: "set_scene", sceneId: "gate" }, context);
+  });
+  log.close();
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'resolving')");
+  db.close();
+
+  const { request } = await setup(t, model, 2_000, undefined, false, dataDir);
+  const state = await poll(() => request(`/games/${game.gameId}`, 200, undefined, hostToken), ({ phase }) => phase === "finished");
+  assert.equal(state.locationId, "crossroads");
+  assert.equal(state.sceneId, "gate");
+  const ending = state.narration.at(-1);
+  assert.equal(ending.kind, "dm");
+  assert.doesNotMatch(ending.text, /calabozo|portal/i);
+  assert.match(ending.text, /Encrucijada/iu);
+  assert.match(ending.text, /Lena recibe 25 XP/iu);
+  assert.match(ending.text, /Druidas se vuelve hostil/iu);
 });
 
 test("Push seed 43 T8: a coordinated three-hero door push rolls with Ayuda", async (t) => {

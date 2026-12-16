@@ -702,15 +702,24 @@ export class MultiplayerGame {
     for (const entry of entries) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
-  #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">, narrateOutcomes = false):
-    Pick<Entry, "kind" | "text"> | undefined {
+  #ending({ party, sceneId, locationId, locations, npcs }:
+    Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId" | "locationId" | "locations" | "npcs">,
+    narrateOutcomes = false): Pick<Entry, "kind" | "text"> | undefined {
     if (!party.some(({ hp }) => hp > 0)) return { kind: "table", text: "El grupo quedó fuera de combate." };
     const beat = findBeat(this.#dm.campaign, sceneId);
     if (beat?.terminal) {
-      const closing = beat.closingNarration ?? "El grupo llegó al final de la aventura.";
+      const relocatedThreat = beat.entryConditions.some((condition) => {
+        if (typeof condition === "string") return false;
+        const npc = npcs.find(({ id }) => id === condition.npcId);
+        const authored = this.#dm.campaign.npcs.find(({ id }) => id === condition.npcId);
+        return npc?.appeared && !npc.alive && npc.locationId === locationId && authored?.locationId !== locationId;
+      });
+      const location = relocatedThreat && locations.find(({ id }) => id === locationId);
+      const closing = location ? `El grupo vence en ${location.name}.`
+        : beat.closingNarration ?? "El grupo llegó al final de la aventura.";
       const outcomes = narrateOutcomes ? describeVictoryOutcomes(this.#store.read(), this.id, sceneId) : [];
       return {
-        kind: beat.closingNarration || outcomes.length ? "dm" : "table",
+        kind: location || beat.closingNarration || outcomes.length ? "dm" : "table",
         text: [closing, outcomes.join(" ")].filter(Boolean).join("\n\n"),
       };
     }
