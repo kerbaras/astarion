@@ -864,6 +864,12 @@ export class MultiplayerGame {
       } else if (pending.status === "pending" && reply === undefined) {
         this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
         this.#store.record({ type: "cancel_roll", rollId: journal.suspendedRollId }, this.#context);
+        const afterCancel = replay(this.#store.read());
+        const openActions = [...afterCancel.party.keys()].flatMap((playerId) => {
+          const open = openAction(afterCancel, playerId);
+          return open ? [{ actionId: open.actionId, playerId }] : [];
+        });
+        this.#settle(openActions, (actionId) => ({ type: "reject_action", actionId, reason: "roll_cancelled" }));
         journal.suspendedRollId = undefined;
         return "done";
       } else {

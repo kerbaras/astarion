@@ -233,7 +233,7 @@ export function buildPlanContext(
     maxHp: hero.maxHp,
     mp: hero.mp,
     maxMp: hero.maxMp,
-    zone: hero.zone,
+    zone: scene?.positions.get(hero.id) ?? hero.zone,
     caido: hero.caido,
     conditions: hero.conditions.map(({ kind }) => kind),
     weapons: hero.inventory.weapons.map((id) => ({ id, name: WEAPONS[id].name, range: WEAPONS[id].maxRange })),

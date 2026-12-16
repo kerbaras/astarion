@@ -502,6 +502,21 @@ function adjudicateIntent(
           if (intent.targetId && !resolveCombatant(state, sessionId, intent.targetId)) {
             return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId) };
           }
+          const currentZone = scene.positions.get(intent.actor) ?? actor.sheet.zone;
+          const targetZone = intent.zone ?? currentZone;
+          if (!inCombat && action === "step" && targetZone === currentZone && !intent.targetId) {
+            return {
+              result: {
+                intentId: intent.id,
+                kind: intent.kind,
+                actor: intent.actor,
+                status: "applied",
+                eventSeqs: [],
+                summary: `Movimiento local dentro de ${scene.name} sin abandonar el lugar.`,
+                spentAction: false,
+              },
+            };
+          }
           const command: Command = action === "stand_up"
             ? {
               type: "move_local",
@@ -515,7 +530,7 @@ function adjudicateIntent(
               sceneId: scene.id,
               actorId: intent.actor,
               action: "step",
-              targetZone: intent.zone ?? actor.sheet.zone,
+              targetZone,
               ...(intent.targetId && { targetId: intent.targetId }),
               cause: { sourceId: intent.actor },
             };
