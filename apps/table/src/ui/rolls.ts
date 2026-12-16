@@ -11,7 +11,7 @@ export function rollMath({ rolls, mode = "normal", terms, modifier, total }: Rol
   const bonus = terms?.length
     ? terms.map(({ label, value }) => term(label, value)).join("")
     : modifier === 0 ? "" : ` ${modifier < 0 ? "−" : "+"} ${Math.abs(modifier)}`;
-  return bonus || rolls.length > 1 ? `${dice}${bonus} = ${total}` : dice;
+  return bonus || dice.includes("+") ? `${dice}${bonus} = ${total}` : dice;
 }
 
 /** Adds the die type when there is nothing to add up: "d20 · 8". */
