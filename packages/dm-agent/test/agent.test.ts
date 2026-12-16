@@ -2055,6 +2055,28 @@ test("a refused improvisation in a shared combat opening is narrated only in-sto
   assert.doesNotMatch(narration, /maniobra de|no encontrás una oportunidad|podés intentar otra táctica/i);
 });
 
+test("chronological opening fallback still reports a refused maneuver when it drops the draft", async () => {
+  using log = guerrerosAtTheQueen(5);
+  const brain = new Script([
+    call("rest", { playerId: "beto", restKind: "corto" }),
+    call("combat_move", { actorId: "tomas", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "queen" }),
+    call("dodge", { actorId: "tomas" }),
+    call("improvise", {
+      actorId: "beto", targetId: "queen", id: "quemar_raices", name: "Quemar raíces", target: "enemy", roll: "none",
+    }),
+    say(""),
+  ]);
+  const narrator = new Script([say("[[beto]] hace un descanso corto y recupera parte de su vida. [[tomas]] se pone en guardia. [[beto]] no logra encender las raíces húmedas.")]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "beto", text: "Descanso y luego intento prender fuego a las raíces." }, { playerId: "tomas", text: "Me acerco a la Reina Druida y me pongo en guardia." }],
+  }, (tool, result) => results.push([tool.name, result.ok]));
+  assert.deepEqual(results, [["rest", true], ["start_combat", true], ["combat_move", true], ["dodge", true], ["improvise", false], ["next_turn", true]]);
+  assert.match(narration, /Beto hace un descanso corto y recupera 5 de vida\. Tomás se acerca a Reina Druida\. Tomás se prepara para esquivar\./u);
+  assert.doesNotMatch(narration, /encender las raíces húmedas/u);
+  assert.match(narration, /Beto no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u);
+});
+
 test("a refused opening improvisation has an in-story fallback when the draft echoes boilerplate", async () => {
   using log = guerrerosAtTheQueen();
   const echo = say("maniobra de [[tomas]]: no encontrás una oportunidad para esa maniobra. podés intentar otra táctica. [[beto]] se mantiene alerta.");
