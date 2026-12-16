@@ -27,7 +27,8 @@ class RollNeeded {
 const canonical = (request: RollRequest): RollRequest => JSON.parse(JSON.stringify(rollRequestSchema.parse(request)));
 
 function sameRule(a: RuleRequest, b: RuleRequest) {
-  return a.action === b.action && isDeepStrictEqual(a.args, b.args) && isDeepStrictEqual(a.manual ?? [], b.manual ?? []);
+  return a.action === b.action && a.revision === b.revision && isDeepStrictEqual(a.args, b.args)
+    && isDeepStrictEqual(a.manual ?? [], b.manual ?? []);
 }
 
 export function answeredRolls(state: Projection, rule: RuleRequest): RollRecord[] {
@@ -71,7 +72,7 @@ export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rul
   };
   let outcome: JsonValue;
   try {
-    outcome = ruleset.resolve({ action: rule.action, args: rule.args }, dice);
+    outcome = ruleset.resolve({ action: rule.action, args: rule.args }, dice, rule.revision ?? 0);
   } catch (error) {
     if (error instanceof RollNeeded) return { kind: "roll_needed", request: error.request };
     throw error;

@@ -7,5 +7,6 @@ type RulesetRef = CampaignPackage["ruleset"];
 
 export interface Ruleset<Proposal extends JsonValue = JsonValue, Outcome extends JsonValue = JsonValue>
   extends Readonly<RulesetRef> {
-  resolve(proposal: Proposal, dice: Dice): Outcome;
+  revisionFor?(action: string): number | undefined;
+  resolve(proposal: Proposal, dice: Dice, recordedRevision?: number): Outcome;
 }
