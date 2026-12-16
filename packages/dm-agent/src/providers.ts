@@ -1,3 +1,4 @@
+import { withActionIntentCheck } from "./model.js";
 import type { DmModel, ToolCall } from "./model.js";
 
 async function request(url: string, headers: Record<string, string>, body: object, provider: string) {
@@ -19,7 +20,7 @@ export const defaultGeminiModel = "gemini-3.1-flash-lite";
 export const defaultOpenAiModel = "gpt-4.1-mini";
 
 export function gemini(key: string, model = defaultGeminiModel): DmModel {
-  return {
+  return withActionIntentCheck({
     async generate(system, messages, tools) {
       const contents: { role: string; parts: unknown[] }[] = [];
       for (const message of messages) {
@@ -66,7 +67,7 @@ export function gemini(key: string, model = defaultGeminiModel): DmModel {
         } }),
       };
     },
-  };
+  });
 }
 
 type OpenAiMessage = { content: string | null; refusal?: string; tool_calls?: {
@@ -74,7 +75,7 @@ type OpenAiMessage = { content: string | null; refusal?: string; tool_calls?: {
 }[] };
 
 export function openai(key: string, model = defaultOpenAiModel): DmModel {
-  return {
+  return withActionIntentCheck({
     async generate(system, messages, tools) {
       const data = await request("https://api.openai.com/v1/chat/completions", { Authorization: `Bearer ${key}` }, {
         model, max_completion_tokens: 800,
@@ -102,5 +103,5 @@ export function openai(key: string, model = defaultOpenAiModel): DmModel {
         } }),
       };
     },
-  };
+  });
 }

@@ -98,6 +98,7 @@ export async function runSession(
   path: string, seed: number, dmModel: DmModel, playerModel: DmModel, turnCap = 60, usage = createSessionUsage(),
 ) {
   const wrap = (model: DmModel, bucket: Usage): DmModel => ({
+    ...model,
     async generate(...args) {
       const reply = await model.generate(...args);
       collect(bucket, reply);
@@ -109,7 +110,7 @@ export async function runSession(
   const context = { sessionId: "sim", actor: "dm" };
   const setup = { ...context, actor: "setup" };
   let guardRepairs: string[] = [];
-  const auditedDm: DmModel = { async generate(system, messages, tools) {
+  const auditedDm: DmModel = { ...dmModel, async generate(system, messages, tools) {
     const last = messages.at(-1);
     if (last?.role === "user") {
       if (last.text.startsWith("Reescribí la narración")) guardRepairs.push(last.text);

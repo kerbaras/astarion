@@ -15,6 +15,8 @@ import { parseCampaignPackage } from "@astarion/package-schema";
 import { guardNarration } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
+import { withActionIntentCheck } from "../src/model.js";
+import type { ActionIntent } from "../src/model.js";
 import { startTextSession, textSnapshot } from "../src/text-session.js";
 
 const campaign = parseCampaignPackage(JSON.parse(readFileSync(
@@ -882,18 +884,19 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
 
 function queenAtRange(
   heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42, queenHp?: number,
-  path?: string,
+  healer = false, path?: string,
 ) {
   const log = disposableD20Log(path);
   log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   const created = d20Ruleset.resolve({
-    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
-    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
-    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+    kind: "create_character", id: "ana", name: healer ? "Mira" : "Ana", job: healer ? "sanador" : "guerrero",
+    stats: healer ? { FUE: -1, AGI: 0, PER: 2, INT: 3, VIT: 1 } : { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: healer ? ["medicina", "persuadir", "percibir"] : ["atletismo", "percibir", "supervivencia"],
+    startingWeapon: healer ? "maza" : "mandoble",
   }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
-  const hero = { ...created.character, zone: heroZone };
+  const hero = { ...created.character, zone: heroZone, hp: created.character.hp - (healer ? 5 : 0) };
   const queen = {
     ...createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone }),
     ...(queenHp && { hp: queenHp }),
@@ -1431,12 +1434,190 @@ const torch = {
 const resolvedRule = (log: { read(): readonly CanonEvent[] }, action: string) =>
   log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === action);
 
+for (const [abilityId, targetId, routedName] of [["curar", "ana", "use_skill"], ["atacar", "queen", "attack"]] as const) {
+  test(`the sacred-ash declaration rejects ${abilityId} before committing, then resolves the improvised action`, async () => {
+    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, 20, true);
+    const declaration = "Le arrojo un puñado de ceniza sagrada a los ojos de la Reina Druida para cegarla y dejarla vulnerable.";
+    const checked: ActionIntent[] = [];
+    const script = new Script([
+      call("act", { actorId: "ana", abilityId, targetId }),
+      call("improvise", {
+        actorId: "ana", targetId, id: "otra_maniobra", name: "Golpe con maza", target: "enemy",
+        roll: "attack", damage: "leve",
+      }),
+      call("improvise", {
+        actorId: "ana", targetId: "queen", id: "ceniza_sagrada", name: "Ceniza sagrada", target: "enemy",
+        roll: "check", stat: "AGI", difficulty: "media", condition: "aturdido",
+      }),
+      say("la ceniza le nubla la vista a la [[queen]]."),
+    ]);
+    const verifier = withActionIntentCheck({
+      async generate(_system, messages, tools) {
+        assert.equal(tools.length, 0);
+        const input = messages[0];
+        assert.equal(input.role, "user");
+        checked.push(JSON.parse(input.text));
+        return say(checked.at(-1)?.maneuver.id === "ceniza_sagrada" ? "SÍ" : "NO");
+      },
+    });
+    const model = Object.assign(script, { verifyActionIntent: verifier.verifyActionIntent?.bind(verifier) });
+    const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+    const turn = { ...player, mode: "combate", autoAdvanceCombat: true, manualRolls: true } as const;
+    const prompt = await dm.turn({ ...turn, text: declaration });
+    const pending = log.read().find(({ type }) => type === "roll_requested");
+    assert.ok(pending?.type === "roll_requested", prompt);
+    assert.equal(pending.payload.pending.action, "improvise", prompt);
+    assert.equal((pending.payload.pending.args.improvisation as { id?: string })?.id, "ceniza_sagrada");
+    assert.equal(resolvedRule(log, routedName), undefined);
+    const narration = await dm.turn({ ...turn, text: "/tirar 18" });
+    const event = resolvedRule(log, "improvise");
+    assert.equal(event?.type, "rule_resolved");
+    assert.match(narration, /ceniza sagrada/i);
+    assert.equal(checked.length, 3);
+    assert.deepEqual([checked[0].declaration, checked[0].maneuver.id, checked[0].target?.id], [declaration, abilityId, targetId]);
+    const rejection = model.prompts[1].messages.at(-1);
+    assert.equal(rejection?.role, "tool");
+    assert.match(JSON.stringify(rejection.result), /improvise/u);
+  });
+}
+
+test("an improvisation with a fitting name and target is checked against its actual effects", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, 20, true);
+  const args = { actorId: "ana", targetId: "queen", id: "ceniza", name: "Cegar con ceniza", target: "enemy" };
+  const model = Object.assign(new Script([
+    call("improvise", { ...args, roll: "attack", damage: "leve" }),
+    call("improvise", { ...args, roll: "check", stat: "AGI", difficulty: "media", condition: "aturdido" }),
+    say("la ceniza le nubla la vista."),
+  ]), {
+    async verifyActionIntent({ maneuver }: ActionIntent) {
+      return !("damage" in maneuver && maneuver.damage === "leve");
+    },
+  });
+  const results: boolean[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Tiro ceniza a los ojos de la Reina Druida para cegarla.",
+  }, (tool, result) => { if (tool.name === "improvise") results.push(result.ok); });
+  assert.deepEqual(results, [false, true]);
+  assert.ok(resolvedRule(log, "improvise"));
+});
+
+test("a matching named preset still resolves normally", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, 20, true);
+  const script = new Script([
+    call("act", { actorId: "ana", abilityId: "curar", targetId: "ana" }), say("la plegaria resuena."),
+  ]);
+  const verifier = withActionIntentCheck({
+    async generate(_system, messages) {
+      const input = messages[0];
+      assert.equal(input.role, "user");
+      const intent: ActionIntent = JSON.parse(input.text);
+      return say(intent.maneuver.id === "curar" && intent.target?.id === "ana" ? "SÍ" : "NO");
+    },
+  });
+  const model = Object.assign(script, { verifyActionIntent: verifier.verifyActionIntent?.bind(verifier) });
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Uso Curar sobre mí misma.",
+  });
+  assert.ok(resolvedRule(log, "use_skill"));
+  assert.match(narration, /Curar/u);
+});
+
+for (const [scenario, declaration, verifyCalls] of [
+  ["there is no declaration", "", 0],
+  ["the provider throws", "Ataco con mi mandoble.", 1],
+  ["the verifier gives no definite answer", "Ataco con mi mandoble.", 1],
+] as const) {
+  test(`the intent check fails open when ${scenario}`, async () => {
+    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+    let verifications = 0;
+    const verifier = withActionIntentCheck({
+      async generate() {
+        verifications++;
+        if (scenario === "the provider throws") throw new Error("Gemini: HTTP 503");
+        return say("No estoy seguro.");
+      },
+    });
+    const script = new Script([call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }), say("golpeás.")]);
+    const model = Object.assign(script, { verifyActionIntent: verifier.verifyActionIntent?.bind(verifier) });
+    await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+      ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+    });
+    assert.ok(resolvedRule(log, "attack"));
+    assert.equal(verifications, verifyCalls);
+  });
+}
+
+test("an overlong improvisation name returns actionable feedback for retrying the same maneuver", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44);
+  const declaration = "Agito mi capa a la distancia como una silueta fantasmal para asustar a la Reina Druida.";
+  const args = {
+    actorId: "ana", targetId: "queen", id: "asustar_reina", target: "enemy", range: "cerca",
+    condition: "asustado", roll: "check", stat: "INT",
+  };
+  const model = Object.assign(new Script([
+    call("improvise", { ...args, name: "agitar la capa como una silueta fantasmal para asustar a la reina druida" }),
+    call("improvise", { ...args, name: "Agitar la capa para asustar", difficulty: "media" }),
+    say("agitás la capa."),
+  ]), { async verifyActionIntent() { return true; } });
+  const rejections: string[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+  }, (_, result) => { if (!result.ok) rejections.push(result.error); });
+  assert.match(rejections[0], /expected string to have <=60 characters/u);
+  const feedback = model.prompts[1].messages.at(-1);
+  assert.equal(feedback?.role, "tool");
+  assert.match(JSON.stringify(feedback.result), /name.*60.*stat.*difficulty/u);
+  assert.ok(resolvedRule(log, "improvise"));
+});
+
 const refusedOpening = call("improvise", {
   actorId: "tomas", targetId: "queen", id: "quemar_raices", name: "Quemar raíces", target: "enemy", roll: "none",
 });
+
+test("the opening fallback does not queue a weapon attack rejected by the intent check", async () => {
+  using log = guerrerosAtTheQueen();
+  const declaration = "Cargo contra la Reina Druida. No, mejor le tiro ceniza a los ojos para cegarla.";
+  const model = Object.assign(new Script([
+    call("act", { actorId: "tomas", abilityId: "atacar", targetId: "queen" }),
+    say("[[tomas]] prepara la ceniza."), say("[[tomas]] prepara la ceniza."),
+  ]), {
+    async verifyActionIntent(intent: ActionIntent) {
+      return intent.declaration !== declaration || intent.maneuver.id !== "atacar";
+    },
+  });
+  const attacks: boolean[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "tomas", text: declaration }],
+  }, (tool, result) => { if (tool.name === "attack") attacks.push(result.ok); });
+  assert.deepEqual(attacks, [false]);
+  assert.equal(resolvedRule(log, "start_combat"), undefined);
+});
+
 const facingTheQueen = {
   actions: [{ playerId: "tomas", text: "Intento prender fuego a las raíces." }, { playerId: "beto", text: "Me mantengo alerta." }],
 };
+
+test("an incomplete improvised check gets tool feedback before combat opens", async () => {
+  using log = guerrerosAtTheQueen();
+  const args = {
+    actorId: "tomas", targetId: "queen", id: "ceniza", name: "Cegar con ceniza", target: "enemy",
+    range: "lejos", roll: "check", condition: "aturdido",
+  };
+  const model = new Script([
+    call("improvise", args),
+    call("improvise", { ...args, stat: "AGI", difficulty: "media" }),
+    say(""), say("[[tomas]] arroja ceniza a los ojos de la [[queen]]."),
+  ]);
+  const results: [string, boolean][] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "tomas", text: "Tiro ceniza a los ojos de la Reina Druida para cegarla." }],
+  }, (tool, result) => { results.push([tool.name, result.ok]); });
+  assert.deepEqual(results.slice(0, 3), [["improvise", false], ["start_combat", true], ["improvise", true]]);
+  const feedback = model.prompts[1].messages.at(-1);
+  assert.equal(feedback?.role, "tool");
+  assert.match(JSON.stringify(feedback.result), /stat y difficulty.*misma maniobra/u);
+  assert.ok(resolvedRule(log, "improvise"));
+});
 
 test("a refused improvisation in a shared combat opening is narrated only in-story", async () => {
   using log = guerrerosAtTheQueen();
@@ -1614,7 +1795,7 @@ test("an answered roll rolls back if the consuming rule cannot be saved", async 
   const answer = { ...checkTurn, text: "/tirar 15" };
   let rollId: string;
   {
-    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52, undefined, path);
+    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52, undefined, false, path);
     const dm = new DmAgent(new Script([check()]), log, d20Campaign, context, d20Ruleset);
     await dm.turn(checkTurn);
     const requested = log.read().at(-1);
