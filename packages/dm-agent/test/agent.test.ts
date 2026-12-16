@@ -1921,6 +1921,25 @@ test("a status question accompanying a refused flight keeps the refusal and the 
   assert.deepEqual(log.read(), events);
 });
 
+test("a status report leaves room to retry a declared step proposed to the wrong zone", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const brain = new Script([
+    { calls: [
+      { id: "status", name: "report_status", args: { heroId: "ana", fields: ["mp"] } },
+      { id: "wrong-step", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+    ] },
+    say(""),
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" }),
+    say("las ramas crujen."),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Doy un paso a cuerpo a cuerpo. ¿Cuánto maná me queda?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná/u);
+  assert.ok(brain.prompts[2].messages.some((message) => message.role === "user" && message.text.includes("Todavía quedan acciones")));
+  assert.ok(resolvedRule(log, "move"));
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].zone, "cuerpo_a_cuerpo");
+});
+
 test("a status report in the same batch reads health at its position relative to a rest", async () => {
   for (const restFirst of [true, false]) {
     using log = guerrerosAtTheQueen(5);

@@ -1346,7 +1346,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           continue;
         }
       }
-      if (statusOnly(reply.text)) {
+      if (statusOnly(reply.text) && (!requestedZone || actionReminder || narrationOnly)) {
         const checked = reply.text?.trim() ? checkNarration(reply.text) : undefined;
         return completeTurn(checked?.text ?? "", checked, false, true);
       }
