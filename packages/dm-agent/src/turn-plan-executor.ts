@@ -757,8 +757,12 @@ function adjudicateIntent(
           }
           const action = intent.moveAction ?? "step";
           const engage = action === "engage";
+          const disengage = action === "disengage";
+          if (disengage && !inCombat) {
+            return { result: reject(intent, "combat_restriction", "Solo podés destrabarte durante un combate.", state, sessionId) };
+          }
           const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
-          const approached = intent.targetId && !target && !engage
+          const approached = intent.targetId && !target && action === "step"
             ? scene.npcs.get(intent.targetId) : undefined;
           if (approached && approached.disposition !== DEFEATED) {
             return {
@@ -779,7 +783,7 @@ function adjudicateIntent(
           }
           const currentZone = scene.positions.get(intent.actor) ?? actor.sheet.zone;
           const anchorZone = target && (scene.positions.get(target.sheet.id) ?? target.sheet.zone);
-          const nextBand = anchorZone === undefined ? currentZone
+          const nextBand = anchorZone === undefined ? (disengage ? "cerca" : currentZone)
             : ZONES[ZONE_ORDER[currentZone] + Math.sign(ZONE_ORDER[anchorZone] - ZONE_ORDER[currentZone])];
           const committed = recordIdempotent.previous(intent.id, "move-local");
           const step = committed?.type === "local_moved" && committed.payload.action === "step" ? committed.payload : undefined;
@@ -790,6 +794,9 @@ function adjudicateIntent(
           }
           if (sameBand && target && combat && combat.actor !== intent.actor) {
             return { result: reject(intent, "invalid_timing", "No es su turno de moverse.", state, sessionId) };
+          }
+          if (sameBand && inCombat && !target) {
+            return { result: reject(intent, "rule_rejected", "Elegí otra posición.", state, sessionId) };
           }
           if (sameBand && !inCombat) {
             return {
@@ -806,11 +813,7 @@ function adjudicateIntent(
             };
           }
           const engagementTarget = step ? step.targetId : engage ? target?.sheet.id : undefined;
-          const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
-          const retreatBesideAlly = targetZone === "cerca" && targetZone === anchorZone
-            && target?.actorKind === actor.actorKind && engagements
-            && (engagements.has(intent.actor) || [...engagements.values()].includes(intent.actor));
-          const reposition = step ? step.reposition : sameBand && inCombat && target && !retreatBesideAlly;
+          const reposition = step ? step.reposition : sameBand && inCombat;
           const command: Command = action === "stand_up"
             ? {
               type: "move_local",

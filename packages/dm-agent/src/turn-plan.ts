@@ -91,7 +91,7 @@ export const turnPlanIntentSchema = z.strictObject({
   carryId: idSchema.optional(),
   destinationId: idSchema.optional(),
   zone: zoneSchema.optional(),
-  moveAction: z.enum(["step", "stand_up", "engage"]).optional(),
+  moveAction: z.enum(["step", "stand_up", "engage", "disengage"]).optional(),
   restKind: z.enum(["corto", "largo"]).optional(),
   stat: statSchema.optional(),
   question: z.string().trim().min(1).max(400).optional(),
@@ -209,6 +209,7 @@ Reglas estrictas:
 - Posturas y apoyo: no omitas las declaraciones claras que no requieren tirar. Usá kind:"support" con supportAction:"cover" para cubrir al grupo, "guard" para montar guardia o mantenerse cerca protegiendo a alguien, "watch" para hacer de vigía, "listen" para ponerse a escuchar y "assist" para apoyar una maniobra sin una Ayuda autorizada. Conservá el detalle declarado en span. No son ataques, Esquivar ni maniobras que cambien el estado del lugar. En combate, "me cubro de los bastonazos" o esquivar para protegerse a sí mismo es kind:"defend".
   - "Me quedo cerca de Mara" o "me quedo junto a la reja con el mandoble listo" son "guard": incluí el targetId de Mara o el featureId de la reja. "Me pongo junto a Mara" sí declara un movimiento.
 - Posición en combate: si dice que se pone junto a un aliado o que avanza un tramo hacia un enemigo, usá kind:"move_local", moveAction:"step" y targetId como referencia (zone opcional; sin zone, el motor da un paso hacia esa referencia). Esto no traba combate, incluso en la misma zona. Solo si explícitamente busca trabarse cuerpo a cuerpo con un enemigo, usá moveAction:"engage" con ese targetId. Si se queda donde ya está para cubrir o vigilar, es support, no un movimiento obligatorio.
+  - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va. heldDepartures son los viajes que el turno anterior dejó esperando al grupo: si un jugador dice que va o sigue a ese líder ("voy con Ana", "vamos con ella"), usá la routeId de ese líder aunque haya varias salidas abiertas.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.

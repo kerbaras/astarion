@@ -1427,8 +1427,9 @@ test("same-band positioning beside an ally spends movement before an out-of-rang
   assert.equal(rules("act").length, 0);
 });
 
-test("retreating beside an ally at Cerca breaks an existing melee engagement without Huir", (t) => {
-  const { store, ctx, state, play, combat } = combatTable(t);
+function engagedAtCerca(t: TestContext) {
+  const table = combatTable(t);
+  const { store, ctx, state } = table;
   const record = (command: Command) => store.record(command, ctx);
   const guard = createMonster("E", { id: "guard", name: "Sereno", zone: "cuerpo_a_cuerpo" });
   record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
@@ -1446,13 +1447,35 @@ test("retreating beside an ally at Cerca breaks an existing melee engagement wit
   assert.equal(fight().engagements.get("guard"), "ana");
   assert.equal(fight().positions.get("ana") ?? state().party.get("ana")?.sheet.zone, "cerca");
   assert.equal(fight().positions.get("bea") ?? state().party.get("bea")?.sheet.zone, "cerca");
+  return { ...table, fight };
+}
 
-  const execution = play("ana", { kind: "move_local", targetId: "bea" }, "Retrocedo junto a Bea");
+test("retreating beside an ally at Cerca breaks an existing melee engagement without Huir", (t) => {
+  const { play, fight, combat } = engagedAtCerca(t);
+  const execution = play("ana", { kind: "move_local", moveAction: "disengage", targetId: "bea" }, "Retrocedo junto a Bea");
   assert.equal(execution.results[0].status, "applied");
   assert.equal(fight().engagements.has("guard"), false);
   assert.equal(fight().positions.get("ana"), "cerca");
   assert.equal(fight().moved, true);
   assert.equal(combat()?.actor, "ana", "this spends movement, not the action or combat turn");
+});
+
+test("stepping beside an ally at Cerca without retreating preserves an engaged melee attack", (t) => {
+  const { store, ctx, state, rules } = engagedAtCerca(t);
+  const sequence = state().seq;
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence,
+    inputs: [{ seat: "ana", text: "Me pongo junto a Bea y ataco al Sereno" }],
+    intents: [
+      { id: "step", actor: "ana", kind: "move_local", targetId: "bea", span: "Me pongo junto a Bea" },
+      { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: "ataco al Sereno", dependsOn: ["step"] },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  assert.ok(rules("act").some(({ payload }) => payload.args.actorId === "ana" && payload.args.targetId === "guard"));
+  const heroMoves = store.read().filter((event) =>
+    event.seq > sequence && event.type === "local_moved" && event.payload.actorId === "ana");
+  assert.equal(heroMoves.length, 1);
 });
 
 test("a step toward a distant enemy moves one band without engaging", (t) => {
