@@ -25,7 +25,8 @@ export function DiceTray({ request: pending, onRoll, onClose }: Props) {
   const [result, setResult] = useState<DieRoll | null>(null);
   const [rolling, setRolling] = useState(false);
   const [motion, setMotion] = useState<"unknown" | "on" | "off">(motionSupported() ? "unknown" : "off");
-  const timers = useRef<number[]>([]);
+  const landing = useRef<number | undefined>(undefined);
+  const flicker = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!pending || pending.id === request?.id) return;
@@ -36,28 +37,33 @@ export function DiceTray({ request: pending, onRoll, onClose }: Props) {
     setFace(null);
   }, [pending, request]);
 
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  useEffect(() => () => {
+    clearTimeout(landing.current);
+    clearInterval(flicker.current);
+  }, []);
+
+  // A requested roll is answered once; the DM keeps the first result.
+  const locked = rolling || Boolean(request && result);
 
   const roll = () => {
-    if (rolling) return;
+    if (locked) return;
     const final = rollDice(sides, 1, modifier);
+    // Publish now: the tumble is cosmetic, and closing the tray must not lose the roll.
+    void onRoll(final, request?.id);
     setRolling(true);
     setResult(null);
     navigator.vibrate?.([25, 40, 25]);
-    const flicker = window.setInterval(() => setFace(rollDice(sides).total), FLICKER_MS);
-    timers.current.push(
-      window.setTimeout(() => {
-        clearInterval(flicker);
-        setFace(final.rolls[0]);
-        setResult(final);
-        setRolling(false);
-        navigator.vibrate?.(final.sides === 20 && (final.rolls[0] === 20 || final.rolls[0] === 1) ? [60, 50, 120] : 45);
-        void onRoll(final, request?.id);
-      }, TUMBLE_MS),
-    );
+    flicker.current = window.setInterval(() => setFace(rollDice(sides).total), FLICKER_MS);
+    landing.current = window.setTimeout(() => {
+      clearInterval(flicker.current);
+      setFace(final.rolls[0]);
+      setResult(final);
+      setRolling(false);
+      navigator.vibrate?.(final.sides === 20 && (final.rolls[0] === 20 || final.rolls[0] === 1) ? [60, 50, 120] : 45);
+    }, TUMBLE_MS);
   };
 
-  useShake(motion === "on" && !rolling, roll);
+  useShake(motion === "on" && !locked, roll);
 
   const enableMotion = async () => setMotion((await requestMotion()) ? "on" : "off");
   useEffect(() => {
@@ -97,6 +103,7 @@ export function DiceTray({ request: pending, onRoll, onClose }: Props) {
           type="button"
           className={`die-stage${rolling ? " rolling" : ""}${natural === sides && sides === 20 ? " crit" : ""}${natural === 1 && sides === 20 && result ? " fumble" : ""}${outcome ? ` ${outcome}` : ""}`}
           onClick={roll}
+          disabled={locked}
           aria-label={`Tirar d${sides}`}
         >
           <DieGlyph sides={sides} value={face ?? `d${sides}`} className="big" />
