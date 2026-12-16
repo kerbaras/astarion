@@ -8,6 +8,7 @@ import { resolveD20Tool } from "./d20.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { findBeat } from "./spine.js";
+import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { loadDemoCampaign } from "./text-session.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
@@ -121,9 +122,7 @@ export class MultiplayerGame {
     return createHmac("sha256", this.#tokenKey).update(playerId).digest("hex");
   }
 
-  #view() {
-    const events = this.#store.read();
-    const state = replay(events);
+  #view(events = this.#store.read(), state = replay(events)) {
     return {
       ...d20Canon(state, events, this.id, this.#dm.campaign),
       locationId: state.world.partyLocationId,
@@ -173,13 +172,17 @@ export class MultiplayerGame {
     }
   }
 
-  state(cursor: number) {
-    const view = this.#view();
+  state(cursor: number, afterRoll: number) {
+    const events = this.#store.read();
+    const state = replay(events);
+    const view = this.#view(events, state);
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
       eligible: this.#phase === "waiting" ? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
       ...view, cursor: this.#entries.length, narration: this.#entries.slice(cursor),
+      turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
+      rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
     };
   }
 

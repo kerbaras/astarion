@@ -10,6 +10,7 @@ export const MIN_LEVEL = 1;
 export const MAX_LEVEL = 10;
 export const MAX_INVENTORY_SLOTS = 10;
 export const CONSUMABLE_STACK_SIZE = 3;
+export const DEATH_SAVE_DC = 10;
 
 export const DIFFICULTIES = {
   facil: 8,

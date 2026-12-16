@@ -18,12 +18,14 @@ Players set BASE to this URL and GAME to the gameId supplied by your host.
 
   curl -s "$BASE/games/$GAME/join" -H 'Content-Type: application/json' \\
     -d '{"name":"Mira","job":"sanador","gender":"femenino"}'
-  curl -s "$BASE/games/$GAME?after=0"
+  curl -s "$BASE/games/$GAME?after=0&afterRoll=0"
   curl -s "$BASE/games/$GAME/actions" -H "Authorization: Bearer $TOKEN" \\
     -H 'Content-Type: application/json' -d '{"turn":1,"text":"Busco huellas en el sendero."}'
 
 Choose guerrero, asesino, mago or sanador (optional gender: femenino, masculino or neutro). Keep your token private; it lets you act as your playerId.
 Poll every 2–5 seconds with after set to the last cursor you received (initially 0).
+turnOrder.text shows who acts now, who's next, and the initiative order.
+rollResults contains recorded rolls and outcomes; pass the last rollCursor as afterRoll (initially 0).
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
@@ -201,7 +203,10 @@ export function createGameServer(model: DmModel, options: {
           const after = url.searchParams.get("after") ?? "0";
           const cursor = Number(after);
           if (!/^\d+$/.test(after) || !Number.isSafeInteger(cursor)) throw new GameError(400, "Invalid after cursor.");
-          return send(response, 200, game.state(cursor));
+          const afterRoll = url.searchParams.get("afterRoll") ?? "0";
+          const rollCursor = Number(afterRoll);
+          if (!/^\d+$/.test(afterRoll) || !Number.isSafeInteger(rollCursor)) throw new GameError(400, "Invalid afterRoll cursor.");
+          return send(response, 200, game.state(cursor, rollCursor));
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);
