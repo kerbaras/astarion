@@ -847,9 +847,11 @@ export function buildSceneOutcome(params: {
     transitions?.some(({ from }) => from === state))
     ? `invitation:${JSON.stringify([sceneVisit, baseInvitation.question, baseInvitation.choices])}`
     : undefined;
+  const addressedTo = invitedId && nameOf(invitedId);
   const invitation = !baseInvitation ? null : invitationKey && deliveredKeys.has(invitationKey)
-    ? (beats.length ? null : { question: "¿Qué quieren hacer ahora?", choices: [] })
-    : { ...baseInvitation, choices: choices ?? [], ...(invitedId && { addressedTo: nameOf(invitedId) }) };
+    ? addressedTo ? { question: "¿Qué hacés ahora?", choices: [], addressedTo }
+      : beats.length ? null : { question: "¿Qué quieren hacer ahora?", choices: [] }
+    : { ...baseInvitation, choices: choices ?? [], ...(addressedTo && { addressedTo }) };
   const invitationGuidance = !departure && invitation && [...scene?.features.values() ?? []].flatMap((feature) =>
     (feature.transitions ?? []).filter(({ from, action }) => from === feature.state && invitation.choices.includes(action))
       .map(({ id, action }) => ({ choice: action, key: guidanceKey(feature, id) })));
@@ -892,13 +894,14 @@ export function withheldNames(state: Projection, sessionId: string): string[] {
 /** Deterministic recap of the outcome with concrete choices; used when the narrator cannot be trusted. */
 export function renderSceneOutcome(outcome: SceneOutcome): string {
   const motif = outcome.motifs[0];
+  const invitation = outcome.invitation;
+  const prompt = invitation && [invitation.addressedTo, invitation.question].filter(Boolean).join(", ");
   return [
     motif && sentence(motif.text),
     ...outcome.beats.map(({ fact, frame, alternatives }) => [
       fact, frame, alternatives?.length && `Alternativas: ${alternatives.join("; ")}.`,
     ].filter(Boolean).join(" ")),
-    outcome.invitation && (outcome.invitation.choices.length
-      ? `${outcome.invitation.question} Opciones: ${outcome.invitation.choices.join("; ")}.` : outcome.invitation.question),
+    invitation && (invitation.choices.length ? `${prompt} Opciones: ${invitation.choices.join("; ")}.` : prompt),
   ].filter(Boolean).join(" ");
 }
 
@@ -976,6 +979,10 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     else problems.push(`Callback no ofrecido: ${draft.callback.ref}`);
   }
   if (draft.invitation && !outcome.invitation) problems.push("No invites a actuar: no hay decisión abierta");
+  const addressedTo = outcome.invitation?.addressedTo;
+  if (addressedTo && (!draft.invitation || !mentionsPhrase(draft.invitation, addressedTo))) {
+    problems.push(`Dirigí la invitación a ${addressedTo} por su nombre`);
+  }
   for (const [label, text] of [["ambience", draft.ambience?.text], ["callback", draft.callback?.text], ["invitation", draft.invitation]] as const) {
     if (text && !(label === "callback" && callback?.settled) && numbersIn(text).length) problems.push(`${label}: sin cifras fuera de los resultados`);
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);

@@ -15,7 +15,7 @@ import { d20Canon } from "../src/d20.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { tableRollResults } from "../src/table-display.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
-import { adventureEnding, buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
+import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
@@ -165,7 +165,8 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
       text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.confirmedResult ?? beat.requiredText ?? "La escena responde sin apuro.",
     })),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
-    invitation: outcome.invitation ? "¿Qué hacen ahora?" : null,
+    invitation: outcome.invitation?.addressedTo ? `¿${outcome.invitation.addressedTo}, qué hacés ahora?`
+      : outcome.invitation ? "¿Qué hacen ahora?" : null,
   };
 }
 
@@ -228,6 +229,32 @@ test("a narrator's generic invitation does not mark an unspoken feature option d
   ], delivered).outcome;
   assert.ok(inspect(generic.motifIds).beats.some(({ fact }) => fact.includes("Ahora pueden: Encender el farol")));
   assert.ok(!inspect(named.motifIds).beats.some(({ fact }) => fact.includes("Ahora pueden: Encender el farol")));
+});
+
+test("an already narrated choice list does not silence a new Director spotlight", (t) => {
+  const { store, ctx } = setup(t);
+  const watch = [{ id: "watch", kind: "support", actor: "ana", span: "Vigilo", supportAction: "watch" }] as const;
+  const first = play(store, ctx, 1, [...watch]).outcome;
+  assert.ok(first.invitation?.choices.includes("Encender el farol"));
+  const { execution } = play(store, ctx, 2, [...watch]);
+  const event = store.record({
+    type: "complete_exploration_turn", sceneId: "yard", turn: 2, seatIds: ["ana", "bea", "cai"],
+    actedIds: ["ana"], passedIds: [],
+  }, ctx);
+  assert.equal(event.type, "exploration_turn_completed");
+  assert.equal(event.payload.invitedId, "bea");
+  const events = store.read();
+  const outcome = buildSceneOutcome({
+    events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+    execution: { ...execution, directorSeqs: [event.seq] }, delivered: renderedOutcomeKeys(first),
+  });
+  assert.ok(outcome.beats.length);
+  assert.deepEqual(outcome.invitation, { question: "¿Qué hacés ahora?", choices: [], addressedTo: "Bea" });
+  assert.match(renderSceneOutcome(outcome), /Bea, ¿Qué hacés ahora\?/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Encender el farol/u);
+  const draft = goodDraft(outcome);
+  assert.match(checkNarration(outcome, { ...draft, invitation: "¿Qué hacen ahora?" }).join(" "), /Dirigí la invitación a Bea/);
+  assert.deepEqual(checkNarration(outcome, { ...draft, invitation: "Bea, ¿qué hacés?" }), []);
 });
 
 test("outcome check rejects missing, reordered, invented-number, invented-dialogue and hidden-name drafts", (t) => {
