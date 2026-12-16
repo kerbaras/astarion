@@ -16,7 +16,15 @@ export type Ability = {
   learned: boolean;
 };
 
-export type Item = { id: string; name: string; detail?: string; equipped?: boolean };
+export type Item = {
+  id: string;
+  name: string;
+  detail?: string;
+  equipped?: boolean;
+  /** Weapon damage dice, e.g. "1d10"; attacks add the best of `stats` and Rango. */
+  damage?: string;
+  stats?: StatId[];
+};
 
 export type Sheet = {
   id: string;
@@ -30,6 +38,8 @@ export type Sheet = {
   mp: number;
   maxMp: number;
   defense?: number;
+  /** Rango: added to trained checks and attacks. */
+  rank?: number;
   stats: Record<StatId, number>;
   skills: Skill[];
   abilities: Ability[];
@@ -48,12 +58,21 @@ export type Handout = {
   src: string;
 };
 
+/** One named part of a roll's modifier, e.g. { label: "PER", value: 0 }. */
+export type RollTerm = { label: string; value: number };
+
+/** Ventaja rolls 2d20 and keeps the higher; Desventaja keeps the lower. */
+export type RollMode = "normal" | "ventaja" | "desventaja";
+
 export type RollRequest = {
   id: string;
   playerId: string;
   label: string;
   sides: number;
   modifier: number;
+  /** How `modifier` adds up, so the player can check it. */
+  terms?: RollTerm[];
+  mode?: RollMode;
   dc?: number;
 };
 
@@ -62,7 +81,7 @@ export type TableEvent =
   | { kind: "scene"; name: string; frame?: string }
   | { kind: "turn"; turn: number; phase: "collecting" | "resolving" | "combat"; deadline?: number | null }
   | { kind: "narration"; id: string; turn: number; text: string }
-  | { kind: "action"; id: string; turn: number; playerId: string; text: string }
+  | { kind: "action"; id: string; turn: number; playerId: string; text: string; inputId?: string }
   | {
       kind: "roll";
       id: string;
@@ -72,18 +91,40 @@ export type TableEvent =
       sides: number;
       rolls: number[];
       modifier: number;
+      terms?: RollTerm[];
+      mode?: RollMode;
       total: number;
       dc?: number;
       success?: boolean;
+      /** Echoes the intent that produced this event, so its sender can recognise it. */
+      inputId?: string;
     }
   | { kind: "roll_request"; request: RollRequest }
   | { kind: "sheet"; sheet: Sheet }
   | { kind: "handout"; handout: Handout };
 
+/** What the player submits. `inputId` is unique per submission; the DM echoes it back. */
 export type PlayerIntent =
-  | { kind: "action"; playerId: string; text: string }
-  | { kind: "roll"; playerId: string; requestId?: string; sides: number; rolls: number[]; modifier: number }
-  | { kind: "ready"; playerId: string };
+  | { kind: "action"; playerId: string; inputId: string; turn: number; text: string }
+  | {
+      kind: "roll";
+      playerId: string;
+      inputId: string;
+      turn: number;
+      requestId?: string;
+      sides: number;
+      rolls: number[];
+      modifier: number;
+      mode?: RollMode;
+    }
+  | { kind: "ready"; playerId: string; inputId: string; turn: number };
+
+/** The die a roll keeps: both Ventaja and Desventaja roll two d20. */
+export function keptDie(rolls: number[], mode: RollMode = "normal") {
+  if (mode === "ventaja") return Math.max(...rolls);
+  if (mode === "desventaja") return Math.min(...rolls);
+  return rolls.reduce((sum, value) => sum + value, 0);
+}
 
 /** Only this participant may publish table events; players publish intents. */
 export const DM_IDENTITY = "dm";

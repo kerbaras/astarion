@@ -33,7 +33,7 @@ type CheckOutcome = {
 const { values } = parseArgs({ options: {
   db: { type: "string" }, out: { type: "string" }, title: { type: "string", default: "La Puerta del Musgo" },
   handouts: { type: "string", default: resolve(import.meta.dirname, "../recordings/handouts.json") },
-  "live-from-turn": { type: "string", default: "2" }, model: { type: "string" },
+  "live-from-turn": { type: "string", default: "1" }, model: { type: "string" },
 } });
 if (!values.db || !values.out) throw new Error("Usage: export-recording --db <game.sqlite> --out <recording.json>");
 
@@ -133,7 +133,9 @@ for (let i = 0; i < canon.length; i++) {
 }
 
 const liveFromTurn = Number(values["live-from-turn"]);
-const liveFrom = events.findIndex(({ event }) => event.kind === "turn" && event.turn >= liveFromTurn);
+// History ends at that turn's opening narration; the players' first moves play live.
+const opening = events.findIndex(({ event }) => event.kind === "turn" && event.turn >= liveFromTurn);
+const liveFrom = opening === -1 ? -1 : events.findIndex(({ event }, index) => index > opening && (event.kind === "action" || event.kind === "roll"));
 const recording: Recording = {
   title: values.title,
   source: { kind: "hosted-game-sqlite", file: basename(values.db), ...(values.model ? { model: values.model } : {}) },

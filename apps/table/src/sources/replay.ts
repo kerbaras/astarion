@@ -1,4 +1,5 @@
-import type { PlayerIntent } from "../protocol/table";
+import type { PlayerIntent, Sheet, TableEvent } from "../protocol/table";
+import { PracticeDm } from "./practice-dm";
 import type { Recording } from "./recording";
 import type { SourceListener, TableSource } from "./source";
 
@@ -15,23 +16,33 @@ const defaultSchedule = (callback: () => void, ms: number) => {
   return () => clearTimeout(timer);
 };
 
-/** Plays a recorded game as if it were happening now; player intents echo locally. */
+/**
+ * Plays a recorded game as if it were happening now. The recording belongs to
+ * its original players; what this player sends is answered by a practice DM.
+ */
 export class ReplaySource implements TableSource {
   readonly label = "Partida grabada";
   readonly #recording: Recording;
   readonly #speed: number;
   readonly #maxGapMs: number;
   readonly #schedule: NonNullable<ReplayOptions["schedule"]>;
+  readonly #sheets = new Map<string, Sheet>();
+  readonly #dm: PracticeDm;
   #listener: SourceListener | null = null;
   #cancel: (() => void) | null = null;
   #turn = 0;
-  #echoes = 0;
 
   constructor(recording: Recording, { speed = 1, maxGapMs = 6000, schedule = defaultSchedule }: ReplayOptions = {}) {
     this.#recording = recording;
     this.#speed = speed;
     this.#maxGapMs = maxGapMs;
     this.#schedule = schedule;
+    this.#dm = new PracticeDm({
+      emit: (event) => this.#emit(event),
+      sheet: (id) => this.#sheets.get(id),
+      turn: () => this.#turn,
+      wait: (ms) => new Promise((resolve) => void this.#schedule(resolve, ms)),
+    });
   }
 
   async connect(listener: SourceListener) {
@@ -43,16 +54,7 @@ export class ReplaySource implements TableSource {
   }
 
   async send(intent: PlayerIntent) {
-    const id = `local-${++this.#echoes}`;
-    if (intent.kind === "action") {
-      this.#emit({ kind: "action", id, turn: this.#turn, playerId: intent.playerId, text: intent.text });
-    } else if (intent.kind === "roll") {
-      const total = intent.rolls.reduce((sum, value) => sum + value, intent.modifier);
-      this.#emit({
-        kind: "roll", id: intent.requestId ?? id, turn: this.#turn, playerId: intent.playerId,
-        label: `d${intent.sides}`, sides: intent.sides, rolls: intent.rolls, modifier: intent.modifier, total,
-      });
-    }
+    await this.#dm.answer(intent);
   }
 
   disconnect() {
@@ -61,8 +63,9 @@ export class ReplaySource implements TableSource {
     this.#listener = null;
   }
 
-  #emit(event: Recording["events"][number]["event"]) {
+  #emit(event: TableEvent) {
     if (event.kind === "turn") this.#turn = event.turn;
+    if (event.kind === "sheet") this.#sheets.set(event.sheet.id, event.sheet);
     this.#listener?.event(event);
   }
 

@@ -49,15 +49,19 @@ describe("ReplaySource", () => {
     expect(statuses.at(-1)).toBe("ended");
   });
 
-  it("echoes the player's own actions and rolls into the current turn", async () => {
-    const { source, events, connected } = harness();
+  it("answers the player through the practice DM, echoing their input ids", async () => {
+    const { source, queue, events, connected } = harness();
     await connected;
-    await source.send({ kind: "action", playerId: "hero_1", text: "Miro el camino." });
-    await source.send({ kind: "roll", playerId: "hero_1", sides: 20, rolls: [12], modifier: 2 });
-    expect(events.slice(-2)).toMatchObject([
-      { kind: "action", turn: 1, playerId: "hero_1", text: "Miro el camino." },
-      { kind: "roll", turn: 1, total: 14, label: "d20" },
-    ]);
+    const sent = source.send({ kind: "action", playerId: "hero_1", inputId: "in-1", turn: 1, text: "Miro el camino." });
+    // The practice DM waits a beat before asking for a roll.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    queue.find(({ ms }) => ms === 900)!.run();
+    await sent;
+    const request = events.find((event) => event.kind === "roll_request");
+    expect(events).toContainEqual(expect.objectContaining({ kind: "action", turn: 1, inputId: "in-1", text: "Miro el camino." }));
+    expect(request).toMatchObject({ request: { playerId: "hero_1", label: "Percibir", dc: 12, modifier: 0 } });
+    await source.send({ kind: "roll", playerId: "hero_1", inputId: "in-2", turn: 1, sides: 20, rolls: [12], modifier: 2, requestId: request?.kind === "roll_request" ? request.request.id : undefined });
+    expect(events.at(-1)).toMatchObject({ kind: "roll", inputId: "in-2", modifier: 0, total: 12, success: true });
   });
 
   it("stops streaming on disconnect", async () => {

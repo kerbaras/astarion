@@ -1,6 +1,8 @@
 import type { Handout, RollRequest, Seat, Sheet, TableEvent } from "../protocol/table";
 
-export type FeedEntry = Extract<TableEvent, { kind: "narration" | "action" | "roll" | "handout" }>;
+export type SceneEntry = { kind: "scene"; id: string; name: string; turn: number };
+
+export type FeedEntry = Extract<TableEvent, { kind: "narration" | "action" | "roll" | "handout" }> | SceneEntry;
 
 export type TableState = {
   seats: Seat[];
@@ -26,14 +28,17 @@ export const emptyTable: TableState = {
   requests: [],
 };
 
-const feedId = (entry: FeedEntry) => (entry.kind === "handout" ? entry.handout.id : entry.id);
+export const feedId = (entry: FeedEntry) => (entry.kind === "handout" ? entry.handout.id : entry.id);
 
 export function applyTableEvent(state: TableState, event: TableEvent): TableState {
   switch (event.kind) {
     case "seats":
       return { ...state, seats: event.seats };
-    case "scene":
-      return { ...state, scene: { name: event.name, frame: event.frame } };
+    case "scene": {
+      if (state.scene?.name === event.name) return state;
+      const entry: SceneEntry = { kind: "scene", id: `scene-${state.feed.length}`, name: event.name, turn: state.turn };
+      return { ...appendFeed(state, entry), scene: { name: event.name, frame: event.frame } };
+    }
     case "turn":
       return { ...state, turn: event.turn, phase: event.phase, deadline: event.deadline ?? null };
     case "sheet":

@@ -17,5 +17,5 @@
     "tsBuildInfoFile": "./node_modules/.tmp/node.tsbuildinfo",
     "types": ["node"]
   },
-  "include": ["server", "scripts", "vite.config.ts", "src/protocol", "src/sources/recording.ts"]
+  "include": ["server", "scripts", "vite.config.ts", "src/protocol", "src/sources/recording.ts", "src/sources/practice-dm.ts"]
 }

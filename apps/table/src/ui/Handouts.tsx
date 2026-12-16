@@ -1,8 +1,9 @@
 import { X } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Handout } from "../protocol/table";
 
 export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose: () => void }) {
+  const [caption, setCaption] = useState(true);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -11,17 +12,19 @@ export function HandoutViewer({ handout, onClose }: { handout: Handout; onClose:
 
   return (
     <div className="viewer" role="dialog" aria-modal="true" aria-label={handout.title}>
-      <div className="viewer-image">
+      <div className="viewer-image" onClick={() => setCaption((shown) => !shown)}>
         <img src={handout.src} alt={handout.title} />
       </div>
       <button type="button" className="icon-button viewer-close" onClick={onClose} aria-label="Cerrar">
         <X size={22} />
       </button>
-      <footer className="viewer-caption">
-        <span className="eyebrow">{handout.kind === "map" ? "Mapa" : "Imagen"} del DM</span>
-        <h2>{handout.title}</h2>
-        <p>{handout.caption}</p>
-      </footer>
+      {caption && (
+        <footer className="viewer-caption">
+          <span className="eyebrow">{handout.kind === "map" ? "Mapa" : "Imagen"} del DM</span>
+          <h2>{handout.title}</h2>
+          <p>{handout.caption}</p>
+        </footer>
+      )}
     </div>
   );
 }
@@ -41,6 +44,7 @@ export function HandoutToast({ handout, onOpen, onDismiss }: { handout: Handout;
         <span className="eyebrow">El DM compartió {handout.kind === "map" ? "un mapa" : "una imagen"}</span>
         <strong>{handout.title}</strong>
       </span>
+      <span className="toast-open">Ver</span>
     </button>
   );
 }

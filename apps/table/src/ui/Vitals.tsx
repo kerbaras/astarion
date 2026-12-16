@@ -1,11 +1,12 @@
 import type { Sheet } from "../protocol/table";
-import { jobIcon } from "./seats";
+import type { Info } from "./BottomSheet";
+import { TERMS, conditionInfo } from "./glossary";
+import { jobIcon, jobLabel } from "./seats";
 
 type MeterProps = { kind: "hp" | "mp"; value: number; max: number; compact?: boolean };
 
 export function Meter({ kind, value, max, compact }: MeterProps) {
   const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
-  const label = kind === "hp" ? "PV" : "PM";
   return (
     <div
       className={`meter ${kind}${compact ? " compact" : ""}${kind === "hp" && ratio <= 0.3 ? " low" : ""}`}
@@ -15,14 +16,33 @@ export function Meter({ kind, value, max, compact }: MeterProps) {
       aria-valuemax={max}
       aria-valuenow={value}
     >
-      {!compact && <span className="meter-label">{label}</span>}
+      <span className="meter-label">{kind === "hp" ? "PV" : "PM"}</span>
       <span className="meter-track"><span className="meter-fill" style={{ transform: `scaleX(${ratio})` }} /></span>
       <span className="meter-value">{value}<small>/{max}</small></span>
     </div>
   );
 }
 
-export function Vitals({ sheet, speaking }: { sheet: Sheet; speaking: boolean }) {
+export function ConditionChips({ sheet, onInfo }: { sheet: Sheet; onInfo: (info: Info) => void }) {
+  if (!sheet.down && sheet.conditions.length === 0) return null;
+  return (
+    <ul className="conditions" aria-label="Estados">
+      {sheet.down && <li><span className="condition down">Caído</span></li>}
+      {sheet.conditions.map((condition) => {
+        const info = conditionInfo(condition);
+        return (
+          <li key={condition}>
+            <button type="button" className="condition" onClick={() => onInfo({ eyebrow: "Estado", ...info })}>{info.title}</button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+type Props = { sheet: Sheet; speaking: boolean; onInfo: (info: Info) => void };
+
+export function Vitals({ sheet, speaking, onInfo }: Props) {
   const Icon = jobIcon(sheet.job);
   return (
     <section className={`vitals${sheet.down ? " down" : ""}`} aria-label="Tu personaje">
@@ -30,12 +50,22 @@ export function Vitals({ sheet, speaking }: { sheet: Sheet; speaking: boolean })
       <div className="vitals-body">
         <div className="vitals-name">
           <strong>{sheet.name}</strong>
-          <span>{sheet.job} · Nv {sheet.level}{sheet.defense !== undefined && ` · DEF ${sheet.defense}`}</span>
+          <span>{jobLabel(sheet.job, sheet.gender)} · Nivel {sheet.level}</span>
+          {sheet.defense !== undefined && (
+            <button type="button" className="def-chip" onClick={() => onInfo(TERMS.DEF)} aria-label={`Defensa ${sheet.defense}: qué es`}>
+              DEF <b>{sheet.defense}</b>
+            </button>
+          )}
         </div>
         <div className="meters">
-          <Meter kind="hp" value={sheet.hp} max={sheet.maxHp} />
-          <Meter kind="mp" value={sheet.mp} max={sheet.maxMp} />
+          <button type="button" onClick={() => onInfo(TERMS.PV)} aria-label="Qué son los PV">
+            <Meter kind="hp" value={sheet.hp} max={sheet.maxHp} />
+          </button>
+          <button type="button" onClick={() => onInfo(TERMS.PM)} aria-label="Qué son los PM">
+            <Meter kind="mp" value={sheet.mp} max={sheet.maxMp} />
+          </button>
         </div>
+        <ConditionChips sheet={sheet} onInfo={onInfo} />
       </div>
     </section>
   );

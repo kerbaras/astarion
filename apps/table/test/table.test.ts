@@ -33,6 +33,15 @@ describe("applyTableEvent", () => {
     expect(state.handouts).toHaveLength(1);
     expect(state.feed).toHaveLength(1);
   });
+
+  it("marks each new scene in the feed once, even when a source resends it", () => {
+    const scene: TableEvent = { kind: "scene", name: "Encrucijada" };
+    const state = fold([scene, { kind: "turn", turn: 1, phase: "collecting" }, scene, { kind: "scene", name: "Puerta" }]);
+    expect(state.feed).toMatchObject([
+      { kind: "scene", name: "Encrucijada", turn: 0 },
+      { kind: "scene", name: "Puerta", turn: 1 },
+    ]);
+  });
 });
 
 describe("recorded game fixture", () => {
@@ -52,10 +61,25 @@ describe("recorded game fixture", () => {
 
   it("carries narration, player actions, engine rolls and DM handouts in order", () => {
     const kinds = new Set(final.feed.map(({ kind }) => kind));
-    expect([...kinds].sort()).toEqual(["action", "handout", "narration", "roll"]);
+    expect([...kinds].sort()).toEqual(["action", "handout", "narration", "roll", "scene"]);
     expect(final.scene?.name).toBe("Puerta del Musgo");
     expect(events.map(({ at }) => at)).toEqual(events.map(({ at }) => at).toSorted((a, b) => a - b));
     expect(liveFrom).toBeGreaterThan(0);
     expect(liveFrom).toBeLessThan(events.length);
+  });
+
+  it("opens on turn 1's narration and leaves the players' first moves to play live", () => {
+    const history = fold(events.slice(0, liveFrom).map(({ event }) => event));
+    expect(history.turn).toBe(1);
+    expect(history.feed.at(-1)?.kind).toBe("narration");
+    expect(history.feed.some(({ kind }) => kind === "action" || kind === "roll")).toBe(false);
+  });
+
+  it("gives every sheet a Rango and every weapon its damage and stats", () => {
+    for (const { id } of final.seats) {
+      const sheet = final.sheets[id];
+      expect(sheet.rank).toBe(1);
+      for (const weapon of sheet.inventory.weapons) expect(weapon).toMatchObject({ damage: expect.stringMatching(/^\d+d\d+$/), stats: expect.any(Array) });
+    }
   });
 });

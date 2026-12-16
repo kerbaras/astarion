@@ -1,12 +1,19 @@
-import { BookOpen, Backpack, ChevronLeft, Map as MapIcon, ScrollText, UserRound } from "lucide-react";
+import { BookOpen, Backpack, ChevronLeft, Map as MapIcon, ScrollText, UserRound, Volume2, VolumeX } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Handout, Seat } from "../protocol/table";
-import type { TableSource } from "../sources/source";
+import { DM_IDENTITY } from "../protocol/table";
+import type { ConnectionStatus, TableSource } from "../sources/source";
+import { useMotion } from "../hooks/useMotion";
+import { useShake } from "../hooks/useShake";
 import { useTable } from "../hooks/useTable";
+import { useViewportHeight } from "../hooks/useViewport";
 import { useVoice } from "../hooks/useVoice";
+import { BottomSheet, InfoSheet } from "./BottomSheet";
+import type { Info } from "./BottomSheet";
 import { Composer } from "./Composer";
 import { DiceTray } from "./DiceTray";
+import type { RollPreset } from "./DiceTray";
 import { DieGlyph } from "./Die";
 import { Feed } from "./Feed";
 import { HandoutToast, HandoutViewer } from "./Handouts";
@@ -23,72 +30,182 @@ const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "mapas", label: "Mapas", icon: MapIcon },
 ];
 
-const STATUS_LABEL = { connecting: "Conectando", live: "En vivo", replay: "Grabada", ended: "Terminada", error: "Sin conexión" };
+const STATUS_LABEL: Record<ConnectionStatus, string> = {
+  connecting: "Conectando",
+  live: "En vivo",
+  reconnecting: "Reconectando",
+  replay: "Grabada",
+  ended: "Terminada",
+  error: "Sin conexión",
+};
 
-type Props = { seat: Seat; source: TableSource; onLeave: () => void };
+/** Below this visible height (landscape, or the keyboard is up) the chrome condenses. */
+const SHORT_VIEWPORT_PX = 560;
 
-export function Table({ seat, source, onLeave }: Props) {
-  const { state, connection, send } = useTable(source);
+type Props = {
+  seat: Seat;
+  source: TableSource;
+  recorded: boolean;
+  onLeave: () => void;
+  onRestart: () => void;
+};
+
+export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
+  const { state, connection, send, isMine } = useTable(source);
   const voice = useVoice(source.voice);
+  const motion = useMotion();
+  const short = useViewportHeight() < SHORT_VIEWPORT_PX;
   const [tab, setTab] = useState<Tab>("mesa");
   const [draft, setDraft] = useState("");
-  const [dice, setDice] = useState(false);
+  const [focusDraft, setFocusDraft] = useState(0);
+  const [composing, setComposing] = useState(false);
+  const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean } | null>(null);
   const [viewing, setViewing] = useState<Handout | null>(null);
   const [toast, setToast] = useState<Handout | null>(null);
-  const seenHandouts = useRef<number | null>(null);
+  const [info, setInfo] = useState<Info | null>(null);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [seenMaps, setSeenMaps] = useState<number | null>(null);
 
+  const { status } = connection;
+  const playing = status === "live" || status === "replay";
   const sheet = state.sheets[seat.id];
   const party = state.seats.flatMap(({ id }) => (state.sheets[id] ? [state.sheets[id]] : []));
-  const requests = state.requests.filter(({ playerId }) => playerId === seat.id);
-  const unseenMaps = seenHandouts.current === null ? 0 : state.handouts.length - seenHandouts.current;
+  const requests = playing ? state.requests.filter(({ playerId }) => playerId === seat.id) : [];
+  const request = requests[0];
+  const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;
 
+  // Handouts already on the table when we sit down are not news.
   useEffect(() => {
-    if (connection.status === "connecting") return;
-    if (seenHandouts.current === null) {
-      seenHandouts.current = state.handouts.length;
-      return;
-    }
-    if (state.handouts.length > seenHandouts.current) setToast(state.handouts.at(-1)!);
-  }, [state.handouts, connection.status]);
+    if (status === "connecting") return;
+    if (seenMaps === null) setSeenMaps(state.handouts.length);
+    else if (tab === "mapas") setSeenMaps(state.handouts.length);
+  }, [status, tab, state.handouts.length, seenMaps]);
 
+  const latestHandout = state.handouts.at(-1);
   useEffect(() => {
-    if (tab === "mapas") seenHandouts.current = state.handouts.length;
-  }, [tab, state.handouts.length]);
+    // On the Mesa the feed card already announces it.
+    if (seenMaps !== null && latestHandout && state.handouts.length > seenMaps && tab !== "mesa" && tab !== "mapas") setToast(latestHandout);
+  }, [latestHandout, seenMaps, state.handouts.length, tab]);
+
+  const announced = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!request || request.id === announced.current) return;
+    announced.current = request.id;
+    navigator.vibrate?.([30, 60, 30]);
+  }, [request]);
+
+  useShake(motion.state === "on" && Boolean(request) && !dice, () => setDice({ autoRoll: true }));
+
+  const leave = useCallback(() => {
+    if (playing) setConfirmLeave(true);
+    else onLeave();
+  }, [playing, onLeave]);
+
+  // The system back gesture asks before leaving, like the header arrow.
+  useEffect(() => {
+    if (!history.state?.table) history.pushState({ table: true }, "");
+    const onPop = () => {
+      history.pushState({ table: true }, "");
+      leave();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [leave]);
 
   const dismissToast = useCallback(() => setToast(null), []);
+  const closeInfo = useCallback(() => setInfo(null), []);
+  const closeConfirm = useCallback(() => setConfirmLeave(false), []);
 
   const open = (handout: Handout) => {
     setToast(null);
     setViewing(handout);
   };
 
+  const prefill = (text: string) => {
+    setDraft((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
+    setTab("mesa");
+    setFocusDraft((count) => count + 1);
+  };
+
+  const closed = {
+    connecting: "Conectando con la sala…",
+    reconnecting: "Reconectando, esperá un momento…",
+    ended: recorded ? "La partida terminó" : "Ya no estás en la sala",
+    error: "Sin conexión con la sala",
+    live: null,
+    replay: null,
+  }[status];
+
+  const actions = { onInfo: setInfo, onRoll: (preset: RollPreset) => setDice({ preset }), onUse: prefill };
+  const dmSpeaking = voice.speakers.includes(DM_IDENTITY);
+
   return (
-    <div className="table">
+    <div className={`table${short ? " short" : ""}${composing ? " composing" : ""}`}>
       <header className="topbar">
-        <button type="button" className="icon-button" onClick={onLeave} aria-label="Volver a la puerta">
+        <button type="button" className="icon-button" onClick={leave} aria-label="Dejar la mesa">
           <ChevronLeft size={22} />
         </button>
         <div className="topbar-scene">
           <span className="eyebrow">{state.turn > 0 ? `Turno ${state.turn}` : source.label}</span>
-          <h1>{state.scene?.name ?? "…"}</h1>
+          <h1>{state.scene?.name ?? source.label}</h1>
         </div>
-        <span className={`status ${connection.status}${voice.speakers.includes("dm") ? " speaking" : ""}`} title={connection.detail}>
-          <span className="dot" /> {STATUS_LABEL[connection.status]}
+        {voice.available && playing && (voice.playback ? (
+          <button
+            type="button"
+            className={`icon-button dm-voice${dmSpeaking ? " speaking" : ""}`}
+            onClick={voice.toggleDm}
+            aria-pressed={voice.dmMuted}
+            aria-label={voice.dmMuted ? "Escuchar al DM" : "Silenciar al DM"}
+          >
+            {voice.dmMuted ? <VolumeX size={19} /> : <Volume2 size={19} />}
+          </button>
+        ) : (
+          <button type="button" className="audio-unlock" onClick={voice.unlockAudio}>
+            <Volume2 size={15} /> Activar sonido
+          </button>
+        ))}
+        <span className={`status ${status}`}>
+          <span className="dot" /> {STATUS_LABEL[status]}
         </span>
       </header>
 
-      {sheet && <Vitals sheet={sheet} speaking={voice.speakers.includes(seat.id)} />}
-      {connection.status === "error" && (
-        <p className="banner" role="alert">No pudimos entrar a la sala: {connection.detail}</p>
+      {sheet ? (
+        <Vitals sheet={sheet} speaking={voice.talking} onInfo={setInfo} />
+      ) : (
+        (status === "connecting" || status === "live") && <div className="vitals skeleton" aria-hidden />
       )}
 
       <main className="panel" key={tab}>
-        {tab === "mesa" && <Feed feed={state.feed} seats={state.seats} me={seat.id} onOpen={open} />}
-        {tab === "ficha" && sheet && <SheetPanel sheet={sheet} party={party} seats={state.seats} />}
-        {tab === "grimorio" && sheet && <GrimoirePanel sheet={sheet} />}
-        {tab === "bolso" && sheet && <PackPanel sheet={sheet} />}
+        {tab === "mesa" && (
+          <Feed
+            feed={state.feed}
+            seats={state.seats}
+            isMine={isMine}
+            onOpen={open}
+            empty={playing || status === "connecting" ? <Waiting live={!recorded} /> : null}
+            footer={
+              status === "ended" || status === "error" ? (
+                <Ending recorded={recorded} status={status} detail={connection.detail} turns={state.turn} onRestart={onRestart} onLeave={onLeave} />
+              ) : null
+            }
+          />
+        )}
+        {tab === "ficha" && sheet && <SheetPanel sheet={sheet} party={party} seats={state.seats} {...actions} />}
+        {tab === "grimorio" && sheet && <GrimoirePanel sheet={sheet} {...actions} />}
+        {tab === "bolso" && sheet && <PackPanel sheet={sheet} {...actions} />}
         {tab === "mapas" && <MapsPanel handouts={state.handouts} onOpen={open} />}
       </main>
+
+      {request && !dice && (
+        <div className="request-banner" role="alert">
+          <DieGlyph sides={request.sides} />
+          <div>
+            <span className="eyebrow">El DM te pide una tirada</span>
+            <strong>{request.label}{request.dc !== undefined && <span> · CD {request.dc}</span>}</strong>
+          </div>
+          <button type="button" className="cta" onClick={() => setDice({})}>Tirar</button>
+        </div>
+      )}
 
       {tab === "mesa" && (
         <Composer
@@ -96,43 +213,97 @@ export function Table({ seat, source, onLeave }: Props) {
           text={draft}
           onText={setDraft}
           voice={voice}
-          disabled={connection.status === "connecting" || connection.status === "error"}
+          closed={closed}
+          focusToken={focusDraft}
+          onFocus={setComposing}
           onSend={(text) => send({ kind: "action", playerId: seat.id, text })}
         />
       )}
-
-      <button
-        type="button"
-        className={`dice-fab${requests.length ? " requested" : ""}`}
-        onClick={() => setDice(true)}
-        aria-label={requests.length ? "El DM te pide una tirada" : "Tirar dados"}
-      >
-        <DieGlyph sides={20} value={requests.length ? "!" : 20} />
-      </button>
 
       <nav className="tabbar" aria-label="Secciones">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
             <span className="tab-icon">
               <Icon size={21} strokeWidth={1.7} />
-              {id === "mapas" && unseenMaps > 0 && <span className="pip" aria-label={`${unseenMaps} nuevos`} />}
+              {id === "mapas" && unseenMaps > 0 && <span className="pip" />}
             </span>
-            {label}
+            <span className="tab-label">{label}</span>
+            {id === "mapas" && unseenMaps > 0 && <span className="visually-hidden">: hay novedades</span>}
           </button>
         ))}
+        <button
+          type="button"
+          className={`tab-dice${request ? " requested" : ""}`}
+          onClick={() => setDice({})}
+          disabled={!playing}
+          aria-label={request ? `Tirar ${request.label}` : "Tirar dados"}
+        >
+          <span className="medal"><DieGlyph sides={20} /></span>
+          <span className="tab-label">Dados</span>
+        </button>
       </nav>
 
-      {toast && <HandoutToast handout={toast} onOpen={() => open(toast)} onDismiss={dismissToast} />}
+      {toast && !dice && !viewing && <HandoutToast handout={toast} onOpen={() => open(toast)} onDismiss={dismissToast} />}
       {viewing && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
-      {dice && (
+      {dice && playing && (
         <DiceTray
-          request={requests[0]}
-          onClose={() => setDice(false)}
-          onRoll={(roll, requestId) =>
-            send({ kind: "roll", playerId: seat.id, requestId, sides: roll.sides, rolls: roll.rolls, modifier: roll.modifier })
+          request={dice.preset ? undefined : request}
+          preset={dice.preset}
+          sheet={sheet}
+          motion={motion}
+          autoRoll={dice.autoRoll}
+          onClose={() => setDice(null)}
+          onRoll={(roll, _terms, requestId) =>
+            send({ kind: "roll", playerId: seat.id, requestId, sides: roll.sides, rolls: roll.rolls, modifier: roll.modifier, mode: roll.mode })
           }
         />
       )}
+      {info && <InfoSheet info={playing ? info : { ...info, action: undefined }} onClose={closeInfo} />}
+      {confirmLeave && (
+        <BottomSheet label="Dejar la mesa" className="info-sheet" onClose={closeConfirm}>
+          <span className="eyebrow">{recorded ? "Partida grabada" : "Sala en vivo"}</span>
+          <h2>¿Dejar la mesa?</h2>
+          <p>{recorded ? "Si volvés, la partida grabada empieza de nuevo." : "Tu grupo sigue jugando. Podés volver a entrar con el mismo personaje."}</p>
+          <div className="sheet-actions">
+            <button type="button" className="ghost" onClick={closeConfirm}>Quedarme</button>
+            <button type="button" className="cta danger" onClick={onLeave}>Salir</button>
+          </div>
+        </BottomSheet>
+      )}
     </div>
+  );
+}
+
+function Waiting({ live }: { live: boolean }) {
+  return (
+    <div className="waiting" aria-busy>
+      <span className="eyebrow">{live ? "Esperando al DM" : "Preparando la mesa"}</span>
+      <span className="line" /><span className="line" /><span className="line short" />
+    </div>
+  );
+}
+
+type EndingProps = {
+  recorded: boolean;
+  status: "ended" | "error";
+  detail?: string;
+  turns: number;
+  onRestart: () => void;
+  onLeave: () => void;
+};
+
+function Ending({ recorded, status, detail, turns, onRestart, onLeave }: EndingProps) {
+  const finished = recorded && status === "ended";
+  return (
+    <section className={`ending${finished ? "" : " broken"}`} data-entry>
+      <span className="ending-mark" aria-hidden>{finished ? "✦" : "⁂"}</span>
+      <span className="eyebrow">{finished ? "Fin de la partida" : status === "error" ? "No pudimos entrar" : "Te desconectaste"}</span>
+      <h2>{finished ? "Hasta acá llegó el grupo" : status === "error" ? "La sala no responde" : "Saliste de la sala"}</h2>
+      <p>{finished ? `La grabada termina en el turno ${turns}. La historia sigue en la próxima sesión.` : detail}</p>
+      <div className="sheet-actions">
+        <button type="button" className="ghost" onClick={onLeave}>Elegir personaje</button>
+        <button type="button" className="cta" onClick={onRestart}>{finished ? "Verla de nuevo" : "Volver a entrar"}</button>
+      </div>
+    </section>
   );
 }

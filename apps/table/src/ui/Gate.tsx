@@ -1,20 +1,27 @@
 import { ChevronRight, Radio, ScrollText } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Seat, Sheet } from "../protocol/table";
+import type { SavedSeat } from "../App";
 import type { Recording } from "../sources/recording";
-import { jobIcon } from "./seats";
+import { jobBlurb, jobIcon, jobLabel } from "./seats";
 
 export type SourceKind = "replay" | "livekit";
 
 const RECORDING_URL = "/recordings/puerta-del-musgo.json";
 
-type Props = { onSit: (seat: Seat, kind: SourceKind, recording: Recording) => Promise<void> };
+const SOURCE_HINT: Record<SourceKind, string> = {
+  replay: "Reviví una partida real turno a turno. Si escribís o tirás, te contesta un DM de práctica.",
+  livekit: "Jugá por voz con el DM y tu grupo. La sala tiene que estar abierta en esta misma red.",
+};
 
-export function Gate({ onSit }: Props) {
+type Props = { saved: SavedSeat | null; onSit: (seat: Seat, kind: SourceKind, recording: Recording) => Promise<void> };
+
+export function Gate({ saved, onSit }: Props) {
   const [recording, setRecording] = useState<Recording | null>(null);
   const [failed, setFailed] = useState(false);
-  const [seatId, setSeatId] = useState<string | null>(null);
-  const [kind, setKind] = useState<SourceKind>("replay");
+  const [seatId, setSeatId] = useState<string | null>(saved?.seatId ?? null);
+  const [kind, setKind] = useState<SourceKind>(saved?.kind ?? "replay");
+  const [joining, setJoining] = useState(false);
 
   useEffect(() => {
     fetch(RECORDING_URL)
@@ -28,6 +35,24 @@ export function Gate({ onSit }: Props) {
   const turns = recording?.events.reduce((max, { event }) => (event.kind === "turn" ? Math.max(max, event.turn) : max), 0) ?? 0;
   const seat = seats.find(({ id }) => id === seatId);
 
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!saved || !recording || resumed.current) return;
+    resumed.current = true;
+    const seat = recording.events.flatMap(({ event }) => (event.kind === "seats" ? event.seats : [])).find(({ id }) => id === saved.seatId);
+    if (seat) void onSit(seat, saved.kind, recording);
+  }, [saved, recording, onSit]);
+
+  const sit = async () => {
+    if (!seat || !recording) return;
+    setJoining(true);
+    try {
+      await onSit(seat, kind, recording);
+    } finally {
+      setJoining(false);
+    }
+  };
+
   return (
     <div className="gate">
       <div className="gate-art" aria-hidden />
@@ -35,12 +60,17 @@ export function Gate({ onSit }: Props) {
         <p className="eyebrow">Mesa de juego</p>
         <h1>Astarion</h1>
         <p className="gate-sub">{recording?.title ?? "La Puerta del Musgo"}</p>
-        {turns > 0 && <p className="gate-meta">Partida real · {seats.length} jugadores · {turns} turnos</p>}
+        <p className="gate-meta">{turns > 0 ? `Partida real · ${seats.length} jugadores · ${turns} turnos` : " "}</p>
       </header>
 
-      <section className="gate-seats" aria-label="Elegí tu personaje">
+      <section className="gate-seats" aria-label="Elegí tu personaje" aria-busy={!recording && !failed}>
         <h2 className="section-label">Elegí tu personaje</h2>
-        {failed && <p className="empty">No se pudo cargar la partida grabada.</p>}
+        {failed && (
+          <p className="empty">
+            No pudimos cargar la partida. <button type="button" className="link" onClick={() => location.reload()}>Reintentar</button>
+          </p>
+        )}
+        {!recording && !failed && [0, 1, 2].map((slot) => <span key={slot} className="seat-card skeleton" aria-hidden />)}
         {seats.map((option) => {
           const sheet = sheets.get(option.id);
           const Icon = jobIcon(option.job);
@@ -55,7 +85,8 @@ export function Gate({ onSit }: Props) {
               <span className="seat-sigil"><Icon size={22} strokeWidth={1.6} /></span>
               <span className="seat-text">
                 <strong>{option.name}</strong>
-                <span>{option.job}{sheet && ` · Nivel ${sheet.level}`}</span>
+                <span>{jobLabel(option.job, sheet?.gender)}{sheet && ` · Nivel ${sheet.level}`}</span>
+                <span className="seat-blurb">{jobBlurb(option.job)}</span>
               </span>
               {sheet && (
                 <span className="seat-vitals">
@@ -68,31 +99,24 @@ export function Gate({ onSit }: Props) {
         })}
       </section>
 
-      <section className="gate-source" aria-label="Conexión">
-        <h2 className="section-label">Conexión</h2>
+      <section className="gate-source" aria-label="Cómo jugar">
+        <h2 className="section-label">Cómo jugar</h2>
         <div className="segmented" role="radiogroup">
           <button type="button" role="radio" aria-checked={kind === "replay"} onClick={() => setKind("replay")}>
             <ScrollText size={16} /> Partida grabada
           </button>
           <button type="button" role="radio" aria-checked={kind === "livekit"} onClick={() => setKind("livekit")}>
-            <Radio size={16} /> Sala LiveKit
+            <Radio size={16} /> Sala en vivo
           </button>
         </div>
-        <p className="hint">
-          {kind === "replay"
-            ? "Revive la partida turno a turno. Lo que escribas o tires aparece en tu mesa."
-            : "Entra a la sala local con voz. Requiere el servidor LiveKit y el DM corriendo en esta red."}
-        </p>
+        <p className="hint">{SOURCE_HINT[kind]}</p>
       </section>
 
-      <button
-        type="button"
-        className="cta"
-        disabled={!seat || !recording}
-        onClick={() => seat && recording && void onSit(seat, kind, recording)}
-      >
-        {seat ? `Sentarse como ${seat.name}` : "Elegí un personaje"} <ChevronRight size={18} />
-      </button>
+      <div className="gate-cta">
+        <button type="button" className="cta" disabled={!seat || !recording || joining} onClick={() => void sit()}>
+          {seat ? `Sentarte como ${seat.name}` : "Elegí un personaje"} <ChevronRight size={18} />
+        </button>
+      </div>
     </div>
   );
 }

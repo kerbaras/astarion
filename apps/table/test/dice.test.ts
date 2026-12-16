@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cryptoRandom, rollDice } from "../src/dice/dice.ts";
+import { cryptoRandom, rollCheck, rollDice } from "../src/dice/dice.ts";
 import { ShakeDetector } from "../src/dice/shake.ts";
 
 describe("rollDice", () => {
@@ -7,6 +7,13 @@ describe("rollDice", () => {
     const faces = [19, 0];
     const roll = rollDice(20, 2, 3, () => faces.shift()!);
     expect(roll).toEqual({ sides: 20, rolls: [20, 1], modifier: 3, total: 24 });
+  });
+
+  it("rolls two d20 for Ventaja and adds the modifier to the kept die", () => {
+    const faces = [3, 15];
+    expect(rollCheck(20, "ventaja", 2, () => faces.shift()!)).toEqual({ sides: 20, rolls: [4, 16], modifier: 2, total: 18, mode: "ventaja" });
+    const low = [3, 15];
+    expect(rollCheck(20, "desventaja", 2, () => low.shift()!).total).toBe(6);
   });
 
   it("rejects impossible dice", () => {
