@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { eventSchemaV1 } from "./events.js";
+import { eventSchemaV1, eventSchemaV2 } from "./events.js";
 import type { CanonEvent, RunStarted } from "./events.js";
 import { verifyPackagePin } from "./package-pin.js";
 import { applyEventV1, initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
 import type { Ruleset } from "./ruleset.js";
 import { d20Ruleset } from "./rulesets/d20/index.js";
+import { applySceneEvent, initialStateV2 } from "./scenes.js";
 
 type CanonReducer = {
   parse: (input: unknown) => CanonEvent;
@@ -14,12 +15,37 @@ type CanonReducer = {
   rulesets: ReadonlyMap<string, Ruleset>;
 };
 
-export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map([
+const rulesets = new Map([["astarion-d20@0.3.0", d20Ruleset]]);
+export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number, CanonReducer>([
   [1, {
     parse: (input) => eventSchemaV1.parse(input),
     initialize: initialStateV1,
     apply: applyEventV1,
-    rulesets: new Map([["astarion-d20@0.3.0", d20Ruleset]]),
+    rulesets,
+  }],
+  [2, {
+    parse: (input) => eventSchemaV2.parse(input),
+    initialize: (event) => {
+      if (event.payload.runtimeVersion !== 2) throw new Error("Expected a runtime 2 run header");
+      return initialStateV2({ ...event, payload: event.payload });
+    },
+    apply: (state, event, ruleset) => {
+      switch (event.type) {
+        case "scene_entered":
+        case "scene_exited":
+        case "feature_transitioned":
+        case "clue_revealed":
+        case "npc_disposition_changed":
+        case "npc_utterance":
+        case "clock_advanced":
+          return applySceneEvent(state, event);
+        case "scene_set":
+          throw new Error("Adventure kits require authored scene entry and exit");
+        default:
+          return applyEventV1(state, event, ruleset);
+      }
+    },
+    rulesets,
   }],
 ]);
 

@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { propose, replay, startRun } from "./index.js";
+import type { RunSelection } from "./index.js";
 import type { CanonEvent, Command, EventContext } from "./events.js";
 import { reducerFor } from "./replay.js";
 import type { Ruleset } from "./ruleset.js";
@@ -50,10 +51,10 @@ export class SqliteCanonLog {
     return replay(this.read(), ruleset);
   }
 
-  initialize(campaign: unknown, seed: number, context: EventContext): CanonEvent[] {
+  initialize(campaign: unknown, seed: number, context: EventContext, selection?: RunSelection): CanonEvent[] {
     return this.#transaction(() => this.#append((log) => {
       if (log.length) throw new Error("Canon log is already initialized");
-      return startRun(campaign, seed, context);
+      return startRun(campaign, seed, context, selection);
     }));
   }
 

@@ -3,7 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./dist/src/index.js", "./providers": "./dist/src/providers.js" },
+  "exports": {
+    ".": "./dist/src/index.js",
+    "./multiplayer": "./dist/src/multiplayer.js",
+    "./pricing": "./dist/src/pricing.js",
+    "./providers": "./dist/src/providers.js"
+  },
   "dependencies": {
     "@astarion/engine": "workspace:*",
     "@astarion/package-schema": "workspace:*",
