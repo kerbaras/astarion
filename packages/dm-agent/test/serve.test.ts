@@ -791,6 +791,10 @@ test("healing and potions resolve when another hero opens combat first", async (
   assert.deepEqual(resolved.turnOrder.next, { id: "queen", name: "Reina Druida" });
   assert.equal(resolved.turnOrder.text, "Turno: Lena · Sigue: Reina Druida · Iniciativa: Lena → Reina Druida → Tomás → Mira");
   assert.deepEqual(resolved.rollResults.map(({ text }: { text: string }) => text), [
+    "Iniciativa · Lena: 1d20: 17 + 2 = 19",
+    "Iniciativa · Reina Druida: 1d20: 18 + 1 = 19",
+    "Iniciativa · Tomás: 1d20: 8 + 1 = 9",
+    "Iniciativa · Mira: 1d20: 2 = 2",
     "Tomás · Ataque contra Reina Druida: 1d20: 9 + 4 = 13 vs DEF 13 → impacto · Daño: 1d10: 6 + 3 → 9 PV",
     "Lena · Poción de vida sobre Lena: 2d4: [4, 3] = 7 + 2 → +9 PV, sin efecto: Lena ya tiene 10/10 PV",
     "Mira · Curar sobre Tomás: 2d6: [3, 2] = 5 + 3 → +8 PV, sin efecto: Tomás ya tiene 14/14 PV",
@@ -1371,7 +1375,7 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   const combat = await poll(() => game.state(), ({ turn }) => turn === 2);
   const current = seats.find(({ playerId }) => playerId === combat.combat.currentActor)!;
   await game.act(2, "Empujo la roca hacia la reina.", current.token);
-  const asked = await poll(() => game.state(), ({ turn }) => turn === 3);
+  const asked = await poll(() => game.state(0, combat.rollCursor), ({ turn }) => turn === 3);
   assert.deepEqual(asked.eligible, [current.playerId]);
   assert.deepEqual(asked.rollResults, []);
   assert.deepEqual(asked.pendingRolls.map(({ playerId, roll }: { playerId: string; roll: string }) => [playerId, roll.split(" ")[0]]),
@@ -1385,7 +1389,7 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.equal(corrected.pendingRolls.length, 1);
   assert.match(corrected.narration.at(-1).text, /Esa tirada no vale/);
   await game.act(4, "/tirar 12", current.token);
-  const answered = await poll(() => game.state(), ({ turn }) => turn === 5);
+  const answered = await poll(() => game.state(0, corrected.rollCursor), ({ turn }) => turn === 5);
   assert.deepEqual(answered.pendingRolls, []);
   assert.equal(answered.rollResults.length, 1);
   assert.match(answered.rollResults[0].text, / · Prueba de FUE: 1d20: 12.* vs CD 12 → éxito$/);

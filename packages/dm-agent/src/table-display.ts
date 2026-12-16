@@ -1,6 +1,6 @@
 import { nextTurn } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
-import { CONSUMABLES, DEATH_SAVE_DC, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS } from "@astarion/engine/rulesets/d20";
+import { CONSUMABLES, DEATH_SAVE_DC, initiativeProposalSchema, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS } from "@astarion/engine/rulesets/d20";
 import type { AttackOutcome, CheckOutcome, D20Outcome, D20RollResult, DiceRollResult } from "@astarion/engine/rulesets/d20";
 import type { d20Canon } from "./d20.js";
 
@@ -71,6 +71,8 @@ function checkResult(check: CheckOutcome, label: string) {
 
 function outcomeLines(outcome: D20Outcome, name: (id: string) => string): string[] {
   switch (outcome.kind) {
+    case "initiative_rolled":
+      return outcome.entries.map(({ id, roll, agi, total }) => `Iniciativa · ${name(id)}: 1d20: ${roll}${bonusTerm(agi)} = ${total}`);
     case "attack_resolved":
       return [attackResult(outcome,
         `${name(outcome.attackerId)} · ${outcome.special?.name ?? "Ataque"} contra ${outcome.target.sheet.name}`)];
@@ -137,7 +139,14 @@ function outcomeLines(outcome: D20Outcome, name: (id: string) => string): string
 
 export function tableRollResults(events: readonly CanonEvent[], after: number, sessionId: string, { party, combat }: Table) {
   const names = new Map([...party, ...combat.monsters].map(({ id, name }) => [id, name]));
-  return events.flatMap((event) => event.seq > after && event.sessionId === sessionId && event.type === "rule_resolved"
-    ? outcomeLines(event.payload.outcome as D20Outcome, (id) => names.get(id) ?? id).map((text) => ({ seq: event.seq, text }))
-    : []);
+  return events.flatMap((event) => {
+    if (event.seq <= after || event.sessionId !== sessionId || event.type !== "rule_resolved") return [];
+    const outcome = event.payload.outcome as D20Outcome;
+    const encounterNames = outcome.kind === "initiative_rolled" ? new Map(
+      initiativeProposalSchema.parse({ kind: "roll_initiative", ...event.payload.args }).combatants
+        .flatMap(({ id, monster }) => monster ? [[id, monster.name] as const] : []),
+    ) : undefined;
+    return outcomeLines(outcome, (id) => encounterNames?.get(id) ?? names.get(id) ?? id)
+      .map((text) => ({ seq: event.seq, text }));
+  });
 }
