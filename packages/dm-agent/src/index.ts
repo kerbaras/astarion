@@ -12,12 +12,12 @@ import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js"
 import { builtinActionTools, combatTools, consumesCombatAction, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { explorationContext } from "./exploration.js";
-import { guardNarration, repeatsPreviousNarration } from "./guard.js";
+import { guardNarration, leavesCheckUnresolved, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
-import { parseRollAnswer, rollInstructions } from "./roll-input.js";
+import { parseRollAnswer, reportedRollExample, rollInstructions, tableRolls } from "./roll-input.js";
 import { completedEnding, conditionsMet, explorationLead, explorationPacing, findBeat, leadHashes } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedArrival, RecordedTravel } from "./travel-guard.js";
@@ -68,7 +68,7 @@ No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambi
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
 El motor adjudica la experiencia y las monedas por victoria; no vuelvas a otorgarlas.
 En combate narrá con detalles sensoriales, en frases cortas separadas de los efectos mecánicos. Los efectos nuevos deben estar confirmados por las herramientas EN ESTE turno; podés describir estados que ya constan en el canon. Hacer daño no mueve, derriba ni aturde por sí solo. Describí la distancia con palabras naturales sin repetir los valores internos de zone.
-Una prueba genérica (check_resolved) solo confirma si se superó la prueba: nunca cura, estabiliza, reanima, hace daño ni inmoviliza. No inventes trabas para moverse ni digas que un héroe caído dejó de sangrar o se estabilizó sin un resultado que lo confirme.
+Una prueba genérica (check_resolved) responde lo que probaba su reason: si se superó, contá que lo intentado funciona (la baldosa cede, la puerta se abre) o que aparece una pista concreta o una alternativa usable; nunca digas que su resultado sigue sin confirmar o pendiente. Aun así nunca cura, estabiliza, reanima, hace daño ni inmoviliza. No inventes trabas para moverse ni digas que un héroe caído dejó de sangrar o se estabilizó sin un resultado que lo confirme.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
 const flightRefusal = "No podés huir de la escena mientras el combate está activo: las reglas no definen cómo resolver esa huida. Si te queda movimiento y hay espacio, podés retroceder un paso sin salir del lugar; si te queda una acción, podés esquivar.";
@@ -375,17 +375,28 @@ export class DmAgent {
     return `${name}, tirá ${request.label}: roll(${formatRoll(request)}). ${rollInstructions(request)}`;
   }
 
+  #pendingRollReminder(open: { request: RollRequest }, text: string) {
+    const numbers = text.match(/\d+/g);
+    const example = numbers?.length === 1 && reportedRollExample(open.request, Number(numbers[0]));
+    return example
+      ? `Para anotar tu tirada usá /tirar: ${example}, ${tableRolls}`
+      : `${numbers ? "Para anotar tu tirada usá /tirar." : "Tu tirada sigue pendiente."} ${this.#rollPrompt(open)}`;
+  }
+
   /** Answers the player's open roll from `/tirar` and resumes the action that waited on it. */
   #answerRoll({ playerId, text }: AddressedTurn): { call: ToolCall; result: ToolResult } | string | undefined {
     const open = openRoll(replay(this.canon.read()), playerId);
-    const command = /^\/tirar(?:\s+([\s\S]+))?$/.exec(text.trim());
-    if (!command) return open && this.#rollPrompt(open[1]);
+    const command = /^\/tirar(?:\s+([\s\S]+))?$/.exec(text.trim())
+      ?? (open && /^[\d\s,+-]*\d[\d\s,+-]*$/.test(text) ? [text, text] : null);
+    if (!command) return open && this.#pendingRollReminder(open[1], text);
     if (!open) return "No hay ninguna tirada pendiente.";
     const [rollId, { request, pending }] = open;
-    const answer = command[1] ? parseRollAnswer(request, command[1]) : undefined;
-    if (answer === null) {
-      return `Esa tirada no vale para roll(${formatRoll(request)}). ${rollInstructions(request)}`;
+    const parsed = command[1] ? parseRollAnswer(request, command[1]) : undefined;
+    if (parsed && "problem" in parsed) {
+      const fix = parsed.fix ? `${parsed.fix[0].toUpperCase()}${parsed.fix.slice(1)}, ${tableRolls}` : rollInstructions(request);
+      return `Esa tirada no vale para roll(${formatRoll(request)}): ${parsed.problem} ${fix}`;
     }
+    const answer = parsed?.answer;
     const call = { id: rollId, name: pending.action, args: pending.args };
     const result = observeTool(call, (): ToolResult => {
       try {
@@ -945,6 +956,15 @@ export class DmAgent {
         || (unexplainedRefusal && echoesUnexplainedRefusal(draft))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
+      }
+      const checks = records.flatMap(({ outcome, args }) => outcome.kind === "check_resolved"
+        ? [{ actorId: outcome.actorId, success: outcome.success, reason: (args as { reason?: string }).reason ?? "la prueba" }]
+        : []);
+      const passedChecks = checks.filter(({ success }) => success);
+      const failedActors = checks.flatMap(({ actorId, success }) => success ? [] : [actorId]);
+      if (passedChecks.length && leavesCheckUnresolved(draft, passedChecks.map(({ actorId }) => actorId), failedActors)) {
+        const passed = passedChecks.map(({ actorId, reason }) => `[[${actorId}]]: ${reason}`).join("; ");
+        return { error: `Estas pruebas se superaron (${passed}). Contá qué logra cada una: lo intentado funciona o aparece una pista concreta o una alternativa usable, sin decir que el resultado sigue sin confirmar o pendiente.` };
       }
       let combatContext: CombatNarrationContext | undefined;
       if (narratesCombat() || pendingCombat) {

@@ -1,8 +1,10 @@
 import { parseCampaignPackage } from "@astarion/package-schema";
-import { commandSchema, eventSchema } from "./events.js";
+import { commandSchema, eventSchemaV1 } from "./events.js";
 import type { CanonEvent, Command, EventContext, RunStarted } from "./events.js";
-import { applyEvent, createLocation, drawTable, replay } from "./projections.js";
+import { CURRENT_RUNTIME_VERSION, hashCampaignPackage } from "./package-pin.js";
+import { createLocation, drawTable } from "./projections.js";
 import type { Projection } from "./projections.js";
+import { reducerFor, replay } from "./replay.js";
 import { draw } from "./rng.js";
 import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
@@ -17,7 +19,8 @@ export type { JsonValue, Ruleset } from "./ruleset.js";
 export { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
 export type { Combat, TurnEntry } from "./turns.js";
 export { openRoll } from "./rolls.js";
-export { replay } from "./projections.js";
+export { CURRENT_RUNTIME_VERSION, resolvePinnedCampaign } from "./package-pin.js";
+export { reducerRegistry, replay } from "./replay.js";
 
 /** The command that continues the action waiting on `rollId` once that roll is answered. */
 export function resumeRule(state: Projection, rollId: string): Extract<Command, { type: "resolve_rule" }> {
@@ -34,14 +37,15 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
     type: "run_started",
     payload: {
       eventVersion: 1, rngAlgorithm: "splitmix64-indexed-v1", seed, campaignId: campaign.id, ruleset: campaign.ruleset,
+      runtimeVersion: CURRENT_RUNTIME_VERSION, packageHash: hashCampaignPackage(campaign), campaignPackage: campaign,
       locations: campaign.world.locations, slots: campaign.world.slots, travel: campaign.world.travel,
       tables: campaign.tables, npcs: campaign.npcs, factions: campaign.factions, consequences: campaign.consequences,
     },
   };
-  const events: CanonEvent[] = [eventSchema.parse(run)];
+  const events: CanonEvent[] = [eventSchemaV1.parse(run)];
   for (const [index, slot] of run.payload.slots.entries()) {
     const { rng, location } = createLocation(run.payload, slot, index);
-    events.push(eventSchema.parse({
+    events.push(eventSchemaV1.parse({
       ...context, seq: index + 2, type: "location_instantiated", payload: location, rng: [rng],
     }));
   }
@@ -52,6 +56,10 @@ export function propose(
   log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset,
 ): CanonEvent {
   const state = replay(log, ruleset);
+  if ((state.run.runtimeVersion ?? 1) !== CURRENT_RUNTIME_VERSION) {
+    throw new Error("This engine runtime is available for replay only");
+  }
+  const reducer = reducerFor(log[0]);
   const command = commandSchema.parse(input);
   const { type, ...payload } = command;
   const envelope = { ...context, seq: state.seq + 1, rng: [] };
@@ -115,8 +123,8 @@ export function propose(
       }
     }
   })();
-  const event = eventSchema.parse(candidate);
+  const event = reducer.parse(candidate);
   if (event.type === "run_started") throw new Error("A command cannot start a run");
-  applyEvent(state, event, ruleset);
+  reducer.apply(state, event, ruleset);
   return event;
 }
