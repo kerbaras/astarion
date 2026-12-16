@@ -4,7 +4,7 @@ import { formatRoll, openRoll, replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { resolveD20Tool } from "./d20.js";
+import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { findBeat } from "./spine.js";
@@ -249,7 +249,7 @@ export class MultiplayerGame {
     this.#save();
     this.#work = (interrupted ? this.#advanceCombat() : this.#play()).then(() => {
       const view = this.#view();
-      const ending = this.#ending(view);
+      const ending = this.#ending(view, true);
       if (ending) {
         this.#finish(ending.text, ending.kind);
       } else {
@@ -270,14 +270,17 @@ export class MultiplayerGame {
     });
   }
 
-  #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">):
+  #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">, narrateOutcomes = false):
     Pick<Entry, "kind" | "text"> | undefined {
     if (!party.some(({ hp }) => hp > 0)) return { kind: "table", text: "El grupo quedó fuera de combate." };
     const beat = findBeat(this.#dm.campaign, sceneId);
     if (beat?.terminal) {
-      return beat.closingNarration
-        ? { kind: "dm", text: beat.closingNarration }
-        : { kind: "table", text: "El grupo llegó al final de la aventura." };
+      const closing = beat.closingNarration ?? "El grupo llegó al final de la aventura.";
+      const outcomes = narrateOutcomes ? describeVictoryOutcomes(this.#store.read(), this.id, sceneId) : [];
+      return {
+        kind: beat.closingNarration || outcomes.length ? "dm" : "table",
+        text: [closing, outcomes.join(" ")].filter(Boolean).join("\n\n"),
+      };
     }
     if (this.#idleCombatTurns >= this.#settings.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
   }
