@@ -1427,6 +1427,34 @@ test("same-band positioning beside an ally spends movement before an out-of-rang
   assert.equal(rules("act").length, 0);
 });
 
+test("retreating beside an ally at Cerca breaks an existing melee engagement without Huir", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  const record = (command: Command) => store.record(command, ctx);
+  const guard = createMonster("E", { id: "guard", name: "Sereno", zone: "cuerpo_a_cuerpo" });
+  record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 1 }, { id: "bea", isPlayer: true, agi: 1 },
+    { id: "guard", isPlayer: false, agi: guard.agi, monster: guard },
+  ] } });
+  record({ type: "start_combat", order: [{ id: "guard", initiative: 20 }, { id: "ana", initiative: 15 }, { id: "bea", initiative: 10 }] });
+  record({ type: "next_turn" });
+  record({ type: "resolve_rule", action: "start_turn", args: { actorId: "guard" } });
+  record({ type: "move_local", sceneId: "yard", actorId: "guard", action: "step",
+    targetZone: "cuerpo_a_cuerpo", targetId: "ana", cause: { sourceId: "guard" } });
+  record({ type: "next_turn" });
+  record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
+  const fight = () => state().sceneWorld!.actions.get(ctx.sessionId)!;
+  assert.equal(fight().engagements.get("guard"), "ana");
+  assert.equal(fight().positions.get("ana") ?? state().party.get("ana")?.sheet.zone, "cerca");
+  assert.equal(fight().positions.get("bea") ?? state().party.get("bea")?.sheet.zone, "cerca");
+
+  const execution = play("ana", { kind: "move_local", targetId: "bea" }, "Retrocedo junto a Bea");
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(fight().engagements.has("guard"), false);
+  assert.equal(fight().positions.get("ana"), "cerca");
+  assert.equal(fight().moved, true);
+  assert.equal(combat()?.actor, "ana", "this spends movement, not the action or combat turn");
+});
+
 test("a step toward a distant enemy moves one band without engaging", (t) => {
   const { store, ctx, state, play, combat } = combatTable(t);
   for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {

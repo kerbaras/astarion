@@ -806,7 +806,11 @@ function adjudicateIntent(
             };
           }
           const engagementTarget = step ? step.targetId : engage ? target?.sheet.id : undefined;
-          const reposition = step ? step.reposition : sameBand && inCombat && target;
+          const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
+          const retreatBesideAlly = targetZone === "cerca" && targetZone === anchorZone
+            && target?.actorKind === actor.actorKind && engagements
+            && (engagements.has(intent.actor) || [...engagements.values()].includes(intent.actor));
+          const reposition = step ? step.reposition : sameBand && inCombat && target && !retreatBesideAlly;
           const command: Command = action === "stand_up"
             ? {
               type: "move_local",
