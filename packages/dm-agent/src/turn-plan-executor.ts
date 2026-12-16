@@ -7,9 +7,10 @@ import type { CharacterSheet, Combatant, D20Outcome, MonsterSheet } from "@astar
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
-import { withModelRole } from "./observability.js";
 import { answerQuery } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
+import { buildSceneOutcome, narrateSceneOutcome, withheldNames } from "./scene-outcome.js";
+import type { Narration } from "./scene-outcome.js";
 import { PRIMARY_ACTION_KINDS, projectCharacterSheets } from "./turn-plan.js";
 import type {
   Clarification, IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
@@ -1188,65 +1189,28 @@ export function deterministicOutcomeFallback(execution: PlanExecutionResult): st
   return parts.join(" ") || "El turno se resolvió sin cambios nuevos.";
 }
 
-const narratorInstructions = `Sos el narrador de Astarion v2. Narrá en español rioplatense, con voseo, en tono de fantasía oscura.
-Reglas estrictas:
-- Narrá ÚNICAMENTE los resultados confirmados en outcome. No inventes tiradas, daño, curación, promesas, pistas ni cambios de estado que no figuren en results o events.
-- Si un intent fue rejected, contá brevemente el obstáculo en la ficción y mencioná una alternativa legal de alternatives sin asumir que el jugador la eligió.
-- Si un intent está awaiting_roll, indicá brevemente qué se está intentando y la tirada pendiente.
-- Mantené la narración concisa (2 a 4 oraciones), sin encabezados ni listas con viñetas.`;
-
 export async function narrateTurnOutcome(
   model: DmModel,
   params: {
     state: Projection;
+    events: readonly CanonEvent[];
     sessionId: string;
     execution: PlanExecutionResult;
+    delivered?: readonly string[];
   },
-): Promise<string> {
+): Promise<Narration> {
   const { execution, state, sessionId } = params;
+  const plain = (text: string): Narration => ({ text, motifIds: [], fallback: false });
   if (execution.clarification && execution.results.length === 0) {
-    return deterministicOutcomeFallback(execution);
+    return plain(deterministicOutcomeFallback(execution));
   }
   const queryParts = execution.results
     .filter((r) => r.kind === "query" && r.queryAnswer)
     .map((r) => r.queryAnswer!);
-  const nonQueries = execution.results.filter((r) => r.kind !== "query");
-  if (nonQueries.length === 0) {
-    return queryParts.join(" ") || deterministicOutcomeFallback(execution);
+  if (execution.results.every((r) => r.kind === "query")) {
+    return plain(queryParts.join(" ") || deterministicOutcomeFallback(execution));
   }
-
-  const scene = projectScene(state, sessionId);
-  const sheets = projectCharacterSheets(state);
-  const payload = {
-    scene: scene ? {
-      id: scene.id,
-      name: scene.name,
-      question: scene.question,
-      sensoryFrame: scene.sensoryFrame ?? null,
-    } : null,
-    party: [...sheets.values()].map(({ id, name, hp, maxHp, mp, maxMp }) => ({ id, name, hp, maxHp, mp, maxMp })),
-    results: nonQueries.map((r) => ({
-      intentId: r.intentId,
-      kind: r.kind,
-      actor: r.actor,
-      actorName: sheets.get(r.actor)?.name ?? r.actor,
-      status: r.status,
-      summary: r.summary,
-      rejection: r.rejection,
-    })),
-    pendingRoll: execution.pendingRoll ?? null,
-  };
-
-  try {
-    const narrator = model.narrator ?? model;
-    const reply = await withModelRole("narrator", () =>
-      narrator.generate(narratorInstructions, [{ role: "user", text: JSON.stringify(payload) }], []));
-    const prose = reply.text?.trim();
-    if (prose) {
-      return [...queryParts, prose].join("\n\n");
-    }
-  } catch {
-    // Fall back to deterministic outcome rendering on narrator failure
-  }
-  return deterministicOutcomeFallback(execution);
+  const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [] });
+  const narration = await narrateSceneOutcome(model, outcome, withheldNames(state, sessionId));
+  return { ...narration, text: [...queryParts, narration.text].join("\n\n") };
 }
