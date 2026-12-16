@@ -134,6 +134,42 @@ test("the browser submits actions and passes without secure-context crypto APIs"
   assert.notEqual(page.submissions[0].inputId, page.submissions[1].inputId);
 });
 
+test("the browser keeps the free-flow composer open after sending, when ready, and while resolving", async () => {
+  const opening = { ...idle, freeFlow: true };
+  const next = "?after=0&afterRoll=4&afterAction=0";
+  const states = new Map<string, object>([["?after=0", opening], ["?after=0&afterRoll=0", opening]]);
+  const { elements, poll, submissions, text } = await openGame(states);
+  const action = elements.get("#action")!;
+  const ready = elements.get("#ready")!;
+  const send = async (value: string) => {
+    assert.equal(text.disabled, false);
+    assert.equal(action.querySelector().disabled, false);
+    text.value = value;
+    await action.submit();
+    assert.equal(text.disabled, false);
+    assert.equal(ready.disabled, true);
+  };
+
+  await send("Miro la puerta.");
+  const waiting = { ...opening, submitted: ["hero_1"], readiness: [{ ...idle.readiness[0], ready: true }] };
+  states.set(next, waiting);
+  await poll();
+  await send("También miro las bisagras.");
+  states.set(next, { ...waiting, phase: "resolving", eligible: [] });
+  await poll();
+  await send("Me acerco un poco más.");
+  await ready.click();
+
+  assert.deepEqual(submissions.map(({ inputId: _, ...input }) => input), [
+    { kind: "action", turn: 1, text: "Miro la puerta." },
+    { kind: "action", turn: 1, text: "También miro las bisagras." },
+    { kind: "action", turn: 1, text: "Me acerco un poco más." },
+  ]);
+  states.set(next, { ...waiting, freeFlow: false, phase: "resolving", eligible: [] });
+  await poll();
+  assert.equal(text.disabled, true);
+});
+
 test("the browser asks for a rotated password without discarding its saved seat", async () => {
   const next = "?after=0&afterRoll=4&afterAction=0";
   const states = new Map<string, object>([["?after=0", idle], ["?after=0&afterRoll=0", idle]]);

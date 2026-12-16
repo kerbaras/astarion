@@ -135,6 +135,8 @@ function webClient() {
   let rollCursor = 0;
   let actionCursor = 0;
   let turn: number | undefined;
+  let freeFlow = false;
+  let canPass = false;
   let retryTurn: number | undefined;
   let pendingRollId: string | undefined;
   let lastInput: Submission | undefined;
@@ -214,7 +216,7 @@ function webClient() {
     const disabled = turn === undefined || sending;
     action.querySelector("button")!.disabled = disabled;
     textInput.disabled = disabled;
-    ready.disabled = disabled || pendingRollId !== undefined;
+    ready.disabled = disabled || !canPass;
     retry.hidden = retryTurn === undefined;
     retry.disabled = sending;
   }
@@ -260,7 +262,10 @@ function webClient() {
       updateProgress(state);
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
       const confirmed = state.readiness.find((item) => item.playerId === playerId)?.ready;
-      turn = state.eligible.includes(playerId) && !confirmed ? state.turn : undefined;
+      const awaitingInput = state.eligible.includes(playerId) && !confirmed;
+      freeFlow = state.freeFlow;
+      canPass = awaitingInput && !roll;
+      turn = freeFlow || awaitingInput ? state.turn : undefined;
       pendingRollId = roll?.rollId;
       retryTurn = state.phase === "retryable" ? state.turn : undefined;
       updateAction();
@@ -272,11 +277,11 @@ function webClient() {
         return;
       }
       status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
-        : state.phase === "resolving" ? "El DM está resolviendo las acciones…"
+        : state.phase === "resolving" ? (freeFlow ? "El DM está resolviendo; podés seguir enviando mensajes." : "El DM está resolviendo las acciones…")
           : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
             : turn !== undefined ? "Turno " + turn + " · " + (roll
               ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
-              : "Escribí tu acción.")
+              : freeFlow ? "Escribí tu mensaje." : "Escribí tu acción.")
               : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
                 : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
     } catch (cause) {
@@ -385,7 +390,8 @@ function webClient() {
       await request("/messages", candidate, seat.token);
       if (candidate.kind !== "ready") textInput.value = "";
       if (turn === candidate.turn) {
-        turn = undefined;
+        if (!freeFlow) turn = undefined;
+        canPass = false;
         status.textContent = candidate.kind === "ready" ? "Confirmado: pasaste." : "Acción recibida.";
       }
     } catch (cause) {
@@ -412,7 +418,7 @@ function webClient() {
   });
 
   ready.addEventListener("click", async () => {
-    if (turn !== undefined) await sendInput({ kind: "ready", turn, inputId: nextInputId() });
+    if (turn !== undefined && canPass) await sendInput({ kind: "ready", turn, inputId: nextInputId() });
   });
 
   recovery.addEventListener("click", async () => {
