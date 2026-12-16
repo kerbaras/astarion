@@ -890,6 +890,16 @@ test("NPC dialogue commits an authored boundary refusal without a discovery", (t
   t.diagnostic(JSON.stringify(event.payload));
 });
 
+test("NPC dialogue voices an authored agenda and proposes an offer without sealing it", (t) => {
+  const log = dialogueLog();
+  t.after(() => log.close());
+  speak(log, { ...dialogue, response: { kind: "agenda" } }, "Keep the sluice safe", []);
+  speak(log, { ...dialogue, response: { kind: "offer", offerId: "proof" } }, "Prove the sluice is safe", []);
+  assert.throws(() => log.record({ ...dialogue, response: { kind: "offer", offerId: "unknown" } }, context), /no offer/);
+  speak(log, { ...dialogue, response: { kind: "deal", offerId: "proof" } }, "Prove the sluice is safe", []);
+  assert.throws(() => log.record({ ...dialogue, response: { kind: "offer", offerId: "proof" } }, context), /already struck/);
+});
+
 test("NPC dialogue withholds a gated clue until the current Feature state allows its reveal", (t) => {
   const input = kit();
   const ask = {

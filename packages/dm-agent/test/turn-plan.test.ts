@@ -178,11 +178,11 @@ function makeSheet(id: string, name: string): CharacterSheet {
   };
 }
 
-function setupStore(t: TestContext, dc = 12) {
+function setupStore(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
   const ctx = { sessionId: "run_1", actor: "dm" };
-  store.initialize(sluiceKit(dc), 7, { ...ctx, actor: "setup" });
+  store.initialize(kit, 7, { ...ctx, actor: "setup" });
   store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, { ...ctx, actor: "setup" });
   store.record({ type: "set_sheet", playerId: "ana", sheet: makeSheet("ana", "Ana") }, { ...ctx, actor: "setup" });
   store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, { ...ctx, actor: "setup" });
@@ -1032,8 +1032,8 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
   assert.equal(finalPhase, "finished");
 });
 
-function combatTable(t: TestContext, dc = 12) {
-  const { store, ctx } = setupStore(t, dc);
+function combatTable(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
+  const { store, ctx } = setupStore(t, dc, kit);
   const state = () => replay(store.read(), d20Ruleset);
   const executions: PlanExecutionResult[] = [];
   let turn = 1;
@@ -1321,4 +1321,138 @@ test("new hosted games default to runtime 2 on the canon-demo kit with a fresh s
     assert.equal(state.status, 200);
     assert.equal(((await state.json()) as { phase: string }).phase, "lobby");
   }
+});
+
+function socialKit() {
+  const input = sluiceKit();
+  const guard = { type: "npc" as const, npcId: "guard" };
+  const alarm = [{ type: "clock" as const, clockId: "alarm", amount: 1 }];
+  const helpful = [{ ...guard, from: "neutral", disposition: "helpful" }];
+  input.kit.topologies[0].scenes[0].checks!.push({
+    id: "cow_guard", target: guard, stat: "FUE", skill: "intimidar", dc: 2, reason: "Intimidar al Sereno para que se aparte",
+    success: helpful, failure: alarm, natural20: [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }], natural1: alarm,
+  });
+  return input;
+}
+
+const utterances = (store: SqliteCanonLog) => store.read()
+  .filter((event): event is Extract<CanonEvent, { type: "npc_utterance" }> => event.type === "npc_utterance");
+
+test("a present NPC asked without a clue answers in canon: offer with its price, gated refusal, agenda, then a callback", (t) => {
+  const { store, ctx, state, play, executions } = combatTable(t);
+  const outcome = () => buildSceneOutcome({
+    events: store.read(), state: state(), sessionId: ctx.sessionId, execution: executions.at(-1)!, delivered: [],
+  });
+
+  const offer = play("ana", { kind: "talk", npcId: "guard" });
+  assert.equal(offer.results[0].status, "applied");
+  assert.deepEqual(utterances(store).map(({ payload }) => payload.response), [{ kind: "offer", offerId: "proof" }]);
+  const offerBeat = outcome().beats.find(({ kind }) => kind === "utterance");
+  assert.equal(offerBeat?.fact, "Sereno propone un trato: «Demostrar que el dique está firme» A cambio de: Esperar inspección");
+  assert.equal(offerBeat?.price, "Esperar inspección");
+
+  play("bea", { kind: "talk", npcId: "guard", dialogueKind: "banter" });
+  play("ana", { kind: "talk", npcId: "guard" });
+  assert.deepEqual(utterances(store).slice(1).map(({ payload }) => [payload.response, payload.gist]), [
+    [{ kind: "refusal", reason: "gated", clueId: "latch" }, "Primero aseguren la puerta."],
+    [{ kind: "agenda" }, "Mantener el dique seguro"],
+  ]);
+  assert.deepEqual(utterances(store).map(({ payload }) => [...payload.recipients].sort()), Array(3).fill(["ana", "bea"]));
+
+  const repeat = play("bea", { kind: "talk", npcId: "guard" });
+  assert.equal(utterances(store).length, 3, "nothing new is re-read into canon");
+  assert.deepEqual(repeat.results[0].eventSeqs, []);
+  assert.equal(repeat.results[0].repeatOf, utterances(store)[0].seq);
+  const callback = outcome().beats;
+  assert.deepEqual(callback.map(({ kind }) => kind), ["result"]);
+  assert.match(callback[0].fact, /^Sereno se remite a lo que ya les dijo: Demostrar que el dique está firme/);
+  assert.doesNotMatch(callback[0].fact, /[«»]/);
+
+  const deal = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
+  assert.equal(deal.results[0].status, "applied", JSON.stringify(deal.results[0].rejection));
+  assert.deepEqual(utterances(store).at(-1)?.payload.response, { kind: "deal", offerId: "proof" });
+  assert.equal(play("bea", { kind: "travel", routeId: "talk" }).results[0].status, "applied");
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+});
+
+test("the group hears one answer to a repeated question, then a callback instead of a re-read", (t) => {
+  const { store, ctx } = setupStore(t, 2);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: makeSheet("cai", "Cai") }, { ...ctx, actor: "setup" });
+  const ask = (turn: number, seats: string[]) => {
+    const execution = executeTurnPlan({
+      runId: "run_1", turn, sequence: store.read().at(-1)!.seq,
+      inputs: seats.map((seat) => ({ seat, text: "¿Cómo se abre la puerta?" })),
+      intents: seats.map((seat) => ({
+        id: `${seat}${turn}`, kind: "talk", actor: seat, span: "¿Cómo se abre?", npcId: "guard", dialogueKind: "answer", clueId: "latch",
+      })),
+    }, store, ctx, { manualRolls: false });
+    return { execution, outcome: buildSceneOutcome({
+      events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+    }) };
+  };
+
+  const gated = ask(1, ["ana"]);
+  assert.equal(gated.execution.results[0].status, "rejected", "the engine reveal gate still holds");
+  assert.equal(utterances(store).length, 0);
+
+  store.record({ type: "resolve_stakes_check", playerId: "bea", checkId: "force_door" }, ctx);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.features.get("door")?.state, "forced");
+  const first = ask(2, ["ana", "bea"]);
+  assert.equal(utterances(store).length, 1);
+  assert.deepEqual(utterances(store)[0].payload.recipients, ["ana", "bea", "cai"]);
+  assert.equal(first.execution.results[1].repeatOf, utterances(store)[0].seq);
+  assert.deepEqual(first.outcome.beats.map(({ kind }) => kind), ["utterance"]);
+
+  const later = ask(3, ["cai", "ana"]);
+  assert.equal(utterances(store).length, 1);
+  assert.deepEqual(later.outcome.beats.map(({ kind }) => kind), ["result"]);
+  assert.match(later.outcome.beats[0].fact, /^Sereno se remite a lo que ya les dijo: El pestillo oculto/);
+});
+
+test("a threat becomes the NPC's authored social check and a plea without one meets the NPC's boundary", (t) => {
+  const social = combatTable(t, 12, socialKit());
+  const threat = social.play("ana", { kind: "talk", npcId: "guard", dialogueKind: "threat" });
+  assert.equal(threat.results[0].kind, "check");
+  assert.equal(threat.results[0].status, "applied", JSON.stringify(threat.results[0].rejection));
+  const check = social.store.read().find((event) => event.seq === threat.results[0].eventSeqs[0]);
+  assert.equal(check?.type, "rule_resolved");
+  assert.equal(check?.type === "rule_resolved" && (check.payload.args as { checkId?: string }).checkId, "cow_guard");
+  const after = projectScene(social.state(), social.ctx.sessionId)!;
+  assert.ok(after.npcs.get("guard")?.disposition === "helpful" || after.clocks.get("alarm")?.progress === 1,
+    "the check commits its stakes");
+
+  const plain = combatTable(t);
+  const plea = plain.play("ana", { kind: "talk", npcId: "guard", dialogueKind: "plea" });
+  assert.equal(plea.results[0].status, "applied");
+  assert.deepEqual(utterances(plain.store).map(({ payload }) => [payload.response, payload.gist]), [
+    [{ kind: "refusal", reason: "boundary" }, "No abrir la brecha sin garantía"],
+  ]);
+});
+
+test("re-running a committed NPC reply after a lost journal returns the same line", (t) => {
+  const { store, ctx } = setupStore(t);
+  const plan: TurnPlan = {
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "¿Qué querés?" }],
+    intents: [{ id: "t1", kind: "talk", actor: "ana", span: "¿Qué querés?", npcId: "guard" }],
+  };
+  const first = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  const again = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.deepEqual(again.results, first.results);
+  assert.equal(utterances(store).length, 1);
+});
+
+test("approaching a present NPC succeeds and the dependent question is answered", (t) => {
+  const { store, ctx } = setupStore(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Me acerco al Sereno y le pregunto qué quiere" }],
+    intents: [
+      { id: "m1", kind: "move_local", actor: "ana", span: "Me acerco al Sereno", targetId: "guard" },
+      { id: "t1", kind: "talk", actor: "ana", span: "le pregunto qué quiere", npcId: "guard", dependsOn: ["m1"] },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"], JSON.stringify(execution.results));
+  assert.equal(execution.results[0].summary, "Ana se acerca a Sereno.");
+  assert.equal(utterances(store).length, 1);
 });

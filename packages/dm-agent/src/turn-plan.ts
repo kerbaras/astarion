@@ -50,7 +50,7 @@ export type RejectionCode = (typeof REJECTION_CODES)[number];
 
 const zoneSchema = z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]);
 const statSchema = z.enum(["FUE", "AGI", "PER", "VIT", "INT"]);
-const dialogueKindSchema = z.enum(["answer", "refusal_boundary", "refusal_gated", "deal", "banter"]);
+const dialogueKindSchema = z.enum(["answer", "refusal_boundary", "refusal_gated", "offer", "deal", "threat", "plea", "banter"]);
 
 export const stuntSourceSchema = z.strictObject({
   kind: z.enum(["skill", "item", "feature"]),
@@ -159,6 +159,8 @@ export type IntentResult = {
   queryAnswer?: string;
   summary?: string;
   spentAction?: boolean;
+  /** Seq of the earlier utterance a repeated question is answered with, instead of a new line. */
+  repeatOf?: number;
 };
 
 export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
@@ -199,7 +201,7 @@ Reglas estrictas:
 - Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo ("¿hay algo raro en el desagüe?", "¿el guardia parece nervioso?") es kind:"check" con la prueba de scene.checks que corresponda (o kind:"interact" si una transición lo resuelve). Una pregunta a los compañeros es charla de mesa y no lleva intent.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits.
-- Diálogo (talk): para hablar con un PNJ presente, usá kind:"talk" con npcId y dialogueKind: "answer" (si la pista está disponible y su gate abierto), "refusal_gated" (si la pista tiene gate cerrado), "refusal_boundary" (si cruza el límite del PNJ), "deal" con offerId (solo si el grupo acepta explícitamente una de sus offers y ya tiene en la ficción lo que el trato pide entregar o mostrar en el acto, como un objeto que todavía no consiguió; prometer algo a futuro, como escoltar o cubrir al PNJ, se acepta al comprometerse; si falta lo que se entrega en el acto, es "banter"; sella el trato en canon), o "banter" (charla sin revelación ni cambio material).
+- Diálogo (talk): hablar con un PNJ presente es kind:"talk" con npcId, y el PNJ siempre contesta en canon con una línea en su voz. dialogueKind: "answer" con clueId (si la pista está disponible y su gate abierto), "refusal_gated" con clueId (si la pista tiene gate cerrado), "refusal_boundary" (si lo pedido cruza el boundary del PNJ), "offer" con offerId (el PNJ pone sobre la mesa una de sus offers cuando viene al caso: le piden ayuda, paso o algo que el PNJ controla, o es un villano que ofrece sus términos antes de pelear; también cuando el grupo quiere aceptar pero todavía no tiene en la ficción lo que el trato pide entregar en el acto), "deal" con offerId (solo si el grupo acepta explícitamente una de sus offers y ya tiene en la ficción lo que el trato pide entregar o mostrar en el acto, como un objeto que todavía no consiguió; prometer algo a futuro, como escoltar o cubrir al PNJ, se acepta al comprometerse; sella el trato en canon), "threat" (amenazar o intimidar al PNJ) o "plea" (suplicarle, rogarle o convencerlo de ceder o de frenar una pelea): el motor los resuelve con la prueba de scene.checks dirigida a ese PNJ con la skill que corresponde (intimidar para threat, persuadir para plea) o, si no hay, con su boundary. Sin dialogueKind (charla, preguntas sin pista concreta, "¿qué querés?"), el motor elige la réplica: su oferta, lo que todavía no puede contar o su agenda, sin repetir lo que el grupo ya oyó; para que revele una pista usá "answer" con clueId. offers[].status dice si la oferta ya se propuso ("proposed") o se selló ("struck"). Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ.
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId cuando corresponda a una transición autorizada sin prueba (o kind:"stunt" con stuntSource si es una maniobra improvisada con fuente canónica).
@@ -334,7 +336,11 @@ export function buildPlanContext(
         disposition: npc.disposition,
         want: npc.want,
         boundary: npc.boundary,
-        offers: npc.offers.map(({ id, terms, cost }) => ({ id, terms, cost })),
+        offers: npc.offers.map(({ id, terms, cost }) => {
+          const said = npc.utterances.filter(({ response }) => response && "offerId" in response && response.offerId === id);
+          const status = said.some(({ response }) => response?.kind === "deal") ? "struck" : said.length ? "proposed" : "open";
+          return { id, terms, cost, status };
+        }),
         askClues,
       };
     }),

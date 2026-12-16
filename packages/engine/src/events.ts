@@ -125,6 +125,8 @@ const dialogueResponse = z.union([
   z.strictObject({ kind: z.literal("refusal"), reason: z.literal("boundary") }),
   z.strictObject({ kind: z.literal("refusal"), reason: z.literal("gated"), clueId: idSchema }),
   z.strictObject({ kind: z.literal("deal"), offerId: idSchema }),
+  z.strictObject({ kind: z.literal("offer"), offerId: idSchema }),
+  z.strictObject({ kind: z.literal("agenda") }),
 ]);
 const npcDialogue = z.strictObject({ ...sceneScope, npcId: idSchema, recipients, response: dialogueResponse });
 const recordNpcUtterance = z.strictObject({

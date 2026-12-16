@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION } from "@astarion/engine";
-import type { CanonEvent, Command, Projection } from "@astarion/engine";
+import type { CanonEvent, Command, Projection, RollAnswer } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -92,6 +92,8 @@ type Journal = {
   }[];
   entries: Entry[];
   recapCursor?: number;
+  /** Saved with the outcome narration, so a turn resumed after a crash never narrates the same beat again. */
+  outcomeNarrated?: true;
   plan?: TurnPlan;
   planResults?: IntentResult[];
   suspendedRollId?: string;
@@ -871,12 +873,15 @@ export class MultiplayerGame {
   }
 
   async #narrateOutcome(execution: PlanExecutionResult) {
+    const journal = this.#journal!;
+    if (journal.outcomeNarrated) return;
     const events = this.#store.read();
     const narration = await narrateTurnOutcome(this.#model, {
       state: replay(events), events, sessionId: this.id, execution, delivered: this.#delivered(),
     });
     if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn });
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds);
+    journal.outcomeNarrated = true;
   }
 
   /** Recaps visible canon once per canon head when a runtime-2 table resumes between turns. */
@@ -929,16 +934,10 @@ export class MultiplayerGame {
             throw new Error(`Tirada inválida: ${parsedAnswer.problem}`);
           }
         }
-        const execution = executeTurnPlan(journal.plan, this.#store, this.#context, {
-          manualRolls: this.#settings.manualRolls,
-          stepId: "plan",
-          existingResults: journal.planResults ?? [],
-          resumedRoll: {
-            rollId: journal.suspendedRollId,
-            ...(parsedAnswer !== undefined && !("problem" in parsedAnswer) && { answer: parsedAnswer.answer }),
-          },
+        const execution = this.#executePlan(journal, journal.plan, {
+          rollId: journal.suspendedRollId,
+          ...(parsedAnswer !== undefined && !("problem" in parsedAnswer) && { answer: parsedAnswer.answer }),
         });
-        journal.planResults = execution.results;
         journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
         if (execution.pendingRoll) {
           journal.suspendedRollId = execution.pendingRoll.rollId;
@@ -1011,12 +1010,7 @@ export class MultiplayerGame {
       });
     }
 
-    const execution = executeTurnPlan(journal.plan, this.#store, this.#context, {
-      manualRolls: this.#settings.manualRolls,
-      stepId: "plan",
-      existingResults: journal.planResults ?? [],
-    });
-    journal.planResults = execution.results;
+    const execution = this.#executePlan(journal, journal.plan);
     journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
 
     if (execution.pendingRoll) {
@@ -1033,6 +1027,30 @@ export class MultiplayerGame {
     await this.#narrateOutcome({ ...execution, directorSeqs: this.#completeExplorationTurn(journal, execution) });
     this.#publishRecaps(journal);
     return "done";
+  }
+
+  /**
+   * Commits the plan's effects together with their results, so a turn resumed after a crash reuses those results
+   * instead of judging the same intents again against the canon they already changed.
+   */
+  #executePlan(journal: Journal, plan: TurnPlan, resumedRoll?: { rollId: string; answer?: RollAnswer }): PlanExecutionResult {
+    let execution!: PlanExecutionResult;
+    this.#save(undefined, (record) => {
+      execution = executeTurnPlan(plan, { read: () => this.#store.read(), record }, this.#context, {
+        manualRolls: this.#settings.manualRolls,
+        stepId: "plan",
+        existingResults: structuredClone(journal.planResults ?? []),
+        ...(resumedRoll && { resumedRoll }),
+      });
+      journal.planResults = execution.results;
+    });
+    if (execution.pendingRoll) return execution;
+    // A restart after the roll request committed finds its intent already awaiting that roll.
+    const waiting = execution.results.find(({ status, rollId }) => status === "awaiting_roll" && rollId);
+    const roll = waiting && this.#view().pendingRolls.find(({ rollId }) => rollId === waiting.rollId);
+    if (!waiting || !roll) return execution;
+    const { rollId, playerId, label, roll: notation, instructions } = roll;
+    return { ...execution, pendingRoll: { rollId, playerId, label, roll: notation, instructions, intentId: waiting.intentId } };
   }
 
   /** Closes a resolved exploration turn with the Director, which commits authored pressure once the scene stalls. */
