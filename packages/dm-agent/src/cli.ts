@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
+import { hostDefaults, hostLangfuseEnv, newHostLog } from "./host-defaults.js";
 import { configureLangfuse } from "./langfuse.js";
 import { importLangfuse } from "./langfuse-import.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
@@ -12,6 +13,49 @@ import { startTextSession, textSnapshot } from "./text-session.js";
 
 const defaultBrain = { provider: "openai", name: "gpt-6.2-sol", effort: "low" };
 const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "low" };
+
+type ModelSettings = { provider?: string; name?: string; effort?: string };
+
+function modelOverrides(layers: { settings: ModelSettings; scope?: string }[], provider: string, defaultProvider: string) {
+  let name: string | undefined;
+  let effort: string | undefined;
+  for (const { settings, scope } of layers) {
+    if (scope === undefined || scope === provider) name = settings.name ?? name;
+    if ((scope ?? defaultProvider) === provider) effort = settings.effort ?? effort;
+  }
+  return { name, effort };
+}
+
+function brainEnvironment(env?: NodeJS.ProcessEnv): ModelSettings {
+  return { provider: env?.ASTARION_PROVIDER || undefined, name: env?.ASTARION_MODEL, effort: env?.ASTARION_REASONING_EFFORT };
+}
+
+function narratorEnvironment(env?: NodeJS.ProcessEnv): ModelSettings {
+  return { provider: env?.ASTARION_NARRATOR_PROVIDER, name: env?.ASTARION_NARRATOR_MODEL, effort: env?.ASTARION_NARRATOR_REASONING_EFFORT };
+}
+
+function resolveModels(layers: { brain: ModelSettings; narrator: ModelSettings }[]) {
+  let brainOverride: string | undefined;
+  let narratorOverride: string | undefined;
+  let hasBrainName = false;
+  const scoped = layers.map(({ brain, narrator }) => {
+    brainOverride = brain.provider ?? brainOverride;
+    narratorOverride = narrator.provider ?? narratorOverride;
+    hasBrainName ||= brain.name !== undefined;
+    const brainScope = brainOverride ?? (hasBrainName ? "gemini" : undefined);
+    return {
+      brain: { settings: brain, scope: brainScope },
+      narrator: { settings: narrator, scope: narratorOverride ?? brainScope },
+    };
+  });
+  const customBrain = brainOverride !== undefined || hasBrainName;
+  const provider = brainOverride ?? (hasBrainName ? "gemini" : defaultBrain.provider);
+  return {
+    customBrain, provider, narratorOverride,
+    brainSettings: modelOverrides(scoped.map(({ brain }) => brain), provider, defaultBrain.provider),
+    narratorSettings: modelOverrides(scoped.map(({ narrator }) => narrator), narratorOverride ?? provider, defaultNarrator.provider),
+  };
+}
 
 function configuredModel(provider: string, name?: string, effort?: string, openrouterProvider?: string) {
   if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
@@ -58,19 +102,31 @@ async function main() {
     return;
   }
   const hosted = action === "serve" || action === "host";
-  const narratorName = values["narrator-model"] ?? process.env.ASTARION_NARRATOR_MODEL;
+  const host = action === "host" ? hostDefaults() : undefined;
+  const { customBrain, provider, narratorOverride, brainSettings, narratorSettings } = resolveModels([
+    { brain: brainEnvironment(host?.values), narrator: narratorEnvironment(host?.values) },
+    {
+      brain: host ? brainEnvironment(process.env) : {},
+      narrator: host ? narratorEnvironment(process.env) : { name: process.env.ASTARION_NARRATOR_MODEL },
+    },
+    {
+      brain: { provider: values.provider, name: values.model, effort: values["reasoning-effort"] },
+      narrator: { provider: values["narrator-provider"], name: values["narrator-model"], effort: values["narrator-reasoning-effort"] },
+    },
+  ]);
+  const { name: narratorName, effort: narratorEffort } = narratorSettings;
   const openrouterProviderFlag = values["openrouter-provider"];
-  if (!values.log || values.sqlite !== undefined || values.game !== undefined
+  if ((!values.log && !(host && values.log === undefined)) || values.sqlite !== undefined || values.game !== undefined
     || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
     || ((values["public-url"] !== undefined || values.bind !== undefined) && action !== "host")
-    || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !narratorName)
+    || ((narratorOverride !== undefined || narratorEffort !== undefined) && !narratorName)
     || openrouterProviderFlag === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
-      + "     pnpm dm [serve|host] --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
+      + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
-      + "     host: [--public-url https://tu-túnel] [--bind 127.0.0.1] [ASTARION_GAME_PASSWORD en el entorno]\n"
+      + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1]\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, low; requieren OPENAI_API_KEY).\n"
@@ -78,7 +134,7 @@ async function main() {
       + "     Usá --provider gemini para jugar con Gemini 3.1 Flash-Lite.");
   }
   if (action === "replay") {
-    const log = new SqliteCanonLog(values.log);
+    const log = new SqliteCanonLog(values.log!);
     try {
       console.log(`[estado] ${textSnapshot(log)}`);
     } finally {
@@ -87,25 +143,26 @@ async function main() {
     return;
   }
   const manualRolls = values.dados !== "auto";
-  const customBrain = values.provider !== undefined || values.model !== undefined;
-  const provider = values.provider ?? (customBrain ? "gemini" : defaultBrain.provider);
-  const narratorProvider = narratorName ? (values["narrator-provider"] ?? provider) : undefined;
+  const narratorProvider = narratorName ? (narratorOverride ?? provider) : undefined;
   const usesOpenRouter = provider === "openrouter" || narratorProvider === "openrouter";
   if (openrouterProviderFlag !== undefined && !usesOpenRouter) {
     throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
   }
-  const openrouterProvider = usesOpenRouter ? openrouterProviderFlag ?? process.env.ASTARION_OPENROUTER_PROVIDER : undefined;
+  const openrouterProvider = usesOpenRouter
+    ? openrouterProviderFlag ?? process.env.ASTARION_OPENROUTER_PROVIDER ?? host?.values?.ASTARION_OPENROUTER_PROVIDER
+    : undefined;
   if (openrouterProvider === "") throw new Error("ASTARION_OPENROUTER_PROVIDER no puede estar vacía");
-  const brain = configuredModel(provider, values.model ?? (customBrain ? undefined : defaultBrain.name),
-    values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort),
+  const brain = configuredModel(provider, brainSettings.name ?? (customBrain ? undefined : defaultBrain.name),
+    brainSettings.effort ?? (customBrain ? undefined : defaultBrain.effort),
     provider === "openrouter" ? openrouterProvider : undefined);
   const narrator = narratorName
-    ? configuredModel(narratorProvider!, narratorName, values["narrator-reasoning-effort"],
+    ? configuredModel(narratorProvider!, narratorName, narratorEffort,
       narratorProvider === "openrouter" ? openrouterProvider : undefined)
     : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort);
   const { model } = brain;
   model.narrator = { generate: narrator.model.generate.bind(narrator.model) };
-  model.observability = configureLangfuse();
+  const langfuseEnv = host ? hostLangfuseEnv() : process.env;
+  model.observability = configureLangfuse(langfuseEnv);
   if (hosted) {
     const port = Number(values.port ?? "8787");
     const timeout = Number(values["turn-timeout"] ?? "90");
@@ -121,11 +178,16 @@ async function main() {
       throw new Error("--public-url debe ser un origen HTTPS sin ruta ni credenciales.");
     }
     console.log(`Director: ${brain.label}; narrador: ${narrator.label}`);
-    await serve(model, values.log, values["data-dir"] ?? `${values.log}.games`, port, seed, timeout * 1000, manualRolls,
+    if (host) {
+      console.log(`Configuración de modelos: ${host.path ?? "entorno y valores predeterminados"} (los flags tienen prioridad).`);
+      console.log(`Langfuse: ${model.observability ? new URL(langfuseEnv.LANGFUSE_HOST!).origin : "desactivado"}`);
+    }
+    const log = values.log ?? newHostLog();
+    await serve(model, log, values["data-dir"] ?? `${log}.games`, port, seed, timeout * 1000, manualRolls,
       action === "host" ? { publicOrigin: publicUrl?.origin, password: process.env.ASTARION_GAME_PASSWORD, bind } : undefined);
     return;
   }
-  const log = new SqliteCanonLog(values.log);
+  const log = new SqliteCanonLog(values.log!);
   try {
     const { agent, playerId, playerName } = startTextSession(log, model, Number(values.seed ?? "42"));
     const view = () => {
