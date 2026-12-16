@@ -29,7 +29,8 @@ function describeEffects({ actor, target, effects, attack }: ActOutcome) {
     }
     const resource = effect.stat === "hp" ? "vida" : "energía mágica";
     if (effect.stat === "hp" && effect.op === "sub") {
-      return `${name} recibe ${damage(effect.amount ?? -change)}${attack?.critical ? " con un golpe crítico" : ""}.`;
+      const applied = effect.before === null || effect.after === null ? effect.amount ?? 0 : -change;
+      return `${name} recibe ${damage(applied)}${attack?.critical ? " con un golpe crítico" : ""}.`;
     }
     if (change > 0) return `${name} recupera ${change} de ${resource}.`;
     if (change < 0) return `${name} pierde ${-change} de ${resource}.`;

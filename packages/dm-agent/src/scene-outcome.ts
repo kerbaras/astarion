@@ -1,5 +1,5 @@
 import { isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astarion/engine";
-import type { CanonEvent, Projection } from "@astarion/engine";
+import type { CanonEvent, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
@@ -7,6 +7,7 @@ import type { DmModel, Message, Reply } from "./model.js";
 import { withModelRole } from "./observability.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { projectCharacterSheets, routeNeed } from "./turn-plan.js";
+import type { IntentRejection, IntentResult } from "./turn-plan.js";
 
 type Npc = { id: string; name: string; archetype: string; voice: string };
 export type OutcomeBeat = {
@@ -121,13 +122,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
       return beat("El grupo logra huir del combate");
     case "rule_resolved": {
       const outcome = event.payload.outcome as Record<string, unknown>;
-      const actor = nameOf(String(outcome.actorId ?? event.actor));
       let fact: string | undefined;
       if (outcome.kind === "stakes_check_resolved") {
-        const effects = !heardByAll(outcome.participants as string[]) ? [] : (outcome.effects as { type: string; clueId?: string }[])
-          .flatMap((edge) => edge.type === "clue" && edge.clueId && clueFact(edge.clueId) ? [`Descubren: ${clueFact(edge.clueId)}`] : []);
-        fact = [`${actor} ${outcome.success ? "logra" : "no logra"}: ${String(outcome.reason)} (${Number(outcome.total)} contra CD ${Number(outcome.dc)})`,
-          ...effects].map(sentence).join(" ");
+        fact = stakesCheckFacts(event, state, sessionId).join(" ");
       } else if (outcome.kind === "initiative_rolled") {
         const entries = outcome.entries as { id: string; total: number }[];
         fact = `Comienza el combate. Iniciativa: ${entries.map(({ id, total }) => `${nameOf(id)} ${total}`).join(", ")}`;
@@ -143,6 +140,34 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
     default:
       return undefined;
   }
+}
+
+const listed = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} y ${items.at(-1)}` : items[0] ?? "";
+
+/** An authored check called aloud, then every consequence the engine committed with it, one fact per change. */
+function stakesCheckFacts(event: Extract<CanonEvent, { type: "rule_resolved" }>, state: Projection, sessionId: string): string[] {
+  const outcome = event.payload.outcome as unknown as StakesCheckOutcome;
+  const world = state.sceneWorld;
+  const nameOf = names(state, sessionId);
+  const actor = nameOf(outcome.actorId);
+  const { sceneId } = event.payload.args as { sceneId: string };
+  const clocks = world?.scenes.get(sceneId)?.definition.clocks ?? [];
+  const heardByAll = [...state.party.keys()].every((id) => outcome.participants.includes(id));
+  const finders = listed(outcome.participants.map(nameOf));
+  const consequences = (outcome.effects as { type: string; clockId?: string; clueId?: string }[]).flatMap((edge) => {
+    const clock = edge.type === "clock" ? clocks.find(({ id }) => id === edge.clockId) : undefined;
+    const clue = edge.type === "clue" && edge.clueId ? world?.clues.get(edge.clueId)?.definition.fact : undefined;
+    if (clock) return [`${clock.name} avanza: ${clock.signal}`];
+    if (!clue) return [];
+    return [heardByAll ? `Descubren: ${clue}` : `${finders} ${outcome.participants.length > 1 ? "se guardan" : "se guarda"} una pista`];
+  });
+  const inspired = event.payload.inspiration ? ", con Ventaja por Inspiración" : "";
+  return [
+    `${actor} ${outcome.success ? "logra" : "no logra"}: ${outcome.reason} (${outcome.total} contra CD ${outcome.dc}${inspired})`,
+    ...consequences,
+    ...outcome.complicationIds.flatMap((id) => world?.complications.get(id)?.cue ?? []),
+    ...outcome.inspirationGranted ? [`${actor} gana Inspiración`] : [],
+  ].map(sentence);
 }
 
 /** How the party reached the terminal scene and whether that settles the run's objective, from committed canon only. */
@@ -166,7 +191,7 @@ type ActedOutcome = {
   actor: { sheet: { id: string } };
   target: { sheet: { id: string } };
   attack: { total: number; targetDef: number; hit: boolean; critical: boolean } | null;
-  effects: { targetId: string; stat: string; op: string; value: unknown; amount: number | null }[];
+  effects: { targetId: string; stat: string; op: string; value: unknown; amount: number | null; before: number | null; after: number | null }[];
   targetDowned: boolean;
 };
 
@@ -178,10 +203,11 @@ function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => strin
   const actor = nameOf(outcome.actor.sheet.id);
   const target = nameOf(outcome.target.sheet.id);
   const used = `${actor} usa ${outcome.preset.name}${target === actor ? "" : ` contra ${target}`}${inspired ? " con Ventaja por Inspiración" : ""}`;
-  const changes = outcome.effects.flatMap(({ targetId, stat, op, value, amount }) => {
+  const changes = outcome.effects.flatMap(({ targetId, stat, op, value, amount, before, after }) => {
     const who = nameOf(targetId);
-    if (stat === "hp" && op === "sub" && amount !== null) return [`${amount} de daño a ${who}`];
-    if (RESOURCE[stat] && op === "add" && amount !== null) return [`${who} recupera ${amount} ${RESOURCE[stat]}`];
+    const applied = before === null || after === null ? amount : Math.abs(after - before);
+    if (stat === "hp" && op === "sub" && applied !== null) return [`${applied} de daño a ${who}`];
+    if (RESOURCE[stat] && op === "add" && applied !== null) return [`${who} recupera ${applied} ${RESOURCE[stat]}`];
     if (stat === "condition" && op === "set") return [`${who} queda ${String(value)}`];
     return [];
   });
@@ -247,6 +273,45 @@ function callbackCandidates(events: readonly CanonEvent[], state: Projection, se
   }).sort((a, b) => b.relevance - a.relevance || b.seq - a.seq);
 }
 
+/** The beats one committed event owes the table: an authored check is called aloud, then each consequence gets its own beat. */
+function tell(event: CanonEvent, state: Projection, sessionId: string): OutcomeBeat[] {
+  if (event.type === "rule_resolved" && (event.payload.outcome as { kind?: string }).kind === "stakes_check_resolved") {
+    return stakesCheckFacts(event, state, sessionId).map((fact, index) => ({
+      ref: index ? `e${event.seq}.${index}` : `e${event.seq}`, kind: "event", fact,
+      numbers: index ? numbersIn(fact) : [...new Set([...numbersIn(fact), ...engineNumbers(event.payload.outcome)])],
+    }));
+  }
+  const beat = describe(event, state, sessionId);
+  return beat ? [{ ref: `e${event.seq}`, ...beat }] : [];
+}
+
+const REFUSALS: Record<IntentRejection["code"], string> = {
+  action_budget_exhausted: "la acción de este turno ya está jugada",
+  movement_budget_exhausted: "el movimiento de este turno ya está hecho",
+  insufficient_mp: "no queda energía mágica para eso",
+  missing_item: "en el morral no queda lo que hace falta",
+  out_of_range: "el objetivo queda fuera de alcance",
+  invalid_target: "ese objetivo no está al alcance en esta escena",
+  invalid_source: "no hay con qué hacerlo",
+  invalid_actor: "el cuerpo no responde para eso",
+  invalid_timing: "todavía no es su momento",
+  combat_restriction: "el momento no da para eso",
+  route_unavailable: "por ahí no hay paso",
+  already_resolved: "eso ya se intentó y nada cambió desde entonces; hace falta otro enfoque",
+  dependency_not_met: "lo que tenía que pasar antes no pasó, y eso queda en el aire",
+  gate_closed: "ese camino sigue cerrado",
+  roll_pending: "primero se resuelve la tirada que ya está en el aire",
+  rule_rejected: "la escena no lo permite",
+};
+
+const ROUTE_NEED = /^Ese camino todavía no se abre: falta /u;
+
+/** One refusal as the table hears it: the obstacle in the fiction, never the engine's or the planner's wording. */
+function refusalLine(kind: IntentResult["kind"], { code, message }: IntentRejection) {
+  if (kind === "travel" && (code === "already_resolved" || ROUTE_NEED.test(message))) return message.replace(/\.$/u, "");
+  return code === "rule_rejected" && /inspiraci[oó]n/i.test(message) ? "no queda Inspiración para gastar" : REFUSALS[code];
+}
+
 export function buildSceneOutcome(params: {
   events: readonly CanonEvent[];
   state: Projection;
@@ -259,13 +324,19 @@ export function buildSceneOutcome(params: {
   const nameOf = names(state, sessionId);
   const beats: OutcomeBeat[] = [];
   const told = new Set<number>();
+  const refused = new Set(execution.results.flatMap(({ actor, rejection }) =>
+    rejection && rejection.code !== "dependency_not_met" ? [actor] : []));
+  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[] }>();
   for (const result of execution.results) {
     if (result.kind === "query" || result.status === "not_chosen") continue;
     const ref = `r:${result.intentId}`;
     if (result.status === "rejected" && result.rejection) {
-      const alternatives = result.rejection.alternatives.slice(0, 3);
-      const fact = sentence(`${nameOf(result.actor)}: ${result.rejection.message}`);
-      beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...alternatives].join(" ")), alternatives });
+      if (result.rejection.code === "dependency_not_met" && refused.has(result.actor)) continue;
+      const cause = refusalLine(result.kind, result.rejection);
+      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [] };
+      if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
+      group.alternatives.push(...result.rejection.alternatives);
+      refusals.set(cause, group);
       continue;
     }
     if (result.status === "awaiting_roll") {
@@ -279,9 +350,8 @@ export function buildSceneOutcome(params: {
     const before = beats.length;
     for (const seq of result.eventSeqs) {
       const event = bySeq.get(seq);
-      const beat = event && !told.has(seq) ? describe(event, state, sessionId) : undefined;
+      if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId));
       told.add(seq);
-      if (beat) beats.push({ ref: `e${seq}`, ...beat });
     }
     if (beats.length === before && result.summary) {
       beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
@@ -289,9 +359,13 @@ export function buildSceneOutcome(params: {
   }
   for (const seq of execution.combatSeqs ?? []) {
     const event = bySeq.get(seq);
-    const beat = event && !told.has(seq) ? describe(event, state, sessionId) : undefined;
+    if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId));
     told.add(seq);
-    if (beat) beats.push({ ref: `e${seq}`, ...beat });
+  }
+  for (const [cause, { ref, actors, alternatives }] of refusals) {
+    const fact = sentence(`${listed(actors.map(nameOf))}: ${cause}`);
+    const options = [...new Set(alternatives)].slice(0, 3);
+    beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options });
   }
   const scene = projectScene(state, sessionId);
   const exclude = new Set([...delivered, ...beats.map(({ ref }) => ref)]);
@@ -396,7 +470,8 @@ Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregue
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
-- rejected: el obstáculo en la ficción y una de sus alternatives, sin asumir que la eligieron. pending: nombrá la tirada pendiente.
+- Tiradas: si el fact trae «total contra CD», cantala como en una mesa en vivo: decí el número, si alcanza, y después qué cambió.
+- rejected: una sola oración en la ficción para todos los nombrados (ya vienen agrupados) y una de sus alternatives, sin asumir que la eligieron; nunca menciones reglas, pasos ni planes. pending: nombrá la tirada pendiente.
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
 - callback: una oración que recuerde uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null.
 - invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices; si es null, null.
