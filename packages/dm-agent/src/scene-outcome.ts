@@ -857,13 +857,14 @@ export function buildSceneOutcome(params: {
       : beats.length ? null : { question: "¿Qué quieren hacer ahora?", choices: [] }
     : { ...baseInvitation, choices: choices ?? [], ...(addressedTo && { addressedTo }) };
   const invitationGuidance = featureChoices.filter(({ choice }) => invitation?.choices.includes(choice));
+  const refusalOnly = beats.length > 0 && beats.every(({ kind }) => kind === "rejected");
   return {
     scene: scene ? { name: scene.name, question: scene.question, ...(scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
     party: sheets.map(({ name }) => name),
     ...(Object.keys(partyGenders).length && { partyGenders }),
     beats,
     ...offerMotifs(state, ending ? undefined : scene?.regionId, delivered),
-    callbacks: ending ? [] : callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
+    callbacks: ending || refusalOnly ? [] : callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
     invitation,
     ...(invitationKey && { invitationKey }),
