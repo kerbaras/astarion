@@ -660,7 +660,15 @@ function partyDeparture(
   });
   if (!undecided.length) return undefined;
   if (results.some(({ kind, status, actor }) => kind === "stay" && status === "applied" && undecided.includes(actor))) {
-    return { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "not_chosen", eventSeqs: [], spentAction: false };
+    return {
+      intentId: intent.id,
+      kind: intent.kind,
+      actor: intent.actor,
+      status: "rejected",
+      eventSeqs: [],
+      rejection: { code: "party_stayed", message: "El grupo se queda acá.", alternatives: [] },
+      spentAction: false,
+    };
   }
   const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
   const leader = sheets.get(intent.actor)?.name ?? intent.actor;

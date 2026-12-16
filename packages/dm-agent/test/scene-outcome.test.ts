@@ -378,6 +378,19 @@ test("explicit stay answers close a retreat without asking again", (t) => {
   assert.doesNotMatch(renderSceneOutcome(outcome), /van con Ana|falta saber si Bea/i);
 });
 
+test("a vetoed departure runs the traveler's authorized fallback without holding the trip open", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "retreat", kind: "travel", actor: "ana", span: "Voy hacia la sala", routeId: "walk" },
+    { id: "light", kind: "interact", actor: "ana", span: "Si no vamos, enciendo el farol",
+      featureId: "lantern", transitionId: "light", fallbackFor: { intentId: "retreat" } },
+    { id: "stay", kind: "stay", actor: "bea", span: "Me quedo acá" },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "light")?.status, "applied");
+  assert.ok(!store.read().some(({ type }) => type === "scene_traveled"));
+  assert.doesNotMatch(renderSceneOutcome(outcome), /van con Ana|falta saber si Bea/i);
+});
+
 test("an authored prop changes custody and the public outcome must show each handoff", (t) => {
   const campaign = kit();
   campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };

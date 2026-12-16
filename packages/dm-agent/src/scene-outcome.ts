@@ -484,6 +484,7 @@ const REFUSALS: Record<IntentRejection["code"], string> = {
   roll_pending: "primero se resuelve la tirada que ya está en el aire",
   rule_rejected: "la escena no lo permite",
   party_split: "el grupo todavía no decidió si sale junto",
+  party_stayed: "el grupo se queda acá",
 };
 
 const ROUTE_NEED = /^Ese camino todavía no se abre: falta /u;

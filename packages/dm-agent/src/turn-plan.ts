@@ -48,6 +48,7 @@ export const REJECTION_CODES = [
   "roll_pending",
   "rule_rejected",
   "party_split",
+  "party_stayed",
 ] as const;
 
 export type RejectionCode = (typeof REJECTION_CODES)[number];
