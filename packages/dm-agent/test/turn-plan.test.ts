@@ -464,7 +464,8 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   t.after(() => log.close());
   const turns = log.read().filter((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
     event.type === "exploration_turn_completed");
-  assert.deepEqual(turns.map(({ payload }) => [payload.turn, payload.pressureMoveId]), [[1, undefined], [2, "crecida"]]);
+  assert.deepEqual(turns.map(({ payload }) => [payload.turn, payload.passedIds, payload.pressureMoveId]),
+    [[1, ["hero_2"], undefined], [2, ["hero_2"], "crecida"]]);
   assert.equal(turns[1].rng.length, 1);
   assert.equal(projectScene(replay(log.read(), d20Ruleset), gameId)?.clocks.get("alarm")?.progress, 2);
   assert.match(outcomes.at(-1)!, /El agua negra trepa por la reja/);
