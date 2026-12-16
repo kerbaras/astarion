@@ -328,6 +328,28 @@ for (const { face, success } of [{ face: 12, success: true }, { face: 2, success
   });
 }
 
+test("Director pressure resumes when an open check's target changes", (t) => {
+  const { log, record, scene, check } = stakesFixture(t, 10, { segments: 2, failureAmount: 1 });
+  const requested = check();
+  assert.equal(requested.type, "roll_requested");
+  const { rollId } = requested.payload;
+  const complete = (turn: number) => record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+    seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+  complete(1);
+  assert.deepEqual(complete(2).rng, []);
+  record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "force", cause });
+  complete(3);
+  complete(4);
+  const pressure = complete(5);
+  assert.equal(pressure.type, "exploration_turn_completed");
+  assert.equal(pressure.payload.pressureMoveId, "approach");
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.equal(log.project().rolls.get(rollId)?.status, "pending");
+  record({ type: "answer_roll", rollId, answer: { faces: [12] } }, "ana");
+  assert.throws(() => record(resumeRule(log.project(), rollId)), /its target has changed/);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
 test("unbound or impossible checks are rejected without offering dice", (t) => {
   const { log, record, check } = stakesFixture(t);
   assert.throws(() => check({ checkId: "tie_moss" }), /authored check/);

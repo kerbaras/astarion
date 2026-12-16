@@ -34,14 +34,13 @@ export type StakesCheckOutcome = Omit<CheckOutcome, "kind"> & {
 
 export function reservedStakesClocks(state: Projection, sceneId: string): Set<string> {
   const reserved = new Set<string>();
-  const scene = state.sceneWorld?.scenes.get(sceneId);
   for (const roll of state.rolls.values()) {
     if (roll.pending.action !== STAKES_CHECK || (roll.status !== "pending" && roll.status !== "answered")) continue;
     const binding = bindingSchema.parse(roll.pending.args);
-    if (binding.sceneId !== sceneId || state.sceneWorld?.visits.get(binding.sessionId)?.at(-1)?.entered.seq !== binding.visitSeq
-      || state.sessions.get(binding.sessionId)?.sceneId !== sceneId) continue;
-    const check = scene?.definition.checks?.find(({ id }) => id === binding.checkId);
-    if (!check) continue;
+    if (binding.sceneId !== sceneId) continue;
+    const current = findSceneCheck(state, binding.sessionId, binding.checkId);
+    if (!current || current.inCombat || !matchesCheckBinding(binding, binding.sessionId, current)) continue;
+    const check = current.definition;
     if (check.target.type === "clock") reserved.add(check.target.clockId);
     for (const edge of [...check.success, ...check.failure, ...check.natural20, ...check.natural1]) {
       if (edge.type === "clock") reserved.add(edge.clockId);
@@ -50,19 +49,28 @@ export function reservedStakesClocks(state: Projection, sceneId: string): Set<st
   return reserved;
 }
 
-function sceneCheck(state: Projection, sessionId: string, checkId: string) {
+function findSceneCheck(state: Projection, sessionId: string, checkId: string) {
   const world = state.sceneWorld;
-  const sceneId = state.sessions.get(sessionId)?.sceneId;
+  const session = state.sessions.get(sessionId);
+  const sceneId = session?.sceneId;
   const scene = sceneId ? world?.scenes.get(sceneId) : undefined;
   const visit = world?.visits.get(sessionId)?.at(-1);
   const definition = scene?.definition.checks?.find(({ id }) => id === checkId);
-  if (!world || !scene || !definition || !sceneId || !visit) {
-    throw new Error(`No authored check ${checkId} in the active scene`);
-  }
-  if (state.sessions.get(sessionId)?.combat) {
-    throw new Error("Authored scene checks require exploration, not an active combat");
-  }
-  return { world, scene, definition, sceneId, visitSeq: visit.entered.seq };
+  if (!world || !definition || !sceneId || !visit) return;
+  if (!scene) return;
+  return { world, scene, definition, sceneId, visitSeq: visit.entered.seq, inCombat: Boolean(session?.combat) };
+}
+
+function sceneCheck(state: Projection, sessionId: string, checkId: string) {
+  const current = findSceneCheck(state, sessionId, checkId);
+  if (!current) throw new Error(`No authored check ${checkId} in the active scene`);
+  if (current.inCombat) throw new Error("Authored scene checks require exploration, not an active combat");
+  return current;
+}
+
+function matchesCheckBinding(binding: Binding, sessionId: string, current: ReturnType<typeof sceneCheck>) {
+  return binding.sessionId === sessionId && binding.sceneId === current.sceneId && binding.visitSeq === current.visitSeq
+    && binding.targetState === targetState(current.world, binding, current.definition.target);
 }
 
 function targetState(world: SceneWorld, binding: Pick<Binding, "sceneId" | "sessionId">,
@@ -179,9 +187,9 @@ function applyEffects(
 export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope): Ruleset {
   const binding = bindingSchema.parse(rule.args);
   const { checkId, playerId, helpSeq } = binding;
-  const { world, scene, definition, sceneId, visitSeq } = sceneCheck(state, scope.sessionId, checkId);
-  if (binding.sessionId !== scope.sessionId || binding.sceneId !== sceneId || binding.visitSeq !== visitSeq
-    || binding.targetState !== targetState(world, binding, definition.target)) {
+  const current = sceneCheck(state, scope.sessionId, checkId);
+  const { world, scene, definition, sceneId, visitSeq } = current;
+  if (!matchesCheckBinding(binding, scope.sessionId, current)) {
     throw new Error("The check belongs to a different scene or its target has changed");
   }
   if (rule.revision !== undefined || (rule.manual && !isDeepStrictEqual(rule.manual, [playerId]))
