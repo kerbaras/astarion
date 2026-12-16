@@ -61,8 +61,13 @@ export function repeatsPreviousNarration(text: string, previous?: string): boole
 
 const unresolvedResult = /\b(?:no|ni|sin)\b[^.!?;]{0,40}\bconfirmad[oa]s?\b|\bsin confirmar\b|\b(?:queda|sigue|esta)n?\s+pendientes?\b|\b(?:todavia|aun) no se sabe\b/u;
 
-export function leavesCheckUnresolved(text: string): boolean {
-  return unresolvedResult.test(normalizeProse(text));
+export function leavesCheckUnresolved(text: string, actorIds: readonly string[]): boolean {
+  let subjects: string[] = [];
+  return text.split(/(?<=[.!?…])\s+|\n+/u).some((sentence) => {
+    const named = [...sentence.matchAll(/\[\[([^\]]+)\]\]/gu)].map(([, id]) => id!);
+    if (named.length) subjects = named;
+    return subjects.some((id) => actorIds.includes(id)) && unresolvedResult.test(normalizeProse(sentence));
+  });
 }
 
 function wrongJobPhrases(job: JobId, gender: Gender, definiteOnly: boolean): { phrases: string[]; expected: string } {

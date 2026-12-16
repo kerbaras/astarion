@@ -1486,6 +1486,25 @@ test("a successful check answers what it tested instead of leaving it unconfirme
   assert.match(JSON.stringify(model.prompts.at(-1)!.messages.at(-1)), new RegExp(reason));
 });
 
+test("a failed check in the same round may stay uncertain", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const narration = "la baldosa cede bajo el talón de [[tomas]] con un clic seco. [[beto]] empuja la puerta, pero sin confirmar si el mecanismo la destrabó.";
+  const model = new Script([
+    call("request_check", { playerId: "tomas", stat: "FUE", dc: 16, reason: "Presionar la baldosa del umbral" }),
+    call("request_check", { playerId: "beto", stat: "FUE", dc: 30, reason: "Empujar la puerta" }),
+    say(narration),
+  ]);
+  const text = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({ actions: [
+    { playerId: "tomas", text: "Presiono la baldosa con el talón." },
+    { playerId: "beto", text: "Empujo la puerta." },
+  ] });
+  const checks = log.read().flatMap((event) => event.type === "rule_resolved" && event.payload.action === "check"
+    ? [(event.payload.outcome as { success: boolean }).success]
+    : []);
+  assert.deepEqual(checks, [true, false]);
+  assert.match(text, /Beto empuja la puerta, pero sin confirmar/);
+});
+
 test("a shared round announces a recorded heal before deferred initiative", async () => {
   using log = guerrerosAtTheQueen(5);
   const model = new Script([
