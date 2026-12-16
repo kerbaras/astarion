@@ -303,8 +303,10 @@ export class DmAgent {
     if (!command) return open && this.#rollPrompt(open[1]);
     if (!open) throw new Error("No hay ninguna tirada pendiente");
     const [rollId, { request, pending }] = open;
-    const dice = command[1]?.match(/\d+/g)?.map(Number);
-    if (command[1] && !dice) throw new Error(`Respondé /tirar con los números de roll(${formatRoll(request)})`);
+    const dice = command[1]?.split(/[\s,]+/).map(Number);
+    if (dice?.some((die) => !Number.isSafeInteger(die) || die < 1)) {
+      throw new Error(`Respondé /tirar con los números de roll(${formatRoll(request)})`);
+    }
     const answer = !dice ? undefined : dice.length === 1 && request.count > 1 ? { total: dice[0] } : { faces: dice };
     try {
       this.canon.record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);

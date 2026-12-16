@@ -1482,6 +1482,8 @@ test("a manual roller answers the attack and damage rolls with /tirar", async ()
   assert.equal(log.read().at(-1)?.type, "roll_requested");
   assert.match(await turn("Espero."), /roll\(1d20/);
   await assert.rejects(turn("/tirar 25"), /Esa tirada no vale para roll\(1d20/);
+  await assert.rejects(turn("/tirar -20"), /Respondé \/tirar con los números de roll\(1d20/);
+  await assert.rejects(turn("/tirar 12.5"), /Respondé \/tirar con los números de roll\(1d20/);
   assert.match(await turn("/tirar 20"), /^Ana, tirá .*roll\(\d+d\d+/);
   await turn("/tirar");
   const answers = log.read().flatMap((event) => event.type === "roll_answered" ? [event.payload] : []);
