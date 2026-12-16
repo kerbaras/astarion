@@ -1,4 +1,4 @@
-import { dealStruck, formatRoll, inspirationBalance, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { dealStruck, formatRoll, inspirationBalance, isCheckSuccessTransition, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
@@ -775,6 +775,30 @@ function adjudicateIntent(
                 status: "applied",
                 eventSeqs: [],
                 summary: `${hero?.name ?? intent.actor} se acerca a ${approached.name}.`,
+                spentAction: false,
+              },
+            };
+          }
+          const approachedFeature = !inCombat && intent.targetId && !target && action === "step"
+            ? scene.features.get(intent.targetId) : undefined;
+          if (approachedFeature) {
+            const sceneChecks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
+            const available = (approachedFeature.transitions ?? [])
+              .filter(({ id, from }) => from === approachedFeature.state
+                && !sceneChecks.some((check) => isCheckSuccessTransition(check, approachedFeature.id, id)))
+              .map(({ action: text }) => text.charAt(0).toLowerCase() + text.slice(1));
+            const heroName = hero?.name ?? intent.actor;
+            const summary = available.length > 0
+              ? `${heroName} revisa ${approachedFeature.name}; puede ${available.join(" o ")}.`
+              : `${heroName} se acerca a ${approachedFeature.name} y observa el lugar desde ahí.`;
+            return {
+              result: {
+                intentId: intent.id,
+                kind: intent.kind,
+                actor: intent.actor,
+                status: "applied",
+                eventSeqs: [],
+                summary,
                 spentAction: false,
               },
             };

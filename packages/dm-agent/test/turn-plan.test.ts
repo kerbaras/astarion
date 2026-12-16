@@ -775,7 +775,13 @@ test("a hosted runtime 2 'voy con Ana' on the next turn follows the way Ana chos
         return routeId ? [{ id: `t${i}`, kind: "travel", actor: seat, span: text, routeId }] : [];
       });
       const clarification = intents.length ? undefined
-        : { seat: inputs[0].seat, question: "¿Por dónde vas?", readings: ["Por la entrada", "Por la compuerta"] };
+        : {
+          seat: inputs[0].seat, question: "¿Por dónde vas?",
+          options: [
+            { label: "Por la entrada", intent: { id: "o1", kind: "travel", actor: inputs[0].seat, span: "Por la entrada", routeId: "front_door" } },
+            { label: "Por la compuerta", intent: { id: "o2", kind: "travel", actor: inputs[0].seat, span: "Por la compuerta", routeId: "sluice_gate" } },
+          ],
+        };
       return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, ...(clarification && { clarification }) } }] };
     },
   };

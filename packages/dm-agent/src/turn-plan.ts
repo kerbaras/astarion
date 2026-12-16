@@ -1,4 +1,4 @@
-import { dealStruck, inspirationBalance, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
+import { dealStruck, inspirationBalance, isCheckSuccessTransition, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -100,17 +100,33 @@ export const turnPlanIntentSchema = z.strictObject({
 
 export type TurnPlanIntent = z.infer<typeof turnPlanIntentSchema>;
 
+export const clarificationOptionSchema = z.strictObject({
+  label: z.string().trim().min(1).max(120),
+  intent: turnPlanIntentSchema,
+});
+
+export type ClarificationOption = z.infer<typeof clarificationOptionSchema>;
+
+export const clarificationDraftSchema = z.strictObject({
+  seat: idSchema,
+  question: z.string().trim().min(1).max(240),
+  options: z.array(clarificationOptionSchema).min(2).max(4),
+});
+
+export type ClarificationDraft = z.infer<typeof clarificationDraftSchema>;
+
 export const clarificationSchema = z.strictObject({
   seat: idSchema,
   question: z.string().trim().min(1).max(240),
   readings: z.array(z.string().trim().min(1).max(120)).min(2).max(4),
+  optionIntents: z.array(turnPlanIntentSchema).min(2).max(4).optional(),
 });
 
 export type Clarification = z.infer<typeof clarificationSchema>;
 
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
-  clarification: clarificationSchema.optional(),
+  clarification: clarificationDraftSchema.optional(),
 }).superRefine((plan, ctx) => {
   const seen = new Set<string>();
   for (let i = 0; i < plan.intents.length; i++) {
@@ -205,12 +221,12 @@ Reglas estrictas:
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
-- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar un hallazgo concreto es kind:"check" si corresponde una prueba de scene.checks (o kind:"interact" si una transición lo resuelve). Una pregunta a los compañeros es charla de mesa y no lleva intent.
+- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo ("¿hay algo raro en el desagüe?", "¿el guardia parece nervioso?") es kind:"check" con la prueba de scene.checks que corresponda (o kind:"interact" si el jugador declara la transición). Si quiere mirar o acercarse a un feature de la escena sin prueba en scene.checks y sin declarar una transición, usá kind:"move_local" con targetId = id del feature (fuera de combate) para observarlo; nunca omitas la inspección de un jugador porque no haya prueba. Una pregunta a los compañeros es charla de mesa y no lleva intent.
 - Posturas y apoyo: no omitas las declaraciones claras que no requieren tirar. Usá kind:"support" con supportAction:"cover" para cubrir al grupo, "guard" para montar guardia o mantenerse cerca protegiendo a alguien, "watch" para hacer de vigía, "listen" para ponerse a escuchar y "assist" para apoyar una maniobra sin una Ayuda autorizada. Conservá el detalle declarado en span. No son ataques, Esquivar ni maniobras que cambien el estado del lugar. En combate, "me cubro de los bastonazos" o esquivar para protegerse a sí mismo es kind:"defend".
   - "Me quedo cerca de Mara" o "me quedo junto a la reja con el mandoble listo" son "guard": incluí el targetId de Mara o el featureId de la reja. "Me pongo junto a Mara" sí declara un movimiento.
 - Posición en combate: si dice que se pone junto a un aliado o que avanza un tramo hacia un enemigo, usá kind:"move_local", moveAction:"step" y targetId como referencia (zone opcional; sin zone, el motor da un paso hacia esa referencia). Esto no traba combate, incluso en la misma zona. Solo si explícitamente busca trabarse cuerpo a cuerpo con un enemigo, usá moveAction:"engage" con ese targetId. Si se queda donde ya está para cubrir o vigilar, es support, no un movimiento obligatorio.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
-- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va. heldDepartures son los viajes que el turno anterior dejó esperando al grupo: si un jugador dice que va o sigue a ese líder ("voy con Ana", "vamos con ella"), usá la routeId de ese líder aunque haya varias salidas abiertas.
+- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va. heldDepartures son los viajes que el turno anterior dejó esperando al grupo: si un jugador dice que va o sigue a ese líder ("voy con Ana", "vamos con ella"), usá la routeId de ese líder aunque haya varias salidas abiertas.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
   - Un saludo de despedida o un agradecimiento al salir ("Gracias, Nerea") es "farewell", separado de travel y antes de salir. No es una petición, una prueba ni "part", que cambia una escolta.
@@ -218,14 +234,14 @@ Reglas estrictas:
   - Negociación: "offer" con offerId solo si los términos responden a lo que el jugador plantea (pide ayuda, paso o algo que el PNJ controla, ofrece sus propios términos antes de pelear, o falta entregar algo que el trato exige en el acto). "deal" con offerId solo si acepta explícitamente y cumple lo que debe entregar o mostrar en el acto; para un compromiso futuro (p. ej. escoltar al PNJ) alcanza con comprometerse. Si offers[].status es "struck", ese trato sigue vigente: usá "acknowledge" con offerId si preguntan por el trato, por lo pactado o vuelven a aceptar; nunca lo vuelvas a ofrecer, sellar o condicionar. "proposed" significa que se propuso pero aún no se selló.
   - Escolta: si un trato que se acaba de aceptar incluye que ese PNJ se suma al grupo para viajar juntos, agregá escort:true al mismo "deal". Si ya tiene escorting:true, sellá cualquier trato nuevo sin volver a sumarlo. Para un acuerdo explícito de viajar juntos sin sellar un trato nuevo, usá "escort"; no lo uses para una propuesta todavía abierta ni si contradice los límites del PNJ. Un PNJ con escorting:true sigue al grupo sin declaraciones nuevas, hasta que explícitamente acuerden separarse con "part" (p. ej. al dejarlo en un lugar seguro tras cumplir el trato). Nunca lo despidas solo porque cambió la escena.
   - "threat" para intimidar y "plea" para suplicar o persuadir al PNJ de ceder. El motor usa su prueba de intimidar o persuadir si existe, o su boundary si no.
-  - Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ.
+  - Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ. Llamar al aire o a una presencia desconocida («¿Hay alguien ahí?»): nunca preguntes «¿a quién llamás?» ni inventes un PNJ ausente; usá talk con el PNJ presente que corresponda o move_local hacia el feature mencionado.
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
   - Si varios héroes ayudan en la misma prueba, agregá un intent help para cada uno y una sola prueba para quien la lidera; la Ventaja no se acumula.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource para la maniobra improvisada. Asigná la transición al héroe que declara hacer la maniobra concreta; una intención general de ayudar o lograr el mismo objetivo no equivale a esa maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
-- Ambigüedad genuina: si una declaración no puede mapearse sin adivinar, usá clarification con el seat de quien la hizo, una sola pregunta breve y 2-4 lecturas concretas. La mesa lee la pregunta y las lecturas textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones independientes y claras del turno, incluso otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
-- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. selectedReading, si aparece, ya indica la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
+- Ambigüedad genuina: usá clarification SOLO cuando una declaración tenga 2-4 lecturas distintas y TODAS sean ejecutables ahora mismo en canon. Cada entrada de options lleva { label, intent } con un intent distinto y ejecutable para ese seat (PNJ presente y no derrotado, transición cuyo from coincida con feature.state, prueba disponible, salida con open:true, objetivo existente). Si solo una lectura es ejecutable ahora (p. ej. una compuerta trabada solo admite calzar el pasador, no levantarla), ejecutala directamente sin preguntar. No inventes alternativas que el jugador no mencionó, ni pidas aclaración para un seat que ya viaja a otra escena en este turno. La mesa lee question y los label textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones e inspecciones independientes y claras del turno, incluso de otros seats y otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
+- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
 
 export function projectCharacterSheets(state: Projection): Map<string, CharacterSheet> {
   const result = new Map<string, CharacterSheet>();
@@ -258,13 +274,25 @@ export function pendingClarification(plan: TurnPlan): PendingClarification | und
   };
 }
 
-function clarificationContext({ seat: _seat, originalText, question, readings, plannedSpans }: PendingClarification, reply: string) {
-  const choice = reply.toLowerCase().trim().replace(/[.!)]$/u, "");
-  const number = /^(?:opci[oó]n\s+)?([1-4])$/u.exec(choice)?.[1];
+function clarificationContext(
+  { seat: _seat, originalText, question, readings, optionIntents, plannedSpans }: PendingClarification,
+  reply: string,
+) {
+  const trimmed = reply.toLowerCase().trim();
+  const number = /^(?:opci[oó]n\s+)?([1-4])(?:$|[).,:;-])/u.exec(trimmed)?.[1];
+  const choice = trimmed.replace(/[.!)]$/u, "");
   const index = number ? Number(number) - 1
     : ["primera", "segunda", "tercera", "cuarta"].indexOf(choice.replace(/^la\s+/u, ""));
   const selectedReading = readings[index];
-  return { originalText, question, readings, plannedSpans, ...(selectedReading && { selectedReading }) };
+  const selectedIntent = selectedReading ? optionIntents?.[index] : undefined;
+  return {
+    originalText,
+    question,
+    readings,
+    plannedSpans,
+    ...(selectedReading && { selectedReading }),
+    ...(selectedIntent && { selectedIntent }),
+  };
 }
 
 /** The travels a turn left waiting for the table, so a later "voy con Ana" can follow the way Ana chose. */
@@ -519,6 +547,289 @@ function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: PlanC
   }
 }
 
+const STOPWORDS = new Set([
+  "para", "como", "esta", "esto", "este", "pero", "sobre", "desde", "hacia", "antes", "donde",
+  "quien", "todos", "todas", "juntos", "juntas", "cerca", "atras", "abajo", "arriba", "entre",
+  "contra", "mientras", "porque", "cuando", "algo", "nada", "bien", "solo", "otra", "otro",
+]);
+
+function significantTokens(text: string): Set<string> {
+  const clean = text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  return new Set((clean.match(/[a-z]{4,}/gu) ?? []).filter((word) => !STOPWORDS.has(word)));
+}
+
+function clarificationIntentProblem(
+  label: string,
+  intent: TurnPlanIntent,
+  context: PlanContext,
+  state: Projection,
+  sessionId: string,
+): string | undefined {
+  const { scene, combat, party } = context;
+  const monsters = combat.monsters ?? [];
+  const hero = party.find(({ id }) => id === intent.actor);
+  if (!hero) return `La opción «${label}» apunta a un actor desconocido (${intent.actor}).`;
+  if (intent.kind !== "query" && (hero.hp <= 0 || hero.caido)) {
+    return `La opción «${label}» no puede ejecutarse porque ${hero.name} está fuera de combate.`;
+  }
+  switch (intent.kind) {
+    case "talk": {
+      if (!scene || !intent.npcId) return `La opción «${label}» requiere un PNJ presente en la escena.`;
+      const npc = scene.npcs.find(({ id }) => id === intent.npcId);
+      if (!npc || npc.disposition === "defeated") {
+        return `La opción «${label}» apunta a un PNJ que no está presente en esta escena.`;
+      }
+      if (intent.dialogueKind === "answer" || intent.dialogueKind === "refusal_gated") {
+        const clue = npc.askClues.find(({ clueId }) => clueId === intent.clueId);
+        if (!clue) return `La opción «${label}» refiere una pista que ${npc.name} no tiene en esta escena.`;
+        if (intent.dialogueKind === "answer" && !clue.gateOpen) {
+          return `La opción «${label}» requiere una pista cuyo gate sigue cerrado.`;
+        }
+      }
+      if (intent.dialogueKind === "offer" || intent.dialogueKind === "deal" || intent.dialogueKind === "acknowledge") {
+        if (!npc.offers.some(({ id }) => id === intent.offerId)) {
+          return `La opción «${label}» refiere un trato que ${npc.name} no ofrece.`;
+        }
+      }
+      return undefined;
+    }
+    case "interact": {
+      if (!scene || !intent.featureId) return `La opción «${label}» requiere un feature presente en la escena.`;
+      const feature = scene.features.find(({ id }) => id === intent.featureId);
+      if (!feature) return `La opción «${label}» apunta a un feature que no existe en esta escena.`;
+      const available = feature.transitions.filter(({ from }) => from === feature.state);
+      const transition = intent.transitionId
+        ? feature.transitions.find(({ id }) => id === intent.transitionId)
+        : available.length === 1 ? available[0] : undefined;
+      if (!transition) return `La opción «${label}» no tiene una transición autorizada para ${feature.name}.`;
+      if (feature.state === transition.to) return `La opción «${label}» ya se resolvió en ${feature.name}.`;
+      if (feature.state !== transition.from) {
+        return `La opción «${label}» no se puede ejecutar todavía: ${feature.name} está en estado ${feature.state}, no en ${transition.from}. Si solo otra lectura es ejecutable ahora, ejecutala directamente sin pedir aclaración.`;
+      }
+      const gate = state.sceneWorld?.scenes.get(scene.id)?.definition.checks
+        ?.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
+      if (gate) {
+        return `La opción «${label}» requiere la prueba autorizada ${gate.id} (usá kind:"check" con checkId:"${gate.id}", no kind:"interact").`;
+      }
+      return undefined;
+    }
+    case "check": {
+      if (!scene || combat.active || !intent.checkId) {
+        return `La opción «${label}» requiere una prueba de exploración disponible en esta escena.`;
+      }
+      const check = scene.checks.find(({ id }) => id === intent.checkId);
+      if (!check) return `La opción «${label}» usa una prueba que no existe en esta escena.`;
+      const blocker = check.unavailableFor.find(({ heroId }) => heroId === intent.actor);
+      if (blocker) return `La opción «${label}» no está disponible para ${hero.name} (${blocker.reason}).`;
+      return undefined;
+    }
+    case "travel": {
+      if (!scene || combat.active) return `La opción «${label}» no puede viajar desde esta situación.`;
+      const candidates = scene.reachableExits.filter((exit) =>
+        intent.routeId ? exit.id === intent.routeId : exit.to === intent.destinationId);
+      const openExit = candidates.find((exit) => exit.open && exit.to !== scene.id);
+      if (!openExit) {
+        const need = candidates[0]?.needs;
+        return `La opción «${label}» apunta a un camino que no está abierto${need ? ` (falta ${need})` : ""}. No ofrezcas salidas cerradas como opción de aclaración.`;
+      }
+      return undefined;
+    }
+    case "move_local": {
+      if (!scene) return `La opción «${label}» requiere una escena activa.`;
+      if (!intent.targetId) return undefined;
+      if (combat.active) {
+        return monsters.some(({ id }) => id === intent.targetId)
+          ? undefined
+          : `La opción «${label}» apunta a un objetivo fuera de combate (${intent.targetId}).`;
+      }
+      const validNpc = scene.npcs.some(({ id, disposition }) => id === intent.targetId && disposition !== "defeated");
+      const validFeature = scene.features.some(({ id }) => id === intent.targetId);
+      return validNpc || validFeature
+        ? undefined
+        : `La opción «${label}» apunta a un objetivo (${intent.targetId}) que no existe en esta escena.`;
+    }
+    case "attack": {
+      if (!intent.targetId) return `La opción «${label}» requiere un objetivo.`;
+      if (combat.active) {
+        return monsters.some(({ id }) => id === intent.targetId)
+          ? undefined
+          : `La opción «${label}» apunta a un enemigo que no está activo en combate.`;
+      }
+      return scene?.npcs.some(({ id, disposition }) => id === intent.targetId && disposition !== "defeated")
+        ? undefined
+        : `La opción «${label}» apunta a un PNJ que no está presente en esta escena.`;
+    }
+    case "skill": {
+      const skill = hero.jobSkills.find(({ id }) => id === intent.abilityId);
+      if (!skill) return `La opción «${label}» usa una habilidad que ${hero.name} no tiene.`;
+      if (hero.mp < skill.mpCost) return `La opción «${label}» requiere más PM de los que tiene ${hero.name}.`;
+      if (intent.targetId) {
+        const valid = (combat.active && monsters.some(({ id }) => id === intent.targetId))
+          || party.some(({ id }) => id === intent.targetId)
+          || Boolean(scene?.npcs.some(({ id, disposition }) => id === intent.targetId && disposition !== "defeated"));
+        if (!valid) return `La opción «${label}» apunta a un objetivo que no existe en esta escena.`;
+      }
+      return undefined;
+    }
+    case "item": {
+      const hasItem = hero.consumables.some(({ id, qty }) => id === intent.itemId && qty > 0);
+      return hasItem ? undefined : `La opción «${label}» usa un objeto que ${hero.name} no tiene.`;
+    }
+    case "help": {
+      if (!scene || combat.active) return `La opción «${label}» requiere exploración activa para ayudar.`;
+      if (!scene.checks.some(({ id }) => id === intent.checkId)) {
+        return `La opción «${label}» ayuda en una prueba que no existe en esta escena.`;
+      }
+      if (!intent.helpedPlayerId || intent.helpedPlayerId === intent.actor || !party.some(({ id }) => id === intent.helpedPlayerId)) {
+        return `La opción «${label}» debe indicar un aliado válido al que ayudar.`;
+      }
+      return undefined;
+    }
+    case "flee": {
+      const exitId = intent.exitId ?? intent.routeId;
+      if (!combat.active || !exitId || !scene) {
+        return `La opción «${label}» requiere combate activo y una salida conectada para huir.`;
+      }
+      const visits = state.sceneWorld?.visits.get(sessionId) ?? [];
+      const projected = projectScene(state, sessionId);
+      const exit = projected?.reachableExits.find((route) => route.id === exitId
+        && (route.method === "travel" || visits.some((visit) => visit.routeId === route.id)));
+      if (!exit) {
+        return `La opción «${label}» apunta a una salida (${exitId}) no disponible para huir desde esta escena.`;
+      }
+      const blockedBy = monsters.find((monster) => monster.hp > 0 && monster.escapeRestriction?.exitIds.includes(exitId));
+      if (blockedBy) {
+        return `La opción «${label}» apunta a una salida bloqueada por ${blockedBy.name}.`;
+      }
+      return undefined;
+    }
+    case "stunt": {
+      const source = intent.stuntSource;
+      if (!source) return `La opción «${label}» requiere stuntSource.`;
+      if (source.kind === "feature") {
+        const feature = scene?.features.find(({ id }) => id === source.id);
+        if (!feature) return `La opción «${label}» apunta a un feature que no existe en esta escena.`;
+        if (source.transitionId) {
+          const transition = feature.transitions.find(({ id }) => id === source.transitionId);
+          if (!transition || feature.state !== transition.from) {
+            return `La opción «${label}» usa una transición no disponible en ${feature.name}.`;
+          }
+          const gate = state.sceneWorld?.scenes.get(scene!.id)?.definition.checks
+            ?.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
+          if (gate) {
+            return `La opción «${label}» requiere la prueba autorizada ${gate.id} (usá kind:"check" con checkId:"${gate.id}", no kind:"stunt").`;
+          }
+        }
+        return undefined;
+      }
+      if (source.kind === "skill") {
+        return hero.jobSkills.some(({ id }) => id === source.id)
+          ? undefined
+          : `La opción «${label}» usa una habilidad que ${hero.name} no tiene.`;
+      }
+      return hero.consumables.some(({ id, qty }) => id === source.id && qty > 0)
+        ? undefined
+        : `La opción «${label}» usa un objeto que ${hero.name} no tiene.`;
+    }
+    case "defend":
+      return combat.active ? undefined : `La opción «${label}» solo se puede usar durante un combate.`;
+    case "rest":
+      return !combat.active ? undefined : `La opción «${label}» no se puede usar durante un combate.`;
+    case "query":
+      return intent.question ? undefined : `La opción «${label}» requiere question.`;
+  }
+}
+
+function optionSignature(intent: TurnPlanIntent): string {
+  return JSON.stringify([
+    intent.kind, intent.targetId, intent.npcId, intent.dialogueKind, intent.clueId, intent.offerId,
+    intent.featureId, intent.transitionId, intent.checkId, intent.routeId, intent.exitId,
+    intent.destinationId, intent.abilityId, intent.itemId, intent.helpedPlayerId, intent.zone,
+    intent.moveAction, intent.restKind, intent.stuntSource, intent.question,
+  ]);
+}
+
+function validateClarification(
+  clarification: ClarificationDraft,
+  intents: readonly TurnPlanIntent[],
+  inputs: readonly { seat: string; text: string }[],
+  context: PlanContext,
+  state: Projection,
+  sessionId: string,
+): string | undefined {
+  if (!/^¿[^¿?]+\?$/u.test(clarification.question)) {
+    return "La aclaración debe ser una sola pregunta dentro de la ficción, sin preámbulo.";
+  }
+  if (!inputs.some(({ seat }) => seat === clarification.seat)) {
+    return "La aclaración debe dirigirse a un seat presente en inputs.";
+  }
+  if (intents.some(({ actor, kind }) => actor === clarification.seat && kind === "travel")) {
+    return `${clarification.seat} ya viaja a otra escena en este turno; no pidas una aclaración sobre la escena que deja atrás.`;
+  }
+  const seen = new Set<string>();
+  for (const { label, intent } of clarification.options) {
+    if (intent.actor !== clarification.seat) {
+      return `Cada opción de clarification debe tener actor:"${clarification.seat}".`;
+    }
+    if (intent.dependsOn?.length || intent.fallbackFor) {
+      return `La opción «${label}» debe ser una acción independiente (sin dependsOn ni fallbackFor).`;
+    }
+    const problem = clarificationIntentProblem(label, intent, context, state, sessionId);
+    if (problem) return problem;
+    const sig = optionSignature(intent);
+    if (seen.has(sig)) {
+      return "Las opciones de clarification deben corresponder a acciones distintas; si solo una lectura es ejecutable ahora, ejecutala directamente sin preguntar.";
+    }
+    seen.add(sig);
+  }
+  return undefined;
+}
+
+const FEATURE_ACTION_CUE = /\b(?:reviso|miro|observo|inspecciono|examino|investigo|exploro|estudio|tanteo|registro|palpo|escucho|asomo|acerco|busco|abro|destrabo|calzo|fuerzo|palanqueo|suelto|levanto|pruebo|desactivo|bloqueo|enciendo|prendo|apago|chequeo|fijo|toco|empujo|rompo|trabo|desbloqueo|desengancho|aflojo|corro|subo|trepo|bajo|cruzo|voy\s+a\s+\w+|intento\s+\w+|quiero\s+\w+|me\s+(?:acerco|asomo|fijo|agacho))\b/u;
+
+function declaresFeatureAction(text: string): boolean {
+  const clean = text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  const withoutNegated = clean.replace(/\bno\s+(?:me\s+)?\w+/gu, " ");
+  return FEATURE_ACTION_CUE.test(withoutNegated);
+}
+
+function uncoveredInputText(text: string, seatIntents: readonly TurnPlanIntent[]): string {
+  let remaining = text;
+  for (const intent of seatIntents) {
+    if (intent.kind !== "query") continue;
+    const escaped = intent.span.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    remaining = remaining.replace(new RegExp(escaped, "iu"), " ");
+  }
+  return remaining.trim();
+}
+
+function droppedIndependentInspection(
+  inputs: readonly { seat: string; text: string }[],
+  intents: readonly TurnPlanIntent[],
+  clarification: ClarificationDraft | undefined,
+  scene: PlanContext["scene"],
+): string | undefined {
+  if (!clarification || !scene) return undefined;
+  const featureTokens = scene.features.map((feature) => ({
+    feature,
+    tokens: significantTokens(feature.name),
+  }));
+  for (const input of inputs) {
+    if (input.seat === clarification.seat) continue;
+    const seatIntents = intents.filter(({ actor }) => actor === input.seat);
+    if (seatIntents.some(({ kind }) => kind !== "query")) continue;
+    const remaining = uncoveredInputText(input.text, seatIntents);
+    if (!remaining || !declaresFeatureAction(remaining)) continue;
+    const tokens = significantTokens(remaining);
+    const matched = featureTokens.find(({ tokens: ft }) => [...ft].some((word) => tokens.has(word)));
+    if (matched) {
+      return `${input.seat} declaró una acción independiente («${input.text}») sobre ${matched.feature.name} y no figura en intents. `
+        + `Incluí su intent (check, interact o move_local con targetId:"${matched.feature.id}") junto con la aclaración.`;
+    }
+  }
+  return undefined;
+}
+
 export async function planTurn(
   model: DmModel,
   params: {
@@ -536,7 +847,7 @@ export async function planTurn(
   const messages: Message[] = [{ role: "user", text: JSON.stringify(context) }];
 
   let lastError = "El planificador no devolvió un TurnPlan válido.";
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const reply = await withModelRole("brain", () =>
       model.generate(plannerInstructions, messages, planTools));
     let raw: unknown;
@@ -552,18 +863,26 @@ export async function planTurn(
     }
     const parsed = turnPlanDraftSchema.safeParse(raw);
     const problem = parsed.success
-      ? (parsed.data.clarification && !/^¿[^¿?]+\?$/u.test(parsed.data.clarification.question)
-        ? "La aclaración debe ser una sola pregunta dentro de la ficción, sin preámbulo."
-        : competingFeatureAction(parsed.data.intents, context.scene))
+      ? (parsed.data.clarification
+        ? validateClarification(parsed.data.clarification, parsed.data.intents, params.inputs, context, params.state, params.sessionId)
+        : undefined)
+        ?? droppedIndependentInspection(params.inputs, parsed.data.intents, parsed.data.clarification, context.scene)
+        ?? competingFeatureAction(parsed.data.intents, context.scene)
       : parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     if (parsed.success && !problem) {
+      const clarification: Clarification | undefined = parsed.data.clarification && {
+        seat: parsed.data.clarification.seat,
+        question: parsed.data.clarification.question,
+        readings: parsed.data.clarification.options.map(({ label }) => label),
+        optionIntents: parsed.data.clarification.options.map(({ intent }) => intent),
+      };
       return turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,
         sequence: context.sequence,
         inputs: [...params.inputs],
         intents: parsed.data.intents,
-        ...(parsed.data.clarification && { clarification: parsed.data.clarification }),
+        ...(clarification && { clarification }),
       });
     }
     lastError = problem ?? lastError;
