@@ -678,6 +678,7 @@ function matchSceneFeature(
       const nameWords = contentWords(feature.name);
       const idWords = contentWords(feature.id.replace(/_/g, " "));
       const heads = new Set([nameWords[0], idWords[0]].filter((word): word is string => Boolean(word)));
+      if (![...heads].some((head) => asked.has(head))) return { feature, score: 0 };
       const tokens = new Set([...nameWords, ...idWords]);
       const score = [...tokens].reduce((sum, token) => sum + (asked.has(token) ? (heads.has(token) ? 2 : 1) : 0), 0);
       return { feature, score };
@@ -707,7 +708,7 @@ function sceneQuestionAnswer(state: Projection, sessionId: string, question: str
   const checks = scene.definition.checks ?? [];
   const next = outgoing.flatMap((edge) => {
     const check = checks.find((entry) => isCheckSuccessTransition(entry, matched.id, edge.id));
-    if (check && !presentHeroes(state, sessionId).some((actor) =>
+    if (check && scene === currentScene && !presentHeroes(state, sessionId).some((actor) =>
       !stakesCheckBlocker(state, { sessionId, actor }, actor, check.id))) return [];
     return [check?.reason ?? edge.action];
   });

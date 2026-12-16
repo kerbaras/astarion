@@ -3134,6 +3134,22 @@ test("scene_question disambiguates head nouns, offers alternative maneuvers with
   assert.doesNotMatch(gateText, /Baldosa del Umbral/u);
   assert.match(gateText, /para avanzar se puede: .+ o /u);
 
+  const trailQuestion = play(vault.store, vault.ctx, 2, [
+    { id: "q_trail", kind: "scene_question", actor: "ana", span: "¿El sendero de vuelta a la bóveda está libre?" },
+  ]);
+  const trailText = renderSceneOutcome(trailQuestion.outcome);
+  assert.doesNotMatch(trailText, /Reja de la Bóveda/u);
+  assert.match(trailText, /no hay indicios/u);
+
+  const backRoute = dryVault.routes.find(({ from, to }) => from === "boveda_de_raices" && to === "crossroads")!.id;
+  const leaveWithGateQ = play(vault.store, vault.ctx, 3, [
+    { id: "q_leave", kind: "scene_question", actor: "bea", span: "¿Qué falta para abrir la reja?" },
+    { id: "t_back_1", kind: "travel", actor: "ana", span: "Vuelvo a la Encrucijada", routeId: backRoute },
+    { id: "t_back_2", kind: "travel", actor: "bea", span: "Vuelvo con Ana a la Encrucijada", routeId: backRoute },
+  ]);
+  const leaveText = renderSceneOutcome(leaveWithGateQ.outcome);
+  assert.match(leaveText, /Reja de la Bóveda está cerrada; para avanzar se puede: .+ o /u);
+
   const crossingCampaign = loadDemoKitCampaign();
   const dry = crossingCampaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
   const crossing = setup(t, crossingCampaign, dry);
