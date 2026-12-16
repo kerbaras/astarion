@@ -181,6 +181,7 @@ export class MultiplayerGame {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
       eligible: this.#phase === "waiting" ? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
+      submittedActions: Array.from(this.#pending, ([playerId, text]) => ({ playerId, text })),
       ...view, cursor: this.#entries.length, narration: this.#entries.slice(cursor),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),

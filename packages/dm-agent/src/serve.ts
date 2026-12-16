@@ -31,6 +31,7 @@ Use the current turn from state, not the example's turn. An accepted action retu
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
+submittedActions lists the accepted lines for the current turn, separate from the narration cursor.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
 Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
 When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").

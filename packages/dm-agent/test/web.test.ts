@@ -17,16 +17,18 @@ function element() {
   };
 }
 
-async function openGame(states: ReadonlyMap<string, object>) {
-  const ids = ["unlock", "join", "action", "game", "log", "turn-order", "status", "error", "seat", "password", "name", "job", "text"];
+async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1", now = () => Date.now()) {
+  const ids = ["unlock", "join", "action", "game", "log", "turn-order", "turn-progress", "readiness", "countdown",
+    "status", "error", "seat", "password", "name", "job", "text"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
   runInNewContext(gameScript, {
     document: { querySelector: (id: string) => elements.get(id), createElement: element },
     location: { pathname: "/play/example" },
-    sessionStorage: { getItem: () => JSON.stringify({ playerId: "hero_1", name: "Tomás", token: "test" }) },
+    sessionStorage: { getItem: () => JSON.stringify({ playerId, name: "Tomás", token: "test" }) },
     window: { setTimeout: (poll: () => void) => scheduled.push(poll) },
     AbortSignal,
+    Date: { now },
     async fetch(url: string) {
       const state = states.get(url.slice("/games/example".length));
       return { ok: !!state, json: async () => state ?? { error: "Unexpected state request: " + url } };
@@ -44,11 +46,11 @@ async function openGame(states: ReadonlyMap<string, object>) {
   await elements.get("#unlock")!.submit();
   await setImmediate();
   assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
-  return { turnOrder, log, status, poll };
+  return { turnOrder, log, status, poll, elements };
 }
 
 const idle = {
-  phase: "waiting", turn: 1, eligible: ["hero_1"], submitted: [], pendingRolls: [],
+  phase: "waiting", turn: 1, eligible: ["hero_1"], submitted: [], submittedActions: [], pendingRolls: [], deadline: null,
   party: [{ id: "hero_1", name: "Tomás" }], combat: { monsters: [], currentActor: null },
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
 };
@@ -58,6 +60,42 @@ test("the browser shows the instructions for a pending roll", async () => {
   const state = { ...idle, pendingRolls: [{ playerId: "hero_1", roll: "1d6 + 3 (INT)", instructions }] };
   const { status } = await openGame(new Map([["?after=0", state], ["?after=0&afterRoll=0", state]]));
   assert.equal(status.textContent, "Turno 1 · Tirada pendiente: 1d6 + 3 (INT). " + instructions);
+});
+
+test("both seats see Nerea's accepted line, who is still needed, and the turn deadline", async () => {
+  const text = "Che Facu, bancame un segundito, miro si hay huellas 😅";
+  let now = 100_000;
+  const opening = {
+    ...idle, eligible: ["hero_1", "hero_2"],
+    party: [{ id: "hero_1", name: "Nerea" }, { id: "hero_2", name: "Facu" }],
+    deadline: null, submittedActions: [],
+  };
+  const waiting = {
+    ...opening, deadline: now + 90_000, submitted: ["hero_1"],
+    submittedActions: [{ playerId: "hero_1", text }],
+  };
+  const states = new Map<string, object>([["?after=0", opening], ["?after=0&afterRoll=0", opening]]);
+  const nerea = await openGame(states, "hero_1", () => now);
+  const facu = await openGame(states, "hero_2", () => now);
+  assert.equal(facu.elements.get("#countdown")!.textContent, "El tiempo empieza con la primera acción.");
+  states.set("?after=0&afterRoll=4", waiting);
+  for (const [page, label] of [[nerea, "Vos"], [facu, "Nerea"]] as const) {
+    await page.poll();
+    assert.deepEqual(page.log.children.map(({ textContent }) => textContent), [label + " › " + text]);
+    assert.match(page.elements.get("#readiness")!.textContent, /1\/2.*Listo: Nerea.*Falta: Facu/);
+    assert.match(page.elements.get("#countdown")!.textContent, /1:30/);
+  }
+  assert.equal(nerea.elements.get("#action")!.querySelector().disabled, true);
+  assert.equal(facu.elements.get("#action")!.querySelector().disabled, false);
+  assert.match(facu.status.textContent, /Escribí tu acción/);
+  now += 1000;
+  await facu.poll();
+  assert.match(facu.elements.get("#countdown")!.textContent, /1:29/);
+  assert.equal(facu.log.children.length, 1);
+  states.set("?after=0&afterRoll=4", { ...waiting, phase: "resolving", eligible: [], deadline: null });
+  await facu.poll();
+  assert.equal(facu.elements.get("#turn-progress")!.hidden, true);
+  assert.match(facu.status.textContent, /El DM está resolviendo/);
 });
 
 test("the browser keeps turn order current and appends every roll line only once", async () => {

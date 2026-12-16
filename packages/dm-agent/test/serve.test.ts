@@ -150,6 +150,14 @@ test("the invite page reveals no game data and every browser game endpoint requi
     ["state", 404], ["join", 201], ["join", 201], ["state", 200], ["actions", 401], ["actions", 202],
   ]);
   assert.doesNotMatch(JSON.stringify(audit), new RegExp(`${password}|${hostToken}|${token}`));
+  const waiting = await player("?after=1", password);
+  assert.equal(waiting.status, 200);
+  const view = await waiting.json();
+  assert.equal(view.phase, "waiting");
+  assert.deepEqual(view.submitted, ["hero_1"]);
+  assert.deepEqual(view.eligible, ["hero_1", "hero_2"]);
+  assert.ok(view.deadline > Date.now());
+  assert.deepEqual(view.submittedActions, [{ playerId: "hero_1", text: "Escucho." }]);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {

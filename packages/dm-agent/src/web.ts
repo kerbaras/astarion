@@ -20,6 +20,10 @@ export const gamePage = `<!doctype html>
   .dm { color: #b7deff; }
   .table { color: #d7dea1; }
   .roll { color: #f2c998; }
+  .player { color: #a9e1ce; }
+  #turn-progress { margin: .75rem 0 0; padding: .6rem .85rem; border: 1px solid #4d5563; border-left: .2rem solid #a9e1ce; border-radius: .5rem; background: #202631; overflow-wrap: anywhere; }
+  #readiness { display: block; }
+  #countdown { color: #f2c998; font-variant-numeric: tabular-nums; }
   #error { color: #ffb8b8; }
 </style>
 <script src="/app.js" defer></script>
@@ -45,7 +49,11 @@ export const gamePage = `<!doctype html>
   <section id="game" hidden>
     <p id="seat"></p>
     <p id="turn-order" role="status" hidden></p>
-    <div id="log" role="log" aria-label="Narración y tiradas de la mesa" tabindex="0"></div>
+    <div id="log" role="log" aria-label="Narración, acciones y tiradas de la mesa" tabindex="0"></div>
+    <div id="turn-progress" hidden>
+      <strong id="readiness" role="status"></strong>
+      <span id="countdown" role="timer"></span>
+    </div>
     <p id="status" role="status"></p>
     <form id="action">
       <label for="text">Tu acción</label>
@@ -66,6 +74,9 @@ function webClient() {
   const game = document.querySelector<HTMLElement>("#game")!;
   const log = document.querySelector<HTMLElement>("#log")!;
   const turnOrder = document.querySelector<HTMLElement>("#turn-order")!;
+  const progress = document.querySelector<HTMLElement>("#turn-progress")!;
+  const readiness = document.querySelector<HTMLElement>("#readiness")!;
+  const countdown = document.querySelector<HTMLElement>("#countdown")!;
   const status = document.querySelector<HTMLElement>("#status")!;
   const error = document.querySelector<HTMLElement>("#error")!;
   const seatLabel = document.querySelector<HTMLElement>("#seat")!;
@@ -80,6 +91,7 @@ function webClient() {
   let turn: number | undefined;
   let sentTurn: number | undefined;
   let sending = false;
+  const displayedActions = new Map<string, number>();
 
   function showError(cause: unknown) {
     error.textContent = cause instanceof Error ? cause.message : "No se pudo conectar con la mesa.";
@@ -106,6 +118,32 @@ function webClient() {
     log.scrollTop = log.scrollHeight;
   }
 
+  function showAction(actionTurn: number, playerId: string, name: string, text: string) {
+    if ((displayedActions.get(playerId) ?? 0) >= actionTurn) return;
+    displayedActions.set(playerId, actionTurn);
+    append(name + " › " + text, "player");
+  }
+
+  function updateProgress(state: State) {
+    progress.hidden = state.phase !== "waiting";
+    if (progress.hidden) return;
+    const ready = state.party.filter(({ id }) => state.submitted.includes(id));
+    const waiting = state.party.filter(({ id }) => state.eligible.includes(id) && !state.submitted.includes(id));
+    const names = (players: State["party"]) => players.map(({ name }) => name).join(", ");
+    const summary = [ready.length + "/" + (ready.length + waiting.length) + " con acción",
+      ...(ready.length ? ["Listo: " + names(ready)] : []),
+      ...(waiting.length ? ["Falta: " + names(waiting)] : []),
+    ].join(" · ");
+    if (readiness.textContent !== summary) readiness.textContent = summary;
+    if (state.deadline == null) {
+      countdown.textContent = "El tiempo empieza con la primera acción.";
+    } else {
+      const seconds = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
+      const time = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      countdown.textContent = "Cierra en " + time;
+    }
+  }
+
   function updateAction() {
     const disabled = turn === undefined || turn === sentTurn || sending;
     action.querySelector("button")!.disabled = disabled;
@@ -117,6 +155,10 @@ function webClient() {
       const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor);
       cursor = state.cursor;
       rollCursor = state.rollCursor;
+      for (const { playerId: sender, text } of state.submittedActions) {
+        const name = state.party.find(({ id }) => id === sender)?.name;
+        if (name) showAction(state.turn, sender, sender === playerId ? "Vos" : name, text);
+      }
       const { rollResults } = state;
       let nextRoll = 0;
       for (const entry of state.narration) {
@@ -132,6 +174,7 @@ function webClient() {
       const orderText = state.turnOrder?.text ?? "";
       turnOrder.hidden = !orderText;
       if (turnOrder.textContent !== orderText) turnOrder.textContent = orderText;
+      updateProgress(state);
       turn = state.eligible.includes(playerId) && !state.submitted.includes(playerId) ? state.turn : undefined;
       updateAction();
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
@@ -145,10 +188,13 @@ function webClient() {
           : turn !== undefined && turn !== sentTurn ? "Turno " + turn + " · " + (roll
             ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
             : "Escribí tu acción.")
-            : "Turno " + state.turn + " · Esperando a " + (actor?.name ?? "la mesa") + "…";
+            : "Turno " + state.turn + " · " + (state.submitted.includes(playerId)
+              ? "Acción recibida."
+              : "Esperando a " + (actor?.name ?? "la mesa") + "…");
     } catch {
       turn = undefined;
       updateAction();
+      progress.hidden = true;
       status.textContent = "Se perdió la conexión. Reintentando…";
     }
     window.setTimeout(() => void poll(playerId), 1000);
@@ -221,9 +267,9 @@ function webClient() {
     try {
       await request("/actions", { text, turn: current }, seat.token);
       sentTurn = current;
-      append("Vos › " + text, "player");
+      showAction(current, seat.playerId, "Vos", text);
       textInput.value = "";
-      status.textContent = "Acción recibida.";
+      if (turn === current) status.textContent = "Acción recibida.";
     } catch (cause) {
       showError(cause);
     } finally {
