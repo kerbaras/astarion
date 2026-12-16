@@ -206,3 +206,6 @@ redis_data/
 # TypeScript workspace
 node_modules/
 packages/*/dist/
+
+# Hosted game data
+*.jsonl.games/
