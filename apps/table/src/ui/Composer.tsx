@@ -15,12 +15,13 @@ type Props = {
   onFocus: (focused: boolean) => void;
   onSend: (text: string) => Promise<void>;
   query?: boolean;
+  prompt?: string;
   reportFailure?: boolean;
 };
 
 const MAX_HEIGHT_PX = 120;
 
-export function Composer({ name, text, onText, voice, closed, focusToken, onFocus, onSend, query, reportFailure = true }: Props) {
+export function Composer({ name, text, onText, voice, closed, focusToken, onFocus, onSend, query, prompt, reportFailure = true }: Props) {
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -102,7 +103,7 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
           onKeyDown={onKeyDown}
           onFocus={() => onFocus(true)}
           onBlur={() => onFocus(false)}
-          placeholder={closed ?? (query ? "Consultá tu ficha o las reglas…" : voice.talking ? "Te escucha el DM…" : `Contá qué hace ${name}`)}
+          placeholder={closed ?? prompt ?? (query ? "Consultá tu ficha o las reglas…" : voice.talking ? "Te escucha el DM…" : `Contá qué hace ${name}`)}
           aria-label={query ? "Tu consulta" : "Tu acción"}
           maxLength={1000}
           enterKeyHint="send"

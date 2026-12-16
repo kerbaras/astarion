@@ -96,7 +96,7 @@ export type HostedTurn = {
 
 export type Receipt =
   | { kind: "accepted" }
-  | { kind: "rejected"; error: string }
+  | { kind: "rejected"; error: string; pendingRoll?: true }
   | { kind: "query"; answer: string };
 
 export type TableEvent =

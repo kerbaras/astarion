@@ -17,7 +17,7 @@ import type { RollPreset } from "./DiceTray";
 import { DieGlyph } from "./Die";
 import { Feed } from "./Feed";
 import { HandoutToast, HandoutViewer } from "./Handouts";
-import { HostedRollTray, HostedTurnBar, useHostedControls, useTurnClock } from "./HostedControls";
+import { HostedRollTray, HostedTurnBar, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
 import { GrimoirePanel, MapsPanel, PackPanel, SheetPanel } from "./Panels";
 import { Vitals } from "./Vitals";
 
@@ -61,7 +61,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
   const [draft, setDraft] = useState("");
   const [focusDraft, setFocusDraft] = useState(0);
   const [composing, setComposing] = useState(false);
-  const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean } | null>(null);
+  const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string } | null>(null);
   const [viewing, setViewing] = useState<Handout | null>(null);
   const [toast, setToast] = useState<Handout | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
@@ -151,8 +151,8 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
 
   const actions = { onInfo: setInfo, onRoll: (preset: RollPreset) => setDice({ preset }), onUse: prefill };
   const dmSpeaking = voice.speakers.includes(DM_IDENTITY);
-  const hostedClosed = query || (canAct && !hostedRoll) ? null
-    : hostedRoll ? "Respondé la tirada pendiente." : "Esperá tu turno para actuar.";
+  const hostedClosed = query || canAct ? null : "Esperá tu turno para actuar.";
+  const sheetOpen = Boolean(dice || viewing || info || confirmLeave || hostedInput.answer !== null);
   const receiptText = hostedInput.receipt?.kind === "accepted" ? "Confirmado por la mesa."
     : hostedInput.receipt?.kind === "rejected" ? hostedInput.receipt.error : null;
   const createLink = async () => {
@@ -165,7 +165,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
   };
 
   return (
-    <div className={`table${short ? " short" : ""}${composing ? " composing" : ""}`}>
+    <div className={`table${short ? " short" : ""}${composing ? " composing" : ""}${sheetOpen ? " sheet-open" : ""}`}>
       <header className="topbar">
         <button type="button" className="icon-button" onClick={leave} aria-label="Dejar la mesa">
           <ChevronLeft size={22} />
@@ -249,9 +249,13 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
         </div>
       )}
       {receiptText && !(dice && hostedRoll) && (
-        <button type="button" className="composer-notice hosted-receipt" role={hostedInput.receipt?.kind === "rejected" ? "alert" : "status"} onClick={hostedInput.clearReceipt}>
-          {receiptText}
-        </button>
+        <div className="hosted-receipt-row">
+          <button type="button" className="composer-notice hosted-receipt" role={hostedInput.receipt?.kind === "rejected" ? "alert" : "status"} onClick={hostedInput.clearReceipt}>
+            {receiptText}
+          </button>
+          {hostedInput.receipt?.kind === "rejected" && hostedInput.receipt.pendingRoll && hostedRoll &&
+            <button type="button" className="ghost" onClick={() => { hostedInput.clearReceipt(); setDice({}); }}>Abrir tirada</button>}
+        </div>
       )}
 
       {tab === "mesa" && (
@@ -264,9 +268,16 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
           focusToken={focusDraft}
           onFocus={setComposing}
           query={query}
+          prompt={!query && hostedRoll ? "Respondé la tirada o escribí /tirar" : undefined}
           reportFailure={!hosted}
           onSend={async (text) => {
             if (!hosted) return send({ kind: "action", playerId: seat.id, text });
+            const command = !query && hostedRoll ? rollCommand(text) : null;
+            if (command) {
+              hostedInput.clearReceipt();
+              setDice({ initialAnswer: command.answer });
+              return;
+            }
             if (!(await hostedInput.submit({ kind: query ? "query" : "action", text }))) throw new Error("Submission rejected");
           }}
         />
@@ -287,7 +298,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
           type="button"
           className={`tab-dice${request ? " requested" : ""}`}
           onClick={() => setDice({})}
-          disabled={!playing}
+          disabled={!playing || sheetOpen}
           aria-label={request || hostedRoll ? `Tirar ${request?.label ?? hostedRoll?.label}` : "Tirar dados"}
         >
           <span className="medal"><DieGlyph sides={20} /></span>
@@ -299,7 +310,8 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
       {viewing && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
       {dice && playing && hostedRoll && !dice.preset && (
         <HostedRollTray key={hostedRoll.rollId} request={hostedRoll} manual={hosted!.manualRolls} motion={motion}
-          autoRoll={Boolean(dice.autoRoll)} sending={hostedInput.sending} error={hostedInput.receipt?.kind === "rejected" ? receiptText : null}
+          autoRoll={Boolean(dice.autoRoll)} initialAnswer={dice.initialAnswer} sending={hostedInput.sending}
+          error={hostedInput.receipt?.kind === "rejected" && !hostedInput.receipt.pendingRoll ? receiptText : null}
           onSubmit={(answer) => hostedInput.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer })} onClose={() => setDice(null)} />
       )}
       {dice && playing && (!hostedRoll || dice.preset) && (

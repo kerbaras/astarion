@@ -20,6 +20,31 @@ export class HostedError extends Error {
   }
 }
 
+const REJECTIONS = new Map([
+  ["That roll is not pending for your seat.", "Esa tirada ya no está pendiente para tu personaje."],
+  ["That turn is not accepting actions. Poll state for the current turn.", "El turno cambió. Esperá a que se actualice la mesa."],
+  ["It is not your character's turn.", "Todavía no es el turno de tu personaje."],
+  ["Your action is already recorded.", "La mesa ya recibió tu acción."],
+  ["That turn's deadline has passed.", "Se terminó el tiempo de ese turno."],
+  ["That input ID is already in use.", "Ese envío ya fue usado. Probá de nuevo."],
+  ["That turn is not waiting to be retried. Poll state for the current turn.", "El turno ya no está en pausa."],
+  ["Game not found.", "No encontramos la partida."],
+]);
+
+function rejection(cause: HostedError): Extract<Receipt, { kind: "rejected" }> {
+  const reason = cause.message;
+  if (reason === "Use a roll message for a pending roll." || reason === "Respondé la tirada pendiente primero.") {
+    return { kind: "rejected", error: "Hay una tirada pendiente: respondela primero.", pendingRoll: true };
+  }
+  if (reason.startsWith("Esa tirada no vale para roll(")) {
+    return { kind: "rejected", error: "El resultado no es válido para esta tirada. Revisá los números e intentá de nuevo." };
+  }
+  const error = cause.code === "invalid_password" ? "La contraseña de la mesa no es válida."
+    : cause.code === "invalid_seat" ? "Tu asiento no es válido. Volvé a entrar con tu enlace."
+      : REJECTIONS.get(reason) ?? "La mesa no aceptó el envío. Revisá el turno e intentá de nuevo.";
+  return { kind: "rejected", error };
+}
+
 export class HostedApi {
   readonly path: string;
 
@@ -184,7 +209,12 @@ export class HostedSource implements TableSource {
     if (receipt.kind === "rejected") throw new Error(receipt.error);
   }
 
-  async retry(turn: number) { await this.api.retry(this.seat.token, turn); }
+  async retry(turn: number) {
+    try { await this.api.retry(this.seat.token, turn); }
+    catch (cause) {
+      throw new Error(cause instanceof HostedError ? rejection(cause).error : "No se pudo retomar el turno.");
+    }
+  }
 
   async submit(intent: PlayerIntent | HostedIntent): Promise<Receipt> {
     const message = envelope(intent);
@@ -208,7 +238,7 @@ export class HostedSource implements TableSource {
     } catch (error) {
       if (error instanceof HostedError && error.status < 500) {
         if (this.#pending === candidate) this.#pending = undefined;
-        return { kind: "rejected", error: error.message };
+        return rejection(error);
       }
       return { kind: "rejected", error: "No llegó la confirmación. Revisá la conexión o reintentá el mismo envío." };
     }

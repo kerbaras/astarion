@@ -86,12 +86,24 @@ export function makeRollAnswer({ dice }: HostedRoll, random: Random = cryptoRand
   return dice.keep ? faces.join(" ") : String(total);
 }
 
-export function HostedRollTray({ request, manual, motion, autoRoll, sending, error, onSubmit, onClose }: {
+export function rollCommand(text: string) {
+  const match = /^\/tirar(?:\s+([\s\S]+))?$/i.exec(text.trim());
+  return match ? { answer: match[1] ?? "" } : null;
+}
+
+export function rollAnswerHint({ count, sides, keep, terms }: HostedRoll["dice"]) {
+  if (keep) return `Ingresá los ${count} dados por separado (de 1 a ${sides}).`;
+  const modifier = terms.reduce((sum, term) => sum + term.value, 0);
+  return `Total entre ${count + modifier} y ${count * sides + modifier}${modifier ? ", con el modificador" : ""}.`;
+}
+
+export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswer, sending, error, onSubmit, onClose }: {
   request: HostedRoll; manual: boolean; motion: Motion; autoRoll: boolean; sending: boolean;
+  initialAnswer?: string;
   error: string | null;
   onSubmit: (answer?: string) => Promise<boolean>; onClose: () => void;
 }) {
-  const [answer, setAnswer] = useState("");
+  const [answer, setAnswer] = useState(initialAnswer ?? "");
   const didAutoRoll = useRef(false);
   const roll = async (value?: string) => {
     if (sending) return;
@@ -108,21 +120,21 @@ export function HostedRollTray({ request, manual, motion, autoRoll, sending, err
   });
   const submit = (event: FormEvent) => { event.preventDefault(); void roll(answer.trim() || undefined); };
   return (
-    <BottomSheet label="Tirada pendiente" className="info-sheet" onClose={onClose}>
+    <BottomSheet label="Tirada pendiente" className="info-sheet hosted-roll-sheet" onClose={onClose}>
       <span className="eyebrow">El DM te pide una tirada</span>
       <h2>{request.label}</h2>
       <p className="dice-notation">{request.roll}</p>
       {error && <p className="composer-notice" role="alert">{error}</p>}
       {manual && (
-        <form className="gate-fields" onSubmit={submit}>
+        <form className="gate-fields hosted-roll-form" onSubmit={submit}>
           <label>Respuesta de los dados<input autoComplete="off" value={answer} maxLength={1000} onChange={(event) => setAnswer(event.target.value)} /></label>
-          <p>{request.instructions}</p>
-          <button type="submit" className="ghost" disabled={sending || !answer.trim()}>Enviar resultado</button>
+          <p>{rollAnswerHint(request.dice)}</p>
+          <button type="submit" className="cta" disabled={sending || !answer.trim()}>Enviar resultado</button>
         </form>
       )}
       <div className="sheet-actions">
-        {manual && <button type="button" className="ghost" disabled={sending} onClick={fromPhone}><DieGlyph sides={request.dice.sides} /> {answer ? "Enviar con el teléfono" : "Tirar con el teléfono"}</button>}
-        <button type="button" className="cta" disabled={sending} onClick={() => void roll()}>Tirar en la mesa</button>
+        {manual && <button type="button" className="ghost" disabled={sending} onClick={() => void roll(makeRollAnswer(request))}><DieGlyph sides={request.dice.sides} /> Tirar con el teléfono</button>}
+        <button type="button" className={manual ? "ghost" : "cta"} disabled={sending} onClick={() => void roll()}>Tirar en la mesa</button>
       </div>
       {motion.state === "ask" && <button type="button" className="ghost" onClick={motion.enable}>Activar agitar para tirar</button>}
     </BottomSheet>

@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { rngDice } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { HostedApi, HostedSource, hostedGameId } from "../src/sources/hosted";
 import type { HostedState } from "../src/sources/hosted";
-import type { TableEvent } from "../src/protocol/table";
+import type { HostedRoll, TableEvent } from "../src/protocol/table";
 import { applyTableEvent, emptyTable } from "../src/state/table";
-import { makeRollAnswer } from "../src/ui/HostedControls";
+import { HostedRollTray, HostedTurnBar, makeRollAnswer, rollCommand } from "../src/ui/HostedControls";
 
 const game = "game_" + "a".repeat(32);
 const seat = { playerId: "hero_1", name: "Ana", token: "player-token" };
@@ -54,7 +56,7 @@ describe("Hosted Mesa", () => {
       const message = JSON.parse(String(init?.body));
       requests.push(message);
       if (message.kind === "query") return Response.json({ kind: "query", turn: 5, answer: "12 PV." });
-      if (message.answer === "99") return Response.json({ error: "Esa tirada no vale." }, { status: 400 });
+      if (message.answer === "99") return Response.json({ error: "Esa tirada no vale para roll(1d20): 99 supera el máximo posible." }, { status: 400 });
       return Response.json({ accepted: true, kind: message.kind, turn: message.turn, inputId: message.inputId }, { status: 202 });
     });
     const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
@@ -62,7 +64,7 @@ describe("Hosted Mesa", () => {
     await expect(source.submit({ ...intent, kind: "ready", inputId: "pass" })).resolves.toEqual({ kind: "accepted" });
     await expect(source.submit({ ...intent, kind: "query", text: "¿Mis PV?" })).resolves.toEqual({ kind: "query", answer: "12 PV." });
     await expect(source.submit({ ...intent, kind: "roll_answer", inputId: "bad", rollId: "pending", answer: "99" }))
-      .resolves.toEqual({ kind: "rejected", error: "Esa tirada no vale." });
+      .resolves.toEqual({ kind: "rejected", error: "El resultado no es válido para esta tirada. Revisá los números e intentá de nuevo." });
     await expect(source.submit({ ...intent, kind: "roll_answer", inputId: "table", rollId: "pending" })).resolves.toEqual({ kind: "accepted" });
     expect(requests).toEqual([
       { kind: "action", turn: 4, inputId: "input-1", text: "Escucho." },
@@ -84,6 +86,35 @@ describe("Hosted Mesa", () => {
     expect((await source.submit({ ...ready, inputId: "input-2" })).kind).toBe("rejected");
     expect((await source.submit({ ...ready, inputId: "input-3" })).kind).toBe("accepted");
     expect(fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).inputId)).toEqual(["input-1", "input-1", "input-1"]);
+  });
+
+  it("localizes known and unknown server rejections", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: "Use a roll message for a pending roll." }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ error: "That turn's deadline has passed." }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ error: "Unexpected server text." }, { status: 409 }));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    const action = { ...intent, kind: "action", text: "/tirar 14" } as const;
+    await expect(source.submit(action)).resolves.toEqual({
+      kind: "rejected", error: "Hay una tirada pendiente: respondela primero.", pendingRoll: true,
+    });
+    await expect(source.submit(action)).resolves.toEqual({ kind: "rejected", error: "Se terminó el tiempo de ese turno." });
+    await expect(source.submit(action)).resolves.toEqual({ kind: "rejected", error: "La mesa no aceptó el envío. Revisá el turno e intentá de nuevo." });
+  });
+
+  it("prefills a roll command and renders a dice-specific hint instead of protocol instructions", () => {
+    expect(rollCommand("  /TIRAR  8 14  ")).toEqual({ answer: "8 14" });
+    expect(rollCommand("/tirar")).toEqual({ answer: "" });
+    expect(rollCommand("/tirarme")).toBeNull();
+    const markup = (request: HostedRoll) => renderToStaticMarkup(createElement(HostedRollTray, {
+      request: { ...request, instructions: "Respondé /tirar con el total" }, manual: true, motion: { state: "unsupported", enable: async () => {} },
+      autoRoll: false, sending: false, error: null, initialAnswer: rollCommand("/tirar 14")?.answer,
+      onSubmit: async () => false, onClose: () => {},
+    }));
+    expect(markup(roll)).toContain("Total entre 4 y 23, con el modificador.");
+    expect(markup(roll)).toContain('value="14"');
+    expect(markup(roll)).not.toContain("/tirar");
+    expect(markup({ ...roll, dice: { ...dice, keep: "highest", count: 2 } })).toContain("Ingresá los 2 dados por separado (de 1 a 20).");
   });
 
   it("polls independent cursors, shows combat lock and replaces the deadline and pending roll from canon", async () => {
@@ -120,6 +151,8 @@ describe("Hosted Mesa", () => {
     try {
       await source.connect({ event, status: () => {} });
       expect(state).toMatchObject({ turn: 4, deadline, hosted: { canAct: false, combat: { actorName: "Luz" } } });
+      expect(renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: 24 })))
+        .toContain("Combate · Luz · Acción bloqueada");
       expect(state.sheets[seat.playerId]).toMatchObject({ name: "Ana", inspiration: 1 });
       expect(state.feed.map(({ kind }) => kind)).toEqual(["narration", "table_note", "action", "scene"]);
       await vi.advanceTimersByTimeAsync(1_250);
@@ -127,6 +160,9 @@ describe("Hosted Mesa", () => {
         path + "?after=0&afterRoll=0&afterAction=0", path + "?after=1&afterRoll=10&afterAction=1",
       ]);
       expect(state).toMatchObject({ turn: 5, deadline: null, hosted: { canAct: true, roll: { rollId: "pending" } } });
+      const unlocked = renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: null }));
+      expect(unlocked).toContain("Combate · Tu turno");
+      expect(unlocked).not.toContain("Acción bloqueada");
       expect(state.feed).toHaveLength(4);
     } finally {
       source.disconnect();

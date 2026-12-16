@@ -662,7 +662,9 @@ img { display: block; max-width: 100%; }
 .hosted-turn strong { color: var(--parchment); }
 .hosted-clock { font-variant-numeric: tabular-nums; }
 .hosted-actions .ghost { min-height: 36px; padding: 0 12px; font-size: 13px; }
-.hosted-receipt { flex: none; margin: 0 12px; text-align: left; }
+.hosted-receipt-row { display: flex; align-items: center; flex: none; gap: 6px; margin: 0 12px; }
+.hosted-receipt { flex: 1; text-align: left; }
+.hosted-receipt-row .ghost { flex: none; min-height: 36px; padding: 0 10px; font-size: 13px; }
 .hosted-receipt[role="status"] { color: var(--parchment); border-color: var(--line-2); background: var(--ink-3); }
 .hosted-scene { flex: none; max-height: 20%; overflow: auto; padding: 4px 12px; font-size: 13px; color: var(--muted); }
 .hosted-scene summary { cursor: pointer; }
@@ -732,6 +734,7 @@ img { display: block; max-width: 100%; }
 .medal .die-glyph { width: 32px; height: 32px; }
 .tab-dice.requested .medal { border-color: var(--gold); animation: beckon 1.6s ease-in-out infinite; }
 .tab-dice:disabled { opacity: 0.35; }
+.sheet-open .tab-dice { visibility: hidden; }
 .pip { position: absolute; top: -2px; right: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--blood); box-shadow: 0 0 0 2px var(--ink); }
 
 /* ── Dice ─────────────────────────────────────────── */
@@ -777,6 +780,11 @@ img { display: block; max-width: 100%; }
 .info-sheet h2 { margin: 4px 0 8px; font: 600 28px/1.1 var(--serif); }
 .info-sheet p { margin: 0 0 20px; font-size: 15.5px; line-height: 1.5; color: #d9cdb4; }
 .info-sheet .cta { width: 100%; }
+.hosted-roll-form { margin-bottom: 12px; }
+.hosted-roll-form p { margin: 0; color: var(--muted); font-size: 13px; }
+.hosted-roll-sheet .sheet-actions .ghost { min-width: 0; height: auto; min-height: 48px; padding: 8px; line-height: 1.2; }
+.hosted-roll-sheet .sheet-actions .cta:only-child { grid-column: 1 / -1; }
+.hosted-roll-sheet .ghost .die-glyph { width: 22px; height: 22px; flex: none; }
 .grabber { display: block; width: 38px; height: 4px; margin: 0 auto 10px; border-radius: 4px; background: var(--line-2); }
 .tray-head h2 { margin: 2px 0 0; font: 600 28px/1.1 var(--serif); }
 .tray-formula { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; font-size: 14px; color: #d9cdb4; }
