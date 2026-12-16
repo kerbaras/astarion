@@ -394,7 +394,8 @@ const REFUSALS: Record<IntentRejection["code"], string> = {
 const ROUTE_NEED = /^Ese camino todavía no se abre: falta /u;
 
 /** One refusal as the table hears it: the obstacle in the fiction, never the engine's or the planner's wording. */
-function refusalLine(kind: IntentResult["kind"], { code, message }: IntentRejection) {
+function refusalLine(kind: IntentResult["kind"], { code, message, obstacle }: IntentRejection) {
+  if (obstacle) return obstacle;
   if (kind === "travel" && (code === "already_resolved" || code === "party_split" || ROUTE_NEED.test(message))) {
     return message.replace(/\.$/u, "");
   }
@@ -417,14 +418,14 @@ export function buildSceneOutcome(params: {
   const repeated = new Set<number>();
   const refused = new Set(execution.results.flatMap(({ actor, rejection }) =>
     rejection && rejection.code !== "dependency_not_met" ? [actor] : []));
-  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[] }>();
+  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string }>();
   for (const result of execution.results) {
     if (result.kind === "query" || result.status === "not_chosen") continue;
     const ref = `r:${result.intentId}`;
     if (result.status === "rejected" && result.rejection) {
       if (result.rejection.code === "dependency_not_met" && refused.has(result.actor)) continue;
       const cause = refusalLine(result.kind, result.rejection);
-      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [] };
+      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle: result.rejection.obstacle };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
       group.alternatives.push(...result.rejection.alternatives);
       refusals.set(cause, group);
@@ -457,10 +458,11 @@ export function buildSceneOutcome(params: {
     if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs));
     told.add(seq);
   }
-  for (const [cause, { ref, actors, alternatives }] of refusals) {
+  for (const [cause, { ref, actors, alternatives, obstacle }] of refusals) {
     const fact = sentence(`${listed(actors.map(nameOf))}: ${cause}`);
     const options = [...new Set(alternatives)].slice(0, 3);
-    beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options });
+    beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
+      ...(obstacle && { requiredText: obstacle }) });
   }
   const scene = projectScene(state, sessionId);
   const exclude = new Set([...delivered, ...beats.map(({ ref }) => ref)]);
@@ -472,7 +474,8 @@ export function buildSceneOutcome(params: {
     ...offerMotifs(state, scene?.regionId, delivered),
     callbacks: callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
-    invitation: execution.pendingRoll ? null : departureInvitation(execution, state, nameOf) ?? invitationFor(state, sessionId),
+    invitation: execution.pendingRoll ? null : departureInvitation(execution, state, nameOf)
+      ?? (execution.plan.clarification ? null : invitationFor(state, sessionId)),
   };
 }
 
