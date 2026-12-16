@@ -752,8 +752,9 @@ test("Defend makes the next enemy attack roll with Desventaja, and a non-engine 
   assert.equal((strikes[0].payload.outcome as { attack: { roll: { mode: string } } }).attack.roll.mode, "desventaja");
   assert.notEqual(combat()?.actor, lighter, "the turn passes after the hero spends their action");
   const helper = combat()!.actor!;
-  play(helper, { kind: "help", helpedPlayerId: helper === "ana" ? "bea" : "ana", participation: "Cubro su flanco" });
-  assert.notEqual(combat()?.actor, helper, "Help spends the turn too");
+  const help = play(helper, { kind: "help", helpedPlayerId: helper === "ana" ? "bea" : "ana", participation: "Cubro su flanco" });
+  assert.equal(help.results[0].rejection?.code, "combat_restriction");
+  assert.equal(combat()?.actor, helper, "a Help with no Huir to back keeps the hero's turn");
 });
 
 test("an action taken in exploration does not cost the hero their first combat turn", (t) => {
@@ -768,6 +769,21 @@ test("an action taken in exploration does not cost the hero their first combat t
   }, store, ctx, { manualRolls: false });
   assert.deepEqual(combat()?.order.map(({ id }) => id), ["guard", "ana", "bea"]);
   assert.equal(combat()?.actor, "ana");
+});
+
+test("an action the first hero takes after the plan opened combat spends their opening turn", (t) => {
+  const { store, ctx, combat } = combatTable(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "bea", text: "Ataco al Sereno." }, { seat: "ana", text: "Enciendo el farol." }],
+    intents: [
+      { id: "strike", kind: "attack", actor: "bea", span: "Ataco al Sereno", targetId: "guard" },
+      { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[1].status, "applied", JSON.stringify(execution.results[1].rejection));
+  assert.deepEqual(combat()?.order.map(({ id }) => id), ["guard", "ana", "bea"]);
+  assert.equal(combat()?.actor, "bea");
 });
 
 test("Huir ends the fight hero by hero with no XP while the NPC keeps its state", (t) => {

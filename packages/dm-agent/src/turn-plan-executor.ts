@@ -410,6 +410,16 @@ export function executeTurnPlan(
       }
     }
 
+    // Combat Help only lasts for this plan, so it must back an ally's Huir declared in it.
+    if (intent.kind === "help" && state.sessions.get(context.sessionId)?.combat
+      && !plan.intents.some(({ kind, actor }) => kind === "flee" && actor === (intent.helpedPlayerId ?? intent.targetId))) {
+      const rejected = reject(intent, "combat_restriction",
+        "En combate, la Ayuda solo sirve para la huida de un aliado en este mismo turno.", state, context.sessionId);
+      results.push(rejected);
+      resultsById.set(intent.id, rejected);
+      continue;
+    }
+
     // Check per-turn movement & action budget (queries never consume budget)
     if (intent.kind === "move_local" && movementUsed.has(intent.actor)) {
       const rejected = reject(intent, "movement_budget_exhausted", "Ya usaste tu movimiento de este turno.", state, context.sessionId);
@@ -465,9 +475,9 @@ export function executeTurnPlan(
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
   const turnStart = store.read()
     .filter((event) => event.type === "turn_started" && event.payload.actor === turnActor).at(-1)?.seq ?? Infinity;
-  // Only a plan made during this combat turn spends it; exploration plans and plans replayed after initiative wrapped do not.
-  const handOff = plan.sequence >= turnStart
-    && results.some((r) => r.actor === turnActor && r.spentAction && r.status === "applied") ? turnActor : undefined;
+  // An action spends this combat turn when it committed canon after the turn began, or when the whole plan was made during it.
+  const handOff = results.some((r) => r.actor === turnActor && r.spentAction && r.status === "applied"
+    && (plan.sequence >= turnStart || r.eventSeqs.some((seq) => seq > turnStart))) ? turnActor : undefined;
   const enemyTurns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff });
   combatSeqs.push(...enemyTurns.map(({ seq }) => seq));
   return { plan, results, committedSeqs, combatSeqs };
