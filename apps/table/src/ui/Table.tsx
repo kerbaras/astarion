@@ -122,7 +122,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
   };
 
   const prefill = (text: string) => {
-    setDraft(text);
+    setDraft((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
     setTab("mesa");
     setFocusDraft((count) => count + 1);
   };
