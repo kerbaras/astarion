@@ -182,6 +182,10 @@ export function lintAdventureKit(kit: Kit): string[] {
         if (move.kind === "advance_clock") reference(clocks, move.clockId, `Pressure move ${move.id}`, "clock");
       }
       for (const feature of features.get(scene.id)!.values()) {
+        if (feature.passageTo && (!scenes.has(feature.passageTo)
+          || !topology.routes.some(({ from, to }) => from === scene.id && to === feature.passageTo))) {
+          issues.push(`Feature ${feature.id} needs a route from ${scene.id} to its passage destination ${feature.passageTo}`);
+        }
         const states = new Set(feature.states);
         if (states.size !== feature.states.length) issues.push(`Duplicate state in Feature ${feature.id}`);
         reference(states, feature.initialState, `Feature ${feature.id}`, "initial state");

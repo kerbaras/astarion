@@ -7,6 +7,7 @@ const named = { ...identified, name: text };
 const ids = z.array(idSchema);
 const featureSchema = z.strictObject({
   ...named, initialState: idSchema, states: ids.min(1),
+  passageTo: idSchema.optional(),
   zone: z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]).optional(),
   transitions: z.array(z.strictObject({
     ...identified, from: idSchema, to: idSchema, action: text,

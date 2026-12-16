@@ -139,6 +139,7 @@
               {
                 "id": "reja_boveda",
                 "name": "Reja de la Bóveda",
+                "passageTo": "camara_del_portal",
                 "initialState": "cerrada",
                 "states": ["cerrada", "forzada", "abierta"],
                 "transitions": [
@@ -418,6 +419,7 @@
               {
                 "id": "reja_boveda",
                 "name": "Reja de la Bóveda",
+                "passageTo": "camara_del_portal",
                 "initialState": "cerrada",
                 "states": ["cerrada", "forzada", "abierta"],
                 "transitions": [

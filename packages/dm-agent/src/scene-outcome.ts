@@ -103,6 +103,13 @@ function complicationBeats(state: Projection, event: CanonEvent, sceneId: string
     .map(({ cue }) => eventBeat(cue, { requiredText: cue, complicationCue: true }));
 }
 
+function clockBeat(state: Projection, sceneId: string, clockId: string) {
+  const clock = state.sceneWorld?.scenes.get(sceneId)?.clocks.get(clockId);
+  if (!clock) return undefined;
+  const requiredText = `${clock.name}: ${clock.progress} de ${clock.segments} segmentos`;
+  return eventBeat(`${requiredText}. ${clock.signal}`, { requiredText });
+}
+
 /** Renders one committed canon event as a fact the table may hear, or nothing when it is not material. */
 function describe(event: CanonEvent, state: Projection, sessionId: string, mode: "live" | "recall",
   privatePayoffs?: PrivatePayoff[], events?: readonly CanonEvent[]): Omit<OutcomeBeat, "ref"> | undefined {
@@ -214,7 +221,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "local_moved":
       return beat(`${nameOf(event.payload.actorId)} ${event.payload.action === "stand_up" ? "se pone de pie" : "se mueve por el lugar"}`);
     case "clock_advanced": {
-      const clock = sceneDef(event.payload.sceneId)?.clocks?.find(({ id }) => id === event.payload.clockId);
+      const { sceneId, clockId } = event.payload;
+      if (mode === "live") return clockBeat(stateAt(state, events, event.seq), sceneId, clockId);
+      const clock = sceneDef(sceneId)?.clocks?.find(({ id }) => id === clockId);
       return clock && beat(`${clock.name} avanza: ${clock.signal}`);
     }
     case "npc_disposition_changed": {
@@ -300,13 +309,13 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
 
 /** An authored check called aloud, then every consequence the engine committed with it, one fact per change. */
 function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>, state: Projection, sessionId: string,
-  privatePayoffs?: PrivatePayoff[]): Omit<OutcomeBeat, "ref">[] {
+  privatePayoffs?: PrivatePayoff[], events?: readonly CanonEvent[]): Omit<OutcomeBeat, "ref">[] {
   const outcome = event.payload.outcome as unknown as StakesCheckOutcome;
   const world = state.sceneWorld;
   const nameOf = names(state, sessionId);
   const actor = nameOf(outcome.actorId);
   const { sceneId } = event.payload.args as { sceneId: string };
-  const clocks = world?.scenes.get(sceneId)?.definition.clocks ?? [];
+  const atCheck = outcome.effects.some(({ type }) => type === "clock") ? stateAt(state, events, event.seq) : state;
   const signalled = new Set<string>();
   const effects = outcome.effects.flatMap((edge) => {
     switch (edge.type) {
@@ -321,8 +330,12 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
       case "clock": {
         if (signalled.has(edge.clockId)) return [];
         signalled.add(edge.clockId);
-        const clock = clocks.find(({ id }) => id === edge.clockId);
-        return clock ? [eventBeat(`${clock.name} avanza: ${clock.signal}`)] : [];
+        if (!events) {
+          const clock = world?.scenes.get(sceneId)?.clocks.get(edge.clockId);
+          return clock ? [eventBeat(`${clock.name} avanza: ${clock.signal}`)] : [];
+        }
+        const payoff = clockBeat(atCheck, sceneId, edge.clockId);
+        return payoff ? [payoff] : [];
       }
       case "npc": {
         const npc = world?.npcs.get(edge.npcId);
@@ -438,20 +451,26 @@ export function isPartyDefeated(state: Projection) {
   return sheets.size > 0 && [...sheets.values()].every(({ hp }) => hp <= 0);
 }
 
+function openDestinations(state: Projection, sessionId: string, scene: NonNullable<ReturnType<typeof projectScene>>) {
+  return new Set(scene.reachableExits.filter((route) => !routeNeed(state, sessionId, route)).map(({ to }) => to));
+}
+
 function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySet<string> = new Set()): SceneOutcome["invitation"] {
   const scene = projectScene(state, sessionId);
   if (!scene || scene.terminal || state.sessions.get(sessionId)?.combat) return null;
   const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
   const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
+  const destinations = openDestinations(state, sessionId, scene);
+  const features = [...scene.features.values()];
+  const currentFeatures = features.filter(({ passageTo }) => !passageTo || !destinations.has(passageTo));
   const choices = [
-    ...new Set(scene.reachableExits.filter((route) => !blocked.has(route.to) && !routeNeed(state, sessionId, route))
-      .map(({ to }) => `Ir hacia ${sceneName(to)}`)),
-    ...[...scene.features.values()].flatMap(({ id, state: current, transitions }) =>
+    ...[...destinations].filter((to) => !blocked.has(to)).map((to) => `Ir hacia ${sceneName(to)}`),
+    ...currentFeatures.flatMap(({ id, state: current, transitions }) =>
       (transitions ?? []).filter(({ from }) => from === current).map((transition) =>
         checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
     ...[...scene.npcs.values()].filter(({ disposition }) => disposition !== DEFEATED).map(({ name }) => `Hablar con ${name}`),
   ];
-  return { question: scene.question, choices: choices.slice(0, 4) };
+  return { question: currentFeatures.length === features.length ? scene.question : "¿Qué hacen ahora?", choices: choices.slice(0, 4) };
 }
 
 function pinnedKit(state: Projection) {
@@ -495,20 +514,77 @@ function callbackCandidates(events: readonly CanonEvent[], state: Projection, se
   }).sort((a, b) => b.relevance - a.relevance || b.seq - a.seq);
 }
 
+function withoutTruce(state: Projection, events: readonly CanonEvent[], sessionId: string, sceneId: string, npcId: string, seq: number) {
+  const visits = state.sceneWorld?.visits.get(sessionId);
+  const npc = state.sceneWorld?.npcs.get(npcId);
+  if (!visits || !npc) return false;
+  let retreated = false;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.seq >= seq || event.sessionId !== sessionId) continue;
+    if (event.type === "combat_fled") retreated = true;
+    if (event.type === "combat_ended") retreated = event.payload.reason === "partial_retreat" || event.payload.reason === "fled";
+    if (event.type !== "combat_started") continue;
+    if (event.payload.order.some(({ id }) => id === npcId)
+      && visits.filter(({ entered }) => entered.seq <= event.seq).at(-1)?.sceneId === sceneId) {
+      return retreated && !npc.utterances.some(({ seq: spoke, response, sessionId: id }) =>
+        id === sessionId && spoke > event.seq && spoke < seq && response?.kind === "deal");
+    }
+    retreated = false;
+  }
+  return false;
+}
+
+function distrustBeat(state: Projection, npcId: string, returning: boolean) {
+  const npc = state.sceneWorld?.npcs.get(npcId);
+  if (!npc) return undefined;
+  const fact = returning
+    ? `${npc.name} los ve volver y se mantiene en guardia: se fueron sin tregua.`
+    : `${npc.name} les responde con recelo: después de la pelea siguen sin tregua.`;
+  return eventBeat(fact, { requiredText: fact });
+}
+
 /** The beats one committed event owes the table: an authored check is called aloud, then each consequence gets its own beat. */
 function tell(
-  event: CanonEvent, state: Projection, sessionId: string, privatePayoffs?: PrivatePayoff[], events?: readonly CanonEvent[],
+  event: CanonEvent, state: Projection, sessionId: string, privatePayoffs: PrivatePayoff[] | undefined, events: readonly CanonEvent[],
   truceEnded = false,
 ): OutcomeBeat[] {
   let beats: Omit<OutcomeBeat, "ref">[];
   if (event.type === "rule_resolved" && (event.payload.outcome as { kind?: string }).kind === "stakes_check_resolved") {
-    beats = stakesCheckBeats(event, state, sessionId, privatePayoffs);
+    beats = stakesCheckBeats(event, state, sessionId, privatePayoffs, events);
   } else {
     const beat = describe(event, state, sessionId, "live", privatePayoffs, events);
     beats = beat ? [beat] : [];
     if (beat && event.type === "scene_traveled") {
       const crossing = state.sceneWorld?.topology.routes.find(({ id }) => id === event.payload.routeId)?.crossing;
       if (crossing) beats.unshift(eventBeat(crossing, { confirmedResult: sentence(crossing) }));
+      const scene = projectScene(stateAt(state, events, event.seq), sessionId);
+      if (scene) for (const { id, disposition } of scene.npcs.values()) {
+        if (disposition === DEFEATED || !withoutTruce(state, events, sessionId, scene.id, id, event.seq)) continue;
+        const reaction = distrustBeat(state, id, true);
+        if (reaction) beats.push(reaction);
+      }
+    }
+    if (event.type === "combat_started") {
+      const visit = state.sceneWorld?.visits.get(sessionId)?.filter(({ entered }) => entered.seq < event.seq).at(-1);
+      for (const { id } of event.payload.order) {
+        const npc = state.sceneWorld?.npcs.get(id);
+        if (!npc || !visit) continue;
+        const wasNegotiating = npc.utterances.some(({ seq, recipients, sceneId, response, sessionId: speakerSession }) =>
+          speakerSession === sessionId && sceneId === visit.sceneId && seq < event.seq && seq >= visit.entered.seq
+          && (response?.kind === "offer" || response?.kind === "deal")
+          && [...state.party.keys()].every((hero) => recipients.includes(hero)));
+        const fact = wasNegotiating
+          ? `${npc.name} corta la negociación y se pone en guardia ante el ataque del grupo.`
+          : `${npc.name} se pone en guardia ante el ataque del grupo.`;
+        beats.push(eventBeat(fact, { requiredText: fact }));
+      }
+    }
+    if (beat?.kind === "utterance" && event.type === "npc_utterance" && event.payload.response?.kind === "known"
+      && withoutTruce(state, events, sessionId, event.payload.sceneId, event.payload.npcId, event.seq)) {
+      const reaction = distrustBeat(state, event.payload.npcId, false);
+      if (reaction) beats.unshift(reaction);
+      if (beat.npc) beat.npc.voice += " Responde con recelo: no promete cooperación.";
     }
     if (event.type === "clock_advanced" || event.type === "exploration_turn_completed" || event.type === "boss_tactic_used") {
       beats.push(...complicationBeats(state, event, event.payload.sceneId));
@@ -520,6 +596,10 @@ function tell(
       if (action && [...state.party.keys()].every((id) => event.payload.recipients.includes(id))) {
         beats.unshift(eventBeat(action, { requiredText: action }));
       }
+      if (ceasefire) {
+        const fact = `${names(state, sessionId)(npcId)} baja la guardia en plena pelea para aceptar la tregua.`;
+        beats.unshift(eventBeat(fact, { requiredText: fact }));
+      }
       if (ceasefire && !truceEnded) {
         const fact = `${names(state, sessionId)(npcId)} deja de pelear al sellar el trato`;
         beats.push(eventBeat(fact, { requiredText: fact }));
@@ -530,7 +610,7 @@ function tell(
 }
 
 const REFUSALS: Record<IntentRejection["code"], string> = {
-  action_budget_exhausted: "no llega a hacer otra cosa en ese momento",
+  action_budget_exhausted: "ya usó su acción en ese momento",
   movement_budget_exhausted: "el movimiento de este turno ya está hecho",
   insufficient_mp: "no queda energía mágica para eso",
   missing_item: "en el morral no queda lo que hace falta",
@@ -629,6 +709,11 @@ export function buildSceneOutcome(params: {
     }
   }
   const sameScene = sceneVisit <= execution.plan.sequence;
+  const destinations = scene && openDestinations(state, sessionId, scene);
+  const mootFeatures = new Set([...scene?.features.values() ?? []]
+    .filter(({ passageTo }) => passageTo && destinations?.has(passageTo)).map(({ id }) => id));
+  const mootChecks = new Set((state.sceneWorld?.scenes.get(scene?.id ?? "")?.definition.checks ?? [])
+    .filter(({ target }) => target.type === "feature" && mootFeatures.has(target.featureId)).map(({ reason }) => reason));
   const guidanceKey = (feature: { id: string; state: string }, transitionId: string) =>
     `guidance:${JSON.stringify([sceneVisit, feature.id, feature.state, transitionId])}`;
   const deliveredKeys = new Set(delivered);
@@ -676,7 +761,7 @@ export function buildSceneOutcome(params: {
   const repeated = new Set<number>();
   const guidance = new Map<string, string>();
   const questions = new Set<string>();
-  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string }>();
+  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
   for (const result of execution.results) {
     if (result.kind === "query" || result.status === "not_chosen") continue;
     const ref = `r:${result.intentId}`;
@@ -695,6 +780,15 @@ export function buildSceneOutcome(params: {
       const destination = intent && result.kind === "travel" ? travelDestination(state, intent) : undefined;
       let obstacle = result.rejection.obstacle ?? (intent && sameScene
         ? featureObstacle(state, sessionId, intent, result.rejection.code) : undefined);
+      if (!obstacle && result.rejection.code === "action_budget_exhausted" && intent) {
+        if (intent.kind === "support" && intent.supportAction === "cover") {
+          const target = intent.targetId && (state.party.has(intent.targetId) || scene?.npcs.has(intent.targetId)) && nameOf(intent.targetId);
+          obstacle = `no llega a cubrir ${target ? `a ${target}` : "al grupo"} porque ya usó su acción`;
+        } else if (execution.plan.inputs.some(({ seat, text }) => seat === result.actor && text.includes(intent.span))) {
+          const attempted = intent.span.replace(/[«»“”"]/gu, "").replace(/^—\s*/u, "").trim();
+          if (attempted) obstacle = `ya usó su acción y no puede hacer también lo que propuso (${attempted})`;
+        }
+      }
       if (result.rejection.code === "dependency_not_met") {
         if (!obstacle && scene && destination && destination !== scene.id) {
           const routes = scene.reachableExits.filter((route) => intent?.routeId ? route.id === intent.routeId : route.to === destination);
@@ -702,16 +796,19 @@ export function buildSceneOutcome(params: {
           const need = needs.every(Boolean) ? needs[0] : undefined;
           const target = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
           const route = routes[0];
-          if (need) blocked.add(destination);
+          const hasOpenRoute = destinations?.has(destination);
+          if (need && !hasOpenRoute) blocked.add(destination);
           obstacle = need && route?.method === "social"
-            ? `falta acordar el salvoconducto con ${nameOf(route.npcId)} para llegar a ${target}`
+            ? `falta acordar el salvoconducto con ${nameOf(route.npcId)} ${hasOpenRoute ? "para cruzar con su escolta" : `para llegar a ${target}`}`
             : `el cruce hacia ${target} no se concreta${need ? `: falta ${need}` : ""}`;
         }
         if (!obstacle) continue;
       }
-      if (destination && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
+      if (destination && !destinations?.has(destination)
+        && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
       const cause = obstacle ?? refusalLine(result.kind, result.rejection);
-      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle };
+      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle,
+        spent: result.rejection.code === "action_budget_exhausted" };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
       group.alternatives.push(...result.rejection.alternatives);
       refusals.set(cause, group);
@@ -730,6 +827,11 @@ export function buildSceneOutcome(params: {
       repeated.add(result.repeatOf);
       const previous = bySeq.get(result.repeatOf);
       if (previous?.type === "npc_utterance" && previous.payload.response?.kind === "known") {
+        const { npcId, sceneId } = previous.payload;
+        if (withoutTruce(state, events, sessionId, sceneId, npcId, execution.plan.sequence + 1)) {
+          const reaction = distrustBeat(state, npcId, false);
+          if (reaction) beats.push({ ref: `${ref}:reaction`, ...reaction });
+        }
         const fact = sentence(`${nameOf(previous.payload.npcId)} remite a sus indicaciones anteriores`);
         beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
         continue;
@@ -775,7 +877,8 @@ export function buildSceneOutcome(params: {
         ? { ref, ...eventBeat(result.summary, { confirmedResult: result.summary }) }
         : { ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
-    if (result.kind === "move_local" && result.eventSeqs.length === 0 && intent?.targetId && scene && sameScene) {
+    if (result.kind === "move_local" && result.eventSeqs.length === 0 && intent?.targetId && scene && sameScene
+      && !mootFeatures.has(intent.targetId)) {
       const feature = scene.features.get(intent.targetId);
       const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
       const actions = feature?.transitions?.filter(({ id, from }) => from === feature.state
@@ -808,11 +911,11 @@ export function buildSceneOutcome(params: {
     told.add(seq);
   }
   const blockedChoices = new Set([...blocked].map((id) => `Viajar a ${state.sceneWorld?.scenes.get(id)?.definition.name ?? id}`));
-  for (const [cause, { ref, actors, alternatives, obstacle }] of refusals) {
+  for (const [cause, { ref, actors, alternatives, obstacle, spent }] of refusals) {
     const fact = sentence(`${listed(actors.map(nameOf))}: ${cause}`);
-    const options = [...new Set(alternatives)].filter((choice) => !blockedChoices.has(choice)).slice(0, 3);
+    const options = [...new Set(alternatives)].filter((choice) => !blockedChoices.has(choice) && !mootChecks.has(choice)).slice(0, 3);
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
-      ...(obstacle && { requiredText: obstacle }) });
+      ...(spent ? { requiredText: fact } : obstacle && { requiredText: obstacle }) });
   }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);
@@ -859,11 +962,12 @@ export function buildSceneOutcome(params: {
   const invitationGuidance = featureChoices.filter(({ choice }) => invitation?.choices.includes(choice));
   const refusalOnly = beats.length > 0 && beats.every(({ kind }) => kind === "rejected");
   return {
-    scene: scene ? { name: scene.name, question: scene.question, ...(scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
+    scene: scene ? { name: scene.name, question: mootFeatures.size ? "¿Qué hacen ahora?" : scene.question,
+      ...(!sameScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
     party: sheets.map(({ name }) => name),
     ...(Object.keys(partyGenders).length && { partyGenders }),
     beats,
-    ...offerMotifs(state, ending ? undefined : scene?.regionId, delivered),
+    ...offerMotifs(state, ending || sameScene || execution.pendingRoll ? undefined : scene?.regionId, delivered),
     callbacks: ending || refusalOnly ? [] : callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
     invitation,
@@ -1029,7 +1133,7 @@ const narratorInstructions = `Sos la voz narradora de Astarion, una mesa de rol 
 Narrá como una gran mesa de actual play: presente, cinematográfica, sensorial, con consecuencias claras y PNJ que suenan distintos entre sí. Nunca copies personajes, frases ni tramas ajenas.
 Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregues tiradas, daño, curación, pistas, promesas, PNJ ni cambios de estado, y no repitas mecánica que no esté en el outcome.
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
-- beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
+- beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Empezá por la acción o respuesta del beat; no lo precedas con ambiente. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
 - Si un beat trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas) dentro de la acción o consecuencia, no como diálogo. No lo reemplaces por una alusión vaga.
 - Si un beat trae confirmedResult, usá exactamente ese texto como beat completo.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
