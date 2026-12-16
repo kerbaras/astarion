@@ -128,3 +128,21 @@ test("table phrasing keeps each resource with its speaker or target", async (t) 
     });
   }
 });
+
+test("beginner rules questions get a direct out-of-character answer", () => {
+  for (const question of ["¿Qué dado tiro?", "¿Cómo funciona una prueba?", "¿Qué tengo que tirar para esto?"]) {
+    assert.match(answerQuery(sheet, question), /tirás un d20, sumás el modificador del atributo/, question);
+  }
+  const zero = answerQuery(sheet, "¿Qué pasa si llego a 0 PV?");
+  assert.match(zero, /quedás Caído/);
+  assert.doesNotMatch(zero, /Tenés 7 de 12/);
+  assert.match(answerQuery(sheet, "¿Y si me quedo sin vida, me muero?"), /quedás Caído/);
+  assert.match(answerQuery(sheet, "¿Cómo gano experiencia?"), /200 XP/);
+  assert.match(answerQuery(sheet, "¿Cuándo subo de nivel?"), /200 XP/);
+});
+
+test("a question with no rules answer gets no canned help menu", () => {
+  for (const question of ["¿Alguien tiene una soga?", "¿Qué hay en el desagüe?", "¿El guardia parece nervioso?"]) {
+    assert.equal(answerQuery(sheet, question), "", question);
+  }
+});

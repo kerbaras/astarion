@@ -1,4 +1,4 @@
-import { DIFFICULTIES, JOB_SKILLS, SKILL_LABELS } from "@astarion/engine/rulesets/d20";
+import { DEATH_SAVE_DC, DIFFICULTIES, JOB_SKILLS, SKILL_LABELS, XP_THRESHOLDS } from "@astarion/engine/rulesets/d20";
 import type { d20Canon } from "./d20.js";
 
 type Hero = ReturnType<typeof d20Canon>["party"][number];
@@ -8,12 +8,15 @@ const words = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toL
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const list = new Intl.ListFormat("es-UY");
 const ranges = { self: "solo vos", cuerpo_a_cuerpo: "cuerpo a cuerpo", cerca: "cerca", lejos: "lejos" };
-const help = "Podés preguntar por tus puntos de vida o maná, tus habilidades y sus alcances, o reglas como las acciones por turno y la ventaja.";
+export const QUERY_HELP = "Podés preguntar por tus puntos de vida o maná, tus habilidades y sus alcances, o reglas como las acciones por turno y la ventaja.";
 const cost = /\b(?:costos?|cuesta[n]?|gasta[n]?)\b/;
 const range = /\b(?:alcance|distancia|rango de ataque)\b/;
 const professions = /\b(?:habilidades(?! entrenad[ao]s?\b)|hechizos|conjuros)\b/;
 const training = /\b(?:entrenad[oa]s?|entrenamientos?)\b/;
-const resource = /\b(?:(mis?) (?:puntos de )?)?(pv|hp|vida|pm|mp|mana|estado|como estoy)\b/g;
+const resource = /\b(?:(mis?) (?:puntos de )?)?(?<!\b(?:0|cero|sin) )(pv|hp|vida|pm|mp|mana|estado|como estoy)\b/g;
+const dice = /\b(?:dados?|tir(?:o|as|ar|ada|adas)|pruebas?|chequeos?|dificultad|cd)\b/;
+const dying = /\b(?:0|cero|sin) (?:pv|hp|vida|puntos de vida)\b|\b(?:caigo|caid[oa]|muer[oe]|morir|muerte)\b/;
+const experience = /\b(?:xp|experiencia|subo de nivel|subir de nivel|niveles?)\b/;
 const self = /\b(?:tengo|me quedan?|me restan?|yo|mi personaje)\b/;
 const anotherCharacter = /\b(?:sus?|(?:aliad|companer|enemig)[oa]s?|otr[oa]s? (?:personajes?|jugador(?:a|es|as)?))\b/;
 const thirdPerson = /\b(?:tienen?|le quedan?|le restan?)\b|^(?:de|del) (?!(?:mis?|tus?|me|yo|salud|vida|mana|estado)(?: |$))\p{L}/u;
@@ -67,7 +70,7 @@ function statusAnswers(sheet: QuerySheet, question: string, otherNames: readonly
   return answers;
 }
 
-export function answerQuery(sheet: QuerySheet, question: string, otherNames: readonly string[] = []): string {
+function sheetAnswers(sheet: QuerySheet, question: string, otherNames: readonly string[]): string[] {
   const text = words(question);
   const asks = (pattern: RegExp) => pattern.test(text);
   const answers = statusAnswers(sheet, question, otherNames);
@@ -92,18 +95,45 @@ export function answerQuery(sheet: QuerySheet, question: string, otherNames: rea
       ? `Tenés entrenamiento en ${list.format(sheet.trainedSkills.map((skill) => SKILL_LABELS[skill]))}.`
       : "No tenés habilidades entrenadas anotadas.");
   }
+  return answers;
+}
 
+function rulesAnswers(question: string): string[] {
+  const text = words(question);
+  const asks = (pattern: RegExp) => pattern.test(text);
+  const answers: string[] = [];
   if (asks(/\b(?:acciones?|movimientos?|mover(?:me|se)?)\b/) && asks(/\b(?:turno|combate)\b/)) {
     answers.push("En combate, por turno podés hacer una acción y moverte un paso entre zonas. El movimiento no gasta la acción.");
   }
   if (asks(/\b(?:ventaja|desventaja)\b/)) {
     answers.push("Con ventaja tirás dos d20 y te quedás con el mayor; con desventaja, con el menor. No se acumulan y una cancela a la otra.");
   }
-  if (asks(/\b(?:pruebas?|dificultad|cd)\b/)) {
+  if (asks(dice)) {
     answers.push("Para una prueba, tirás un d20, sumás el modificador del atributo y, si estás entrenado en la habilidad, tu rango. "
       + `Igualar o superar la dificultad alcanza: fácil ${DIFFICULTIES.facil}, media ${DIFFICULTIES.media}, difícil ${DIFFICULTIES.dificil}, `
       + `muy difícil ${DIFFICULTIES.muy_dificil}, casi imposible ${DIFFICULTIES.casi_imposible}. `
       + "En una prueba válida, un 20 natural tiene éxito y un 1 natural falla, sin importar el total.");
   }
-  return [...new Set(answers)].join(" ") || help;
+  if (asks(dying)) {
+    answers.push(`A 0 puntos de vida quedás Caído: al empezar cada turno tirás un d20 y con ${DEATH_SAVE_DC} o más sumás un éxito. `
+      + "Tres éxitos te estabilizan y tres fallos son la muerte; cualquier curación te vuelve a poner de pie.");
+  }
+  if (asks(experience)) {
+    answers.push("Ganás experiencia al vencer monstruos en combate. "
+      + `Los umbrales de nivel son ${XP_THRESHOLDS[1]} XP para el 2, ${XP_THRESHOLDS[2]} para el 3 y ${XP_THRESHOLDS[3]} para el 4.`);
+  }
+  return answers;
+}
+
+/**
+ * Out-of-character answers to a player's question, one line per topic: `sheet` lines are about the asker's own
+ * character, `rules` lines are the same for the whole table. Both are empty when the rules have nothing to say.
+ */
+export function queryAnswers(sheet: QuerySheet, question: string, otherNames: readonly string[] = []) {
+  return { sheet: [...new Set(sheetAnswers(sheet, question, otherNames))], rules: rulesAnswers(question) };
+}
+
+export function answerQuery(sheet: QuerySheet, question: string, otherNames: readonly string[] = []): string {
+  const { sheet: own, rules } = queryAnswers(sheet, question, otherNames);
+  return [...own, ...rules].join(" ");
 }

@@ -295,6 +295,50 @@ test("executor enforces movement + primary action budget, read-only queries, and
   assert.equal(restExec.results[0].status, "applied");
 });
 
+test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const plan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "¿Qué dado tiro? ¿Alguien tiene una soga?" }, { seat: "bea", text: "¿Cómo funciona una prueba?" }],
+    intents: [
+      { id: "q1", kind: "query", actor: "ana", span: "¿Qué dado tiro?", question: "¿Qué dado tiro?" },
+      { id: "q2", kind: "query", actor: "ana", span: "¿Alguien tiene una soga?", question: "¿Alguien tiene una soga?" },
+      { id: "q3", kind: "query", actor: "bea", span: "¿Cómo funciona una prueba?", question: "¿Cómo funciona una prueba?" },
+    ],
+  };
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.match(execution.results[0].queryAnswer ?? "", /tirás un d20/);
+  assert.equal(execution.results[1].queryAnswer, undefined);
+  assert.equal(execution.results[2].queryAnswer, undefined);
+
+  const narrator: DmModel = {
+    async generate(): Promise<Reply> {
+      const invitation = "El agua de la esclusa golpea las piedras mientras la mesa decide.";
+      return { text: JSON.stringify({ ambience: null, beats: [], callback: null, invitation }), calls: [] };
+    },
+  };
+  const prose = await narrateTurnOutcome(narrator, {
+    state: replay(store.read(), d20Ruleset), events: store.read(), sessionId: ctx.sessionId, execution,
+  });
+  assert.equal(prose.text.match(/tirás un d20/g)?.length, 1);
+  assert.doesNotMatch(prose.text, /Podés preguntar/);
+
+  const unmatched: TurnPlan = {
+    ...plan,
+    turn: 2,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "¿Alguien tiene una soga?" }],
+    intents: [plan.intents[1]],
+  };
+  const unanswered = executeTurnPlan(unmatched, store, ctx, { manualRolls: false });
+  const scene = await narrateTurnOutcome(narrator, {
+    state: replay(store.read(), d20Ruleset), events: store.read(), sessionId: ctx.sessionId, execution: unanswered,
+  });
+  assert.equal(scene.text, "El agua de la esclusa golpea las piedras mientras la mesa decide.");
+});
+
 test("authorized fallback runs only on matching typed rejection and is not_chosen when primary succeeds", (t) => {
   const { store, ctx } = setupStore(t, 2);
   const seq1 = store.read().at(-1)!.seq;
