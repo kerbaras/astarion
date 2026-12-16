@@ -7,6 +7,9 @@ import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } fr
 import { serve } from "./serve.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 
+const defaultBrain = { provider: "openrouter", name: "openai/gpt-6.1-sol", effort: "medium" };
+const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "low" };
+
 function configuredModel(provider: string, name?: string, effort?: string) {
   if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
     throw new Error(`Proveedor desconocido: ${provider}`);
@@ -19,7 +22,7 @@ function configuredModel(provider: string, name?: string, effort?: string) {
   const modelName = name ?? (provider === "gemini" ? defaultGeminiModel : provider === "openai" ? defaultOpenAiModel : "");
   if (!modelName) throw new Error(`Falta el nombre del modelo de ${provider}`);
   return {
-    modelName,
+    label: `${provider}/${modelName}${reasoning ? ` (${reasoning})` : ""}`,
     model: provider === "gemini" ? gemini(key, modelName)
       : provider === "openai" ? openai(key, modelName, reasoning) : openrouter(key, modelName, reasoning),
   };
@@ -46,7 +49,9 @@ async function main() {
       + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
       + "Modelos (play y serve): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
-      + "     Sin --narrator-model ni ASTARION_NARRATOR_MODEL, el narrador usa el mismo modelo que el director.");
+      + "     Predeterminados: openai/gpt-6.1-sol (OpenRouter, medium) y gpt-6.1-terra (OpenAI, low).\n"
+      + "     Con --provider o --model, el narrador usa el modelo del director salvo que se indique --narrator-model o ASTARION_NARRATOR_MODEL.\n"
+      + "     Usá --provider gemini para jugar con Gemini 3.1 Flash-Lite.");
   }
   if (action === "replay") {
     const log = new SqliteCanonLog(values.log);
@@ -58,11 +63,15 @@ async function main() {
     return;
   }
   const manualRolls = values.dados !== "auto";
-  const provider = values.provider ?? "gemini";
-  const { model, modelName } = configuredModel(provider, values.model, values["reasoning-effort"]);
-  model.narrator = narratorName
-    ? configuredModel(values["narrator-provider"] ?? provider, narratorName, values["narrator-reasoning-effort"]).model
-    : { generate: model.generate.bind(model) };
+  const customBrain = values.provider !== undefined || values.model !== undefined;
+  const provider = values.provider ?? (customBrain ? "gemini" : defaultBrain.provider);
+  const brain = configuredModel(provider, values.model ?? (customBrain ? undefined : defaultBrain.name),
+    values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort));
+  const narrator = narratorName
+    ? configuredModel(values["narrator-provider"] ?? provider, narratorName, values["narrator-reasoning-effort"])
+    : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort);
+  const { model } = brain;
+  model.narrator = { generate: narrator.model.generate.bind(narrator.model) };
   if (action === "serve") {
     const port = Number(values.port ?? "8787");
     const timeout = Number(values["turn-timeout"] ?? "90");
@@ -70,6 +79,7 @@ async function main() {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Puerto inválido");
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Semilla inválida");
+    console.log(`Director: ${brain.label}; narrador: ${narrator.label}`);
     await serve(model, values.log, values["data-dir"] ?? `${values.log}.games`, port, seed, timeout * 1000, manualRolls);
     return;
   }
@@ -101,7 +111,7 @@ async function main() {
       console.log(`[estado] ${textSnapshot(log)}`);
       return;
     }
-    console.log(`La aventura d20 está lista (${provider}/${modelName}). Jugás como ${playerName}. Contá qué hacés o escribí /salir.`);
+    console.log(`La aventura d20 está lista (${brain.label}; narrador: ${narrator.label}). Jugás como ${playerName}. Contá qué hacés o escribí /salir.`);
     if (manualRolls) console.log("Tirás tus propios dados: cuando el DM pida roll(…), respondé /tirar con lo que salió, o /tirar para que tire la mesa.");
     showCombat(initial);
     const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });

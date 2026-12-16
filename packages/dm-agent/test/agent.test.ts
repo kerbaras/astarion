@@ -360,7 +360,7 @@ test("text play reports terminal defeat when reopening a run where Ana lost her 
     }
     const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
     const play = spawnSync(process.execPath, [cli, "play", "--log", path], {
-      encoding: "utf8", env: { ...process.env, GEMINI_API_KEY: "unused" }, input: "Me levanto.\n",
+      encoding: "utf8", env: { ...process.env, OPENROUTER_API_KEY: "unused", OPENAI_API_KEY: "unused" }, input: "Me levanto.\n",
       timeout: 5000,
     });
     assert.equal(play.status, 0, play.stderr);
