@@ -1550,6 +1550,17 @@ test("checking Mara's breathing reports her condition without suggesting dodge o
   assert.match(results[0].summary ?? "", /Mara.*inconsciente/);
 });
 
+test("a carry range failure cannot be reclassified by the ally's name", (t) => {
+  const { store, ctx, play, state } = positionedCombat(t, { allyZone: "lejos", engaged: false });
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Manami"), zone: "lejos", hp: 0, caido: true,
+  } }, ctx);
+  const execution = play("ana", { kind: "flee", exitId: "enter_travel", carryId: "bea" }, "Cargo a Manami y huyo");
+  assert.equal(execution.results[0].rejection?.code, "out_of_range");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => fact.includes("Manami está fuera de alcance")));
+});
+
 test("a rescued ally can be checked after the party travels to safety", (t) => {
   const { store, ctx, play, state } = positionedCombat(t, { engaged: false });
   store.record({ type: "set_sheet", playerId: "bea", sheet: {

@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, formatRoll, inspirationBalance, isCheckSuccessTransition, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
@@ -1431,9 +1431,11 @@ function adjudicateIntent(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const obstacle = intent.kind === "flee" && intent.carryId && classifyError(message) === "out_of_range" ? message : undefined;
+    if (error instanceof FleeCarryOutOfRangeError) {
+      return { result: reject(intent, "out_of_range", message, state, sessionId, message) };
+    }
     return {
-      result: reject(intent, classifyError(message), message, state, sessionId, obstacle),
+      result: reject(intent, classifyError(message), message, state, sessionId),
     };
   }
 }

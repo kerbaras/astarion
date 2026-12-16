@@ -27,6 +27,7 @@ export type {
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
+export { FleeCarryOutOfRangeError } from "./flee.js";
 export type { FleeOutcome } from "./flee.js";
 export { DEFAULT_CHECK_OPTIONS, pinnedCheckOptions } from "./check-options.js";
 export type { CheckOptions } from "./check-options.js";
