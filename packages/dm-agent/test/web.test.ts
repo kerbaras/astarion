@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
@@ -13,6 +14,7 @@ function element() {
     querySelector: () => button,
     addEventListener: (type: string, listener: (event: { preventDefault(): void }) => Promise<void>) => listeners.set(type, listener),
     submit: () => listeners.get("submit")!({ preventDefault() {} }),
+    click: () => listeners.get("click")!({ preventDefault() {} }),
     append(child: { className: string; textContent: string }) { this.children.push(child); },
   };
 }
@@ -24,6 +26,7 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
   const scheduled: (() => void)[] = [];
   const storage = new Map([["/games/example", JSON.stringify({ playerId, name: "Tomás", token: "test" })]]);
   const requests: { path: string; headers: Record<string, string> }[] = [];
+  const submissions: Record<string, unknown>[] = [];
   runInNewContext(gameScript, {
     document: { querySelector: (id: string) => elements.get(id), createElement: element },
     location: { pathname: "/play/example" },
@@ -32,9 +35,14 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
     AbortSignal,
     Date: { now },
     URLSearchParams,
-    async fetch(url: string, { headers }: { headers: Record<string, string> }) {
+    crypto: { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) },
+    async fetch(url: string, { headers, body }: { headers: Record<string, string>; body?: string }) {
       const path = url.slice("/games/example".length);
       requests.push({ path, headers: { ...headers } });
+      if (path === "/messages" && body) {
+        submissions.push(JSON.parse(body));
+        return { ok: true, json: async () => ({ accepted: true }) };
+      }
       const state = states.get(path) ?? states.get(path === "/lobby" ? "?after=0" : path.replace(/&afterAction=0$/, ""));
       return { ok: !!state && !("error" in state), status: state && "error" in state ? 401 : 200,
         json: async () => state ?? { error: "Unexpected state request: " + url } };
@@ -54,7 +62,7 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
   assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
   return {
     turnOrder, exploration: elements.get("#exploration")!, readiness: elements.get("#readiness")!, log, status, poll, elements,
-    storage, requests,
+    storage, requests, submissions,
   };
 }
 
@@ -64,6 +72,20 @@ const idle = {
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
   readiness: [{ playerId: "hero_1", ready: false, present: true }],
 };
+
+test("the browser submits actions and passes without secure-context crypto APIs", async () => {
+  const page = await openGame(new Map([["?after=0", idle], ["?after=0&afterRoll=0", idle], ["?after=0&afterRoll=4", idle]]));
+  page.elements.get("#text")!.value = "Escucho.";
+  await page.elements.get("#action")!.submit();
+  await page.poll();
+  await page.elements.get("#ready")!.click();
+
+  assert.deepEqual(page.submissions.map(({ inputId, ...input }) => {
+    assert.match(String(inputId), /^[A-Za-z0-9_-]{1,64}$/);
+    return input;
+  }), [{ kind: "action", turn: 1, text: "Escucho." }, { kind: "ready", turn: 1 }]);
+  assert.notEqual(page.submissions[0].inputId, page.submissions[1].inputId);
+});
 
 test("the browser asks for a rotated password without discarding its saved seat", async () => {
   const next = "?after=0&afterRoll=4&afterAction=0";

@@ -338,11 +338,15 @@ function webClient() {
     }
   }
 
+  function nextInputId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
   action.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = textInput.value.trim();
     if (!text || turn === undefined) return;
-    const inputId = crypto.randomUUID();
+    const inputId = nextInputId();
     const answer = /^\/tirar(?:\s+([\s\S]+))?$/i.exec(text);
     await sendInput(pendingRollId && answer
       ? { kind: "roll", turn, inputId, rollId: pendingRollId, ...(answer[1] && { answer: answer[1] }) }
@@ -350,7 +354,7 @@ function webClient() {
   });
 
   ready.addEventListener("click", async () => {
-    if (turn !== undefined) await sendInput({ kind: "ready", turn, inputId: crypto.randomUUID() });
+    if (turn !== undefined) await sendInput({ kind: "ready", turn, inputId: nextInputId() });
   });
 
   recovery.addEventListener("click", async () => {
