@@ -1072,7 +1072,8 @@ export async function planTurn(
           : undefined)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(intents, context.scene, beatInputs)
-          ?? (consumedInputIds?.length === 0 ? undefined : declaredActionProblem(beatInputs, intents, context.scene, clarification));
+          ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)
+            ? undefined : declaredActionProblem(beatInputs, intents, context.scene, clarification));
       }
     }
     if (parsed.success && !problem) {

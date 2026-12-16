@@ -1530,6 +1530,35 @@ test("runtime 2 records off-turn combat asides once without passing or planning 
   assert.deepEqual(table.seen.map(({ inputs }) => inputs), [[{ seat: "hero_1", text: "Me defiendo." }]]);
 });
 
+test("an empty selection does not bypass declaration coverage for a hosted combat action", async (t) => {
+  const text = "Uso Embestida sobre Bea.";
+  let attempts = 0;
+  const table = hostedBeats(t, () => ({
+    consumedInputIds: [],
+    intents: ++attempts === 1 ? [] : [
+      { id: "charge", kind: "skill", actor: "hero_1", span: text, abilityId: "embestida", targetId: "hero_2" },
+    ],
+  }), 2);
+  const ana = table.join("Ana");
+  table.join("Bea");
+  const store = new SqliteCanonLog(table.path, d20Ruleset);
+  try {
+    const ctx = { sessionId: table.sessionId, actor: "dm" };
+    store.record({ type: "start_combat", order: [{ id: "hero_1", initiative: 12 }, { id: "hero_2", initiative: 10 }] }, ctx);
+    store.record({ type: "next_turn" }, ctx);
+  } finally {
+    store.close();
+  }
+  const turn = table.state().turn;
+  assert.equal(table.state().combat.currentActor, "hero_1");
+  table.action(ana, "charge", text);
+  await table.until((state) => state.turn > turn);
+  assert.deepEqual(table.seen.map(({ inputs, mustAdvance }) => ({ inputs, mustAdvance })), [
+    { inputs: [{ seat: "hero_1", text }], mustAdvance: true },
+    { inputs: [{ seat: "hero_1", text }], mustAdvance: true },
+  ]);
+});
+
 test("a held beat stays silent and keeps its messages across restart until a follow-up", async (t) => {
   const table = hostedBeats(t, ({ inputs }) => ({ decision: inputs.length > 1 ? "advance" : "wait", intents: [] }), 1);
   const ana = table.join("Ana");
