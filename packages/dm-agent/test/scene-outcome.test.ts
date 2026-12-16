@@ -3248,6 +3248,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
     `${arrival.fact} Mara e Ivo entran bajo el arco de raíces.`,
     `El grupo llega a Cámara del Portal. ${arrival.fact}`,
     `Mara vuelve a Cámara del Portal junto a Ivo. ${arrival.fact}`,
+    `${arrival.fact} Mara vuelve a Cámara del Portal, acompañada de Ivo.`,
     `${arrival.fact} Mara entra cargando a Ivo.`,
     `${arrival.fact} Mara cruza el umbral llevando en brazos a Ivo.`,
   ]) {
