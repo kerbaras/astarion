@@ -11,7 +11,7 @@ import { answerQuery } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, narrateSceneOutcome, withheldNames } from "./scene-outcome.js";
 import type { Narration } from "./scene-outcome.js";
-import { PRIMARY_ACTION_KINDS, projectCharacterSheets } from "./turn-plan.js";
+import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed } from "./turn-plan.js";
 import type {
   Clarification, IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -102,7 +102,7 @@ function legalAlternatives(state: Projection, sessionId: string, actorId: string
     }
     for (const npc of scene.npcs.values()) options.push(`Hablar con ${npc.name}`);
     for (const exit of scene.reachableExits) {
-      if (exit.method === "travel") {
+      if (!routeNeed(state, sessionId, exit)) {
         const dest = state.sceneWorld?.scenes.get(exit.to)?.definition.name ?? exit.to;
         options.push(`Viajar a ${dest}`);
       }
@@ -573,17 +573,16 @@ function adjudicateIntent(
             result: reject(intent, "already_resolved", `El grupo ya está en ${scene.name}.`, state, sessionId),
           };
         }
-        const route = scene.reachableExits.find((exit) =>
-          exit.method === "travel" && (
-            (intent.routeId && exit.id === intent.routeId)
-            || (!intent.routeId && intent.destinationId && exit.to === intent.destinationId)
-          ));
+        const candidates = scene.reachableExits.filter((exit) =>
+          intent.routeId ? exit.id === intent.routeId : exit.to === intent.destinationId);
+        const route = candidates.find((exit) => !routeNeed(state, sessionId, exit));
         if (!route) {
+          const need = candidates[0] && routeNeed(state, sessionId, candidates[0]);
           return {
             result: reject(
               intent,
               "route_unavailable",
-              "Esa ruta de viaje no está disponible desde la escena actual.",
+              need ? `Ese camino todavía no se abre: falta ${need}.` : "Esa ruta no está disponible desde la escena actual.",
               state,
               sessionId,
             ),
@@ -635,18 +634,17 @@ function adjudicateIntent(
           };
         }
         const recipients = [...new Set([intent.actor, ...sheets.keys()])];
-        const response = mode === "refusal_boundary"
-          ? { kind: "refusal" as const, reason: "boundary" as const }
-          : mode === "refusal_gated"
-            ? { kind: "refusal" as const, reason: "gated" as const, clueId: intent.clueId ?? "" }
-            : { kind: "answer" as const, clueId: intent.clueId ?? "" };
-        if (response.kind !== "refusal" || response.reason === "gated") {
-          if (!intent.clueId) {
-            return {
-              result: reject(intent, "invalid_source", "Falta la referencia de pista canónica para el diálogo.", state, sessionId),
-            };
-          }
+        if (mode === "deal" ? !intent.offerId : mode !== "refusal_boundary" && !intent.clueId) {
+          const missing = mode === "deal" ? "la oferta canónica del trato" : "la referencia de pista canónica para el diálogo";
+          return { result: reject(intent, "invalid_source", `Falta ${missing}.`, state, sessionId) };
         }
+        const response = mode === "deal"
+          ? { kind: "deal" as const, offerId: intent.offerId! }
+          : mode === "refusal_boundary"
+            ? { kind: "refusal" as const, reason: "boundary" as const }
+            : mode === "refusal_gated"
+              ? { kind: "refusal" as const, reason: "gated" as const, clueId: intent.clueId! }
+              : { kind: "answer" as const, clueId: intent.clueId! };
         const event = recordIdempotent({
           type: "npc_dialogue",
           sceneId: scene.id,

@@ -45,6 +45,7 @@ export type SceneWorld = {
   checkHelp: Map<number, Extract<EventV2, { type: "check_help_declared" }> & { visitSeq: number; targetState: string }>;
   actions: Map<string, ActionState>;
   director: Map<string, SessionDirector>;
+  objective?: Kit["objectives"][number];
 };
 
 export function initialStateV2(event: KitRun): Projection {
@@ -84,6 +85,48 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
 function reachableExits(world: SceneWorld, visits: readonly Visit[], sceneId: string): Route[] {
   const used = new Set(visits.map(({ routeId }) => routeId));
   return world.topology.routes.filter((route) => route.from === sceneId && route.requires.every((id) => used.has(id)));
+}
+
+/** Why this session cannot take an authored route yet, or undefined once its method's condition is met in canon. */
+export function routeBlocker(world: SceneWorld, sessionId: string, route: Route): string | undefined {
+  switch (route.method) {
+    case "travel":
+      return undefined;
+    case "investigation":
+      return world.clues.get(route.clueId)?.discoveries.some((entry) => entry.sessionId === sessionId)
+        ? undefined : `clue ${route.clueId} is not discovered`;
+    case "stealth": {
+      const feature = world.scenes.get(route.from)?.features.get(route.featureId);
+      const settled = feature && feature.state !== feature.initialState
+        && !feature.transitions?.some(({ from }) => from === feature.state);
+      return settled ? undefined : `Feature ${route.featureId} has not reached a final state`;
+    }
+    case "social":
+      return dealStruck(world.npcs.get(route.npcId), sessionId, route.offerId)
+        ? undefined : `deal ${route.offerId} with ${route.npcId} is not struck`;
+    case "fail_forward":
+      return [...world.scenes.get(route.from)?.clocks.values() ?? []].some(({ filledBy }) => filledBy)
+        ? undefined : `no clock in ${route.from} is full`;
+    case "combat":
+      return `${route.npcId} is not defeated`;
+  }
+}
+
+function dealStruck(npc: NpcState | undefined, sessionId: string, offerId: string) {
+  return npc?.utterances.some((entry) =>
+    entry.sessionId === sessionId && entry.response?.kind === "deal" && entry.response.offerId === offerId) ?? false;
+}
+
+/** The authored route that brought this session into a terminal scene and whether it fulfils the run's objective. */
+export function objectiveOutcome(state: Projection, sessionId: string) {
+  const world = state.sceneWorld;
+  const visit = world?.visits.get(sessionId)?.at(-1);
+  if (!world || !visit || state.sessions.get(sessionId)?.sceneId !== visit.sceneId
+    || !world.scenes.get(visit.sceneId)?.definition.terminal) return;
+  const route = world.topology.routes.find(({ id }) => id === visit.routeId);
+  if (!route) return;
+  const { objective } = world;
+  return { route, ...(objective && { objective, achieved: objective.routeIds.includes(route.id) }) };
 }
 
 /** Engine-side scene view. Audience filtering and adjudication of each exit's method belong to callers. */
@@ -156,6 +199,12 @@ export function resolveNpcDialogue(
   if (response.kind === "refusal" && response.reason === "boundary") {
     return { gist: npc.boundary, disclosures: [] };
   }
+  if (response.kind === "deal") {
+    const offer = npc.offers.find(({ id }) => id === response.offerId);
+    if (!offer) throw new Error(`NPC ${npcId} has no offer ${response.offerId}`);
+    if (dealStruck(npc, sessionId, offer.id)) throw new Error(`Deal ${offer.id} is already struck`);
+    return { gist: offer.terms, disclosures: [] };
+  }
   const { clueId } = response;
   const { clue, routes } = discoveryRoutes(world, clueId, { method: "ask", sceneId, sourceId: npcId });
   const askRoutes = routes.filter((route) => route.method === "ask");
@@ -221,8 +270,10 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         if (actorIds.length !== state.party.size || actorIds.some((id) => !state.party.has(id))) {
           throw new Error("Travel requires explicit participation by the whole party");
         }
-        const route = reachableExits(world, visits, sceneId).find(({ id, method }) => id === routeId && method === "travel");
-        if (!route) throw new Error(`Route ${routeId} is not a reachable travel exit from ${sceneId}`);
+        const route = reachableExits(world, visits, sceneId).find(({ id }) => id === routeId);
+        if (!route) throw new Error(`Route ${routeId} is not a reachable exit from ${sceneId}`);
+        const blocker = routeBlocker(world, sessionId, route);
+        if (blocker) throw new Error(`Route ${routeId} is not open: ${blocker}`);
         destinationId = route.to;
       }
       if (!last) {

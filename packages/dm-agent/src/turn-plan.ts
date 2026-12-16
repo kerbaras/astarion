@@ -1,4 +1,4 @@
-import { inspirationBalance, projectScene } from "@astarion/engine";
+import { inspirationBalance, projectScene, routeBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -49,7 +49,7 @@ export type RejectionCode = (typeof REJECTION_CODES)[number];
 
 const zoneSchema = z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]);
 const statSchema = z.enum(["FUE", "AGI", "PER", "VIT", "INT"]);
-const dialogueKindSchema = z.enum(["answer", "refusal_boundary", "refusal_gated", "banter"]);
+const dialogueKindSchema = z.enum(["answer", "refusal_boundary", "refusal_gated", "deal", "banter"]);
 
 export const stuntSourceSchema = z.strictObject({
   kind: z.enum(["skill", "item", "feature"]),
@@ -81,6 +81,7 @@ export const turnPlanIntentSchema = z.strictObject({
   npcId: idSchema.optional(),
   dialogueKind: dialogueKindSchema.optional(),
   clueId: idSchema.optional(),
+  offerId: idSchema.optional(),
   routeId: idSchema.optional(),
   exitId: idSchema.optional(),
   destinationId: idSchema.optional(),
@@ -195,9 +196,9 @@ Reglas estrictas:
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas mixtas: si un jugador pregunta por su estado, habilidades, alcances o reglas Y además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción. Si solo pregunta, devolvé solo kind:"query".
-- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es viajar por una ruta conectada (routeId) fuera de combate. Rodear o explorar el lugar actual nunca es travel.
+- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits.
-- Diálogo (talk): para hablar con un PNJ presente, usá kind:"talk" con npcId y dialogueKind: "answer" (si la pista está disponible y su gate abierto), "refusal_gated" (si la pista tiene gate cerrado), "refusal_boundary" (si cruza el límite del PNJ), o "banter" (charla sin revelación ni cambio material).
+- Diálogo (talk): para hablar con un PNJ presente, usá kind:"talk" con npcId y dialogueKind: "answer" (si la pista está disponible y su gate abierto), "refusal_gated" (si la pista tiene gate cerrado), "refusal_boundary" (si cruza el límite del PNJ), "deal" con offerId (solo si el grupo acepta explícitamente una de sus offers; sella el trato en canon), o "banter" (charla sin revelación ni cambio material).
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la prueba queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId cuando corresponda a una transición autorizada sin prueba (o kind:"stunt" con stuntSource si es una maniobra improvisada con fuente canónica).
 - Ambigüedad genuina: solo si una declaración es genuinamente ambigua y no puede mapearse sin adivinar, devolvé intents: [] y clarification con una pregunta breve y 2-4 lecturas concretas.`;
@@ -209,6 +210,31 @@ export function projectCharacterSheets(state: Projection): Map<string, Character
     if (parsed.success && parsed.data.id === id) result.set(id, parsed.data);
   }
   return result;
+}
+
+type Route = NonNullable<Projection["sceneWorld"]>["topology"]["routes"][number];
+
+/** What the fiction still asks before the party can take an authored route, or undefined once the engine opens it. */
+export function routeNeed(state: Projection, sessionId: string, route: Route): string | undefined {
+  const world = state.sceneWorld;
+  if (!world || !routeBlocker(world, sessionId, route)) return undefined;
+  switch (route.method) {
+    case "investigation":
+      return "descubrir la pista que marca ese camino";
+    case "stealth":
+      return `terminar de preparar ${world.scenes.get(route.from)?.features.get(route.featureId)?.name ?? route.featureId}`;
+    case "social": {
+      const npc = world.npcs.get(route.npcId);
+      const terms = npc?.offers.find(({ id }) => id === route.offerId)?.terms;
+      return `cerrar el trato con ${npc?.name ?? route.npcId}${terms ? `: «${terms}»` : ""}`;
+    }
+    case "fail_forward":
+      return "que la presión de la escena se desborde";
+    case "combat":
+      return `vencer a ${world.npcs.get(route.npcId)?.name ?? route.npcId}`;
+    case "travel":
+      return undefined;
+  }
 }
 
 export type PlanContext = ReturnType<typeof buildPlanContext>;
@@ -304,12 +330,17 @@ export function buildPlanContext(
     clocks: [...scene.clocks.values()].map(({ id, name, progress, segments, signal }) => ({
       id, name, progress, segments, signal,
     })),
-    reachableExits: scene.reachableExits.map((route) => ({
-      id: route.id,
-      to: route.to,
-      toName: world.scenes.get(route.to)?.definition.name ?? route.to,
-      method: route.method,
-    })),
+    reachableExits: scene.reachableExits.map((route) => {
+      const needs = routeNeed(state, sessionId, route);
+      return {
+        id: route.id,
+        to: route.to,
+        toName: world.scenes.get(route.to)?.definition.name ?? route.to,
+        method: route.method,
+        open: !needs,
+        ...(needs && { needs }),
+      };
+    }),
     knownClues: [...scene.clues.entries()].map(([id, { fact, discoveries }]) => ({
       id,
       fact,

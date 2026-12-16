@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { objectiveOutcome, projectScene, rngDice } from "../src/index.js";
+import type { Command } from "../src/index.js";
+import { d20Ruleset } from "../src/rulesets/d20/index.js";
+import { SqliteCanonLog } from "../src/sqlite.js";
+
+const context = { sessionId: "first", actor: "dm" };
+const cause = { sourceId: "ana" };
+const canonDemo: CampaignPackageV2 = JSON.parse(readFileSync(new URL("../../../../campaigns/canon-demo/kit.json", import.meta.url), "utf8"));
+
+function canonDemoRun(seed: number) {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  log.initialize(canonDemo, seed, context);
+  const record = (command: Record<string, unknown>) => log.record(command as Command, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "mago",
+    stats: { FUE: 3, INT: 2, VIT: 1, AGI: 0, PER: -1 },
+    trainedSkills: ["medicina", "sigilo", "percibir"], startingWeapon: "baston",
+    consumables: { pocion_vida: 0, pocion_mana: 0 },
+  }, rngDice(() => 1));
+  assert.equal(created.kind, "character_created");
+  record({ type: "set_sheet", playerId: "ana", sheet: created.character });
+  record({ type: "enter_scene", sceneId: "crossroads", cause });
+  const travel = (sceneId: string, routeId: string) => record({ type: "travel", sceneId, routeId, actorIds: ["ana"], cause });
+  const deal = (sceneId: string, npcId: string, offerId: string) =>
+    record({ type: "npc_dialogue", sceneId, npcId, recipients: ["ana"], response: { kind: "deal", offerId }, cause });
+  const transition = (sceneId: string, featureId: string, transitionId: string) =>
+    record({ type: "transition_feature", sceneId, featureId, transitionId, cause });
+  const scene = () => projectScene(log.project(), context.sessionId);
+  return { log, record, travel, deal, transition, scene };
+}
+
+test("dry sluice: authored social and stealth routes open from committed deals and Features, and the finale records the objective", () => {
+  const run = canonDemoRun(2);
+  try {
+    assert.equal(run.log.project().sceneWorld?.topology.id, "compuerta_seca");
+    assert.throws(() => run.travel("crossroads", "paso_vigia"), /not open: deal promesa_rastreador with vigia is not struck/);
+    const terms = run.deal("crossroads", "vigia", "promesa_rastreador");
+    assert.equal(terms.type, "npc_utterance");
+    assert.throws(() => run.deal("crossroads", "vigia", "promesa_rastreador"), /already struck/);
+    run.travel("crossroads", "paso_vigia");
+    assert.equal(run.scene()?.id, "boveda_de_raices");
+
+    assert.throws(() => run.travel("boveda_de_raices", "irrupcion_forzada"), /no clock in boveda_de_raices is full/);
+    assert.throws(() => run.travel("boveda_de_raices", "abrirse_paso_boveda"), /vigia is not defeated/);
+    assert.throws(() => run.travel("boveda_de_raices", "seguir_mecanismo"), /clue mecanismo_baldosa is not discovered/);
+    run.record({ type: "npc_dialogue", sceneId: "boveda_de_raices", npcId: "vigia", recipients: ["ana"],
+      response: { kind: "answer", clueId: "mecanismo_baldosa" }, cause });
+    run.travel("boveda_de_raices", "seguir_mecanismo");
+    assert.equal(run.scene()?.id, "camara_del_portal");
+    assert.equal(objectiveOutcome(run.log.project(), context.sessionId), undefined);
+
+    assert.throws(() => run.travel("camara_del_portal", "pacto_con_reina"), /not open/);
+    run.deal("camara_del_portal", "queen", "tregua_del_sello");
+    run.travel("camara_del_portal", "pacto_con_reina");
+    const state = run.log.project();
+    assert.equal(projectScene(state, context.sessionId)?.terminal, true);
+    const outcome = objectiveOutcome(state, context.sessionId);
+    assert.equal(outcome?.route.id, "pacto_con_reina");
+    assert.equal(outcome?.objective?.id, state.generatedWorld?.objectiveId);
+    assert.equal(outcome?.achieved, true);
+    assert.deepEqual(run.log.project(), state);
+  } finally { run.log.close(); }
+});
+
+test("flooded sluice has no travel exit, yet stealth Features and clues reach a finale that can miss the objective", () => {
+  const run = canonDemoRun(0);
+  try {
+    assert.equal(run.log.project().sceneWorld?.topology.id, "compuerta_inundada");
+    assert.ok(run.scene()?.reachableExits.every(({ method }) => method !== "travel"));
+    assert.throws(() => run.travel("crossroads", "cruzar_pasarela"), /Feature pasarela_alta has not reached a final state/);
+    run.transition("crossroads", "pasarela_alta", "atar_cuerda");
+    run.travel("crossroads", "cruzar_pasarela");
+
+    run.transition("boveda_de_raices", "reja_boveda", "forzar_reja");
+    assert.throws(() => run.travel("boveda_de_raices", "colarse_por_reja"), /not reached a final state/);
+    run.transition("boveda_de_raices", "reja_boveda", "abrir_reja");
+    run.travel("boveda_de_raices", "colarse_por_reja");
+
+    run.deal("camara_del_portal", "rastreador", "ruta_de_escape");
+    run.travel("camara_del_portal", "evacuar_con_rastreador");
+    const outcome = objectiveOutcome(run.log.project(), context.sessionId);
+    assert.equal(outcome?.objective?.id, "contener_la_brecha");
+    assert.equal(outcome?.route.id, "evacuar_con_rastreador");
+    assert.equal(outcome?.achieved, false);
+  } finally { run.log.close(); }
+});

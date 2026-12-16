@@ -80,6 +80,7 @@ export function applyGeneratedWorld(state: Projection, event: WorldGenerated) {
     clues: campaign.kit.clues.filter(({ id }) => clues.has(id)),
     complications: campaign.kit.complications.filter(({ id }) => complications.has(id)),
   });
+  state.sceneWorld.objective = campaign.kit.objectives.find(({ id }) => id === event.payload.objectiveId);
   state.generatedWorld = event.payload;
   state.nextDrawIndex = index;
   state.seq = event.seq;

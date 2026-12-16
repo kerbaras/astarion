@@ -1,11 +1,11 @@
-import { isCheckSuccessTransition, projectScene } from "@astarion/engine";
+import { isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import type { DmModel, Message, Reply } from "./model.js";
 import { withModelRole } from "./observability.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { projectCharacterSheets } from "./turn-plan.js";
+import { projectCharacterSheets, routeNeed } from "./turn-plan.js";
 
 type Npc = { id: string; name: string; archetype: string; voice: string };
 export type OutcomeBeat = {
@@ -68,11 +68,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
     case "npc_utterance": {
       const npc = world?.npcs.get(event.payload.npcId);
       if (!npc) return undefined;
-      const { gist, disclosures, recipients } = event.payload;
+      const { gist, disclosures, recipients, response } = event.payload;
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
+      const speaker = response?.kind === "deal" ? `${npc.name} sella el trato` : npc.name;
       return {
-        kind: "utterance", fact: `${npc.name}: «${gist.trim()}»`, numbers: numbersIn(gist),
+        kind: "utterance", fact: `${speaker}: «${gist.trim()}»`, numbers: numbersIn(gist),
         npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice }, quote: gist.trim(),
         ...(facts.length && { disclosures: facts }),
       };
@@ -94,7 +95,8 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
       const route = world?.topology.routes.find(({ id }) => id === event.payload.routeId);
       const target = sceneDef(event.type === "scene_traveled" ? route?.to ?? "" : event.payload.sceneId);
       if (!target) return undefined;
-      return beat(`El grupo llega a ${target.name}`, target.sensoryFrame && !target.terminal ? { frame: target.sensoryFrame } : {});
+      if (target.terminal) return beat([`El grupo llega a ${target.name}.`, ...adventureEnding(state, sessionId) ?? []].join(" "));
+      return beat(`El grupo llega a ${target.name}`, target.sensoryFrame ? { frame: target.sensoryFrame } : {});
     }
     case "local_moved":
       return beat(`${nameOf(event.payload.actorId)} se mueve dentro de la escena`);
@@ -131,13 +133,29 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
   }
 }
 
+/** How the party reached the terminal scene and whether that settles the run's objective, from committed canon only. */
+export function adventureEnding(state: Projection, sessionId: string): string[] | undefined {
+  const outcome = objectiveOutcome(state, sessionId);
+  const world = state.sceneWorld;
+  if (!outcome || !world) return undefined;
+  const { route } = outcome;
+  const npc = "npcId" in route ? world.npcs.get(route.npcId)?.name ?? route.npcId : "";
+  const how = route.method === "social" ? `Sellaron el trato con ${npc}`
+    : route.method === "combat" ? `Vencieron a ${npc}`
+      : route.method === "investigation" ? `Usaron lo que descubrieron: ${world.clues.get(route.clueId)?.definition.fact ?? route.clueId}`
+        : route.method === "stealth" ? `Pasaron por ${world.scenes.get(route.from)?.features.get(route.featureId)?.name ?? route.featureId}`
+          : undefined;
+  const verdict = outcome.objective && `${outcome.achieved ? "Objetivo cumplido" : "Objetivo sin cumplir"}: ${outcome.objective.goal}`;
+  return [how, verdict].flatMap((line) => line ? [sentence(line)] : []);
+}
+
 function invitationFor(state: Projection, sessionId: string): SceneOutcome["invitation"] {
   const scene = projectScene(state, sessionId);
   if (!scene || scene.terminal || state.sessions.get(sessionId)?.combat) return null;
   const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
   const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
   const choices = [
-    ...scene.reachableExits.filter(({ method }) => method === "travel").map(({ to }) => `Ir hacia ${sceneName(to)}`),
+    ...new Set(scene.reachableExits.filter((route) => !routeNeed(state, sessionId, route)).map(({ to }) => `Ir hacia ${sceneName(to)}`)),
     ...[...scene.features.values()].flatMap(({ id, state: current, transitions }) =>
       (transitions ?? []).filter(({ from }) => from === current).map((transition) =>
         checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
