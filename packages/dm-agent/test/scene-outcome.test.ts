@@ -17,6 +17,7 @@ import { loadDemoKitCampaign } from "../src/text-session.js";
 import { adventureEnding, buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import { planTurn } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
@@ -380,6 +381,212 @@ test("hosted runtime 2 narrates from SceneOutcome, keeps motifs across restart, 
   assert.match(turnTwo.text, /^Ceniza tibia flotando en el aire\./);
   assert.match(turnTwo.text, /Sala de cadenas/);
   assert.match(turnTwo.text, /Opciones: /);
+});
+
+test("a contested feature transition goes back to the planner before the helper can take the declared action", async (t) => {
+  const { store, ctx } = setup(t);
+  const inputs = [{ seat: "ana", text: "Sujeto la cadena mientras Bea enciende el farol" },
+    { seat: "bea", text: "Enciendo el farol" }];
+  const direct = { id: "light", kind: "interact", actor: "bea", span: inputs[1].text, featureId: "lantern", transitionId: "light" };
+  const competing = { id: "steady", kind: "stunt", actor: "ana", span: inputs[0].text,
+    stuntSource: { kind: "feature", id: "lantern", transitionId: "light" } };
+  const seen: string[] = [];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const last = messages.at(-1);
+      seen.push(last?.role === "user" ? last.text : "");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: seen.length === 1 ? [competing, direct] : [direct] } }] };
+    },
+  };
+  const events = store.read();
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  const execution = executeTurnPlan(planned, store, ctx);
+  const after = store.read();
+  const text = renderSceneOutcome(buildSceneOutcome({ events: after, state: replay(after), sessionId: ctx.sessionId, execution, delivered: [] }));
+  assert.match(text, /Bea logra completar la maniobra: Encender el farol/);
+  assert.doesNotMatch(text, /Ana logra completar|nada cambió/);
+  assert.match(seen[1], /maniobra|transici[oó]n/iu);
+});
+
+function gateKit() {
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes[0].features.push({
+    id: "gate", name: "Reja", initialState: "latched", states: ["latched", "unlatched", "open"],
+    transitions: [
+      { id: "unlatch", from: "latched", to: "unlatched", action: "Levantar el pestillo" },
+      { id: "open", from: "unlatched", to: "open", action: "Abrir la reja" },
+    ],
+  });
+  return campaign;
+}
+
+test("the planner identifies distinct sequential gate actions before they execute", async (t) => {
+  const { store, ctx } = setup(t, gateKit());
+  const intents: TurnPlanIntent[] = [
+    { id: "unlatch", kind: "interact", actor: "ana", span: "Levanto el pestillo", featureId: "gate" },
+    { id: "open", kind: "interact", actor: "bea", span: "Después abro la reja", featureId: "gate" },
+  ];
+  const { inputs } = plan(store, 1, intents);
+  const events = store.read();
+  const replies: string[] = [];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const last = messages.at(-1);
+      replies.push(last?.role === "user" ? last.text : "");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: replies.length === 1 ? intents : intents.map((intent) => ({ ...intent, transitionId: intent.id })),
+      } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  executeTurnPlan(planned, store, ctx);
+  assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
+    ? [[event.payload.transitionId, event.payload.cause.sourceId]] : []), [["unlatch", "ana"], ["open", "bea"]]);
+  assert.match(replies[0], /"id":"open","from":"unlatched"/);
+  assert.match(replies[1], /pasos distintos, indicá el transitionId/);
+});
+
+test("two heroes lifting the same latch cannot silently open the gate", async (t) => {
+  const { store, ctx } = setup(t, gateKit());
+  const intents: TurnPlanIntent[] = [
+    { id: "unlatch", kind: "interact", actor: "ana", span: "Levanto el pestillo", featureId: "gate", transitionId: "unlatch" },
+    { id: "also_unlatch", kind: "interact", actor: "bea", span: "Yo también levanto el pestillo", featureId: "gate" },
+  ];
+  const { inputs } = plan(store, 1, intents);
+  const events = store.read();
+  const replies: string[] = [];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const last = messages.at(-1);
+      replies.push(last?.role === "user" ? last.text : "");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: replies.length === 1 ? intents : intents.slice(0, 1) } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  executeTurnPlan(planned, store, ctx);
+  assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
+    ? [[event.payload.transitionId, event.payload.cause.sourceId]] : []), [["unlatch", "ana"]]);
+  assert.match(replies[1], /Una misma maniobra de Reja/);
+});
+
+test("opposite branches can assign the same feature transition to different heroes", async (t) => {
+  for (const succeeds of [true, false]) {
+    await t.test(succeeds ? "primary applies" : "primary is rejected", async (t) => {
+      const { store, ctx } = setup(t);
+      const intents: TurnPlanIntent[] = [
+        { id: "ask", kind: "talk", actor: "cai", span: "Pregunto por el pestillo", dialogueKind: "answer",
+          npcId: succeeds ? "herbalist" : "missing", clueId: "latch" },
+        { id: "on_success", kind: "interact", actor: "ana", span: "Si Ilse contesta, enciendo el farol",
+          featureId: "lantern", transitionId: "light", dependsOn: ["ask"] },
+        { id: "on_rejection", kind: "interact", actor: "bea", span: "Si no podemos preguntarle, enciendo el farol",
+          featureId: "lantern", transitionId: "light", fallbackFor: { intentId: "ask", onRejection: ["invalid_target"] } },
+      ];
+      const { inputs } = plan(store, 1, intents);
+      const events = store.read();
+      const model: DmModel = {
+        async generate() {
+          return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+        },
+      };
+      const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+      const { results } = executeTurnPlan(planned, store, ctx);
+      assert.deepEqual(results.map(({ intentId, status }) => [intentId, status]), succeeds
+        ? [["ask", "applied"], ["on_success", "applied"], ["on_rejection", "not_chosen"]]
+        : [["ask", "rejected"], ["on_success", "rejected"], ["on_rejection", "applied"]]);
+      assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
+        ? [event.payload.cause.sourceId] : []), [succeeds ? "ana" : "bea"]);
+    });
+  }
+});
+
+test("fallbacks for distinct rejection codes can assign the same transition to different heroes", async (t) => {
+  for (const [name, featureId, overlapping] of [
+    ["target is missing", "missing", false],
+    ["transition is unavailable", "door", false],
+    ["overlapping rejection codes still conflict", "missing", true],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const { store, ctx } = setup(t);
+      const intents: TurnPlanIntent[] = [
+        { id: "try_door", kind: "interact", actor: "cai", span: "Abro la puerta", featureId },
+        { id: "on_target", kind: "interact", actor: "ana", span: "Si no encontramos la puerta, enciendo el farol",
+          featureId: "lantern", transitionId: "light", fallbackFor: { intentId: "try_door", onRejection: ["invalid_target"] } },
+        { id: "on_source", kind: "interact", actor: "bea", span: "Si no podemos abrir la puerta, enciendo el farol",
+          featureId: "lantern", transitionId: "light",
+          fallbackFor: { intentId: "try_door", onRejection: overlapping ? ["invalid_source", "invalid_target"] : ["invalid_source"] } },
+      ];
+      const { inputs } = plan(store, 1, intents);
+      const events = store.read();
+      const model: DmModel = {
+        async generate() {
+          return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+        },
+      };
+      const planned = planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+      if (overlapping) {
+        await assert.rejects(planned, /Una misma maniobra de Farol/);
+        return;
+      }
+      const { results } = executeTurnPlan(await planned, store, ctx);
+      const missing = featureId === "missing";
+      assert.equal(results[0].rejection?.code, missing ? "invalid_target" : "invalid_source");
+      assert.deepEqual(results.slice(1).map(({ status }) => status), missing ? ["applied", "not_chosen"] : ["not_chosen", "applied"]);
+      assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
+        ? [event.payload.cause.sourceId] : []), [missing ? "ana" : "bea"]);
+    });
+  }
+});
+
+test("a natural-one failure with two ticks of the same clock tells the horn once and keeps the fill consequence", (t) => {
+  const campaign = checkKit();
+  const yard = campaign.kit.topologies[0].scenes[0];
+  yard.clocks![0].signal = "Retumba el cuerno";
+  yard.checks![0].failure = [{ type: "clock", clockId: "crecida", amount: 1 }];
+  yard.checks![0].natural1 = [{ type: "clock", clockId: "crecida", amount: 1 }];
+  const { store, ctx } = setup(t, campaign);
+  const proposal = plan(store, 1, [{ id: "force", kind: "check", actor: "ana", span: "Fuerzo el farol", checkId: "forzar" }]);
+  const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll);
+  const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [1] } } });
+  const events = store.read();
+  const state = replay(events);
+  assert.equal(state.sceneWorld?.scenes.get("yard")?.clocks.get("crecida")?.progress, 2);
+  const text = renderSceneOutcome(buildSceneOutcome({ events, state, sessionId: ctx.sessionId, execution, delivered: [] }));
+  assert.equal(text.match(/Retumba el cuerno/g)?.length, 1, text);
+  assert.match(text, /El agua desborda el patio/);
+});
+
+test("an exploration step in the current zone gives the hero a beat without location bookkeeping", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{ id: "move", kind: "move_local", actor: "bea", span: "Me muevo por el patio" }]);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /Bea se mueve por el lugar/);
+  assert.doesNotMatch(text, /Movimiento local|sin abandonar/i);
+});
+
+test("the planner repairs a clarification that prefixes its question with engine reasoning", async (t) => {
+  const { store, ctx } = setup(t);
+  const question = "¿Quieren despejar el desagüe primero o buscar otro paso?";
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [], clarification: {
+        seat: "ana", question: calls === 1 ? `Destrabar el desagüe no figura como requisito de ninguna salida. ${question}` : question,
+        readings: ["Despejar el desagüe", "Buscar otro paso"],
+      } } }] };
+    },
+  };
+  const events = store.read();
+  const state = replay(events);
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events,
+    inputs: [{ seat: "ana", text: "Nos ocupamos del desagüe y salimos" }] });
+  const execution = executeTurnPlan(planned, store, ctx);
+  const { model: narrator } = narratorReturning(new Error("provider down"));
+  const { text } = await narrateTurnOutcome(narrator, { events, state, sessionId: ctx.sessionId, execution });
+  assert.equal(text, `Ana, ${question} 1) Despejar el desagüe 2) Buscar otro paso`);
+  assert.equal(calls, 2);
 });
 
 test("a stakes check calls its roll aloud and tells every committed clock tick, complication, Inspiración and clue", (t) => {

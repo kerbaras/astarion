@@ -171,7 +171,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       return beat(arrival, { ...extra, ...(target.sensoryFrame && { frame: target.sensoryFrame }) });
     }
     case "local_moved":
-      return beat(`${nameOf(event.payload.actorId)} se mueve dentro de la escena`);
+      return beat(`${nameOf(event.payload.actorId)} ${event.payload.action === "stand_up" ? "se pone de pie" : "se mueve por el lugar"}`);
     case "clock_advanced": {
       const clock = sceneDef(event.payload.sceneId)?.clocks?.find(({ id }) => id === event.payload.clockId);
       return clock && beat(`${clock.name} avanza: ${clock.signal}`);
@@ -255,6 +255,7 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
   const actor = nameOf(outcome.actorId);
   const { sceneId } = event.payload.args as { sceneId: string };
   const clocks = world?.scenes.get(sceneId)?.definition.clocks ?? [];
+  const signalled = new Set<string>();
   const effects = outcome.effects.flatMap((edge) => {
     switch (edge.type) {
       case "feature": {
@@ -266,6 +267,8 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
         return payoff ? [payoff] : [];
       }
       case "clock": {
+        if (signalled.has(edge.clockId)) return [];
+        signalled.add(edge.clockId);
         const clock = clocks.find(({ id }) => id === edge.clockId);
         return clock ? [eventBeat(`${clock.name} avanza: ${clock.signal}`)] : [];
       }
@@ -675,7 +678,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Si un beat trae confirmedResult, usá exactamente esa oración como texto completo del beat: es una maniobra consumada, no un intento.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
-- Tiradas: si el fact trae «total contra CD», cantala como en una mesa en vivo: decí el número, si alcanza, y después qué cambió.
+- Tiradas: si el fact trae «total contra CD», decí de quién es la tirada, el número y si alcanza. Los cambios vienen en sus propios beats; contá cada consecuencia solo en su beat, no la adelantes en la tirada ni la repitas después.
 - rejected: una sola oración en la ficción para todos los nombrados (ya vienen agrupados) y una de sus alternatives, sin asumir que la eligieron; nunca menciones reglas, pasos ni planes. pending: nombrá la tirada pendiente.
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
 - callback: recordá uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null. El fact de un callback settled ya está contado como recuerdo, no como diálogo actual. Para los demás, usá una sola oración.
