@@ -1171,14 +1171,22 @@ test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda
   assert.equal(scene().features.get("baldosa_umbral")?.state, "oculta");
   assert.equal(scene().features.get("reja_boveda")?.state, "cerrada");
 
-  // Failing a noisy gate attempt ticks the alarm clock and disallows an unchanged retry.
-  const miss = answer(record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "ana", manual: true }), [2]);
+  // A natural 1 forcing the gate ticks the alarm twice (2/4), disallows unchanged retry, and still leaves room for tile checks.
+  const miss = answer(record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "ana", manual: true }), [1]);
   assert.equal(miss.type, "rule_resolved");
   assert.equal(scene().features.get("reja_boveda")?.state, "cerrada");
-  assert.equal(scene().clocks.get("la_reina_se_entera")?.progress, 1);
+  assert.equal(scene().clocks.get("la_reina_se_entera")?.progress, 2);
   assert.throws(() => record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "bea", manual: true }), /unchanged/);
 
-  // Switching to the Bóveda tile puzzle with declared Ayuda finds the tile, reveals the clue, and disarms it.
+  // Even after Mireya reveals mecanismo_baldosa and reja_boveda is forced, finding and disarming baldosa_umbral still work.
+  record({
+    type: "npc_dialogue", sceneId: "boveda_de_raices", npcId: "vigia",
+    response: { kind: "answer", clueId: "mecanismo_baldosa" }, recipients: ["ana"], cause,
+  });
+  record({ type: "transition_feature", sceneId: "boveda_de_raices", featureId: "reja_boveda", transitionId: "forzar_reja", cause });
+  assert.equal(scene().features.get("reja_boveda")?.state, "forzada");
+  assert.ok(scene().clues.has("mecanismo_baldosa"));
+
   const help = record({
     type: "declare_check_help", checkId: "buscar_baldosa", playerId: "ana",
     participation: "Alumbro la junta de la piedra mientras revisás el umbral",
@@ -1188,7 +1196,6 @@ test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda
   }), [4, 15]);
   assert.equal(found.type, "rule_resolved");
   assert.equal(scene().features.get("baldosa_umbral")?.state, "encontrada");
-  assert.ok(scene().clues.has("mecanismo_baldosa"));
 
   const disarmed = answer(record({ type: "resolve_stakes_check", checkId: "desactivar_pasador", playerId: "ana", manual: true }), [16]);
   assert.equal(disarmed.type, "rule_resolved");
