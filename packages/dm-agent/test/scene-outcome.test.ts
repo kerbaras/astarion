@@ -197,7 +197,7 @@ test("SceneOutcome holds committed gameplay and canonical dialogue in order, wit
   assert.equal(sereno.npc?.voice, "Seco y cortante; voseo breve.");
   assert.equal(rejected.kind, "rejected");
   assert.ok(rejected.alternatives?.length);
-  assert.deepEqual(outcome.motifs.map(({ id }) => id), ["lluvia#0", "ceniza#0", "lluvia#1"]);
+  assert.deepEqual(outcome.motifs.map(({ id }) => id), []);
   assert.equal(outcome.invitation?.question, "¿Cómo cruzan el dique?");
   assert.ok(outcome.invitation?.choices.some((choice) => /Sala de cadenas/.test(choice)));
   const wire = JSON.stringify(outcome);
@@ -303,16 +303,16 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   assert.deepEqual(repaired.seen.map(({ tools }) => tools), [[], []]);
   assert.match(JSON.stringify(repaired.seen[1].messages.at(-1)), /falta|Faltan|orden/i);
   assert.equal(accepted.fallback, false);
-  assert.match(accepted.text, /^Llovizna sobre la reja oxidada, lenta\./);
+  assert.match(accepted.text, /^Bea .*Encender el farol/u);
   assert.match(accepted.text, /«Bajo el musgo hay un pestillo, tocalo despacio\.»/);
-  assert.deepEqual(accepted.motifIds, ["lluvia#0"]);
+  assert.deepEqual(accepted.motifIds, []);
 
   const failing = narratorReturning(new Error("provider down"));
   const fallback = await narrateTurnOutcome(failing.model, params);
   assert.equal(failing.seen.length, 2);
   assert.equal(fallback.fallback, true);
   assert.equal(fallback.text, renderSceneOutcome(outcome));
-  assert.deepEqual(fallback.motifIds, ["lluvia#0"]);
+  assert.deepEqual(fallback.motifIds, []);
 
   const stubborn = narratorReturning({ ...goodDraft(outcome), callback: { ref: "callback:e999", text: "Recordás algo." } });
   assert.equal((await narrateTurnOutcome(stubborn.model, params)).fallback, true);
@@ -440,6 +440,145 @@ test("the Queen answers the state of the portal without repeating a generic refu
   const rendered = renderSceneOutcome(outcome);
   assert.match(rendered, /la runa partida.*brecha/i);
   assert.doesNotMatch(rendered, /no sé|no aclara/i);
+  assert.deepEqual(outcome.motifs, []);
+  assert.match(rendered, /^Reina Druida:/u);
+});
+
+test("the Queen reacts when negotiation turns to combat and when she agrees to a ceasefire", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  play(store, ctx, 1, [
+    { id: "offer", kind: "talk", actor: "ana", span: "¿Qué trato proponés?", npcId: "queen", dialogueKind: "offer", offerId: "alianza_de_contencion" },
+  ]);
+  const opening = play(store, ctx, 2, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco a la Reina", targetId: "queen" },
+  ]);
+  assert.deepEqual(opening.outcome.motifs, []);
+  assert.ok(opening.outcome.beats.some(({ requiredText }) => /Reina Druida.*negociación.*ataque/u.test(requiredText ?? "")));
+  const current = replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.combat?.actor;
+  assert.ok(current);
+  const truce = play(store, ctx, 3, [
+    { id: "truce", kind: "talk", actor: current, span: "Acepto sostener las runas y respetar su dominio", npcId: "queen", dialogueKind: "deal", offerId: "alianza_de_contencion" },
+  ]);
+  const seal = truce.outcome.beats.findIndex(({ settled }) => settled);
+  assert.ok(seal > 0);
+  assert.match(truce.outcome.beats[seal - 1].requiredText ?? "", /Reina Druida.*pelea.*tregua/u);
+  assert.match(renderSceneOutcome(truce.outcome), /pone fin al combate/u);
+});
+
+test("attacking the Queen after a factual answer does not interrupt a negotiation", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  const answer = play(store, ctx, 1, [
+    { id: "runas", kind: "talk", actor: "ana", span: "¿Cómo sostenemos las runas?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
+  ]);
+  assert.ok(answer.outcome.beats.some(({ quote }) => quote?.includes("Busquen la runa")));
+  const opening = play(store, ctx, 2, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco a la Reina", targetId: "queen" },
+  ]);
+  assert.match(renderSceneOutcome(opening.outcome), /Reina Druida se pone en guardia ante el ataque del grupo/u);
+  assert.doesNotMatch(renderSceneOutcome(opening.outcome), /corta la negociación/u);
+});
+
+test("returning from a partial retreat and asking for help never sound like a fresh meeting with the Queen", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  topology.routes.push({ id: "regresar", from: "boveda_de_raices", to: "camara_del_portal", method: "travel", requires: [] });
+  const { store, ctx } = setup(t, campaign, topology);
+  const ask: TurnPlanIntent = {
+    id: "runas", kind: "talk", actor: "bea", span: "¿Cómo sostenemos las runas?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas",
+  };
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "queen", initiative: 10 }] }, ctx);
+  store.record({ type: "end_combat", reason: "partial_retreat", survivors: ["ana", "bea"], fallen: ["cai"] }, ctx);
+  const depart = (to: string, routeId: string): TurnPlanIntent[] => ["ana", "bea", "cai"].map((actor) =>
+    ({ id: actor, kind: "travel", actor, span: `Voy a ${to}`, routeId }));
+  const exit = play(store, ctx, 2, depart("la Bóveda", "retroceder_boveda"));
+  assert.doesNotMatch(renderSceneOutcome(exit.outcome), /Reina Druida.*los ve volver/u);
+  const arrive = play(store, ctx, 3, depart("la Cámara", "regresar"));
+  assert.ok(arrive.outcome.motifs.length, "the new scene can still establish ambience");
+  assert.ok(arrive.outcome.beats.some(({ requiredText }) => /Reina Druida.*los ve volver.*sin tregua/u.test(requiredText ?? "")));
+  const answer = play(store, ctx, 4, [ask]);
+  assert.equal(answer.execution.results[0].status, "applied");
+  assert.deepEqual(answer.outcome.motifs, []);
+  assert.match(renderSceneOutcome(answer.outcome), /^Reina Druida.*sin tregua/u);
+  assert.match(answer.outcome.beats.find(({ quote }) => quote)?.npc?.voice ?? "", /no promete cooperación/u);
+  const repeated = play(store, ctx, 5, [ask]);
+  assert.ok(repeated.execution.results[0].repeatOf);
+  assert.match(renderSceneOutcome(repeated.outcome), /^Reina Druida.*sin tregua/u);
+  play(store, ctx, 6, [
+    { id: "pact", kind: "talk", actor: "bea", span: "Acepto el trato", npcId: "queen", dialogueKind: "deal", offerId: "tregua_del_sello" },
+  ]);
+  assert.doesNotMatch(renderSceneOutcome(play(store, ctx, 7, [ask]).outcome), /sin tregua/u);
+});
+
+test("the Queen stays distrustful on return and during questions after the whole party escapes", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  topology.routes.push({ id: "regresar", from: "boveda_de_raices", to: "camara_del_portal", method: "travel", requires: [] });
+  const { store, ctx } = setup(t, campaign, topology);
+  const heroes = ["ana", "bea", "cai"];
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    ...heroes.map((id) => ({ id, isPlayer: true, agi: 1 })),
+    { id: "queen", isPlayer: false, agi: 1, monster: createMonster("E", { id: "queen", name: "Reina Druida" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [...heroes, "queen"].map((id, i) => ({ id, initiative: 20 - i })),
+    resume: { actor: "ana", round: 1 } }, ctx);
+  for (const [i, actor] of heroes.entries()) {
+    const { execution } = play(store, ctx, i + 1, [
+      { id: "flee", kind: "flee", actor, span: "Huyo a la Bóveda", exitId: "retroceder_boveda" },
+    ]);
+    assert.equal(execution.results[0].status, "applied", JSON.stringify(execution.results[0].rejection));
+  }
+  assert.ok(store.read().some(({ type }) => type === "combat_fled"));
+  assert.ok(!store.read().some(({ type }) => type === "combat_ended"));
+  const arrive = play(store, ctx, 4, heroes.map((actor) =>
+    ({ id: actor, kind: "travel", actor, span: "Vuelvo a la Cámara", routeId: "regresar" })));
+  assert.match(renderSceneOutcome(arrive.outcome), /Reina Druida.*los ve volver.*sin tregua/u);
+  const answer = play(store, ctx, 5, [
+    { id: "runas", kind: "talk", actor: "bea", span: "¿Cómo sostenemos las runas?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
+  ]);
+  assert.equal(answer.execution.results[0].status, "applied");
+  assert.match(renderSceneOutcome(answer.outcome), /^Reina Druida.*sin tregua/u);
+});
+
+test("a known way through the Vault removes redundant gate maneuvers but not other local actions", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, topology);
+  const before = play(store, ctx, 1, []).outcome;
+  assert.ok(before.invitation?.choices.some((choice) => /Forzar la reja|Correr el cerrojo/u.test(choice)));
+  store.record({ type: "change_npc_disposition", sceneId: "boveda_de_raices", npcId: "vigia", disposition: "defeated",
+    cause: { sourceId: "setup" } }, ctx);
+  const after = play(store, ctx, 2, []).outcome;
+  assert.ok(after.invitation?.choices.includes("Ir hacia Cámara del Portal"));
+  assert.ok(after.invitation?.choices.includes("Revisar el umbral de piedra antes de pisar frente a la reja"));
+  assert.doesNotMatch(renderSceneOutcome(after), /Forzar la reja|Correr el cerrojo/u);
+});
+
+test("a blocked grate attempt leaves the open Chamber route in the menu", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  topology.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, topology);
+  const throughGrate: TurnPlanIntent = {
+    id: "grate", kind: "travel", actor: "ana", span: "Voy a la Cámara por la reja", routeId: "colarse_por_reja",
+  };
+  const closed = play(store, ctx, 1, [throughGrate]);
+  assert.equal(closed.execution.results[0].rejection?.code, "route_unavailable");
+  assert.ok(!closed.outcome.invitation?.choices.includes("Ir hacia Cámara del Portal"));
+  store.record({ type: "change_npc_disposition", sceneId: "boveda_de_raices", npcId: "vigia", disposition: "defeated",
+    cause: { sourceId: "setup" } }, ctx);
+  const opened = play(store, ctx, 2, [throughGrate]);
+  assert.equal(opened.execution.results[0].rejection?.code, "route_unavailable");
+  assert.ok(opened.outcome.invitation?.choices.includes("Ir hacia Cámara del Portal"));
+  assert.ok(!opened.outcome.invitation?.choices.some((choice) => /Forzar los barrotes|Abrir paso entre la reja/u.test(choice)));
 });
 
 test("explicit stay answers close a retreat without asking again", (t) => {
@@ -557,7 +696,7 @@ test("session recap names the scene, the last committed choices and the open que
   assert.doesNotMatch(recap ?? "", new RegExp(SECRET));
 });
 
-test("hosted runtime 2 narrates from SceneOutcome, keeps motifs across restart, recaps once on resume and falls back on narrator failure", async (t) => {
+test("hosted runtime 2 opens with the action, recaps once on resume and falls back with arrival ambience", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-w5-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "game.sqlite");
@@ -593,7 +732,7 @@ test("hosted runtime 2 narrates from SceneOutcome, keeps motifs across restart, 
   game.submit(bea.token, 1, "Enciendo el farol");
   await waitTurn(game, 2);
   const turnOne = game.state(0, 0, 0, null).narration.filter(({ kind, turn }) => kind === "dm" && turn === 1).at(-1)!;
-  assert.match(turnOne.text, /^Llovizna sobre la reja oxidada/);
+  assert.match(turnOne.text, /^Ilse baja la voz:/u);
   assert.match(turnOne.text, /Ilse baja la voz: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
   assert.ok(!("motifs" in turnOne), "delivered motif ids stay server-side");
 
@@ -611,10 +750,10 @@ test("hosted runtime 2 narrates from SceneOutcome, keeps motifs across restart, 
   game.submit(ana.token, 2, "Cruzamos a la sala");
   game.submit(bea.token, 2, "Voy con Ana");
   await waitTurn(game, 3);
-  assert.deepEqual(offered[0], ["lluvia#0", "ceniza#0", "lluvia#1"]);
-  assert.equal(offered.at(-1)![0], "ceniza#0", "motifs delivered before the restart are not offered again");
+  assert.deepEqual(offered[0], []);
+  assert.deepEqual(offered.at(-1), ["lluvia#0", "ceniza#0", "lluvia#1"]);
   const turnTwo = game.state(0, 0, 0, null).narration.filter(({ kind, turn }) => kind === "dm" && turn === 2).at(-1)!;
-  assert.match(turnTwo.text, /^Ceniza tibia flotando en el aire\./);
+  assert.match(turnTwo.text, /^Llovizna sobre la reja oxidada\./);
   assert.match(turnTwo.text, /Sala de cadenas/);
   assert.match(turnTwo.text, /Opciones: /);
 });
@@ -861,6 +1000,23 @@ test("a natural-one failure with two ticks of the same clock tells the horn once
   const text = renderSceneOutcome(buildSceneOutcome({ events, state, sessionId: ctx.sessionId, execution, delivered: [] }));
   assert.equal(text.match(/Retumba el cuerno/g)?.length, 1, text);
   assert.match(text, /El agua desborda el patio/);
+  assert.match(text, /2 de 2 segmentos/u);
+});
+
+test("a failed Portal check gives the actual clock progress without announcing a fill", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  const proposal = plan(store, 1, [{ id: "seal", kind: "check", actor: "ana", span: "Estabilizo el sello", checkId: "estabilizar_sello" }]);
+  const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll);
+  const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [2] } } });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ requiredText }) => /1 de 3 segmentos/u.test(requiredText ?? "")));
+  assert.ok(!outcome.beats.some(({ complicationCue }) => complicationCue));
 });
 
 test("an exploration step in the current zone gives the hero a beat without location bookkeeping", (t) => {
@@ -905,7 +1061,7 @@ test("a stakes check calls its roll aloud and tells every committed clock tick, 
     { id: "m1", kind: "check", actor: "bea", span: "Reviso la puerta", checkId: "mirar" },
   ]).outcome.beats.map(({ fact }) => fact);
   assert.match(first[0], /^Ana no logra: Forzar el farol oxidado \(\d+ contra CD 40\)\.$/);
-  assert.ok(first.includes("La crecida avanza: El agua sube por la reja."), first.join("\n"));
+  assert.ok(first.includes("La crecida: 2 de 2 segmentos. El agua sube por la reja."), first.join("\n"));
   assert.ok(first.includes("El agua desborda el patio."), first.join("\n"));
   assert.ok(first.includes("Ana gana Inspiración."), first.join("\n"));
   assert.ok(first.includes("Bea se guarda una pista."), first.join("\n"));
@@ -2582,6 +2738,7 @@ test("off-turn combat support is rejected as timing without phantom paralysis, a
   assert.ok(offTurn, "at least one off-turn support is rejected");
   assert.equal(offTurn?.rejection?.code, "invalid_timing");
   assert.doesNotMatch(renderSceneOutcome(outcome), /cuerpo.*no.*responde/iu);
+  assert.match(renderSceneOutcome(outcome), /Reina Druida se pone en guardia ante el ataque del grupo/u);
 
   const combat = replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.combat;
   assert.ok(combat?.actor);
@@ -2705,13 +2862,13 @@ test("a committed escort crossing is staged before arrival without repeated ackn
   assert.doesNotMatch(text, /Seguimos como quedamos/u);
 });
 
-test("a blocked gate names the current maneuver and does not offer the just-blocked destination", (t) => {
+test("a blocked gate names the current maneuver while keeping the open trail to the Vault", (t) => {
   const { store, ctx } = setup(t, loadDemoKitCampaign());
   const travel = ["ana", "bea", "cai"].map((actor): TurnPlanIntent =>
     ({ id: `go_${actor}`, kind: "travel", actor, span: "Voy a la Bóveda por el canal", routeId: "deslizarse_compuerta" }));
   const before = play(store, ctx, 1, travel);
   assert.match(before.outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /calzar el pasador de bronce/iu);
-  assert.ok(!before.outcome.invitation?.choices.some((choice) => /^Ir hacia .*Bóveda/u.test(choice)));
+  assert.ok(before.outcome.invitation?.choices.includes("Ir hacia Bóveda de Raíces"));
   const after = play(store, ctx, 2, [
     { id: "pin", kind: "interact", actor: "bea", span: "Calzo el pasador", featureId: "compuerta_lateral", transitionId: "aflojar_pasador" },
     ...travel,
@@ -2735,6 +2892,13 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   assert.equal(dialogue.execution.results[1].rejection?.code, "action_budget_exhausted");
   assert.equal(dialogue.outcome.beats[0].confirmedResult, "Bea habla con Sereno.");
   assert.equal(dialogue.outcome.beats[1].npc?.name, "Sereno");
+  const cover = play(store, ctx, 3, [
+    { id: "greet", kind: "talk", actor: "bea", span: "Sereno, ¿qué temés?", npcId: "guard", dialogueKind: "fear" },
+    { id: "cover", kind: "support", actor: "bea", span: "Cubro a Ana", supportAction: "cover", targetId: "ana" },
+  ]);
+  const refused = cover.outcome.beats.find(({ kind }) => kind === "rejected");
+  assert.match(refused?.requiredText ?? "", /cubrir a Ana.*acción/u);
+  assert.doesNotMatch(renderSceneOutcome(cover.outcome), /no llega a hacer otra cosa/u);
 });
 
 test("a refused gate maneuver does not hide another hero's conditional crossing", (t) => {
@@ -2752,25 +2916,36 @@ test("a refused gate maneuver does not hide another hero's conditional crossing"
   const crossing = outcome.beats.find(({ ref }) => ref === "r:cross");
   assert.match(crossing?.fact ?? "", /Bea.*cruce hacia Bóveda de Raíces no se concreta/iu);
   assert.match(crossing?.requiredText ?? "", /falta calzar el pasador de bronce/iu);
-  assert.ok(!outcome.invitation?.choices.some((choice) => /^Ir hacia .*Bóveda/u.test(choice)));
+  assert.ok(outcome.invitation?.choices.includes("Ir hacia Bóveda de Raíces"));
 });
 
-test("a handed-off prop does not hide the still-unsealed passage behind a generic dependency", (t) => {
-  const campaign = kit();
-  campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
-  const { store, ctx } = setup(t, campaign);
-  const { outcome } = play(store, ctx, 1, [
-    { id: "cover", kind: "support", actor: "ana", span: "Cubro a Bea", supportAction: "cover", targetId: "bea" },
-    { id: "handoff", kind: "handoff", actor: "bea", span: "Ilse, entregale el estuche al Sereno", clueId: "latch", fromId: "herbalist", targetId: "guard" },
-    { id: "deal", kind: "talk", actor: "ana", span: "Sereno, danos salvoconducto", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
-    ...["bea", "cai"].map((actor): TurnPlanIntent => (
-      { id: `go_${actor}`, kind: "travel", actor, span: "Voy si nos da paso", routeId: "bargain", dependsOn: ["deal"] }
-    )),
-  ]);
-  const text = renderSceneOutcome(outcome);
-  assert.match(text, /Ilse le entrega el estuche de hierro a Sereno.*falta.*salvoconducto.*Sereno.*Sala de cadenas/isu);
-  assert.doesNotMatch(text, /queda en el aire/u);
-});
+for (const { openRoute, obstacle } of [
+  { openRoute: false, obstacle: "falta acordar el salvoconducto con Sereno para llegar a Sala de cadenas" },
+  { openRoute: true, obstacle: "falta acordar el salvoconducto con Sereno para cruzar con su escolta" },
+]) {
+  test(`a handed-off prop does not hide the missing safe conduct (${openRoute ? "open alternate route" : "no open route"})`, (t) => {
+    const campaign = kit();
+    const topology = campaign.kit.topologies[0];
+    if (!openRoute) topology.routes = topology.routes.filter(({ id }) => id !== "walk");
+    campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
+    const { store, ctx } = setup(t, campaign);
+    const { execution, outcome } = play(store, ctx, 1, [
+      { id: "cover", kind: "support", actor: "ana", span: "Cubro a Bea", supportAction: "cover", targetId: "bea" },
+      { id: "handoff", kind: "handoff", actor: "bea", span: "Ilse, entregale el estuche al Sereno", clueId: "latch", fromId: "herbalist", targetId: "guard" },
+      { id: "deal", kind: "talk", actor: "ana", span: "Sereno, danos salvoconducto", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
+      ...["bea", "cai"].map((actor): TurnPlanIntent => (
+        { id: `go_${actor}`, kind: "travel", actor, span: "Voy si nos da paso", routeId: "bargain", dependsOn: ["deal"] }
+      )),
+    ]);
+    assert.equal(execution.results.find(({ intentId }) => intentId === "go_bea")?.rejection?.code, "dependency_not_met");
+    assert.equal(outcome.beats.find(({ ref }) => ref === "r:go_bea")?.requiredText, obstacle);
+    assert.equal(outcome.invitation?.choices.includes("Ir hacia Sala de cadenas"), openRoute);
+    const text = renderSceneOutcome(outcome);
+    assert.ok(text.includes("Ilse le entrega el estuche de hierro a Sereno"));
+    assert.ok(text.includes(obstacle));
+    assert.doesNotMatch(text, /queda en el aire/u);
+  });
+}
 
 test("a party wipe closes the outcome even though the scene has open exits", (t) => {
   const { store, ctx } = setup(t);
