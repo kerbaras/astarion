@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { replay, rngDice } from "@astarion/engine";
 import type { CanonEvent, Command } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
-import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
+import type { AttackOutcome, Combatant } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { guardNarration } from "../src/guard.js";
@@ -1550,6 +1550,90 @@ test("a combat lookup keeps the brain's guarded answer without handing the trans
   assert.match(narration, /Los Druidas mantienen una actitud neutral hacia el grupo\./u);
   assert.match(JSON.stringify(brain.prompts[1].messages.at(-1)), /"attitude":"neutral"/u);
   assert.equal(narrator.prompts.length, 0);
+});
+
+test("Mili's repeated status question gives recorded Queen HP and own mana without ending her combat turn", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, 17, "mago", undefined, "Mili");
+  const sheet = characterSheetSchema.parse(log.project().party.get("ana")!.sheet);
+  log.record({ type: "set_sheet", playerId: sheet.id, sheet: { ...sheet, mp: 3 } }, context);
+  const events = log.read();
+  const brain = new Script(Array.from({ length: 3 }, () => [
+    call("report_status", { heroId: "ana", fields: ["mp"], target: { id: "queen", detail: "hp" } }), say(""),
+  ]).flat());
+  const narrator = new Script([say("las ramas crujen.")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  for (let i = 0; i < 3; i++) {
+    const narration = await dm.turn({
+      ...player, mode: "combate", autoAdvanceCombat: true,
+      text: "¿Cuánta vida le queda a la Reina y cuánto maná me queda a mí?",
+    });
+    assert.match(narration, /Reina Druida[^.]*17.*puntos de vida/u);
+    assert.match(narration, /Tenés 3 de \d+ puntos de maná/u);
+    assert.deepEqual(log.read(), events);
+  }
+  assert.ok(brain.prompts[0].tools.some(({ name }) => name === "report_status"));
+  assert.equal(brain.prompts.length, 6);
+  assert.equal(narrator.prompts.length, 0);
+});
+
+test("Vero's question about interrupting a telegraphed blow answers from the current threat without spending an action", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, undefined, false, undefined, "Vero");
+  const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  const queen = combat.monsters[0];
+  const startTurn = (actor: Combatant) => {
+    log.record({ type: "next_turn" }, context);
+    log.record({ type: "resolve_rule", action: "start_turn", args: { actor } }, context);
+  };
+  const recordedQueen = createMonster("E", { id: queen.id, name: queen.name, isBoss: true });
+  startTurn({ actorKind: "monster", sheet: recordedQueen });
+  startTurn({ actorKind: "character", sheet: characterSheetSchema.parse(log.project().party.get("ana")!.sheet) });
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.monsters[0].specialReady, true);
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", target: { id: "queen", detail: "interrupt" } }), say("")]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Se puede interrumpir el golpe devastador?",
+  });
+  assert.match(narration, /Reina Druida tiene preparado «Golpe devastador telegrafiado»/u);
+  assert.match(narration, /Si queda fuera de combate antes de atacar, no lo ejecuta/u);
+  assert.match(narration, /Aturdir al enemigo le quita una acción, pero no cancela el especial/u);
+  assert.deepEqual(log.read(), events);
+  assert.ok(brain.prompts[0].tools.some(({ name }) => name === "report_status"));
+});
+
+test("Luli gets her recorded spell list immediately in a shared exploration round", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, undefined, "mago", undefined, "Luli");
+  log.record({ type: "end_combat", reason: "ended" }, context);
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["spells"] }), say("")]);
+  const narrator = new Script([say("[[ana]] observa su entorno.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ actions: [{ playerId: "ana", text: "¿Qué hechizos tengo?" }] });
+  assert.match(narration, /Luli, conocés estas habilidades: Proyectil arcano \(1 punto de maná\)/u);
+  assert.doesNotMatch(narration, /Tormenta arcana/u);
+  assert.deepEqual(log.read(), events);
+  assert.ok(brain.prompts[0].tools.some(({ name }) => name === "report_status"));
+  assert.equal(narrator.prompts.length, 0);
+});
+
+test("a paraphrased status question and a declared attack deliver both the grounded answer and the action", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo");
+  const [{ mp, maxMp }] = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party;
+  const brain = new Script([
+    { calls: [
+      { id: "status", name: "report_status", args: { heroId: "ana", fields: ["mp"] } },
+      { id: "attack", name: "act", args: { actorId: "ana", abilityId: "atacar", targetId: "queen" } },
+    ] },
+    say(""),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Me queda maná? Ataco a la Reina Druida con mi mandoble." });
+  assert.match(narration, new RegExp(`Tenés ${mp} de ${maxMp} puntos de maná\\.`, "u"));
+  assert.match(narration, /atacás a Reina Druida/iu);
+  assert.ok(resolvedRule(log, "attack"));
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "queen");
 });
 
 test("a combat lookup does not skip the attack declared alongside the question", async () => {

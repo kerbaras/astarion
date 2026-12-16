@@ -18,6 +18,7 @@ import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { parseRollAnswer, rollInstructions } from "./roll-input.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
+import { renderStatus, statusReportSchema } from "./status-answers.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
 
@@ -61,6 +62,9 @@ En combate narrá con detalles sensoriales, en frases cortas separadas de los ef
 Una prueba genérica (check_resolved) solo confirma si se superó la prueba: nunca cura, estabiliza, reanima, hace daño ni inmoviliza. No inventes trabas para moverse ni digas que un héroe caído dejó de sangrar o se estabilizó sin un resultado que lo confirme.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
+const statusInstructions = `Si un héroe pregunta por su vida, maná, habilidades, inventario, un adversario visible o cómo interrumpir un golpe anunciado, usá report_status. Reconocé la intención incluso sin signos de pregunta, con paráfrasis o errores de transcripción. Usá el ID de quien pregunta y pedí solo los campos o el detalle del adversario que solicitó.
+La mesa entrega la respuesta de report_status tal cual; no la repitas ni agregues cifras o explicaciones. Una pregunta no declara una maniobra ni termina el turno: no uses herramientas de acción por una pregunta. Si además declara una acción, resolvé esa acción por separado con las herramientas habituales. Después de una consulta sola no hace falta narrar nada.`;
+
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
 Narrá una sola escena en tercera persona, desde tu rol de DM. Nunca hables ni hagas preguntas en primera persona como un personaje jugador; no imites ni cites sus frases.
 Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usando su ID real, en prosa corrida sin títulos ni encabezados. Si no se puede resolver, contá una sola vez en la escena qué la impide, sin copiar el diagnóstico. No decidas por nadie ni inventes acciones de quienes no enviaron una.
@@ -100,7 +104,9 @@ function describeTools(entries: Record<string, { description: string; schema: z.
   });
 }
 const tools = describeTools(catalog);
-const d20Tools = describeTools({ ...catalog, ...combatTools })
+const d20Tools = describeTools({ ...catalog, ...combatTools,
+  report_status: tool(statusReportSchema, "Respondé al jugador con datos registrados; consulta de solo lectura, sin gastar acciones."),
+})
   .filter(({ name }) => name !== "apply_damage" && !builtinActionTools.has(name));
 
 export interface CanonStore {
@@ -497,14 +503,19 @@ export class DmAgent {
     turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void, onRecapAnchor?: (seq: number) => void,
   ): Promise<string> {
     const observability = this.model.observability;
-    const play = () => this.#playTurn(turn, trace, onNarrationRepair, onRecapAnchor);
+    const play = async () => {
+      const reports = new Map<string, Set<string>>();
+      const narration = await this.#playTurn(turn, reports, trace, onNarrationRepair, onRecapAnchor);
+      return [...Array.from(reports.values()).flatMap((answers) => [...answers]), narration].filter(Boolean).join(" ");
+    };
     return observability
       ? observability.turn(this.context.sessionId, turn, play)
       : play();
   }
 
   async #playTurn(
-    turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void, onRecapAnchor?: (seq: number) => void,
+    turn: DmTurn, reports: Map<string, Set<string>>, trace?: Trace,
+    onNarrationRepair?: (removed: number) => void, onRecapAnchor?: (seq: number) => void,
   ): Promise<string> {
     const d20Turn = usesD20(this.ruleset) && "playerId" in turn ? turn : undefined;
     this.#rollers = d20Turn?.manualRolls ? [d20Turn.playerId] : [];
@@ -549,7 +560,7 @@ export class DmAgent {
       ? "\nLa mesa anuncia el próximo turno: no digas a quién le toca, no hagas preguntas ni llames next_turn. No narres acciones que todavía no resolvió una herramienta."
         + (managedMonster ? "\nVos controlás al monstruo del turno. Elegí su objetivo y resolvé sus ataques o su movimiento con herramientas; no delegues la decisión a la mesa." : "")
       : "";
-    const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}${actions ? `\n${sharedRoundInstructions}` : ""}\nCampaña: ${JSON.stringify({
+    const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}${actions ? `\n${sharedRoundInstructions}` : ""}${d20 && !managedMonster ? `\n${statusInstructions}` : ""}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
     })}`;
     const messages: Message[] = [{ role: "user", text: JSON.stringify({
@@ -576,7 +587,8 @@ export class DmAgent {
     }) }];
     const available = (d20 ? d20Tools : tools).filter(({ name }) =>
       (name !== "kill_npc" || confirmedDeath !== undefined) && (!(managedActor || actions) || name !== "next_turn")
-      && (!managedActor || name !== "start_combat") && (!holdPosition || name !== "combat_move"));
+      && (!managedActor || name !== "start_combat") && (!holdPosition || name !== "combat_move")
+      && (!managedMonster || name !== "report_status"));
     let pendingCombat: ToolCall | undefined;
     let opening = false;
     let openingResultsReady = false;
@@ -620,7 +632,29 @@ export class DmAgent {
     }
     let monsterAttackAttempted = false;
     let lookedUpCanon = false;
-    const answersCombatQuestion = () => Boolean(this.model.narrator) && narratesCombat() && !managedMonster
+    let proposedAction = false;
+    const statusOnly = (draft?: string) => reports.size > 0 && !proposedAction
+      && (!actions || (!draft?.trim() && actingPlayers.every((id) => reports.has(id))));
+    const reportStatus = (call: ToolCall) => observeTool(call, (): ToolResult => {
+      const parsed = statusReportSchema.safeParse(call.args);
+      if (!parsed.success || (!parsed.data.fields && !parsed.data.target)) {
+        return { ok: false, error: "Indicá el héroe que pregunta y los campos o el detalle del adversario que quiere consultar." };
+      }
+      const { heroId } = parsed.data;
+      const latest = this.canon.read();
+      const projected = replay(latest);
+      const { combat, party } = d20Canon(projected, latest, this.context.sessionId, this.campaign);
+      const hero = party.find(({ id }) => id === heroId);
+      const items = projected.party.get(heroId)?.inventory;
+      if (!hero || !items || !actingPlayers.includes(heroId) || managedMonster) {
+        return { ok: false, error: "Solo podés consultar por el héroe que hizo la pregunta en esta ronda." };
+      }
+      const answers = reports.get(heroId) ?? new Set<string>();
+      answers.add(renderStatus({ hero, combat, items, itemDefinitions: this.campaign.rules.items }, parsed.data, Boolean(actions)));
+      reports.set(heroId, answers);
+      return { ok: true, value: "La mesa ya entrega la respuesta registrada. No la narres. Si también hay una acción declarada, resolvela." };
+    });
+    const answersCombatQuestion = () => !reports.size && Boolean(this.model.narrator) && narratesCombat() && !managedMonster
       && (lookedUpCanon || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
@@ -1067,6 +1101,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
     };
     for (let round = 0; round <= toolRounds; round++) {
       if (round === toolRounds) {
+        if (statusOnly()) return "";
         await prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) resolveOpening();
       }
@@ -1082,8 +1117,16 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       messages.push({ role: "assistant", reply });
       if (reply.calls?.length) {
         if (narrationOnly) break;
+        const statusCalls = d20 ? reply.calls.filter(({ name }) => name === "report_status") : [];
+        for (const call of statusCalls) {
+          const result = reportStatus(call);
+          trace?.(call, result);
+          messages.push({ role: "tool", call, result });
+        }
         for (const proposed of reply.calls) {
+          if (d20 && proposed.name === "report_status") continue;
           const call = d20 ? routeAct(proposed) : proposed;
+          if (call.name !== "look_up" && call.name !== "next_turn") proposedAction = true;
           const combatMove = requestedZone && call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
           if (combatMove?.action === "step" && combatMove.actorId === playerSheet?.id && combatMove.targetZone !== requestedZone) {
             const error = `El paso debe respetar la zona solicitada por el jugador: ${requestedZone}.`;
@@ -1160,6 +1203,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         }
         continue;
       }
+      if (statusOnly(reply.text)) return "";
       if (!narrationOnly) {
         await prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) {
