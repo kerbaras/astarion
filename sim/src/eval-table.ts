@@ -144,7 +144,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         game.submit(seat.token, turn, action);
       }
       state = capture(game.state(narrationCursor, rollCursor, before.actionCursor, null));
-      while (state.phase === "resolving") {
+      while (state.phase === "resolving" || state.settling) {
         await wait(10);
         state = capture(game.state(narrationCursor, rollCursor, before.actionCursor, null));
         budget.check();

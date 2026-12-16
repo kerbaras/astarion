@@ -1255,7 +1255,7 @@ test("hosted runtime 2 commits a safe beat after three rejected plans and audits
   game.submit(ana.token, 1, "Enciendo el farol");
   game.submit(bea.token, 1, "Miro la puerta");
   const state = () => game.state(0, 0, 0, null);
-  for (let i = 0; i < 200 && state().phase === "resolving"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  for (let i = 0; i < 200 && state().turn === 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(state().phase, "waiting");
   assert.equal(state().turn, 2);
   assert.equal(calls, 3);
@@ -1322,6 +1322,7 @@ test("hosted runtime 2 groups multiple messages and fresh input supersedes an un
     assert.equal(table.player(ana).canAct, true);
     table.action(ana, "b", "Enciendo el farol");
     table.action(bea, "c", "Después iría a la sala");
+    await table.until(({ phase }) => phase === "resolving");
     assert.equal(table.state().phase, "resolving");
     assert.equal(table.player(bea).freeFlow, true);
     table.action(ana, "d", "Yo también, después");
@@ -1334,6 +1335,8 @@ test("hosted runtime 2 groups multiple messages and fresh input supersedes an un
   }
   await table.until(({ turn }) => turn === 2);
   assert.equal(table.state().actions.length, 4);
+  assert.ok(table.state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "table"
+    && text === "Mensajes llegados después del cierre; quedan para esta ronda: Ana."));
   assert.deepEqual(new Set(table.state().submitted), new Set(["hero_1", "hero_2"]));
   await table.restart();
   assert.equal(table.seen.length, 1);
@@ -1375,7 +1378,7 @@ test("an explicit empty selection defers actions and clarifications without losi
   assert.ok(before.narration.some(({ text }) => text.includes(question)));
   table.action(ana, "a", "1");
   table.action(bea, "b", "Enciendo el farol");
-  await table.until(({ phase }) => phase === "waiting");
+  await table.until(({ phase }) => table.seen.length >= 3 && phase === "waiting");
   assert.equal(table.state().turn, 2);
   assert.equal(table.state().cursor, before.cursor);
   assert.equal(table.state().rollCursor, before.rollCursor);
@@ -1646,12 +1649,36 @@ test("runtime 2 tells the table when a seat named silent by the exploration time
   assert.ok(table.seen[1].inputs.some(({ text }) => text === late));
 });
 
+test("runtime 2 restores the quiet window and never extends it past the collection deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const table = hostedBeats(t, () => ({ intents: [] }), 2, 300);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "banter", "¡Qué oscuro!");
+  const deadline = table.state().deadline;
+  assert.equal(table.state().settling, false);
+  t.mock.timers.tick(100);
+  table.action(bea, "first", "Espero a Ana.");
+  t.mock.timers.tick(100);
+  await table.restart();
+  assert.equal(table.seen.length, 0);
+  assert.equal(table.state().deadline, deadline);
+  assert.equal(table.state().settling, true);
+  table.action(ana, "follow-up", "Enciendo el farol.");
+  t.mock.timers.tick(99);
+  assert.equal(table.seen.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(table.seen[0].inputs.map(({ id }) => id), ["m1", "m2", "m3"]);
+  assert.equal(table.seen[0].mustAdvance, true);
+  assert.equal(table.state().settling, false);
+});
+
 test("a held beat stays silent and keeps its messages across restart until a follow-up", async (t) => {
   const table = hostedBeats(t, ({ inputs }) => ({ decision: inputs.length > 1 ? "advance" : "wait", intents: [] }), 1);
   const ana = table.join("Ana");
   const before = table.state();
   table.action(ana, "first", "¿Qué hacemos?");
-  await table.until(({ phase }) => phase === "waiting");
+  await table.until(({ phase }) => table.seen.length > 0 && phase === "waiting");
   assert.equal(table.state().turn, 1);
   assert.equal(table.state().cursor, before.cursor);
   assert.equal(table.state().rollCursor, before.rollCursor);
@@ -1664,7 +1691,7 @@ test("a held beat stays silent and keeps its messages across restart until a fol
 });
 
 test("the collection deadline forces a held beat to advance even if the Brain asks to wait again", async (t) => {
-  const table = hostedBeats(t, () => ({ decision: "wait", intents: [] }), 1, 200);
+  const table = hostedBeats(t, () => ({ decision: "wait", intents: [] }), 1, 600);
   const ana = table.join("Ana");
   table.action(ana, "first", "¿Qué hacemos?");
   await table.until(({ turn }) => turn === 2);
@@ -1689,6 +1716,7 @@ test("a planner failure retries the same beat without losing messages that arriv
   const ana = table.join("Ana");
   try {
     table.action(ana, "first", "Tomo el farol");
+    await table.until(({ phase }) => phase === "resolving");
     table.action(ana, "late", "Miro la reja");
   } finally {
     release();

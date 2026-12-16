@@ -43,6 +43,7 @@ const nameKey = (name: string) => name.normalize("NFC").toLowerCase().normalize(
 const recoveryDigest = (code: string) => createHash("sha256").update(code).digest("hex");
 const recoveryLifetime = 5 * 60_000;
 const presenceLifetime = 5_000;
+const explorationQuietMs = 250;
 const lateCombatMove = "That turn's deadline has passed.";
 
 export class GameError extends Error {
@@ -90,8 +91,7 @@ type Journal = {
   inputs: [string, string][];
   inboxInputs?: InboxMessage[];
   timedOut?: boolean;
-  /** Seats the timeout notice named as silent; a line they send while the beat resolves waits for the next one. */
-  absent?: string[];
+  readyAt?: number;
   held?: true;
   eligible: string[];
   /** The hero whose combat turn this journal collects. */
@@ -279,7 +279,9 @@ export class MultiplayerGame {
       this.#resolve(interrupted ? "interrupted" : "play");
     } else if (this.#phase === "waiting" && (this.#journal || this.#deadline !== null)) {
       const eligible = this.#journal?.eligible ?? this.#eligible(this.#view());
-      if ((this.#journal || !this.#inbox.length) && eligible.every((id) => this.#ready(id))) {
+      if (this.#deadline !== null && this.#journal?.readyAt !== undefined) {
+        this.#arm(this.#deadline, this.#journal.readyAt);
+      } else if ((this.#journal || !this.#inbox.length) && eligible.every((id) => this.#ready(id))) {
         this.#resolve("play", this.#runtimeVersion === 2 && this.#deadline !== null && this.#deadline <= Date.now());
       }
       else if (this.#deadline !== null) this.#arm(this.#deadline);
@@ -496,7 +498,7 @@ export class MultiplayerGame {
     const scene = this.#runtimeVersion === 2 ? projectScene(state, this.id) : undefined;
     return {
       ...this.#pollState(cursor, afterRoll, afterAction, state, view, events), ...view,
-      ...(this.#runtimeVersion === 2 && { runtime: 2 as const }),
+      ...(this.#runtimeVersion === 2 && { runtime: 2 as const, settling: this.#journal?.readyAt !== undefined }),
       exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
         : this.#runtimeVersion === 2
           ? (scene ? `${scene.name}: ${scene.sensoryFrame}` : null)
@@ -670,11 +672,15 @@ export class MultiplayerGame {
     const priorDeadline = this.#deadline;
     const priorPending = this.#pending.get(playerId);
     const journal = this.#collect(this.#eligible(view));
-    const { deadline } = journal;
+    const { deadline, readyAt } = journal;
     const collecting = this.#phase === "waiting" && !journal.suspendedRollId;
     if (!journal.suspendedRollId) this.#pending.set(playerId, text);
-    const collectingDeadline = collecting ? (this.#deadline ??= Date.now() + this.#settings.timeoutMs) : null;
-    if (collectingDeadline !== null) journal.deadline = collectingDeadline;
+    const now = Date.now();
+    const collectingDeadline = collecting ? (this.#deadline ??= now + this.#settings.timeoutMs) : null;
+    if (collectingDeadline !== null) {
+      journal.deadline = collectingDeadline;
+      if (journal.eligible.every((id) => this.#ready(id))) journal.readyAt = now + explorationQuietMs;
+    }
     const priorInbox = this.#inbox;
     this.#inbox = priorInbox.filter((message) => message.playerId !== playerId || !message.carriedOver);
     this.#inbox.push({ id: `m${this.#nextMessageId++}`, playerId, text, sceneId: view.sceneId, turn: this.#turn });
@@ -691,14 +697,14 @@ export class MultiplayerGame {
       else this.#pending.set(playerId, priorPending);
       this.#deadline = priorDeadline;
       journal.deadline = deadline;
+      journal.readyAt = readyAt;
       this.#journal = previousJournal;
       throw error;
     }
     this.audit({ event: "action", gameId: this.id, turn: this.#turn, playerId, text });
     if (collectingDeadline !== null) {
       if (collectingDeadline <= Date.now()) this.#resolve("play", true);
-      else if (journal.eligible.every((id) => this.#ready(id))) this.#resolve();
-      else this.#arm(collectingDeadline);
+      else this.#arm(collectingDeadline, journal.readyAt);
     }
   }
 
@@ -717,7 +723,7 @@ export class MultiplayerGame {
     }
     const previousJournal = this.#journal;
     const journal = this.#collect(eligible);
-    const { inputs, deadline } = journal;
+    const { inputs, deadline, readyAt } = journal;
     if (text === undefined) this.#passed.add(playerId);
     else {
       accepted = (record) => this.#acceptAction(record, replay(this.#store.read()), playerId, text);
@@ -729,6 +735,10 @@ export class MultiplayerGame {
     const oldDeadline = this.#deadline;
     this.#deadline ??= Date.now() + this.#settings.timeoutMs;
     journal.deadline = this.#deadline;
+    const allReady = eligible.every((id) => this.#ready(id));
+    if (allReady && !view.combat.active && !journal.suspendedRollId && this.#inbox.length) {
+      journal.readyAt = Date.now() + explorationQuietMs;
+    }
     try {
       this.#save(commandReceipt, accepted);
     } catch (error) {
@@ -736,14 +746,15 @@ export class MultiplayerGame {
       this.#journal = previousJournal;
       journal.inputs = inputs;
       journal.deadline = deadline;
+      journal.readyAt = readyAt;
       if (receipt) this.#receipts.delete(receipt.key);
       this.#passed.delete(playerId);
       if (this.#pending.delete(playerId)) this.#actions.pop();
       throw error;
     }
     this.audit({ event: text === undefined ? "ready" : "action", gameId: this.id, turn, playerId, text });
-    if (eligible.every((id) => this.#ready(id))) this.#resolve();
-    else this.#arm(this.#deadline);
+    if (allReady && journal.readyAt === undefined) this.#resolve();
+    else this.#arm(this.#deadline, journal.readyAt);
   }
 
   recoveryLink(token: string | undefined) {
@@ -835,11 +846,13 @@ export class MultiplayerGame {
     if (!recipients) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
-  #arm(deadline = Date.now() + this.#settings.timeoutMs) {
-    if (this.#timer) return;
+  #arm(deadline = Date.now() + this.#settings.timeoutMs, readyAt?: number) {
+    if (this.#timer && readyAt === undefined) return;
+    clearTimeout(this.#timer);
     this.#deadline = deadline;
     if (this.#closing) return;
-    this.#timer = setTimeout(() => this.#resolve("play", true), Math.max(0, deadline - Date.now()));
+    const closeAt = Math.min(deadline, readyAt ?? deadline);
+    this.#timer = setTimeout(() => this.#resolve("play", closeAt === deadline), Math.max(0, closeAt - Date.now()));
     this.#timer.unref();
   }
 
@@ -852,6 +865,7 @@ export class MultiplayerGame {
   #resolve(mode: "play" | "interrupted" | "retryFromCanon" = "play", timedOut = false) {
     const view = this.#view();
     const journal = this.#collect(this.#eligible(view));
+    journal.readyAt = undefined;
     if (this.#runtimeVersion === 2 && !view.combat.active && !journal.suspendedRollId && !journal.plan) {
       journal.inboxInputs ??= [...this.#inbox];
     }
@@ -861,7 +875,6 @@ export class MultiplayerGame {
       if (!view.combat.active) {
         const absent = view.party.filter(({ id }) => journal.eligible.includes(id) && !this.#ready(id));
         if (absent.length) {
-          journal.absent = absent.map(({ id }) => id);
           this.#say("table", `Se agotó el tiempo de exploración. Sin respuesta: ${absent.map(({ name }) => name).join(", ")}.`);
         }
       }
@@ -949,9 +962,7 @@ export class MultiplayerGame {
       const eligible = new Set(view.party.filter(({ hp }) => hp > 0).map(({ id }) => id));
       const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
       const chosen = journal.plan?.consumedInputIds;
-      const lateFrom = (inbox: InboxMessage[]) => new Set(inbox.filter(({ id, playerId }) =>
-        !seen.has(id) && journal.absent?.includes(playerId)).map(({ playerId }) => playerId));
-      const late = ending ? new Set<string>() : lateFrom(this.#inbox);
+      const late = this.#inbox.filter(({ id }) => !seen.has(id));
       this.#inbox = this.#inbox.flatMap((message) => {
         if (!eligible.has(message.playerId)
           || ((sceneChanged || message.sceneId !== undefined) && message.sceneId !== view.sceneId)
@@ -960,11 +971,12 @@ export class MultiplayerGame {
         if (message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
         return [{ ...message, carriedOver: true }];
       });
-      const kept = ending ? new Set<string>() : lateFrom(this.#inbox);
-      const names = (keep: boolean) => view.party.filter(({ id }) => late.has(id) && kept.has(id) === keep)
+      const kept = new Set(this.#inbox.map(({ id }) => id));
+      const names = (keep: boolean) => view.party.filter(({ id }) => late.some((message) =>
+        message.playerId === id && kept.has(message.id) === keep))
         .map(({ name }) => name).join(", ");
-      if (names(true)) this.#say("table", `Mensajes llegados después del cierre; quedan para esta ronda: ${names(true)}.`);
-      if (names(false)) {
+      if (!ending && names(true)) this.#say("table", `Mensajes llegados después del cierre; quedan para esta ronda: ${names(true)}.`);
+      if (!ending && names(false)) {
         this.#say("table", `Mensajes llegados después del cierre que ya no aplican tras el cambio de situación; repítanlos si siguen en pie: ${names(false)}.`);
       }
     }
