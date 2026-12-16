@@ -414,6 +414,22 @@ test("a companion whose own first step fails does not count as going, and a hero
   assert.deepEqual(fallback.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
     ["s1", "rejected", "route_unavailable"], ["f1", "applied", undefined], ["d1", "rejected", "action_budget_exhausted"],
   ]);
+
+  const blockedFallback = executeTurnPlan({
+    runId: "run_1",
+    turn: 3,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Voy a la sala" }, { seat: "bea", text: "Empujo la puerta; si no cede, entro por el pestillo" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Voy a la sala", routeId: "enter_travel" },
+      { id: "o1", kind: "interact", actor: "bea", span: "Empujo la puerta", featureId: "door", transitionId: "open" },
+      { id: "s2", kind: "travel", actor: "bea", span: "entro por el pestillo", routeId: "search", fallbackFor: { intentId: "o1" } },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(blockedFallback.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
+    ["o1", "rejected", "invalid_timing"], ["t1", "rejected", "party_split"], ["s2", "rejected", "route_unavailable"],
+  ]);
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
 });
 
 test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {
