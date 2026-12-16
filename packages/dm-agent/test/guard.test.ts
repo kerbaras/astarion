@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
-import { guardNarration } from "../src/guard.js";
+import { guardNarration, repeatsPreviousNarration } from "../src/guard.js";
 
 const entities = new Map([["hero_1", { id: "hero_1", name: "Mira", allowLiteral: true }]]);
 const guard = (draft: string) => guardNarration(draft, entities, new Set(), new Set(["hero_1"]));
@@ -162,4 +162,28 @@ test("only the hero who dodged can be narrated as preparing to dodge", () => {
     assert.ok(result.text, draft);
     assert.deepEqual([...result.covered ?? []], [0]);
   }
+});
+
+test("guard rejects leaked section headings while keeping dialogue introductions", () => {
+  for (const draft of [
+    "resultado de las acciones:\n\n[[hero_1]] se planta firme frente al umbral.",
+    "resultado de las acciones: [[hero_1]] se planta firme frente al umbral.",
+    "resumen de la ronda:\n[[hero_1]] observa la entrada.",
+    "## escena\n[[hero_1]] observa la entrada.",
+    "**resultado de las acciones:**\n[[hero_1]] observa la entrada.",
+  ]) {
+    assert.match(guard(draft).error ?? "", /encabezad/i, draft);
+  }
+  assert.equal(
+    guard("la reina dice:\n«nadie pasa.»\n[[hero_1]] observa la entrada.").text,
+    "La reina dice:\n«Nadie pasa.»\nMira observa la entrada.",
+  );
+});
+
+test("repeatsPreviousNarration catches copied paragraphs and long sentences without flagging short replies", () => {
+  const previous = "Tomás se coloca al frente, con el mandoble desenvainado y el cuerpo tenso, mientras Lena golpea el suelo con su bastón, invocando una ráfaga de aire que comienza a arremolinarse.\n\nCon la visibilidad recuperada gracias al esfuerzo conjunto, el camino hacia el sur queda libre.";
+  assert.equal(repeatsPreviousNarration(`${previous.split("\n\n")[0]}\n\nTras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo.`, previous), true);
+  assert.equal(repeatsPreviousNarration("Con la visibilidad recuperada gracias al esfuerzo conjunto, el camino hacia el sur queda libre. Tomás avanza.", previous), true);
+  assert.equal(repeatsPreviousNarration("Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo.", previous), false);
+  assert.equal(repeatsPreviousNarration("Ves 1 en Encrucijada.", "Ves 1 en Encrucijada."), false);
 });

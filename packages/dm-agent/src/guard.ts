@@ -20,6 +20,45 @@ const MASC_DEFINITE = "el|al|del|este|ese|aquel";
 const FEM_ARTICLES = "la|una|esta|esa|aquella";
 const FEM_DEFINITE = "la|esta|esa|aquella";
 
+const markdownHeading = /^\s*#{1,6}\s+\S/m;
+const boldHeadingLine = /^\s*(?:\*\*|__)[^*\n_]+(?:\*\*|__)\s*:?\s*$/m;
+const sectionHeadingPrefix = /^\s*(?:resultados?(?:\s+de\s+(?:las?\s+)?acciones?)?|acciones?(?:\s+del?\s+(?:grupo|turno|ronda))?|resumen(?:\s+de\s+(?:la\s+)?(?:ronda|escena|turno))?|escena|narraci[oó]n|desenlace|consecuencias?|resoluci[oó]n(?:\s+de\s+(?:las?\s+)?acciones?)?|estado(?:\s+actual)?|situaci[oó]n(?:\s+actual)?|turno(?:\s+\d+)?|ronda(?:\s+\d+)?|combate|exploraci[oó]n)\s*:/imu;
+const dialogueLineStart = /^\s*[«“"—"]/u;
+
+function hasLeakedHeading(text: string): boolean {
+  if (markdownHeading.test(text) || boldHeadingLine.test(text) || sectionHeadingPrefix.test(text)) return true;
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed.endsWith(":")) continue;
+    const next = lines[i + 1];
+    if (next !== undefined && dialogueLineStart.test(next)) continue;
+    return true;
+  }
+  return false;
+}
+
+const normalizeProse = (text: string) =>
+  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/gu, " ").trim();
+
+export function repeatsPreviousNarration(text: string, previous?: string): boolean {
+  if (!previous?.trim()) return false;
+  const current = normalizeProse(text);
+  for (const paragraph of previous.split(/\r?\n+/)) {
+    const normParagraph = normalizeProse(paragraph);
+    if (normParagraph.length >= 60 && normParagraph.split(" ").length >= 10 && current.includes(normParagraph)) {
+      return true;
+    }
+    for (const sentence of paragraph.split(/(?<=[.!?…])\s+/u)) {
+      const normSentence = normalizeProse(sentence);
+      if (normSentence.length >= 80 && normSentence.split(" ").length >= 12 && current.includes(normSentence)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function wrongJobPhrases(job: JobId, gender: Gender, definiteOnly: boolean): { phrases: string[]; expected: string } {
   const masc = `(?:${definiteOnly ? MASC_DEFINITE : MASC_ARTICLES})\\s+${JOB_LABELS[job].masculino}`;
   const fem = `(?:${definiteOnly ? FEM_DEFINITE : FEM_ARTICLES})\\s+${JOB_LABELS[job].femenino}`;
@@ -63,6 +102,7 @@ export function guardNarration(
     }
   }
   if (/[\[\]]/.test(withoutReferences)) errors.push("Hay referencias mal formadas.");
+  if (hasLeakedHeading(withoutReferences)) errors.push("No incluyas encabezados ni etiquetas de sección en la narración.");
   const literalParts = withoutReferences.split(/\u0000\d+\u0000/g);
   for (const entity of entities.values()) {
     if (entity.allowLiteral) continue;

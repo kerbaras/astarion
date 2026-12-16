@@ -30,6 +30,10 @@ test("only a matched arrival covers a recorded move", () => {
     { valid: true, covered: new Set([3]) });
   assert.deepEqual(checkTravelNarration("tras una marcha silenciosa, llegan frente a la [[ruin]].", locations, travel),
     { valid: true, covered: new Set([3]) });
+  assert.deepEqual(checkTravelNarration("tras una caminata tensa, llegan finalmente ante la [[ruin]].", locations, travel),
+    { valid: true, covered: new Set([3]) });
+  assert.deepEqual(checkTravelNarration("el grupo llega por fin a la entrada del calabozo.", locations, travel),
+    { valid: true, covered: new Set([3]) });
   assert.deepEqual(checkTravelNarration("el grupo sale del [[river]].", locations, travel),
     { valid: true, covered: new Set(), departed: true });
 });
@@ -103,4 +107,28 @@ test("temporal clauses distinguish completed trips from future or conditional tr
     assert.equal(checkTravelNarration(draft, locations, []).valid, false, draft);
     assert.equal(checkTravelNarration(draft, locations, travel).valid, true, draft);
   }
+});
+
+test("a generic destination arrival covers a single committed move without duplicating it", () => {
+  for (const draft of [
+    "tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua.",
+    "tras una marcha tensa, llegan a la entrada de la mazmorra.",
+    "el grupo llega a su destino.",
+    "el grupo cruza el umbral del calabozo.",
+    "ya dentro del calabozo, los héroes examinan la piedra.",
+  ]) {
+    assert.deepEqual(checkTravelNarration(draft, locations, travel), { valid: true, covered: new Set([3]) }, draft);
+  }
+  for (const draft of [
+    "la niebla entra en el calabozo.",
+    "el viento llega a la entrada.",
+    "el grupo llega a un acuerdo.",
+    "si el grupo llega al calabozo, podrá descansar.",
+  ]) {
+    assert.deepEqual(checkTravelNarration(draft, locations, travel), { valid: true, covered: new Set() }, draft);
+  }
+  const twoMoves = [travel[0], { record: 4, from: "ruin", to: "dock" }];
+  assert.deepEqual(checkTravelNarration("el grupo llega ante la entrada del calabozo.", locations, twoMoves),
+    { valid: true, covered: new Set() });
+  assert.equal(checkTravelNarration("el grupo llega ante la entrada del calabozo y luego llega a [[dock]].", locations, travel).valid, false);
 });
