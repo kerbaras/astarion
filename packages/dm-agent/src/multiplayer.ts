@@ -227,7 +227,7 @@ export class MultiplayerGame {
   }
 
   resume() {
-    if (this.#phase === "waiting" && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
+    if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
     if (this.#phase === "resolving") {
       if (this.#journal?.stage === "committed") {
         this.#closeTurn();
