@@ -23,7 +23,7 @@ test("a canon-confirmed NPC arrival is not party travel", () => {
 });
 
 test("naming an arriving NPC last does not authorize a shared departure", () => {
-  const arrival = { npcId: "queen", path: ["ruin", "river"] };
+  const arrival = { npcId: "queen", npcName: "Reina Druida", partyAliases: ["Lena"], path: ["ruin", "river"] };
   for (const draft of [
     "el grupo y [[queen]] salen de [[ruin]].",
     "tras unos instantes, el grupo y [[queen]] salen de [[ruin]].",
@@ -31,6 +31,13 @@ test("naming an arriving NPC last does not authorize a shared departure", () => 
     "el grupo, acompañado por [[queen]] parte de [[ruin]].",
     "[[hero_1]], [[hero_2]] y [[queen]] abandonan [[ruin]].",
     "[[queen]] salen de [[ruin]].",
+    "en compañía del grupo, [[queen]] parte de [[ruin]].",
+    "en compañía del grupo, Reina Druida parte de [[ruin]].",
+    "el grupo y Reina Druida dejan atrás [[ruin]].",
+    "Reina Druida parte de [[ruin]] con Lena.",
+    "[[queen]] parte de [[ruin]] con [[hero_1]].",
+    "[[queen]] parte de [[ruin]] y luego llegamos a [[river]].",
+    "mientras el grupo espera, [[queen]] parte de [[ruin]].",
   ]) {
     assert.deepEqual(checkTravelNarration(draft, locations, [], "river", arrival), { valid: false }, draft);
   }
@@ -40,11 +47,12 @@ test("naming an arriving NPC last does not authorize a shared departure", () => 
 });
 
 test("introductory prose does not hide the subject of a confirmed NPC departure", () => {
-  const arrival = { npcId: "queen", path: ["ruin", "river"] };
+  const arrival = { npcId: "queen", npcName: "Reina Druida", path: ["ruin", "river"] };
   for (const draft of [
     "tras unos instantes, [[queen]] parte de [[ruin]] y llega a [[river]].",
+    "Tras unos instantes, Reina Druida parte de [[ruin]].",
+    "Tras unos instantes, Reina Druida partió de [[ruin]] y llegó a [[river]].",
     "por fin [[queen]] parte de [[ruin]] y llega a [[river]].",
-    "mientras el grupo espera, [[queen]] parte de [[ruin]].",
   ]) {
     assert.deepEqual(checkTravelNarration(draft, locations, [], "river", arrival), { valid: true, covered: new Set() }, draft);
   }

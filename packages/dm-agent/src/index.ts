@@ -830,7 +830,10 @@ export class DmAgent {
       let direction: string;
       if (stage === "arrival" && arrival) {
         const event = this.canon.record({ type: "bring_npc_to_party", ...arrival }, this.context, this.ruleset);
-        committedArrival = arrival;
+        committedArrival = {
+          ...arrival, npcName: after.world.npcs.get(arrival.npcId)?.name,
+          partyAliases: [...after.party].flatMap(([id, { sheet }]) => typeof sheet.name === "string" ? [id, sheet.name] : [id]),
+        };
         const here = arrival.path.at(-1)!;
         turnContext.canon.npcs = turnContext.canon.npcs.map((npc) =>
           npc.id === arrival.npcId ? { ...npc, locationId: here, appeared: true } : npc);
@@ -838,7 +841,7 @@ export class DmAgent {
         messages[0] = { role: "user", text: JSON.stringify(turnContext) };
         declared.add(arrival.npcId);
         if (arrival.path.length > 1) declared.add(here);
-        direction = `Actualización del canon, posterior a las acciones y al borrador: [[${arrival.npcId}]] está ahora en [[${here}]], físicamente a la vista del grupo. Narrá su aparición en ese lugar, no una pista, un rumor ni una elección. No des por iniciado un combate. Evento canónico: ${JSON.stringify(event)}.`;
+        direction = `Actualización del canon, posterior a las acciones y al borrador: [[${arrival.npcId}]] está ahora en [[${here}]], físicamente a la vista del grupo. Narrá su aparición en ese lugar, no una pista, un rumor ni una elección. Si describís su recorrido, narralo en una oración separada que solo mencione al PNJ y los lugares. No des por iniciado un combate. Evento canónico: ${JSON.stringify(event)}.`;
       } else if (stage === "arrival" && failForward) {
         const event = this.canon.record({ type: "set_scene", sceneId: failForward.id }, this.context, this.ruleset);
         turnContext.canon.beat = visibleBeat(failForward);

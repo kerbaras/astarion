@@ -1,7 +1,7 @@
 type TravelLocation = { id: string; name: string };
 
 export type RecordedTravel = { record: number; from: string | null; to: string };
-export type RecordedArrival = { npcId: string; path: readonly string[] };
+export type RecordedArrival = { npcId: string; npcName?: string; path: readonly string[]; partyAliases?: readonly string[] };
 
 const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -17,7 +17,8 @@ const genericDestination = /^(?:(?:el|la|los|las|su)\s+)?(?:calabozo|mazmorra|de
 const partyArrivalSubject = /(?:\[\[[^\]]+\]\]|\b(?:el grupo|la partida|los heroes|las heroinas|la compania|el equipo)\b)/u;
 const pluralArrivalVerb = /\b(?:han llegado|habian llegado|(?:lleg|alcanz|entr|ingres|avanz|cruz)(?:an|aron))\b/u;
 const pluralDepartureVerb = /\b(?:abandonan|abandonaron|dejan|dejaron|salen|salieron|parten|partieron)\b/u;
-const subjectLink = /\b(?:y|e|o|u|ni|a|ante|con|contra|de|en|entre|hacia|para|por|sin|sobre|tras)\s*$/u;
+const partyWords = /\b(?:grupos?|partida|equipos?|companias?|companer[oa]s?|heroes?|heroinas?|jugador(?:es|as?)?|aventurer[oa]s?|junt[oa]s|tod[oa]s|los demas|nos(?:otr[oa]s)?|ustedes?|vos(?:otr[oa]s)?|tu|yo|conmigo|contigo)\b/u;
+const partyTravelVerb = /\b(?:(?:abandon|dej|lleg|alcanz|entr|ingres|avanz|cruz|intern|adentr|encamin|desplaz|viaj)(?:o|as|ás|amos|áis|aste|é|asteis|an|aron)|(?:sal|part)(?:go|es|ís|o|imos|í|iste|isteis)|emprend(?:o|es|és|emos|éis|í|iste|imos|isteis|en|ieron)|v(?:oy|as|amos|ais|an)|fu(?:i|iste|imos|isteis|eron)|(?:he|has|hemos|habéis) llegado)\b/u;
 const proDropLead = /(?:^|,|\b(?:y|e|pero|luego|entonces|despues|al fin|finalmente|pronto))\s*$/u;
 const nonActual = /\b(?:si|no|casi)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const temporal = /\b(?:cuando|cuando por fin|apenas|antes de que|despues de que)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
@@ -38,16 +39,24 @@ export function checkTravelNarration(
   };
   const covered = new Set<number>();
   let departed = false;
-  const narration = normalize(draft).replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
-  const npcReference = npcArrival && new RegExp(`\\[\\[${escape(normalize(npcArrival.npcId))}\\]\\]\\s*$`, "u");
-  const loneNpcSubject = (lead: string, verb: string) => {
-    if (pluralDepartureVerb.test(verb) || pluralArrivalVerb.test(verb)) return false;
-    const reference = npcReference?.exec(lead);
-    if (!reference) return false;
-    const localLead = lead.slice(lead.lastIndexOf(",", reference.index) + 1, reference.index);
-    return !partyArrivalSubject.test(localLead) && !subjectLink.test(localLead);
-  };
-  for (const clause of narration.split(/[.!?;\n]/u)) {
+  const narration = draft.toLowerCase().normalize("NFC").replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
+  const named = (names: readonly string[]) => names.length
+    ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${names.map((name) => escape(normalize(name))).join("|")})(?![\\p{L}\\p{N}_-])`, "u")
+    : undefined;
+  const npcId = npcArrival && normalize(npcArrival.npcId);
+  const npcName = named(npcArrival?.npcName ? [npcArrival.npcName] : []);
+  const partyAlias = named(npcArrival?.partyAliases ?? []);
+  const locationIds = new Set(locations.map(({ id }) => normalize(id)));
+  const sentenceClauses = narration.split(/[.!?\n]/u).flatMap((originalSentence) => {
+    const sentence = normalize(originalSentence);
+    const references = [...sentence.matchAll(/\[\[([^\]]+)\]\]/gu)].map(([, id]) => id!);
+    const npcTravel = Boolean(npcId && (references.includes(npcId) || npcName?.test(sentence))
+      && !references.some((id) => id !== npcId && !locationIds.has(id))
+      && !partyAlias?.test(sentence) && !partyWords.test(sentence)
+      && !pluralDepartureVerb.test(sentence) && !pluralArrivalVerb.test(sentence) && !partyTravelVerb.test(originalSentence));
+    return sentence.split(";").map((clause) => ({ clause, npcTravel }));
+  });
+  for (const { clause, npcTravel } of sentenceClauses) {
     for (const [pattern, kind] of [[departure, "from"], [routeDeparture, "route"], [arrival, "to"], [insideDestination, "to"]] as const) {
       for (const match of clause.matchAll(pattern)) {
         const lead = clause.slice(0, match.index);
@@ -65,7 +74,7 @@ export function checkTravelNarration(
         }
         const targetText = kind === "to" ? following.replace(arrivalComplement, "") : following;
         const location = locationAt(targetText);
-        if (npcArrival && pattern !== insideDestination && loneNpcSubject(lead, match[0])) {
+        if (npcArrival && npcTravel && pattern !== insideDestination) {
           const expected = kind === "from" ? npcArrival.path[0] : npcArrival.path.at(-1);
           if (location && location !== expected) return { valid: false } as const;
           if (location) continue;
