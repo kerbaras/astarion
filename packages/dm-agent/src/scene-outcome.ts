@@ -570,10 +570,11 @@ function tell(
       for (const { id } of event.payload.order) {
         const npc = state.sceneWorld?.npcs.get(id);
         if (!npc || !visit) continue;
-        const wasTalking = npc.utterances.some(({ seq, recipients, sceneId, sessionId: speakerSession }) =>
+        const wasNegotiating = npc.utterances.some(({ seq, recipients, sceneId, response, sessionId: speakerSession }) =>
           speakerSession === sessionId && sceneId === visit.sceneId && seq < event.seq && seq >= visit.entered.seq
+          && (response?.kind === "offer" || response?.kind === "deal")
           && [...state.party.keys()].every((hero) => recipients.includes(hero)));
-        const fact = wasTalking
+        const fact = wasNegotiating
           ? `${npc.name} corta la negociación y se pone en guardia ante el ataque del grupo.`
           : `${npc.name} se pone en guardia ante el ataque del grupo.`;
         beats.push(eventBeat(fact, { requiredText: fact }));

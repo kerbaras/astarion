@@ -468,6 +468,22 @@ test("the Queen reacts when negotiation turns to combat and when she agrees to a
   assert.match(renderSceneOutcome(truce.outcome), /pone fin al combate/u);
 });
 
+test("attacking the Queen after a factual answer does not interrupt a negotiation", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  const answer = play(store, ctx, 1, [
+    { id: "runas", kind: "talk", actor: "ana", span: "¿Cómo sostenemos las runas?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
+  ]);
+  assert.ok(answer.outcome.beats.some(({ quote }) => quote?.includes("Busquen la runa")));
+  const opening = play(store, ctx, 2, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco a la Reina", targetId: "queen" },
+  ]);
+  assert.match(renderSceneOutcome(opening.outcome), /Reina Druida se pone en guardia ante el ataque del grupo/u);
+  assert.doesNotMatch(renderSceneOutcome(opening.outcome), /corta la negociación/u);
+});
+
 test("returning from a partial retreat and asking for help never sound like a fresh meeting with the Queen", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
