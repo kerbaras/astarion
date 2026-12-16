@@ -14,10 +14,12 @@ export const gamePage = `<!doctype html>
   label { display: block; margin-top: .5rem; }
   input, select, button { font: inherit; padding: .45rem .7rem; margin: .25rem 0; max-width: 100%; }
   input { width: 26rem; box-sizing: border-box; }
+  #turn-order { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .2rem solid #d7dea1; background: #202631; color: #d7dea1; overflow-wrap: anywhere; }
   #log { height: min(45vh, 26rem); overflow: auto; overflow-wrap: anywhere; }
   #log p { white-space: pre-wrap; }
   .dm { color: #b7deff; }
   .table { color: #d7dea1; }
+  .roll { color: #f2c998; }
   #error { color: #ffb8b8; }
 </style>
 <script src="/app.js" defer></script>
@@ -42,7 +44,8 @@ export const gamePage = `<!doctype html>
   </form>
   <section id="game" hidden>
     <p id="seat"></p>
-    <div id="log" role="log" aria-label="Narración de la mesa" tabindex="0"></div>
+    <p id="turn-order" role="status" hidden></p>
+    <div id="log" role="log" aria-label="Narración y tiradas de la mesa" tabindex="0"></div>
     <p id="status" role="status"></p>
     <form id="action">
       <label for="text">Tu acción</label>
@@ -62,6 +65,7 @@ function webClient() {
   const action = document.querySelector<HTMLFormElement>("#action")!;
   const game = document.querySelector<HTMLElement>("#game")!;
   const log = document.querySelector<HTMLElement>("#log")!;
+  const turnOrder = document.querySelector<HTMLElement>("#turn-order")!;
   const status = document.querySelector<HTMLElement>("#status")!;
   const error = document.querySelector<HTMLElement>("#error")!;
   const seatLabel = document.querySelector<HTMLElement>("#seat")!;
@@ -72,6 +76,7 @@ function webClient() {
   let password = "";
   let seat: Seat | undefined;
   let cursor = 0;
+  let rollCursor = 0;
   let turn: number | undefined;
   let sentTurn: number | undefined;
   let sending = false;
@@ -109,11 +114,18 @@ function webClient() {
 
   async function poll(playerId: string) {
     try {
-      const state = await request<State>("?after=" + cursor);
+      const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor);
       cursor = state.cursor;
+      rollCursor = state.rollCursor;
       for (const entry of state.narration) {
         append((entry.kind === "dm" ? "DM › " : "Mesa › ") + entry.text, entry.kind);
       }
+      for (const { text } of state.rollResults) {
+        append("Dados › " + text, "roll");
+      }
+      const orderText = state.turnOrder?.text ?? "";
+      turnOrder.hidden = !orderText;
+      if (turnOrder.textContent !== orderText) turnOrder.textContent = orderText;
       turn = state.eligible.includes(playerId) && !state.submitted.includes(playerId) ? state.turn : undefined;
       updateAction();
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);

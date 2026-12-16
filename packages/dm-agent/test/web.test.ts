@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
+import { gameScript } from "../src/web.js";
+
+function element() {
+  const listeners = new Map<string, (event: { preventDefault(): void }) => Promise<void>>();
+  const button = { disabled: false };
+  return {
+    hidden: true, textContent: "", className: "", value: "", scrollTop: 0, scrollHeight: 0,
+    children: [] as { className: string; textContent: string }[],
+    querySelector: () => button,
+    addEventListener: (type: string, listener: (event: { preventDefault(): void }) => Promise<void>) => listeners.set(type, listener),
+    submit: () => listeners.get("submit")!({ preventDefault() {} }),
+    append(child: { className: string; textContent: string }) { this.children.push(child); },
+  };
+}
+
+test("the browser keeps turn order current and appends every roll line only once", async () => {
+  const ids = ["unlock", "join", "action", "game", "log", "turn-order", "status", "error", "seat", "password", "name", "job", "text"];
+  const elements = new Map(ids.map((id) => ["#" + id, element()]));
+  const order = "Turno: Lena · Sigue: Tomás · Iniciativa: Lena → Tomás";
+  const nextOrder = "Turno: Tomás · Sigue: Lena · Iniciativa: Lena → Tomás";
+  const firstRoll = "Iniciativa · Lena: 1d20: 17 + 2 = 19";
+  const secondRoll = "Iniciativa · Tomás: 1d20: 8 + 1 = 9";
+  const idle = {
+    phase: "waiting", turn: 1, eligible: ["hero_1"], submitted: [], pendingRolls: [],
+    party: [{ id: "hero_1", name: "Tomás" }], combat: { monsters: [], currentActor: null },
+    cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
+  };
+  const states = new Map<string, object>([
+    ["?after=0", idle],
+    ["?after=0&afterRoll=0", idle],
+    ["?after=0&afterRoll=4", {
+      ...idle, cursor: 1, rollCursor: 8, narration: [{ kind: "dm", text: "Empieza el combate." }],
+      turnOrder: { text: order }, rollResults: [{ seq: 8, text: firstRoll }, { seq: 8, text: secondRoll }],
+    }],
+    ["?after=1&afterRoll=8", { ...idle, cursor: 1, rollCursor: 9, turnOrder: { text: nextOrder } }],
+    ["?after=1&afterRoll=9", { ...idle, phase: "finished", cursor: 1, rollCursor: 10 }],
+  ]);
+  const scheduled: (() => void)[] = [];
+  runInNewContext(gameScript, {
+    document: { querySelector: (id: string) => elements.get(id), createElement: element },
+    location: { pathname: "/play/example" },
+    sessionStorage: { getItem: () => JSON.stringify({ playerId: "hero_1", name: "Tomás", token: "test" }) },
+    window: { setTimeout: (poll: () => void) => scheduled.push(poll) },
+    AbortSignal,
+    async fetch(url: string) {
+      const state = states.get(url.slice("/games/example".length));
+      return { ok: !!state, json: async () => state ?? { error: "Unexpected state request: " + url } };
+    },
+  });
+  const turnOrder = elements.get("#turn-order")!;
+  const log = elements.get("#log")!;
+  const status = elements.get("#status")!;
+  async function poll() {
+    scheduled.shift()!();
+    await setImmediate();
+    assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
+  }
+
+  await elements.get("#unlock")!.submit();
+  await setImmediate();
+  assert.equal(turnOrder.hidden, true);
+
+  await poll();
+  assert.equal(turnOrder.hidden, false);
+  assert.equal(turnOrder.textContent, order);
+  assert.deepEqual(log.children.map(({ className, textContent }) => [className, textContent]), [
+    ["dm", "DM › Empieza el combate."], ["roll", "Dados › " + firstRoll], ["roll", "Dados › " + secondRoll],
+  ]);
+
+  await poll();
+  assert.equal(turnOrder.textContent, nextOrder);
+  assert.equal(log.children.length, 3);
+
+  await poll();
+  assert.equal(turnOrder.hidden, true);
+  assert.equal(status.textContent, "La partida terminó.");
+});
