@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ShakeDetector } from "../dice/shake";
+import { ShakeDetector, motionSupported } from "../dice/shake";
 
 /** Calls `onShake` on a deliberate shake while `enabled`. */
 export function useShake(enabled: boolean, onShake: () => void) {
@@ -7,7 +7,7 @@ export function useShake(enabled: boolean, onShake: () => void) {
   callback.current = onShake;
 
   useEffect(() => {
-    if (!enabled || typeof window === "undefined" || !("DeviceMotionEvent" in window)) return;
+    if (!enabled || !motionSupported()) return;
     const detector = new ShakeDetector();
     const handle = ({ acceleration, accelerationIncludingGravity, timeStamp }: DeviceMotionEvent) => {
       const sample = acceleration?.x != null ? acceleration : accelerationIncludingGravity;

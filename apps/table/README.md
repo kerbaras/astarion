@@ -16,7 +16,7 @@ pnpm --filter @astarion/table mock-dm        # joins as "dm" and plays the recor
 pnpm --filter @astarion/table start          # serves the app and mints tokens at /api/livekit/token
 ```
 
-Choose **Sala LiveKit** in the app. The token server points phones at the LiveKit server on the same host they loaded the app from; set `LIVEKIT_URL`, `LIVEKIT_PUBLIC_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `LIVEKIT_ROOM` for anything else. Microphones need a secure context, so on a phone over plain LAN HTTP the mic stays off; text, dice and handouts still work.
+Choose **Sala LiveKit** in the app. The token server points phones at the LiveKit server on the same host they loaded the app from; set `LIVEKIT_URL`, `LIVEKIT_PUBLIC_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `LIVEKIT_ROOM` for anything else. Microphones and shake-to-roll need a secure context (HTTPS or localhost), so on a phone over plain LAN HTTP they stay off and dice roll by tap; text, dice and handouts still work.
 
 ## How it plugs in
 

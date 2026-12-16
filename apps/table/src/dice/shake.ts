@@ -37,7 +37,8 @@ export class ShakeDetector {
 
 type MotionPermission = { requestPermission?: () => Promise<"granted" | "denied"> };
 
-export const motionSupported = () => typeof window !== "undefined" && "DeviceMotionEvent" in window;
+/** Browsers only deliver motion events to secure contexts (HTTPS or localhost). */
+export const motionSupported = () => typeof window !== "undefined" && window.isSecureContext && "DeviceMotionEvent" in window;
 
 /** iOS gates motion behind a user gesture; other browsers grant it implicitly. */
 export async function requestMotion(): Promise<boolean> {
