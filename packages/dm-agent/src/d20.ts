@@ -69,7 +69,9 @@ export const combatTools = {
   request_check: tool(z.strictObject({
     playerId: id, stat: statIdSchema.optional(), skill: skillIdSchema.nullable().optional(),
     dc: z.int().min(1).max(40), reason: z.string().trim().min(1).max(80),
-  }), "Resolvé una prueba d20 con un atributo (FUE, AGI, PER, VIT, INT), habilidad opcional y CD (8/12/16/20/24)."),
+    helpedBy: id.optional().describe("ID de un aliado distinto que declaró una ayuda plausible para esta prueba. Omitilo sin Ayuda."),
+  }), "Resolvé una prueba d20 con un atributo (FUE, AGI, PER, VIT, INT), habilidad opcional y CD (8/12/16/20/24). "
+    + "Para un esfuerzo conjunto hacé una sola prueba con helpedBy para aplicar Ventaja; varios aliados no acumulan Ventaja."),
   start_combat: tool(z.strictObject({ participants: z.array(id).min(2) }),
     "Tirá iniciativa e iniciá el primer turno. Incluí los IDs de los héroes y de sus adversarios canónicos en el lugar."),
   attack: tool(z.strictObject({
@@ -590,13 +592,20 @@ export function resolveD20Tool(
     if (typeof name !== "string") event = settle(resumeRule(state, name.resume));
     else switch (name) {
       case "request_check": {
-        const { playerId, stat, skill, dc, reason } = combatTools.request_check.schema.parse(input);
+        const { playerId, stat, skill, dc, reason, helpedBy } = combatTools.request_check.schema.parse(input);
         if (active && !opening) ready(playerId, "action");
         const sheet = character(playerId);
         if (sheet.caido || sheet.deathSaves.dead) throw new Error(`No puede hacer una prueba: ${playerId}`);
         if (!stat && !skill) throw new Error("Indicá un atributo o una habilidad");
+        if (helpedBy) {
+          const helper = party.get(helpedBy);
+          if (helpedBy === playerId || !helper || !isStandingHero(helper) || (active && !combat.order.includes(helpedBy))) {
+            throw new Error(`No puede ayudar en esta prueba: ${helpedBy}`);
+          }
+        }
         event = resolve({
           kind: "check", character: sheet, stat: stat ?? defaultStat[skill!], skill: skill ?? null, difficulty: dc, reason,
+          ...(helpedBy && { helpedBy }),
         });
         break;
       }

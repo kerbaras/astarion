@@ -10,6 +10,7 @@ import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { DmModel } from "../src/index.js";
 import { createGameServer } from "../src/serve.js";
@@ -1528,6 +1529,48 @@ test("the hosted seed-44 victory tells the T18 rewards and faction consequence",
   assert.match(ending.text, /portal/i);
   for (const hero of ["Tomás", "Lena", "Mira"]) assert.match(ending.text, new RegExp(`${hero} recibe 25 XP y 1 moneda\\.`, "u"));
   assert.match(ending.text, /La facción Druidas se vuelve hostil hacia el grupo\./u);
+});
+
+test("Push seed 43 T8: a coordinated three-hero door push rolls with Ayuda", async (t) => {
+  const reason = "Forzar la puerta con el empujón coordinado de los tres héroes";
+  const declarations = [
+    "¡Basta de vueltas, a la cuenta de tres metemos los tres un empujón con todo lo que tenemos! Yo me pongo bien firme, ¿están listos?",
+    "Dale, me pongo al lado de Rolo y empujo con el hombro, pero mantengo la maza a mano por si se abre de golpe y sale alguien, ¿listos?",
+    "Me guardo el bastón y sumo las dos manos al esfuerzo.",
+  ];
+  const { create, dataDir, stop, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const prompt = messages[0];
+      if (messages.length !== 1 || prompt.role !== "user") {
+        return { text: "Rolo, Jaz e Inés empujan juntos la puerta." };
+      }
+      const check = { playerId: "hero_1", stat: "FUE", skill: "atletismo", dc: 12, reason };
+      return { calls: [
+        { id: "self", name: "request_check", args: { ...check, helpedBy: "hero_1" } },
+        { id: "absent", name: "request_check", args: { ...check, helpedBy: "absent" } },
+        { id: "push", name: "request_check", args: { ...check, helpedBy: "hero_2" } },
+      ] };
+    },
+  }, 5_000, undefined, false, undefined, 43);
+  const game = await create(3);
+  const seats = [await game.join("Rolo", "guerrero"), await game.join("Jaz", "sanador"), await game.join("Inés", "mago")];
+  for (const [i, seat] of seats.entries()) await game.act(1, declarations[i], seat.token);
+  await poll(() => game.state(), ({ turn, phase }) => turn === 2 || phase === "finished");
+  assert.deepEqual(audit.filter(({ event, name }) => event === "tool" && name === "request_check")
+    .map(({ ok }) => ok), [false, false, true]);
+  await stop();
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const push = log.read().find((event) => event.type === "rule_resolved" && event.payload.args.reason === reason);
+    assert.ok(push?.type === "rule_resolved", "The group push should produce a canonical check");
+    const outcome = push.payload.outcome as CheckOutcome;
+    assert.equal(outcome.helpedBy, seats[1].playerId);
+    assert.equal(outcome.roll.mode, "ventaja");
+    assert.equal(outcome.roll.rolls.length, 2);
+    assert.equal(outcome.roll.kept, Math.max(...outcome.roll.rolls));
+  } finally {
+    log.close();
+  }
 });
 
 test("a hosted hero with manual rolls answers the DM's roll request with /tirar", async (t) => {
