@@ -13,7 +13,7 @@ import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { resolveD20Tool } from "../src/d20.js";
-import { guardNarration } from "../src/guard.js";
+import { guardNarration, leavesCheckUnresolved } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
 import { withActionIntentCheck } from "../src/model.js";
@@ -1688,6 +1688,53 @@ function guerrerosAtTheQueen(hpLost = 0, seed = 44) {
   }
   return log;
 }
+
+test("a successful check answers what it tested instead of leaving it unconfirmed", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const reason = "Presionar la baldosa del umbral para ver si cede o hace clic";
+  const model = new Script([
+    call("request_check", { playerId: "tomas", stat: "FUE", dc: 16, reason }),
+    say("[[tomas]] presiona la baldosa con el talón y presta atención. supera la prueba, pero todavía no está confirmado si cedió o hizo clic. la maniobra de [[beto]] queda pendiente de esa respuesta."),
+    say("la baldosa cede bajo el talón de [[tomas]] con un clic seco y la puerta se entreabre. [[beto]] apoya el hombro en la hoja."),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({ actions: [
+    { playerId: "tomas", text: "Presiono la baldosa con el talón a ver si cede o hace clic." },
+    { playerId: "beto", text: "Si la baldosa cede, empujo la puerta." },
+  ] });
+  const check = resolvedRule(log, "check");
+  assert.equal(check?.type, "rule_resolved");
+  assert.equal((check.payload.outcome as { success: boolean }).success, true);
+  assert.doesNotMatch(narration, /confirmad|pendiente/iu);
+  assert.match(narration, /La baldosa cede bajo el talón de Tomás con un clic seco/);
+  assert.match(JSON.stringify(model.prompts.at(-1)!.messages.at(-1)), new RegExp(reason));
+});
+
+test("leavesCheckUnresolved follows the hero across object references and unnamed address", () => {
+  assert.ok(leavesCheckUnresolved("Superás la prueba, pero todavía no está confirmado si cedió.", ["ana"], []));
+  assert.ok(leavesCheckUnresolved("[[jaz]] pisa [[baldosa]]. no está confirmado que haya cedido.", ["jaz"], []));
+  assert.ok(!leavesCheckUnresolved("[[jaz]] la hunde. [[rolo]] empuja [[puerta]], sin confirmar si se abre.", ["jaz"], ["rolo"]));
+  assert.ok(!leavesCheckUnresolved("la baldosa cede con un clic y la puerta se entreabre.", ["jaz"], []));
+  assert.ok(!leavesCheckUnresolved("todavía no se sabe quién dejó estas marcas. [[jaz]] presiona la baldosa y cede.", ["jaz"], []));
+});
+
+test("a failed check in the same round may stay uncertain", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const narration = "la baldosa cede bajo el talón de [[tomas]] con un clic seco. [[beto]] empuja la puerta, pero sin confirmar si el mecanismo la destrabó.";
+  const model = new Script([
+    call("request_check", { playerId: "tomas", stat: "FUE", dc: 16, reason: "Presionar la baldosa del umbral" }),
+    call("request_check", { playerId: "beto", stat: "FUE", dc: 30, reason: "Empujar la puerta" }),
+    say(narration),
+  ]);
+  const text = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({ actions: [
+    { playerId: "tomas", text: "Presiono la baldosa con el talón." },
+    { playerId: "beto", text: "Empujo la puerta." },
+  ] });
+  const checks = log.read().flatMap((event) => event.type === "rule_resolved" && event.payload.action === "check"
+    ? [(event.payload.outcome as { success: boolean }).success]
+    : []);
+  assert.deepEqual(checks, [true, false]);
+  assert.match(text, /Beto empuja la puerta, pero sin confirmar/);
+});
 
 test("a shared round announces a recorded heal before deferred initiative", async () => {
   using log = guerrerosAtTheQueen(5);
