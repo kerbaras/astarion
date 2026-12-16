@@ -948,7 +948,7 @@ export class MultiplayerGame {
           return "awaiting_roll";
         }
         journal.suspendedRollId = undefined;
-        await this.#narrateOutcome(execution);
+        await this.#narrateOutcome({ ...execution, directorSeqs: this.#completeExplorationTurn(execution) });
         this.#publishRecaps(journal);
         return "done";
       }
@@ -1027,9 +1027,28 @@ export class MultiplayerGame {
       return "awaiting_roll";
     }
 
-    await this.#narrateOutcome(execution);
+    await this.#narrateOutcome({ ...execution, directorSeqs: this.#completeExplorationTurn(execution) });
     this.#publishRecaps(journal);
     return "done";
+  }
+
+  /** Closes a resolved exploration turn with the Director, which commits authored pressure once the scene stalls. */
+  #completeExplorationTurn(execution: PlanExecutionResult): number[] {
+    const state = replay(this.#store.read());
+    const session = state.sessions.get(this.id);
+    const sceneId = session?.sceneId;
+    const scene = sceneId ? state.sceneWorld?.scenes.get(sceneId) : undefined;
+    if (!sceneId || !scene || scene.definition.terminal || session.combat) return [];
+    const seatIds = [...state.party.keys()];
+    const actedIds = [...new Set(execution.results
+      .filter(({ kind, status }) => kind !== "query" && status !== "not_chosen").map(({ actor }) => actor))]
+      .filter((id) => seatIds.includes(id));
+    const passedIds = seatIds.filter((id) => this.#passed.has(id) && !actedIds.includes(id));
+    const event = this.#store.record(
+      { type: "complete_exploration_turn", sceneId, turn: this.#turn, seatIds, actedIds, passedIds },
+      this.#context, undefined, { id: JSON.stringify(["turn", this.#turn, "director"]), step: { turn: this.#turn, id: "director" } },
+    );
+    return [event.seq];
   }
 
   async #play(journal: Journal): Promise<"done" | "awaiting_roll"> {

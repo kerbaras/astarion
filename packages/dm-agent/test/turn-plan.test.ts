@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { CURRENT_RUNTIME_VERSION, inspirationBalance, LEGACY_RUNTIME_VERSION, projectScene, replay } from "@astarion/engine";
+import { CURRENT_RUNTIME_VERSION, inspirationBalance, LEGACY_RUNTIME_VERSION, projectScene, replay, resumeRule } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -14,6 +14,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { DmModel, Reply } from "../src/model.js";
 import { createGameServer } from "../src/serve.js";
 import {
+  buildPlanContext,
   planTurn,
   TURN_PLAN_KINDS,
   turnPlanIntentSchema,
@@ -366,6 +367,108 @@ test("an unaffordable Inspiración spend is rejected before dice and leaves the 
   assert.equal(spent.results[0].status, "rejected");
   const retried = executeTurnPlan(plan(2, "c2"), store, ctx, { manualRolls: false });
   assert.equal(retried.results[0].status, "applied");
+});
+
+test("after a missed check, rejections and the planner never offer it to the hero who missed, while another hero may roll", (t) => {
+  const { store, ctx } = setupStore(t, 30);
+  const roll = store.record({ type: "resolve_stakes_check", checkId: "force_door", playerId: "ana", manual: true }, ctx);
+  assert.equal(roll.type, "roll_requested");
+  store.record({ type: "answer_roll", rollId: roll.payload.rollId, answer: { faces: [2] } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(replay(store.read(), d20Ruleset), roll.payload.rollId), ctx);
+  assert.equal(inspirationBalance(replay(store.read(), d20Ruleset), "ana"), 1);
+
+  const plan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Fuerzo la puerta otra vez." }, { seat: "bea", text: "Ahora la fuerzo yo." }],
+    intents: [
+      { id: "c1", kind: "check", actor: "ana", span: "Fuerzo la puerta otra vez", checkId: "force_door" },
+      { id: "c2", kind: "check", actor: "bea", span: "Ahora la fuerzo yo", checkId: "force_door" },
+    ],
+  };
+  const context = buildPlanContext(replay(store.read(), d20Ruleset), store.read(), ctx.sessionId, plan.inputs);
+  assert.deepEqual(context.scene?.checks[0].unavailableFor, [{ heroId: "ana", reason: "Cannot retry the same unchanged check" }]);
+
+  const [retry, other] = executeTurnPlan(plan, store, ctx, { manualRolls: true }).results;
+  assert.equal(retry.status, "rejected");
+  assert.equal(retry.rejection?.code, "already_resolved");
+  assert.ok(retry.rejection!.alternatives.length > 0);
+  assert.ok(retry.rejection!.alternatives.every((option) => !option.includes("force_door")), retry.rejection!.alternatives.join(" | "));
+  assert.equal(inspirationBalance(replay(store.read(), d20Ruleset), "ana"), 1);
+  assert.equal(other.status, "awaiting_roll");
+});
+
+test("a stalled hosted runtime 2 scene commits the kit's pressure move after pressureAfterTurns turns and narrates it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-director-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cue = "El agua negra trepa por la reja y alguien grita adentro.";
+  const outcomes: string[] = [];
+  const model: DmModel = {
+    async generate(_system, messages, tools): Promise<Reply> {
+      const user = messages.filter((m): m is { role: "user"; text: string } => m.role === "user").at(-1)!;
+      if (!tools.some((tool) => tool.name === "submit_turn_plan")) {
+        outcomes.push(user.text);
+        return { text: "El patio queda en silencio un instante.", calls: [] };
+      }
+      const { inputs } = JSON.parse(user.text) as { inputs: { seat: string }[] };
+      return {
+        text: "",
+        calls: [{
+          id: "plan", name: "submit_turn_plan",
+          args: { intents: inputs.map(({ seat }, i) => ({ id: `c${i}`, kind: "check", actor: seat, span: "fuerzo la puerta", checkId: "force_door" })) },
+        }],
+      };
+    },
+  };
+  const kitCampaign = sluiceKit(30);
+  kitCampaign.kit.topologies[0].scenes[0].pressureMoves = [{ id: "crecida", kind: "advance_clock", clockId: "alarm", cue }];
+  const hostToken = "director-host";
+  const srv = createGameServer(model, { audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, manualRolls: true, kitCampaign });
+  await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
+  const req = async (path: string, token: string, body?: unknown) => {
+    const res = await fetch(`${base}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return await res.json() as Record<string, any>;
+  };
+  const until = async (token: string, done: (body: Record<string, any>) => boolean) => {
+    for (let i = 0; i < 200; i++) {
+      const body = await req(`/games/${gameId}?after=0`, token);
+      if (done(body)) return body;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail("hosted table did not reach the expected state");
+  };
+
+  const gameId = String((await req("/games", hostToken, { size: 2, runtime: 2 })).gameId);
+  const [ana, bea] = await Promise.all([["Ana", "guerrero"], ["Bea", "asesino"]].map(async ([name, job]) =>
+    String((await req(`/games/${gameId}/join`, "", { name, job, gender: "femenino" })).token)));
+  const turn = async (n: number) => {
+    await until(ana, (body) => body.turn === n && body.phase === "waiting");
+    await req(`/games/${gameId}/messages`, ana, { kind: "action", turn: n, inputId: `a${n}`, text: "fuerzo la puerta" });
+    await req(`/games/${gameId}/messages`, bea, { kind: "ready", turn: n, inputId: `b${n}` });
+  };
+
+  await turn(1);
+  const { pendingRolls: [roll] } = await until(ana, (body) => body.pendingRolls.length === 1);
+  await req(`/games/${gameId}/messages`, ana, { kind: "roll", turn: 1, inputId: "roll1", rollId: roll.rollId, answer: "2" });
+  await turn(2);
+  const { narration } = await until(ana, (body) => body.turn === 3 && body.phase === "waiting");
+  await srv.close();
+
+  const log = new SqliteCanonLog(join(dir, `${gameId}.sqlite`), undefined, { readOnly: true });
+  t.after(() => log.close());
+  const turns = log.read().filter((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
+    event.type === "exploration_turn_completed");
+  assert.deepEqual(turns.map(({ payload }) => [payload.turn, payload.pressureMoveId]), [[1, undefined], [2, "crecida"]]);
+  assert.equal(turns[1].rng.length, 1);
+  assert.equal(projectScene(replay(log.read(), d20Ruleset), gameId)?.clocks.get("alarm")?.progress, 2);
+  assert.match(outcomes.at(-1)!, /El agua negra trepa por la reja/);
+  assert.ok((narration as { text: string }[]).some(({ text }) => text.includes("silencio") || text.includes(cue)));
 });
 
 test("manual roll continuation suspends TurnPlan and resumes from persisted rollId with Help", async (t) => {

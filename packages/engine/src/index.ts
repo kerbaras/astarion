@@ -40,6 +40,7 @@ export { openRoll } from "./rolls.js";
 export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, resolvePinnedCampaign } from "./package-pin.js";
 export { reducerRegistry, replay } from "./replay.js";
 export { DEFEATED_DISPOSITION, objectiveOutcome, projectScene, routeBlocker } from "./scenes.js";
+export { stakesCheckBlocker } from "./stakes-checks.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
 
 /** The command that continues the action waiting on `rollId` once that roll is answered. */

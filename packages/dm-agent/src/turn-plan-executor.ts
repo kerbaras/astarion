@@ -1,4 +1,4 @@
-import { formatRoll, inspirationBalance, projectScene, replay, resumeRule } from "@astarion/engine";
+import { formatRoll, inspirationBalance, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS,
@@ -26,6 +26,8 @@ export type PlanExecutionResult = {
   clarification?: Clarification;
   /** Enemy turns and fight resolution the engine ran after the plan, in canon order. */
   combatSeqs?: number[];
+  /** The Director's closing of this exploration turn: authored pressure and spotlight, in canon order. */
+  directorSeqs?: number[];
 };
 
 type ExecutionOptions = {
@@ -95,7 +97,9 @@ function legalAlternatives(state: Projection, sessionId: string, actorId: string
   }
   if (scene) {
     for (const check of state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? []) {
-      options.push(`Intentar ${check.reason} (${check.id})`);
+      if (!stakesCheckBlocker(state, { sessionId, actor: actorId }, actorId, check.id)) {
+        options.push(`Intentar ${check.reason} (${check.id})`);
+      }
     }
     for (const npc of scene.npcs.values()) options.push(`Hablar con ${npc.name}`);
     for (const exit of scene.reachableExits) {
@@ -1191,7 +1195,7 @@ export async function narrateTurnOutcome(
   const queryParts = execution.results
     .filter((r) => r.kind === "query" && r.queryAnswer)
     .map((r) => r.queryAnswer!);
-  if (!execution.combatSeqs?.length && execution.results.every((r) => r.kind === "query")) {
+  if (!execution.combatSeqs?.length && !execution.directorSeqs?.length && execution.results.every((r) => r.kind === "query")) {
     return plain(queryParts.join(" ") || deterministicOutcomeFallback(execution));
   }
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [] });

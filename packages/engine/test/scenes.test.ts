@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { openAction, projectDirector, projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
+import { openAction, projectDirector, projectScene, propose, routeBlocker, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import { DEFAULT_CHECK_OPTIONS, inspirationBalance, pinnedCheckOptions } from "../src/index.js";
 import type { CanonEvent, CheckOptions, Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
@@ -149,7 +149,7 @@ test("a check-gated Feature transition cannot be committed directly", (t) => {
   assert.equal(scene().features.get("door")?.state, "forced");
   assert.throws(() => record({ ...scope, type: "stunt", actorId: "ana", source: { kind: "feature", id: "door" } }),
     /requires authored check force_door/);
-  assert.throws(() => check(), /unchanged/);
+  assert.throws(() => check(), /already succeeded/);
 });
 
 test("a Feature transition that is an exploration check side effect remains a combat stunt", (t) => {
@@ -220,7 +220,7 @@ test("stakes check commits a failed consequence and disallows an unchanged retry
   assert.equal(scene().clocks.get("alarm")?.progress, 1);
   assert.equal(scene().clocks.get("alarm")?.advancedBy?.seq, resolved.seq);
   const before = log.read();
-  assert.throws(() => check({ playerId: "bea" }), /unchanged/);
+  assert.throws(() => check(), /unchanged/);
   assert.deepEqual(log.read(), before);
 });
 
@@ -1176,12 +1176,12 @@ test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda
   assert.equal(scene().features.get("baldosa_umbral")?.state, "oculta");
   assert.equal(scene().features.get("reja_boveda")?.state, "cerrada");
 
-  // A natural 1 forcing the gate ticks the alarm twice (2/4), disallows unchanged retry, and still leaves room for tile checks.
+  // A natural 1 forcing the gate ticks the alarm twice (2/4), disallows the same hero's unchanged retry, and still leaves room for tile checks.
   const miss = answer(record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "ana", manual: true }), [1]);
   assert.equal(miss.type, "rule_resolved");
   assert.equal(scene().features.get("reja_boveda")?.state, "cerrada");
   assert.equal(scene().clocks.get("la_reina_se_entera")?.progress, 2);
-  assert.throws(() => record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "bea", manual: true }), /unchanged/);
+  assert.throws(() => record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "ana", manual: true }), /unchanged/);
 
   // Even after Mireya reveals mecanismo_baldosa, finding and disarming baldosa_umbral still work.
   record({
@@ -1203,6 +1203,60 @@ test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda
   const disarmed = answer(record({ type: "resolve_stakes_check", checkId: "desactivar_pasador", playerId: "ana", manual: true }), [16]);
   assert.equal(disarmed.type, "rule_resolved");
   assert.equal(scene().features.get("baldosa_umbral")?.state, "desactivada");
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(log.read()))), log.project());
+});
+
+test("compuerta_inundada fails forward after a missed check: another hero, new Ayuda or Mireya's clue may try, an unchanged retry may not", (t) => {
+  const log = new SqliteCanonLog(":memory:");
+  t.after(() => log.close());
+  const record = (command: unknown, actor = context.actor) => log.record(command as Command, { ...context, actor });
+  log.initialize(loadCanonDemoKit(), 1, context, { topologyId: "compuerta_inundada" });
+  record({ type: "enter_scene", sceneId: "crossroads", cause });
+  record({ type: "enter_scene", sceneId: "boveda_de_raices", routeId: "cruzar_pasarela", cause });
+  for (const id of ["ana", "bea", "caro"]) {
+    record({ type: "set_sheet", playerId: id, sheet: {
+      id, name: id, job: "guerrero", weapon: "mandoble", armor: "ninguna",
+      stats: { FUE: 2, VIT: 2, AGI: 2, PER: 0, INT: 1 },
+      trainedSkills: [], jobSkills: [], level: 1, xp: 0, hp: 10, maxHp: 10, mp: 1, maxMp: 1,
+      inventory: { weapons: [], armors: [], coins: 0, consumables: { pocion_vida: 0, pocion_mana: 0 } },
+      conditions: [], caido: false, zone: "cerca",
+      deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+    } satisfies CharacterSheet });
+  }
+  const examine = (playerId: string, faces: number[], helpSeq?: number) => {
+    const roll = record({ type: "resolve_stakes_check", checkId: "examinar_baldosa_inundada", playerId, manual: true,
+      ...(helpSeq !== undefined && { helpSeq }) });
+    assert.equal(roll.type, "roll_requested");
+    record({ type: "answer_roll", rollId: roll.payload.rollId, answer: { faces } }, playerId);
+    return stakesOutcome(record(resumeRule(log.project(), roll.payload.rollId)));
+  };
+  const help = (actor: string) => record({
+    type: "declare_check_help", checkId: "examinar_baldosa_inundada", playerId: "ana",
+    participation: "Desvío el hilo de agua con la capa para ver la junta",
+  }, actor).seq;
+  const tile = () => projectScene(log.project(), context.sessionId)!.features.get("baldosa_umbral")?.state;
+
+  assert.equal(examine("ana", [2]).success, false);
+  assert.equal(inspirationBalance(log.project(), "ana"), 1);
+  const before = log.read();
+  assert.throws(() => examine("ana", [15]), /unchanged/);
+  assert.deepEqual(log.read(), before);
+  assert.equal(inspirationBalance(log.project(), "ana"), 1);
+
+  assert.equal(examine("ana", [2, 3], help("caro")).success, false);
+  assert.throws(() => examine("ana", [15, 15], help("bea")), /unchanged/);
+  assert.equal(examine("bea", [3]).success, false);
+  assert.equal(tile(), "oculta");
+
+  record({
+    type: "npc_dialogue", sceneId: "boveda_de_raices", npcId: "vigia",
+    response: { kind: "answer", clueId: "mecanismo_baldosa" }, recipients: ["ana", "bea", "caro"], cause,
+  });
+  const route = log.project().sceneWorld!.topology.routes.find(({ id }) => id === "descifrar_baldosa_inundada")!;
+  assert.equal(routeBlocker(log.project().sceneWorld!, context.sessionId, route), undefined);
+  assert.equal(examine("ana", [15]).success, true);
+  assert.equal(tile(), "encontrada");
+  assert.throws(() => examine("caro", [15]), /already succeeded/);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(log.read()))), log.project());
 });
 
