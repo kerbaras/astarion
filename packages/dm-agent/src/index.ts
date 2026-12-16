@@ -9,7 +9,7 @@ import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
 import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
-import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
+import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, monsterMeleeRangeError, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
@@ -272,7 +272,8 @@ function toldRefusal(obstacle: string, addressed: boolean) {
   return addressed ? "No lográs llevar a cabo la maniobra." : "La maniobra no llega a concretarse.";
 }
 
-function improviseRetry(args: unknown, error: string) {
+function improviseRetry(args: unknown, error: string, managedMonster: boolean) {
+  if (managedMonster && error === monsterMeleeRangeError) return error;
   const parsed = combatTools.improvise.schema.safeParse(args);
   if (!parsed.success) {
     const fields = parsed.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ");
@@ -1161,7 +1162,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             if (result.error !== intentMismatch && Object.hasOwn(combatTools, call.name)) unresolvedManeuvers.set(call.name, obstacle);
             const retry = result.error === intentMismatch
               ? `${intentMismatch} Conservá la maniobra y el objetivo declarados; si no hay una habilidad que encaje, usá improvise.`
-              : call.name === "improvise" ? improviseRetry(call.args, result.error) ?? obstacle : obstacle;
+              : call.name === "improvise" ? improviseRetry(call.args, result.error, Boolean(managedMonster)) ?? obstacle : obstacle;
             messages.push({ role: "tool", call: proposed, result: { ok: false, error: retry } });
           }
         }

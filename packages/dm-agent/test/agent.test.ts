@@ -1622,7 +1622,8 @@ test("combat-chaotic-vs-coward T14–15: the Queen must engage Santi or Mili bef
   ]);
   const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
   await dm.turn({ ...player, mode: "combate", text: "Paso." });
-  Object.assign(brain, { narrator: new Script([say("[[queen]] se acerca a [[mili]].")]) });
+  const narrator = new Script([say("[[queen]] se acerca a [[mili]].")]);
+  Object.assign(brain, { narrator });
   const results: [string, boolean][] = [];
   const narration = await dm.turn({ playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno." },
     (tool, result) => results.push([tool.name, result.ok]));
@@ -1630,6 +1631,11 @@ test("combat-chaotic-vs-coward T14–15: the Queen must engage Santi or Mili bef
     ["attack", false], ["improvise", false], ["combat_move", true],
     ["attack", true], ["attack", true], ["attack", true], ["next_turn", true],
   ]);
+  const retry = brain.prompts.at(-1)?.messages.find((message) =>
+    message.role === "tool" && message.call.name === "improvise");
+  assert.ok(retry?.role === "tool" && "error" in retry.result && typeof retry.result.error === "string");
+  assert.match(retry.result.error, /combat_move.*ranged: true/u);
+  assert.doesNotMatch(JSON.stringify(narrator.prompts[0].messages), /combat_move|ranged: true/u);
   const { combat, party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
   assert.deepEqual(combat.engagements, [["queen", "ana"]]);
   assert.equal(combat.monsters[0].zone, "cuerpo_a_cuerpo");

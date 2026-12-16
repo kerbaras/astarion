@@ -16,6 +16,8 @@ import { completedEnding } from "./spine.js";
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const coinItemId = "coins";
 const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
+export const monsterMeleeRangeError =
+  "Un ataque cuerpo a cuerpo no puede ampliar su alcance. Usá combat_move para acercarte o proponé un ataque genuinamente a distancia con ranged: true.";
 /** The model writes an improvisation flat: providers follow plain enums more reliably than nested tagged unions. */
 const improvisedActionSchema = z.strictObject({
   id: presetIdSchema.describe("ID nuevo en snake_case."),
@@ -715,7 +717,7 @@ export function resolveD20Tool(
         const attack = improvisation.roll?.kind === "attack";
         const actors = actOn(actorId, targetId, attack);
         if (actors.actor.actorKind === "monster" && attack && !ranged && improvisation.range && improvisation.range !== "cuerpo_a_cuerpo") {
-          throw new Error("Un ataque cuerpo a cuerpo no puede ampliar su alcance; usá combat_move o elegí un ataque genuinamente a distancia");
+          throw new Error(monsterMeleeRangeError);
         }
         event = resolve({ kind: "improvise", ...actors, improvisation });
         break;
