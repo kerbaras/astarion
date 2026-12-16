@@ -161,6 +161,8 @@
             "pressureMoves": [
               { "id": "gravilla_umbral", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un puñado de gravilla rueda hacia la reja y retumba en el pasillo interior." },
               { "id": "baston_piedra", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Dos golpes secos de bastón suben desde la Cámara del Portal; adentro ya escucharon algo." },
+              { "id": "cadena_reja", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un eslabón de la reja choca contra el hierro y manda un eco metálico hacia el fondo." },
+              { "id": "voces_camara", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Las voces detrás de la cámara se callan de golpe; pasos lentos suben hacia la Bóveda." },
               { "id": "savia_fresca", "kind": "cue", "cue": "Las raíces negras del arco se tensan con un crujido húmedo, como si alguien las llamara desde abajo." }
             ],
             "checks": [
@@ -437,6 +439,7 @@
             "pressureMoves": [
               { "id": "ecos_agua", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "El chapoteo rebota por la galería inundada y avisa hacia el fondo del calabozo." },
               { "id": "linterna_druida", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un reflejo pálido tiembla en el agua detrás de la reja; la guardia viene revisando el umbral." },
+              { "id": "cuerno_galerias", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un cuerno corto resuena en la galería baja y las raíces del arco se cierran un palmo." },
               { "id": "remolino_losa", "kind": "cue", "cue": "El agua gira sobre la baldosa del umbral y tapa por un instante la junta de piedra." }
             ],
             "checks": [

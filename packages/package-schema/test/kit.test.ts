@@ -224,7 +224,11 @@ test("lints the converted canon-demo v2 kit via the CLI and preserves its invari
     for (const scene of topology.scenes.filter((entry) => !entry.terminal)) {
       const moves = scene.pressureMoves ?? [];
       assert.ok(moves.length >= 2, `${topology.id}/${scene.id}: expected authored pressureMoves`);
-      assert.ok(moves.some(({ kind }) => kind === "advance_clock"), `${topology.id}/${scene.id}: expected advance_clock pressure move`);
+      for (const clock of scene.clocks ?? []) {
+        const ticks = moves.filter((move) => move.kind === "advance_clock" && move.clockId === clock.id).length;
+        assert.ok(ticks >= clock.segments,
+          `${topology.id}/${scene.id}/${clock.id}: expected at least ${clock.segments} advance_clock pressureMoves, got ${ticks}`);
+      }
     }
   }
 });
