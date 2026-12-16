@@ -63,9 +63,13 @@ function parseSum(request: RollRequest, terms: number[]): ParsedRoll {
   const answer = asFaces || asTotal;
   if (answer) return { answer };
   const [shown, added] = terms.length > count ? [sum(dice), diceAdded] : [subtotal, sum(rest)];
-  if (terms.length === count || added === modifier) return { problem: `Cada dado va de 1 a ${request.sides}.` };
+  if (added === modifier) return { problem: `Cada dado va de 1 a ${request.sides}.` };
+  const mismatch = `sumaste ${signed(added)}, pero el modificador es ${signed(modifier)}.`;
+  const problem = terms.length === count
+    ? `Si son los dados, cada uno va de 1 a ${request.sides}; si ${shown} es la suma de los dados, ${mismatch}`
+    : `${mismatch[0].toUpperCase()}${mismatch.slice(1)}`;
   const fix = rollExample(request, shown);
-  return { problem: `Sumaste ${signed(added)}, pero el modificador es ${signed(modifier)}.`, ...(fix && { fix }) };
+  return { problem, ...(fix && { fix }) };
 }
 
 export function parseRollAnswer(request: RollRequest, input: string): ParsedRoll {

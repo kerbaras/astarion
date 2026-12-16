@@ -46,7 +46,14 @@ test("a sum is accepted when it adds the roll's own modifier to the dice", () =>
   assert.deepEqual(parseRollAnswer({ ...request, count: 3 }, "10 + 3"), { answer: { total: 10 } });
   assert.equal(problem(multiple, "5 + 3"), "No queda claro si sumaste solo los dados o los dados y el modificador.");
   assert.equal(problem(multiple, "13 + 3"), "Cada dado va de 1 a 6.");
-  assert.deepEqual(parseRollAnswer(multiple, "5 + 7"), { problem: "Cada dado va de 1 a 6." });
+  assert.deepEqual(parseRollAnswer(multiple, "5 + 7"), {
+    problem: "Si son los dados, cada uno va de 1 a 6; si 5 es la suma de los dados, sumaste +7, pero el modificador es +3.",
+    fix: "si los dados suman 5, respondé /tirar 8",
+  });
+  assert.deepEqual(parseRollAnswer(multiple, "8 + 2"), {
+    problem: "Si son los dados, cada uno va de 1 a 6; si 8 es la suma de los dados, sumaste +2, pero el modificador es +3.",
+    fix: "si los dados suman 8, respondé /tirar 11",
+  });
 });
 
 test("a number reported in words gets the /tirar for each reading that fits", () => {
