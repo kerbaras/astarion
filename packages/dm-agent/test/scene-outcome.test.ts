@@ -1222,3 +1222,39 @@ test("planTurn rejects flee clarification options targeting unvisited non-travel
   assert.equal(calls, 2);
   assert.equal(planned.intents[0]?.exitId, "walk");
 });
+
+test("table chatter naming a feature during another seat's clarification is not mistaken for a dropped inspection", async (t) => {
+  const { store, ctx } = setup(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      return {
+        calls: [{
+          id: "plan", name: "submit_turn_plan", args: {
+            intents: [],
+            clarification: {
+              seat: "ana", question: "¿A quién le hablás?",
+              options: [
+                { label: "Al Sereno", intent: { id: "o1", kind: "talk", actor: "ana", span: "Hablo al Sereno", npcId: "guard", dialogueKind: "agenda" } },
+                { label: "A Ilse", intent: { id: "o2", kind: "talk", actor: "ana", span: "Hablo a Ilse", npcId: "herbalist", dialogueKind: "agenda" } },
+              ],
+            },
+          },
+        }],
+      };
+    },
+  };
+  const planned = await planTurn(model, {
+    runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events,
+    inputs: [
+      { seat: "ana", text: "Le hablo" },
+      { seat: "bea", text: "Ojo con el farol del patio, mejor no tocarlo todavía" },
+    ],
+  });
+  assert.equal(calls, 1);
+  assert.equal(planned.intents.length, 0);
+  assert.equal(planned.clarification?.seat, "ana");
+});

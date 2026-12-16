@@ -776,6 +776,14 @@ function validateClarification(
   return undefined;
 }
 
+const FEATURE_ACTION_CUE = /\b(?:reviso|miro|observo|inspecciono|examino|asomo|acerco|busco|abro|destrabo|calzo|fuerzo|palanqueo|suelto|levanto|pruebo|desactivo|bloqueo|enciendo|prendo|apago|chequeo|fijo|toco|voy\s+a\s+\w+|intento\s+\w+|quiero\s+\w+|me\s+(?:acerco|asomo|fijo|agacho))\b/u;
+
+function declaresFeatureAction(text: string): boolean {
+  const clean = text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  const withoutNegated = clean.replace(/\bno\s+(?:me\s+)?\w+/gu, " ");
+  return FEATURE_ACTION_CUE.test(withoutNegated);
+}
+
 function droppedIndependentInspection(
   inputs: readonly { seat: string; text: string }[],
   intents: readonly TurnPlanIntent[],
@@ -790,6 +798,7 @@ function droppedIndependentInspection(
   for (const input of inputs) {
     if (input.seat === clarification.seat) continue;
     if (intents.some(({ actor }) => actor === input.seat)) continue;
+    if (!declaresFeatureAction(input.text)) continue;
     const tokens = significantTokens(input.text);
     const matched = featureTokens.find(({ tokens: ft }) => [...ft].some((word) => tokens.has(word)));
     if (matched) {
