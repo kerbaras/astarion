@@ -66,6 +66,9 @@ export function validateActionCommand(state: Projection, command: Command, sessi
     }
   }
   if (command.type === "move_party") throw new Error("Adventure kits require explicit travel");
+  if ((command.type === "enter_scene" || command.type === "exit_scene") && state.sessions.get(sessionId)?.combat) {
+    throw new Error("Cannot change scenes during combat");
+  }
   if (command.type === "enter_scene" && command.routeId && state.party.size > 0
     && state.sceneWorld.topology.routes.some((route) => route.id === command.routeId && route.method === "travel")) {
     throw new Error("Use explicit travel for a party on a travel route");

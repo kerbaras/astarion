@@ -280,6 +280,22 @@ test("a combat turn must resolve its start effects before actions, movement or a
   } finally { log.close(); }
 });
 
+test("scene entry and exit cannot detach a running combat from its roster", () => {
+  const { log, record } = legalityFixture();
+  try {
+    record({ type: "start_combat", order: [{ id: "guard", initiative: 12 }, { id: "ana", initiative: 10 }] });
+    const enter = { type: "enter_scene", sceneId: "inside", cause, routeId: "fight" };
+    assert.throws(() => record(enter), /change scenes during combat/);
+    assert.throws(() => record({ type: "exit_scene", sceneId: "yard", cause }), /change scenes during combat/);
+    assert.equal(projectScene(log.project(), context.sessionId)?.id, "yard");
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "guard" } });
+    record({ type: "end_combat", reason: "ended" });
+    record(enter);
+    assert.equal(projectScene(log.project(), context.sessionId)?.id, "inside");
+  } finally { log.close(); }
+});
+
 test("movement is local to one actor or explicit route travel, and Feature stunts use reachable authored transitions", () => {
   const { log, record, hero } = legalityFixture();
   try {
