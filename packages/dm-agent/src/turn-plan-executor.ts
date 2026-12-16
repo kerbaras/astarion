@@ -463,7 +463,10 @@ export function executeTurnPlan(
   }
 
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
-  const handOff = results.some((r) => r.actor === turnActor && r.spentAction && r.status === "applied") ? turnActor : undefined;
+  const turnStart = store.read()
+    .filter((event) => event.type === "turn_started" && event.payload.actor === turnActor).at(-1)?.seq ?? Infinity;
+  const handOff = results.some((r) => r.actor === turnActor && r.spentAction && r.status === "applied"
+    && r.eventSeqs.some((seq) => seq > turnStart)) ? turnActor : undefined;
   const enemyTurns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff });
   combatSeqs.push(...enemyTurns.map(({ seq }) => seq));
   return { plan, results, committedSeqs, combatSeqs };

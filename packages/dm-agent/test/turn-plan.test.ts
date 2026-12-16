@@ -753,6 +753,20 @@ test("Defend makes the next enemy attack roll with Desventaja, and a non-engine 
   assert.notEqual(combat()?.actor, lighter, "the turn passes after the hero spends their action");
 });
 
+test("an action taken in exploration does not cost the hero their first combat turn", (t) => {
+  const { store, ctx, combat } = combatTable(t);
+  executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Enciendo el farol." }, { seat: "bea", text: "Ataco al Sereno." }],
+    intents: [
+      { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+      { id: "strike", kind: "attack", actor: "bea", span: "Ataco al Sereno", targetId: "guard" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(combat()?.order.map(({ id }) => id), ["guard", "ana", "bea"]);
+  assert.equal(combat()?.actor, "ana");
+});
+
 test("Huir ends the fight hero by hero with no XP while the NPC keeps its state", (t) => {
   const { state, play, combat, store, ctx } = combatTable(t);
   for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
