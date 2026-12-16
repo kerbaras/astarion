@@ -9,6 +9,8 @@ import type { HostedRoll, TableEvent } from "../src/protocol/table";
 import { applyTableEvent, emptyTable } from "../src/state/table";
 import { Feed } from "../src/ui/Feed";
 import { HostedRollTray, HostedTurnBar, makeRollAnswer, rollCommand } from "../src/ui/HostedControls";
+import { Table } from "../src/ui/Table";
+import * as tableHooks from "../src/hooks/useTable";
 
 const game = "game_" + "a".repeat(32);
 const seat = { playerId: "hero_1", name: "Ana", token: "player-token" };
@@ -153,6 +155,30 @@ describe("Hosted Mesa", () => {
     const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
     expect(bar).toContain("Recibiendo mensajes");
     expect(bar).not.toContain("Confirmaste");
+  });
+
+  it.each(["waiting", "resolving"] as const)("opens the off-turn composer but not Pass while %s", (phase) => {
+    const source = new HostedSource(new HostedApi(game, password), seat);
+    const table = vi.spyOn(tableHooks, "useTable");
+    vi.stubGlobal("window", { innerHeight: 768 });
+    try {
+      const render = (canAside?: boolean) => {
+        const state = hostedEvents({ ...hostedState(), phase, canAct: false, canAside },
+          { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+        table.mockReturnValue({ state, connection: { status: "live" }, send: vi.fn(), isMine: () => false });
+        return renderToStaticMarkup(createElement(Table, {
+          seat: { id: seat.playerId, name: seat.name, job: "mago" }, source, recorded: false, onLeave: vi.fn(), onRestart: vi.fn(),
+        }));
+      };
+      const enabled = render(true);
+      expect(enabled).toMatch(/<textarea[^>]+aria-label="Tu acción"[^>]*>/);
+      expect(enabled).not.toMatch(/<textarea[^>]*disabled/);
+      expect(enabled).toMatch(/<button[^>]*disabled[^>]*>Pasar turno<\/button>/);
+      expect(render()).toMatch(/<textarea[^>]*disabled/);
+    } finally {
+      table.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each(["", "Luz, tirá "])("renders the public roll request as a system note on both seats (prefix %j)", (prefix) => {

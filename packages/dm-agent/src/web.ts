@@ -135,7 +135,7 @@ function webClient() {
   let rollCursor = 0;
   let actionCursor = 0;
   let turn: number | undefined;
-  let freeFlow = false;
+  let canKeepSending = false;
   let canPass = false;
   let retryTurn: number | undefined;
   let pendingRollId: string | undefined;
@@ -263,9 +263,9 @@ function webClient() {
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
       const confirmed = state.readiness.find((item) => item.playerId === playerId)?.ready;
       const awaitingInput = state.eligible.includes(playerId) && !confirmed;
-      freeFlow = state.freeFlow;
-      canPass = awaitingInput && !roll;
-      turn = freeFlow || awaitingInput ? state.turn : undefined;
+      canKeepSending = state.freeFlow || state.canAside;
+      canPass = awaitingInput && !roll && !state.canAside;
+      turn = canKeepSending || awaitingInput ? state.turn : undefined;
       pendingRollId = roll?.rollId;
       retryTurn = state.phase === "retryable" ? state.turn : undefined;
       updateAction();
@@ -277,11 +277,11 @@ function webClient() {
         return;
       }
       status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
-        : state.phase === "resolving" ? (freeFlow ? "El DM está resolviendo; podés seguir enviando mensajes." : "El DM está resolviendo las acciones…")
+        : state.phase === "resolving" ? (canKeepSending ? "El DM está resolviendo; podés seguir enviando mensajes." : "El DM está resolviendo las acciones…")
           : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
             : turn !== undefined ? "Turno " + turn + " · " + (roll
               ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
-              : freeFlow ? "Escribí tu mensaje." : "Escribí tu acción.")
+              : canKeepSending ? "Escribí tu mensaje." : "Escribí tu acción.")
               : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
                 : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
     } catch (cause) {
@@ -391,7 +391,7 @@ function webClient() {
       lastInput = undefined;
       if (candidate.kind !== "ready") textInput.value = "";
       if (turn === candidate.turn) {
-        if (!freeFlow) turn = undefined;
+        if (!canKeepSending) turn = undefined;
         canPass = false;
         status.textContent = candidate.kind === "ready" ? "Confirmado: pasaste." : "Acción recibida.";
       }

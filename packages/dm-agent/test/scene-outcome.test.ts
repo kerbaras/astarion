@@ -1307,6 +1307,9 @@ test("runtime 2 records off-turn combat asides once without passing or planning 
   }
   const turn = table.state().turn;
   assert.equal(table.state().combat.currentActor, "hero_1");
+  assert.equal(table.player(ana).canAside, false);
+  assert.equal(table.player(bea).canAside, true);
+  assert.equal(table.player(bea).canAct, false);
   assert.deepEqual(table.action(bea, "aside", "¡Cuidado!"), { accepted: true, kind: "action", turn, inputId: "aside" });
   await table.restart();
   table.action(bea, "aside", "¡Cuidado!");
@@ -1323,6 +1326,7 @@ test("runtime 2 records off-turn combat asides once without passing or planning 
   try {
     table.action(ana, "action", "Me defiendo.");
     assert.equal(table.state().phase, "resolving");
+    assert.equal(table.player(bea).canAside, true);
     table.action(bea, "mid-turn", "¡Atrás tuyo!");
     assert.equal(table.state().turn, turn);
     assert.equal(table.state().actions.at(-1)?.text, "¡Atrás tuyo!");

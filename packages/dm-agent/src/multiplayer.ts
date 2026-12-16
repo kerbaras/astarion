@@ -501,6 +501,7 @@ export class MultiplayerGame {
       manualRolls: this.#settings.manualRolls,
       freeFlow,
       canAct,
+      canAside: this.#canAside(view, player.id),
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
       panels: {
         scene: scene && { ...scene, options: canAct ? scene.options : [] },
