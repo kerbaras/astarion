@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { HostedApi, HostedSource } from "../sources/hosted";
 import type { HostedSeat } from "../sources/hosted";
@@ -19,7 +19,7 @@ function savedSeat(path: string): HostedSeat | null {
 }
 
 export function HostedTable({ gameId }: { gameId: string }) {
-  const [recovery, setRecovery] = useState(() => new URLSearchParams(location.hash.slice(1)).get("recovery"));
+  const [recovery, setRecovery] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [api, setApi] = useState<HostedApi | null>(null);
   const [session, setSession] = useState<{ seat: HostedSeat; source: HostedSource; attempt: number } | null>(null);
@@ -27,10 +27,24 @@ export function HostedTable({ gameId }: { gameId: string }) {
   const [job, setJob] = useState<Job>("guerrero");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const navigation = useRef(0);
   const path = `/games/${gameId}`;
 
   useEffect(() => {
-    if (location.hash) history.replaceState(history.state, "", location.pathname);
+    const readRecovery = () => {
+      const code = new URLSearchParams(location.hash.slice(1)).get("recovery");
+      if (!code) return;
+      history.replaceState(history.state, "", location.pathname + location.search);
+      navigation.current += 1;
+      setRecovery(code);
+      setSession(null);
+      setApi(null);
+      setBusy(false);
+      setError("");
+    };
+    window.addEventListener("hashchange", readRecovery);
+    readRecovery();
+    return () => window.removeEventListener("hashchange", readRecovery);
   }, []);
 
   const sit = (client: HostedApi, seat: HostedSeat, attempt = 0) => {
@@ -42,18 +56,23 @@ export function HostedTable({ gameId }: { gameId: string }) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    const revision = navigation.current;
     setBusy(true);
     setError("");
     try {
       if (api) {
-        sit(api, await api.join(name.trim(), job));
+        const seat = await api.join(name.trim(), job);
+        if (revision === navigation.current) sit(api, seat);
       } else {
         const client = new HostedApi(gameId, password);
         if (recovery) {
-          sit(client, await client.recover(recovery));
+          const seat = await client.recover(recovery);
+          if (revision !== navigation.current) return;
+          sit(client, seat);
           setRecovery(null);
         } else {
           const lobby = await client.lobby();
+          if (revision !== navigation.current) return;
           const seat = savedSeat(path);
           if (seat) sit(client, seat);
           else if (lobby.phase === "lobby") setApi(client);
@@ -62,9 +81,9 @@ export function HostedTable({ gameId }: { gameId: string }) {
         setPassword("");
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
+      if (revision === navigation.current) setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
     } finally {
-      setBusy(false);
+      if (revision === navigation.current) setBusy(false);
     }
   };
 
