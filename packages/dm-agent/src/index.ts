@@ -53,6 +53,7 @@ No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambi
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
 El motor adjudica la experiencia y las monedas por victoria; no vuelvas a otorgarlas.
 En combate narrá con detalles sensoriales, en frases cortas separadas de los efectos mecánicos. Los efectos nuevos deben estar confirmados por las herramientas EN ESTE turno; podés describir estados que ya constan en el canon. Hacer daño no mueve, derriba ni aturde por sí solo. Describí la distancia con palabras naturales sin repetir los valores internos de zone.
+Una prueba genérica (check_resolved) solo confirma si se superó la prueba: nunca cura, estabiliza, reanima, hace daño ni inmoviliza. No inventes trabas para moverse ni digas que un héroe caído dejó de sangrar o se estabilizó sin un resultado que lo confirme.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
@@ -603,7 +604,13 @@ export class DmAgent {
         return result.ok;
       };
       const frame = monsterTargets();
-      const alreadyAttacked = records.some(({ outcome }) => outcome.kind === "attack_resolved");
+      const usedOffensiveManeuver = records.some(({ outcome }) =>
+        (outcome.kind === "acted" && outcome.actor.sheet.id === managedActor && (outcome.attack
+          || outcome.preset.target === "enemy"
+          || outcome.preset.effects.some(({ to, op, stat }) => to === "target"
+            && ((stat === "hp" && op === "sub") || (stat === "condition" && op === "set")))))
+        || (outcome.kind === "skill_used" && outcome.actor.id === managedActor && isHostileJobSkill(outcome.skillId)));
+      const alreadyAttacked = usedOffensiveManeuver || records.some(({ outcome }) => outcome.kind === "attack_resolved");
       const pursuing = frame.monster?.isBoss && (frame.inReach.length ? frame.inReach : frame.targets)
         .some(({ zone }) => zone === "lejos");
       if ((frame.inReach.length || monsterDelegated || monsterAttackAttempted || frame.monster?.specialReady || pursuing)
@@ -622,22 +629,16 @@ export class DmAgent {
           }
         }
         for (let next = monsterTargets();
-          next.combat.currentActor === managedActor && next.combat.actionsRemaining > 0;
+          !usedOffensiveManeuver && next.combat.currentActor === managedActor && next.combat.actionsRemaining > 0;
           next = monsterTargets()) {
           const target = next.inReach.find(({ id }) => !next.combat.attackedThisTurn.includes(id)) ?? next.inReach[0];
           if (!target || !perform("attack", { attackerId: managedActor, targetId: target.id })) break;
         }
       }
       const lines = records.flatMap(({ outcome, args }) => {
-        if (outcome.kind === "moved") {
-          const movement = describeCombatOutcome(outcome, args, nameOf);
-          return movement ? [movement] : [];
-        }
-        if (outcome.kind !== "attack_resolved") return [];
-        const attack = outcome.special ? `usa «${outcome.special.name}» contra` : "ataca a";
-        return [`${managedMonster.name} ${attack} ${outcome.target.sheet.name} y ${outcome.hit
-          ? `le causa ${outcome.damage} puntos de daño${outcome.targetDowned ? " y le deja sin poder actuar" : ""}`
-          : "falla"}.`];
+        const line = outcome.kind === "party_moved" ? `El grupo llega a ${nameOf(outcome.locationId)}.`
+          : describeCombatOutcome(outcome, args, nameOf);
+        return line ? [line] : [];
       });
       if (willTelegraph && combatNow().combat.active) {
         lines.push(`${managedMonster.name} prepara «${willTelegraph}» para su próximo turno.`);

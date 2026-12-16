@@ -1360,6 +1360,72 @@ test("a monster's recorded movement uses natural Spanish without a zone ID", asy
   assert.doesNotMatch(narration, /se mueve a cerca|cuerpo_a_cuerpo/i);
 });
 
+test("seed 44 T12 narrates both the Queen's retreat and Zarzas mágicas hitting Lena", async () => {
+  using log = queenAtRange("cerca", "cerca", 44);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: hero.id, sheet: { ...hero, name: "Lena", armor: "ninguna", hp: 10, maxHp: 10 } }, context);
+  log.record({ type: "roll_dice", count: 17 - log.project().nextDrawIndex, sides: 20 }, context);
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
+    call("improvise", {
+      actorId: "queen", targetId: hero.id, id: "zarzas_magicas", name: "Zarzas mágicas",
+      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+    }),
+    say("la reina se aleja."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const narration = await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  });
+  const entry = resolvedRule(log, "improvise");
+  assert.equal(entry?.type, "rule_resolved");
+  assert.equal((entry.payload.outcome as { kind: string }).kind, "acted");
+  assert.equal(characterSheetSchema.parse(log.project().party.get(hero.id)?.sheet).hp, 6, JSON.stringify(entry.rng));
+  assert.match(narration, /Reina Druida se aleja\./u);
+  assert.match(narration, /«Zarzas mágicas» contra Lena\. Lena recibe 4 puntos de daño\./u);
+});
+
+test("a managed monster doesn't add automatic strikes after a recorded improvised attack", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44);
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("improvise", {
+      actorId: "queen", targetId: "ana", id: "zarzas_magicas", name: "Zarzas mágicas",
+      target: "enemy", roll: "attack", damage: "leve",
+    }),
+    say("la reina usa sus zarzas."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const actions: string[] = [];
+  await dm.turn({ playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina." },
+    (tool, result) => { if (result.ok) actions.push(tool.name); });
+  assert.deepEqual(actions, ["improvise", "next_turn"]);
+});
+
+test("seed 44 T17 keeps a successful check and flavor without stabilizing Tomás", async () => {
+  using log = queenAtRange("cerca", "cerca", 44);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({
+    type: "set_sheet", playerId: "tomas",
+    sheet: { ...hero, id: "tomas", name: "Tomás", gender: "masculino", hp: 0, caido: true },
+  }, context);
+  const dm = new DmAgent(new Script([
+    call("request_check", { playerId: hero.id, skill: "percibir", dc: 10, reason: "Mirar" }),
+    say("el guerrero deja de desangrarse. el eco resuena entre las raíces."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Miro alrededor." });
+  const entry = resolvedRule(log, "check");
+  assert.equal(entry?.type, "rule_resolved");
+  assert.equal((entry.payload.outcome as { success: boolean }).success, true);
+  const tomas = characterSheetSchema.parse(log.project().party.get("tomas")?.sheet);
+  assert.equal(tomas.caido, true);
+  assert.equal(tomas.deathSaves.stabilized, false);
+  assert.match(narration, /Superás la prueba\./u);
+  assert.match(narration, /El eco resuena entre las raíces\./u);
+  assert.doesNotMatch(narration, /deja de desangrarse/u);
+});
+
 test("a text-only first monster turn still resolves attacks against an eligible hero in reach", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo");
   const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);

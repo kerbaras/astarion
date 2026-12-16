@@ -60,6 +60,17 @@ const missed = /\b(?:fall[aoe]\w*|err(?:a|an|as|o|aron|ando|aste)|no (?:\w+ ){0,
 const deathSave = /\b(?:salvacion contra la muerte|tirada de salvacion|fallos? (?:mas|acumulados))\b/u;
 const dead = /\b(?:muere\w*|murio|muerte|fallec\w*|sin (?:senales de )?vida|vida se (?:desvanec\w*|extingu\w*))\b/u;
 const stabilized = /\bestabiliz\w*\b/u;
+const stableState = /\bestabilizad[oa]s?\b/u;
+const recovery = /\b(?:dej\w* de (?:desangr|sangr)\w*|(?:detien|deten|fren|ces)\w* (?:el sangrado|la hemorragia)|cierr\w* (?:l[ao]s?|sus?) heridas?|heridas? (?:se )?cierr\w*|fuera de peligro|a salvo)\b/gu;
+const restraintVerb = /(?:atrap|inmoviliz|enred|sujet|aprision|retien|reten)\w*/u.source;
+const restraint = new RegExp(
+  /\b(?:cort|bloque)\w* (?:el|su|tu) paso\b|\brode\w* con\b[^,;.]*\b(?:raices?|enredaderas?|lianas?|zarzas?|cuerdas?)\b[^,;.]*\bque (?:\w+ )?(?:apriet|cierr|atrap|impid|imped)\w*/u.source
+    + "|\\b(?:me|te|la|lo|las|los|nos) " + restraintVerb + "\\b"
+    + "|\\b" + restraintVerb + "\\s+a\\s+(?:(?:el|la) )?(?:\\[\\[|\\p{L})"
+    + "|\\b(?:queda|esta)\\w* " + restraintVerb + "\\b", "u");
+const obstruction = /\b(?:impid|imped)\w* (?:a (?:(?:el|la) )?\[\[[a-z][a-z0-9_-]*\]\] )?(?:\w+ ){0,3}/u.source;
+const actionBlocked = new RegExp(obstruction + "actuar\\b", "gu");
+const stepBlocked = new RegExp(obstruction + "(?:avanzar|pasar|moverse|moverte)\\b", "gu");
 const newlyDowned = /\b(?:cae inconsciente|queda inconsciente|pierde el conocimiento|se desploma)\b/u;
 const downed = /\b(?:no (?:puede|podra) (?:actuar|moverse|levantarse)|incapaz de (?:moverse|actuar|luchar)|fuera de combate|yac[ea]\w*|tendid[oa] en el suelo)\b/u;
 const lingeringWounds = /\b(?:sus heridas son graves|la gravedad de sus heridas|la sangre (?:se mezcla|tine))\b/gu;
@@ -103,6 +114,13 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     : outcome.kind === "acted" ? outcome.effects.flatMap(({ stat, op, targetId, value }) => stat === "condition" && op !== "sub"
       ? [{ id: targetId, effect: value as ConditionId }] : []) : []);
   const heals = outcomes.flatMap((outcome) => healthRecoveryTarget(outcome) ?? []);
+  const recoveries = new Set([...heals, ...outcomes.flatMap((outcome) => {
+    if (outcome.kind === "medicina_revive_resolved" && outcome.revived) return [outcome.target.id];
+    if (outcome.kind === "turn_started" && outcome.deathSave?.stabilized) return [outcome.actor.sheet.id];
+    if (outcome.kind === "acted") return outcome.effects.flatMap(({ stat, before, after, targetId }) =>
+      stat === "hp" && (after ?? 0) > (before ?? 0) ? [targetId] : []);
+    return [];
+  })]);
   const moves = records.flatMap(({ outcome, args }, index) => {
     if (outcome.kind !== "moved" || outcome.action !== "step") return [];
     const prior = moveProposalSchema.safeParse({ ...args, kind: "move" }).data;
@@ -128,9 +146,17 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     const aliases = state.filter((actor) => normalize(actor.name) === name);
     return aliases.length === 1 ? `[[${aliases[0].id}]]` : reference;
   });
-  const checkableClaims = [zoneLabel, deathSave, movementDenied, impact, missed, dead, stabilized, newlyDowned, downed, healing, dodge, motion, backstep, forcedMovement,
+  const checkableClaims = [zoneLabel, deathSave, movementDenied, restraint, actionBlocked, stepBlocked, impact, missed, dead, stabilized, recovery, newlyDowned, downed, healing, dodge, motion, backstep, forcedMovement,
     casting, damageAmount, healthLost, ...conditions.map(([, pattern]) => pattern)];
   const combatantNames = state.flatMap(({ name, role }) => [normalize(name), ...(role ? [normalize(role)] : [])]);
+  const namePattern = (name: string) => new RegExp("(?<!\\p{L})" + name.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&") + "(?!\\p{L})", "gu");
+  const mentions = (text: string) => [
+    ...[...text.matchAll(travelerRef)].flatMap(({ 1: id, index }) => combatants.has(id) ? [{ id, index }] : []),
+    ...combatantNames.flatMap((name) => {
+      const matches = state.filter((actor) => normalize(actor.name) === name || (actor.role && normalize(actor.role) === name));
+      return [...text.matchAll(namePattern(name))].map(({ index }) => ({ id: matches.length === 1 ? matches[0].id : undefined, index }));
+    }),
+  ];
   const namesCombatant = (clause: string) => [...clause.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].some(([, id]) => combatants.has(id))
     || combatantNames.some((name) => new RegExp(`(?<!\\p{L})${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?!\\p{L})`, "u").test(clause));
   const recordedSkills = outcomes.flatMap((outcome) => outcome.kind === "skill_used"
@@ -172,7 +198,8 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   };
   const keep = (segment: string) => {
     const line = canonical(segment);
-    const movementClaim = line.replace(generalCombatPressure, "").replace(attemptedMovement, "").replace(/\bzona (?:mas )?alejad[ao]\b/gu, "");
+    const movementClaim = line.replace(generalCombatPressure, "").replace(attemptedMovement, "").replace(stepBlocked, "")
+      .replace(/\bzona (?:mas )?alejad[ao]\b/gu, "");
     if (zoneLabel.test(line) || deathSave.test(line) || movementDenied.test(line.replace(generalCombatPressure, ""))) return false;
     const refs = [...line.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].map((match) => match[1]);
     const stateFor = (claim: RegExp) => {
@@ -184,7 +211,29 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
       return state.find(({ id }) => id === (subject ?? addressedId));
     };
     if (dead.test(line) && !stateFor(dead)?.dead) return false;
-    if (stabilized.test(line) && !stateFor(stabilized)?.stabilized) return false;
+    const effectTarget = (claim: RegExpMatchArray, text = line) => {
+      const start = claim.index!;
+      const before = text.slice(0, start);
+      if (/\bte\b/u.test(claim[0]) || /\bte\s*$/u.test(before)) return addressedId;
+      const after = text.slice(start + claim[0].length);
+      const complement = /^\s+(?:a|de)\s+(?:(?:el|la)\s+)?/u.exec(after)?.[0];
+      const target = mentions(claim[0])[0]
+        ?? (complement ? mentions(after).find(({ index }) => index === complement.length) : undefined)
+        ?? mentions(before).sort((a, b) => b.index - a.index)[0];
+      return target ? target.id : addressedId;
+    };
+    if ([...line.matchAll(recovery)].some((claim) => !recoveries.has(effectTarget(claim) ?? ""))) return false;
+    for (const claim of line.matchAll(new RegExp(stabilized.source, "gu"))) {
+      const id = effectTarget(claim);
+      const alreadyStable = stableState.test(claim[0]) && state.some((actor) => actor.id === id && actor.stabilized);
+      if (!alreadyStable && !recoveries.has(id ?? "")) return false;
+    }
+    const impediment = line.replace(generalCombatPressure, "");
+    const supportedImpediment = (claim: RegExpMatchArray, condition: ConditionId) =>
+      effects.some(({ id, effect }) => id === effectTarget(claim, impediment) && effect === condition);
+    if ([...impediment.matchAll(stepBlocked)].some((claim) => !supportedImpediment(claim, "derribado"))) return false;
+    if ([...impediment.matchAll(actionBlocked)].some((claim) => !supportedImpediment(claim, "aturdido"))) return false;
+    if (restraint.test(impediment)) return false;
     const attackClause = line.split(/[,;]\s*(?:mientras|por su parte|y\s+\[\[)/u, 1)[0];
     const attackTargets = [...attackClause.matchAll(/(?:\ba|\bcontra|\bsobre)\s+(?:(?:el|la)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/gu)];
     const targetRefs = attackTargets.map((match) => match[1]);
@@ -203,7 +252,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     if (casting.test(line) && !casters.some((id) => refs.includes(id) || (!refs.length && id === addressedId))) return false;
     const evadedAttack = /\besquiv(?:a|o|ando) (?:el acero|el golpe|el ataque|el proyectil)\b/u.test(line);
     const miss = missed.test(line) || evadedAttack;
-    const action = line.replace(/\b(?:por|que intente|que pueda) alcanz\w*\b|\balcanz\w* (?:una? |la )?(?:posicion|distancia|refugio)\b/gu, "");
+    const action = line.replace(recovery, "").replace(/\b(?:por|que intente|que pueda) alcanz\w*\b|\balcanz\w* (?:una? |la )?(?:posicion|distancia|refugio)\b/gu, "");
     const describesDowned = downed.test(line) && stateFor(downed)?.downed;
     const staticInjury = stateFor(/\b(?:sus heridas son graves|la gravedad de sus heridas)\b/u)?.downed;
     const hasImpact = impact.test(describesDowned || staticInjury ? action.replace(lingeringWounds, "") : action);
