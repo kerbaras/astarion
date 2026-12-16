@@ -227,6 +227,7 @@ async function run([id, provider, version, effort, tier, budget], out) {
     id, provider, version, effort, tier, budget, spend, failure, resultState, inputs, integrity, replayOk, turns, events,
   }, null, 2), { mode: 0o600 });
   console.log(id, "done", turns.length, spend.toFixed(4), failure ?? resultState);
+  if (failure) process.exitCode = 1;
 }
 
 const [variant, out] = process.argv.slice(2);
