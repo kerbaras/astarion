@@ -689,7 +689,13 @@ export function buildSceneOutcome(params: {
       beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
     if (spentBeforeRefusal.has(result.intentId)) {
-      for (const beat of beats.slice(before)) {
+      const actionBeats = beats.slice(before);
+      const speaker = actionBeats.find(({ kind, npc }) => kind === "utterance" && npc)?.npc;
+      if (speaker) {
+        const fact = sentence(`${nameOf(result.actor)} habla con ${speaker.name}`);
+        beats.splice(before, 0, { ref: `${ref}:speaker`, ...eventBeat(fact, { confirmedResult: fact }) });
+      }
+      for (const beat of actionBeats) {
         if (beat.kind !== "utterance" && !beat.requiredText && !beat.confirmedResult) beat.confirmedResult = beat.fact;
       }
     }

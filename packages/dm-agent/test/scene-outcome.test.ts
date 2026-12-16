@@ -2370,6 +2370,13 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   ]);
   assert.equal(execution.results[1].rejection?.code, "action_budget_exhausted");
   assert.equal(outcome.beats[0].confirmedResult, "Bea se queda cubriendo a Ana.");
+  const dialogue = play(store, ctx, 2, [
+    { id: "greet", kind: "talk", actor: "bea", span: "Sereno, ¿qué querés hacer?", npcId: "guard", dialogueKind: "agenda" },
+    { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  ]);
+  assert.equal(dialogue.execution.results[1].rejection?.code, "action_budget_exhausted");
+  assert.equal(dialogue.outcome.beats[0].confirmedResult, "Bea habla con Sereno.");
+  assert.equal(dialogue.outcome.beats[1].npc?.name, "Sereno");
 });
 
 test("a handed-off prop does not hide the still-unsealed passage behind a generic dependency", (t) => {
