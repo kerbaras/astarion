@@ -145,10 +145,12 @@ describe("Hosted Mesa", () => {
   it.each(["", "Luz, tirá "])("renders the public roll request as a system note on both seats (prefix %j)", (prefix) => {
     const first = hostedState();
     const formula = "1d20 + 3 (FUE) + 1 (rango)";
-    first.narration.push({
-      cursor: 2, seq: 11, kind: "dm", turn: 4, playerId: "hero_2",
-      text: `${prefix}ataque: roll(${formula}). Respondé /tirar con el total, incluido el modificador (entre 5 y 24), o /tirar solo para que tire la mesa.`,
-    });
+    first.narration.push(
+      { cursor: 2, seq: 11, kind: "dm", turn: 5, playerId: "hero_2",
+        text: `${prefix}ataque: roll(${formula}). Respondé /tirar con el total, incluido el modificador (entre 5 y 24), o /tirar solo para que tire la mesa.` },
+      { cursor: 3, seq: 12, kind: "dm", turn: 5, text: "Luz alza su arma." },
+      { cursor: 4, seq: 13, kind: "table", turn: 6, text: "El jugador pasó su turno." },
+    );
     const pendingRoll = { ...roll, playerId: "hero_2", label: "ataque", roll: formula };
     for (const { id } of first.party) {
       const pendingRolls = id === pendingRoll.playerId ? [pendingRoll] : [];
@@ -157,7 +159,9 @@ describe("Hosted Mesa", () => {
       const html = renderToStaticMarkup(createElement(Feed, {
         feed: state.feed, seats: state.seats, isMine: () => false, onOpen: () => {}, empty: null,
       }));
-      expect(html).toContain(`<p class="table-note" data-entry="true">Luz tira ataque · ${formula}</p>`);
+      expect(html).toContain(`<div class="turn-divider"><span>Turno 5</span></div><p class="table-note" data-entry="true">Luz tira ataque · ${formula}</p>`);
+      expect(html.match(/>Turno 5</g)).toHaveLength(1);
+      expect(html).toContain('<div class="turn-divider"><span>Turno 6</span></div><p class="table-note" data-entry="true">El jugador pasó su turno.</p>');
       expect(html).toContain('<p>Una figura llega.</p>');
       expect(html).not.toContain("/tirar");
       expect(state.hosted?.roll).toEqual(pendingRolls[0] ?? null);

@@ -115,12 +115,12 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
       const actor = state.party.find(({ id }) => id === entry.playerId)?.name ?? entry.playerId;
       const note = entry.kind === "dm" ? rollRequestNote(entry.text, actor) : undefined;
       if (note) {
-        events.push({ kind: "table_note", id: `dm-${entry.cursor}`, text: note });
+        events.push({ kind: "table_note", id: `dm-${entry.cursor}`, turn: entry.turn, text: note });
         continue;
       }
       events.push(entry.kind === "dm"
         ? { kind: "narration", id: `dm-${entry.cursor}`, turn: entry.turn, text: entry.text }
-        : { kind: "table_note", id: `table-${entry.cursor}`, text: entry.text });
+        : { kind: "table_note", id: `table-${entry.cursor}`, turn: entry.turn, text: entry.text });
     }
   };
   actions.forEach((action, index) => {

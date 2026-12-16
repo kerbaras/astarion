@@ -53,7 +53,8 @@ export function Feed({ feed, seats, isMine, onOpen, empty, footer }: Props) {
       <div className="feed" ref={scroller} onScroll={onScroll} role="log" aria-live="polite">
         {feed.length === 0 && empty}
         {feed.map((entry, index) => {
-          const divider = "turn" in entry && entry.kind !== "scene" && entry.turn > turn ? (turn = entry.turn) : 0;
+          const entryTurn = "turn" in entry && entry.kind !== "scene" ? entry.turn ?? 0 : 0;
+          const divider = entryTurn > turn ? (turn = entryTurn) : 0;
           return (
             <Fragment key={feedId(entry)}>
               {index === away && <div className="away-divider"><span>Mientras no estabas</span></div>}
