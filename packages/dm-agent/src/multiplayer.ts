@@ -55,10 +55,11 @@ type Entry = {
   recipients?: readonly string[];
 };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
-type InboxMessage = { id: string; playerId: string; text: string };
+type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
 type TableView = ReturnType<typeof d20Canon>;
 type Recovery = { digest: string; expires: number };
 type HostedCommandReceipt = { playerId: string; id: string; turn: number; digest: string };
+type AsideCommandReceipt = Pick<HostedCommandReceipt, "turn" | "digest">;
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean; runtime?: 1 | 2; topologyId?: string };
 type Checkpoint = {
   settings: Settings;
@@ -76,6 +77,7 @@ type Checkpoint = {
   retryFromCanon?: boolean;
   passed?: string[];
   receipts?: [string, Submission][];
+  asideCommandReceipts?: [string, AsideCommandReceipt][];
   recovery?: [string, Recovery][];
   revisions?: [string, number][];
 };
@@ -120,6 +122,7 @@ export class MultiplayerGame {
   #nextMessageId: number;
   readonly #passed: Set<string>;
   readonly #receipts: Map<string, Submission>;
+  readonly #asideCommandReceipts: Map<string, AsideCommandReceipt>;
   readonly #recovery: Map<string, Recovery>;
   readonly #revisions: Map<string, number>;
   readonly #seen = new Map<string, number>();
@@ -195,6 +198,7 @@ export class MultiplayerGame {
       }
       this.#passed = new Set(saved?.passed);
       this.#receipts = new Map(saved?.receipts);
+      this.#asideCommandReceipts = new Map(saved?.asideCommandReceipts);
       this.#recovery = new Map(saved?.recovery);
       this.#revisions = new Map(saved?.revisions);
       this.#actions = saved?.actions ?? [];
@@ -287,6 +291,7 @@ export class MultiplayerGame {
       deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
       ...(this.#retryFromCanon && { retryFromCanon: true }),
       passed: [...this.#passed], receipts: [...this.#receipts],
+      ...(this.#asideCommandReceipts.size && { asideCommandReceipts: [...this.#asideCommandReceipts] }),
       recovery: [...this.#recovery], revisions: [...this.#revisions],
     };
     const write = () => {
@@ -496,6 +501,7 @@ export class MultiplayerGame {
       manualRolls: this.#settings.manualRolls,
       freeFlow,
       canAct,
+      canAside: this.#canAside(view, player.id),
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
       panels: {
         scene: scene && { ...scene, options: canAct ? scene.options : [] },
@@ -530,7 +536,10 @@ export class MultiplayerGame {
     }
     const receipt = commandId ? { playerId: player.id, id: commandId, turn, digest } : undefined;
     const afterRoll = events.at(-1)?.seq ?? 0;
-    if (turn === this.#turn && this.#freeFlow(view, player.id) && !/^\/tirar(?:\s|$)/i.test(text)) {
+    const action = !/^\/tirar(?:\s|$)/i.test(text);
+    if (action && this.#canAside(view, player.id)) {
+      this.#recordAside(player.id, text, afterRoll, undefined, receipt);
+    } else if (action && turn === this.#turn && this.#freeFlow(view, player.id)) {
       this.#bufferAction(view, player.id, text, afterRoll, undefined, receipt);
     } else {
       this.#accept(view, player.id, turn, text, afterRoll, undefined, receipt);
@@ -538,6 +547,8 @@ export class MultiplayerGame {
   }
 
   #commandReceipt(playerId: string, commandId: string) {
+    const aside = this.#asideCommandReceipts.get(`${playerId}:${commandId}`);
+    if (aside) return { turn: aside.turn, input_digest: aside.digest };
     const read = (db: DatabaseSync) => db.prepare(
       "SELECT turn, input_digest FROM hosted_command_receipts WHERE player_id = ? AND command_id = ?",
     ).get(playerId, commandId);
@@ -583,6 +594,8 @@ export class MultiplayerGame {
       const afterRoll = events.at(-1)?.seq ?? 0;
       if (kind === "action" && this.#freeFlow(view, player.id)) {
         this.#bufferAction(view, player.id, input.text, afterRoll, { key, input });
+      } else if (kind === "action" && this.#canAside(view, player.id)) {
+        this.#recordAside(player.id, input.text, afterRoll, { key, input });
       } else {
         this.#accept(view, player.id, turn, text, afterRoll, { key, input });
       }
@@ -601,7 +614,32 @@ export class MultiplayerGame {
       && (this.#phase === "waiting" || this.#phase === "resolving");
   }
 
-  #bufferAction(view: TableView, playerId: string, text: string, afterRoll: number,
+  #canAside(view: TableView & { pendingRolls: { playerId: string }[] }, playerId: string) {
+    return this.#runtimeVersion === 2 && view.combat.active && playerId !== view.combat.currentActor
+      && !view.pendingRolls.some((roll) => roll.playerId === playerId)
+      && (this.#phase === "waiting" || this.#phase === "resolving");
+  }
+
+  #recordAside(playerId: string, text: string, afterRoll: number,
+    receipt?: { key: string; input: Submission }, commandReceipt?: HostedCommandReceipt) {
+    const commandKey = commandReceipt && `${playerId}:${commandReceipt.id}`;
+    this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
+    if (receipt) this.#receipts.set(receipt.key, receipt.input);
+    if (commandKey && commandReceipt) {
+      this.#asideCommandReceipts.set(commandKey, { turn: commandReceipt.turn, digest: commandReceipt.digest });
+    }
+    try {
+      this.#save();
+    } catch (error) {
+      this.#actions.pop();
+      if (receipt) this.#receipts.delete(receipt.key);
+      if (commandKey) this.#asideCommandReceipts.delete(commandKey);
+      throw error;
+    }
+    this.audit({ event: "table_aside", gameId: this.id, turn: this.#turn, playerId, text });
+  }
+
+  #bufferAction(view: TableView & { sceneId: string }, playerId: string, text: string, afterRoll: number,
     receipt?: { key: string; input: Submission }, commandReceipt?: HostedCommandReceipt) {
     const previousJournal = this.#journal;
     const priorDeadline = this.#deadline;
@@ -612,7 +650,9 @@ export class MultiplayerGame {
     if (!journal.suspendedRollId) this.#pending.set(playerId, text);
     const collectingDeadline = collecting ? (this.#deadline ??= Date.now() + this.#settings.timeoutMs) : null;
     if (collectingDeadline !== null) journal.deadline = collectingDeadline;
-    this.#inbox.push({ id: `m${this.#nextMessageId++}`, playerId, text });
+    const priorInbox = this.#inbox;
+    this.#inbox = priorInbox.filter((message) => message.playerId !== playerId || !message.carriedOver);
+    this.#inbox.push({ id: `m${this.#nextMessageId++}`, playerId, text, sceneId: view.sceneId, turn: this.#turn });
     this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
     if (receipt) this.#receipts.set(receipt.key, receipt.input);
     try {
@@ -620,7 +660,7 @@ export class MultiplayerGame {
     } catch (error) {
       if (receipt) this.#receipts.delete(receipt.key);
       this.#actions.pop();
-      this.#inbox.pop();
+      this.#inbox = priorInbox;
       this.#nextMessageId--;
       if (priorPending === undefined) this.#pending.delete(playerId);
       else this.#pending.set(playerId, priorPending);
@@ -858,7 +898,8 @@ export class MultiplayerGame {
 
   #closeTurn() {
     const journal = this.#journal!;
-    const view = this.#view();
+    const events = this.#store.read();
+    const view = this.#view(events);
     const ending = this.#ending(view, true);
     if (ending) {
       this.#say(ending.kind, ending.text);
@@ -874,10 +915,21 @@ export class MultiplayerGame {
     }
     this.#pending.clear();
     this.#passed.clear();
-    if (journal.inboxInputs?.length) {
+    if (this.#runtimeVersion === 2 && this.#inbox.length) {
+      const beatEvents = events.filter(({ seq, sessionId }) => seq > journal.startSeq && sessionId === this.id);
+      const sceneChanged = beatEvents.some(({ type }) => type === "scene_traveled" || type === "scene_entered");
+      const combatBoundary = beatEvents.some(({ type }) => type === "combat_started" || type === "combat_ended");
+      const eligible = new Set(view.party.filter(({ hp }) => hp > 0).map(({ id }) => id));
+      const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
       const chosen = journal.plan?.consumedInputIds;
-      const consumed = new Set(journal.inboxInputs.map(({ id }) => id).filter((id) => chosen === undefined || chosen.includes(id)));
-      this.#inbox = this.#inbox.filter(({ id }) => !consumed.has(id));
+      this.#inbox = this.#inbox.flatMap((message) => {
+        if (!eligible.has(message.playerId)
+          || ((sceneChanged || message.sceneId !== undefined) && message.sceneId !== view.sceneId)
+          || (combatBoundary && (message.turn ?? journal.turn) <= journal.turn)) return [];
+        if (!seen.has(message.id)) return [message];
+        if (message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
+        return [{ ...message, carriedOver: true }];
+      });
     }
     if (this.#phase === "waiting" && !view.combat.active && this.#inbox.length) {
       for (const { playerId, text } of this.#inbox) this.#pending.set(playerId, text);
@@ -1097,7 +1149,9 @@ export class MultiplayerGame {
 
     const inputs = [
       ...journal.inputs.map(([seat, text]) => ({ seat, text })),
-      ...(journal.inboxInputs ?? []).map(({ id, playerId: seat, text }) => ({ id, seat, text })),
+      ...(journal.inboxInputs ?? []).map(({ id, playerId: seat, text, carriedOver }) => ({
+        id, seat, text, ...(carriedOver && { carriedOver }),
+      })),
     ];
     const mustAdvance = Boolean(journal.timedOut || view.combat.active);
     if (!inputs.length) return "done";

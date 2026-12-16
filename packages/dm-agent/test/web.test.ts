@@ -135,6 +135,31 @@ test("the browser submits actions and passes without secure-context crypto APIs"
   assert.notEqual(page.submissions[0].inputId, page.submissions[1].inputId);
 });
 
+test("the browser keeps off-turn combat asides open after sending without enabling Pass", async () => {
+  const offTurn = { ...idle, eligible: ["hero_2"], combat: { monsters: [], currentActor: "hero_2" } };
+  const opening = { ...offTurn, canAside: true };
+  const next = "?after=0&afterRoll=4&afterAction=0";
+  const states = new Map<string, object>([["?after=0", opening], ["?after=0&afterRoll=0", opening]]);
+  const page = await openGame(states);
+  const ready = page.elements.get("#ready")!;
+  for (const [phase, text] of [["waiting", "¡Cuidado!"], ["resolving", "¡Atrás tuyo!"]]) {
+    states.set(next, { ...opening, phase });
+    await page.poll();
+    assert.equal(page.text.disabled, false);
+    assert.equal(ready.disabled, true);
+    page.text.value = text;
+    await page.elements.get("#action")!.submit();
+    assert.equal(page.text.disabled, false);
+    await ready.click();
+  }
+  assert.deepEqual(page.submissions.map(({ kind, turn, text }) => ({ kind, turn, text })), [
+    { kind: "action", turn: 1, text: "¡Cuidado!" }, { kind: "action", turn: 1, text: "¡Atrás tuyo!" },
+  ]);
+  states.set(next, offTurn);
+  await page.poll();
+  assert.equal(page.text.disabled, true);
+});
+
 test("the browser keeps the free-flow composer open after sending, when ready, and while resolving", async () => {
   const opening = { ...idle, freeFlow: true };
   const next = "?after=0&afterRoll=4&afterAction=0";

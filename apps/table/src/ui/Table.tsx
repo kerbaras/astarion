@@ -151,7 +151,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
 
   const actions = { onInfo: setInfo, onRoll: (preset: RollPreset) => setDice({ preset }), onUse: prefill };
   const dmSpeaking = voice.speakers.includes(DM_IDENTITY);
-  const hostedClosed = query || canAct ? null : "Esperá tu turno para actuar.";
+  const hostedClosed = query || canAct || hosted?.canAside ? null : "Esperá tu turno para actuar.";
   const sheetOpen = Boolean(dice || viewing || info || confirmLeave || hostedInput.answer !== null);
   const receiptText = hostedInput.receipt?.kind === "accepted" ? "Confirmado por la mesa."
     : hostedInput.receipt?.kind === "rejected" ? hostedInput.receipt.error : null;
