@@ -334,6 +334,26 @@ test("an unknown answer stays audible now but is not offered as a callback", (t)
   assert.ok(!outcome.callbacks.some(({ ref }) => ref === `callback:${first.outcome.beats[0].ref}`));
 });
 
+test("a grounded NPC answer suppresses a generic refusal but keeps a separate unknown question explicit", (t) => {
+  for (const dialogueKind of [undefined, "refusal_unknown"] as const) {
+    const { store, ctx } = setup(t);
+    const { outcome } = play(store, ctx, 1, [
+      { id: "fallback", kind: "talk", actor: "cai", span: "¿Cómo te llamás?", npcId: "guard", dialogueKind },
+      { id: "history", kind: "talk", actor: "bea", span: "¿Quién construyó el dique?", npcId: "guard", dialogueKind: "refusal_unknown" },
+      { id: "name", kind: "talk", actor: "ana", span: "¿Cómo te llamás?", npcId: "guard", dialogueKind: "identity" },
+    ]);
+    assert.deepEqual(outcome.beats.map(({ quote }) => quote), [
+      "No sé la respuesta a “¿Quién construyó el dique?”.",
+      "Me llamo Sereno.",
+    ]);
+    const draft = goodDraft(outcome);
+    draft.beats[0].text = "Sereno: «No sé la respuesta a “¿Quién construyó el dique?”.»";
+    assert.deepEqual(checkNarration(outcome, draft), []);
+    draft.beats[0].text = "Sereno: «No sé lo suficiente de eso para contestarte.»";
+    assert.notEqual(checkNarration(outcome, draft).length, 0);
+  }
+});
+
 test("an authored prop changes custody and the public outcome must show each handoff", (t) => {
   const campaign = kit();
   campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
