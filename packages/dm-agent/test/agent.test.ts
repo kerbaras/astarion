@@ -415,6 +415,101 @@ test("a solo combat opening preserves the recorded arrival and exploration prose
   assert.equal(narration, "Llegás a Puerta del Musgo. Avanzás entre las raíces húmedas. La reina te observa en silencio.");
 });
 
+test("Social seed 43: circling Bóveda de Raíces doesn't send the party to Encrucijada and back", async () => {
+  using log = disposableD20Log();
+  const script = new Script([
+    call("move_party", { locationId: "crossroads" }),
+    say("[[ana]] se mantiene alerta."),
+    call("move_party", { locationId: "southern_dungeon" }),
+    say("[[ana]] observa la pared."),
+    call("move_party", { locationId: "crossroads" }),
+    say("[[ana]] guía al grupo de vuelta a [[crossroads]]."),
+  ]);
+  const checked: object[] = [];
+  const model = withActionIntentCheck({
+    generate(system, messages, tools) {
+      if (system.startsWith("Comprobá si el grupo pidió viajar")) {
+        const message = messages[0];
+        assert.equal(message.role, "user");
+        checked.push(JSON.parse(message.text));
+        return Promise.resolve(say(checked.length === 1 ? "NO" : "SI"));
+      }
+      return script.generate(system, messages, tools);
+    },
+  });
+  const { agent, playerId } = startTextSession(log, model, 43);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, agent.context);
+  assert.equal(log.project().world.locations.get("southern_dungeon")?.name, "Bóveda de Raíces");
+  const before = log.read().length;
+  const jaz = "Si nadie sale, yo me sumo a la idea de Inés de rodear la Bóveda de Raíces, capaz encontramos algo más accesible por el otro lado. ¿Les parece si vamos todos juntos hacia el norte para darle la vuelta?";
+  await agent.turn({ actions: [{ playerId, text: jaz }] });
+  const flank = await agent.turn({ actions: [{ playerId, text: "Vamos en silencio por el flanco norte de la bóveda." }] });
+  assert.deepEqual(log.read().slice(before).filter(({ type }) => type === "party_moved"), []);
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
+  await agent.turn({ actions: [{ playerId, text: "Volvamos todos a Encrucijada." }] });
+  assert.equal(log.project().world.partyLocationId, "crossroads");
+  assert.deepEqual(checked, [
+    { from: { id: "southern_dungeon", name: "Bóveda de Raíces", x: 0, y: -8 },
+      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, partySize: 1, declarations: [jaz] },
+    { from: { id: "southern_dungeon", name: "Bóveda de Raíces", x: 0, y: -8 },
+      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, partySize: 1,
+      declarations: ["Volvamos todos a Encrucijada."], previousNarration: flank },
+  ]);
+});
+
+test("a lone hero's direction-only travel moves the party", async () => {
+  using log = disposableD20Log();
+  const script = new Script([
+    call("move_party", { locationId: "southern_dungeon" }),
+    say("llegás a [[southern_dungeon]]."),
+  ]);
+  const model = withActionIntentCheck({
+    generate(system, messages, tools) {
+      if (system.startsWith("Comprobá si el grupo pidió viajar")) {
+        const message = messages[0];
+        assert.equal(message.role, "user");
+        const { partySize, declarations } = JSON.parse(message.text);
+        return Promise.resolve(say(partySize === 1 && declarations[0] === "Voy al sur."
+          && system.includes("Si partySize es 1, el movimiento de ese héroe es el de todo el grupo.") ? "SI" : "NO"));
+      }
+      return script.generate(system, messages, tools);
+    },
+  });
+  const { agent, playerId } = startTextSession(log, model, 43);
+  await agent.turn({ playerId, mode: "exploracion", text: "Voy al sur." });
+  assert.equal(log.read().at(-1)?.type, "party_moved");
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
+});
+
+test("accepting the DM's prior travel offer moves the party to the offered destination", async () => {
+  using log = disposableD20Log();
+  const script = new Script([
+    say("[[ana]] ve el sendero. ¿van hacia [[southern_dungeon]]?"),
+    call("move_party", { locationId: "southern_dungeon" }),
+    say("[[ana]] guía al grupo a [[southern_dungeon]]."),
+  ]);
+  let offer: string;
+  const model = withActionIntentCheck({
+    generate(system, messages, tools) {
+      if (system.startsWith("Comprobá si el grupo pidió viajar")) {
+        const message = messages[0];
+        assert.equal(message.role, "user");
+        const { to, declarations, previousNarration } = JSON.parse(message.text);
+        return Promise.resolve(say(previousNarration === offer && declarations[0] === "Sí, vamos."
+          && to.id === "southern_dungeon" && system.includes("si el grupo acepta") ? "SI" : "NO"));
+      }
+      return script.generate(system, messages, tools);
+    },
+  });
+  const { agent, playerId } = startTextSession(log, model, 43);
+  offer = await agent.turn({ actions: [{ playerId, text: "¿A dónde podemos ir?" }] });
+  assert.match(offer, /¿Van hacia Bóveda de Raíces\?/);
+  assert.equal(log.project().world.partyLocationId, "crossroads");
+  await agent.turn({ actions: [{ playerId, text: "Sí, vamos." }] });
+  assert.equal(log.read().at(-1)?.type, "party_moved");
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
+});
+
 test("the DM cannot append canon after solo defeat, even within the same tool reply", async () => {
   using log = disposableD20Log();
   const model = new Script([]);

@@ -30,6 +30,7 @@ const instructions = `Sos quien dirige una aventura de rol. Narrá en español r
 El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
 Usá herramientas para proponer acciones y esperá sus resultados. No inventes tiradas, resultados ni cambios de estado.
 Si el jugador dice que va a otro lugar conectado, usá move_party primero, antes de proponer acciones ahí.
+Rodear o explorar el lugar actual es movimiento local, incluso si el grupo indica un rumbo: resolvelo ahí o explicá el límite sin usar move_party.
 En el mapa, un valor y menor queda más al sur. No confundas una pregunta por el camino con una orden de moverse.
 No cambies el mapa ni las actitudes de las facciones. Si hubo una muerte confirmada por el árbitro, registrala con kill_npc.
 Para inventar un PNJ con nombre o un detalle con nombre de un lugar, primero usá declare_fact.
@@ -78,7 +79,7 @@ const label = z.string().trim().min(1).max(80);
 const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
 const catalog = {
   look_up: tool(z.strictObject({ id }), "Consultá una entidad, una tabla o una misión por su ID."),
-  move_party: tool(z.strictObject({ locationId: id }), "Mové el grupo a una ubicación canónica conectada."),
+  move_party: tool(z.strictObject({ locationId: id }), "Viajá con el grupo a otro lugar canónico conectado, solo si lo pidieron. No sirve para moverse dentro del lugar actual."),
   declare_fact: tool(z.strictObject({ id, name: label, kind: z.enum(["npc", "place_detail"]), locationId: id }),
     "Declaración aditiva: registrá un PNJ o detalle con un nombre nuevo en la ubicación actual."),
   kill_npc: tool(z.strictObject({ npcId: id }), "Registrá una muerte ya confirmada por el árbitro. No resuelve ataques."),
@@ -253,6 +254,9 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
   if (/no podés viajar durante un combate/i.test(error)) {
     return advice("El enfrentamiento impide que el grupo se marche.", "Podés buscar una posición segura acá.");
   }
+  if (error === travelIntentMismatch) {
+    return "El grupo sigue en el lugar actual. Resolvé la exploración ahí o explicá el límite sin cambiar de ubicación.";
+  }
   if (/no hay un combate activo para esquivar/i.test(error)) {
     return advice("No hay ningún ataque que esquivar.", "Podés mantenerte alerta.");
   }
@@ -263,6 +267,7 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
 }
 
 const noOpening = "No encontrás una oportunidad para esa maniobra";
+const travelIntentMismatch = "Las declaraciones no confirmaron ese viaje del grupo.";
 const otherTactic = "intentar otra táctica";
 const isUnexplainedRefusal = (obstacle: string) => obstacle.startsWith(noOpening);
 const echoesUnexplainedRefusal = (text: string) =>
@@ -599,6 +604,32 @@ export class DmAgent {
     const mapLocations = [...world.locations.values()];
     const startLocationId = world.partyLocationId;
     let partyLocation = startLocationId;
+    const travelDecisions = new Map<string, boolean>();
+    const declarations = addressed ? [addressed.text] : (actions ?? []).map(({ text }) => text);
+    const checkTravelIntent = async (call: ToolCall) => {
+      const args = catalog.move_party.schema.safeParse(call.args);
+      if (!args.success) return true;
+      if (openingTargets.size || (d20 && combatNow().combat.active)) return true;
+      const { locationId } = args.data;
+      if (partyLocation === locationId) return false;
+      const from = partyLocation && world.locations.get(partyLocation);
+      const to = world.locations.get(locationId);
+      if (!this.model.verifyTravelIntent || !from || !to
+        || !state.run.travel.some((edge) => edge.from === from.id && edge.to === to.id)) return true;
+      const key = JSON.stringify([from.id, to.id]);
+      const cached = travelDecisions.get(key);
+      if (cached !== undefined) return cached;
+      const endpoint = ({ id, name, x, y }: typeof from) => ({ id, name, x, y });
+      let matches = false;
+      try {
+        matches = (await withModelRole("travel-intent", () => this.model.verifyTravelIntent!({
+          from: endpoint(from), to: endpoint(to), partySize: state.party.size, declarations,
+          previousNarration: this.#previousNarration,
+        }))) === true;
+      } catch { /* No confirmes un viaje sin verificar el destino. */ }
+      travelDecisions.set(key, matches);
+      return matches;
+    };
     const checkTravel = (draft: string) => checkTravelNarration(draft, mapLocations, committedTravel, startLocationId);
     const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
@@ -1117,6 +1148,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
               result = { ok: false, error: "El jugador eligió no moverse" };
             } else if (openingTargets.size && call.name === "move_party") {
               result = { ok: false, error: "No podés viajar durante un combate activo" };
+            } else if (call.name === "move_party" && !(await checkTravelIntent(call))) {
+              result = { ok: false, error: travelIntentMismatch };
             } else if (actions && d20 && !canon20?.combat.active) {
               const attack = call.name === "attack" ? combatTools.attack.schema.safeParse(call.args).data : undefined;
               const skill = call.name === "use_skill" ? combatTools.use_skill.schema.safeParse(call.args).data : undefined;
