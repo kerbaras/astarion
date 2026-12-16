@@ -765,14 +765,18 @@ function partyDeparture(
   if (!route) return undefined;
   const sheets = projectCharacterSheets(state);
   const declarers = submittingSeats.size > 0 ? submittingSeats : new Set(plan.intents.map(({ actor }) => actor));
+  const stays = new Set(results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor));
   const undecided = [...declarers].filter((seat) => {
     const hero = sheets.get(seat);
-    return seat !== intent.actor && hero && hero.hp > 0 && !hero.caido
-      && !plan.intents.some((other) => other.actor === seat && headingThere(other)
-        && (!other.routeId || other.routeId === route.id));
+    if (seat === intent.actor || !hero || hero.hp <= 0 || hero.caido) return false;
+    const travel = plan.intents.filter((other) => other.actor === seat && other.kind === "travel");
+    const consent = travel.length
+      ? travel.some((other) => headingThere(other) && (!other.routeId || other.routeId === route.id))
+      : plan.heldDepartures?.some((other) => other.actor === seat && other.routeId === route.id);
+    return stays.has(seat) || !consent;
   });
   if (!undecided.length) return undefined;
-  if (results.some(({ kind, status, actor }) => kind === "stay" && status === "applied" && undecided.includes(actor))) {
+  if (undecided.some((actor) => stays.has(actor))) {
     return {
       intentId: intent.id,
       kind: intent.kind,
@@ -800,6 +804,7 @@ function partyDeparture(
         ? `rumbo a ${sceneName}, pero ${undecidedNames} ${plural ? "eligen" : "elige"} otro camino`
         : `rumbo a ${sceneName}, falta saber si ${undecidedNames} ${plural ? "van" : "va"} también`,
       alternatives: [leader, ...otherWay.map((id) => sheets.get(id)!.name)].map((name) => `Ir con ${name} hacia ${sceneName}`),
+      waitingFor: undecided,
     },
     spentAction: false,
   };

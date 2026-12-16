@@ -1085,7 +1085,7 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
   const sheets = projectCharacterSheets(state);
   const declarers = new Set(execution.plan.inputs.map(({ seat }) => seat));
   const seats = declarers.size > 0 ? declarers : new Set(execution.plan.intents.map(({ actor }) => actor));
-  const undecided = [...seats].filter((seat) => {
+  const undecided = held.rejection.waitingFor ?? [...seats].filter((seat) => {
     const hero = sheets.get(seat);
     return seat !== held.actor && hero && hero.hp > 0 && !hero.caido
       && !execution.plan.intents.some((other) => other.actor === seat && other.kind === "travel"

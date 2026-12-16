@@ -1227,7 +1227,7 @@ export class MultiplayerGame {
           events,
           inputs,
           mustAdvance,
-          heldDepartures: previous?.plan ? heldDepartures(previous.plan, previous.planResults ?? []) : [],
+          heldDepartures: previous?.plan ? heldDepartures(previous.plan, previous.planResults ?? [], state, this.id) : [],
           clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
         });
       } catch (error) {

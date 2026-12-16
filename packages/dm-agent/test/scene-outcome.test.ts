@@ -1497,10 +1497,12 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
   const path = join(dir, "game.sqlite");
   const sessionId = "beats";
   const seen: BeatContext[] = [];
+  const outcomes: SceneOutcome[] = [];
   const model: DmModel = {
     async generate(_system, messages, tools) {
       const payload = JSON.parse((messages[0] as { text: string }).text);
       if (!tools.some(({ name }) => name === "submit_turn_plan")) {
+        outcomes.push(payload);
         await beforeNarrating?.();
         return { text: JSON.stringify(goodDraft(payload)) };
       }
@@ -1517,7 +1519,7 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     rmSync(dir, { recursive: true, force: true });
   });
   return {
-    seen, state, path, sessionId,
+    seen, outcomes, state, path, sessionId,
     join: (name: string) => game.join(name, "guerrero").token,
     action: (token: string, inputId: string, text: string, turn = state().turn) => game.message(token, { kind: "action", turn, inputId, text }),
     submit: (token: string, text: string, commandId: string) => game.submit(token, state().turn, text, commandId),
@@ -1793,6 +1795,36 @@ test("standalone cheers cannot give travel consent, but explicit follow-ups can"
   table.action(noa, "follow", "Voy a la sala con el grupo.");
   await table.until(({ turn }) => turn === 3);
   assert.equal(table.state().sceneId, "inside");
+});
+
+test("hosted route consent counts from any seat and is not asked for again", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.filter(({ text }) => text.startsWith("Voy")).map(({ seat, text }) =>
+      ({ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" })),
+  }), 3);
+  const mara = table.join("Mara");
+  const ivo = table.join("Ivo");
+  const noa = table.join("Noa");
+  const beat = (maraText: string, ivoText: string, noaText: string) => {
+    table.action(mara, `mara-${table.state().turn}`, maraText);
+    table.action(ivo, `ivo-${table.state().turn}`, ivoText);
+    table.action(noa, `noa-${table.state().turn}`, noaText);
+  };
+  beat("Voy hacia la sala de cadenas.", "Voy con Mara.", "Escucho.");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
+  assert.match(table.outcomes[0].invitation?.question ?? "", /¿Van con Mara/u);
+  await table.restart();
+
+  beat("Me ajusto la capa.", "Voy hacia la sala de cadenas, ya lo dije.", "Escucho el agua.");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.outcomes[1].invitation?.addressedTo, "Noa");
+  assert.match(table.outcomes[1].invitation?.question ?? "", /¿Van con Ivo/u);
+
+  beat("Miro mi farol.", "Me ajusto la capa.", "Voy con Ivo.");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "inside");
+  assert.doesNotMatch(table.outcomes[2].invitation?.question ?? "", /¿Van con/u);
 });
 
 test("an explicit empty selection defers actions and clarifications without losing buffered replies", async (t) => {
