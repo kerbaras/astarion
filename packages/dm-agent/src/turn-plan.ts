@@ -554,6 +554,7 @@ function clarificationIntentProblem(
   intent: TurnPlanIntent,
   context: PlanContext,
   state: Projection,
+  sessionId: string,
 ): string | undefined {
   const { scene, combat, party } = context;
   const monsters = combat.monsters ?? [];
@@ -677,8 +678,19 @@ function clarificationIntentProblem(
     }
     case "flee": {
       const exitId = intent.exitId ?? intent.routeId;
-      if (!combat.active || !exitId || !scene?.reachableExits.some(({ id }) => id === exitId)) {
+      if (!combat.active || !exitId || !scene) {
         return `La opción «${label}» requiere combate activo y una salida conectada para huir.`;
+      }
+      const visits = state.sceneWorld?.visits.get(sessionId) ?? [];
+      const projected = projectScene(state, sessionId);
+      const exit = projected?.reachableExits.find((route) => route.id === exitId
+        && (route.method === "travel" || visits.some((visit) => visit.routeId === route.id)));
+      if (!exit) {
+        return `La opción «${label}» apunta a una salida (${exitId}) no disponible para huir desde esta escena.`;
+      }
+      const blockedBy = monsters.find((monster) => monster.hp > 0 && monster.escapeRestriction?.exitIds.includes(exitId));
+      if (blockedBy) {
+        return `La opción «${label}» apunta a una salida bloqueada por ${blockedBy.name}.`;
       }
       return undefined;
     }
@@ -734,6 +746,7 @@ function validateClarification(
   inputs: readonly { seat: string; text: string }[],
   context: PlanContext,
   state: Projection,
+  sessionId: string,
 ): string | undefined {
   if (!/^¿[^¿?]+\?$/u.test(clarification.question)) {
     return "La aclaración debe ser una sola pregunta dentro de la ficción, sin preámbulo.";
@@ -752,7 +765,7 @@ function validateClarification(
     if (intent.dependsOn?.length || intent.fallbackFor) {
       return `La opción «${label}» debe ser una acción independiente (sin dependsOn ni fallbackFor).`;
     }
-    const problem = clarificationIntentProblem(label, intent, context, state);
+    const problem = clarificationIntentProblem(label, intent, context, state, sessionId);
     if (problem) return problem;
     const sig = optionSignature(intent);
     if (seen.has(sig)) {
@@ -821,7 +834,7 @@ export async function planTurn(
     const parsed = turnPlanDraftSchema.safeParse(raw);
     const problem = parsed.success
       ? (parsed.data.clarification
-        ? validateClarification(parsed.data.clarification, parsed.data.intents, params.inputs, context, params.state)
+        ? validateClarification(parsed.data.clarification, parsed.data.intents, params.inputs, context, params.state, params.sessionId)
         : undefined)
         ?? droppedIndependentInspection(params.inputs, parsed.data.intents, parsed.data.clarification, context.scene)
         ?? competingFeatureAction(parsed.data.intents, context.scene)

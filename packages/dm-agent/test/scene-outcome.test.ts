@@ -1171,3 +1171,54 @@ test("check-gated feature transitions are rejected as direct clarification actio
   assert.equal(execution.results[0]?.status, "applied");
   assert.doesNotMatch(execution.results[0]?.summary ?? "", /encender el farol/i);
 });
+
+test("planTurn rejects flee clarification options targeting unvisited non-travel routes", async (t) => {
+  const campaign = kit();
+  campaign.kit.topologies[0].routes.push({
+    id: "combat_portal", from: "yard", to: "inside", method: "combat", npcId: "guard", requires: [],
+  });
+  const { store, ctx } = setup(t, campaign);
+  // Open combat against guard so combat.active is true
+  executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)?.seq ?? 0,
+    inputs: [{ seat: "ana", text: "Ataco al Sereno" }],
+    intents: [{ id: "atk1", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" }],
+  }, store, ctx);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      if (calls === 1) {
+        return {
+          calls: [{
+            id: "plan", name: "submit_turn_plan", args: {
+              intents: [],
+              clarification: {
+                seat: "ana", question: "¿Por dónde huís?",
+                options: [
+                  { label: "Por el portal", intent: { id: "o1", kind: "flee", actor: "ana", span: "Huyo por el portal", exitId: "combat_portal" } },
+                  { label: "Por el camino", intent: { id: "o2", kind: "flee", actor: "ana", span: "Huyo por el camino", exitId: "walk" } },
+                ],
+              },
+            },
+          }],
+        };
+      }
+      return {
+        calls: [{
+          id: "plan", name: "submit_turn_plan", args: {
+            intents: [{ id: "f1", kind: "flee", actor: "ana", span: "Huyo por el camino", exitId: "walk" }],
+          },
+        }],
+      };
+    },
+  };
+  const planned = await planTurn(model, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state, events,
+    inputs: [{ seat: "ana", text: "Salgo corriendo de acá" }],
+  });
+  assert.equal(calls, 2);
+  assert.equal(planned.intents[0]?.exitId, "walk");
+});
