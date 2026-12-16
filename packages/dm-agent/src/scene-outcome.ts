@@ -201,7 +201,7 @@ function invitationFor(state: Projection, sessionId: string): SceneOutcome["invi
     ...[...scene.features.values()].flatMap(({ id, state: current, transitions }) =>
       (transitions ?? []).filter(({ from }) => from === current).map((transition) =>
         checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
-    ...[...scene.npcs.values()].map(({ name }) => `Hablar con ${name}`),
+    ...[...scene.npcs.values()].filter(({ disposition }) => disposition !== DEFEATED).map(({ name }) => `Hablar con ${name}`),
   ];
   return { question: scene.question, choices: choices.slice(0, 4) };
 }

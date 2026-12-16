@@ -703,8 +703,9 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   assert.equal(projectScene(final, ctx.sessionId)?.npcs.get("guard")?.disposition, "defeated");
   assert.equal(replay(store.read(), "pinned").seq, final.seq);
 
-  const facts = buildSceneOutcome({ events: store.read(), state: final, sessionId: ctx.sessionId, execution: executions.at(-1)!, delivered: [] })
-    .beats.map(({ fact }) => fact).join(" ");
+  const outcome = buildSceneOutcome({ events: store.read(), state: final, sessionId: ctx.sessionId, execution: executions.at(-1)!, delivered: [] });
+  const facts = outcome.beats.map(({ fact }) => fact).join(" ");
+  assert.equal(outcome.invitation?.choices.includes("Hablar con Sereno"), false);
   assert.match(facts, /Ana gana 25 XP/);
   assert.match(facts, /Sereno queda fuera de combate/);
   assert.match(facts, /El combate termina: el grupo vence/);
