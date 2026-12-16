@@ -554,33 +554,25 @@ test("a contested feature transition goes back to the planner before the helper 
   assert.match(seen[1], /maniobra|transici[oó]n/iu);
 });
 
-async function assertHelperDoesNotClaimTransition(t: TestContext, helperText: string, helperSpan = helperText) {
+test("Bea gets credit for the feature transition while Ana supports her", async (t) => {
   const { store, ctx } = setup(t);
-  const inputs = [{ seat: "ana", text: helperText },
+  const inputs = [{ seat: "ana", text: "Te sostengo la luz mientras Bea enciende el farol" },
     { seat: "bea", text: "Enciendo el farol" }];
-  const intents = inputs.map(({ seat, text }) => ({
-    id: seat, actor: seat, span: seat === "ana" ? helperSpan : text, kind: "interact", featureId: "lantern", transitionId: "light",
-  }));
-  let calls = 0;
+  const intents: TurnPlanIntent[] = [
+    { id: "steady", actor: "ana", span: inputs[0].text, kind: "support", supportAction: "assist" },
+    { id: "light", actor: "bea", span: inputs[1].text, kind: "interact", featureId: "lantern", transitionId: "light" },
+  ];
   const model: DmModel = {
     async generate() {
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: ++calls === 1 ? intents : intents.slice(1) } }] };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
     },
   };
   const events = store.read();
   const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
-  executeTurnPlan(planned, store, ctx);
+  const { results } = executeTurnPlan(planned, store, ctx);
+  assert.deepEqual(results.map(({ actor, kind, status }) => [actor, kind, status]),
+    [["ana", "support", "applied"], ["bea", "interact", "applied"]]);
   assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned" ? [event.payload.cause.sourceId] : []), ["bea"]);
-}
-
-test("an explicit interact cannot let a helper take another hero's declared transition", async (t) => {
-  await assertHelperDoesNotClaimTransition(t, "Te sostengo la luz mientras Bea enciende el farol");
-});
-
-test("a named ally or a quoted support clause does not count as an independent transition attempt", async (t) => {
-  await t.test("named ally", (t) => assertHelperDoesNotClaimTransition(t, "Bea enciende el farol"));
-  await t.test("support clause", (t) =>
-    assertHelperDoesNotClaimTransition(t, "Te sostengo la luz para que enciendas el farol", "enciendas el farol"));
 });
 
 function gateKit() {
@@ -683,7 +675,12 @@ test("the planner lets two declared attempts at the available seal inversion rea
 });
 
 test("duplicate seal attempts do not require a particular Spanish verb form", async (t) => {
-  for (const text of ["Invierto el pulso del sello", "Voy a invertir el pulso", "Mirá, invierto el pulso del sello"]) {
+  for (const text of [
+    "Invierto el pulso del sello",
+    "Voy a invertir el pulso",
+    "Mirá, invierto el pulso del sello",
+    "Invierto el pulso para que el portal se estabilice",
+  ]) {
     await t.test(text, (t) => assertSharedSealInversion(t, text));
   }
 });

@@ -264,7 +264,7 @@ Reglas estrictas:
   - Si varios héroes ayudan en la misma prueba, agregá un intent help para cada uno y una sola prueba para quien la lidera; la Ventaja no se acumula.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - combat.movementSpent indica que currentActor ya usó el movimiento de su turno de iniciativa. Si insiste en moverse, registrá lo que pidió para que el motor le explique el límite; no inventes una acción ni descartes otra acción independiente que sí declaró.
-- Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource para la maniobra improvisada. Asigná la transición al héroe que declara hacer la maniobra concreta; una intención general de ayudar o lograr el mismo objetivo no equivale a esa maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
+- Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource para la maniobra improvisada. Asigná la transición al héroe que declara hacer la maniobra concreta. Pedirle a otro héroe que la haga ("Ivo, invertí el pulso"), apoyarlo o compartir su objetivo no es hacer la maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
 - Si varios héroes declaran hacer por su cuenta la misma maniobra directa disponible sin prueba, conservá los intentos kind:"interact" con el mismo transitionId explícito. El motor aplica el cambio una sola vez; no inventes otro paso ni una aclaración.
 - Ambigüedad genuina: usá clarification SOLO cuando una declaración tenga 2-4 lecturas distintas y TODAS sean ejecutables ahora mismo en canon. Cada entrada de options lleva { label, intent } con un intent distinto y ejecutable para ese seat (PNJ presente y no derrotado, transición cuyo from coincida con feature.state, prueba disponible, salida con open:true, objetivo existente). Si solo una lectura es ejecutable ahora (p. ej. una compuerta trabada solo admite calzar el pasador, no levantarla), ejecutala directamente sin preguntar. No inventes alternativas que el jugador no mencionó, ni pidas aclaración para un seat que ya viaja a otra escena en este turno. La mesa lee question y los label textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones e inspecciones independientes y claras del turno, incluso de otros seats y otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
@@ -543,16 +543,8 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
   return JSON.parse(fenced);
 }
 
-function independentTransitionSpan(input: string, span: string, otherHeroes: readonly string[]): boolean {
-  if (/\b(?:mientras|para\s+que)\b/iu.test(span)) return false;
-  const declaration = span.replace(/^[¿¡]+/u, "").toLowerCase().replace(/\s+/gu, " ");
-  if (otherHeroes.some((name) => declaration.startsWith(`${name.toLowerCase()} `))) return false;
-  return [...input.matchAll(/(?:^|[.!?;\n])\s*/gu)].some(({ 0: boundary, index }) =>
-    input.startsWith(span, index + boundary.length));
-}
-
 function competingFeatureAction(
-  intents: readonly TurnPlanIntent[], { scene, party }: PlanContext, inputs: readonly TurnPlan["inputs"][number][],
+  intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], inputs: readonly TurnPlan["inputs"][number][],
 ) {
   type Branch = { applied: Set<string>; rejected: Map<string, readonly RejectionCode[] | undefined> };
   const branches = new Map<string, Branch>();
@@ -581,8 +573,7 @@ function competingFeatureAction(
     if (!transitionId) continue;
     const direct = intent.kind === "interact" && applied.size === 1 && rejected.size === 0
       && available.some(({ id, requiresCheck }) => id === explicitId && !requiresCheck)
-      && inputs.some(({ seat, text }) => seat === intent.actor && independentTransitionSpan(text, intent.span,
-        party.filter(({ id }) => id !== seat).map(({ name }) => name)));
+      && inputs.some(({ seat, text }) => seat === intent.actor && text.includes(intent.span));
     const key = JSON.stringify([feature.id, transitionId]);
     const matching = claims.get(key) ?? [];
     for (const { intent: prior, direct: priorDirect } of matching) {
@@ -950,7 +941,7 @@ export async function planTurn(
           ? validateClarification(clarification, intents, beatInputs, context, params.state, params.sessionId)
           : undefined)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
-          ?? competingFeatureAction(intents, context, beatInputs);
+          ?? competingFeatureAction(intents, context.scene, beatInputs);
       }
     }
     if (parsed.success && !problem) {
