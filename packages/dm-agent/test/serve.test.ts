@@ -24,10 +24,10 @@ function tempGameDir() {
 }
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false,
-  existingDir?: string) {
+  existingDir?: string, seed = 42) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { dataDir, seed: 42, timeoutMs, hostToken, manualRolls, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, audit: (event) => {
     audit.push(event);
     auditWrite?.();
   } });
@@ -943,6 +943,56 @@ test("combat narration leaves monster decisions to the DM and addresses the next
     prompts: prompts.map(({ expected }) => expected),
     monsterAttack: true,
   });
+});
+
+test("seed 44: the hosted table hands off to Mira once even when the narrator addresses her", async (t) => {
+  const drafts = [
+    ["las sombras tiemblan. [[hero_3]], es tu turno.", "Las sombras tiemblan."],
+    ["es tu turno, mira.", undefined],
+    ["el aire se enfría.\n\nle toca a [[hero_3]].", "El aire se enfría."],
+    ["le toca a la cuerda soportar todo el peso.", "Le toca a la cuerda soportar todo el peso."],
+    ["¿listos? [[hero_3]], es tu turno.", undefined],
+  ] as const;
+  let prose = "";
+  const { create } = await setup(t, {
+    async generate(_system, messages) {
+      const prompt = (messages[0] as { text: string }).text;
+      if (!prompt.startsWith("{")) return { text: prose };
+      const { actions } = JSON.parse(prompt);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "hero_3", "queen"] } },
+      ] };
+      if (actions) return { text: "[[hero_1]], [[hero_2]] y [[hero_3]] entran al calabozo." };
+      return { text: prose };
+    },
+  }, 2_000, undefined, false, undefined, 44);
+  const game = await create(3);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  const mira = await game.join("Mira", "sanador");
+  const seats = [tomas, lena, mira];
+  await game.act(1, "Voy al sur y desafío a la reina.", tomas.token);
+  await game.act(1, "Lo sigo.", lena.token);
+  await game.act(1, "Voy con ellos.", mira.token);
+  let state = await poll(() => game.state(), ({ turn }) => turn === 2);
+  for (const [draft, expected] of drafts) {
+    for (let step = 0; step < seats.length; step++) {
+      const { currentActor, initiative } = state.combat;
+      const order = initiative.filter((id: string) => seats.some(({ playerId }) => playerId === id));
+      const next = order[(order.indexOf(currentActor) + 1) % order.length];
+      prose = next === mira.playerId ? draft : "la tensión crece.";
+      const seat = seats.find(({ playerId }) => playerId === currentActor)!;
+      const { cursor, turn } = state;
+      await game.act(turn, "Espero.", seat.token);
+      state = await poll(() => game.state(cursor), (current) => current.turn === turn + 1);
+      if (state.combat.currentActor === mira.playerId) break;
+    }
+    assert.equal(state.combat.currentActor, mira.playerId);
+    const lines = state.narration.map(({ text }: { text: string }) => text);
+    assert.deepEqual(lines.filter((text: string) => /es tu turno|le toca a Mira|¿Qué hacés, Mira\?/iu.test(text)), ["¿Qué hacés, Mira?"]);
+    if (expected) assert.ok(lines.includes(expected));
+  }
 });
 
 test("Mira backs away from the Druid Queen even when the model would move her closer", async (t) => {
