@@ -8,7 +8,7 @@ type Turn = Extract<DirectorCommand, { type: "complete_exploration_turn" }>;
 type SessionDirector = {
   paused: boolean;
   lastTurn: number;
-  scenes: Map<string, { stalled: number; lastTurnSeq: number }>;
+  scenes: Map<string, { stalled: number; progressCursor: number }>;
   spotlight: Map<string, { actions: number; invitations: number; declined: boolean }>;
   invitation?: { sceneId: string; playerId: string };
 };
@@ -39,7 +39,7 @@ function planTurn(state: Projection, sessionId: string, turn: Omit<Turn, "type">
   }
 
   const prior = director.scenes.get(sceneId);
-  const progress = Math.max(scene.progressSeq, scene.sessionProgress.get(sessionId) ?? 0) > (prior?.lastTurnSeq ?? 0);
+  const progress = Math.max(scene.progressSeq, scene.sessionProgress.get(sessionId) ?? 0) > (prior?.progressCursor ?? 0);
   const engaged = actedIds.length > 0;
   const tick = !director.paused && engaged;
   const stalled = progress ? 0 : (prior?.stalled ?? 0) + Number(tick);
@@ -135,7 +135,7 @@ export function applyDirectorEvent(state: Projection, event: DirectorEvent) {
         delete director.invitation;
       }
       director.lastTurn = turn;
-      director.scenes.set(sceneId, { stalled, lastTurnSeq: seq });
+      director.scenes.set(sceneId, { stalled, progressCursor: seq });
       state.nextDrawIndex += rng.length;
       break;
     }

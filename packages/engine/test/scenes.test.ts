@@ -505,6 +505,9 @@ function directorFixture() {
     { id: "footsteps", kind: "advance_clock", clockId: "alarm" },
     { id: "approach", kind: "advance_clock", clockId: "alarm" },
   ];
+  campaign.kit.topologies[0].scenes[1].pressureMoves = [
+    { id: "water", kind: "cue", cue: "Water laps against the steps" },
+  ];
   const log = new SqliteCanonLog(":memory:");
   const record = (command: Command, eventContext = context) => log.record(command, eventContext);
   return {
@@ -596,6 +599,20 @@ test("Director counts first clue disclosure per session, even for the same seat"
   assert.equal(turn(2).rng.length, 0);
   assert.equal(turn(3).rng.length, 0);
   assert.equal(turn(4).rng.length, 1);
+});
+
+test("Director counts both stalled turns after taking a new route into a scene", (t) => {
+  const { log, start, record, turn } = directorFixture();
+  t.after(() => log.close());
+  start();
+  turn(1);
+  record({ type: "enter_scene", sceneId: "inside", routeId: "talk", cause });
+  const insideTurn = (id: number) => record({ type: "complete_exploration_turn", sceneId: "inside", turn: id,
+    seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+  assert.deepEqual(insideTurn(2).rng, []);
+  assert.deepEqual(insideTurn(3).rng, [{ index: 0, bound: 1, value: 1 }]);
+  assert.deepEqual(projectScene(log.project(), context.sessionId)?.pressureCues.map(({ cue }) => cue),
+    ["Water laps against the steps"]);
 });
 
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {

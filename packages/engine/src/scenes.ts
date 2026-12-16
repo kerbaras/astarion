@@ -234,8 +234,8 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
           throw new Error(`Route ${routeId} is not a reachable exit from ${last.sceneId} to ${destinationId}`);
         }
         if (!visits.some((visit) => visit.routeId === routeId)) {
-          world.scenes.get(last.sceneId)!.progressSeq = seq;
-          scene.progressSeq = seq;
+          director?.scenes.set(last.sceneId, { stalled: 0, progressCursor: seq });
+          director?.scenes.set(sceneId, { stalled: 0, progressCursor: seq });
         }
       } else if (last.sceneId !== sceneId || !last.exited) {
         throw new Error("Scene entry requires a reachable exit or re-entry into the last exited scene");
