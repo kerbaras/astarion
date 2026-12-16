@@ -224,6 +224,11 @@ test("a narrator's generic invitation does not mark an unspoken feature option d
   const named = await narrateSceneOutcome(narratorReturning(namedDraft).model, outcome, []);
   assert.equal(named.fallback, false);
 
+  const next = play(store, ctx, 2, [
+    { id: "watch-again", kind: "support", actor: "ana", span: "Sigo vigilando", supportAction: "watch" },
+  ], named.motifIds).outcome;
+  assert.deepEqual(next.invitation?.choices, outcome.invitation?.choices.filter((choice) => choice !== "Encender el farol"));
+
   const inspect = (delivered: string[]) => play(store, ctx, 2, [
     { id: "look", kind: "move_local", actor: "ana", span: "Reviso el farol", targetId: "lantern" },
   ], delivered).outcome;

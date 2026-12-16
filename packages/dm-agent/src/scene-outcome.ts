@@ -842,7 +842,11 @@ export function buildSceneOutcome(params: {
   const departure = departureInvitation(execution, state, nameOf);
   const baseInvitation = ending || execution.pendingRoll ? null : departure
     ?? (execution.plan.clarification ? null : invitationFor(state, sessionId, blocked));
-  const choices = baseInvitation?.choices.filter((choice) => ![...guidance.values()].includes(choice));
+  const featureChoices = !departure && baseInvitation ? [...scene?.features.values() ?? []].flatMap((feature) =>
+    (feature.transitions ?? []).filter(({ from, action }) => from === feature.state && baseInvitation.choices.includes(action))
+      .map(({ id, action }) => ({ choice: action, key: guidanceKey(feature, id) }))) : [];
+  const heardChoices = new Set([...guidance.values(), ...featureChoices.filter(({ key }) => deliveredKeys.has(key)).map(({ choice }) => choice)]);
+  const choices = baseInvitation?.choices.filter((choice) => !heardChoices.has(choice));
   const invitationKey = baseInvitation && !departure && scene && [...scene.features.values()].some(({ state, transitions }) =>
     transitions?.some(({ from }) => from === state))
     ? `invitation:${JSON.stringify([sceneVisit, baseInvitation.question, baseInvitation.choices])}`
@@ -852,9 +856,7 @@ export function buildSceneOutcome(params: {
     ? addressedTo ? { question: "¿Qué hacés ahora?", choices: [], addressedTo }
       : beats.length ? null : { question: "¿Qué quieren hacer ahora?", choices: [] }
     : { ...baseInvitation, choices: choices ?? [], ...(addressedTo && { addressedTo }) };
-  const invitationGuidance = !departure && invitation && [...scene?.features.values() ?? []].flatMap((feature) =>
-    (feature.transitions ?? []).filter(({ from, action }) => from === feature.state && invitation.choices.includes(action))
-      .map(({ id, action }) => ({ choice: action, key: guidanceKey(feature, id) })));
+  const invitationGuidance = featureChoices.filter(({ choice }) => invitation?.choices.includes(choice));
   return {
     scene: scene ? { name: scene.name, question: scene.question, ...(scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
     party: sheets.map(({ name }) => name),
@@ -866,7 +868,7 @@ export function buildSceneOutcome(params: {
     invitation,
     ...(invitationKey && { invitationKey }),
     ...(guidance.size && { guidanceKeys: [...guidance.keys()] }),
-    ...(invitationGuidance && invitationGuidance.length && { invitationGuidance }),
+    ...(invitationGuidance.length && { invitationGuidance }),
   };
 }
 
