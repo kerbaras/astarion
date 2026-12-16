@@ -76,7 +76,9 @@ Concurrent intent conflicts are resolved against the latest committed step. If t
 - Don't allow heal/revive, condition removal or resource gain from a stunt unless its validated source explicitly permits that operation. A torch can illuminate a crack, not heal a hero. Environment effects are bounded (e.g. interact with an authenticated loose chandelier); damage and conditions, including boss stun, obey source/balance caps. Reject invented or unsupported sources before rolling.
 - Derive permitted range from weapon, skill, monster stat block or Feature; never accept range or a ranged exemption merely because the model proposes it. Apply engagement and zone rules after any accepted local movement.
 - `move_local` changes position within a scene (or zones/engagements in combat); `travel` traverses a connected map edge outside combat. Circling the Bóveda never implies the party travels north. No silent group movement or party split based on one ambiguous sentence.
-- `flee` is a distinct combat action; the default below is a **rules proposal for Kerb**, not a claim about existing d20. Roll AGI against the DEF of the engaged enemy with highest AGI (ties use initiative order then stable ID). On success, move that member out of combat via a connected exit and remove relevant engagements; don't advance the entire party's location. On failure, spend the action and the selected enemy gets an immediate free attack of opportunity using canonical range and dice. Author no-edge/no-engagement and split-party handling explicitly before shipping; don't guess from prose. Proposed defaults: no legal exit means no roll, and an unengaged hero may spend the action to take a reachable exit without the contested roll. Keep a separate event for escape distinct from defeat or surrender.
+- **Huir (`flee`) is on by default for new redesign runs.** Declare the action toward a reachable connected scene exit or map edge, not a zone step. An invalid or blocked exit is rejected before spending or rolling. A boss may block escape only with an authored and telegraphed stat-block restriction.
+- If no enemy is engaged with the hero, spend the action and leave combat that turn without a roll. Otherwise resolve an AGI check against the DEF of the highest-AGI engaged enemy (ties: initiative order, then stable ID); Ayuda applies. Success spends the action, removes that hero from initiative and engagements, and positions them at the declared exit. Failure spends the action, leaves the hero engaged, and gives the selected enemy one immediate free attack against that hero under normal attack legality and dice; no substitute attacker.
+- Retreat is resolved hero by hero (each engaged hero rolls); don't move the party on the first success. The scene handles regrouping. When all heroes have escaped, commit `combat_fled`: no XP or loot, enemies retain their state, and the Director may advance an authored clock or apply pursuit pressure. Reuse existing check and roll events and commit escape or failure with its consequences under stable IDs; replay never rolls again.
 - Pass a validated `helpedBy` into any check, with plausible participation and shared consequences. Ayuda grants Ventaja once; a present ally is not automatically helping, and `checks.ts` retains the existing cancellation rules.
 
 ## 3. Scene state and dialogue
@@ -179,17 +181,19 @@ Close with what changed in the room, a character's reaction if it matters, and t
 
 Stable command IDs identify accepted intent, plan step and rules continuation. A repeat with identical input returns the recorded outcome; an ID collision with different input rejects. Update the command receipt and canonical batch in one transaction. Use a durable turn journal (`collected`, `planned`, `committed`, `narrated`, with per-step receipts and pending rolls). Complete the journal row and publish each stable recap cursor before sending it to the browser. Replay and retries do not call providers for closed steps.
 
+Record `action_accepted` in the event log before acknowledging a player's submission, with a stable action ID, turn, seat and durable input reference. Seal each accepted action with one `action_resolved` or `action_rejected` keyed by that action ID, in the same transaction as the corresponding canon effects. A pending roll is not a completion. If an action spans multiple committed steps, record each step receipt atomically with its effects and seal the action with the final step. Dedupe completion by action ID and intermediate effects by command ID; a retry reads the stored result instead of applying an effect again.
+
 An idempotent recorder makes the duplicate check and the write against the same canon head. Stable step IDs, input digests and expected cursors prevent a second resolver from treating the same acknowledgement as fresh work. Exactly-once applies to accepted canon effects, not to external model requests: a crash may regenerate an unpersisted plan or draft without repeating any committed effect.
 
 | Interruption | Recovery |
 | --- | --- |
 | Accepted input, before plan | Resume from collected; same eligibility and deadline. |
 | Planned / awaiting roll | Resume from immutable plan and pending roll ID. Don't ask for a second roll if the first was accepted. |
-| Some steps committed | Skip recorded command IDs. Resolve only unfinished dependencies from the stored plan. |
+| Some actions or steps committed | Reconstruct the worklist from accepted action IDs minus terminal action IDs. Within each outstanding action, skip recorded command IDs and finish only its unfinished steps, in stored order. |
 | Mechanics sealed, provider fails | Expose a retryable narration stage; use the same outcome or deterministic fallback. |
 | Recap published, response lost | Replay the recorded recap/cursor; don't duplicate text or re-execute. |
 
-Provider errors don't end a game. Retry on the same journal with user-visible phase and retry action, not a silent new turn. The current SQLite canon and hosted checkpoint are separate writes in `packages/dm-agent/src/multiplayer.ts` and `packages/engine/src/sqlite.ts`; #71 handles the no-commit resolving case, not arbitrary partial commits. Don't replace one guess based on sequence with another.
+Provider errors don't end a game. Retry on the same journal with user-visible phase and retry action, not a silent new turn. The current SQLite canon and hosted checkpoint are separate writes in `packages/dm-agent/src/multiplayer.ts` and `packages/engine/src/sqlite.ts`; #71 handles the no-commit resolving case. #70 adds provider retry, but after partial resolution it continues from canon and can drop accepted actions not yet processed. The per-action log closes that gap; neither canon sequence nor a turn-wide stage alone identifies outstanding actions.
 
 Use seat tokens for identity and NFC-normalized name comparison (retaining existing case-insensitive uniqueness); naming never grants access. Offer an authenticated, short-lived/one-time seat recovery link for a fresh tab. No credentials in traces; keep protected invitations, logs and transcripts private. Show confirmed submissions, presence/readiness, deadline, explicit exploration timeout/absent-seat notices, and deterministic reconnect delivery. Release finished tables' SQLite handles after flushing, with read-only summary/replay available on demand. Hosts can explicitly close abandoned lobbies without deleting canon.
 
@@ -230,21 +234,23 @@ Parallelize by the contracts below, not by stacking unrelated diffs. Define jour
 | --- | --- | --- | --- | --- |
 | 1 | W1 | Package schema v2 and linter | — | Reject unreachable scenes, missing alternative paths and invalid kit references. |
 | 2 | W1 | Engine version pin and legacy readers | — | Pin package/runtime; old logs replay; define reducer registry. |
-| 3 | W1 | Command IDs, turn journal and recovery | — | Build on existing SQLite; phase/step crash matrix, no double commit; adapter integrates into v2 plan in #10. |
-| 4 | W1 | Typed table protocol and seat lifecycle | — | Private API, NFC, reconnect, readiness/deadline/timeout, cleanup and lobby close; bridge old resolver until #10. |
-| 5 | W2 | Scene, Feature, NPC and clock reducers | 1, 2 | Durable puzzle state, dispositions, clues, clocks and scene-local projections. |
-| 6 | W3 | Stakes-bound checks and Ayuda | 5 | Canonical outcomes for pass/fail/critical, no trivial rolls, validated help. |
-| 7 | W3 | Action legality, sourced stunts and movement scopes | 2, 5 | Cost/range legality for source; local vs travel; implement approved Huir rule. Core preset authorization can start after 2; Feature sources and local movement need 5. |
-| 8 | W3 | Director pressure, clocks and spotlight | 5 | Scene progresses without waiting for a hostile declaration; seeded test clock, pause/decline controls. |
-| 9 | W3 | Seeded run generation from kits | 1, 2, 5 | Pin selected world, reject deterministic invalid combinations; seed matrix. |
-| 10 | W4 | Brain TurnPlan, closed catalog and runtime integration | 3, 4, 6, 7, 11, 12 | Ordered movement/action/fallback, budget and typed outcomes; wire journal, queries, dialogue and roll continuation. |
-| 11 | W3 | Canonical NPC dialogue | 5 | Validate knowledge/reveal/refusal and commit utterance; can test via typed fixture before brain integration. |
-| 12 | W2 | Query path from projection | 4 | Out-of-turn player-visible status, skills and rules; mixed input integration in #10. |
-| 13 | W5 | Narrator on SceneOutcome | 10, 11 | Committed gameplay and dialogue only; reliable recap, distinct ambience and callback memory, narrator failure fallback. |
-| 14 | W4 | Convert canon-demo into a v2 kit | 1, 8, 9 | Author against schema in W2; merge after seeded and director fixture proof. End-to-end verified with #10/#13. |
-| 15 | W1 | Persona eval, structural diff, crash and cost harness | — | Rubric and deterministic fixtures can start now; integrate real stage/seed hooks after 3/9, run full evaluation on converted kit. |
-| 16 | W3 | Browser scene and sheet panels | 4, 5 | Show visible scene, clues, sheet and options only; no new authority or secret leakage. |
-| 17 | W6 | Remove old live improvise and guard stack/v1 prompt | 13, 14, 15; parity | Retire replaced code, retain replay adapters and private history; preserve applicable old regressions. |
+| 3 | W1 | Command IDs and turn journal | — | Deduplicate engine commands and persist turn stages and step receipts in SQLite; test stage recovery. |
+| 4 | W2 | Durable per-action completion records | 2, 3 | Record accepted and terminal action IDs in canon. Inject a provider error after the first of several actions; retry/restart completes only outstanding actions with no duplicate effects. |
+| 5 | W1 | Typed table protocol and seat lifecycle | — | Private API, NFC, reconnect, readiness/deadline/timeout, cleanup and lobby close; bridge old resolver until #12. |
+| 6 | W2 | Scene, Feature, NPC and clock reducers | 1, 2 | Durable puzzle state, dispositions, clues, clocks and scene-local projections, including reachable exits. |
+| 7 | W3 | Stakes-bound checks and Ayuda | 6 | Canonical outcomes for pass/fail/critical, no trivial rolls, validated help. |
+| 8 | W3 | Action legality, sourced stunts and movement scopes | 2, 6 | Cost/range legality for source; local vs travel. Core preset authorization can start after 2; Feature sources and local movement need 6. |
+| 9 | W3 | Huir escape resolution | 2, 6 | Use existing check/roll and attack rules with scene exits; test assisted, uncontested and failed escapes, independent hero exits, and replayable retreat without victory rewards. |
+| 10 | W3 | Director pressure, clocks and spotlight | 6 | Scene progresses without waiting for a hostile declaration; seeded test clock, pause/decline controls. |
+| 11 | W3 | Seeded run generation from kits | 1, 2, 6 | Pin selected world, reject deterministic invalid combinations; seed matrix. |
+| 12 | W4 | Brain TurnPlan, closed catalog and runtime integration | 3, 4, 5, 7, 8, 9, 13, 14 | Ordered movement/action/fallback, budget and typed outcomes; wire journal, queries, dialogue and roll continuation. |
+| 13 | W3 | Canonical NPC dialogue | 6 | Validate knowledge/reveal/refusal and commit utterance; can test via typed fixture before brain integration. |
+| 14 | W2 | Query path from projection | 5 | Out-of-turn player-visible status, skills and rules; mixed input integration in #12. |
+| 15 | W5 | Narrator on SceneOutcome | 12, 13 | Committed gameplay and dialogue only; reliable recap, distinct ambience and callback memory, narrator failure fallback. |
+| 16 | W4 | Convert canon-demo into a v2 kit | 1, 10, 11 | Author against schema in W2; merge after seeded and director fixture proof. End-to-end verified with #12/#15. |
+| 17 | W1 | Persona eval, structural diff, crash and cost harness | — | Rubric and deterministic fixtures can start now; integrate real stage, action and seed hooks after 3/4/11, run full evaluation on converted kit. |
+| 18 | W3 | Browser scene and sheet panels | 5, 6 | Show visible scene, clues, sheet and options only; no new authority or secret leakage. |
+| 19 | W6 | Remove old live improvise and guard stack/v1 prompt | 15, 16, 17; parity | Retire replaced code, retain replay adapters and private history; preserve applicable old regressions. |
 
 Review runtime adoption in a private pilot before flipping the default. A PR merging a substrate is not proof that the player-visible replacement is complete.
 
@@ -252,23 +258,22 @@ Review runtime adoption in a private pilot before flipping the default. A PR mer
 
 | High/Medium cluster | Evidence | Pieces |
 | --- | --- | --- |
-| Rules misuse and spatial scope | Free MP potion/revive/stuns, boss melee at Cerca, Huir swallowed, local circling travelled globally, missing Ventaja on Push s20 | 6, 7, 10 |
-| Checks and dialogue without outcomes | Bóveda success s24/25/28; vigía never answers; Queen forgets; moss over-rolled | 5, 6, 11, 13 |
-| Pacing | Puerta del Musgo “enter” loop; 0/4 non-aggressive tables reached a beat | 1, 5, 8, 9, 14, 15 |
-| Protocol and legibility | Ignored meta/spells, swallowed extra action, wrong multi-action choice, unclear refusal, roll parser and auto/manual asymmetry, stun result omitted | 4, 6, 10, 12, 13, 16 |
-| Table recovery and coordination | Lost accepted actions, provider dead end, rejoin/ready gaps and silent AFK, duplicate names, retained SQLite handles | 3, 4, 15 |
-| Repeated sensory imagery | Seven of eight Mac combat recaps reused damp-earth/moss imagery | 9, 13, 14 |
+| Rules misuse and spatial scope | Free MP potion/revive/stuns, boss melee at Cerca, Huir swallowed, local circling travelled globally, missing Ventaja on Push s20 | 7, 8, 9, 12 |
+| Checks and dialogue without outcomes | Bóveda success s24/25/28; vigía never answers; Queen forgets; moss over-rolled | 6, 7, 13, 15 |
+| Pacing | Puerta del Musgo “enter” loop; 0/4 non-aggressive tables reached a beat | 1, 6, 10, 11, 16, 17 |
+| Protocol and legibility | Ignored meta/spells, swallowed extra action, wrong multi-action choice, unclear refusal, roll parser and auto/manual asymmetry, stun result omitted | 5, 7, 12, 14, 15, 18 |
+| Table recovery and coordination | Lost accepted actions after partial resolution, provider dead end, rejoin/ready gaps and silent AFK, duplicate names, retained SQLite handles | 3, 4, 5, 17 |
+| Repeated sensory imagery | Seven of eight Mac combat recaps reused damp-earth/moss imagery | 11, 15, 16 |
 
-Keep bridge patches independently useful: #63 Ayuda, #64 local travel guard, #65 explain unsupported Huir, #68 boss range, #70 provider retry, #72 waiting-table readiness and #73 roll feedback. #71's restart fix and #66's medium defaults already landed at the research snapshot. Reuse their regression cases.
+Keep bridge patches independently useful: #63 Ayuda, #64 local travel guard, #68 boss range, #72 waiting-table readiness and #73 roll feedback. Merged PR #65 explains why Huir is unavailable in the legacy runtime; piece #9 replaces that bridge for new runs. PR #70 adds provider retry; piece #4 completes recovery after partial action resolution. #71's restart fix and #66's medium defaults already landed at the research snapshot. Reuse their regression cases.
 
-#57's prompt/table affordances can land now; scenes, director and browser projection (#5/#8/#16) supersede the hand-written exploration context. #67's NPC-answer prompt gets replaced by canonical utterances (#11/#13). #69's successful-check language and hedge guard get replaced by a resolved transition and outcome narration (#6/#13). Do not duplicate these patches in the design implementation.
+#57's prompt/table affordances can land now; scenes, director and browser projection (pieces #6/#10/#18) supersede the hand-written exploration context. #67's NPC-answer prompt gets replaced by canonical utterances (#13/#15). #69's successful-check language and hedge guard get replaced by a resolved transition and outcome narration (#7/#15). Do not duplicate these patches in the design implementation.
 
 ## Decisions for Kerb
 
-1. **Huir rule.** Default proposal: individual escape via a reachable connected exit, AGI vs DEF of the highest-AGI engaged enemy; on failure, pay the action and the enemy gets a free attack. Alternative: a simpler uncontested exit when already out of engagement, with no new reaction rule for attempts in reach (only tactical withdrawal). Approve before #7 ships a change to the rules.
-2. **Converted kit content and tone.** Default: keep an original dark-fantasy gate, Rioplatense voseo and the southern-dungeon/hostile-Druidas canon regressions; add negotiation, investigation and rising pressure rather than another mandatory fight. Alternative: a lighter frontier mystery with the same engine and safety boundaries. Agree on tone and lines/veils before the private human pilot; use original content, not borrowed show or Solo Leveling IP.
-3. **Failure reward token (Dimension 20).** Default OFF. Optional package/table rule, resolved and pinned at run creation. If approved, record a bounded token grant on a qualifying failed roll and a separate legal spend on a later check. Cap per hero and per scene; no repeat awards for the same intent. Decide qualifying checks, spend/balance and carryover with Kerb before implementing the economy. Failure still has a real consequence without tokens.
-4. **Universal natural-20 override (Dimension 20).** Default OFF as a new package/table toggle: defer to the pinned ruleset, do not impose new semantics. [rules.md](rules.md) and `packages/engine/src/rulesets/d20/checks.ts:resolveCheck` *already* auto-succeed on natural 20 in the approved d20 checks. Preserve that baseline and make the bonus explicit. An opt-in universal override would only be relevant to a future approved check policy without that behavior; it never makes an impossible action rollable. Turning existing d20 behavior off is a separate rules change requiring Kerb.
+1. **Converted kit content and tone.** Default: keep an original dark-fantasy gate, Rioplatense voseo and the southern-dungeon/hostile-Druidas canon regressions; add negotiation, investigation and rising pressure rather than another mandatory fight. Alternative: a lighter frontier mystery with the same engine and safety boundaries. Agree on tone and lines/veils before the private human pilot; use original content, not borrowed show or Solo Leveling IP.
+2. **Failure reward token (Dimension 20).** Default OFF. Optional package/table rule, resolved and pinned at run creation. If approved, record a bounded token grant on a qualifying failed roll and a separate legal spend on a later check. Cap per hero and per scene; no repeat awards for the same intent. Decide qualifying checks, spend/balance and carryover with Kerb before implementing the economy. Failure still has a real consequence without tokens.
+3. **Universal natural-20 override (Dimension 20).** Default OFF as a new package/table toggle: defer to the pinned ruleset, do not impose new semantics. [rules.md](rules.md) and `packages/engine/src/rulesets/d20/checks.ts:resolveCheck` *already* auto-succeed on natural 20 in the approved d20 checks. Preserve that baseline and make the bonus explicit. An opt-in universal override would only be relevant to a future approved check policy without that behavior; it never makes an impossible action rollable. Turning existing d20 behavior off is a separate rules change requiring Kerb.
 
 [scenario]: https://kerbaras.devinenterprise.com/attachments/6572a430-9c0e-426d-9dfd-d661a8514426/scenario-report.md
 [behavior]: https://kerbaras.devinenterprise.com/attachments/d74a0414-2e2b-422a-acfa-46b980c891b6/behavior-playtest-report.md
