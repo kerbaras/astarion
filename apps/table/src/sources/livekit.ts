@@ -26,7 +26,8 @@ export class LiveKitSource implements TableSource, VoiceChannel {
   readonly #room = new Room({ adaptiveStream: true, dynacast: true });
   readonly #decoder = new TextDecoder();
   readonly #encoder = new TextEncoder();
-  readonly #audio = new Map<string, HTMLMediaElement>();
+  readonly #audio = new Set<HTMLMediaElement>();
+  readonly #dmAudio = new Set<HTMLMediaElement>();
   #dmMuted = false;
   #offline: (() => void) | null = null;
 
@@ -49,16 +50,23 @@ export class LiveKitSource implements TableSource, VoiceChannel {
           // Ignore malformed packets; the agent stays the source of truth.
         }
       })
-      .on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+      .on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _publication, participant: Participant) => {
         if (track.kind !== Track.Kind.Audio) return;
         const element = track.attach();
         element.hidden = true;
-        element.muted = this.#dmMuted;
+        if (participant.identity === DM_IDENTITY) {
+          element.muted = this.#dmMuted;
+          this.#dmAudio.add(element);
+        }
         document.body.append(element);
-        this.#audio.set(track.sid ?? crypto.randomUUID(), element);
+        this.#audio.add(element);
       })
       .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
-        track.detach().forEach((element) => element.remove());
+        track.detach().forEach((element) => {
+          this.#audio.delete(element);
+          this.#dmAudio.delete(element);
+          element.remove();
+        });
       })
       .on(RoomEvent.Disconnected, (reason) => {
         if (reason === DisconnectReason.CLIENT_INITIATED) return;
@@ -122,13 +130,14 @@ export class LiveKitSource implements TableSource, VoiceChannel {
 
   setDmMuted(muted: boolean) {
     this.#dmMuted = muted;
-    this.#audio.forEach((element) => (element.muted = muted));
+    this.#dmAudio.forEach((element) => (element.muted = muted));
   }
 
   disconnect() {
     this.#offline?.();
     this.#audio.forEach((element) => element.remove());
     this.#audio.clear();
+    this.#dmAudio.clear();
     void this.#room.disconnect();
   }
 }
