@@ -104,6 +104,114 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   throw new Error("Game state did not advance");
 }
 
+test("typed table: NFC names and authenticated, single-use seat recovery survive a host restart", async (t) => {
+  const model: DmModel = { async generate() { throw new Error("A lobby must not call the model"); } };
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const initial = await setup(t, model, 10_000, undefined, false, dataDir);
+  const game = await initial.create(3);
+  const seated = await game.join("Jose\u0301", "mago");
+  await game.join("JOSÉ", "sanador", 409);
+  assert.equal((await game.state()).party[0].name, "José");
+  const path = `/games/${game.gameId}`;
+  assert.equal((await fetch(initial.base + path)).status, 401);
+  assert.deepEqual(await initial.request(path + "/lobby", 200), { phase: "lobby" });
+  await initial.request(path + "/recovery", 401, {}, "José");
+  const { code } = await initial.request(path + "/recovery", 201, {}, seated.token);
+  await initial.stop();
+  const resumed = await setup(t, model, 10_000, undefined, false, dataDir);
+  const restored = await resumed.request(path + "/recover", 200, { code });
+  assert.equal(restored.playerId, seated.playerId);
+  assert.equal(restored.name, "José");
+  assert.notEqual(restored.token, seated.token);
+  await resumed.request(path + "/recover", 401, { code });
+  assert.equal((await fetch(resumed.base + path, { headers: { authorization: `Bearer ${seated.token}` } })).status, 401);
+  assert.equal((await fetch(resumed.base + path, { headers: { authorization: `Bearer ${restored.token}` } })).status, 200);
+  assert.doesNotMatch(JSON.stringify([...initial.audit, ...resumed.audit]), new RegExp(`${code}|${seated.token}|${restored.token}`));
+});
+
+test("typed table: accepted input is confirmed once, readiness can pass, and queries don't take a seat's action", async (t) => {
+  const rounds: unknown[] = [];
+  const { base, create, request } = await setup(t, {
+    async generate(_system, messages) {
+      rounds.push(JSON.parse((messages[0] as { text: string }).text).actions);
+      return { text: "El bosque guarda silencio." };
+    },
+  }, 10_000);
+  const game = await create(2);
+  const first = await game.join("Mira", "mago");
+  const second = await game.join("Luz", "sanador");
+  const path = `/games/${game.gameId}`;
+  const post = (input: object, status: number, token = first.token) => request(path + "/messages", status, input, token);
+  const state = async (token: string) => {
+    const response = await fetch(base + path, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  await state(second.token);
+  const input = { kind: "action", turn: 1, inputId: "mira-1", text: "Escucho." };
+  await post({ ...input, playerId: second.playerId }, 400);
+  await post(input, 401, "not-a-token");
+  await post({ kind: "query", turn: 1, text: "¿Cuántos PV tengo?" }, 501, second.token);
+  assert.deepEqual((await state(second.token)).submitted, []);
+  const receipt = await post(input, 202);
+  const waiting = await state(first.token);
+  assert.equal(waiting.deadline > Date.now(), true);
+  assert.deepEqual(waiting.submitted, [first.playerId]);
+  assert.deepEqual(waiting.readiness, [
+    { playerId: first.playerId, present: true, ready: true },
+    { playerId: second.playerId, present: true, ready: false },
+  ]);
+  assert.deepEqual(waiting.actions.map(({ playerId, text }: { playerId: string; text: string }) => ({ playerId, text })),
+    [{ playerId: first.playerId, text: input.text }]);
+  assert.deepEqual(await post(input, 202), receipt);
+  assert.equal((await state(second.token)).deadline, waiting.deadline);
+  await post({ ...input, text: "Cambio mi acción." }, 409);
+  await post({ kind: "roll", turn: 1, inputId: "luz-roll", rollId: "old-roll", answer: "8" }, 409, second.token);
+  await post({ kind: "ready", turn: 1, inputId: "luz-1" }, 202, second.token);
+  const resolved = await poll(() => state(first.token), ({ turn }) => turn === 2);
+  assert.deepEqual(resolved.actions, waiting.actions);
+  assert.deepEqual(await post(input, 202), receipt);
+  assert.deepEqual(rounds, [[{ playerId: first.playerId, text: input.text }]]);
+});
+
+test("typed table: closing an abandoned lobby requires the host and preserves private replay", async (t) => {
+  const model: DmModel = { async generate() { throw new Error("A closed lobby must not call the model"); } };
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const first = await setup(t, model, 10_000, undefined, false, dataDir);
+  const game = await first.create(2);
+  const player = await game.join("Mira", "mago");
+  const path = `/games/${game.gameId}`;
+  await first.request(path + "/close", 401, {}, player.token);
+  await first.request(path + "/close", 200, {}, hostToken);
+  await game.join("Luz", "sanador", 409);
+  const ended = await game.state();
+  assert.equal(ended.phase, "finished");
+  assert.match(ended.narration.at(-1).text, /cerró la mesa/);
+  assert.deepEqual(ended.party.map(({ id }: { id: string }) => id), [player.playerId]);
+  await first.stop();
+  const resumed = await setup(t, model, 10_000, undefined, false, dataDir);
+  const replay = await fetch(resumed.base + path, { headers: { authorization: `Bearer ${player.token}` } });
+  assert.equal(replay.status, 200);
+  assert.deepEqual((await replay.json()).narration, ended.narration);
+});
+
+test("typed table: an exploration timeout replays one notice naming only the absent seats", async (t) => {
+  const { create } = await setup(t, { async generate() { return { text: "Mira escucha." }; } }, 100);
+  const game = await create(2);
+  const player = await game.join("Mira", "mago");
+  await game.join("Luz", "sanador");
+  await game.act(1, "Escucho.", player.token);
+  const state = await poll(() => game.state(), ({ turn }) => turn === 2);
+  const notices = state.narration.filter(({ kind }: { kind: string }) => kind === "table");
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].text, /tiempo.*Luz/i);
+  assert.doesNotMatch(notices[0].text, /Mira/);
+  assert.deepEqual((await game.state(notices[0].cursor - 1)).narration[0], notices[0]);
+  assert.ok((await game.state(notices[0].cursor)).narration.every(({ cursor }: { cursor: number }) => cursor > notices[0].cursor));
+});
+
 test("the invite page reveals no game data and every browser game endpoint requires the password", async (t) => {
   const password = "test-password-47";
   const { base, create, request, audit } = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } },

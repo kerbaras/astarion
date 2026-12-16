@@ -19,7 +19,7 @@ function element() {
 
 async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1", now = () => Date.now()) {
   const ids = ["unlock", "join", "action", "game", "log", "turn-order", "exploration", "turn-progress", "readiness", "countdown",
-    "status", "error", "seat", "password", "name", "job", "text"];
+    "status", "error", "seat", "password", "name", "job", "text", "recovery", "recovery-link", "ready"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
   runInNewContext(gameScript, {
@@ -47,7 +47,7 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
   await elements.get("#unlock")!.submit();
   await setImmediate();
   assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
-  return { turnOrder, exploration: elements.get("#exploration")!, log, status, poll, elements };
+  return { turnOrder, exploration: elements.get("#exploration")!, readiness: elements.get("#readiness")!, log, status, poll, elements };
 }
 
 const idle = {
@@ -55,6 +55,26 @@ const idle = {
   party: [{ id: "hero_1", name: "Tomás" }], combat: { monsters: [], currentActor: null },
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
 };
+
+test("typed table: a returning seat renders server-confirmed readiness, actions and deadline without duplicates", async () => {
+  const state = {
+    ...idle,
+    party: [...idle.party, { id: "hero_2", name: "Luz" }],
+    eligible: ["hero_1", "hero_2"], submitted: ["hero_1"],
+    readiness: [{ playerId: "hero_1", ready: true, present: true }, { playerId: "hero_2", ready: false, present: false }],
+    deadline: Date.now() + 30_000,
+    actions: [{ playerId: "hero_1", text: "Escucho.", afterNarration: 0, afterRoll: 4 }], actionCursor: 1,
+  };
+  const { readiness, log, poll, elements } = await openGame(new Map([
+    ["?after=0", state], ["?after=0&afterRoll=0", state],
+    ["?after=0&afterRoll=0&afterAction=0", state], ["?after=0&afterRoll=4&afterAction=1", state],
+  ]));
+  assert.match(readiness.textContent, /Tomás.*Luz/);
+  assert.match(elements.get("#countdown")!.textContent, /0:\d\d/);
+  assert.match(readiness.textContent, /sin conexión/i);
+  await poll();
+  assert.equal(log.children.filter(({ textContent }) => textContent.includes("Escucho.")).length, 1);
+});
 
 test("the browser shows the instructions for a pending roll", async () => {
   const instructions = "Respondé /tirar con el total, incluido el modificador (entre 4 y 9), o /tirar solo para que tire la mesa.";
