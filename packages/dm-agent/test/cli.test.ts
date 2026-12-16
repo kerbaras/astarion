@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { hostLangfuseEnv } from "../src/host-defaults.js";
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const mockFetch = `data:text/javascript,${encodeURIComponent(`
@@ -124,4 +130,79 @@ test("a saved OpenRouter route still pins an explicitly selected OpenRouter brai
   });
   assert.equal(play.status, 0, play.stderr);
   assert.match(play.stdout, /^\[modelo\] openrouter\.ai openai\/gpt-6\.1-sol medium true \{"only":\["openai\/ultrafast"\],"allow_fallbacks":false\}$/m);
+});
+
+test("host starts from saved model and Langfuse settings with a fresh private log", { timeout: 8000 }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "astarion-host-"));
+  const settings = join(home, ".astarion");
+  mkdirSync(settings);
+  const config = join(settings, "host.env");
+  writeFileSync(config, [
+    "ASTARION_PROVIDER=openrouter", "ASTARION_MODEL=openai/gpt-6.1-sol",
+    "ASTARION_REASONING_EFFORT=medium", "ASTARION_OPENROUTER_PROVIDER=openai/ultrafast",
+    "ASTARION_NARRATOR_PROVIDER=openai", "ASTARION_NARRATOR_MODEL=gpt-6.1-terra",
+    "ASTARION_NARRATOR_REASONING_EFFORT=medium",
+  ].join("\n"));
+  const publicKey = "pk-lf-fixture";
+  const secretKey = "sk-lf-fixture";
+  writeFileSync(join(settings, "langfuse.env"),
+    `LANGFUSE_INIT_PROJECT_PUBLIC_KEY=${publicKey}\nLANGFUSE_INIT_PROJECT_SECRET_KEY=${secretKey}\n`, { mode: 0o600 });
+  const env = {
+    HOME: home, USERPROFILE: home, OPENAI_API_KEY: "test", OPENROUTER_API_KEY: "test",
+    ASTARION_GAME_PASSWORD: "test-fixture-only",
+  };
+  const listener = createServer().listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const { port } = listener.address() as { port: number };
+  await new Promise<void>((resolve) => listener.close(() => resolve()));
+  async function start(args: string[] = [], override: NodeJS.ProcessEnv = {}) {
+    const child = spawn(process.execPath, [cli, "host", "--port", String(port), ...args], {
+      env: { ...env, ...override }, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let resolve!: (output: string) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<string>((ok, fail) => { resolve = ok; reject = fail; });
+    const timer = setTimeout(() => reject(new Error("host did not start")), 2500);
+    let startup = "";
+    let errors = "";
+    child.stdout.on("data", (chunk) => {
+      startup += chunk;
+      if (startup.includes("Invitación:")) resolve(startup);
+    });
+    child.stderr.on("data", (chunk) => { errors += chunk; });
+    const exited = once(child, "exit");
+    void exited.then(([code]) => reject(new Error(`host exited (${code}): ${errors}`)), reject);
+    try {
+      return await promise;
+    } finally {
+      clearTimeout(timer);
+      child.kill();
+      await exited;
+    }
+  }
+  try {
+    const first = await start();
+    assert.match(first, /Director: openrouter\/openai\/gpt-6\.1-sol \[openai\/ultrafast\] \(medium\); narrador: openai\/gpt-6\.1-terra \(medium\)/);
+    assert.ok(first.includes(config));
+    assert.match(first, /^Langfuse: http:\/\/127\.0\.0\.1:3000$/m);
+    for (const secret of [publicKey, secretKey]) assert.ok(!first.includes(secret));
+    const second = await start(["--reasoning-effort", "low"]);
+    assert.match(second, /\[openai\/ultrafast\] \(low\); narrador: openai\/gpt-6\.1-terra \(medium\)/);
+    const logs = join(home, ".local", "state", "astarion-demo");
+    const files = readdirSync(logs).filter((name) => name.endsWith(".jsonl"));
+    assert.equal(files.length, 2);
+    if (process.platform !== "win32") assert.ok(files.every((name) => (statSync(join(logs, name)).mode & 0o777) === 0o600));
+
+    const explicit = { LANGFUSE_HOST: "http://127.0.0.1:4000" };
+    assert.deepEqual(hostLangfuseEnv(explicit, home), explicit);
+    assert.deepEqual(hostLangfuseEnv({}, home), {
+      LANGFUSE_HOST: "http://127.0.0.1:3000", LANGFUSE_PUBLIC_KEY: publicKey, LANGFUSE_SECRET_KEY: secretKey,
+    });
+    const cleanHome = join(home, "compose");
+    mkdirSync(cleanHome);
+    const compose = await start([], { HOME: cleanHome, USERPROFILE: cleanHome, ASTARION_PROVIDER: "" });
+    assert.match(compose, /Director: openai\/gpt-6\.2-sol \(low\); narrador: openai\/gpt-6\.1-terra \(low\)/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

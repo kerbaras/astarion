@@ -48,6 +48,42 @@ otra partida hay que usar un archivo nuevo.
 
 ## Observabilidad local con Langfuse
 
+En el Mac del anfitrión, desde el checkout de Astarion, arrancá una mesa con:
+
+```sh
+pnpm dm host
+```
+
+Cada arranque sin `--log` crea un JSONL nuevo en `~/.local/state/astarion-demo/`
+y guarda el canon en el directorio `<log>.games`. Para retomar un archivo
+anterior, indicá `--log`. Podés indicar otro puerto con `--port`; el puerto
+predeterminado sigue siendo 8787 en loopback.
+
+`host` lee las preferencias de modelos de `~/.astarion/host.env`, por ejemplo:
+
+```dotenv
+ASTARION_PROVIDER=openrouter
+ASTARION_MODEL=openai/gpt-6.1-sol
+ASTARION_REASONING_EFFORT=medium
+ASTARION_OPENROUTER_PROVIDER=openai/ultrafast
+ASTARION_NARRATOR_PROVIDER=openai
+ASTARION_NARRATOR_MODEL=gpt-6.1-terra
+ASTARION_NARRATOR_REASONING_EFFORT=medium
+```
+
+Los flags tienen prioridad sobre el entorno, y el entorno sobre el archivo.
+Si un flag cambia el proveedor del director, no se heredan el modelo ni el
+esfuerzo del director anterior. Las claves de los proveedores siguen viniendo
+del entorno (por ejemplo, `OPENROUTER_API_KEY` y `OPENAI_API_KEY`); no las
+guardes en `host.env`.
+
+Si no hay ninguna variable de conexión a Langfuse en el entorno, `host`
+usa las claves `LANGFUSE_INIT_PROJECT_PUBLIC_KEY` y
+`LANGFUSE_INIT_PROJECT_SECRET_KEY` de `~/.astarion/langfuse.env`, con
+`http://127.0.0.1:3000`. Mantené ese archivo privado (modo `600`).
+El arranque muestra los modelos, el archivo de preferencias, la ruta del
+log y el destino de Langfuse sin imprimir las claves.
+
 Langfuse es opcional y está desactivado por defecto. El stack de Docker Compose
 expone solo la interfaz en `127.0.0.1:3000`; sus bases y colas no publican
 puertos. Generá secretos para el stack la primera vez y guardalos en un gestor
