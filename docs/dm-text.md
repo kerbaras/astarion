@@ -9,7 +9,7 @@ pnpm dm replay --log partida.sqlite
 ```
 
 `play`, `serve` y `host` usan por defecto Sol (`gpt-6.2-sol`, razonamiento
-`low`) como director y Terra (`gpt-6.1-terra`, razonamiento `low`) como narrador
+`medium`) como director y Terra (`gpt-6.1-terra`, razonamiento `medium`) como narrador
 sin herramientas. Ambos usan la API oficial de OpenAI con `OPENAI_API_KEY`;
 Sol usa Responses en el nivel estándar.
 Al elegir OpenRouter explícitamente (por ejemplo, `--provider openrouter --model openai/gpt-6.2-sol`),

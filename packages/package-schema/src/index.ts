@@ -1,8 +1,11 @@
 import { z } from "zod";
+import { lintAdventureKit } from "./kit-lint.js";
+import { campaignPackageV2Schema } from "./kit.js";
+import { idSchema, text, rulesetRefSchema } from "./primitives.js";
 
-export const idSchema = z.string().regex(/^[a-z][a-z0-9_-]*$/);
-const text = z.string().trim().min(1);
-export const rulesetRefSchema = z.strictObject({ id: idSchema, version: text });
+export { idSchema, rulesetRefSchema } from "./primitives.js";
+export { campaignPackageV2Schema } from "./kit.js";
+export type { CampaignPackageV2 } from "./kit.js";
 const named = { id: idSchema, name: text };
 const assetPath = z.string().regex(/^[\w.-]+(?:\/[\w.-]+)*$/)
   .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".."));
@@ -32,10 +35,16 @@ export const tableSchema = z.strictObject({
   entries: z.array(z.strictObject({ weight: z.int().positive(), value: z.json() })).min(1),
 });
 
+const goalSchema = z.union([
+  text,
+  z.strictObject({ type: z.literal("visit_location"), locationId: idSchema, description: text }),
+  z.strictObject({ type: z.literal("defeat_npc"), npcId: idSchema }),
+]);
+
 const beatSchema = z.strictObject({
   ...named, entryConditions: z.array(z.union([
     text, z.strictObject({ type: z.literal("npc_killed"), npcId: idSchema }),
-  ])), goals: z.array(text),
+  ])), goals: z.array(goalSchema),
   exits: z.array(idSchema), failForward: z.array(idSchema), terminal: z.boolean().optional(),
   closingNarration: text.optional(),
 });
@@ -137,6 +146,15 @@ function lint(campaign: CampaignPackage): string[] {
   const factions = index(campaign.factions, "faction");
   const npcs = index(campaign.npcs, "NPC");
   for (const beat of beats.values()) {
+    for (const goal of beat.goals) {
+      if (typeof goal === "string") continue;
+      if (goal.type === "visit_location" && !locations.has(goal.locationId)) {
+        issues.push(`Unknown location in goal for beat ${beat.id}: ${goal.locationId}`);
+      }
+      if (goal.type === "defeat_npc" && !npcs.has(goal.npcId)) {
+        issues.push(`Unknown NPC in goal for beat ${beat.id}: ${goal.npcId}`);
+      }
+    }
     for (const condition of beat.entryConditions) {
       if (typeof condition !== "string" && !npcs.has(condition.npcId)) {
         issues.push(`Unknown NPC in entry condition for beat ${beat.id}: ${condition.npcId}`);
@@ -182,8 +200,21 @@ function lint(campaign: CampaignPackage): string[] {
 }
 
 export function parseCampaignPackage(input: unknown): CampaignPackage {
-  const campaign = campaignPackageSchema.parse(input);
-  const issues = lint(campaign);
+  return validateCampaign(campaignPackageSchema.parse(input));
+}
+
+export const adventurePackageSchema = z.discriminatedUnion("schemaVersion", [
+  campaignPackageSchema, campaignPackageV2Schema,
+]);
+export const adventurePackageJsonSchema = z.toJSONSchema(adventurePackageSchema);
+export type AdventurePackage = z.infer<typeof adventurePackageSchema>;
+
+export function parseAdventurePackage(input: unknown): AdventurePackage {
+  return validateCampaign(adventurePackageSchema.parse(input));
+}
+
+function validateCampaign<T extends AdventurePackage>(campaign: T): T {
+  const issues = campaign.schemaVersion === 1 ? lint(campaign) : lintAdventureKit(campaign.kit);
   if (issues.length) throw new Error(`Invalid campaign package:\n${issues.join("\n")}`);
   return campaign;
 }

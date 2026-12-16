@@ -5,6 +5,7 @@ import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
+import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { rollInstructions } from "./roll-input.js";
@@ -32,6 +33,7 @@ export class GameError extends Error {
 
 export type Audit = (event: Record<string, unknown>) => void;
 type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string };
+type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean };
 type Checkpoint = {
   settings: Settings;
@@ -39,7 +41,9 @@ type Checkpoint = {
   turn: number;
   phase: "lobby" | "waiting" | "resolving" | "finished";
   entries: Entry[];
+  actions?: ActionEntry[];
   pending: [string, string][];
+  resolutionStartSeq?: number;
   deadline: number | null;
   idleCombatTurns: number;
 };
@@ -50,10 +54,12 @@ export class MultiplayerGame {
   readonly #settings: Settings;
   readonly #tokenKey: string;
   readonly #entries: Entry[];
+  readonly #actions: ActionEntry[];
   readonly #pending: Map<string, string>;
   readonly #dm: DmAgent;
   #turn = 1;
   #phase: Checkpoint["phase"] = "lobby";
+  #resolutionStartSeq?: number;
   #timer?: ReturnType<typeof setTimeout>;
   #deadline: number | null = null;
   #work?: Promise<void>;
@@ -83,6 +89,16 @@ export class MultiplayerGame {
       this.#phase = saved?.phase ?? "lobby";
       this.#entries = saved?.entries ?? [];
       this.#pending = new Map(saved?.pending);
+      this.#resolutionStartSeq = saved?.resolutionStartSeq;
+      this.#actions = saved?.actions ?? [];
+      if (saved?.actions === undefined && this.#pending.size) {
+        const afterRoll = this.#phase === "resolving"
+          ? this.#resolutionStartSeq ?? this.#entries.at(-1)?.seq ?? 0
+          : this.#store.read().at(-1)?.seq ?? 0;
+        for (const [playerId, text] of this.#pending) {
+          this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
+        }
+      }
       this.#deadline = saved?.deadline ?? null;
       this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
       this.#dm = new DmAgent(model, this.#store, campaign, context, d20Ruleset);
@@ -101,9 +117,11 @@ export class MultiplayerGame {
 
   resume() {
     if (this.#phase === "resolving") {
-      // Some tool calls may already be in canon. Continue without running the same actions twice.
-      this.#pending.clear();
-      this.#resolve(true);
+      // Older checkpoints can only prove there were no new writes if their last narration is at the canon head.
+      const startSeq = this.#resolutionStartSeq ?? this.#entries.at(-1)?.seq;
+      const interrupted = startSeq !== this.#store.read().at(-1)?.seq;
+      if (interrupted) this.#pending.clear();
+      this.#resolve(interrupted);
     } else if (this.#phase === "waiting" && this.#deadline !== null) {
       this.#arm(this.#deadline);
     } else if (this.#phase === "lobby") {
@@ -114,7 +132,9 @@ export class MultiplayerGame {
   #save() {
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
-      entries: this.#entries, pending: [...this.#pending], deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
+      entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
+      deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
+      resolutionStartSeq: this.#resolutionStartSeq,
     };
     this.#db.prepare("INSERT OR REPLACE INTO hosted_game (id, checkpoint) VALUES (1, ?)").run(JSON.stringify(checkpoint));
   }
@@ -173,7 +193,7 @@ export class MultiplayerGame {
     }
   }
 
-  state(cursor: number, afterRoll: number) {
+  state(cursor: number, afterRoll: number, afterAction: number) {
     const events = this.#store.read();
     const state = replay(events);
     const view = this.#view(events, state);
@@ -181,7 +201,10 @@ export class MultiplayerGame {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
       eligible: this.#phase === "waiting" ? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
+      actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       ...view, cursor: this.#entries.length, narration: this.#entries.slice(cursor),
+      exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
+        : explorationText(explorationContext(this.#dm.campaign, state, this.id, true)),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
     };
@@ -192,7 +215,8 @@ export class MultiplayerGame {
   }
 
   submit(token: string | undefined, turn: number, text: string) {
-    const view = this.#view();
+    const events = this.#store.read();
+    const view = this.#view(events);
     const player = view.party.find(({ id }) => this.#playerToken(id) === token);
     if (!player) throw new GameError(401, "Supply your player token as a Bearer credential.");
     if (turn !== this.#turn || this.#phase !== "waiting") {
@@ -202,6 +226,7 @@ export class MultiplayerGame {
     if (!eligible.includes(player.id)) throw new GameError(409, "It is not your character's turn.");
     if (this.#pending.has(player.id)) throw new GameError(409, "Your action is already recorded.");
     this.#pending.set(player.id, text);
+    this.#actions.push({ playerId: player.id, text, afterNarration: this.#entries.length, afterRoll: events.at(-1)?.seq ?? 0 });
     this.audit({ event: "action", gameId: this.id, turn, playerId: player.id, text });
     if (eligible.every((id) => this.#pending.has(id))) this.#resolve();
     else {
@@ -250,6 +275,7 @@ export class MultiplayerGame {
   #resolve(interrupted = false) {
     this.#clearTimer();
     this.#phase = "resolving";
+    if (!interrupted) this.#resolutionStartSeq = this.#store.read().at(-1)?.seq;
     this.#save();
     this.#work = (interrupted ? this.#advanceCombat() : this.#play()).then(() => {
       const view = this.#view();
@@ -270,6 +296,7 @@ export class MultiplayerGame {
       this.#finish("No se pudo completar el turno. Consultá el último estado registrado.");
     }).finally(() => {
       this.#pending.clear();
+      this.#resolutionStartSeq = undefined;
       this.#save();
     });
   }
@@ -346,7 +373,7 @@ export class MultiplayerGame {
       const id = next.currentActor;
       const monster = next.monsters.find((entry) => entry.id === id);
       const hero = heroes.find((entry) => entry.id === id);
-      if (!id || (!monster && !hero?.caido && next.actionsRemaining > 0)) break;
+      if (!id || (!monster && !hero?.caido && (next.actionsRemaining > 0 || next.actionSpentHelping))) break;
       if (step >= next.initiative.length) throw new Error("No player can act");
       await this.#narrate({
         playerId: id, mode: "combate", autoAdvanceCombat: true,

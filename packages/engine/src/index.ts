@@ -23,7 +23,8 @@ export { replay } from "./projections.js";
 export function resumeRule(state: Projection, rollId: string): Extract<Command, { type: "resolve_rule" }> {
   const roll = state.rolls.get(rollId);
   if (roll?.status !== "answered") throw new Error(`Roll ${rollId} is not answered`);
-  return { type: "resolve_rule", ...roll.pending, rolls: [...(roll.pending.rolls ?? []), rollId] };
+  const { revision: _, ...pending } = roll.pending;
+  return { type: "resolve_rule", ...pending, rolls: [...(pending.rolls ?? []), rollId] };
 }
 
 export function startRun(campaignInput: unknown, seed: number, context: EventContext): CanonEvent[] {
@@ -76,7 +77,10 @@ export function propose(
       case "end_combat": return { ...envelope, type: "combat_ended", payload };
       case "declare_fact": return { ...envelope, type: "fact_declared", payload };
       case "resolve_rule": {
-        const { type: _, ...rule } = command;
+        const { type: _, ...request } = command;
+        const revision = request.rolls?.length ? state.rolls.get(request.rolls[0])?.pending.revision
+          : ruleset?.revisionFor?.(request.action);
+        const rule = { ...request, ...(revision !== undefined && { revision }) };
         const resolution = resolveRule(state, ruleset, rule);
         if (resolution.kind === "roll_needed") {
           return {

@@ -55,6 +55,7 @@ const safeJson = z.unknown()
   .pipe(z.json());
 const resolveRule = z.strictObject({
   action: z.string().trim().min(1).max(64),
+  revision: z.int().positive().optional(),
   args: z.unknown()
     .refine((value) => !hasProtoKey(value), { message: "JSON must not contain a __proto__ key" })
     .pipe(z.record(z.string(), safeJson)),
@@ -91,7 +92,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   leaveCombatSchema.extend({ type: z.literal("leave_combat") }),
   endCombatSchema.extend({ type: z.literal("end_combat") }),
   declareFact.extend({ type: z.literal("declare_fact") }),
-  resolveRule.extend({ type: z.literal("resolve_rule") }),
+  resolveRule.omit({ revision: true }).extend({ type: z.literal("resolve_rule") }),
   answerRoll.extend({ type: z.literal("answer_roll") }),
   cancelRoll.extend({ type: z.literal("cancel_roll") }),
 ]);
