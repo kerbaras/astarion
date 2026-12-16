@@ -905,40 +905,24 @@ function declarationWords(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string };
-type Declaration = ExplicitAction | { kind: "retraction"; object?: string } | { kind: "other" };
-
-const withoutArticle = (words: string) => words.replace(/^(?:el|la|un|una|mi) /u, "");
+type ExplicitAction = { span: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string };
+const declarationSeparator = /[.!;…\n]+/u;
 
 function namedSkill(object: string) {
-  const name = withoutArticle(object).replace(/^(?:habilidad|hechizo) (?:de )?/u, "");
+  const name = object.replace(/^(?:el|la|un|una|mi) /u, "").replace(/^(?:habilidad|hechizo) (?:de )?/u, "");
   return Object.values(JOB_SKILLS).find((skill) =>
     [skill.id, skill.name].some((label) => `${name} `.startsWith(`${declarationWords(label)} `)));
 }
 
 function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
-  const declarations: Declaration[] = [];
-  for (const span of text.split(/[.!;…\n]+|(?<!\bno),\s*(?=(?:no\s*,\s*mejor no|mejor no|cancelo)\b)/iu)) {
+  const declarations: ExplicitAction[] = [];
+  for (const span of text.split(declarationSeparator)) {
+    if (/[¿?]/u.test(span)) continue;
     const words = declarationWords(span).replace(/^(?:intento|quiero|voy a) /u, "");
-    if (!words) continue;
-    if (/[¿?]/u.test(span)) {
-      declarations.push({ kind: "other" });
-      continue;
-    }
-    if (/^(?:no )?(?:mejor no(?: cancelo)?|cancelo(?: (?:eso|(?:mi|esa|la) accion))?)$/u.test(words)) {
-      declarations.push({ kind: "retraction" });
-      continue;
-    }
-    const resource = /^(no )?(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (.+)$/u.exec(words);
-    const object = /^(?:y )?cancelo (.+)$/u.exec(words)?.[1]
-      ?? /^(?:y )?(.+?) no(?: mejor no(?: cancelo)?)?$/u.exec(words)?.[1];
-    if (resource?.[1] || (!resource && object)) {
-      declarations.push({ kind: "retraction", object: resource?.[2] ?? object });
-      continue;
-    }
+    const resource = /^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (.+)$/u.exec(words)?.[1];
     if (resource) {
-      const skill = namedSkill(resource[2]);
-      declarations.push(skill ? { span, object: resource[2], kind: "skill", id: skill.id } : { kind: "other" });
+      const skill = namedSkill(resource);
+      if (skill) declarations.push({ span, kind: "skill", id: skill.id });
       continue;
     }
     const [verb, ...rest] = words.split(" ");
@@ -953,59 +937,43 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
     if (matches.length === 1) {
       const { feature, transition } = matches[0];
       declarations.push(transition.requiresCheck
-        ? { span, object: target, kind: "check", id: transition.requiresCheck }
-        : { span, object: target, kind: "interact", id: transition.id, featureId: feature.id });
-    } else {
-      declarations.push({ kind: "other" });
+        ? { span, kind: "check", id: transition.requiresCheck }
+        : { span, kind: "interact", id: transition.id, featureId: feature.id });
     }
   }
   return declarations;
 }
 
-function matchesRetraction(action: ExplicitAction, object: string) {
-  const name = withoutArticle(object);
-  if (name === "hechizo" || name === "habilidad") return action.kind === "skill";
-  if (name === "maniobra") return action.kind === "interact";
-  if (name === "prueba") return action.kind === "check";
-  const skill = namedSkill(object);
-  return skill ? action.kind === "skill" && action.id === skill.id
-    : `${withoutArticle(action.object)} `.startsWith(`${name} `);
+function hasRetractionCue(text: string, scene: PlanContext["scene"]): boolean {
+  if (/\b(?:cancelo|cancelamos|mejor no|olvida(?:lo|la)|olviden(?:lo|la)|me arrepiento|no (?:uso|usar|lanzo|lanzar|conjuro|conjurar))\b/u
+    .test(declarationWords(text))) return true;
+  for (const { index } of text.matchAll(/\bno\s*,/giu)) {
+    const prior = text.slice(0, index).trim().split(declarationSeparator).filter((span) => span.trim()).at(-1);
+    if (prior && explicitDeclarations(prior, scene).length) return true;
+  }
+  return false;
 }
 
 function declaredActionProblem(
   inputs: readonly TurnPlan["inputs"][number][],
   intents: readonly TurnPlanIntent[],
   scene: PlanContext["scene"],
-  allInputs: readonly TurnPlan["inputs"][number][],
   clarification: ClarificationDraft | undefined,
 ) {
-  type Entry = { input: TurnPlan["inputs"][number]; action: ExplicitAction };
-  const pending = new Map<string, { actions: Entry[]; previous?: Entry }>();
-  for (const input of allInputs) {
-    const seat = pending.get(input.seat) ?? { actions: [] };
-    for (const action of explicitDeclarations(input.text, scene)) {
-      if (action.kind === "retraction") {
-        const object = action.object;
-        const target = object ? [...seat.actions].reverse().find((entry) => matchesRetraction(entry.action, object))
-          : seat.previous;
-        if (target) seat.actions.splice(seat.actions.indexOf(target), 1);
-        seat.previous = undefined;
-      } else if (action.kind === "other") {
-        seat.previous = undefined;
-      } else {
-        seat.previous = { input, action };
-        seat.actions.push(seat.previous);
-      }
-    }
-    pending.set(input.seat, seat);
+  const textBySeat = new Map<string, string[]>();
+  for (const { seat, text } of inputs) {
+    const texts = textBySeat.get(seat) ?? [];
+    texts.push(text);
+    textBySeat.set(seat, texts);
   }
-  const declarations = inputs.map((input) => ({
-    ...input, actions: (pending.get(input.seat)?.actions ?? []).filter((entry) => entry.input === input).map(({ action }) => action),
-  }));
+  const retracting = new Set([...textBySeat].filter(([, texts]) => hasRetractionCue(texts.join("\n"), scene))
+    .map(([seat]) => seat));
+  const declarations = inputs.map((input) => ({ ...input, actions: explicitDeclarations(input.text, scene) }));
   const freshActors = new Set(declarations.filter(({ carriedOver, actions }) => !carriedOver && actions.length)
     .map(({ seat }) => seat));
   for (const intent of intents) {
-    if (intent.kind === "talk" && intent.dialogueKind === "banter" && freshActors.has(intent.actor)) {
+    if (intent.kind === "talk" && intent.dialogueKind === "banter"
+        && freshActors.has(intent.actor) && !retracting.has(intent.actor)) {
       return `El comentario de ${intent.actor} («${intent.span}») no es un pedido al PNJ. No lo incluyas como talk junto a su acción concreta.`;
     }
     if (intent.kind !== "support") continue;
@@ -1013,12 +981,12 @@ function declaredActionProblem(
     const actorInputs = declarations.filter(({ seat }) => seat === intent.actor);
     const sources = freshActors.has(intent.actor) ? actorInputs.filter(({ carriedOver }) => !carriedOver) : actorInputs;
     if (!span || !sources.some(({ text }) => ` ${declarationWords(text)} `.includes(` ${span} `))
-        || explicitDeclarations(intent.span, scene).some(({ kind }) => kind !== "retraction" && kind !== "other")) {
+        || explicitDeclarations(intent.span, scene).length) {
       return `El apoyo de ${intent.actor} («${intent.span}») no está declarado en sus mensajes pertinentes de este beat. No le gastes la acción con esa postura.`;
     }
   }
   for (const { seat, actions, carriedOver } of declarations) {
-    if (carriedOver && freshActors.has(seat)) continue;
+    if (retracting.has(seat) || (carriedOver && freshActors.has(seat))) continue;
     for (const action of actions) {
       const matches = (intent: TurnPlanIntent) => intent.actor === seat && intent.kind === action.kind && (
         intent.kind === "skill" ? intent.abilityId === action.id
@@ -1092,7 +1060,7 @@ export async function planTurn(
           : undefined)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(intents, context.scene, beatInputs)
-          ?? declaredActionProblem(beatInputs, intents, context.scene, params.inputs, clarification);
+          ?? (consumedInputIds?.length === 0 ? undefined : declaredActionProblem(beatInputs, intents, context.scene, clarification));
       }
     }
     if (parsed.success && !problem) {

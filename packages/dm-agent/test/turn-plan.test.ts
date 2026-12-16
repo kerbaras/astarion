@@ -298,7 +298,7 @@ test("articles and skill or spell prefixes do not hide the named skill declarati
   }
 });
 
-test("a retraction cancels the preceding declaration only for the same seat", async (t) => {
+test("only a consumed retraction from the same seat bypasses coverage", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
   const spell = "Uso Proyectil arcano";
@@ -309,7 +309,7 @@ test("a retraction cancels the preceding declaration only for the same seat", as
     const plan = await planTurn({
       async generate() {
         return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
-          consumedInputIds: ["m1"], intents: [],
+          consumedInputIds: inputs.map(({ id }) => id), intents: [],
         } }] };
       },
     }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
@@ -322,9 +322,16 @@ test("a retraction cancels the preceding declaration only for the same seat", as
   }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [
     { seat: "ana", text: spell }, { seat: "bea", text: "Cancelo." },
   ] }), /ana declaró.*proyectil_arcano/u);
+  await assert.rejects(planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["m1"], intents: [] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [
+    { id: "m1", seat: "ana", text: spell }, { id: "m2", seat: "ana", text: "Cancelo." },
+  ] }), /ana declaró.*proyectil_arcano/u);
 });
 
-test("a retraction preserves other declarations, even when the canceled action is not tracked", async (t) => {
+test("potion and named retractions leave the choice of remaining actions to the planner", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
   const spell = "Uso Proyectil arcano";
@@ -337,11 +344,12 @@ test("a retraction preserves other declarations, even when the canceled action i
     `Uso Curar. ${spell}. Cancelo Curar.`,
   ]) {
     const inputs = [{ seat: "ana", text }];
-    await assert.rejects(planTurn({
+    const deferred = await planTurn({
       async generate() {
         return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] };
       },
-    }, { ...params, inputs }), /ana declaró.*proyectil_arcano/u);
+    }, { ...params, inputs });
+    assert.deepEqual(deferred.intents, []);
     const intent = { id: "spell", actor: "ana", span: spell, kind: "skill", abilityId: "proyectil_arcano" };
     const plan = await planTurn({
       async generate() {
@@ -351,6 +359,30 @@ test("a retraction preserves other declarations, even when the canceled action i
     assert.deepEqual(plan.intents, [intent]);
   }
 });
+
+for (const [cue, text, intents] of [
+  ["inline", "Uso Curar sobre Bea, no, cancelo", []],
+  ["after an apology", "Uso Curar. Perdón, cancelo", []],
+  ["against a different target", "Uso Curar sobre Bea. Uso Proyectil arcano. No uso Curar sobre Mara", [
+    { id: "heal", kind: "skill", actor: "ana", span: "Uso Curar sobre Bea", targetId: "bea", abilityId: "curar" },
+  ]],
+  ["without an action", "No uso Curar sobre Mara", []],
+  ["as an accented imperative", "Uso Curar. Olvídenlo", []],
+  ["as a change of mind", "Uso Curar. Me arrepiento", []],
+  ["as a standalone no", "Uso Curar, no, esperá", []],
+] as const) {
+  test(`the planner handles a retraction cue ${cue} without coverage retries`, async (t) => {
+    const { store, ctx } = setupStore(t);
+    const events = store.read();
+    const plan = await planTurn({
+      async generate(_system, messages) {
+        assert.equal(messages.length, 1);
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+      },
+    }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
+    assert.deepEqual(plan.intents, intents);
+  });
+}
 
 test("a valid target clarification covers the named skill, not another declaration from that seat", async (t) => {
   const { store, ctx } = setupStore(t);
@@ -421,7 +453,7 @@ test("the Brain sees the ordered stream and returns a beat decision with known m
 test("the Brain can advance with an empty selection only when it must advance", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
-  const inputs = [{ id: "m1", seat: "ana", text: "¿Entramos o esperamos?" }];
+  const inputs = [{ id: "m1", seat: "ana", text: "Uso Curar." }];
   const options = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs };
   let attempts = 0;
   const model: DmModel = {
