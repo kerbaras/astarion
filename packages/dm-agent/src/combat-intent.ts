@@ -12,7 +12,7 @@ export function explicitFlight(text: string, destinations: Iterable<{ name: stri
   const questionStart = text.search(/[¿?]/u);
   if (questionStart !== -1
     && (text[questionStart] !== "¿" || !/(?:[.!;]|\s+(?:y|pero))\s*$/iu.test(text.slice(0, questionStart)))) return false;
-  const [clause, ...rest] = normalize(text).replace(/^¡\s*/u, "").split(/[,.!;]|\s+(?:y|pero|o)\s+/u);
+  const [clause, ...rest] = normalize(text).replace(/^¡\s*/u, "").split(/[,.!;]|\s+(?:y|pero|o)(?:\s+|(?=¿))/u);
   const kind = rest.some((part) => part.trim()) ? "compound" : "bare";
   if (/^(?:(?:quiero|intento|voy a)\s+)?(?:huir|huyo|huimos|escapar(?:me|nos)?|me escapo|nos escapamos)\b/u.test(clause)) return kind;
   const direction = /^(?:vamonos|me voy|nos vamos|corro|corremos|me mando a correr|salgo corriendo|salimos corriendo)(?: todos)? (?:a|hacia|para) (.+)$/u.exec(clause)?.[1];

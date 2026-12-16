@@ -1938,6 +1938,16 @@ test("a status question accompanying a refused flight keeps the refusal and the 
   assert.deepEqual(log.read(), events);
 });
 
+test("a flight declaration followed immediately by an opening question mark still gets a status answer", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["mp"] }), say("")]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Huyo y¿cuánto maná me queda?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná\. No podés huir de la escena/u);
+  assert.deepEqual(log.read(), events);
+});
+
 test("a status report leaves room to retry a declared step proposed to the wrong zone", async () => {
   using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
   const brain = new Script([
