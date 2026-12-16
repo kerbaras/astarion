@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { explicitRetreat, requestedCombatZone } from "../src/combat-intent.js";
+import { explicitFlight, explicitRetreat, requestedCombatZone } from "../src/combat-intent.js";
+
+test("explicit flight is distinct from a tactical step or a question", () => {
+  const destinations = [{ name: "Encrucijada" }, { name: "Bosque del Sur" }];
+  for (const text of ["¡Huir!", "Quiero escapar de acá.", "Corro hacia Bosque del Sur."]) {
+    assert.equal(explicitFlight(text, destinations), "bare", text);
+  }
+  for (const text of ["Retrocedo.", "Corro hacia la reina.", "Corro hacia lejos.", "¿Huyo?", "Huyo?", "No quiero huir.", "Ataco y le grito: ‘¡Huir!’"]) {
+    assert.equal(explicitFlight(text, destinations), false, text);
+  }
+});
+
+test("moving toward an exit for an in-room purpose is not flight", () => {
+  const destinations = [{ name: "Encrucijada" }];
+  assert.equal(explicitFlight("Corro hacia la salida para bloquearla sin salir.", destinations), false);
+  assert.equal(explicitFlight("Corro hacia Encrucijada para bloquear el paso sin salir.", destinations), false);
+});
+
+test("a question about possible combat actions is not a flight declaration", () => {
+  assert.equal(explicitFlight("Huyo, me escondo o ataco?", []), false);
+});
 
 test("standalone Rioplatense retreat phrases are distinct from compound or attack actions", () => {
   const adversaries = [{ name: "Reina Druida" }];

@@ -5,6 +5,7 @@ import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
+import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { rollInstructions } from "./roll-input.js";
@@ -196,6 +197,8 @@ export class MultiplayerGame {
       eligible: this.#phase === "waiting" ? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
       ...view, cursor: this.#entries.length, narration: this.#entries.slice(cursor),
+      exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
+        : explorationText(explorationContext(this.#dm.campaign, state, this.id, true)),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
     };
