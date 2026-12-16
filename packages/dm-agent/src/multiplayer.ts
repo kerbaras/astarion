@@ -931,8 +931,6 @@ export class MultiplayerGame {
         return [{ ...message, carriedOver: true }];
       });
     }
-    // Table talk queued before a fight broke out was said about a scene that no longer holds; it must not replay after it.
-    if (view.combat.active) this.#inbox = [];
     if (this.#phase === "waiting" && !view.combat.active && this.#inbox.length) {
       for (const { playerId, text } of this.#inbox) this.#pending.set(playerId, text);
       this.#arm();
