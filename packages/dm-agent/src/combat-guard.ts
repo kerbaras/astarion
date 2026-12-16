@@ -97,7 +97,8 @@ const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(
 const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
 const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
 const criticalHit = /\bgolpe critic[oa]\b/u;
-const combatAction = /\b(?:atac\w*|golpe\w*|embist\w*|arremet\w*|dispar\w*|dan[oa]\w*|levant\w*|reincorpor\w*|reanim\w*|recuper\w* (?:vida|energia)|(?:super\w*|fall\w*) la prueba)\b/u;
+const combatAction = /\b(?:atac\w*|golpe\w*|embist\w*|arremet\w*|dispar\w*|dan[oa]\w*|reincorpor\w*|reanim\w*|recuper\w* (?:vida|energia)|(?:super\w*|fall\w*) la prueba)\b/u;
+const standingUp = /\b(?:te levant(?:as|aste)\b|se levant\w*(?=\s*[.!?…]|\s+(?:del suelo|con dificultad|de nuevo)\b))/u;
 const damageClauseBoundary = /[,;]|\b(?:y|e|pero|mientras|por su parte)\b/u;
 const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
 const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
@@ -154,7 +155,7 @@ export function filterCombatProse(draft: string, { strictRecap, addressedId, par
   });
   const checkableClaims = [zoneLabel, deathSave, movementDenied, restraint, actionBlocked, stepBlocked, impact, missed, dead, stabilized, recovery, newlyDowned, downed, healing, dodge, motion, backstep, forcedMovement,
     casting, damageAmount, healthLost, ...conditions.map(([, pattern]) => pattern)];
-  const outcomeClaims = [combatAction, arrival, criticalHit, restAction, ...checkableClaims];
+  const outcomeClaims = [combatAction, standingUp, arrival, criticalHit, restAction, ...checkableClaims];
   const combatantNames = state.flatMap(({ name, role }) => [normalize(name), ...(role ? [normalize(role)] : [])]);
   const namePattern = (name: string) => new RegExp("(?<!\\p{L})" + name.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&") + "(?!\\p{L})", "gu");
   const mentions = (text: string) => [
