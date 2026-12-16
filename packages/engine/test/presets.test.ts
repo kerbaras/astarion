@@ -4,6 +4,8 @@ import { rngDice } from "../src/index.js";
 import type { Dice } from "../src/index.js";
 import { draw as engineDraw } from "../src/rng.js";
 import {
+  BUILTIN_PRESET_IDS,
+  builtinPreset,
   builtinPresets,
   createMonster,
   d20Ruleset,
@@ -399,4 +401,16 @@ test("act enforces target, range, requirements and cost", () => {
   assert.throws(() => resolve(act(actor, shove), any), /needs another target/);
   const empty = asCharacter({ ...sheet, inventory: { ...sheet.inventory, consumables: { pocion_vida: 0, pocion_mana: 0 } } });
   assert.throws(() => resolve(act(empty, preset(empty, "pocion_vida")), any), /no 'pocion_vida' left/);
+});
+
+test("builtinPreset resolves every built-in preset ID and ignores unknown or prototype keys", () => {
+  for (const id of BUILTIN_PRESET_IDS) {
+    const found = builtinPreset(id);
+    assert.ok(found, `missing built-in preset ${id}`);
+    assert.equal(found.id, id);
+    presetSchema.parse(found);
+  }
+  assert.equal(builtinPreset("missing"), undefined);
+  assert.equal(builtinPreset("__proto__"), undefined);
+  assert.equal(builtinPreset("toString"), undefined);
 });

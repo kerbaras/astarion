@@ -9,7 +9,7 @@ import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitFlight, explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
 import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
-import { builtinActionTools, combatTools, consumesCombatAction, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, monsterMeleeRangeError, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
+import { builtinActionTools, combatTools, consumesCombatAction, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, lookupD20Ability, monsterMeleeRangeError, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { explorationContext } from "./exploration.js";
 import { guardNarration, leavesCheckUnresolved, repeatsPreviousNarration } from "./guard.js";
@@ -93,7 +93,7 @@ const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const label = z.string().trim().min(1).max(80);
 const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
 const catalog = {
-  look_up: tool(z.strictObject({ id }), "Consultá una entidad, una tabla o una misión por su ID."),
+  look_up: tool(z.strictObject({ id }), "Consultá una entidad, una habilidad, una tabla o una misión por su ID."),
   move_party: tool(z.strictObject({ locationId: id }), "Viajá con el grupo a otro lugar canónico conectado, solo si lo pidieron. No sirve para moverse dentro del lugar actual."),
   declare_fact: tool(z.strictObject({ id, name: label, kind: z.enum(["npc", "place_detail"]), locationId: id }),
     "Declaración aditiva: registrá un PNJ o detalle con un nombre nuevo en la ubicación actual."),
@@ -488,7 +488,8 @@ export class DmAgent {
           const value = faction ? { id, name: faction.name, attitude: faction.attitude }
             : npc ? { id, name: npc.name, alive: npc.alive, locationId: npc.locationId, factionId: npc.factionId, ...(monster && { combat: monster }) }
             : monster ?? world.locations.get(id) ?? world.facts.get(id)
-              ?? state.run.tables.find((table) => table.id === id) ?? world.quests.get(id);
+              ?? state.run.tables.find((table) => table.id === id) ?? world.quests.get(id)
+              ?? (d20 ? lookupD20Ability(id, log) : undefined);
           if (value === undefined) throw new Error(`No existe: ${id}`);
           return { ok: true, value };
         }
