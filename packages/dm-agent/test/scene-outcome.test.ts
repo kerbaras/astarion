@@ -467,6 +467,8 @@ test("one message's two informational questions share a talk action but a separa
   const draft = goodDraft(outcome);
   draft.beats.at(-1)!.text = "Bea sigue pendiente de Sereno y no alcanza a prender el farol.";
   assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.beats.at(-1)!.text = "Bea prende el farol.";
+  assert.match(checkNarration(outcome, draft).join(), /no llega a hacer lo segundo/);
 
   const secondTable = setup(t);
   const separate = executeTurnPlan(plan(secondTable.store, 1, intents.slice(0, 2)), secondTable.store, secondTable.ctx, { manualRolls: false });
@@ -2982,6 +2984,12 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   const refused = cover.outcome.beats.find(({ kind }) => kind === "rejected");
   assert.match(refused?.fact ?? "", /cubrir a Ana.*se ocupa de lo anterior/u);
   assert.doesNotMatch(renderSceneOutcome(cover.outcome), /no llega a hacer otra cosa/u);
+  const draft = goodDraft(cover.outcome);
+  const coverLine = draft.beats.find(({ ref }) => ref === refused?.ref)!;
+  coverLine.text = "Bea sigue con Sereno, sin poder cubrir a Ana.";
+  assert.deepEqual(checkNarration(cover.outcome, draft), []);
+  coverLine.text = "Bea se pone delante de Ana y la cubre.";
+  assert.match(checkNarration(cover.outcome, draft).join(), /no llega a hacer lo segundo/);
 });
 
 test("a refused gate maneuver does not hide another hero's conditional crossing", (t) => {

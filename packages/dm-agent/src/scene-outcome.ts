@@ -1213,8 +1213,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (beat.unansweredBy && !mentionsPhrase(text, beat.unansweredBy.split(",")[0])) {
       problems.push(`${ref}: nombrá a ${beat.unansweredBy}, que deja la pregunta sin respuesta`);
     }
-    if (beat.occupiedActors?.some((name) => !mentionsPhrase(text, name))) {
-      problems.push(`${ref}: nombrá a ${listed(beat.occupiedActors)}, que no llega a hacer lo segundo`);
+    if (beat.occupiedActors && (beat.occupiedActors.some((name) => !mentionsPhrase(text, name))
+      || !/\b(?:no|sin|ni)\b/iu.test(text))) {
+      problems.push(`${ref}: nombrá a ${listed(beat.occupiedActors)} y dejá claro que no llega a hacer lo segundo`);
     }
     if (beat.kind === "utterance" && !dialogueMark.test(text)) problems.push(`${ref}: falta la réplica de ${beat.npc?.name} entre «»`);
     checkSettledText(beat, text);
