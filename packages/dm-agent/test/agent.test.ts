@@ -2567,3 +2567,79 @@ test("a stunned one-action monster tells players it lost its action instead of e
   assert.equal(narration, "Lobo pierde su acción por el aturdimiento.");
   assert.equal(log.read().filter((event) => event.type === "rule_resolved" && event.payload.action === "attack").length, 0);
 });
+
+test("a multi-action turn with a retreat resolves the in-range spell instead of burning the turn on an out-of-range melee swing", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 42, 60, "mago", undefined, "Mili");
+  const initialMp = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].mp;
+  const declaration = "Voy a intentar lanzarle un Proyectil Arcano mientras me muevo un poco para atrás y le tiro un bastonazo por las dudas";
+  const model = new Script([
+    { calls: [
+      { id: "move", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+      { id: "melee", name: "act", args: { actorId: "ana", abilityId: "atacar", targetId: "queen" } },
+    ] },
+    call("act", { actorId: "ana", abilityId: "proyectil_arcano", targetId: "queen" }),
+    say("te alejás y disparás el proyectil arcano."),
+  ]);
+  const narrator = new Script([say("el aire vibra con la chispa arcana.")]);
+  const dm = new DmAgent({ generate: model.generate.bind(model), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+  });
+
+  const initialPrompt = JSON.parse((model.prompts[0].messages[0] as { role: "user"; text: string }).text);
+  const abilities = initialPrompt.canon.party[0].abilities as { id: string; name: string; range?: string }[];
+  assert.equal(abilities.find(({ id }) => id === "atacar")?.range, "cuerpo_a_cuerpo");
+  assert.equal(abilities.find(({ id }) => id === "proyectil_arcano")?.range, "lejos");
+
+  const meleeRejection = model.prompts[1].messages.at(-1);
+  assert.equal(meleeRejection?.role, "tool");
+  assert.doesNotMatch(JSON.stringify(meleeRejection.result), /próximo turno/i);
+  assert.match(JSON.stringify(meleeRejection.result), /acción en este turno/i);
+
+  const skillEvent = resolvedRule(log, "use_skill");
+  assert.ok(skillEvent, narration);
+  const after = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0];
+  assert.equal(after.zone, "lejos");
+  assert.equal(after.mp, initialMp - 1);
+  assert.match(narration, /Proyectil arcano/i);
+  assert.doesNotMatch(narration, /El golpe no llega hasta ahí/i);
+  assert.doesNotMatch(narration, /próximo turno/i);
+});
+
+test("multi-action intent verification accepts one declared action and ignores a follow-up action-limit rejection", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 42, 60, "mago", undefined, "Mili");
+  const declaration = "Voy a intentar lanzarle un Proyectil Arcano mientras me muevo un poco para atrás y le tiro un bastonazo por las dudas";
+  const verifierSystems: string[] = [];
+  const verifier = withActionIntentCheck({
+    async generate(system, messages) {
+      verifierSystems.push(system);
+      const input = messages[0];
+      assert.equal(input.role, "user");
+      const intent: ActionIntent = JSON.parse(input.text);
+      return say(intent.maneuver.id === "proyectil_arcano" || intent.maneuver.id === "atacar" ? "SI" : "NO");
+    },
+  });
+  const script = new Script([
+    { calls: [
+      { id: "move", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+      { id: "spell", name: "act", args: { actorId: "ana", abilityId: "proyectil_arcano", targetId: "queen" } },
+      { id: "melee", name: "act", args: { actorId: "ana", abilityId: "atacar", targetId: "queen" } },
+    ] },
+    say("retrocedés y lanzás el proyectil."),
+  ]);
+  const narrator = new Script([say("el destello arcano cruza la bóveda.")]);
+  const model = Object.assign(script, {
+    narrator,
+    verifyActionIntent: verifier.verifyActionIntent?.bind(verifier),
+  });
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+  });
+
+  assert.ok(verifierSystems.length >= 1);
+  assert.match(verifierSystems[0], /más de una acción/i);
+  assert.ok(resolvedRule(log, "use_skill"));
+  assert.match(narration, /Proyectil arcano/i);
+  assert.doesNotMatch(narration, /No lográs llevar a cabo la maniobra/i);
+  assert.doesNotMatch(narration, /El golpe no llega hasta ahí/i);
+});

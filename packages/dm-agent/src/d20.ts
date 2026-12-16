@@ -330,7 +330,9 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
     const player = state.party.get(id)!;
     return {
       ...sheet,
-      abilities: [...builtinPresets({ actorKind: "character", sheet }), ...registered].map(({ id, name }) => ({ id, name })),
+      abilities: [...builtinPresets({ actorKind: "character", sheet }), ...registered].map(({ id, name, range }) => ({
+        id, name, range: range === "weapon" ? WEAPONS[sheet.weapon].maxRange : range,
+      })),
       xp: sheet.xp + player.xp,
       inventory: { ...sheet.inventory, coins: sheet.inventory.coins + (player.inventory.get(coinItemId) ?? 0) },
     };
