@@ -2,33 +2,17 @@ import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { DmTracer, redact } from "./observability.js";
 import type { TurnTrace } from "./observability.js";
+import { tokenCost, tokenRates } from "./pricing.js";
 
 type Generation = Extract<TurnTrace["observations"][number], { kind: "generation" }>;
 type CostDetails = { input?: number; output?: number; total: number };
-
-// USD per million uncached input, cached input, and output tokens (including reasoning).
-// Sol/Terra: sim/sol-speed-cost.mjs. Flash-Lite: Google Gemini API standard text pricing.
-const standardRates = new Map([
-  ["OpenAI/gpt-6.2-sol", [2, 0.1, 10]],
-  ["OpenAI/gpt-6.1-sol", [2, 0.1, 10]],
-  ["OpenAI/gpt-6.1-terra", [1, 0.05, 5]],
-  ["OpenAI/gpt-4.1-mini", [0.4, 0.1, 1.6]],
-  ["Gemini/gemini-3.1-flash-lite", [0.25, 0.025, 1.5]],
-]);
 
 function generationCost(step: Generation): CostDetails | undefined {
   const usage = step.usage;
   if (!usage) return;
   if (usage.costUsd !== undefined) return { total: usage.costUsd };
-  const model = step.model.replace(/-\d{4}-\d{2}-\d{2}$/u, "");
-  const rates = standardRates.get(`${step.provider}/${model}`);
-  if (!rates) return;
-  const [inputRate, cachedRate, outputRate] = step.parameters.service_tier === "priority" && /-sol$/u.test(model)
-    ? [4, 0.2, 20] : rates;
-  const cached = usage.cachedTokens ?? 0;
-  const input = (usage.inputTokens - cached) * inputRate + cached * cachedRate;
-  const output = usage.outputTokens * outputRate;
-  return { input: input / 1_000_000, output: output / 1_000_000, total: (input + output) / 1_000_000 };
+  const rates = tokenRates(step.provider, step.model, step.parameters.service_tier);
+  if (rates) return tokenCost(rates, usage.inputTokens, usage.outputTokens, usage.cachedTokens);
 }
 
 function turnMetadata(generations: readonly Generation[], costs: ReadonlyMap<Generation, CostDetails>) {

@@ -7,6 +7,7 @@ import type { Draw } from "./rng.js";
 import { answeredRolls, resolveRule } from "./rolls.js";
 import type { RollRecord } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
+import type { SceneWorld } from "./scenes.js";
 import { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
 import type { Combat } from "./turns.js";
 
@@ -39,6 +40,7 @@ export type Projection = {
   };
   party: Map<string, Player>;
   sessions: Map<string, Session>;
+  sceneWorld?: SceneWorld;
   dice: DiceRoll[];
   tableResults: { seq: number; tableId: string; entryIndex: number; value: TableValue }[];
   ruleResults: { seq: number; result: RuleResult }[];

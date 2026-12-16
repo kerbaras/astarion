@@ -15,12 +15,11 @@ const envelope = {
   rng: z.array(drawSchema),
 };
 
-const snapshotSchema = z.strictObject({
+const snapshotVersion = {
   eventVersion: z.literal(1),
   rngAlgorithm: z.literal("splitmix64-indexed-v1"),
-  runtimeVersion: z.literal(1).optional(),
-  packageHash: z.hash("sha256").optional(),
-  campaignPackage: z.json().optional(),
+};
+const snapshotFields = {
   seed: seedSchema,
   campaignId: idSchema,
   ruleset: rulesetRefSchema,
@@ -31,10 +30,21 @@ const snapshotSchema = z.strictObject({
   factions: z.array(factionSchema),
   npcs: z.array(npcSchema),
   consequences: z.array(consequenceSchema),
+};
+const snapshotSchema = z.strictObject({
+  ...snapshotVersion, runtimeVersion: z.literal(1).optional(),
+  packageHash: z.hash("sha256").optional(), campaignPackage: z.json().optional(),
+  ...snapshotFields,
 }).refine(({ runtimeVersion, packageHash, campaignPackage }) =>
   runtimeVersion === undefined ? packageHash === undefined && campaignPackage === undefined
     : packageHash !== undefined && campaignPackage !== undefined,
 { message: "A runtime version and campaign package pin must be recorded together" });
+const kitSnapshotSchema = z.strictObject({
+  ...snapshotVersion, ...snapshotFields, runtimeVersion: z.literal(2),
+  packageHash: z.hash("sha256"), campaignPackage: z.json(), topologyId: idSchema,
+  locations: z.tuple([]), travel: z.tuple([]), slots: z.tuple([]), tables: z.tuple([]),
+  factions: z.tuple([]), npcs: z.tuple([]), consequences: z.tuple([]),
+});
 
 const moveParty = z.strictObject({ locationId: idSchema });
 const killNpc = z.strictObject({ npcId: idSchema });
@@ -80,7 +90,33 @@ const setQuest = z.strictObject({ questId: idSchema, flag: z.json() });
 const setScene = z.strictObject({ sceneId: idSchema });
 const setInitiative = z.strictObject({ order: z.array(idSchema) });
 
+const cause = z.strictObject({ sourceId: idSchema, eventSeq: z.int().positive().optional() });
+const sceneScope = { sceneId: idSchema, cause };
+const recipients = z.array(idSchema).min(1).refine((ids) => new Set(ids).size === ids.length, "Duplicate recipient");
+const enterScene = z.strictObject({ ...sceneScope, routeId: idSchema.optional() });
+const exitScene = z.strictObject(sceneScope);
+const transitionFeature = z.strictObject({ ...sceneScope, featureId: idSchema, transitionId: idSchema });
+const revealClue = z.strictObject({
+  ...sceneScope, clueId: idSchema, method: z.enum(["inspect", "trigger", "ask"]), sourceId: idSchema, recipients,
+});
+const changeNpcDisposition = z.strictObject({ ...sceneScope, npcId: idSchema, disposition: idSchema });
+const recordNpcUtterance = z.strictObject({
+  ...sceneScope, npcId: idSchema, gist: z.string().trim().min(1),
+  disclosures: z.array(idSchema).refine((ids) => new Set(ids).size === ids.length, "Duplicate disclosure"), recipients,
+});
+const advanceClock = z.strictObject({ ...sceneScope, clockId: idSchema, amount: z.int().positive() });
+
+export const sceneCommandSchema = z.discriminatedUnion("type", [
+  enterScene.extend({ type: z.literal("enter_scene") }),
+  exitScene.extend({ type: z.literal("exit_scene") }),
+  transitionFeature.extend({ type: z.literal("transition_feature") }),
+  revealClue.extend({ type: z.literal("reveal_clue") }),
+  changeNpcDisposition.extend({ type: z.literal("change_npc_disposition") }),
+  recordNpcUtterance.extend({ type: z.literal("record_npc_utterance") }),
+  advanceClock.extend({ type: z.literal("advance_clock") }),
+]);
 export const commandSchema = z.discriminatedUnion("type", [
+  ...sceneCommandSchema.options,
   moveParty.extend({ type: z.literal("move_party") }),
   killNpc.extend({ type: z.literal("kill_npc") }),
   npcArrival.extend({ type: z.literal("bring_npc_to_party") }),
@@ -103,8 +139,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   cancelRoll.extend({ type: z.literal("cancel_roll") }),
 ]);
 
-export const eventSchemaV1 = z.discriminatedUnion("type", [
-  z.strictObject({ ...envelope, type: z.literal("run_started"), payload: snapshotSchema }),
+const commonEvents = [
   z.strictObject({
     ...envelope, type: z.literal("location_instantiated"), payload: locationSchema,
   }),
@@ -142,10 +177,32 @@ export const eventSchemaV1 = z.discriminatedUnion("type", [
     payload: z.strictObject({ rollId: idSchema, by: z.enum(["player", "engine"]), answer: rollAnswerSchema }),
   }),
   z.strictObject({ ...envelope, type: z.literal("roll_cancelled"), payload: cancelRoll }),
+] as const;
+
+export const eventSchemaV1 = z.discriminatedUnion("type", [
+  z.strictObject({ ...envelope, type: z.literal("run_started"), payload: snapshotSchema }),
+  ...commonEvents,
+]);
+export const sceneEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({ ...envelope, type: z.literal("scene_entered"), payload: enterScene }),
+  z.strictObject({ ...envelope, type: z.literal("scene_exited"), payload: exitScene }),
+  z.strictObject({ ...envelope, type: z.literal("feature_transitioned"), payload: transitionFeature }),
+  z.strictObject({ ...envelope, type: z.literal("clue_revealed"), payload: revealClue }),
+  z.strictObject({ ...envelope, type: z.literal("npc_disposition_changed"), payload: changeNpcDisposition }),
+  z.strictObject({ ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance }),
+  z.strictObject({ ...envelope, type: z.literal("clock_advanced"), payload: advanceClock }),
+]);
+export const eventSchemaV2 = z.discriminatedUnion("type", [
+  z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
+  ...commonEvents, ...sceneEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
-export type CanonEvent = z.infer<typeof eventSchemaV1>;
+export type SceneCommand = z.infer<typeof sceneCommandSchema>;
+export type SceneEvent = z.infer<typeof sceneEventSchema>;
+export type EventV1 = z.infer<typeof eventSchemaV1>;
+export type EventV2 = z.infer<typeof eventSchemaV2>;
+export type CanonEvent = EventV1 | EventV2;
 export type RunStarted = Extract<CanonEvent, { type: "run_started" }>;
 export type RuleRequest = z.infer<typeof resolveRule>;
 export type EventContext = Pick<CanonEvent, "sessionId" | "actor">;
