@@ -205,7 +205,10 @@ export function resolveNpcDialogue(
   if (response.kind === "refusal" && response.reason === "boundary") {
     return { gist: npc.boundary, disclosures: [] };
   }
-  if (response.kind === "deal") {
+  if (response.kind === "agenda") {
+    return { gist: npc.want, disclosures: [] };
+  }
+  if (response.kind === "deal" || response.kind === "offer") {
     const offer = npc.offers.find(({ id }) => id === response.offerId);
     if (!offer) throw new Error(`NPC ${npcId} has no offer ${response.offerId}`);
     if (dealStruck(npc, sessionId, offer.id)) throw new Error(`Deal ${offer.id} is already struck`);

@@ -17,6 +17,8 @@ export type OutcomeBeat = {
   numbers: number[];
   npc?: Npc;
   quote?: string;
+  /** What the NPC asks in return when the line proposes one of their authored offers. */
+  price?: string;
   disclosures?: string[];
   alternatives?: string[];
   frame?: string;
@@ -73,10 +75,14 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
       const { gist, disclosures, recipients, response } = event.payload;
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
-      const speaker = response?.kind === "deal" ? `${npc.name} sella el trato` : npc.name;
+      const speaker = response?.kind === "deal" ? `${npc.name} sella el trato`
+        : response?.kind === "offer" ? `${npc.name} propone un trato` : npc.name;
+      const price = response?.kind === "offer" ? npc.offers.find(({ id }) => id === response.offerId)?.cost : undefined;
       return {
-        kind: "utterance", fact: `${speaker}: «${gist.trim()}»`, numbers: numbersIn(gist),
+        kind: "utterance", fact: `${speaker}: «${gist.trim()}»${price ? ` A cambio de: ${price}` : ""}`,
+        numbers: numbersIn(`${gist} ${price ?? ""}`),
         npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice }, quote: gist.trim(),
+        ...(price && { price }),
         ...(facts.length && { disclosures: facts }),
       };
     }
@@ -330,6 +336,7 @@ export function buildSceneOutcome(params: {
   const nameOf = names(state, sessionId);
   const beats: OutcomeBeat[] = [];
   const told = new Set<number>();
+  const repeated = new Set<number>();
   const refused = new Set(execution.results.flatMap(({ actor, rejection }) =>
     rejection && rejection.code !== "dependency_not_met" ? [actor] : []));
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[] }>();
@@ -352,6 +359,10 @@ export function buildSceneOutcome(params: {
         beats.push({ ref, kind: "pending", fact, numbers: numbersIn(fact) });
       }
       continue;
+    }
+    if (result.repeatOf !== undefined) {
+      if (told.has(result.repeatOf) || repeated.has(result.repeatOf)) continue;
+      repeated.add(result.repeatOf);
     }
     const before = beats.length;
     for (const seq of result.eventSeqs) {
@@ -475,7 +486,7 @@ Narrá como una gran mesa de actual play: presente, cinematográfica, sensorial,
 Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregues tiradas, daño, curación, pistas, promesas, PNJ ni cambios de estado, y no repitas mecánica que no esté en el outcome.
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
-- Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
+- Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Tiradas: si el fact trae «total contra CD», cantala como en una mesa en vivo: decí el número, si alcanza, y después qué cambió.
 - rejected: una sola oración en la ficción para todos los nombrados (ya vienen agrupados) y una de sus alternatives, sin asumir que la eligieron; nunca menciones reglas, pasos ni planes. pending: nombrá la tirada pendiente.
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
