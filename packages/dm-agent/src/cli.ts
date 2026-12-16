@@ -90,6 +90,7 @@ async function main() {
       "narrator-model": { type: "string" }, "narrator-provider": { type: "string" }, "narrator-reasoning-effort": { type: "string" },
       port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
       "data-dir": { type: "string" }, "public-url": { type: "string" }, bind: { type: "string" },
+      runtime: { type: "string" },
     },
   });
   const [action = "play"] = positionals;
@@ -123,7 +124,8 @@ async function main() {
     || ((values["public-url"] !== undefined || values.bind !== undefined) && action !== "host")
     || ((narratorOverride !== undefined || narratorEffort !== undefined) && !narratorName)
     || openrouterProviderFlag === ""
-    || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
+    || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)
+    || (values.runtime !== undefined && (!hosted || !["1", "2"].includes(values.runtime)))) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
@@ -185,8 +187,10 @@ async function main() {
     }
     const log = values.log ?? newHostLog();
     const password = process.env.ASTARION_GAME_PASSWORD;
+    const defaultRuntime: 1 | 2 = values.runtime === "2" ? 2 : 1;
     await serve(model, log, values["data-dir"] ?? `${log}.games`, port, seed, timeout * 1000, manualRolls,
-      action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind } : undefined);
+      action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind } : undefined,
+      defaultRuntime);
     return;
   }
   const log = new SqliteCanonLog(values.log!);

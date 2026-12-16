@@ -1,15 +1,17 @@
-import { readFileSync } from "node:fs";
-import { LEGACY_RUNTIME_VERSION, replay, resolvePinnedCampaign } from "@astarion/engine";
+import { existsSync, readFileSync } from "node:fs";
+import { LEGACY_RUNTIME_VERSION, replay, resolvePinnedCampaign, SCENE_RUNTIME_VERSION } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { parseCampaignPackage } from "@astarion/package-schema";
+import { parseAdventurePackage, parseCampaignPackage } from "@astarion/package-schema";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { usesD20 } from "./d20.js";
 import { DmAgent } from "./index.js";
 import type { DmModel } from "./index.js";
 
 const campaignFile = new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url);
+const kitCampaignFile = new URL("../../../../campaigns/canon-demo/kit.json", import.meta.url);
 const legacyCampaignFile = new URL("../../../../campaigns/canon-demo/legacy-runtime-1.json", import.meta.url);
 const context = { sessionId: "texto", actor: "dm" };
 const starter = {
@@ -24,6 +26,30 @@ export function loadDemoCampaign() {
     ...JSON.parse(readFileSync(campaignFile, "utf8")),
     ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
   });
+}
+
+export function loadDemoKitCampaign(): CampaignPackageV2 {
+  if (!existsSync(kitCampaignFile)) {
+    throw new Error("No se encontró campaigns/canon-demo/kit.json para iniciar una partida en runtime 2.");
+  }
+  const parsed = parseAdventurePackage({
+    ...JSON.parse(readFileSync(kitCampaignFile, "utf8")),
+    ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
+  });
+  if (parsed.schemaVersion !== 2) throw new Error("El paquete de aventura de runtime 2 debe usar schemaVersion 2.");
+  return parsed;
+}
+
+export function restoreKitCampaign(events: readonly CanonEvent[]): CampaignPackageV2 {
+  const header = events[0];
+  if (header?.type !== "run_started" || (header.payload.runtimeVersion ?? 1) < SCENE_RUNTIME_VERSION) {
+    throw new Error("El archivo no corresponde a una partida de runtime 2.");
+  }
+  const campaign = resolvePinnedCampaign(header);
+  if (!campaign || campaign.schemaVersion !== 2 || campaign.id !== header.payload.campaignId || !usesD20(campaign.ruleset)) {
+    throw new Error("El paquete de campaña fijado no corresponde a la partida guardada.");
+  }
+  return campaign;
 }
 
 export function restoreDemoCampaign(events: readonly CanonEvent[]) {
