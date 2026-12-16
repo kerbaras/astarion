@@ -31,21 +31,27 @@ const decoder = new TextDecoder();
 const sent: TableEvent[] = [];
 let turn = 0;
 let counter = 0;
+// One outbox keeps packets in order, so a late joiner's history never interleaves with live events.
+let outbox = Promise.resolve();
 
-async function publish(event: TableEvent, to?: string[]) {
+function publish(event: TableEvent, to?: string[]) {
   if (!to) {
     sent.push(event);
     if (event.kind === "turn") turn = event.turn;
   }
-  await room.localParticipant!.publishData(encoder.encode(JSON.stringify(event)), {
-    reliable: true,
-    topic: TABLE_TOPIC,
-    ...(to ? { destination_identities: to } : {}),
-  });
+  const delivery = outbox.then(() =>
+    room.localParticipant!.publishData(encoder.encode(JSON.stringify(event)), {
+      reliable: true,
+      topic: TABLE_TOPIC,
+      ...(to ? { destination_identities: to } : {}),
+    }),
+  );
+  outbox = delivery.catch((error: unknown) => console.error("No se pudo publicar", error));
+  return delivery;
 }
 
-async function catchUp(participant: RemoteParticipant) {
-  for (const event of sent) await publish(event, [participant.identity]);
+function catchUp(participant: RemoteParticipant) {
+  return Promise.all(sent.map((event) => publish(event, [participant.identity])));
 }
 
 async function answer(intent: PlayerIntent) {
@@ -72,7 +78,7 @@ async function answer(intent: PlayerIntent) {
 room
   .on(RoomEvent.ParticipantConnected, (participant) => {
     console.log(`${participant.identity} se sentó a la mesa`);
-    void catchUp(participant);
+    catchUp(participant).catch(() => {});
   })
   .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
     if (topic !== INTENT_TOPIC || !participant) return;
