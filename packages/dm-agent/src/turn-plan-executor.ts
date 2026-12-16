@@ -355,6 +355,9 @@ export function executeTurnPlan(
         };
       }
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
+      const regrouped = followRetreat(resumedEvent, waiting.intentId, recordIdempotent,
+        () => replay(store.read(), d20Ruleset), context.sessionId);
+      if (regrouped) waiting.eventSeqs.push(regrouped.seq);
       waiting.status = "applied";
       waiting.rollId = undefined;
       waiting.spentAction = PRIMARY_ACTION_KINDS.has(waiting.kind);
@@ -1258,13 +1261,14 @@ function adjudicateIntent(
             pendingRollEvent: event,
           };
         }
+        const regrouped = followRetreat(event, intent.id, recordIdempotent, read, sessionId);
         return {
           result: {
             intentId: intent.id,
             kind: intent.kind,
             actor: intent.actor,
             status: "applied",
-            eventSeqs: [event.seq],
+            eventSeqs: regrouped ? [event.seq, regrouped.seq] : [event.seq],
             summary: summarizeRuleOutcome(event, state),
             spentAction: true,
           },
@@ -1443,6 +1447,27 @@ function adjudicateIntent(
 type Adjudication = ReturnType<typeof adjudicateIntent>;
 
 /**
+ * The Huir that took the last hero out ends the fight. When every hero, carried allies included, escaped to the same
+ * place, the whole party arrives there together; otherwise the table would still stand in the room it just escaped.
+ * A party split across exits, or with someone left behind, stays put.
+ */
+function followRetreat(
+  event: CanonEvent, intentId: string, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
+): CanonEvent | undefined {
+  if (event.type !== "combat_fled") return undefined;
+  const { actorId, position } = event.payload.outcome as FleeOutcome;
+  const state = read();
+  const escapes = state.sessions.get(sessionId)?.escapePositions;
+  if (![...state.party.keys()].every((id) => escapes?.get(id)?.destinationId === position.destinationId)) return undefined;
+  const scene = projectScene(state, sessionId);
+  const route = scene?.id === position.sceneId ? scene.reachableExits.find(({ id }) => id === position.exitId) : undefined;
+  if (!scene || !route || routeNeed(state, sessionId, route)) return undefined;
+  return recordIdempotent({
+    type: "travel", sceneId: scene.id, routeId: route.id, actorIds: [...state.party.keys()], cause: { sourceId: actorId },
+  }, intentId, "retreat-travel");
+}
+
+/**
  * Resolves a weapon attack, job skill or consumable as the engine's sourced `act`. A hostile act against a
  * present NPC outside combat opens the fight: initiative decides who goes first, and the act resolves now
  * only if its hero holds the first playable turn.
@@ -1459,6 +1484,9 @@ function adjudicateAct(
 ): Adjudication {
   const hero = projectCharacterSheets(state).get(intent.actor);
   if (!hero) return { result: reject(intent, "invalid_actor", "Héroe desconocido.", state, sessionId) };
+  if (hero.caido || hero.deathSaves.dead) {
+    return { result: reject(intent, "invalid_actor", `${hero.name} está caído y no puede actuar.`, state, sessionId) };
+  }
   const preset = builtinPresets({ actorKind: "character", sheet: hero }).find(({ id }) => id === presetId);
   if (!preset) return { result: reject(intent, "invalid_source", "El héroe no puede usar esa acción.", state, sessionId) };
   if (intent.inspiration && inspirationBalance(state, hero.id) < 1) {

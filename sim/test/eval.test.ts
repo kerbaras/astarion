@@ -161,7 +161,7 @@ test("the party retreat recap and subsequent exploration leave the combat segmen
   assert.ok(!table.events.some(({ type }) => type === "combat_ended"));
   const scenes = segmentScenes(table.transcript, table.events);
   assert.deepEqual(scenes.map(({ location, combat }) => [location, combat]),
-    [["crossroads", false], ["crossroads", true], ["crossroads", false]]);
+    [["crossroads", false], ["crossroads", true], ["boveda_de_raices", false]]);
   assert.match(scenes[1].lines.map(({ text }) => text).join(" "), /Sora logra escapar hacia Bóveda de Raíces/);
   assert.match(scenes[2].lines[0].text, /Kael logra escapar hacia Bóveda de Raíces/);
   assert.ok(scenes[2].lines.some(({ kind }) => kind === "player"));
