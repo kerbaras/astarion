@@ -74,12 +74,15 @@ room
     console.log(`${participant.identity} se sentó a la mesa`);
     void catchUp(participant);
   })
-  .on(RoomEvent.DataReceived, (payload, _participant, _kind, topic) => {
-    if (topic !== INTENT_TOPIC) return;
+  .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+    if (topic !== INTENT_TOPIC || !participant) return;
+    const reject = (error: unknown) => console.error(`Intent inválido de ${participant.identity}`, error);
     try {
-      void answer(JSON.parse(decoder.decode(payload)) as PlayerIntent);
+      const intent = JSON.parse(decoder.decode(payload)) as PlayerIntent;
+      // The LiveKit sender is the player; the identity a packet claims is not trusted.
+      answer({ ...intent, playerId: participant.identity }).catch(reject);
     } catch (error) {
-      console.error("Intent inválido", error);
+      reject(error);
     }
   });
 
