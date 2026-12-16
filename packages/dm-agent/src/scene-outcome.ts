@@ -1,4 +1,4 @@
-import { isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astarion/engine";
+import { dealStruck, isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astarion/engine";
 import type { CanonEvent, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -19,6 +19,7 @@ export type OutcomeBeat = {
   quote?: string;
   /** What the NPC asks in return when the line proposes one of their authored offers. */
   price?: string;
+  settled?: true;
   disclosures?: string[];
   alternatives?: string[];
   frame?: string;
@@ -75,8 +76,16 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
       const { gist, disclosures, recipients, response } = event.payload;
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
-      const speaker = response?.kind === "deal" ? `${npc.name} sella el trato`
-        : response?.kind === "offer" ? `${npc.name} propone un trato` : npc.name;
+      if (response?.kind === "deal" || response?.kind === "acknowledge") {
+        const quote = `${response.kind === "deal" ? "Trato hecho." : "Ya está acordado."} ${sentence(gist)}`;
+        const cost = npc.offers.find(({ id }) => id === response.offerId)?.cost;
+        const fact = `${npc.name}: «${quote}»${cost ? ` Compromiso acordado: ${sentence(cost)}` : ""}`;
+        return {
+          kind: "utterance", fact, numbers: numbersIn(fact), quote, settled: true,
+          npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice },
+        };
+      }
+      const speaker = response?.kind === "offer" ? `${npc.name} propone un trato` : npc.name;
       const price = response?.kind === "offer" ? npc.offers.find(({ id }) => id === response.offerId)?.cost : undefined;
       return {
         kind: "utterance", fact: `${speaker}: «${gist.trim()}»${price ? ` A cambio de: ${price}` : ""}`,
@@ -277,6 +286,8 @@ function callbackCandidates(events: readonly CanonEvent[], state: Projection, se
   return events.flatMap((event) => {
     const ref = `callback:e${event.seq}`;
     if (event.sessionId !== sessionId || exclude.has(ref) || exclude.has(`e${event.seq}`)) return [];
+    if (event.type === "npc_utterance" && event.payload.response?.kind === "offer"
+      && dealStruck(state.sceneWorld?.npcs.get(event.payload.npcId), sessionId, event.payload.response.offerId)) return [];
     const told = describe(event, state, sessionId);
     if (!told || (event.type === "rule_resolved" && !told.fact.includes("Descubren"))) return [];
     const payload = event.payload as { sceneId?: string; npcId?: string };
@@ -479,6 +490,7 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     const invented = unsupported(text, beat.numbers);
     if (invented.length) problems.push(`${ref}: números no confirmados (${invented.join(", ")})`);
     if (beat.kind === "utterance" && !dialogueMark.test(text)) problems.push(`${ref}: falta la réplica de ${beat.npc?.name} entre «»`);
+    if (beat.settled && text !== beat.fact) problems.push(`${ref}: copiá el fact del trato sellado literalmente, sin volver a ofrecerlo ni cambiar sus términos`);
     if (beat.kind !== "utterance" && dialogueMark.test(text)) problems.push(`${ref}: diálogo que no figura en el outcome`);
   }
   if (draft.ambience && !outcome.motifs.some(({ id }) => id === draft.ambience!.motifId)) problems.push(`Motivo no ofrecido: ${draft.ambience.motifId}`);
@@ -501,6 +513,7 @@ Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregue
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
+- Si un beat trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
 - Tiradas: si el fact trae «total contra CD», cantala como en una mesa en vivo: decí el número, si alcanza, y después qué cambió.
 - rejected: una sola oración en la ficción para todos los nombrados (ya vienen agrupados) y una de sus alternatives, sin asumir que la eligieron; nunca menciones reglas, pasos ni planes. pending: nombrá la tirada pendiente.
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.

@@ -900,6 +900,15 @@ test("NPC dialogue voices an authored agenda and proposes an offer without seali
   assert.throws(() => log.record({ ...dialogue, response: { kind: "offer", offerId: "proof" } }, context), /already struck/);
 });
 
+test("NPC dialogue can acknowledge a sealed deal but cannot acknowledge an open offer", (t) => {
+  const log = dialogueLog();
+  t.after(() => log.close());
+  const acknowledgment = { ...dialogue, response: { kind: "acknowledge", offerId: "proof" } } satisfies NpcDialogueCommand;
+  assert.throws(() => log.record(acknowledgment, context), /has not been struck/);
+  speak(log, { ...dialogue, response: { kind: "deal", offerId: "proof" } }, "Prove the sluice is safe", []);
+  speak(log, acknowledgment, "Prove the sluice is safe", []);
+});
+
 test("NPC dialogue withholds a gated clue until the current Feature state allows its reveal", (t) => {
   const input = kit();
   const ask = {
