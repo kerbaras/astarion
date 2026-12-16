@@ -552,6 +552,9 @@ export class DmAgent {
     const willTelegraph = managedMonster && !managedMonster.specialReady && managedMonster.telegraphedSpecial;
     const playerIntent = canon20?.combat.active && playerSheet?.id === canon20.combat.currentActor
       ? addressed!.text.toLowerCase().trim() : "";
+    const spentItem = managedHero && !downedHero && playerSheet && playerIntent
+      ? improvisationReferences(playerIntent).items.find((item) => playerSheet.inventory.consumables[item] < 1)
+      : undefined;
     const flight = !downedHero && playerIntent && explicitFlight(playerIntent,
       [...world.locations.values()].filter(({ id }) => id !== world.partyLocationId));
     const requestedZone = requestedCombatZone(playerIntent);
@@ -770,7 +773,9 @@ export class DmAgent {
           || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
-        const obstacle = unresolved && toldRefusal(unresolved, managedHero);
+        const obstacle = spentItem && !records.length
+          ? describeRejection(`Character '${playerSheet!.id}' has no '${spentItem}' left`, canon20?.combat, true)
+          : unresolved && toldRefusal(unresolved, managedHero);
         const arrivals = new Set<number>();
         const lines = new Array<string | undefined>(records.length);
         for (const { text, record } of resolvedManeuvers) {
