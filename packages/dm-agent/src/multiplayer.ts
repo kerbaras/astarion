@@ -865,11 +865,19 @@ export class MultiplayerGame {
         this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
         this.#store.record({ type: "cancel_roll", rollId: journal.suspendedRollId }, this.#context);
         const afterCancel = replay(this.#store.read());
+        const appliedActors = new Set((journal.planResults ?? []).filter((r) => r.status === "applied").map((r) => r.actor));
         const openActions = [...afterCancel.party.keys()].flatMap((playerId) => {
           const open = openAction(afterCancel, playerId);
           return open ? [{ actionId: open.actionId, playerId }] : [];
         });
-        this.#settle(openActions, (actionId) => ({ type: "reject_action", actionId, reason: "roll_cancelled" }));
+        this.#settle(
+          openActions.filter(({ playerId }) => appliedActors.has(playerId) && playerId !== pending.request.roller),
+          (actionId) => ({ type: "resolve_action", actionId }),
+        );
+        this.#settle(
+          openActions.filter(({ playerId }) => !appliedActors.has(playerId) || playerId === pending.request.roller),
+          (actionId) => ({ type: "reject_action", actionId, reason: "roll_cancelled" }),
+        );
         journal.suspendedRollId = undefined;
         return "done";
       } else {
