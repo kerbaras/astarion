@@ -224,16 +224,19 @@ export function resolveNpcDialogue(
   for (const recipient of recipients) {
     if (!state.party.has(recipient)) throw new Error(`Unknown dialogue recipient: ${recipient}`);
   }
-  if (response.kind === "part" || response.kind === "escort" || (response.kind === "deal" && response.escort)) {
+  const escorting = npcLocation(npc, sessionId)?.kind === "party";
+  if (response.kind === "part" || response.kind === "escort"
+    || (response.kind === "deal" && response.escort && !escorting)) {
     if (npc.disposition === DEFEATED_DISPOSITION) throw new Error(`NPC ${npcId} is defeated`);
     if (recipients.length !== state.party.size) throw new Error("Escort changes must be addressed to the whole party");
-    const escorting = npcLocation(npc, sessionId)?.kind === "party";
     if (response.kind === "part") {
       if (!escorting) throw new Error(`NPC ${npcId} is not escorting the party`);
       return { gist: "Nos separamos acá.", disclosures: [] };
     }
-    if (escorting) throw new Error(`NPC ${npcId} is already escorting the party`);
-    if (response.kind === "escort") return { gist: "Voy con ustedes.", disclosures: [] };
+    if (response.kind === "escort") {
+      if (escorting) throw new Error(`NPC ${npcId} is already escorting the party`);
+      return { gist: "Voy con ustedes.", disclosures: [] };
+    }
   }
   if (response.kind === "refusal" && response.reason === "boundary") {
     return { gist: npc.boundary, disclosures: [] };
@@ -404,7 +407,8 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         const records = disclosures.map((clueId) => discoveryFor(world, scene, clueId, discovery));
         for (const discoveries of records) recordDiscovery(discoveries, discovery, scene);
         npc.utterances.push({ ...provenance, sceneId, gist, disclosures, recipients, ...(response && { response }) });
-        if (response?.kind === "escort" || (response?.kind === "deal" && response.escort)) {
+        if (response?.kind === "escort"
+          || (response?.kind === "deal" && response.escort && npcLocation(npc, sessionId)?.kind !== "party")) {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "party" } });
         } else if (response?.kind === "part") {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "scene", id: sceneId } });

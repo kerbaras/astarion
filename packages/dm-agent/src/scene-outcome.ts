@@ -123,8 +123,10 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         if (mode === "recall") {
           return beat(`Recuerdan el trato sellado con ${npc.name}. Términos acordados: ${terms}${commitment}`, { settled: true });
         }
+        const joined = npc.relocations?.some(({ seq, sessionId: id, location }) =>
+          seq === event.seq && id === sessionId && location.kind === "party");
         const quote = `${response.kind === "deal" ? "Trato hecho." : "Ya está acordado."} ${terms}`
-          + (response.kind === "deal" && response.escort ? " Voy con ustedes." : "");
+          + (joined ? " Voy con ustedes." : "");
         const fact = `${npc.name}: «${quote}»${commitment}`;
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote, settled: true,
