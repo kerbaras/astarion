@@ -315,20 +315,22 @@ export class DmAgent {
       return `Respondé /tirar con los números de roll(${formatRoll(request)}).`;
     }
     const answer = !dice ? undefined : dice.length === 1 && request.count > 1 ? { total: dice[0] } : { faces: dice };
+    const call = { id: rollId, name: pending.action, args: pending.args };
     try {
-      this.canon.record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+      const result = this.#transaction((record) => {
+        try {
+          record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+        } catch (error) {
+          return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
+        }
+        const log = this.canon.read();
+        return this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
+          this.context.sessionId, (next) => record(next, this.context, this.ruleset)));
+      });
+      return typeof result === "string" ? result : { call, result };
     } catch (error) {
-      return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
+      return { call, result: { ok: false, error: error instanceof Error ? error.message : "Error desconocido" } };
     }
-    const log = this.canon.read();
-    let result: ToolResult;
-    try {
-      result = this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
-        this.context.sessionId, (next) => this.canon.record(next, this.context, this.ruleset)));
-    } catch (error) {
-      result = { ok: false, error: error instanceof Error ? error.message : "Error desconocido" };
-    }
-    return { call: { id: rollId, name: pending.action, args: pending.args }, result };
   }
 
   #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {

@@ -884,8 +884,9 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
 
 function queenAtRange(
   heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42, queenHp?: number,
+  path?: string,
 ) {
-  const log = disposableD20Log();
+  const log = disposableD20Log(path);
   log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   const created = d20Ruleset.resolve({
@@ -1558,6 +1559,35 @@ test("a killing blow answered with /tirar is narrated as combat", async () => {
   assert.equal(log.read().some((event) => event.type === "combat_ended"), true);
   assert.match(narration, /Reina Druida/);
   assert.match(narration, /daño|cae|derrot/);
+});
+
+test("an answered roll rolls back if the consuming rule cannot be saved", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-roll-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "canon.sqlite");
+  const check = () => call("request_check", { playerId: "ana", stat: "FUE", dc: 12, reason: "empujar la roca" });
+  const checkTurn = { ...player, mode: "combate" as const, text: "Empujo la roca.", manualRolls: true };
+  const answer = { ...checkTurn, text: "/tirar 15" };
+  let rollId: string;
+  {
+    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52, undefined, path);
+    const dm = new DmAgent(new Script([check()]), log, d20Campaign, context, d20Ruleset);
+    await dm.turn(checkTurn);
+    const requested = log.read().at(-1);
+    assert.equal(requested?.type, "roll_requested");
+    rollId = requested.payload.rollId;
+    setCanonWriteFault(path, "rule_resolved");
+    await assert.rejects(dm.turn(answer), /injected canon write failure/);
+  }
+  using reopened = disposableD20Log(path);
+  assert.equal(reopened.read().at(-1)?.type, "roll_requested");
+  assert.equal(reopened.project().rolls.get(rollId)?.status, "pending");
+  setCanonWriteFault(path, null);
+  const dm = new DmAgent(new Script([say("empujás la roca."), check()]), reopened, d20Campaign, context, d20Ruleset);
+  await dm.turn(answer);
+  assert.equal(reopened.project().rolls.get(rollId)?.status, "consumed");
+  await dm.turn(checkTurn);
+  assert.equal(reopened.read().at(-1)?.type, "roll_requested");
 });
 
 test("a check answered with /tirar tells the model what the hero attempted", async () => {
