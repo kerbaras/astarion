@@ -130,6 +130,24 @@ test("the evaluation transcript shows the public dice result once, between the a
   }]);
 });
 
+test("a hosted turn error is reported without counting the round or scoring its speed", async (t) => {
+  const models = fixtureModels();
+  models.dm = { async generate() { throw new Error("Fixture host failure"); } };
+  const config = options(t);
+  const budget = new EvalBudget(1);
+  const table = await playTable(models, budget, { ...config, personas: [...config.personas] });
+  assert.equal(table.outcome, "interrupted");
+  assert.deepEqual(table.issues, [{
+    kind: "exception", turn: 1, phase: "play", message: "Hosted game reported a turn error",
+  }]);
+  assert.match(table.transcript.at(-1)?.text ?? "", /^No se pudo completar el turno/u);
+  assert.deepEqual(table.timings, []);
+  const review = await reviewTable(table, models.judge, models.player, budget, 1000);
+  assert.equal(review.speed, null);
+  assert.match(markdown({ ...table, mode: "fixture", seed: 42, modelPolicy: {}, review, spend: budget.report() }),
+    /0 completed round\(s\)/u);
+});
+
 for (const kind of ["dead_end", "exception"] as const) {
   test(`a player ${kind} leaves a reportable partial transcript`, async (t) => {
     const models = fixtureModels();

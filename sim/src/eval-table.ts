@@ -141,21 +141,21 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
       }
       const end = now();
       const recap = firstRecaps.get(turn);
-      timings.push({
-        turn, tableWaitMs: submitted - start, processingMs: end - submitted,
-        firstRecapMs: recap === undefined ? null : Math.max(0, recap - submitted), fullTurnMs: end - start,
-      });
       budget.check();
       if (issues.some((issue) => issue.turn === turn)) {
         outcome = "interrupted";
         break;
       }
+      if (state.phase !== "finished" && recap === undefined) {
+        throw new EvalStop("dead_end", "Turn returned without a new DM recap");
+      }
+      timings.push({
+        turn, tableWaitMs: submitted - start, processingMs: end - submitted,
+        firstRecapMs: recap === undefined ? null : Math.max(0, recap - submitted), fullTurnMs: end - start,
+      });
       if (state.phase === "finished") {
         outcome = "finished";
         break;
-      }
-      if (recap === undefined) {
-        throw new EvalStop("dead_end", "Turn returned without a new DM recap");
       }
     }
   } catch (error) {
