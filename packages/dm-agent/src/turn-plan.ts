@@ -22,6 +22,7 @@ export const TURN_PLAN_KINDS = [
   "flee",
   "interact",
   "query",
+  "scene_question",
   "defend",
   "pass_turn",
   "rest",
@@ -254,6 +255,7 @@ Reglas estrictas:
 - Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
 - Ante una propuesta de viaje, "me quedo acá" o "no voy" es una respuesta concreta: consumí ese mensaje y emití kind:"stay" con el span textual, aunque el jugador haga otra cosa en el lugar. No es indecisión: no vuelvas a pedir que elijan entre salir y quedarse. Si ese mismo jugador se corrige explícitamente después, usá solo su última decisión.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
+  - Las preguntas directas sobre lo que el grupo vio u oyó también merecen respuesta aunque la escena no aporte ningún indicio. Si no hay un PNJ pertinente ni evidencia visible que responda, usá "scene_question" con la pregunta textual en span; no inventes lo que otros héroes contestarían ni reveles información oculta. No lo uses para preguntas retóricas, reglas, decisiones para otros jugadores ni propuestas como «¿vamos?». Una pregunta y una acción en el mismo mensaje pueden resolverse juntas.
   - Si un héroe hace un comentario de pasada y declara una acción concreta en el mismo beat, resolvé la acción: el comentario sin pedido o pregunta no es un intent talk. Conservá las preguntas, los pedidos y los tratos genuinos.
   - Un saludo de despedida o un agradecimiento al salir ("Gracias, Nerea") es "farewell", separado de travel y antes de salir. No es una petición, una prueba ni "part", que cambia una escolta.
   - Preguntas: "identity" si le preguntan su nombre; "known" con answerId de answers si pregunta por ese tema (p. ej. detalles prácticos de sus términos o del lugar que custodia); "answer" con clueId para una pista pertinente con gate abierto, "refusal_gated" con clueId si su gate está cerrado, "agenda" si pregunta por want, "fear" si pregunta por fear y "refusal_boundary" si cruza boundary. "refusal_unknown" es el último recurso cuando ninguna de esas respuestas encaja. "banter" es charla sin pregunta concreta. No inventes una pista ni uses otra pista o el boundary para esquivar la pregunta.
@@ -261,7 +263,7 @@ Reglas estrictas:
   - Entregas: una respuesta no cambia la custodia. Para una entrega pedida y consentida de scene.props usá kind:"handoff" con clueId, fromId igual a holderId y targetId igual a quien lo recibe (el héroe que lo pidió si dice «pasámelo»). El objeto debe tener transferable:true; un héroe solo puede entregar lo que él tiene. Agregá openProp:true si tiene openable:true, open:false y pidieron que el portador lo abra antes de entregarlo. Si además quieren saber qué prueba o dice, agregá talk con la respuesta canónica; no lo uses en lugar de la entrega. Ordená la entrega antes del trato que la exige, con dependsOn en el trato.
   - Negociación: "proposed" significa que el trato aún no se selló. Leé todos los inputs juntos: una persona puede aceptar o jurar y otra mostrar la prueba en el mismo turno. Una pista verificable puede venir de otra escena (knownClues); explicar concretamente qué encontraron o cómo lo usaron cuenta como mostrarla, sin exigir otro turno ni una tirada. Ante aceptación explícita y la entrega o prueba inmediata cumplida en la ficción, emití un solo "deal" con offerId, no "offer", aunque varios héroes hayan hablado. No confundas «te la vamos a mostrar» sin presentarla con mostrarla ahora. Cumplir un compromiso futuro todavía no es necesario: alcanza con comprometerse. "offer" solo para una propuesta pertinente o si falta una condición inmediata; si offers[].status es "struck", respondé "acknowledge" cuando reconfirman o preguntan si sigue vigente. Para pedir instrucciones prácticas de cómo cumplirlo, usá la respuesta "known" pertinente, no repitas el trato.
   - Un «como acordamos» que acompaña un pedido concreto no es otro intento de negociar ni requiere su propio "acknowledge": resolvé el pedido.
-  - Escolta: si un trato que se acaba de aceptar incluye que ese PNJ se suma al grupo para viajar juntos, agregá escort:true al mismo "deal". Si ya tiene escorting:true, sellá cualquier trato nuevo sin volver a sumarlo. Para un acuerdo explícito de viajar juntos sin sellar un trato nuevo, usá "escort"; no lo uses para una propuesta todavía abierta ni si contradice los límites del PNJ. Un PNJ con escorting:true sigue al grupo sin declaraciones nuevas, hasta que explícitamente acuerden separarse con "part" (p. ej. al dejarlo en un lugar seguro tras cumplir el trato). Nunca lo despidas solo porque cambió la escena.
+  - Escolta: si un trato que se acaba de aceptar incluye que ese PNJ se suma al grupo para viajar juntos, agregá escort:true al mismo "deal". Una pregunta por el nombre no impide cerrar un trato en la misma intervención. Si el héroe se compromete explícitamente a acompañar al PNJ al destino por la ruta del trato («te cubro hasta el refugio si nos guiás por el puente»), eso cuenta como su propia decisión de viajar cuando se cumpla esa condición: emití su "travel" con dependsOn en el "deal" de esa ruta. Nunca infieras el viaje de un ofrecimiento ambiguo, de pedirle al PNJ viajar solo, o de una condición que todavía no se cumple. Si ya tiene escorting:true, sellá cualquier trato nuevo sin volver a sumarlo. Para un acuerdo explícito de viajar juntos sin sellar un trato nuevo, usá "escort"; no lo uses para una propuesta todavía abierta ni si contradice los límites del PNJ. Un PNJ con escorting:true sigue al grupo sin declaraciones nuevas, hasta que explícitamente acuerden separarse con "part" (p. ej. al dejarlo en un lugar seguro tras cumplir el trato). Nunca lo despidas solo porque cambió la escena.
   - "threat" para intimidar y "plea" para suplicar o persuadir al PNJ de ceder. El motor usa su prueba de intimidar o persuadir si existe, o su boundary si no.
   - Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. No uses "refusal_unknown" para una pregunta que ya tiene respuesta. Si hay otra pregunta realmente desconocida, usá "refusal_unknown" con un span textual del input que contenga solo esa pregunta. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ.
   - Llamar al aire o a una presencia desconocida («¿Hay alguien ahí?»): nunca preguntes «¿a quién llamás?» ni inventes un PNJ ausente; usá talk con el PNJ presente que corresponda o move_local hacia el feature mencionado.
@@ -815,6 +817,8 @@ function clarificationIntentProblem(
       return !combat.active ? undefined : `La opción «${label}» no se puede usar durante un combate.`;
     case "query":
       return intent.question ? undefined : `La opción «${label}» requiere question.`;
+    case "scene_question":
+      return `La opción «${label}» no es una acción que requiera elegir una lectura.`;
   }
 }
 
@@ -1107,6 +1111,9 @@ export async function planTurn(
           ?? (intents.some(({ kind, actor, span }) => kind === "pass_turn"
             && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
             ? 'Para pass_turn, copiá en span la declaración textual del propio jugador.' : undefined)
+          ?? (intents.some(({ kind, actor, span }) => kind === "scene_question"
+            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+            ? 'Para scene_question, copiá en span la pregunta textual del propio jugador.' : undefined)
           ?? (consumedInputIds?.length === 0
             ? undefined : intentSourceProblem(intents, beatInputs, params.clarification))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)

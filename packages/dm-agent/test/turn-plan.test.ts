@@ -495,7 +495,7 @@ test("the Brain can advance with an empty selection only when it must advance", 
 test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "move_local", "travel",
-    "check", "check_condition", "talk", "handoff", "help", "flee", "interact", "query", "defend", "pass_turn", "rest", "support", "stay",
+    "check", "check_condition", "talk", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",
@@ -994,12 +994,14 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
         outcomes.push(user.text);
         return { text: "El patio queda en silencio un instante.", calls: [] };
       }
-      const { inputs } = JSON.parse(user.text) as { inputs: { seat: string }[] };
+      const { inputs } = JSON.parse(user.text) as { inputs: { seat: string; text: string }[] };
       return {
         text: "",
         calls: [{
           id: "plan", name: "submit_turn_plan",
-          args: { intents: inputs.map(({ seat }, i) => ({ id: `c${i}`, kind: "check", actor: seat, span: "fuerzo la puerta", checkId: "force_door" })) },
+          args: { intents: inputs.map(({ seat, text }, i) => text === question
+            ? { id: `c${i}`, kind: "scene_question", actor: seat, span: text }
+            : { id: `c${i}`, kind: "check", actor: seat, span: text, checkId: "force_door" }) },
         }],
       };
     },
@@ -1030,17 +1032,21 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   const gameId = String((await req("/games", hostToken, { size: 2, runtime: 2 })).gameId);
   const [ana, bea] = await Promise.all([["Ana", "guerrero"], ["Bea", "asesino"]].map(async ([name, job]) =>
     String((await req(`/games/${gameId}/join`, "", { name, job, gender: "femenino" })).token)));
-  const turn = async (n: number) => {
+  const question = "¿Vieron algún mensajero?";
+  const turn = async (n: number, text = "fuerzo la puerta") => {
     await until(ana, (body) => body.turn === n && body.phase === "waiting");
-    await req(`/games/${gameId}/messages`, ana, { kind: "action", turn: n, inputId: `a${n}`, text: "fuerzo la puerta" });
+    await req(`/games/${gameId}/messages`, ana, { kind: "action", turn: n, inputId: `a${n}`, text });
     await req(`/games/${gameId}/messages`, bea, { kind: "ready", turn: n, inputId: `b${n}` });
   };
 
   await turn(1);
   const { pendingRolls: [roll] } = await until(ana, (body) => body.pendingRolls.length === 1);
   await req(`/games/${gameId}/messages`, ana, { kind: "roll", turn: 1, inputId: "roll1", rollId: roll.rollId, answer: "2" });
-  await turn(2);
-  const { narration } = await until(ana, (body) => body.turn === 3 && body.phase === "waiting");
+  await turn(2, question);
+  const questionTurn = await until(ana, (body) => body.turn === 3 && body.phase === "waiting");
+  assert.ok((questionTurn.narration as { text: string }[]).some(({ text }) => text.includes("por ahora no hay indicios")));
+  await turn(3);
+  const { narration } = await until(ana, (body) => body.turn === 4 && body.phase === "waiting");
   await srv.close();
 
   const log = new SqliteCanonLog(join(dir, `${gameId}.sqlite`), undefined, { readOnly: true });
@@ -1048,8 +1054,9 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   const turns = log.read().filter((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
     event.type === "exploration_turn_completed");
   assert.deepEqual(turns.map(({ payload }) => [payload.turn, payload.passedIds, payload.pressureMoveId]),
-    [[1, ["hero_2"], undefined], [2, ["hero_2"], "crecida"]]);
-  assert.equal(turns[1].rng.length, 1);
+    [[1, ["hero_2"], undefined], [2, ["hero_2"], undefined], [3, ["hero_2"], "crecida"]]);
+  assert.deepEqual(turns[1].payload.actedIds, []);
+  assert.equal(turns[2].rng.length, 1);
   assert.equal(projectScene(replay(log.read(), d20Ruleset), gameId)?.clocks.get("alarm")?.progress, 2);
   assert.match(outcomes.at(-1)!, /El agua negra trepa por la reja/);
   assert.ok((narration as { text: string }[]).some(({ text }) => text.includes("silencio") || text.includes(cue)));
@@ -1654,6 +1661,109 @@ test("a standing escapee is named when the other hero falls", (t) => {
   assert.ok(outcome.beats.some(({ fact }) => fact.includes(`${name} escapó`) && fact.includes(`${other} cayó`)));
   assert.equal(outcome.beats.some(({ fact }) => fact.includes("el grupo cae")), false);
   assert.match(flight.results[0].summary ?? "", new RegExp(`${name} logra escapar`));
+});
+
+test("a second rescue attempt names the ally already out of the fight", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"], ["cai", "Caro"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: "lejos" } }, ctx);
+  }
+  play("bea", { kind: "attack", targetId: "guard" });
+  const first = combat()!.actor!;
+  const { carryId, allyName } = downedBeside(store, ctx, state, first);
+  assert.equal(play(first, { kind: "flee", exitId: "enter_travel", carryId }).results[0].status, "applied");
+  const second = combat()!.actor!;
+  assert.notEqual(second, first);
+  const execution = play(second, { kind: "flee", exitId: "enter_travel", carryId });
+  assert.equal(execution.results[0].status, "rejected");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "",
+    new RegExp(`${allyName} ya salió.*Sala de cadenas`));
+});
+
+test("an out-of-order feature transition names its authored prerequisite", (t) => {
+  const { store, ctx, state, play } = combatTable(t);
+  for (const action of [
+    { kind: "interact", featureId: "door", transitionId: "open" },
+    { kind: "stunt", stuntSource: { kind: "feature", id: "door", transitionId: "open" } },
+  ] as const) {
+    const execution = play("ana", action, "Empujo la puerta");
+    const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+    assert.match(outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /forzar la puerta/i);
+  }
+});
+
+test("an NPC's repeated instructions are acknowledged without giving the speech again", (t) => {
+  const kit = sluiceKit();
+  Object.assign(kit.kit.npcs[0], { answers: [{ id: "mechanism", topic: "Cómo abrir la compuerta",
+    line: "Primero giren la manija de bronce." }] });
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  const ask = () => play("ana", { kind: "talk", npcId: "guard", dialogueKind: "known", answerId: "mechanism" },
+    "Sereno, ¿cómo abrimos la compuerta?");
+  const narrator: DmModel = { generate: async () => ({ text: "not JSON" }) };
+  const narrate = (execution: PlanExecutionResult, delivered: string[] = []) => narrateTurnOutcome(narrator,
+    { events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered });
+  return (async () => {
+    const first = await narrate(ask());
+    assert.match(first.text, /manija de bronce/);
+    const repeated = await narrate(ask(), first.motifIds);
+    assert.match(repeated.text, /indicaciones anteriores/);
+    assert.doesNotMatch(repeated.text, /manija de bronce/);
+  })();
+});
+
+test("examining the same feature does not rediscover its unchanged options", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.transitions!.push({
+    id: "dim", from: "lit", to: "unlit", action: "Apagar el farol",
+  });
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  const inspect = () => play("ana", { kind: "move_local", targetId: "lantern" }, "Reviso el farol");
+  const narrator: DmModel = { generate: async () => ({ text: "not JSON" }) };
+  const narrate = (execution: PlanExecutionResult, delivered: string[] = []) => narrateTurnOutcome(narrator,
+    { events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered });
+  const first = await narrate(inspect());
+  assert.match(first.text, /Ahora pueden: Encender el farol/);
+  const repeat = await narrate(inspect(), first.motifIds);
+  assert.doesNotMatch(repeat.text, /Encender el farol/i);
+  const invited = await narrate(play("bea", { kind: "support", supportAction: "watch" }));
+  assert.match(invited.text, /Encender el farol/i);
+  assert.doesNotMatch((await narrate(inspect(), invited.motifIds)).text, /Encender el farol/i);
+  await narrate(play("bea", { kind: "interact", featureId: "lantern", transitionId: "light" }));
+  const advanced = await narrate(inspect(), first.motifIds);
+  assert.match(advanced.text, /Ahora pueden: Apagar el farol/);
+});
+
+test("asking an NPC's name does not prevent striking the escort deal in the same beat", (t) => {
+  const { store, ctx } = setupStore(t);
+  const text = "¿Cómo te llamás? Te cubro hasta la sala si nos guiás. Trato hecho.";
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text }],
+    intents: [
+      { id: "name", actor: "ana", span: "¿Cómo te llamás?", kind: "talk", npcId: "guard", dialogueKind: "identity" },
+      { id: "deal", actor: "ana", span: "Te cubro hasta la sala si nos guiás.", kind: "talk", npcId: "guard",
+        dialogueKind: "deal", offerId: "proof", escort: true },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.npcs.get("guard")?.escorting, true);
+});
+
+test("a direct question with no visible lead gets a scoped answer alongside other actions", (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const span = "¿Vieron algún mensajero para escoltar?";
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: span }, { seat: "bea", text: "Enciendo el farol" }],
+    intents: [
+      turnPlanIntentSchema.parse({ id: "ask", actor: "ana", kind: "scene_question", span }),
+      { id: "light", actor: "bea", span: "Enciendo el farol", kind: "interact", featureId: "lantern", transitionId: "light" },
+    ],
+  }, store, ctx);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(outcome.beats.find(({ ref }) => ref === "r:ask")?.confirmedResult ?? "", /Ana.*no hay.*mensajero/i);
+  assert.equal(execution.results[1]?.status, "applied");
 });
 
 test("a planned Huir carries the named ally through the exit and narrates both names", (t) => {

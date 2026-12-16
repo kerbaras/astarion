@@ -15,7 +15,7 @@ import { d20Canon } from "../src/d20.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { tableRollResults } from "../src/table-display.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
-import { adventureEnding, buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
+import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
@@ -165,7 +165,8 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
       text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.confirmedResult ?? beat.requiredText ?? "La escena responde sin apuro.",
     })),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
-    invitation: outcome.invitation ? "¿Qué hacen ahora?" : null,
+    invitation: outcome.invitation?.addressedTo ? `¿${outcome.invitation.addressedTo}, qué hacés ahora?`
+      : outcome.invitation ? "¿Qué hacen ahora?" : null,
   };
 }
 
@@ -208,6 +209,62 @@ test("SceneOutcome holds committed gameplay and canonical dialogue in order, wit
   assert.match(fallback, /Sereno: «No abro la brecha sin garantía\.»/);
   assert.ok(fallback.indexOf("Encender el farol") < fallback.indexOf("Ilse") && fallback.indexOf("Ilse") < fallback.indexOf("Sereno"));
   assert.match(fallback, /Opciones: .*Sala de cadenas/);
+});
+
+test("a narrator's generic invitation does not mark an unspoken feature option delivered", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "watch", kind: "support", actor: "ana", span: "Vigilo", supportAction: "watch" },
+  ]);
+  assert.ok(outcome.invitation?.choices.includes("Encender el farol"));
+  const generic = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.equal(generic.fallback, false);
+  assert.match(generic.text, /¿Qué hacen ahora\?/u);
+  const namedDraft = { ...goodDraft(outcome), invitation: "¿Quieren encender el farol?" };
+  const named = await narrateSceneOutcome(narratorReturning(namedDraft).model, outcome, []);
+  assert.equal(named.fallback, false);
+
+  const next = play(store, ctx, 2, [
+    { id: "watch-again", kind: "support", actor: "ana", span: "Sigo vigilando", supportAction: "watch" },
+  ], named.motifIds).outcome;
+  assert.deepEqual(next.invitation?.choices, outcome.invitation?.choices.filter((choice) => choice !== "Encender el farol"));
+
+  const inspect = (delivered: string[]) => play(store, ctx, 2, [
+    { id: "look", kind: "move_local", actor: "ana", span: "Reviso el farol", targetId: "lantern" },
+  ], delivered).outcome;
+  assert.ok(inspect(generic.motifIds).beats.some(({ fact }) => fact.includes("Ahora pueden: Encender el farol")));
+  assert.ok(!inspect(named.motifIds).beats.some(({ fact }) => fact.includes("Ahora pueden: Encender el farol")));
+});
+
+test("an already narrated choice list does not silence a new Director spotlight", (t) => {
+  const { store, ctx } = setup(t);
+  const watch = [{ id: "watch", kind: "support", actor: "ana", span: "Vigilo", supportAction: "watch" }] as const;
+  const first = play(store, ctx, 1, [...watch]).outcome;
+  assert.ok(first.invitation?.choices.includes("Encender el farol"));
+  const { execution } = play(store, ctx, 2, [...watch]);
+  const event = store.record({
+    type: "complete_exploration_turn", sceneId: "yard", turn: 2, seatIds: ["ana", "bea", "cai"],
+    actedIds: ["ana"], passedIds: [],
+  }, ctx);
+  assert.equal(event.type, "exploration_turn_completed");
+  assert.equal(event.payload.invitedId, "bea");
+  const events = store.read();
+  const outcome = buildSceneOutcome({
+    events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+    execution: { ...execution, directorSeqs: [event.seq] }, delivered: renderedOutcomeKeys(first),
+  });
+  assert.ok(outcome.beats.length);
+  assert.deepEqual(outcome.invitation, { question: "¿Qué hacés ahora?", choices: [], addressedTo: "Bea" });
+  assert.match(renderSceneOutcome(outcome), /Bea, ¿Qué hacés ahora\?/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Encender el farol/u);
+  const draft = goodDraft(outcome);
+  assert.match(checkNarration(outcome, { ...draft, invitation: "¿Qué hacen ahora?" }).join(" "), /Dirigí la invitación a Bea/);
+  assert.deepEqual(checkNarration(outcome, { ...draft, invitation: "Bea, ¿qué hacés?" }), []);
+
+  const namedWithDigit = { ...outcome, invitation: { ...outcome.invitation!, addressedTo: "Bea2" } };
+  assert.deepEqual(checkNarration(namedWithDigit, { ...draft, invitation: "bea2, ¿qué hacés?" }), []);
+  assert.match(checkNarration(namedWithDigit, { ...draft, invitation: "Bea2, ¿qué hacés con 5 llaves?" }).join(" "),
+    /invitation: sin cifras fuera de los resultados/);
 });
 
 test("outcome check rejects missing, reordered, invented-number, invented-dialogue and hidden-name drafts", (t) => {
@@ -414,6 +471,9 @@ test("acknowledging a settled promise does not crowd out opening, delivering and
   const campaign = kit();
   campaign.kit.npcs[1].offers.push({ id: "show", terms: "Te voy a mostrar el pestillo", cost: "No toques las ramas" });
   campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const discovery = campaign.kit.clues[0].discoveries.find((entry) => entry.method === "ask" && entry.npcId === "herbalist");
+  if (!discovery || discovery.method !== "ask") assert.fail("Expected the herbalist's clue answer");
+  discovery.answer = "Un pestillo oculto abre la reja. Díganme y les entrego el estuche.";
   const { store, ctx } = setup(t, campaign);
   play(store, ctx, 1, [{ id: "deal", kind: "talk", actor: "ana", span: "Acepto", npcId: "herbalist", dialogueKind: "deal", offerId: "show" }]);
   const { execution, outcome } = play(store, ctx, 2, [
@@ -425,6 +485,7 @@ test("acknowledging a settled promise does not crowd out opening, delivering and
   assert.ok(!outcome.beats.some(({ fact }) => /Ya está acordado/u.test(fact)));
   assert.equal(outcome.beats[0].confirmedResult, "Ilse abre el estuche de hierro y se lo entrega a Ana.");
   assert.deepEqual(outcome.beats[1].disclosures, ["Un pestillo oculto abre la reja"]);
+  assert.equal(outcome.beats[1].quote, "Un pestillo oculto abre la reja");
 });
 
 test("the planner can match one player's acceptance with another player's proof from a prior scene", async (t) => {

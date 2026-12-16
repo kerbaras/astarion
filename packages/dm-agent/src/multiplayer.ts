@@ -1344,7 +1344,7 @@ export class MultiplayerGame {
     const seatIds = spotlightSeats(state, this.id);
     if (!seatIds.length) return [];
     const actedIds = [...new Set(execution.results
-      .filter(({ kind, status }) => kind !== "query" && status !== "not_chosen").map(({ actor }) => actor))]
+      .filter(({ kind, status }) => kind !== "query" && kind !== "scene_question" && status !== "not_chosen").map(({ actor }) => actor))]
       .filter((id) => seatIds.includes(id));
     const passedIds = seatIds.filter((id) => (this.#passed.has(id) || journal.passed?.includes(id)) && !actedIds.includes(id));
     const event = this.#store.record(
