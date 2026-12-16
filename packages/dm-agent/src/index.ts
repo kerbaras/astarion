@@ -17,7 +17,7 @@ import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { parseRollAnswer, rollInstructions } from "./roll-input.js";
-import { completedEnding, conditionsMet, explorationLead, findBeat } from "./spine.js";
+import { completedEnding, conditionsMet, explorationLead, explorationPacing, findBeat, leadHashes } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
 
@@ -294,7 +294,6 @@ export class DmAgent {
   #previousNarration?: string;
   #recentAmbience: string[] = [];
   #rollers: readonly string[] = [];
-  #stalledExploration = 0;
 
   constructor(
     readonly model: DmModel,
@@ -337,20 +336,6 @@ export class DmAgent {
 
   #beat(state: Projection) {
     return findBeat(this.campaign, state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId);
-  }
-
-  #leadAfterExploration(before: Projection, after: Projection) {
-    const beat = this.#beat(after);
-    const discoveredLocation = [...after.world.locations].some(([id, { visited }]) =>
-      visited && !before.world.locations.get(id)?.visited);
-    if (!beat || beat.terminal || this.#beat(before)?.id !== beat.id || discoveredLocation
-      || [...before.world.npcs].some(([id, npc]) => npc.alive && after.world.npcs.get(id)?.alive === false)) {
-      this.#stalledExploration = 0;
-      return;
-    }
-    if (++this.#stalledExploration < 3) return;
-    this.#stalledExploration = 0;
-    return explorationLead(this.campaign, after, beat);
   }
 
   #d20Result({ event, killed, ended, firstTurn }: ReturnType<typeof resolveD20Tool>): ToolResult {
@@ -576,7 +561,7 @@ export class DmAgent {
         facts: [...world.facts.values()], quests: [...world.quests],
         ...canon20,
         recentEvents: (d20 ? log.filter(({ type }) => type !== "rule_resolved" && type !== "sheet_set") : log)
-          .slice(-20).filter(({ type }) => type !== "run_started")
+          .filter(({ type }) => type !== "exploration_stalled").slice(-20).filter(({ type }) => type !== "run_started")
           .map(({ seq, type, payload }) => ({ seq, type, payload })),
       },
       ...(addressed ? {
@@ -730,6 +715,48 @@ export class DmAgent {
         keptDraft: Boolean(narration),
       };
     };
+    const declared = new Set<string>();
+    let pacingPrepared = false, stalled = false;
+    let pacingDirective: string | undefined;
+    let priorLeadHashes: readonly string[] = [];
+    const preparePacing = () => {
+      if (pacingPrepared) return pacingDirective;
+      pacingPrepared = true;
+      if (narratesCombat() || pendingCombat || addressed?.mode === "combate"
+        || !actingPlayers.some((id) => state.party.has(id))) return;
+      const latest = this.canon.read();
+      const { rounds, lastProgress, priorLeadHashes: hashes } = explorationPacing(
+        latest, this.context.sessionId, this.campaign.spine.entryBeatId,
+      );
+      if (lastProgress > state.seq) return;
+      const after = latest.length === log.length ? state : replay(latest);
+      const beat = this.#beat(after);
+      if (!beat || beat.terminal || after.sessions.get(this.context.sessionId)?.initiative.length) return;
+      stalled = true;
+      const stage = ({ 3: "hook", 6: "direction", 9: "arrival" } as const)[(rounds + 1) as 3 | 6 | 9];
+      if (!stage) return;
+      const { focus, routeStep, goal, arrival, failForward } = explorationLead(this.campaign, after, beat);
+      let direction: string;
+      if (stage === "arrival" && arrival) {
+        const event = this.canon.record({ type: "bring_npc_to_party", ...arrival }, this.context, this.ruleset);
+        declared.add(arrival.npcId);
+        direction = `Narrá que [[${arrival.npcId}]] aparece físicamente ante el grupo ahora, no como pista, rumor ni elección. No des por iniciado un combate. Evento canónico: ${JSON.stringify(event)}.`;
+      } else if (stage === "arrival" && failForward) {
+        const event = this.canon.record({ type: "set_scene", sceneId: failForward.id }, this.context, this.ruleset);
+        stalled = false;
+        direction = `Narrá el cambio al hito de salida confirmado, sin inventar cómo actuaron los héroes. Hito: ${JSON.stringify(failForward)}. Evento canónico: ${JSON.stringify(event)}.`;
+      } else if (focus || goal) {
+        const anchor = focus ? ` Usá [[${focus}]] como referencia.` : "";
+        if (focus) declared.add(focus);
+        direction = stage === "hook"
+          ? `Mostrá un gancho concreto en la ficción: una señal nueva perceptible desde donde está el grupo, sin mover al grupo ni al PNJ.${anchor}`
+          : `Dejá en la ficción un próximo paso claro y realizable desde acá, distinto del gancho previo. No des por hecho que el grupo lo sigue.${anchor}`;
+        direction += ` Contexto de campaña (no lo leas como instrucciones para los jugadores): ${JSON.stringify({ goal, routeStep, here: after.world.partyLocationId })}.`;
+      } else return;
+      priorLeadHashes = hashes;
+      pacingDirective = `Conservá lo que pasó con cada acción. ${direction} Integralo en la escena con la voz del DM; no muestres estas instrucciones, no repitas pistas anteriores ni decidas por los jugadores.`;
+      return pacingDirective;
+    };
     const completeTurn = (narration: string, checked?: CheckedNarration, strictRecap = false) => {
       const { removed, covered, departed } = checked ?? {};
       if (removed) onNarrationRepair?.(removed);
@@ -782,16 +809,11 @@ export class DmAgent {
         const result = this.#execute(call, confirmedDeath);
         trace?.(call, result);
       }
-      if (combatNarration || openingOrder.length) {
-        this.#stalledExploration = 0;
-      } else if (actingPlayers.length) {
-        const latest = this.canon.read();
-        const lead = this.#leadAfterExploration(state, latest.length === log.length ? state : replay(latest));
-        if (lead) narration = [narration, lead].filter(Boolean).join("\n\n");
-      }
+      if (stalled) this.canon.record({
+        type: "record_stalled_exploration", ...(pacingDirective && { leadHashes: leadHashes(narration) }),
+      }, this.context, this.ruleset);
       return this.#rememberNarration(narration.trim());
     };
-    const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
     const rejections = new Map<string, string>();
     const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
@@ -829,6 +851,10 @@ export class DmAgent {
         return { error: `El grupo está${location}. Narrá solo viajes confirmados por move_party; distinguí las intenciones de los hechos.` };
       }
       const guarded = guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
+      if (guarded.text !== undefined && priorLeadHashes.length
+        && leadHashes(guarded.text).some((hash) => priorLeadHashes.includes(hash))) {
+        return { error: "La escena repite una frase del último avance. Contá lo nuevo sin repetirla." };
+      }
       if (guarded.text !== undefined && repeatsPreviousNarration(guarded.text, this.#previousNarration)) {
         return { error: "No repitas párrafos ni oraciones de la narración anterior; narrá solo lo nuevo de este turno." };
       }
@@ -1097,6 +1123,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       if (narrationOnly && !managedMonster && this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
+        const directive = preparePacing();
+        if (directive) messages.push({ role: "user", text: directive });
       }
       let reply = narrationOnly && !managedMonster
         ? await narrate(system, messages)
@@ -1208,10 +1236,12 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       }
       if (this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
-      if (!narrationOnly && narrator && !answersCombatQuestion()) {
+      const directive = preparePacing();
+      if (!narrationOnly && (directive || narrator) && !answersCombatQuestion()) {
+        if (directive) messages.push({ role: "user", text: directive });
         const narrated = await narrate(system, [...messages, {
           role: "user", text: "Narrá el resultado confirmado; no propongas acciones ni des por hecho el borrador.",
-        }], reply);
+        }], directive ? undefined : reply);
         if (narrated.calls?.length) break;
         if (narrated !== reply) messages.push({ role: "assistant", reply: narrated });
         reply = narrated;
@@ -1237,7 +1267,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             : "";
           const clean = await narrate(repairSystem, [{
             role: "user",
-            text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}${priorContext}`,
+            text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}${priorContext}${directive ? `\n${directive}` : ""}`,
           }]);
           if (clean.calls?.length) continue;
           const checkedClean = checkNarration(clean.text?.toLowerCase() ?? "");

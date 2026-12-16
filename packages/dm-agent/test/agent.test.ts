@@ -267,45 +267,62 @@ function disposableLog() {
 
 const d20Campaign = { ...campaign, ruleset: { id: d20Ruleset.id, version: d20Ruleset.version } };
 
-test("successful persuasion without a reply does not keep shared exploration stalled", async () => {
-  using log = Object.assign(new SqliteCanonLog(":memory:"), {
-    [Symbol.dispose]() { log.close(); },
+test("shared persuasion stalls escalate in fiction and bring the threat into canon after a DM restart", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-stall-"));
+  const path = join(dir, "canon.sqlite");
+  let log = new SqliteCanonLog(path);
+  t.after(() => {
+    log.close();
+    rmSync(dir, { recursive: true, force: true });
   });
-  const model = new Script([]);
-  const { agent, playerId, playerName } = startTextSession(log, model, 42);
+  const brain = new Script([]);
+  const narrated = new Script([]);
+  const model = Object.assign(brain, { narrator: narrated });
+  let { agent, playerId } = startTextSession(log, model, 42);
   const actions = [{ playerId, text: "Intento negociar sin amenazar. ¿Alguien nos responde?" }];
   const dungeon = log.project(d20Ruleset).world.locations.get("southern_dungeon")!;
   const queen = campaign.npcs.find(({ id }) => id === "queen")!;
-  const persuade = async (opening: string) => {
-    model.replies.push(
+  const persuade = async (opening: string, lead = "", repeatedLead?: string) => {
+    const draft = `[[${playerId}]] ${opening}, pero todavía no hay una respuesta confirmada.`;
+    brain.replies.push(
       call("request_check", { playerId, skill: "persuadir", dc: 1, reason: "Pedir una tregua" }),
-      say(`[[${playerId}]] ${opening}, pero todavía no hay una respuesta confirmada.`),
+      say(draft),
     );
-    return agent.turn({ actions });
+    if (repeatedLead) narrated.replies.push(say(`${draft} ${repeatedLead}`));
+    narrated.replies.push(say(`${draft}${lead && ` ${lead}`}`));
+    const prose = await agent.turn({ actions });
+    assert.equal(narrated.replies.length, 0);
+    return prose;
   };
   assert.ok(!(await persuade("ofrece una tregua")).includes(dungeon.name));
   assert.ok(!(await persuade("baja su arma")).includes(dungeon.name));
-  const nextStep = await persuade("pide permiso para hablar");
-  assert.ok(nextStep.includes(playerName), nextStep);
-  assert.ok(nextStep.includes(dungeon.name), nextStep);
-  assert.match(nextStep, /pueden tomar el camino/i);
-  assert.equal(log.project(d20Ruleset).world.partyLocationId, "crossroads");
-
-  model.replies.push(
-    call("move_party", { locationId: dungeon.id }),
-    say(`[[${playerId}]] llega a [[${dungeon.id}]].`),
-  );
-  await agent.turn({ actions: [{ playerId, text: "Vamos al sur a buscar el calabozo." }] });
-  assert.equal(log.project(d20Ruleset).world.partyLocationId, dungeon.id);
-  assert.ok(!(await persuade("guarda su arma")).includes(queen.name));
-  assert.ok(!(await persuade("levanta las manos vacías")).includes(queen.name));
-  const localHook = await persuade("ofrece conversar");
-  assert.ok(localHook.includes(queen.name), localHook);
-  assert.match(localHook, /sin .*atacar/i);
+  const hookLine = `un ruido de ramas se oye desde el sendero a [[${dungeon.id}]].`;
+  const hook = await persuade("pide permiso para hablar", hookLine);
+  assert.match(JSON.stringify(narrated.prompts.at(-1)?.messages), /gancho/iu);
+  assert.ok(hook.includes(dungeon.name), hook);
+  assert.ok(!(await persuade("guarda su arma")).includes(dungeon.name));
+  assert.ok(!(await persuade("levanta las manos vacías")).includes(dungeon.name));
+  log.close();
+  log = new SqliteCanonLog(path);
+  ({ agent } = startTextSession(log, model, 42));
+  const next = await persuade("ofrece conversar", `el sendero a [[${dungeon.id}]] está despejado; pueden seguirlo.`, hookLine);
+  assert.match(JSON.stringify(narrated.prompts.at(-1)?.messages), /próximo paso/iu);
+  assert.match(JSON.stringify(narrated.prompts.at(-1)?.messages), /repite una frase del último avance/iu);
+  assert.ok(next.includes(dungeon.name), next);
+  assert.doesNotMatch(next, /ruido de ramas/iu);
+  assert.equal(log.project(d20Ruleset).world.npcs.get(queen.id)?.locationId, dungeon.id);
+  await persuade("se queda a la espera");
+  await persuade("se hace a un lado");
+  const arrival = await persuade("retrocede despacio", `por el sendero llega [[${queen.id}]] y se planta ante el grupo.`);
+  assert.match(JSON.stringify(narrated.prompts.at(-1)?.messages), /npc_arrived/iu);
+  assert.ok(arrival.includes(queen.name), arrival);
+  assert.doesNotMatch(arrival, /sendero.*está despejado|ruido de ramas/iu);
   const projection = log.project(d20Ruleset);
   const checks = projection.ruleResults.flatMap(({ result }) => result.action === "check" ? [result.outcome] : []);
-  assert.equal(checks.length, 6);
-  assert.ok(checks.every((check) => (check as { success: boolean }).success));
+  assert.equal(checks.length, 9);
+  assert.ok(checks.slice(0, 6).every((check) => (check as { success: boolean }).success));
+  assert.equal(projection.world.partyLocationId, "crossroads");
+  assert.equal(projection.world.npcs.get(queen.id)?.locationId, projection.world.partyLocationId);
   assert.equal(d20Canon(projection, log.read(), agent.context.sessionId, agent.campaign).combat.active, false);
 });
 

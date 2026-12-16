@@ -58,6 +58,8 @@ export function propose(
     switch (type) {
       case "move_party": return { ...envelope, type: "party_moved", payload };
       case "kill_npc": return { ...envelope, type: "npc_killed", payload };
+      case "bring_npc_to_party": return { ...envelope, type: "npc_arrived", payload };
+      case "record_stalled_exploration": return { ...envelope, type: "exploration_stalled", payload };
       case "set_sheet": return { ...envelope, type: "sheet_set", payload };
       case "set_inventory": return { ...envelope, type: "inventory_set", payload };
       case "grant_xp": return { ...envelope, type: "xp_granted", payload };

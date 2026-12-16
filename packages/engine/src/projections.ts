@@ -14,7 +14,7 @@ import type { Combat } from "./turns.js";
 type Snapshot = RunStarted["payload"];
 type Location = Snapshot["locations"][number] & { visited: boolean };
 type Faction = Snapshot["factions"][number];
-type Npc = Snapshot["npcs"][number] & { alive: boolean };
+type Npc = Snapshot["npcs"][number] & { alive: boolean; appeared?: true };
 type Sheet = Extract<CanonEvent, { type: "sheet_set" }>["payload"]["sheet"];
 type Player = { sheet: Sheet; inventory: Map<string, number>; xp: number };
 /** `initiative` lists every combatant in turn order, including those who left; `combat` is unset outside combat. */
@@ -134,6 +134,24 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
       }
       break;
     }
+    case "npc_arrived": {
+      const { npcId, path } = event.payload;
+      const npc = world.npcs.get(npcId);
+      const here = world.partyLocationId;
+      if (session.initiative.length || !npc?.alive || !here || path[0] !== npc.locationId
+        || path.at(-1) !== here || (path.length === 1 && npc.appeared)
+        || new Set(path).size !== path.length
+        || path.some((to, index) => !world.locations.has(to) || (index > 0
+          && !run.travel.some((edge) => edge.from === path[index - 1] && edge.to === to)))) {
+        throw new Error(`Invalid arrival route for NPC: ${npcId}`);
+      }
+      npc.locationId = here;
+      npc.appeared = true;
+      break;
+    }
+    case "exploration_stalled":
+      if (session.initiative.length) throw new Error("Cannot record stalled exploration during combat");
+      break;
     case "fact_declared": {
       const { id, locationId, name, kind } = event.payload;
       if (!world.locations.has(locationId)) throw new Error(`Unknown location: ${locationId}`);
