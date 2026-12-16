@@ -1282,6 +1282,9 @@ test("a hosted runtime 2 roll timeout forfeits only that attempt and narrates th
   assert.ok(!events.some(({ type }) => type === "roll_answered"));
   assert.equal(projection.sceneWorld?.scenes.get("yard")?.features.get("door")?.state, "locked");
   assert.equal(projection.sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  const director = events.find((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
+    event.type === "exploration_turn_completed");
+  assert.deepEqual(director?.payload.actedIds, [tomas.playerId]);
   assert.deepEqual(after.pendingRolls, []);
   assert.equal(after.turn, 2);
   assert.equal(plans, 1);
@@ -1293,10 +1296,24 @@ test("a hosted runtime 2 roll timeout forfeits only that attempt and narrates th
   }
 });
 
+async function waitForHostedRollExpiry(game: MultiplayerGame, roller: string) {
+  let sawRoll = false;
+  for (let i = 0; i < 300; i++) {
+    const state = game.state(0, 0, 0, null);
+    assert.notEqual(state.phase, "retryable", state.narration.at(-1)?.text);
+    if (state.turn === 2) {
+      assert.ok(sawRoll, "Expected the beat to suspend for a roll before advancing");
+      return;
+    }
+    sawRoll ||= state.phase === "waiting" && state.pendingRolls[0]?.playerId === roller;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("The hosted roll did not expire");
+}
+
 test("a hosted runtime 2 submission resolves when its fallback applies after its roll expires", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-r2-timeout-fallback-"));
   const path = join(dir, "game.sqlite");
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const model: DmModel = {
     async generate(_system, _messages, tools) {
       if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "", calls: [] };
@@ -1321,18 +1338,49 @@ test("a hosted runtime 2 submission resolves when its fallback applies after its
   const tomas = game.join("Tomás", "sanador");
   game.submit(lena.token, 1, "fuerzo la puerta; si no puedo, prendo el farol");
   game.message(tomas.token, { kind: "ready", turn: 1, inputId: "ready" });
-  t.mock.timers.tick(250);
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(game.state(0, 0, 0, null).pendingRolls[0]?.playerId, lena.playerId);
-
-  t.mock.timers.tick(1_000);
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(game.state(0, 0, 0, null).turn, 2);
+  await waitForHostedRollExpiry(game, lena.playerId);
   const canon = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
   t.after(() => canon.close());
   const projection = replay(canon.read());
   assert.equal(projection.sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
   assert.equal(projection.actions.get(`turn-1-${lena.playerId}`)?.status, "resolved");
+});
+
+test("a hosted runtime 2 beat with only an expired check does not advance scene pressure", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-timeout-pressure-"));
+  const path = join(dir, "game.sqlite");
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "", calls: [] };
+      return {
+        text: "",
+        calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+          { id: "force", kind: "check", actor: "hero_1", span: "fuerzo la puerta", checkId: "force_door" },
+        ] } }],
+      };
+    },
+  };
+  const kitCampaign = sluiceKit();
+  const scene = kitCampaign.kit.topologies[0].scenes[0];
+  scene.pressureAfterTurns = 1;
+  scene.pressureMoves = [{ id: "water", kind: "advance_clock", clockId: "alarm" }];
+  const game = new MultiplayerGame(model, "timeout-pressure", path, () => {}, {
+    seed: 11, runtime: 2, size: 2, timeoutMs: 1_000, manualRolls: true, kitCampaign,
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const lena = game.join("Lena", "guerrero");
+  const tomas = game.join("Tomás", "sanador");
+  game.submit(lena.token, 1, "fuerzo la puerta");
+  game.message(tomas.token, { kind: "ready", turn: 1, inputId: "ready" });
+  await waitForHostedRollExpiry(game, lena.playerId);
+  const canon = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+  t.after(() => canon.close());
+  const events = canon.read();
+  assert.equal(projectScene(replay(events), game.id)?.clocks.get("alarm")?.progress, 0);
+  assert.ok(!events.some(({ type }) => type === "exploration_turn_completed"));
 });
 
 test("hosted runtime 2 server selector, queries, manual roll continuation across restart, and runtime-1 isolation", async (t) => {

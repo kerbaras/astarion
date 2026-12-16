@@ -1333,8 +1333,10 @@ export class MultiplayerGame {
     const seatIds = spotlightSeats(state, this.id);
     if (!seatIds.length) return [];
     const actedIds = [...new Set(execution.results
-      .filter(({ kind, status }) => kind !== "query" && kind !== "scene_question" && status !== "not_chosen").map(({ actor }) => actor))]
+      .filter(({ kind, status, rollCancelled }) =>
+        !rollCancelled && kind !== "query" && kind !== "scene_question" && status !== "not_chosen").map(({ actor }) => actor))]
       .filter((id) => seatIds.includes(id));
+    if (!actedIds.length && execution.results.some(({ rollCancelled }) => rollCancelled)) return [];
     const passedIds = seatIds.filter((id) => (this.#passed.has(id) || journal.passed?.includes(id)) && !actedIds.includes(id));
     const event = this.#store.record(
       { type: "complete_exploration_turn", sceneId, turn: this.#turn, seatIds, actedIds, passedIds },
