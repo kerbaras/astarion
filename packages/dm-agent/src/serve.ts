@@ -229,7 +229,7 @@ export function createGameServer(model: DmModel, options: {
           const afterAction = url.searchParams.get("afterAction") ?? "0";
           const actionCursor = Number(afterAction);
           if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
-          return send(response, 200, host ? game.state(cursor, rollCursor, actionCursor)
+          return send(response, 200, host ? game.state(cursor, rollCursor, actionCursor, null)
             : game.playerState(cursor, rollCursor, actionCursor, token));
         }
         if (route === "join" && method === "POST") {

@@ -262,7 +262,7 @@ export class MultiplayerGame {
     };
   }
 
-  state(cursor: number, afterRoll: number, afterAction: number) {
+  state(cursor: number, afterRoll: number, afterAction: number, _host: null) {
     const events = this.#events();
     const state = replay(events);
     const view = this.#view(events, state);
