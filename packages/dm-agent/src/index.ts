@@ -16,7 +16,7 @@ import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
-import { parseRollAnswer, rollInstructions } from "./roll-input.js";
+import { parseRollAnswer, rollExample, rollInstructions, tableRolls } from "./roll-input.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
@@ -352,17 +352,28 @@ export class DmAgent {
     return `${name}, tirá ${request.label}: roll(${formatRoll(request)}). ${rollInstructions(request)}`;
   }
 
+  #pendingRollReminder(open: { request: RollRequest }, text: string) {
+    const numbers = text.match(/\d+/g);
+    const example = numbers?.length === 1 && rollExample(open.request, Number(numbers[0]));
+    return example
+      ? `Para anotar tu tirada usá /tirar: ${example}, ${tableRolls}`
+      : `${numbers ? "Para anotar tu tirada usá /tirar." : "Tu tirada sigue pendiente."} ${this.#rollPrompt(open)}`;
+  }
+
   /** Answers the player's open roll from `/tirar` and resumes the action that waited on it. */
   #answerRoll({ playerId, text }: AddressedTurn): { call: ToolCall; result: ToolResult } | string | undefined {
     const open = openRoll(replay(this.canon.read()), playerId);
-    const command = /^\/tirar(?:\s+([\s\S]+))?$/.exec(text.trim());
-    if (!command) return open && this.#rollPrompt(open[1]);
+    const command = /^\/tirar(?:\s+([\s\S]+))?$/.exec(text.trim())
+      ?? (open && /^[\d\s,+-]*\d[\d\s,+-]*$/.test(text) ? [text, text] : null);
+    if (!command) return open && this.#pendingRollReminder(open[1], text);
     if (!open) return "No hay ninguna tirada pendiente.";
     const [rollId, { request, pending }] = open;
-    const answer = command[1] ? parseRollAnswer(request, command[1]) : undefined;
-    if (answer === null) {
-      return `Esa tirada no vale para roll(${formatRoll(request)}). ${rollInstructions(request)}`;
+    const parsed = command[1] ? parseRollAnswer(request, command[1]) : undefined;
+    if (parsed && "problem" in parsed) {
+      const fix = parsed.fix ? `${parsed.fix[0].toUpperCase()}${parsed.fix.slice(1)}, ${tableRolls}` : rollInstructions(request);
+      return `Esa tirada no vale para roll(${formatRoll(request)}): ${parsed.problem} ${fix}`;
     }
+    const answer = parsed?.answer;
     const call = { id: rollId, name: pending.action, args: pending.args };
     const result = observeTool(call, (): ToolResult => {
       try {

@@ -2399,6 +2399,33 @@ test("seed 42: Matii's /tirar 9 answers the 1d6 + 3 (INT) staff damage roll", as
   assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
 });
 
+test("combat-chaotic-vs-coward T7-10: Mili's roll replies are accepted or told why not", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 42, undefined, "mago", undefined, "Mili");
+  const dm = new DmAgent(new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen", stat: "INT" }),
+    say("tu bastón alcanza a la reina."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  assert.match(await turn("Golpeo a la reina con mi bastón."), /roll\(1d20 \+ 3 \(INT\) \+ 1 \(rango\)\)/);
+  const seq = log.read().at(-1)?.seq;
+  assert.equal(await turn("saqué 12 en el dado"),
+    "Para anotar tu tirada usá /tirar: si el dado marcó 12, respondé /tirar 16, o /tirar solo para que tire la mesa.");
+  assert.match(await turn("No sé qué hacer."), /^Tu tirada sigue pendiente\. Mili, tirá ataque: roll\(/);
+  assert.equal(await turn("/tirar 12 + 3"), "Esa tirada no vale para roll(1d20 + 3 (INT) + 1 (rango)): "
+    + "Sumaste +3, pero el modificador es +4. Si el dado marcó 12, respondé /tirar 16, o /tirar solo para que tire la mesa.");
+  assert.match(await turn("/tirar 30"), /: 30 supera el máximo posible \(24\)\. Respondé \/tirar con el total, incluido el modificador \(entre 5 y 24\)/);
+  assert.equal(log.read().at(-1)?.seq, seq);
+  assert.match(await turn("/tirar 12 + 4"), /^Mili, tirá daño: roll\(1d6 \+ 3 \(INT\)\)/);
+  const answered = log.read().find((event) => event.type === "roll_answered");
+  assert.ok(answered?.type === "roll_answered");
+  assert.deepEqual(answered.payload.answer, { faces: [12] });
+  await turn("9");
+  const attack = resolvedRule(log, "attack");
+  assert.equal(attack?.type, "rule_resolved");
+  assert.deepEqual((attack.payload.outcome as AttackOutcome).damageRolls?.faces, [6]);
+  assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
+});
+
 test("a killing blow answered with /tirar is narrated as combat", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52, 1);
   const dm = new DmAgent(new Script([
