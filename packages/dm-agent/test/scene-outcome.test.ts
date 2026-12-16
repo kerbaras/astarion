@@ -3026,6 +3026,23 @@ test("off-turn combat support is rejected as timing without phantom paralysis, a
     `expected named dodge beat for ${activeName}, got ${JSON.stringify(dodgeTurn.outcome.beats)}`);
 });
 
+test("asking for help in combat answers with visible actions without reopening exploration", (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 3 },
+    { id: "guard", isPlayer: false, agi: 1, monster: createMonster("E", { id: "guard", name: "Sereno" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "guard", initiative: 10 }] }, ctx);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "help", kind: "scene_question", actor: "ana", span: "¿Qué podemos hacer?" },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(outcome.invitation, null);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /Esquivar.*Pasar turno/iu);
+  assert.doesNotMatch(text, /Sereno|Encender el farol|Sala de cadenas/iu);
+});
+
 test("stock cues (Ya está acordado, spotlight cue, Recuerdan el trato) do not appear in runtime 2 outcomes", (t) => {
   const campaign = kit();
   campaign.kit.npcs[1].offers.push({ id: "show", terms: "Te muestro el pestillo", cost: "No toques las ramas" });

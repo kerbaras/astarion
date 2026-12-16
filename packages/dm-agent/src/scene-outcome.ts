@@ -496,6 +496,21 @@ const openQuestion = "¿Qué hacen ahora?";
 const asksForHelp = (text: string) =>
   /\b(?:qu[eé] (?:m[aá]s )?(?:puedo|podemos) hacer|qu[eé] opciones (?:hay|tenemos|tengo)|no s[eé] qu[eé] hacer|no sabemos qu[eé] hacer|estamos trabados)\b/iu.test(text);
 
+function combatHelp(state: Projection, sessionId: string): string | undefined {
+  const combat = state.sessions.get(sessionId)?.combat;
+  if (!combat) return undefined;
+  const actor = combat.actor;
+  const hero = actor ? projectCharacterSheets(state).get(actor) : undefined;
+  if (!actor || !hero || hero.hp <= 0 || hero.caido || hero.deathSaves.dead) {
+    return "Esperen a que la iniciativa vuelva a alguien del grupo que pueda actuar.";
+  }
+  const fight = state.sceneWorld?.actions.get(sessionId);
+  const canDodge = (fight?.actions.get(actor)?.used ?? 0) === 0 && !fight?.deferredStuns.has(actor);
+  return canDodge
+    ? `${hero.name}, podés usar tu acción para Esquivar o elegir Pasar turno.`
+    : `${hero.name}, podés elegir Pasar turno para ceder la iniciativa.`;
+}
+
 function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySet<string>, hints: boolean,
   knowledge: ReturnType<typeof tableKnowledge>): SceneOutcome["invitation"] {
   const scene = projectScene(state, sessionId);
@@ -893,7 +908,11 @@ export function buildSceneOutcome(params: {
         && visitEvent.payload.routeId
         ? state.sceneWorld?.topology.routes.find(({ id }) => id === visitEvent.payload.routeId)?.from
         : undefined;
-      if (asksForHelp(question)) continue;
+      if (asksForHelp(question)) {
+        const fact = combatHelp(state, sessionId);
+        if (fact) beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
+        continue;
+      }
       const direct = sceneQuestionAnswer(state, sessionId, question, knowledge, intent.targetId, crossedFrom);
       const undisclosed = [...knowledge.withheldNames, ...knowledge.hiddenTerms].some((term) => mentionsTableTerm(question, term));
       const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta${undisclosed ? "" : `: ${question}`}`;
