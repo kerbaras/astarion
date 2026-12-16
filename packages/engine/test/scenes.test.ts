@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -1067,5 +1067,181 @@ test("invalid kit combinations fail deterministically without initializing canon
     assert.equal(log.initialize(seededKit(), 1, context).length, 2);
   } finally {
     log.close();
+  }
+});
+
+function loadCanonDemoKit(): CampaignPackageV2 {
+  return JSON.parse(readFileSync(new URL("../../../../campaigns/canon-demo/kit.json", import.meta.url), "utf8"));
+}
+
+test("canon-demo v2 kit seed matrix varies viable routes, objectives, alliances and palettes while keeping the dungeon south", (t) => {
+  const authored = loadCanonDemoKit();
+  const matrix = [0, 1, 2, 3, 4, 5, 6, 7].map((seed) => {
+    const events = startRun(authored, seed, context);
+    const [header, world] = events;
+    assert.equal(header.type, "run_started");
+    assert.equal(world.type, "world_generated");
+    const same = startRun(structuredClone(authored), seed, context);
+    assert.equal(JSON.stringify(events), JSON.stringify(same));
+    const state = replay(JSON.parse(JSON.stringify(events)));
+    assert.deepEqual(state, replay(same));
+
+    const topology = state.sceneWorld!.topology;
+    const boveda = topology.scenes.find(({ id }) => id === "boveda_de_raices");
+    assert.ok(boveda && boveda.y === -8, `seed ${seed}: southern dungeon must stay at y = -8`);
+
+    const enter = propose(events, { type: "enter_scene", sceneId: topology.entrySceneId, cause }, context);
+    const entryScene = projectScene(replay([...events, enter]), context.sessionId)!;
+    const noncombatEntry = entryScene.reachableExits.filter(({ method }) => method !== "combat" && method !== "travel");
+    assert.ok(noncombatEntry.length >= 2, `seed ${seed}: expected >= 2 noncombat approaches from crossroads`);
+
+    const toBoveda = propose([...events, enter], {
+      type: "enter_scene", sceneId: noncombatEntry[0].to, routeId: noncombatEntry[0].id, cause,
+    }, context);
+    const bovedaScene = projectScene(replay([...events, enter, toBoveda]), context.sessionId)!;
+    assert.equal(bovedaScene.id, "boveda_de_raices");
+    const noncombatVault = bovedaScene.reachableExits.filter(({ to, method }) =>
+      to === "camara_del_portal" && method !== "combat" && method !== "fail_forward");
+    assert.ok(noncombatVault.length >= 2, `seed ${seed}: expected >= 2 noncombat paths through Bóveda`);
+
+    const toChamber = propose([...events, enter, toBoveda], {
+      type: "enter_scene", sceneId: noncombatVault[0].to, routeId: noncombatVault[0].id, cause,
+    }, context);
+    const chamberScene = projectScene(replay([...events, enter, toBoveda, toChamber]), context.sessionId)!;
+    const peacefulEnd = chamberScene.reachableExits.find(({ to, method }) => to === "portal_del_sur" && method !== "combat");
+    assert.ok(peacefulEnd, `seed ${seed}: expected a noncombat resolution to El Portal del Sur`);
+
+    const toEnd = propose([...events, enter, toBoveda, toChamber], {
+      type: "enter_scene", sceneId: peacefulEnd.to, routeId: peacefulEnd.id, cause,
+    }, context);
+    assert.equal(projectScene(replay([...events, enter, toBoveda, toChamber, toEnd]), context.sessionId)?.terminal, true);
+
+    return {
+      seed,
+      topology: topology.id,
+      objective: world.payload.objectiveId,
+      twist: world.payload.twistId ?? null,
+      boss: world.payload.bossId ?? null,
+      palettes: world.payload.paletteIds,
+      entryNpcs: [...entryScene.npcs.keys()],
+      entryRoutes: entryScene.reachableExits.map(({ id }) => id),
+      draws: world.rng.length,
+    };
+  });
+
+  const topologies = new Set(matrix.map(({ topology }) => topology));
+  assert.ok(topologies.size >= 2, "expected at least two distinct topologies across seeds 0..7");
+  const pairA = matrix.find(({ topology }) => topology === "compuerta_seca");
+  const pairB = matrix.find(({ topology }) => topology === "compuerta_inundada");
+  assert.ok(pairA && pairB, "expected a seed pair covering both topologies");
+  assert.notDeepEqual(pairA.entryRoutes, pairB.entryRoutes, "seed pair must expose different viable routes");
+  assert.notEqual(pairA.objective, pairB.objective, "seed pair must have distinct objectives");
+  assert.notDeepEqual(pairA.entryNpcs, pairB.entryNpcs, "seed pair must have distinct opening alliances");
+  for (const row of matrix) t.diagnostic(JSON.stringify(row));
+});
+
+test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda, clock failure and replay", (t) => {
+  const authored = loadCanonDemoKit();
+  const log = new SqliteCanonLog(":memory:");
+  t.after(() => log.close());
+  const record = (command: unknown, actor = context.actor) => log.record(command as Command, { ...context, actor });
+  log.initialize(authored, 12, context, { topologyId: "compuerta_seca" });
+  record({ type: "enter_scene", sceneId: "crossroads", cause });
+  record({ type: "enter_scene", sceneId: "boveda_de_raices", routeId: "bajar_al_umbral", cause });
+
+  for (const id of ["ana", "bea"]) {
+    const sheet: CharacterSheet = {
+      id, name: id, job: "guerrero", weapon: "mandoble", armor: "ninguna",
+      stats: { FUE: 2, VIT: 2, AGI: 2, PER: 2, INT: 1 },
+      trainedSkills: ["investigar", "sigilo"], jobSkills: [], level: 1, xp: 0, hp: 10, maxHp: 10, mp: 1, maxMp: 1,
+      inventory: { weapons: [], armors: [], coins: 0, consumables: { pocion_vida: 0, pocion_mana: 0 } },
+      conditions: [], caido: false, zone: "cerca",
+      deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+    };
+    record({ type: "set_sheet", playerId: id, sheet });
+  }
+
+  const answer = (roll: ReturnType<typeof record>, faces: number[]) => {
+    assert.equal(roll.type, "roll_requested");
+    record({ type: "answer_roll", rollId: roll.payload.rollId, answer: { faces } }, "ana");
+    return record(resumeRule(log.project(), roll.payload.rollId));
+  };
+
+  const scene = () => projectScene(log.project(), context.sessionId)!;
+  assert.equal(scene().features.get("baldosa_umbral")?.state, "oculta");
+  assert.equal(scene().features.get("reja_boveda")?.state, "cerrada");
+
+  // A natural 1 forcing the gate ticks the alarm twice (2/4), disallows unchanged retry, and still leaves room for tile checks.
+  const miss = answer(record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "ana", manual: true }), [1]);
+  assert.equal(miss.type, "rule_resolved");
+  assert.equal(scene().features.get("reja_boveda")?.state, "cerrada");
+  assert.equal(scene().clocks.get("la_reina_se_entera")?.progress, 2);
+  assert.throws(() => record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "bea", manual: true }), /unchanged/);
+
+  // Even after Mireya reveals mecanismo_baldosa, finding and disarming baldosa_umbral still work.
+  record({
+    type: "npc_dialogue", sceneId: "boveda_de_raices", npcId: "vigia",
+    response: { kind: "answer", clueId: "mecanismo_baldosa" }, recipients: ["ana"], cause,
+  });
+  assert.ok(scene().clues.has("mecanismo_baldosa"));
+
+  const help = record({
+    type: "declare_check_help", checkId: "buscar_baldosa", playerId: "ana",
+    participation: "Alumbro la junta de la piedra mientras revisás el umbral",
+  }, "bea");
+  const found = answer(record({
+    type: "resolve_stakes_check", checkId: "buscar_baldosa", playerId: "ana", helpSeq: help.seq, manual: true,
+  }), [4, 15]);
+  assert.equal(found.type, "rule_resolved");
+  assert.equal(scene().features.get("baldosa_umbral")?.state, "encontrada");
+
+  const disarmed = answer(record({ type: "resolve_stakes_check", checkId: "desactivar_pasador", playerId: "ana", manual: true }), [16]);
+  assert.equal(disarmed.type, "rule_resolved");
+  assert.equal(scene().features.get("baldosa_umbral")?.state, "desactivada");
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(log.read()))), log.project());
+});
+
+test("canon-demo v2 kit Director advances authored pressureMoves, fills clocks and offers spotlight on stalled turns", (t) => {
+  const authored = loadCanonDemoKit();
+  for (const scenario of [
+    { topologyId: "compuerta_seca", clockId: "alerta_bosque", complicationId: "patrulla_al_umbral", seed: 12 },
+    { topologyId: "compuerta_inundada", clockId: "crecida_del_sur", complicationId: "paso_cortado_por_agua", seed: 1 },
+  ]) {
+    const log = new SqliteCanonLog(":memory:");
+    t.after(() => log.close());
+    const record = (command: unknown) => log.record(command as Command, context);
+    log.initialize(authored, scenario.seed, context, { topologyId: scenario.topologyId });
+    record({ type: "enter_scene", sceneId: "crossroads", cause });
+    const scene = () => projectScene(log.project(), context.sessionId)!;
+    const segments = scene().clocks.get(scenario.clockId)!.segments;
+    const moves: Array<{ turn: number; moveId: string; rng: unknown[] }> = [];
+
+    for (let turn = 1; turn <= segments * 2 + 2; turn++) {
+      const completed = record({
+        type: "complete_exploration_turn", sceneId: "crossroads", turn,
+        seatIds: ["ana", "bea", "caro"], actedIds: ["ana"], passedIds: ["bea"],
+      });
+      assert.equal(completed.type, "exploration_turn_completed");
+      if (turn === 1) {
+        assert.equal(completed.rng.length, 0);
+        assert.equal(projectDirector(log.project(), context.sessionId)?.invitation?.playerId, "caro");
+      }
+      if (completed.payload.pressureMoveId) {
+        assert.equal(completed.rng.length, 1);
+        moves.push({ turn, moveId: completed.payload.pressureMoveId, rng: completed.rng });
+      }
+      if (scene().clocks.get(scenario.clockId)?.filledBy) break;
+    }
+
+    assert.ok(moves.length >= segments, `${scenario.topologyId}: expected seeded pressureMoves to fill ${scenario.clockId}`);
+    assert.equal(scene().clocks.get(scenario.clockId)?.progress, segments);
+    assert.equal(scene().consequences.length, 1);
+    assert.equal(scene().consequences[0]?.id, scenario.complicationId);
+    assert.equal(log.project().sessions.get(context.sessionId)?.combat, undefined);
+
+    const replayed = replay(JSON.parse(JSON.stringify(log.read())));
+    assert.deepEqual(replayed, log.project());
+    assert.deepEqual(projectDirector(replayed, context.sessionId), projectDirector(log.project(), context.sessionId));
+    t.diagnostic(JSON.stringify({ topologyId: scenario.topologyId, seed: scenario.seed, moves }));
   }
 });

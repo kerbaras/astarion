@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { adventurePackageJsonSchema, parseAdventurePackage } from "../src/index.js";
@@ -187,4 +188,47 @@ test("lints the legacy campaign via the CLI", () => {
   const result = spawnSync(process.execPath, [cli, path], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /canon_demo.*schema v1/);
+});
+
+test("lints the converted canon-demo v2 kit via the CLI and preserves its invariants", () => {
+  const path = fileURLToPath(new URL("../../../../campaigns/canon-demo/kit.json", import.meta.url));
+  const cli = fileURLToPath(new URL("../src/lint-cli.js", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, path], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /canon_demo.*schema v2/);
+
+  const parsed = parseAdventurePackage(JSON.parse(readFileSync(path, "utf8")));
+  assert.equal(parsed.schemaVersion, 2);
+  assert.equal(parsed.id, "canon_demo");
+  assert.equal(parsed.language, "es");
+  assert.ok(parsed.kit.topologies.length >= 2, "expected multiple topologies for route/alliance variance");
+  assert.ok(parsed.kit.npcs.length >= 4, "expected at least four recurring NPCs");
+  assert.ok(parsed.kit.npcs.some(({ id }) => id === "queen"), "expected Reina Druida NPC");
+  for (const region of parsed.kit.regions) {
+    const palettes = parsed.kit.palettes.filter(({ regionId }) => regionId === region.id);
+    assert.ok(palettes.length >= 2, `expected multiple palettes for region ${region.id}`);
+  }
+  for (const topology of parsed.kit.topologies) {
+    const crossroads = topology.scenes.find(({ id }) => id === "crossroads");
+    const boveda = topology.scenes.find(({ id }) => id === "boveda_de_raices");
+    const terminal = topology.scenes.find((scene) => scene.terminal);
+    assert.ok(crossroads && crossroads.x === 0 && crossroads.y === 0, `${topology.id}: crossroads stays at (0, 0)`);
+    assert.ok(boveda && boveda.y <= -8, `${topology.id}: southern dungeon stays south`);
+    assert.ok(terminal && terminal.y < boveda.y, `${topology.id}: terminal gate stays south of Bóveda`);
+    const clocks = topology.scenes.flatMap((scene) => scene.clocks ?? []);
+    assert.ok(clocks.length >= 2, `${topology.id}: expected at least two clocks`);
+    const tile = boveda.features.find(({ id }) => id === "baldosa_umbral");
+    assert.ok(tile && (tile.transitions?.length ?? 0) >= 2, `${topology.id}: expected Bóveda tile Feature puzzle`);
+    const noncombatEndings = topology.routes.filter(({ to, method }) => to === terminal.id && method !== "combat");
+    assert.ok(noncombatEndings.length >= 2, `${topology.id}: expected noncombat endings without killing the Queen`);
+    for (const scene of topology.scenes.filter((entry) => !entry.terminal)) {
+      const moves = scene.pressureMoves ?? [];
+      assert.ok(moves.length >= 2, `${topology.id}/${scene.id}: expected authored pressureMoves`);
+      for (const clock of scene.clocks ?? []) {
+        const ticks = moves.filter((move) => move.kind === "advance_clock" && move.clockId === clock.id).length;
+        assert.ok(ticks >= clock.segments,
+          `${topology.id}/${scene.id}/${clock.id}: expected at least ${clock.segments} advance_clock pressureMoves, got ${ticks}`);
+      }
+    }
+  }
 });

@@ -1,0 +1,834 @@
+{
+  "schemaVersion": 2,
+  "id": "canon_demo",
+  "title": "El Portal del Sur",
+  "ruleset": { "id": "astarion-d20", "version": "0.3.0" },
+  "language": "es",
+  "toneNotes": [
+    "Fantasía oscura con portales y raíces antiguas; contenido 100% original.",
+    "Español rioplatense con voseo natural (vos, mirá, vení, dejá).",
+    "Detalle sensorial vívido, voces de PNJ diferenciadas y sonido en la prosa; variar las paletas sin repetir la misma imagen.",
+    "Negociación, investigación y presión creciente tienen tanto peso como el combate; si muere la Reina Druida, los Druidas quedan hostiles."
+  ],
+  "contentToAvoid": [
+    "Nombres, personajes o tramas de Solo Leveling ni de programas de actual play.",
+    "Violencia gráfica gratuita o coerción sobre las decisiones de los héroes."
+  ],
+  "kit": {
+    "regions": [
+      { "id": "south", "name": "Bosques del Sur" },
+      { "id": "southern_dungeon", "name": "Calabozo del Sur" }
+    ],
+    "topologies": [
+      {
+        "id": "compuerta_seca",
+        "entrySceneId": "crossroads",
+        "scenes": [
+          {
+            "id": "crossroads",
+            "name": "Encrucijada",
+            "regionId": "south",
+            "x": 0,
+            "y": 0,
+            "question": "¿Cómo llegan hasta el umbral de la Bóveda de Raíces sin levantar a todo el bosque?",
+            "sensoryFrame": "En la Encrucijada de los Bosques del Sur el sendero baja hacia una hondonada oscura. Una cadena de hierro cruza el paso al calabozo del sur y el agua de la compuerta corre calma por el canal lateral.",
+            "npcIds": ["vigia", "rastreador"],
+            "features": [
+              {
+                "id": "hito_del_sur",
+                "name": "Hito del Sur",
+                "initialState": "cubierto",
+                "states": ["cubierto", "despejado"],
+                "transitions": [
+                  { "id": "despejar_hito", "from": "cubierto", "to": "despejado", "action": "Apartar la corteza y leer las marcas del sendero" }
+                ]
+              },
+              {
+                "id": "compuerta_lateral",
+                "name": "Compuerta de Servicio",
+                "initialState": "trabada",
+                "states": ["trabada", "destrabada", "abierta"],
+                "transitions": [
+                  { "id": "aflojar_pasador", "from": "trabada", "to": "destrabada", "action": "Calzar el pasador de bronce de la compuerta" },
+                  { "id": "abrir_compuerta", "from": "destrabada", "to": "abierta", "action": "Levantar la compuerta sin hacer sonar la cadena" }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "alerta_bosque",
+                "name": "Alerta del Bosque",
+                "segments": 3,
+                "signal": "Crujen ramas secas en la ladera y alguien tantea la cuerda de la campana.",
+                "onFillComplicationId": "patrulla_al_umbral"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "pasos_sendero", "kind": "advance_clock", "clockId": "alerta_bosque", "cue": "Crujen ramas secas detrás del hito; alguien rodea la Encrucijada sin mostrarse." },
+              { "id": "silbido_guardia", "kind": "advance_clock", "clockId": "alerta_bosque", "cue": "Un silbido breve baja desde los árboles y encuentra respuesta hacia el sur." },
+              { "id": "cadena_compuerta", "kind": "advance_clock", "clockId": "alerta_bosque", "cue": "La cadena de la compuerta lateral vibra sola; alguien la está revisando desde abajo." },
+              { "id": "antorcha_bosque", "kind": "advance_clock", "clockId": "alerta_bosque", "cue": "Dos luces verdes asoman entre los troncos y acortan distancia hacia el claro." }
+            ],
+            "checks": [
+              {
+                "id": "inspeccionar_compuerta",
+                "target": { "type": "clue", "clueId": "paso_de_la_compuerta" },
+                "stat": "INT",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Revisar la compuerta lateral para encontrar un paso sin alarma",
+                "help": "Sostengo el farol bajo sobre las juntas de piedra",
+                "success": [
+                  { "type": "clue", "clueId": "paso_de_la_compuerta", "method": "inspect", "sourceId": "compuerta_lateral" }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "alerta_bosque", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "feature", "featureId": "compuerta_lateral", "transitionId": "aflojar_pasador" }
+                ],
+                "natural1": [
+                  { "type": "clock", "clockId": "alerta_bosque", "amount": 1 }
+                ]
+              },
+              {
+                "id": "persuadir_vigia",
+                "target": { "type": "npc", "npcId": "vigia" },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 13,
+                "reason": "Convencer a Mireya de que vienen a ayudar y no a abrir la brecha",
+                "help": "Muestro las manos vacías y respaldo la promesa",
+                "success": [
+                  { "type": "npc", "npcId": "vigia", "from": "neutral", "disposition": "helpful" }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "alerta_bosque", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "clue", "clueId": "paso_de_la_compuerta", "method": "ask", "sourceId": "vigia" }
+                ],
+                "natural1": [
+                  { "type": "npc", "npcId": "vigia", "from": "neutral", "disposition": "guarded" }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "boveda_de_raices",
+            "name": "Bóveda de Raíces",
+            "regionId": "southern_dungeon",
+            "x": 0,
+            "y": -8,
+            "question": "¿Cómo cruzan el umbral de la Bóveda de Raíces hacia la cámara del portal?",
+            "sensoryFrame": "Raíces negras abrazan el arco de piedra del calabozo del sur. En el suelo del umbral una baldosa apenas desnivelada brilla junto a la reja de hierro que guarda la bajada.",
+            "npcIds": ["vigia", "herbalista"],
+            "features": [
+              {
+                "id": "baldosa_umbral",
+                "name": "Baldosa del Umbral",
+                "initialState": "oculta",
+                "states": ["oculta", "encontrada", "desactivada", "bloqueada"],
+                "transitions": [
+                  { "id": "detectar_baldosa", "from": "oculta", "to": "encontrada", "action": "Ubicar la junta floja y el pasador bajo la baldosa" },
+                  { "id": "desactivar_baldosa", "from": "encontrada", "to": "desactivada", "action": "Calzar el pasador izquierdo para dejar muda la campana" },
+                  { "id": "asegurar_paso", "from": "desactivada", "to": "bloqueada", "action": "Trabar el contrapeso para dejar el umbral franco sin ruido" }
+                ]
+              },
+              {
+                "id": "reja_boveda",
+                "name": "Reja de la Bóveda",
+                "initialState": "cerrada",
+                "states": ["cerrada", "forzada", "abierta"],
+                "transitions": [
+                  { "id": "forzar_reja", "from": "cerrada", "to": "forzada", "action": "Hacer palanca sobre el cerrojo oxidado de la reja" },
+                  { "id": "abrir_reja", "from": "forzada", "to": "abierta", "action": "Empujar la reja hasta despejar la bajada" },
+                  { "id": "soltar_cerrojo", "from": "cerrada", "to": "abierta", "action": "Correr el cerrojo silencioso desde el hueco de la baldosa" }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "la_reina_se_entera",
+                "name": "La Reina se entera",
+                "segments": 4,
+                "signal": "Un cuerno bajo retumba entre las raíces; los druidas del interior cierran filas.",
+                "onFillComplicationId": "reina_en_el_umbral"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "gravilla_umbral", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un puñado de gravilla rueda hacia la reja y retumba en el pasillo interior." },
+              { "id": "baston_piedra", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Dos golpes secos de bastón suben desde la Cámara del Portal; adentro ya escucharon algo." },
+              { "id": "cadena_reja", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un eslabón de la reja choca contra el hierro y manda un eco metálico hacia el fondo." },
+              { "id": "voces_camara", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Las voces detrás de la cámara se callan de golpe; pasos lentos suben hacia la Bóveda." },
+              { "id": "savia_fresca", "kind": "cue", "cue": "Las raíces negras del arco se tensan con un crujido húmedo, como si alguien las llamara desde abajo." }
+            ],
+            "checks": [
+              {
+                "id": "buscar_baldosa",
+                "target": { "type": "feature", "featureId": "baldosa_umbral" },
+                "stat": "PER",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Revisar el umbral de piedra antes de pisar frente a la reja",
+                "help": "Alumbro la junta de la piedra mientras revisás el umbral",
+                "success": [
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "detectar_baldosa" }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "desactivar_baldosa" }
+                ],
+                "natural1": [
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ]
+              },
+              {
+                "id": "desactivar_pasador",
+                "target": { "type": "feature", "featureId": "baldosa_umbral" },
+                "stat": "AGI",
+                "skill": "sigilo",
+                "dc": 13,
+                "reason": "Trabar el pasador de la baldosa sin disparar la campana",
+                "help": "Sujeto la losa para que no baje de golpe",
+                "success": [
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "desactivar_baldosa" }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "asegurar_paso" }
+                ],
+                "natural1": [
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ]
+              },
+              {
+                "id": "forzar_reja_boveda",
+                "target": { "type": "feature", "featureId": "reja_boveda" },
+                "stat": "FUE",
+                "skill": "atletismo",
+                "dc": 14,
+                "reason": "Forzar la reja de hierro de la Bóveda por la fuerza",
+                "help": "Hago palanca en el otro barrote al mismo tiempo",
+                "success": [
+                  { "type": "feature", "featureId": "reja_boveda", "transitionId": "forzar_reja" },
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "feature", "featureId": "reja_boveda", "transitionId": "abrir_reja" }
+                ],
+                "natural1": [
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "camara_del_portal",
+            "name": "Cámara del Portal",
+            "regionId": "southern_dungeon",
+            "x": 0,
+            "y": -12,
+            "question": "¿Enfrentan a la Reina Druida, negocian una tregua o invierten el sello del portal?",
+            "sensoryFrame": "En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida. La Reina Druida vigila las runas del suelo mientras la brecha tironea del aire frío.",
+            "npcIds": ["queen", "herbalista"],
+            "features": [
+              {
+                "id": "sello_de_raices",
+                "name": "Sello de Raíces",
+                "initialState": "inestable",
+                "states": ["inestable", "leido", "sellado"],
+                "transitions": [
+                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Seguir la grieta de la runa partida al pie del arco" },
+                  { "id": "invertir_sello", "from": "leido", "to": "sellado", "action": "Invertir el pulso del sello para estabilizar el portal" }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "brecha_desbordada",
+                "name": "La Brecha se Desborda",
+                "segments": 3,
+                "signal": "El aire vibra y las raíces se agrietan; el portal empieza a escupir escarcha.",
+                "onFillComplicationId": "oleada_del_portal"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "chispa_runa", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "La runa partida chisporrotea y levanta una ráfaga helada que apaga las chispas." },
+              { "id": "pulso_arco", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El arco de raíces late más rápido y agrieta la piedra húmeda del borde." },
+              { "id": "escarcha_suelo", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "Una capa de escarcha trepa por las botas mientras la Reina exige una respuesta ya." }
+            ],
+            "checks": [
+              {
+                "id": "leer_sello",
+                "target": { "type": "feature", "featureId": "sello_de_raices" },
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "dc": 13,
+                "reason": "Descifrar la runa partida del Sello de Raíces antes de tocar el arco",
+                "help": "Comparo las marcas del borde con las notas del umbral",
+                "success": [
+                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "leer_runas" }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "brecha_desbordada", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "invertir_sello" }
+                ],
+                "natural1": [
+                  { "type": "clock", "clockId": "brecha_desbordada", "amount": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "portal_del_sur",
+            "name": "El Portal del Sur",
+            "regionId": "southern_dungeon",
+            "x": 0,
+            "y": -16,
+            "question": "¿Qué queda en pie después de cruzar o sellar el Portal del Sur?",
+            "sensoryFrame": "El pulso del umbral se aquieta entre las raíces del calabozo del sur. Más allá del arco, el viento vuelve a mover las copas de los Bosques del Sur.",
+            "terminal": true,
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          { "id": "bajar_al_umbral", "from": "crossroads", "to": "boveda_de_raices", "method": "travel", "requires": [] },
+          { "id": "paso_vigia", "from": "crossroads", "to": "boveda_de_raices", "method": "social", "npcId": "vigia", "offerId": "promesa_rastreador", "requires": [] },
+          { "id": "deslizarse_compuerta", "from": "crossroads", "to": "boveda_de_raices", "method": "stealth", "featureId": "compuerta_lateral", "requires": [] },
+          { "id": "volver_encrucijada", "from": "boveda_de_raices", "to": "crossroads", "method": "travel", "requires": [] },
+          { "id": "abrirse_paso_boveda", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "combat", "npcId": "vigia", "requires": [] },
+          { "id": "trato_herbalista", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "social", "npcId": "herbalista", "offerId": "salvoconducto_raices", "requires": [] },
+          { "id": "seguir_mecanismo", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "investigation", "clueId": "mecanismo_baldosa", "requires": [] },
+          { "id": "sortear_baldosa", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "stealth", "featureId": "baldosa_umbral", "requires": [] },
+          { "id": "irrupcion_forzada", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "fail_forward", "requires": [] },
+          { "id": "retroceder_boveda", "from": "camara_del_portal", "to": "boveda_de_raices", "method": "travel", "requires": [] },
+          { "id": "derrotar_reina", "from": "camara_del_portal", "to": "portal_del_sur", "method": "combat", "npcId": "queen", "requires": [] },
+          { "id": "pacto_con_reina", "from": "camara_del_portal", "to": "portal_del_sur", "method": "social", "npcId": "queen", "offerId": "tregua_del_sello", "requires": [] },
+          { "id": "sellar_por_runas", "from": "camara_del_portal", "to": "portal_del_sur", "method": "investigation", "clueId": "falla_del_sello", "requires": [] },
+          { "id": "escapar_por_umbral", "from": "camara_del_portal", "to": "portal_del_sur", "method": "stealth", "featureId": "sello_de_raices", "requires": [] }
+        ]
+      },
+      {
+        "id": "compuerta_inundada",
+        "entrySceneId": "crossroads",
+        "scenes": [
+          {
+            "id": "crossroads",
+            "name": "Encrucijada",
+            "regionId": "south",
+            "x": 0,
+            "y": 0,
+            "question": "Con la compuerta inundada, ¿en quién confían para bajar al calabozo del sur?",
+            "sensoryFrame": "El agua desbordó la compuerta lateral y anega el camino bajo de la Encrucijada. Un mensajero nervioso se resguarda bajo el hito del sur apretando un tubo sellado de corteza.",
+            "npcIds": ["mensajero", "herbalista"],
+            "features": [
+              {
+                "id": "compuerta_inundada",
+                "name": "Compuerta Inundada",
+                "initialState": "anegada",
+                "states": ["anegada", "drenada"],
+                "transitions": [
+                  { "id": "desagotar_compuerta", "from": "anegada", "to": "drenada", "action": "Destrabar el desagüe lateral para bajar el nivel del agua" }
+                ]
+              },
+              {
+                "id": "pasarela_alta",
+                "name": "Pasarela de Raíces Altas",
+                "initialState": "resbaladiza",
+                "states": ["resbaladiza", "asegurada"],
+                "transitions": [
+                  { "id": "atar_cuerda", "from": "resbaladiza", "to": "asegurada", "action": "Asegurar una soga entre las raíces altas sobre la crecida" }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "crecida_del_sur",
+                "name": "Crecida del Sur",
+                "segments": 3,
+                "signal": "El agua negra sube otro palmo y tapa los escalones de piedra.",
+                "onFillComplicationId": "paso_cortado_por_agua"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "golpe_agua", "kind": "advance_clock", "clockId": "crecida_del_sur", "cue": "Un golpe de corriente cubre el primer tablón de la pasarela y arrastra corteza hacia el sur." },
+              { "id": "lodo_vado", "kind": "advance_clock", "clockId": "crecida_del_sur", "cue": "El agua oscura sube hasta los tobillos; el barro cede bajo las botas." },
+              { "id": "rama_crecida", "kind": "advance_clock", "clockId": "crecida_del_sur", "cue": "Un tronco partido golpea los pilotes de la pasarela y hace crujir las cuerdas." }
+            ],
+            "checks": [
+              {
+                "id": "calmar_mensajero",
+                "target": { "type": "npc", "npcId": "mensajero" },
+                "stat": "PER",
+                "skill": "persuadir",
+                "dc": 12,
+                "reason": "Tranquilizar a Lucho para que muestre el tubo sellado de corteza",
+                "help": "Bajo el arma y le ofrezco refugio seco",
+                "success": [
+                  { "type": "npc", "npcId": "mensajero", "from": "neutral", "disposition": "helpful" },
+                  { "type": "clue", "clueId": "carta_de_contencion", "method": "ask", "sourceId": "mensajero" }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "crecida_del_sur", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "feature", "featureId": "pasarela_alta", "transitionId": "atar_cuerda" }
+                ],
+                "natural1": [
+                  { "type": "npc", "npcId": "mensajero", "from": "neutral", "disposition": "panicked" }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "boveda_de_raices",
+            "name": "Bóveda de Raíces",
+            "regionId": "southern_dungeon",
+            "x": 0,
+            "y": -8,
+            "question": "¿Usan la prueba del mensajero con Mireya o desactivan la baldosa anegada?",
+            "sensoryFrame": "Un hilo de agua se cuela bajo el arco de raíces del calabozo del sur. La baldosa del umbral tiembla con cada goteo y la vigía escucha con la mano sobre la campana.",
+            "npcIds": ["vigia", "mensajero"],
+            "features": [
+              {
+                "id": "baldosa_umbral",
+                "name": "Baldosa del Umbral",
+                "initialState": "oculta",
+                "states": ["oculta", "encontrada", "desactivada"],
+                "transitions": [
+                  { "id": "detectar_baldosa", "from": "oculta", "to": "encontrada", "action": "Ver las burbujas que delatan la baldosa floja bajo el agua" },
+                  { "id": "desactivar_baldosa", "from": "encontrada", "to": "desactivada", "action": "Calzar el pasador izquierdo para evitar que suene la campana" }
+                ]
+              },
+              {
+                "id": "reja_boveda",
+                "name": "Reja de la Bóveda",
+                "initialState": "cerrada",
+                "states": ["cerrada", "forzada", "abierta"],
+                "transitions": [
+                  { "id": "forzar_reja", "from": "cerrada", "to": "forzada", "action": "Forzar los barrotes resbaladizos de la Bóveda" },
+                  { "id": "abrir_reja", "from": "forzada", "to": "abierta", "action": "Abrir paso entre la reja vencida" }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "la_reina_se_entera",
+                "name": "La Reina se entera",
+                "segments": 3,
+                "signal": "Golpes de bastón sobre la piedra anuncian que la guardia druida converge en el umbral.",
+                "onFillComplicationId": "reina_en_boveda_inundada"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "ecos_agua", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "El chapoteo rebota por la galería inundada y avisa hacia el fondo del calabozo." },
+              { "id": "linterna_druida", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un reflejo pálido tiembla en el agua detrás de la reja; la guardia viene revisando el umbral." },
+              { "id": "cuerno_galerias", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un cuerno corto resuena en la galería baja y las raíces del arco se cierran un palmo." },
+              { "id": "remolino_losa", "kind": "cue", "cue": "El agua gira sobre la baldosa del umbral y tapa por un instante la junta de piedra." }
+            ],
+            "checks": [
+              {
+                "id": "examinar_baldosa_inundada",
+                "target": { "type": "feature", "featureId": "baldosa_umbral" },
+                "stat": "PER",
+                "skill": "investigar",
+                "dc": 12,
+                "reason": "Ubicar la baldosa trampa bajo el agua del umbral",
+                "help": "Desvío el hilo de agua con la capa para ver la junta",
+                "success": [
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "detectar_baldosa" }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "desactivar_baldosa" }
+                ],
+                "natural1": [
+                  { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "camara_del_portal",
+            "name": "Cámara del Portal",
+            "regionId": "southern_dungeon",
+            "x": 0,
+            "y": -12,
+            "question": "¿Ayudan a la Reina Druida a contener la brecha, rescatan a Tomás o la enfrentan?",
+            "sensoryFrame": "El agua helada lame el borde del círculo de runas en el fondo del calabozo del sur. La Reina Druida sostiene el arco de raíces con esfuerzo mientras Tomás observa desde un pilar caído.",
+            "npcIds": ["queen", "rastreador"],
+            "features": [
+              {
+                "id": "sello_de_raices",
+                "name": "Sello de Raíces",
+                "initialState": "inestable",
+                "states": ["inestable", "leido", "sellado"],
+                "transitions": [
+                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Identificar la runa de contención que está cediendo" },
+                  { "id": "invertir_sello", "from": "leido", "to": "sellado", "action": "Cerrar la grieta del sello sin romper el arco" }
+                ]
+              }
+            ],
+            "clocks": [
+              {
+                "id": "brecha_desbordada",
+                "name": "La Brecha se Desborda",
+                "segments": 3,
+                "signal": "El portal zumba como un enjambre; las runas del suelo chisporrotean.",
+                "onFillComplicationId": "colapso_de_la_brecha"
+              }
+            ],
+            "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "vapor_helado", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El agua que toca las runas hierve en vapor helado y oscurece el círculo." },
+              { "id": "temblor_pilar", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El pilar caído donde se afirma Tomás cruje bajo el tirón de la brecha." },
+              { "id": "zumbido_brecha", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El zumbido del portal tapa las voces y obliga a decidir antes de que ceda el sello." }
+            ],
+            "checks": [
+              {
+                "id": "estabilizar_sello",
+                "target": { "type": "feature", "featureId": "sello_de_raices" },
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "dc": 13,
+                "reason": "Estabilizar el Sello de Raíces antes de que ceda por la crecida",
+                "help": "Sostengo el glifo de contención mientras trazás el cierre",
+                "success": [
+                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "leer_runas" }
+                ],
+                "failure": [
+                  { "type": "clock", "clockId": "brecha_desbordada", "amount": 1 }
+                ],
+                "natural20": [
+                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "invertir_sello" }
+                ],
+                "natural1": [
+                  { "type": "clock", "clockId": "brecha_desbordada", "amount": 1 }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "portal_del_sur",
+            "name": "El Portal del Sur",
+            "regionId": "southern_dungeon",
+            "x": 0,
+            "y": -16,
+            "question": "¿Cómo responden los Druidas y el bosque tras el desenlace del portal?",
+            "sensoryFrame": "El nivel del agua cede alrededor del umbral del calabozo del sur. Entre las raíces abiertas se distingue el viento agitando las copas de los Bosques del Sur.",
+            "terminal": true,
+            "npcIds": [],
+            "features": []
+          }
+        ],
+        "routes": [
+          { "id": "cruzar_pasarela", "from": "crossroads", "to": "boveda_de_raices", "method": "stealth", "featureId": "pasarela_alta", "requires": [] },
+          { "id": "escoltar_mensajero", "from": "crossroads", "to": "boveda_de_raices", "method": "social", "npcId": "mensajero", "offerId": "paso_del_mensajero", "requires": [] },
+          { "id": "seguir_carta", "from": "crossroads", "to": "boveda_de_raices", "method": "investigation", "clueId": "carta_de_contencion", "requires": [] },
+          { "id": "forzar_paso_crecida", "from": "crossroads", "to": "boveda_de_raices", "method": "combat", "npcId": "herbalista", "requires": [] },
+          { "id": "volver_encrucijada_alta", "from": "boveda_de_raices", "to": "crossroads", "method": "travel", "requires": [] },
+          { "id": "asalto_boveda_inundada", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "combat", "npcId": "vigia", "requires": [] },
+          { "id": "entregar_sello_mensajero", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "social", "npcId": "vigia", "offerId": "salvoconducto_contencion", "requires": [] },
+          { "id": "descifrar_baldosa_inundada", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "investigation", "clueId": "mecanismo_baldosa", "requires": [] },
+          { "id": "colarse_por_reja", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "stealth", "featureId": "reja_boveda", "requires": [] },
+          { "id": "arrastre_de_corriente", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "fail_forward", "requires": [] },
+          { "id": "volver_boveda_inundada", "from": "camara_del_portal", "to": "boveda_de_raices", "method": "travel", "requires": [] },
+          { "id": "abatir_reina_inundada", "from": "camara_del_portal", "to": "portal_del_sur", "method": "combat", "npcId": "queen", "requires": [] },
+          { "id": "aliarse_con_reina", "from": "camara_del_portal", "to": "portal_del_sur", "method": "social", "npcId": "queen", "offerId": "alianza_de_contencion", "requires": [] },
+          { "id": "cerrar_brecha_por_runas", "from": "camara_del_portal", "to": "portal_del_sur", "method": "investigation", "clueId": "falla_del_sello", "requires": [] },
+          { "id": "evacuar_con_rastreador", "from": "camara_del_portal", "to": "portal_del_sur", "method": "social", "npcId": "rastreador", "offerId": "ruta_de_escape", "requires": [] }
+        ]
+      }
+    ],
+    "npcs": [
+      {
+        "id": "vigia",
+        "name": "Mireya, la Vigía",
+        "archetype": "Centinela del umbral",
+        "want": "Impedir que desconocidos abran la brecha del calabozo del sur.",
+        "fear": "Que la compuerta ceda y los Druidas la culpen de la fuga.",
+        "boundary": "No deja pasar a nadie con armas levantadas ni cede ante amenazas.",
+        "voice": "Seca y cortante; habla en voseo breve y mide cada paso.",
+        "offers": [
+          {
+            "id": "promesa_rastreador",
+            "terms": "Te marco el borde seguro de la baldosa si jurás traer de vuelta a Tomás.",
+            "cost": "Dejar un farol o prenda como garantía y no dañar el sello."
+          },
+          {
+            "id": "salvoconducto_contencion",
+            "terms": "Si traés el tubo sellado del mensajero, te escolto hasta la cámara sin tocar la campana.",
+            "cost": "Entregar el tubo cerrado y avanzar sin armas desenvainadas."
+          }
+        ]
+      },
+      {
+        "id": "herbalista",
+        "name": "Nerea, la Herbalista",
+        "archetype": "Curandera disidente de los Druidas",
+        "want": "Salvar las raíces viejas de los Bosques del Sur aunque deba contradecir a la Reina.",
+        "fear": "Que la brecha seque el monte y deje a los Druidas sin refugio.",
+        "boundary": "Jamás ayuda a quien lastime a un druida desarmado o queme las raíces.",
+        "voice": "Serena y susurrada; mezcla imágenes de savia, salitre y hierro frío.",
+        "offers": [
+          {
+            "id": "salvoconducto_raices",
+            "terms": "Les muestro qué raíces no pisar para cruzar la Bóveda sin despertar a la guardia.",
+            "cost": "Mostrar una pista verificable de la Encrucijada o la Bóveda y jurar no quemar las raíces ni herir druidas desarmados."
+          }
+        ]
+      },
+      {
+        "id": "mensajero",
+        "name": "Lucho, el Mensajero",
+        "archetype": "Correo nervioso",
+        "want": "Entregar el tubo sellado de corteza y salir vivo de la hondonada.",
+        "fear": "Quedar atrapado entre la crecida y una patrulla que lo tome por traidor.",
+        "boundary": "No pelea en primera línea ni suelta la carta sin garantía de paso.",
+        "voice": "Rápido y entrecortado; mira por encima del hombro y usa voseo apurado.",
+        "offers": [
+          {
+            "id": "paso_del_mensajero",
+            "terms": "Los guío por la pasarela alta y abro la carta si me cubren hasta la Bóveda.",
+            "cost": "Avanzar juntos y no abandonarlo si suena la alerta."
+          }
+        ]
+      },
+      {
+        "id": "rastreador",
+        "name": "Tomás, el Rastreador",
+        "archetype": "Explorador extraviado",
+        "want": "Sacar a los suyos del alcance de la brecha y cumplirle a Mireya.",
+        "fear": "Que el portal se cierre con alguien atrapado del otro lado.",
+        "boundary": "No deja el calabozo sin marcar una salida segura para la Encrucijada.",
+        "voice": "Práctico y cansado; frases cortas con humor seco.",
+        "offers": [
+          {
+            "id": "ruta_de_escape",
+            "terms": "Les abro la grieta lateral junto al portal si me ayudan a estabilizar el arco.",
+            "cost": "Darle cobertura un turno o compartir una curación antes de salir."
+          }
+        ]
+      },
+      {
+        "id": "queen",
+        "name": "Reina Druida",
+        "archetype": "Soberana del calabozo del sur",
+        "want": "Mantener el Portal del Sur bajo dominio druida sin rendirse ante forasteros.",
+        "fear": "Perder el control de la brecha y condenar a los Druidas.",
+        "boundary": "No entrega el sello sin un compromiso verificable; si muere, los Druidas quedan hostiles.",
+        "voice": "Grave, pausada y autoritaria en voseo antiguo; nunca grita cuando amenaza.",
+        "offers": [
+          {
+            "id": "tregua_del_sello",
+            "terms": "Estabilicen el arco conmigo y crucen en paz hacia los Bosques del Sur.",
+            "cost": "Jurar silencio sobre la llave de la Bóveda y entregar un tributo de prueba."
+          },
+          {
+            "id": "alianza_de_contencion",
+            "terms": "Sostengan las runas exteriores mientras yo contengo la brecha; después salen libres.",
+            "cost": "Asumir el riesgo del cierre del sello y respetar la soberanía druida sobre el calabozo."
+          }
+        ]
+      }
+    ],
+    "clues": [
+      {
+        "id": "paso_de_la_compuerta",
+        "fact": "La compuerta lateral tiene un pasador de bronce que evita el umbral vigilado de la Encrucijada.",
+        "discoveries": [
+          { "topologyId": "compuerta_seca", "sceneId": "crossroads", "method": "inspect", "featureId": "compuerta_lateral", "stakes": "Un golpe en falso hace sonar la cadena." },
+          { "topologyId": "compuerta_seca", "sceneId": "crossroads", "method": "ask", "npcId": "vigia", "stakes": "Mireya solo lo suelta si confía en la palabra del grupo.", "answer": "—Si me traés de vuelta a Tomás, te digo la verdad: la compuerta lateral tiene un pasador de bronce abajo del musgo. Por ahí pasás sin tocar la cadena." }
+        ]
+      },
+      {
+        "id": "mecanismo_baldosa",
+        "fact": "La baldosa desnivelada del umbral dispara la campana de la Bóveda; calzando el pasador izquierdo queda muda.",
+        "discoveries": [
+          { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "inspect", "featureId": "baldosa_umbral", "stakes": "Fallar afloja gravilla y avisa hacia adentro." },
+          { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "trigger", "featureId": "baldosa_umbral", "stakes": "Pisar la losa revela el mecanismo a costa de sonar la campana." },
+          { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya exige una garantía antes de señalar el borde seguro.", "answer": "—No pises la losa floja frente a la reja. Calzá el pasador izquierdo con hierro o piedra y la campana no suena." },
+          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "inspect", "featureId": "baldosa_umbral", "stakes": "El agua turbia oculta la junta; un tropiezo avisa a la guardia." },
+          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya pide ver el tubo sellado antes de confiar.", "answer": "—El agua tapa la baldosa del umbral, pero el pasador sigue a la izquierda. Trabalo antes de empujar la reja." }
+        ]
+      },
+      {
+        "id": "carta_de_contencion",
+        "fact": "El tubo sellado prueba que la Reina Druida intenta contener la brecha, no invadir la Encrucijada.",
+        "discoveries": [
+          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "mensajero", "stakes": "Presionar a Lucho de más lo hace retroceder hacia el agua.", "answer": "—Mirá el sello de corteza, che: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },
+          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "herbalista", "stakes": "Nerea confirma la firma druida si nadie amenazó al bosque.", "answer": "—Es su marca, sí. Inundó la compuerta para enfriar el pulso del portal, no para cazar viajeros." },
+          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "inspect", "featureId": "pasarela_alta", "stakes": "Las marcas de cera en las raíces coinciden con el sello real." }
+        ]
+      },
+      {
+        "id": "falla_del_sello",
+        "fact": "Una runa partida al pie del arco permite invertir el pulso del portal sin derramar sangre; matar a la Reina vuelve hostiles a todos los Druidas.",
+        "discoveries": [
+          { "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "method": "inspect", "featureId": "sello_de_raices", "stakes": "Un error al leer el glifo acelera la brecha." },
+          { "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "method": "ask", "npcId": "herbalista", "stakes": "Nerea revela la grieta si el grupo busca cerrar sin masacre.", "answer": "—Al pie del arco hay una runa partida. Si la cierran sin matar a la Reina, el bosque los deja ir; si la matan, los Druidas no los van a perdonar nunca." },
+          { "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "method": "inspect", "featureId": "sello_de_raices", "stakes": "El agua helada sobre las runas exige pulso firme." },
+          { "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "method": "ask", "npcId": "rastreador", "stakes": "Tomás vio qué runa chisporroteó primero cuando cayó el pilar.", "answer": "—Vi chispear la runa partida del borde izquierdo. Si la cierran a tiempo no hace falta pelear; si cae la Reina, nos comemos a todos los Druidas encima." }
+        ]
+      }
+    ],
+    "objectives": [
+      {
+        "id": "abrir_el_portal",
+        "topologyId": "compuerta_seca",
+        "goal": "Cruzar o estabilizar el Portal del Sur en el fondo de la Bóveda de Raíces.",
+        "routeIds": ["derrotar_reina", "pacto_con_reina", "sellar_por_runas", "escapar_por_umbral"]
+      },
+      {
+        "id": "rescatar_al_rastreador",
+        "topologyId": "compuerta_seca",
+        "goal": "Asegurar el regreso de Tomás y resolver el destino del Portal del Sur.",
+        "routeIds": ["derrotar_reina", "pacto_con_reina", "sellar_por_runas"]
+      },
+      {
+        "id": "contener_la_brecha",
+        "topologyId": "compuerta_inundada",
+        "goal": "Verificar la contención de la Reina Druida y sellar la brecha antes de que desborde.",
+        "routeIds": ["abatir_reina_inundada", "aliarse_con_reina", "cerrar_brecha_por_runas"]
+      },
+      {
+        "id": "extraer_al_mensajero",
+        "topologyId": "compuerta_inundada",
+        "goal": "Llevar la prueba del mensajero hasta la Cámara del Portal y cerrar o cruzar el umbral.",
+        "routeIds": ["abatir_reina_inundada", "aliarse_con_reina", "cerrar_brecha_por_runas", "evacuar_con_rastreador"]
+      }
+    ],
+    "complications": [
+      { "id": "patrulla_al_umbral", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "Suena la campana del sendero: Mireya cierra la cadena y exige explicaciones antes de dejar pasar." },
+      { "id": "reina_en_el_umbral", "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "cue": "La voz grave de la Reina Druida resuena desde el fondo del arco exigiendo quién forzó la Bóveda." },
+      { "id": "oleada_del_portal", "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "cue": "Una ráfaga helada brota del Portal del Sur y agita las raíces alrededor de las runas." },
+      { "id": "niebla_de_esporas", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "Esporas pálidas bajan de los troncos y acortan la vista hasta la cadena." },
+      { "id": "cadena_tensa", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "La cadena de hierro vibra con un tirón seco: alguien bajó hacia la Bóveda hace minutos." },
+      { "id": "paso_cortado_por_agua", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "El agua tapa el sendero bajo; solo quedan la pasarela alta o convencer a Lucho de mostrar su atajo." },
+      { "id": "reina_en_boveda_inundada", "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "cue": "Dos exploradores druidas asoman tras la reja con lanzas bajas, todavía dispuestos a hablar si nadie ataca." },
+      { "id": "colapso_de_la_brecha", "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "cue": "El arco chispea y parte una losa del borde; el cierre de la brecha ya no admite demoras." },
+      { "id": "tronco_atravesado", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "Un tronco caído atasca el desagüe lateral y empuja el agua hacia los escalones." },
+      { "id": "faroles_en_la_loma", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "Dos faroles druidas barren la loma sur buscando al mensajero." }
+    ],
+    "twists": [
+      {
+        "id": "trampa_saboteada",
+        "topologyId": "compuerta_seca",
+        "clueId": "mecanismo_baldosa",
+        "description": "Alguien aflojó el pasador de la baldosa desde adentro: no todos los Druidas obedecen a la Reina."
+      },
+      {
+        "id": "sello_partido",
+        "topologyId": "compuerta_seca",
+        "clueId": "falla_del_sello",
+        "description": "La Reina Druida está agotada sosteniendo la runa partida; una tregua es más frágil y valiosa de lo que parece."
+      },
+      {
+        "id": "contencion_oculta",
+        "topologyId": "compuerta_inundada",
+        "clueId": "carta_de_contencion",
+        "description": "La Reina inundó la compuerta a propósito para frenar una fuga del portal, no para ahogar a los viajeros."
+      },
+      {
+        "id": "traicion_en_el_umbral",
+        "topologyId": "compuerta_inundada",
+        "clueId": "mecanismo_baldosa",
+        "description": "Un disidente filtró la carta del mensajero para provocar la muerte de la Reina y volver hostiles a los Druidas."
+      }
+    ],
+    "bosses": [
+      {
+        "id": "reina_guardiana",
+        "npcId": "queen",
+        "motive": "Contener la brecha del Portal del Sur sin mostrar debilidad; si cae, los Druidas quedan hostiles.",
+        "tactics": [
+          { "cue": "Apoya el bastón sobre la runa partida y las raíces del suelo se tensan", "tactic": "Inmoviliza la zona cuerpo a cuerpo mientras exige que bajen las armas" },
+          { "cue": "El arco vibra con un pulso verde pálido a su espalda", "tactic": "Libera una ráfaga de contención en zona cerca que empuja hacia la reja" }
+        ]
+      },
+      {
+        "id": "reina_desconfiada",
+        "npcId": "queen",
+        "motive": "Expulsar a los intrusos antes de que rompan el sello; su muerte vuelve hostiles a todos los Druidas.",
+        "tactics": [
+          { "cue": "Levanta dos dedos hacia la bóveda y las espinas crujen sobre los pilares", "tactic": "Cierra el flanco con zarzas y obliga a elegir entre cubrirse o negociar" },
+          { "cue": "Golpea la losa central con la contera del bastón", "tactic": "Acelera la presión del sello y avisa a los druidas del umbral" }
+        ]
+      }
+    ],
+    "palettes": [
+      {
+        "id": "llovizna_ceniza",
+        "regionId": "south",
+        "details": [
+          "Llovizna fina que golpea las hojas anchas con un repiqueteo constante.",
+          "Olor a corteza mojada y ceniza fría arrastrado desde la hondonada.",
+          "Un golpe metálico lejano de cadena cada vez que afloja la ráfaga."
+        ]
+      },
+      {
+        "id": "niebla_resina",
+        "regionId": "south",
+        "details": [
+          "Niebla blanca a la altura de las rodillas envolviendo los hitos de piedra.",
+          "Aroma amargo a resina de pino y savia recién cortada.",
+          "Graznidos sordos de cuervos invisibles sobre las copas del sur."
+        ]
+      },
+      {
+        "id": "viento_esporas",
+        "regionId": "south",
+        "details": [
+          "Viento seco del sur haciendo crujir las ramas altas como madera vieja.",
+          "Esporas pálidas flotando en diagonal frente a la luz de los faroles.",
+          "Crujido de grava suelta bajo el sendero que baja al calabozo."
+        ]
+      },
+      {
+        "id": "piedra_fria",
+        "regionId": "southern_dungeon",
+        "details": [
+          "Lajas de piedra de río frías al tacto con reflejos temblorosos de farol.",
+          "Goteo acompasado que mide el silencio entre las columnas.",
+          "Sabor metálico a cobre y agua de pozo en el aire quieto."
+        ]
+      },
+      {
+        "id": "raices_oscuras",
+        "regionId": "southern_dungeon",
+        "details": [
+          "Raíces negras gruesas como vigas que crujen despacio al respirar el portal.",
+          "Destellos verde pálido recorriendo las grietas del techo abovedado.",
+          "Líquenes secos que se deshacen en polvo gris al rozar el arco."
+        ]
+      },
+      {
+        "id": "salitre_hierro",
+        "regionId": "southern_dungeon",
+        "details": [
+          "Vetas blancas de salitre dibujando mapas sobre la mampostería antigua.",
+          "Bisagras de hierro herrumbrado que chirrían con la corriente de aire del fondo.",
+          "Un murmullo grave de cánticos druidas deformado por el eco del túnel."
+        ]
+      }
+    ]
+  }
+}
