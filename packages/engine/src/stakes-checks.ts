@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { idSchema } from "@astarion/package-schema";
 import type { StakesCheckDefinition } from "@astarion/package-schema";
 import { z } from "zod";
+import { isCheckSuccessTransition } from "./action-legality.js";
 import type { Command, EventContext, EventV2, RuleRequest, SceneEvent } from "./events.js";
 import type { Projection } from "./projections.js";
 import { resolveRule } from "./rolls.js";
@@ -98,14 +99,19 @@ export function bindStakesCheck(
 function applyEffects(state: Projection, binding: Binding, scope: Scope, participants: string[], effects: Edge[]) {
   const world = state.sceneWorld!;
   const scene = world.scenes.get(binding.sceneId)!;
+  const definition = scene.definition.checks!.find(({ id }) => id === binding.checkId)!;
   const start = scene.consequences.length;
   const base = { ...scope, rng: [] };
   const location = { sceneId: binding.sceneId, cause: { sourceId: binding.checkId } };
+  const applied: Edge[] = [];
   for (const effect of effects) {
     let event: SceneEvent;
     switch (effect.type) {
       case "feature": {
         const { featureId, transitionId } = effect;
+        const feature = scene.features.get(featureId);
+        const transition = feature?.transitions?.find(({ id }) => id === transitionId);
+        if (transition && feature?.state === transition.to && !isCheckSuccessTransition(definition, featureId, transitionId)) continue;
         event = { ...base, type: "feature_transitioned", payload: { ...location, featureId, transitionId } };
         break;
       }
@@ -131,8 +137,13 @@ function applyEffects(state: Projection, binding: Binding, scope: Scope, partici
       }
     }
     applySceneEvent(state, event);
+    applied.push(effect);
   }
-  return scene.consequences.slice(start).map(({ id }) => id);
+  return {
+    effects: applied,
+    skipped: effects.length - applied.length,
+    complicationIds: scene.consequences.slice(start).map(({ id }) => id),
+  };
 }
 
 export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope): Ruleset {
@@ -179,15 +190,15 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   });
   const prepare = (effects: Edge[]) => {
     const draft = { ...state, sceneWorld: structuredClone(world), sessions: new Map(state.sessions) };
-    const complicationIds = applyEffects(draft, binding, scope, participants, effects);
-    return { effects, complicationIds, world: draft.sceneWorld! };
+    return { ...applyEffects(draft, binding, scope, participants, effects), world: draft.sceneWorld! };
   };
   const success = prepare(definition.success);
   const failure = prepare(definition.failure);
   if (isDeepStrictEqual(success.world, failure.world)) throw new Error("Check has no meaningful stakes");
   const nat20 = prepare([...definition.success, ...definition.natural20]);
   const nat1 = prepare([...definition.failure, ...definition.natural1]);
-  if (isDeepStrictEqual(success.world, nat20.world) || isDeepStrictEqual(failure.world, nat1.world)) {
+  if ((nat20.skipped === success.skipped && isDeepStrictEqual(success.world, nat20.world))
+    || (nat1.skipped === failure.skipped && isDeepStrictEqual(failure.world, nat1.world))) {
     throw new Error("Check has no meaningful critical stakes");
   }
   return {

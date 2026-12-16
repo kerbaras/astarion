@@ -62,15 +62,16 @@ function kit(): CampaignPackageV2 {
   };
 }
 
-function stakesFixture(t: TestContext, dc = 30, successSideEffect = false) {
+function stakesFixture(t: TestContext, dc = 30, sideEffect?: "success" | "natural20") {
   const door = { type: "feature", featureId: "door" };
+  const release = { type: "feature", featureId: "brace", transitionId: "release" };
   const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
   const authored = kit();
   const yard = authored.kit.topologies[0].scenes[0];
   yard.features[0].transitions!.push({
     id: "unlatch", from: "locked", to: "open", action: "Release the latch",
   });
-  if (successSideEffect) yard.features.push({
+  if (sideEffect) yard.features.push({
     id: "brace", name: "Brace", initialState: "set", states: ["set", "loose"],
     transitions: [{ id: "release", from: "set", to: "loose", action: "Release the brace" }],
   });
@@ -79,9 +80,10 @@ function stakesFixture(t: TestContext, dc = 30, successSideEffect = false) {
       id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
       help: "I brace the door",
       success: [{ ...door, transitionId: "force" },
-        ...(successSideEffect ? [{ type: "feature", featureId: "brace", transitionId: "release" }] : [])],
+        ...(sideEffect === "success" ? [release] : [])],
       failure,
-      natural20: [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
+      natural20: sideEffect === "natural20" ? [release]
+        : [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
       natural1: failure,
     }],
   });
@@ -130,19 +132,52 @@ test("a check-gated Feature transition cannot be committed directly", (t) => {
   assert.equal(scene().features.get("door")?.state, "locked");
   reply(check(), [20]);
   assert.equal(scene().features.get("door")?.state, "forced");
+  assert.throws(() => record({ ...scope, type: "stunt", actorId: "ana", source: { kind: "feature", id: "door" } }),
+    /requires authored check force_door/);
+  assert.throws(() => check(), /unchanged/);
 });
 
 test("a Feature transition that is an exploration check side effect remains a combat stunt", (t) => {
-  const { check, log, record, scene } = stakesFixture(t, 30, true);
+  const { check, log, record, reply, scene } = stakesFixture(t, 30, "success");
   record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }] });
   record({ type: "next_turn" });
   log.record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } }, context, d20Ruleset);
   record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" });
   assert.throws(() => check(), /not an active combat/);
-  assert.equal(record({ type: "stunt", sceneId: "yard", cause, actorId: "ana",
-    source: { kind: "feature", id: "brace" }, transitionId: "release" }).type, "feature_transitioned");
+  const stunt = { type: "stunt", sceneId: "yard", cause, actorId: "ana",
+    source: { kind: "feature", id: "brace" }, transitionId: "release" };
+  const moved = record(stunt);
+  assert.equal(moved.type, "feature_transitioned");
+  assert.throws(() => record(stunt), /state loose/);
   assert.equal(scene().features.get("brace")?.state, "loose");
   assert.equal(scene().features.get("door")?.state, "locked");
+  record({ type: "end_combat", reason: "ended" });
+  const resolved = reply(check(), [20]);
+  assert.equal(resolved.type, "rule_resolved");
+  assert.ok(resolved.payload.outcome && typeof resolved.payload.outcome === "object" && !Array.isArray(resolved.payload.outcome));
+  assert.deepEqual(resolved.payload.outcome.effects, [
+    { type: "feature", featureId: "door", transitionId: "force" },
+    { type: "clue", clueId: "latch", method: "inspect", sourceId: "door" },
+  ]);
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.equal(scene().features.get("brace")?.changedBy?.seq, moved.seq);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
+test("an authored check applies a side effect that has not happened yet", (t) => {
+  const { check, reply, scene } = stakesFixture(t, 10, "success");
+  const resolved = reply(check(), [7]);
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.equal(scene().features.get("brace")?.state, "loose");
+  assert.equal(scene().features.get("brace")?.changedBy?.seq, resolved.seq);
+});
+
+test("an already-satisfied natural 20 side effect does not invalidate a check", (t) => {
+  const { check, record, reply, scene } = stakesFixture(t, 30, "natural20");
+  const released = record({ type: "transition_feature", sceneId: "yard", cause, featureId: "brace", transitionId: "release" });
+  reply(check(), [20]);
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.equal(scene().features.get("brace")?.changedBy?.seq, released.seq);
 });
 
 test("stakes check commits a failed consequence and disallows an unchanged retry", (t) => {

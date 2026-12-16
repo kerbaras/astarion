@@ -1,4 +1,5 @@
 import { idSchema } from "@astarion/package-schema";
+import type { StakesCheckDefinition } from "@astarion/package-schema";
 import { z } from "zod";
 import type { CanonEvent, Command, RuleRequest, SceneEvent } from "./events.js";
 import type { Projection } from "./projections.js";
@@ -49,6 +50,11 @@ export function usesActionPolicy(rule: RuleRequest): boolean {
   return isSourcedAction(rule) || (rule.action === "start_turn" && Object.hasOwn(rule.args, "actorId"));
 }
 
+export function isCheckSuccessTransition({ target, success }: StakesCheckDefinition, featureId: string, transitionId: string) {
+  return target.type === "feature" && target.featureId === featureId
+    && success.some((edge) => edge.type === "feature" && edge.featureId === featureId && edge.transitionId === transitionId);
+}
+
 export function validateActionCommand(state: Projection, command: Command, sessionId: string) {
   if (!state.sceneWorld) return;
   if (command.type === "resolve_rule") {
@@ -69,10 +75,7 @@ export function validateActionCommand(state: Projection, command: Command, sessi
   if (command.type === "stunt" || command.type === "transition_feature") {
     const featureId = command.type === "stunt" ? command.source.id : command.featureId;
     const checks = state.sceneWorld.scenes.get(command.sceneId)?.definition.checks;
-    const gate = checks?.find(({ target, success }) =>
-      target.type === "feature" && target.featureId === featureId
-      && success.some((edge) => edge.type === "feature" && edge.featureId === featureId
-        && edge.transitionId === command.transitionId));
+    const gate = checks?.find((check) => isCheckSuccessTransition(check, featureId, command.transitionId));
     if (gate) throw new Error(`Feature transition ${command.transitionId} requires authored check ${gate.id}`);
   }
   if ((command.type === "enter_scene" || command.type === "exit_scene") && state.sessions.get(sessionId)?.combat) {
