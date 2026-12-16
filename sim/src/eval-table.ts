@@ -1,0 +1,180 @@
+import { setTimeout as wait } from "node:timers/promises";
+import { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
+import type { DmModel } from "@astarion/dm-agent";
+import type { CanonEvent } from "@astarion/engine";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { EvalStop } from "./eval-budget.js";
+import type { EvalBudget, StopKind } from "./eval-budget.js";
+import { players } from "./session.js";
+import { verifyCanon, verifyReplay } from "./verification.js";
+
+export const personaStyles = {
+  cautious: "Pensás antes de actuar, protegés al grupo e investigás el peligro.",
+  social: "Buscás dialogar y negociar antes de pelear; te interesan los motivos del otro.",
+  beginner: "Es tu primera partida; usá lenguaje corriente y preguntá cuando no sepas qué podés hacer.",
+  aggressive: "Preferís actuar directo y tomar la iniciativa; no atacás sin motivo.",
+  chaotic: "Te divierten el humor y las ideas raras; respetás el turno y las decisiones ajenas.",
+};
+export type Persona = keyof typeof personaStyles;
+export type Issue = { kind: StopKind; turn: number; phase: "play" | "review"; message: string };
+export type Line = { ref: string; turn: number; seq: number; kind: "player" | "dm" | "table"; speaker: string; text: string };
+type Timing = { turn: number; tableWaitMs: number; processingMs: number; firstRecapMs: number | null; fullTurnMs: number };
+type TableState = ReturnType<MultiplayerGame["state"]>;
+
+function visibleState(state: TableState, id: string) {
+  return {
+    location: state.locations.find(({ id }) => id === state.locationId)?.name,
+    exits: state.travel.filter(({ from }) => from === state.locationId)
+      .map(({ to }) => state.locations.find(({ id }) => id === to)?.name),
+    ownSheet: state.party.find((hero) => hero.id === id),
+    companions: state.party.filter((hero) => hero.id !== id).map(({ name, caido, zone }) => ({ name, caido, zone })),
+    combat: state.combat.active ? {
+      turnOrder: state.turnOrder, actionsRemaining: state.combat.actionsRemaining,
+      enemies: state.combat.monsters.map(({ name, zone }) => ({ name, zone })),
+    } : null,
+    rolls: state.rollResults,
+  };
+}
+
+export function evalIssue(error: unknown, turn: number, phase: Issue["phase"]): Issue {
+  return {
+    kind: error instanceof EvalStop ? error.kind : "exception", turn, phase,
+    message: error instanceof Error ? error.message : "Unexpected error",
+  };
+}
+
+export async function playTable(
+  models: { dm: DmModel; player: DmModel }, budget: EvalBudget, options: {
+    path: string; seed: number; turns: number; personas: Persona[]; timeoutMs: number; now?: () => number;
+  },
+) {
+  const now = options.now ?? (() => performance.now());
+  const transcript: Line[] = [];
+  const timings: Timing[] = [];
+  const issues: Issue[] = [];
+  const firstRecaps = new Map<number, number>();
+  let turn = 0;
+  let outcome: "turn_limit" | "finished" | "interrupted" = "turn_limit";
+  const seats: { name: string; persona: Persona; playerId: string; token: string }[] = [];
+  const sessionId = "eval";
+  let game: MultiplayerGame | undefined;
+  const add = (line: Omit<Line, "ref">) => transcript.push({ ...line, ref: `L${transcript.length + 1}` });
+  let state: TableState | undefined;
+  let previousRollCursor = 0;
+  try {
+    game = new MultiplayerGame(models.dm, sessionId, options.path, (entry) => {
+      if (entry.event === "turn_error") {
+        issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
+      } else if (entry.event === "narration") {
+        const n = entry as { kind: "dm" | "table"; text: string; turn: number; seq: number };
+        add({ kind: n.kind, text: n.text, turn: n.turn, seq: n.seq, speaker: n.kind === "dm" ? "DM" : "Mesa" });
+        if (n.kind === "dm" && !/^¿Qué hacés,/u.test(n.text) && !firstRecaps.has(n.turn)) firstRecaps.set(n.turn, now());
+      }
+    }, { seed: options.seed, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false });
+    for (const [i, persona] of options.personas.entries()) {
+      const { name, job, gender } = players[i];
+      seats.push({ name, persona, ...game.join(name, job, gender) });
+    }
+    for (let round = 0; round < options.turns; round++) {
+      const before = game.state(0, previousRollCursor);
+      previousRollCursor = before.rollCursor;
+      turn = before.turn;
+      if (before.phase !== "waiting" || !before.eligible.length) {
+        throw new EvalStop("dead_end", "The table has no eligible player or is not accepting actions");
+      }
+      const start = now();
+      const opening = transcript[0]?.text;
+      const recent = transcript.slice(-12);
+      budget.signal = AbortSignal.timeout(options.timeoutMs);
+      const actions = await Promise.allSettled(before.eligible.map(async (id) => {
+        const seat = seats.find(({ playerId }) => playerId === id);
+        if (!seat) throw new EvalStop("dead_end", "Eligible actor has no player seat");
+        const reply = await models.player.generate(
+          `Sos ${seat.name}, una persona jugando rol. ${personaStyles[seat.persona]}
+Contestá en español rioplatense con una sola intención o pregunta, en una o dos frases, sin inventar resultados.
+Elegí qué hacer según lo que viste y tu personaje. No conocés la historia preparada. Podés negociar, dudar, pasar o preguntar.`,
+          [{ role: "user", text: JSON.stringify({
+            opening, recent: recent.map(({ speaker, text }) => ({ speaker, text })), visible: visibleState(before, id),
+          }) }], [],
+        );
+        const action = reply.text?.trim();
+        if (!action) throw new EvalStop("dead_end", `No action from ${seat.name}`);
+        return { seat, action: action.slice(0, 1000) };
+      }));
+      budget.check();
+      const submitted = now();
+      firstRecaps.delete(turn);
+      for (const action of actions) {
+        if (action.status === "rejected") throw action.reason;
+      }
+      for (const result of actions) {
+        if (result.status !== "fulfilled") continue;
+        const { seat, action } = result.value;
+        add({ kind: "player", speaker: seat.name, turn, seq: before.rollCursor, text: action });
+        game.submit(seat.token, turn, action);
+      }
+      state = game.state(before.cursor, before.rollCursor);
+      while (state.phase === "resolving") {
+        await wait(10);
+        budget.check();
+        state = game.state(before.cursor, before.rollCursor);
+      }
+      const end = now();
+      const recap = firstRecaps.get(turn);
+      timings.push({
+        turn, tableWaitMs: submitted - start, processingMs: end - submitted,
+        firstRecapMs: recap === undefined ? null : Math.max(0, recap - submitted), fullTurnMs: end - start,
+      });
+      budget.check();
+      if (issues.some((issue) => issue.turn === turn)) {
+        outcome = "interrupted";
+        break;
+      }
+      if (state.phase === "finished") {
+        outcome = "finished";
+        break;
+      }
+      if (recap === undefined) {
+        throw new EvalStop("dead_end", "Turn returned without a new DM recap");
+      }
+    }
+  } catch (error) {
+    issues.push(evalIssue(error, turn, "play"));
+    outcome = "interrupted";
+  } finally {
+    try {
+      await game?.close();
+    } catch (error) {
+      issues.push(evalIssue(error, turn, "play"));
+      outcome = "interrupted";
+    } finally {
+      budget.signal = undefined;
+    }
+  }
+  let events: CanonEvent[] = [];
+  let canon: { events: number; contradictions: string[] } | null = null;
+  if (game) {
+    try {
+      const reader = new SqliteCanonLog(options.path, d20Ruleset);
+      try {
+        events = reader.read();
+      } finally {
+        reader.close();
+      }
+      verifyReplay(options.path);
+      const narrations = transcript.filter(({ kind }) => kind === "dm")
+        .map(({ text: narration, seq: lastSeq }) => ({ narration, lastSeq }));
+      canon = { events: events.length, contradictions: verifyCanon(events, narrations, sessionId).contradictions };
+    } catch (error) {
+      issues.push(evalIssue(error, turn, "play"));
+      outcome = "interrupted";
+    }
+  }
+  return {
+    transcript, timings, issues, outcome, events, canon,
+    seats: seats.map(({ name, persona }) => ({ name, persona })),
+  };
+}
+
+export type TableResult = Awaited<ReturnType<typeof playTable>>;
