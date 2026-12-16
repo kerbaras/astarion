@@ -49,6 +49,20 @@ test("partial DM and player usage from a failed session counts toward batch spen
   assert.equal(report.errors[0].usage.players.inputTokens, 240_000_000);
 });
 
+test("the hosted Sol benchmark writes a failed result and exits nonzero on a turn error", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-sol-speed-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const runner = fileURLToPath(new URL("../../sol-speed.mjs", import.meta.url));
+  const variant = "direct-62-low";
+  const result = spawnSync(process.execPath, [runner, variant, dir], {
+    encoding: "utf8", env: { OPENAI_API_KEY: "test", ASTARION_BENCH_VARIANT_BUDGET: "0.000001" }, timeout: 10000,
+  });
+  const report = JSON.parse(readFileSync(join(dir, `${variant}.json`), "utf8"));
+  assert.equal(report.failure, "host turn_error");
+  assert.equal(report.turns[0].calls[0].error, "budget guard");
+  assert.equal(result.status, 1, result.stderr);
+});
+
 test("logs without player rolls keep the fingerprint recorded before rolls existed", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-fingerprint-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

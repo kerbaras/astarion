@@ -77,7 +77,58 @@ type OpenAiMessage = { content: string | null; refusal?: string; tool_calls?: {
 type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
 export function openai(key: string, model = defaultOpenAiModel, reasoningEffort?: ReasoningEffort): DmModel {
+  if (/^gpt-6\.\d+-sol(?:-|$)/u.test(model)) return openaiResponses(key, model, reasoningEffort);
   return chatCompletions("OpenAI", "https://api.openai.com/v1/chat/completions", key, model, reasoningEffort);
+}
+
+type ResponsesItem = { id?: string } & (
+  | { type: "message"; content: ({ type: "output_text"; text: string } | { type: "refusal" })[] }
+  | { type: "function_call"; call_id: string; name: string; arguments: string }
+  | { type: "reasoning"; encrypted_content?: string }
+);
+
+export function openaiResponses(key: string, model: string, reasoningEffort?: ReasoningEffort,
+  serviceTier: "default" | "priority" = "default"): DmModel {
+  const parameters = { service_tier: serviceTier, max_output_tokens: 4096 };
+  return withActionIntentCheck({
+    generate: observeGeneration("OpenAI", model, {
+      ...parameters, ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
+    }, async (system, messages, tools) => {
+      const data = await request("https://api.openai.com/v1/responses", { Authorization: `Bearer ${key}` }, {
+        model, instructions: system, ...parameters,
+        ...(reasoningEffort && { reasoning: { effort: reasoningEffort } }),
+        store: false, include: ["reasoning.encrypted_content"],
+        input: messages.flatMap<object>((message) => {
+          if (message.role === "assistant") return message.reply.providerData as ResponsesItem[];
+          if (message.role === "user") return [{ role: "user", content: message.text }];
+          return [{ type: "function_call_output", call_id: message.call.id, output: JSON.stringify(message.result) }];
+        }),
+        ...(tools.length && { tools: tools.map((tool) => ({ ...tool, type: "function", strict: false })) }),
+      }, "OpenAI Responses");
+      const output: ResponsesItem[] | undefined = data.output;
+      if (!output?.length || (data.status && data.status !== "completed")
+        || output.some((item) => item.type === "message" && item.content.some(({ type }) => type === "refusal"))) {
+        throw new Error("OpenAI Responses no devolvió contenido");
+      }
+      const calls: ToolCall[] = output.flatMap((item) => {
+        if (item.type !== "function_call") return [];
+        let args: unknown;
+        try { args = JSON.parse(item.arguments); } catch { args = null; }
+        return [{ id: item.call_id, name: item.name, args }];
+      });
+      const usage = data.usage;
+      return {
+        providerData: output.map(({ id, ...item }) => item.type === "reasoning" ? { id, ...item } : item),
+        calls, text: output.flatMap((item) => item.type === "message"
+          ? item.content.flatMap((part) => part.type === "output_text" ? [part.text] : []) : []).join(""),
+        ...(usage && { usage: {
+          inputTokens: usage.input_tokens ?? 0,
+          outputTokens: usage.output_tokens ?? 0,
+          cachedTokens: usage.input_tokens_details?.cached_tokens,
+        } }),
+      };
+    }),
+  });
 }
 
 export function openrouter(

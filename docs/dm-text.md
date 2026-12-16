@@ -8,17 +8,21 @@ pnpm dm play --log partida.sqlite --trace
 pnpm dm replay --log partida.sqlite
 ```
 
-`play`, `serve` y `host` usan por defecto Sol (`openai/gpt-6.1-sol`, razonamiento
-`medium`, con `OPENROUTER_API_KEY`) como director y Terra (`gpt-6.1-terra`,
-razonamiento `low`, con `OPENAI_API_KEY`) como narrador sin herramientas.
-Para fijar un proveedor específico en OpenRouter sin fallback (por ejemplo
-`openai/ultrafast`), usá `--openrouter-provider <ruta>` o
-`ASTARION_OPENROUTER_PROVIDER`.
+`play`, `serve` y `host` usan por defecto Sol (`gpt-6.2-sol`, razonamiento
+`low`) como director y Terra (`gpt-6.1-terra`, razonamiento `low`) como narrador
+sin herramientas. Ambos usan la API oficial de OpenAI con `OPENAI_API_KEY`;
+Sol usa Responses en el nivel estándar.
+Al elegir OpenRouter explícitamente (por ejemplo, `--provider openrouter --model openai/gpt-6.2-sol`),
+podés fijar una ruta sin fallback con `--openrouter-provider <ruta>` (por ejemplo,
+`openai/ultrafast`) o `ASTARION_OPENROUTER_PROVIDER`.
 Para jugar con Gemini 3.1 Flash-Lite en ambos roles, usá `--provider gemini`
 y `GEMINI_API_KEY`. Si indicás `--provider` o `--model`, el narrador usa el
 mismo modelo que el director salvo que indiques `--narrator-model` o
-`ASTARION_NARRATOR_MODEL`. `--model` sin proveedor selecciona un modelo Gemini;
-`--narrator-provider` permite elegir otro proveedor para un narrador explícito.
+`ASTARION_NARRATOR_MODEL`. `--model` sin proveedor selecciona un modelo Gemini.
+Un narrador explícito hereda el proveedor del director si no indicás
+`--narrator-provider`. Si usabas un ID de OpenRouter para el narrador con el
+director predeterminado, agregá `--narrator-provider openrouter` y configurá
+`OPENROUTER_API_KEY`.
 
 `--seed` fija la semilla de un archivo nuevo. Reabrí el mismo archivo para
 seguir jugando. El replay no llama al modelo y vuelve a calcular los resultados

@@ -6,22 +6,28 @@ import { fileURLToPath } from "node:url";
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const mockFetch = `data:text/javascript,${encodeURIComponent(`
   globalThis.fetch = async (url, init) => {
-    const { model, reasoning_effort, tools, provider } = JSON.parse(init.body);
-    console.log("[modelo]", new URL(url).hostname, model ?? new URL(url).pathname, reasoning_effort, Boolean(tools), ...(provider ? [JSON.stringify(provider)] : []));
+    const { model, reasoning_effort, reasoning, tools, provider } = JSON.parse(init.body);
+    const { hostname, pathname } = new URL(url);
+    console.log("[modelo]", hostname, model ?? pathname, reasoning?.effort ?? reasoning_effort, Boolean(tools), ...(provider ? [JSON.stringify(provider)] : []));
+    if (hostname === "api.openai.com") console.log("[endpoint]", model, pathname);
     const text = "el viento mueve el polvo del camino.";
+    if (pathname === "/v1/responses") return Response.json({ status: "completed",
+      output: [{ type: "message", content: [{ type: "output_text", text }] }] });
     return Response.json(model ? { choices: [{ message: { content: text } }] }
       : { candidates: [{ content: { role: "model", parts: [{ text }] } }] });
   };
 `)}`;
 
-test("play sends tool requests to Sol medium and tool-free narration to Terra low by default", () => {
+test("play defaults to Sol 6.2 low and tool-free Terra low with just the OpenAI key", () => {
   const play = spawnSync(process.execPath, ["--import", mockFetch, cli, "play", "--log", ":memory:"], {
-    env: { OPENROUTER_API_KEY: "test", OPENAI_API_KEY: "test" },
+    env: { OPENAI_API_KEY: "test" },
     encoding: "utf8", input: "Miro alrededor.\n/salir\n", timeout: 5000,
   });
   assert.equal(play.status, 0, play.stderr);
-  assert.match(play.stdout, /^\[modelo\] openrouter\.ai openai\/gpt-6\.1-sol medium true$/m);
+  assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.2-sol low true$/m);
+  assert.match(play.stdout, /^\[endpoint\] gpt-6\.2-sol \/v1\/responses$/m);
   assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.1-terra low false$/m);
+  assert.match(play.stdout, /^\[endpoint\] gpt-6\.1-terra \/v1\/chat\/completions$/m);
   assert.match(play.stdout, /^DM> /m);
 });
 
@@ -61,6 +67,7 @@ test("play displays a manual check once its dice and outcome are recorded, witho
 test("--openrouter-provider pins the OpenRouter route and rejects non-OpenRouter providers", () => {
   const play = spawnSync(process.execPath, [
     "--import", mockFetch, cli, "play", "--log", ":memory:",
+    "--provider", "openrouter", "--model", "openai/gpt-6.1-sol", "--reasoning-effort", "medium",
     "--openrouter-provider", "openai/ultrafast",
     "--narrator-provider", "openai", "--narrator-model", "gpt-6.1-terra", "--narrator-reasoning-effort", "medium",
   ], {
