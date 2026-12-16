@@ -197,6 +197,9 @@ test("typed table: closing an abandoned lobby requires the host and preserves pr
   assert.equal(ended.phase, "finished");
   assert.match(ended.narration.at(-1).text, /cerró la mesa/);
   assert.deepEqual(ended.party.map(({ id }: { id: string }) => id), [player.playerId]);
+  const playerView = await first.request(path, 200, undefined, player.token);
+  assert.deepEqual(playerView.panels.scene?.options ?? [], []);
+  await game.act(playerView.turn, "Voy al sur.", player.token, 409);
   await first.stop();
   const resumed = await setup(t, model, 10_000, undefined, false, dataDir);
   const replay = await fetch(resumed.base + path, { headers: { authorization: `Bearer ${player.token}` } });
@@ -304,6 +307,9 @@ test("player polls expose local scene options and only the authenticated charact
     for (const token of [hostToken, ana.token, luz.token]) assert.ok(!JSON.stringify(view).includes(token));
   }
   assert.equal((await game.state()).turn, a.turn);
+  await game.act(a.turn, "Escucho.", ana.token);
+  assert.deepEqual((await request(path, 200, undefined, ana.token)).panels.scene.options, []);
+  assert.ok((await request(path, 200, undefined, luz.token)).panels.scene.options.length > 0);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {

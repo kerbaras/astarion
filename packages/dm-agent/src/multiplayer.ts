@@ -279,14 +279,18 @@ export class MultiplayerGame {
     const view = this.#view(events, state);
     const player = this.#seat(token, view.party);
     const { active, currentActor, monsters, initiative } = view.combat;
+    const poll = this.#pollState(cursor, afterRoll, afterAction, state, view, events);
+    const scene = poll.phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm.campaign);
+    const canAct = poll.eligible.includes(player.id) && !this.#ready(player.id)
+      && (poll.deadline === null || poll.deadline > Date.now());
     return {
-      ...this.#pollState(cursor, afterRoll, afterAction, state, view, events),
+      ...poll,
       party: view.party.map(({ id, name }) => ({ id, name })),
       combat: { currentActor, monsters: active
         ? monsters.filter(({ id }) => initiative.includes(id)).map(({ id, name }) => ({ id, name })) : [] },
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
       panels: {
-        scene: this.#phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm.campaign),
+        scene: scene && { ...scene, options: canAct ? scene.options : [] },
         sheet: playerSheet(player),
       },
     };
