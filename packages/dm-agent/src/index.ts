@@ -1127,7 +1127,6 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           }
           if (rollPrompt) continue;
           const call = d20 ? routeAct(proposed) : proposed;
-          if (call.name !== "look_up" && call.name !== "next_turn") proposedAction = true;
           const combatMove = requestedZone && call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
           if (combatMove?.action === "step" && combatMove.actorId === playerSheet?.id && combatMove.targetZone !== requestedZone) {
             const error = `El paso debe respetar la zona solicitada por el jugador: ${requestedZone}.`;
@@ -1138,7 +1137,9 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             continue;
           }
           let result: ToolResult;
-          if (!(await checkIntent(call))) {
+          const matchesIntent = await checkIntent(call);
+          if (matchesIntent && call.name !== "look_up" && call.name !== "next_turn") proposedAction = true;
+          if (!matchesIntent) {
             result = { ok: false, error: intentMismatch };
             trace?.(call, result);
           } else if (actions && d20 && call.name === "start_combat" && !opening) {
