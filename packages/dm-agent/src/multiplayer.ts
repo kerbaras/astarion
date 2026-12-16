@@ -604,13 +604,14 @@ export class MultiplayerGame {
       this.#closeTurn();
     }, () => {
       this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
-      this.#phase = "retryable";
       // Never rerun player actions if the failed attempt already recorded any results.
-      this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq || this.#entries.length !== startCursor;
+      this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq
+        || this.#entries.length !== startCursor || journal.entries.length > 0;
       this.#say("table", this.#retryFromCanon
         ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
         : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
-      this.#save();
+      this.#phase = "retryable";
+      this.#publishRecaps(journal);
     });
   }
 

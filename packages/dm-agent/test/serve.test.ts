@@ -429,6 +429,53 @@ test("an exploration timeout notice does not prevent retrying a typed action aft
   assert.equal(resolved.narration.filter(({ text }: { text: string }) => /Se agotó el tiempo de exploración/.test(text)).length, 1);
 });
 
+test("a failed combat pass publishes its notice before the retry error with stable cursors", async (t) => {
+  let failMonster = true;
+  const { create, request } = await setup(t, {
+    async generate(_system, messages) {
+      const message = messages[0];
+      if (message.role !== "user") throw new Error("Expected a user message");
+      const { actions, player } = JSON.parse(message.text);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+      ] };
+      if (player?.id === "queen" && failMonster) {
+        failMonster = false;
+        throw new Error("OpenAI HTTP 503");
+      }
+      return { text: "[[hero_1]] y [[hero_2]] se preparan." };
+    },
+  }, 15_000);
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Llego al calabozo y desafío a la reina.", first.token);
+  await game.act(1, "Me preparo.", second.token);
+  const path = `/games/${game.gameId}`;
+  let before = await poll(() => game.state(), ({ turn }) => turn === 2);
+  for (const turn of [2, 3]) {
+    const seat = before.combat.currentActor === first.playerId ? first : second;
+    await request(path + "/messages", 202, { kind: "ready", turn, inputId: `pass-${turn}` }, seat.token);
+    const failed = await poll(() => game.state(before.cursor), ({ phase }) => phase !== "resolving");
+    if (failed.phase !== "retryable") {
+      assert.equal(failed.turn, turn + 1);
+      before = failed;
+      continue;
+    }
+    await request(path + "/retry", 202, { turn }, seat.token);
+    const closed = await poll(() => game.state(before.cursor), (state) => state.turn === turn + 1);
+    assert.deepEqual(closed.narration.map(({ cursor }: { cursor: number }) => cursor),
+      closed.narration.map((_: unknown, index: number) => before.cursor + index + 1));
+    assert.equal(failed.narration[0]?.text, "El jugador pasó su turno.");
+    assert.match(failed.narration[1]?.text ?? "", /^No se pudo completar el turno\./u);
+    const tail = await game.state(failed.cursor);
+    assert.deepEqual(closed.narration, [...failed.narration, ...tail.narration]);
+    return;
+  }
+  assert.fail("No provider failure followed a combat pass");
+});
+
 test("retry after a mid-turn provider failure does not repeat committed actions", async (t) => {
   let calls = 0;
   const firstServer = await setup(t, {
