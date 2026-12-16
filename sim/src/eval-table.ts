@@ -46,7 +46,7 @@ export function evalIssue(error: unknown, turn: number, phase: Issue["phase"]): 
 
 export async function playTable(
   models: { dm: DmModel; player: DmModel }, budget: EvalBudget, options: {
-    path: string; seed: number; turns: number; personas: Persona[]; timeoutMs: number; now?: () => number;
+    path: string; seed: number; turns: number; personas: Persona[]; timeoutMs: number; runtime?: 1 | 2; now?: () => number;
   },
 ) {
   const now = options.now ?? (() => performance.now());
@@ -58,6 +58,7 @@ export async function playTable(
   let outcome: "turn_limit" | "finished" | "interrupted" = "turn_limit";
   const seats: { name: string; persona: Persona; playerId: string; token: string }[] = [];
   const sessionId = "eval";
+  const runtime = options.runtime ?? 2;
   let game: MultiplayerGame | undefined;
   const add = (line: Omit<Line, "ref">) => transcript.push({ ...line, ref: `L${transcript.length + 1}` });
   let state: TableState | undefined;
@@ -82,14 +83,14 @@ export async function playTable(
     return view;
   };
   try {
-    game = new MultiplayerGame(models.dm, sessionId, options.path, (entry) => {
+    const tableGame = game = new MultiplayerGame(models.dm, sessionId, options.path, (entry) => {
       if (entry.event === "turn_error") {
         issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
       } else if (entry.event === "narration" && entry.kind === "dm" && typeof entry.text === "string"
         && typeof entry.turn === "number" && !/^¿Qué hacés,/u.test(entry.text) && !firstRecaps.has(entry.turn)) {
         firstRecaps.set(entry.turn, now());
       }
-    }, { seed: options.seed, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false });
+    }, { seed: options.seed, runtime, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false });
     for (const [i, persona] of options.personas.entries()) {
       const { name, job, gender } = players[i];
       seats.push({ name, persona, ...game.join(name, job, gender) });
@@ -109,12 +110,18 @@ export async function playTable(
       const actions = await Promise.allSettled(before.eligible.map(async (id) => {
         const seat = seats.find(({ playerId }) => playerId === id);
         if (!seat) throw new EvalStop("dead_end", "Eligible actor has no player seat");
+        const visible = {
+          ...visibleState(before, id),
+          ...(runtime === 2 && {
+            scene: tableGame.playerState(narrationCursor, before.rollCursor, before.actionCursor, seat.token).panels.scene,
+          }),
+        };
         const reply = await models.player.generate(
           `Sos ${seat.name}, una persona jugando rol. ${personaStyles[seat.persona]}
 Contestá en español rioplatense con una sola intención o pregunta, en una o dos frases, sin inventar resultados.
 Elegí qué hacer según lo que viste y tu personaje. No conocés la historia preparada. Podés negociar, dudar, pasar o preguntar.`,
           [{ role: "user", text: JSON.stringify({
-            opening, recent: recent.map(({ speaker, text }) => ({ speaker, text })), visible: visibleState(before, id),
+            opening, recent: recent.map(({ speaker, text }) => ({ speaker, text })), visible,
           }) }], [],
         );
         const action = reply.text?.trim();
@@ -197,7 +204,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
     }
   }
   return {
-    transcript, timings, issues, outcome, events, canon,
+    transcript, timings, issues, outcome, events, canon, runtime,
     seats: seats.map(({ name, persona }) => ({ name, persona })),
   };
 }

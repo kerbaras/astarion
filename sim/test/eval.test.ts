@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { openai } from "@astarion/dm-agent/providers";
 import { EvalBudget, EvalStop } from "../src/eval-budget.js";
 import { fixtureModels } from "../src/eval-fixture.js";
@@ -81,11 +83,70 @@ function options(t: { after: (cleanup: () => void) => void }) {
     timeoutMs: 1000, now: () => tick++ };
 }
 
+test("the default evaluation uses the hosted kit and segments review at a real scene travel", async (t) => {
+  const config = options(t);
+  const models = fixtureModels(2);
+  const player = t.mock.method(models.player, "generate");
+  const budget = new EvalBudget(1);
+  const table = await playTable(models, budget, { ...config, seed: 43, personas: [...config.personas] });
+  assert.deepEqual(table.issues, []);
+  assert.equal(table.outcome, "turn_limit");
+  assert.equal(table.runtime, 2);
+  assert.deepEqual(table.canon?.contradictions, []);
+  assert.equal(table.events.find((event) => event.type === "world_generated")?.payload.topology.id, "compuerta_seca");
+  const travel = table.events.find((event) => event.type === "scene_traveled");
+  assert.equal(travel?.payload.routeId, "bajar_al_umbral");
+  const message = player.mock.calls[0].arguments[1][0];
+  assert.ok(message.role === "user");
+  assert.deepEqual(JSON.parse(message.text).visible.scene, {
+    name: "Encrucijada", frame: table.events.find((event) => event.type === "world_generated")?.payload.topology.scenes[0].sensoryFrame,
+    clues: [], options: ["Ir a Bóveda de Raíces"],
+  });
+  const review = await reviewTable(table, models.judge, models.player, budget, 1000);
+  assert.deepEqual(review.issues, []);
+  assert.deepEqual(review.comparisons.map(({ scene, range }) => [scene.location, ...range]),
+    [["crossroads", "L1", "L4"], ["boveda_de_raices", "L5", "L5"]]);
+});
+
+test("eval seeds select different hosted worlds and repeat the same world on replay", async (t) => {
+  const config = options(t);
+  const run = async (seed: number, game: string) => {
+    const table = await playTable(fixtureModels(2), new EvalBudget(1), {
+      ...config, path: join(dirname(config.path), game), seed, turns: 0, personas: [...config.personas],
+    });
+    assert.deepEqual(table.issues, []);
+    const generated = table.events.find((event) => event.type === "world_generated");
+    assert.ok(generated);
+    return generated;
+  };
+  const dry = await run(43, "dry.sqlite");
+  const flooded = await run(42, "flooded.sqlite");
+  assert.equal(dry.payload.topology.id, "compuerta_seca");
+  assert.equal(flooded.payload.topology.id, "compuerta_inundada");
+  assert.deepEqual(await run(43, "repeat.sqlite"), dry);
+});
+
+test("sim:eval reports runtime 2 by default and accepts --runtime 1", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-eval-cli-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cli = fileURLToPath(new URL("../src/eval.js", import.meta.url));
+  for (const [runtime, args] of [[2, []], [1, ["--runtime", "1"]]] as const) {
+    const out = join(dir, String(runtime));
+    execFileSync(process.execPath, [cli, "--out-dir", out, ...args], { stdio: "pipe" });
+    const report = JSON.parse(readFileSync(join(out, "report.json"), "utf8"));
+    assert.equal(report.runtime, runtime);
+    assert.equal(report.review.sceneCount, 2);
+    assert.deepEqual(report.canon.contradictions, []);
+  }
+  assert.throws(() => execFileSync(process.execPath, [cli, "--out-dir", join(dir, "invalid"), "--runtime", "3"],
+    { stdio: "pipe" }), /Usage: pnpm sim:eval/);
+});
+
 test("offline fixtures play a real round, segment the transcript at the canon move and produce both reviews", async (t) => {
   const config = options(t);
-  const models = fixtureModels();
+  const models = fixtureModels(1);
   const budget = new EvalBudget(1);
-  const table = await playTable(models, budget, { ...config, personas: [...config.personas] });
+  const table = await playTable(models, budget, { ...config, runtime: 1, personas: [...config.personas] });
   assert.deepEqual(table.issues, []);
   assert.equal(table.outcome, "turn_limit");
   assert.deepEqual(table.canon?.contradictions, []);
@@ -110,7 +171,7 @@ test("offline fixtures play a real round, segment the transcript at the canon mo
 
 test("the evaluation transcript shows the public dice result once, between the action and recap", async (t) => {
   let check = false;
-  const models = fixtureModels();
+  const models = fixtureModels(1);
   models.player.generate = async () => ({ text: "Busco huellas en el camino." });
   models.dm = { async generate(_system, messages, tools) {
     if (messages.length === 1 && tools.length) {
@@ -121,7 +182,7 @@ test("the evaluation transcript shows the public dice result once, between the a
     return { text: "[[hero_1]] y [[hero_2]] observan el camino." };
   } };
   const config = options(t);
-  const table = await playTable(models, new EvalBudget(1), { ...config, turns: 2, personas: ["cautious", "social"] });
+  const table = await playTable(models, new EvalBudget(1), { ...config, runtime: 1, turns: 2, personas: ["cautious", "social"] });
   assert.deepEqual(table.issues, []);
   assert.deepEqual(table.transcript.filter(({ turn }) => turn === 1).map(({ kind }) => kind),
     ["dm", "player", "player", "roll", "dm"]);
@@ -134,11 +195,11 @@ test("a hosted turn error is reported without counting the round or scoring its 
   const now = Date.now();
   t.mock.method(Date, "now", () => now);
   t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
-  const models = fixtureModels();
+  const models = fixtureModels(1);
   models.dm = { async generate() { throw new Error("Fixture host failure"); } };
   const config = options(t);
   const budget = new EvalBudget(1);
-  const table = await playTable(models, budget, { ...config, personas: [...config.personas] });
+  const table = await playTable(models, budget, { ...config, runtime: 1, personas: [...config.personas] });
   assert.equal(table.outcome, "interrupted");
   assert.deepEqual(table.issues, [{
     kind: "exception", turn: 1, phase: "play", message: "Hosted game reported a turn error",
@@ -153,13 +214,13 @@ test("a hosted turn error is reported without counting the round or scoring its 
 
 for (const kind of ["dead_end", "exception"] as const) {
   test(`a player ${kind} leaves a reportable partial transcript`, async (t) => {
-    const models = fixtureModels();
+    const models = fixtureModels(1);
     models.player.generate = async () => {
       if (kind === "exception") throw new EvalStop(kind, "fixture error");
       return { text: "" };
     };
     const config = options(t);
-    const table = await playTable(models, new EvalBudget(1), { ...config, personas: [...config.personas] });
+    const table = await playTable(models, new EvalBudget(1), { ...config, runtime: 1, personas: [...config.personas] });
     assert.equal(table.outcome, "interrupted");
     assert.equal(table.issues[0]?.kind, kind);
     assert.equal(table.transcript.length, 1);

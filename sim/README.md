@@ -1,6 +1,6 @@
 # Persona playtest evaluation (redesign #17)
 
-`pnpm sim:eval --out-dir /path/to/new-eval` runs the hosted game with deterministic
+`pnpm sim:eval --out-dir /path/to/new-eval` runs the hosted runtime 2 game with deterministic
 offline fixtures; no credentials or server are needed. Use a new directory
 with an existing parent. The output is `report.md`, `report.json` and a private
 `game.sqlite` (the local hosted checkpoint includes seat credentials; do not
@@ -10,9 +10,12 @@ share it).
 pnpm sim:eval --live --turns 6 --cap-usd 10 --out-dir /path/to/new-live-eval
 ```
 
+Live mode uses the same adventure kit and world generation as `pnpm dm serve`.
+It chooses a fresh seed by default; pass `--seed N` to reproduce the generated world
+and engine rolls, not the model dialogue. Pass `--runtime 1` for the legacy game.
 Live mode requires `OPENAI_API_KEY`. It uses OpenAI direct, Sol medium as brain
 and Terra medium as narrator, player and judge. Give players only the opening,
-recent public dialogue and player-visible state. Use `--personas` to select
+recent public dialogue and player-visible state, including the scene panel. Use `--personas` to select
 two to four seats from `cautious,social,beginner,aggressive,chaotic`.
 The turn cap ends a sample, not the campaign. `--timeout-ms` sets a deadline for
 each round (including simulated submissions) and each review request.
@@ -26,8 +29,8 @@ shared standard rate table; missing usage retains the reservation. This is a
 conservative estimate, not an invoice control or a cap shared by other processes.
 The fixture makes no requests and reports zero spend.
 
-Scenes are contiguous transcript segments keyed by the canon location, beat
-and combat flag at each line's event cursor. The current-game adapter uses
+Scenes are contiguous transcript segments keyed by canon travel, beat and
+combat state at each line's event cursor. The current-game adapter uses
 published text and existing canon evidence; action-, stage- and seed-matrix
 hooks are deferred until the redesign supplies those contracts. Reports keep
 unscored or partial reviews visible on failure. Speed uses nearest-rank p95

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { DmModel } from "@astarion/dm-agent";
+import { resolvePinnedCampaign } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import type { EvalBudget } from "./eval-budget.js";
 import { evalIssue } from "./eval-table.js";
@@ -36,10 +37,19 @@ export function segmentScenes(lines: readonly Line[], events: readonly CanonEven
   let beat = "opening";
   let combat = false;
   let cursor = 0;
+  const header = events[0];
+  const topologyId = header?.type === "run_started" && "topologyId" in header.payload ? header.payload.topologyId : undefined;
+  const campaign = topologyId === undefined ? undefined : resolvePinnedCampaign(header);
+  let routes = campaign?.schemaVersion === 2 ? campaign.kit.topologies.find(({ id }) => id === topologyId)?.routes : undefined;
   for (const line of lines) {
     while (cursor < events.length && events[cursor].seq <= line.seq) {
       const event = events[cursor++];
       if (event.type === "party_moved") location = event.payload.locationId;
+      else if (event.type === "world_generated") routes = event.payload.topology.routes;
+      else if (event.type === "scene_entered") location = event.payload.sceneId;
+      else if (event.type === "scene_traveled") {
+        location = routes?.find(({ id, from }) => id === event.payload.routeId && from === event.payload.sceneId)?.to ?? location;
+      }
       else if (event.type === "scene_set") beat = event.payload.sceneId;
       else if (event.type === "combat_started") combat = true;
       else if (event.type === "combat_ended") combat = false;
@@ -72,7 +82,8 @@ function canonEvidence(events: readonly CanonEvent[]) {
   return events.flatMap((event) => {
     switch (event.type) {
       case "party_moved": case "rule_resolved": case "npc_killed": case "combat_started":
-      case "combat_ended": case "scene_set": case "fact_declared": case "xp_granted":
+      case "combat_ended": case "scene_set": case "scene_entered": case "scene_traveled":
+      case "fact_declared": case "xp_granted":
         return [{ seq: event.seq, type: event.type, payload: event.payload }];
       default: return [];
     }
