@@ -186,11 +186,14 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     assert.ok(first.includes(config));
     assert.match(first, /^Langfuse: http:\/\/127\.0\.0\.1:3000$/m);
     for (const secret of [publicKey, secretKey]) assert.ok(!first.includes(secret));
+    assert.match(first, /^Partidas nuevas: runtime 2 \(kit canon-demo v2\), semilla nueva por partida\.$/m);
     const second = await start(["--reasoning-effort", "low"]);
     assert.match(second, /\[openai\/ultrafast\] \(low\); narrador: openai\/gpt-6\.1-terra \(medium\)/);
+    const legacy = await start(["--runtime", "1", "--seed", "7"]);
+    assert.match(legacy, /^Partidas nuevas: runtime 1 \(legado\), semilla 7\.$/m);
     const logs = join(home, ".local", "state", "astarion-demo");
     const files = readdirSync(logs).filter((name) => name.endsWith(".jsonl"));
-    assert.equal(files.length, 2);
+    assert.equal(files.length, 3);
     if (process.platform !== "win32") assert.ok(files.every((name) => (statSync(join(logs, name)).mode & 0o777) === 0o600));
 
     const explicit = { LANGFUSE_HOST: "http://127.0.0.1:4000" };
