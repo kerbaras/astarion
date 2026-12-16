@@ -663,7 +663,7 @@ test("a managed combat turn waits for the current hero's action and advances onc
   assert.equal(result, `${(check.payload.outcome as { success: boolean }).success ? "Superás" : "No superás"} la prueba. Examinás a tu adversaria.`);
 });
 
-test("an automatic turn advance puts the next hero's death-save warning in the DM prompt", async () => {
+test("an automatic downed turn narrates only the recorded death save and advances", async () => {
   using log = disposableD20Log();
   log.initialize(d20Campaign, 42, context);
   const created = d20Ruleset.resolve({
@@ -690,23 +690,21 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
   const model = new Script([
     call("request_check", { playerId: "ana", skill: "percibir", dc: 12, reason: "Mirar" }),
     say("mirás con atención."),
-    say("el hombre yace en el suelo, incapaz de moverse tras los ataques, y ella observa qué hacer. el hombre yace en el suelo, incapaz de moverse o luchar mientras su vida se desvanece y el turno pasa a la siguiente persona. la magia que intentó canalizar se disipa sin efecto alguno. el guerrero logra estabilizarse por un momento. el eco queda suspendido en la sala."),
+    say("la [[queen]] se abalanza sobre [[ana]], pero sus ataques no logran encontrar el blanco. el hombre yace en el suelo, incapaz de moverse tras los ataques, y ella observa qué hacer. el hombre yace en el suelo, incapaz de moverse o luchar mientras su vida se desvanece y el turno pasa a la siguiente persona. la magia que intentó canalizar se disipa sin efecto alguno. el guerrero logra estabilizarse por un momento. el eco queda suspendido en la sala."),
   ]);
   const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
   const turn = { mode: "combate", autoAdvanceCombat: true } as const;
   await dm.turn({ ...turn, playerId: ana.id, text: "¿Qué veo?" });
+  const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
   const narration = await dm.turn({ ...turn, playerId: beto.id, text: "Estoy caído." });
-  const prompt = model.prompts[2].messages[0];
-  assert.equal(prompt.role, "user");
-  const combat = JSON.parse(prompt.text).canon.combat;
   assert.equal(combat.currentActor, "beto");
-  assert.equal(combat.deathSave.failures, 2);
-  assert.equal(combat.deathSave.deathWarning, true);
-  assert.match(narration, /un fallo más sería mortal/);
-  assert.match(narration, new RegExp(`Beto falla la tirada de salvación contra la muerte \\(sacó ${combat.deathSave.roll}\\)\\. Lleva 0 éxitos y 2 fallos\\.`));
-  assert.match(narration, /El eco queda suspendido en la sala\./);
-  assert.doesNotMatch(narration, /vida se desvanece|canalizar|estabilizarse/);
-  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.deathSave, null);
+  assert.equal(combat.deathSave?.failures, 2);
+  assert.equal(combat.deathSave?.deathWarning, true);
+  assert.equal(narration, `Beto falla la tirada de salvación contra la muerte (sacó ${combat.deathSave?.roll}). Lleva 0 éxitos y 2 fallos. Ojo: un fallo más sería mortal.`);
+  assert.equal(model.prompts.length, 2);
+  const next = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat;
+  assert.equal(next.currentActor, queen.id);
+  assert.equal(next.deathSave, null);
 });
 
 test("d20 repairs narration in a tool-free editor and still validates the result", async () => {
@@ -1514,6 +1512,52 @@ test("an overlong improvisation name returns actionable feedback for retrying th
   assert.ok(resolvedRule(log, "improvise"));
 });
 
+const refusedOpening = call("improvise", {
+  actorId: "tomas", targetId: "queen", id: "quemar_raices", name: "Quemar raíces", target: "enemy", roll: "none",
+});
+const facingTheQueen = {
+  actions: [{ playerId: "tomas", text: "Intento prender fuego a las raíces." }, { playerId: "beto", text: "Me mantengo alerta." }],
+};
+
+test("a refused improvisation in a shared combat opening is narrated only in-story", async () => {
+  using log = guerrerosAtTheQueen();
+  const model = new Script([
+    refusedOpening, say(""),
+    say("[[tomas]] no logra encender las raíces húmedas. [[beto]] se mantiene alerta."),
+  ]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset)
+    .turn(facingTheQueen, (tool, result) => results.push([tool.name, result.ok]));
+
+  assert.deepEqual(results, [["start_combat", true], ["improvise", false], ["next_turn", true]]);
+  assert.match(narration, /^Tomás no logra encender las raíces húmedas\. Beto se mantiene alerta\. El enfrentamiento estalla:/);
+  assert.doesNotMatch(narration, /maniobra de|no encontrás una oportunidad|podés intentar otra táctica/i);
+});
+
+test("a refused opening improvisation has an in-story fallback when the draft echoes boilerplate", async () => {
+  using log = guerrerosAtTheQueen();
+  const echo = say("maniobra de [[tomas]]: no encontrás una oportunidad para esa maniobra. podés intentar otra táctica. [[beto]] se mantiene alerta.");
+  const model = new Script([refusedOpening, say(""), echo, echo, echo, echo]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn(facingTheQueen);
+
+  assert.match(narration, /^Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/);
+  assert.doesNotMatch(narration, /maniobra de|no encontrás una oportunidad|podés intentar otra táctica/i);
+});
+
+test("a shared combat opening leaves the announcement to the initiative line", async () => {
+  using log = guerrerosAtTheQueen();
+  const scene = "[[tomas]] arroja la antorcha contra la [[queen]]. [[beto]] se mantiene alerta.";
+  const model = new Script([
+    call("improvise", { actorId: "tomas", targetId: "queen", ...torch, range: "lejos" }),
+    say(""), say(`${scene} el enfrentamiento ha comenzado.`), say(scene),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn(facingTheQueen);
+
+  assert.ok(resolvedRule(log, "improvise"));
+  assert.match(narration, /Beto se mantiene alerta\. El enfrentamiento estalla: .+ toma la delantera/);
+  assert.equal(narration.match(/el enfrentamiento (?:ha comenzado|estalla)/gi)?.length, 1, narration);
+});
+
 test("the model acts through act and improvise instead of per-kind action tools", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const model = new Script([call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }), say("golpeás.")]);
@@ -1640,6 +1684,25 @@ test("a killing blow answered with /tirar is narrated as combat", async () => {
   assert.equal(log.read().some((event) => event.type === "combat_ended"), true);
   assert.match(narration, /Reina Druida/);
   assert.match(narration, /daño|cae|derrot/);
+});
+
+test("a hosted killing blow answered with /tirar leaves the epilogue to the table", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52, 1);
+  const model = new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }),
+    say("entre las raíces se abre el portal. ¿qué vas a hacer, [[ana]]?"),
+  ]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({
+    ...player, mode: "combate", text, manualRolls: true, autoAdvanceCombat: true, deferClosingNarration: true,
+  });
+  assert.match(await turn("Ataco a la reina."), /roll\(1d20/);
+  assert.match(await turn("/tirar 20"), /roll\(\d+d\d+/);
+  const narration = await turn("/tirar");
+  assert.equal(log.project().sessions.get(context.sessionId)?.sceneId, "gate");
+  assert.match(narration, /puntos de daño/);
+  assert.doesNotMatch(narration, /portal|[¿?]/i);
+  assert.equal(model.replies.length, 1);
 });
 
 test("a check answered with /tirar tells the model what the hero attempted", async () => {

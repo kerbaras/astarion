@@ -7,7 +7,7 @@ import { z } from "zod";
 import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat, proposedManeuver } from "./combat-intent.js";
-import { describeCombatOutcome } from "./combat-narration.js";
+import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
@@ -57,14 +57,14 @@ Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; us�
 
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
 Narrá una sola escena en tercera persona, desde tu rol de DM. Nunca hables ni hagas preguntas en primera persona como un personaje jugador; no imites ni cites sus frases.
-Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usando su ID real. Si no se puede resolver, explicá en la escena qué la impide. No decidas por nadie ni inventes acciones de quienes no enviaron una.
+Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usando su ID real. Si no se puede resolver, contá una sola vez en la escena qué la impide, sin copiar el diagnóstico. No decidas por nadie ni inventes acciones de quienes no enviaron una.
 Combiná los intentos sobre un mismo objeto sin resolver dos veces el mismo cambio. Conservá los hechos previos; registrá detalles persistentes con declare_fact. Si una acción debe ocurrir antes de viajar, resolvela en origen antes de move_party; las acciones en destino van después.
 Sin un move_party confirmado, el grupo sigue en canon.here: no narres que partió, dejó atrás ese lugar ni llegó a otro. Indicar un rumbo o prepararse para viajar no equivale a partir.
 Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
 Una maniobra ofensiva ya declarada inicia el enfrentamiento: usá act si encaja una habilidad, o improvise si no, contra el adversario en esta misma ronda, sin pedir confirmación ni esperar la iniciativa. Proponé todas las acciones hostiles declaradas, una por héroe; el orden normal de turnos empieza después. Resolvé el viaje o las pruebas de exploración que deban ocurrir antes del ataque primero. Si el héroe pide cargar o acercarse antes de atacar, proponé combat_move antes de su ataque; el movimiento queda preparado para cuando arranque el combate.
 Una maniobra preparada todavía no sucedió. Proponé las demás acciones de la ronda; cuando terminen las propuestas, vas a recibir los resultados definitivos antes de narrar.
 Si ya preparaste un ataque contra un adversario del lugar, el grupo se queda ahí: no propongas viajar ni actuar en destino.
-Para un enfrentamiento sin ataque declarado, start_combat deja una transición pendiente; incluí a los héroes disponibles. No juegues turnos de iniciativa ni preguntes cómo empezar el combate: la mesa anuncia a quién le toca.`;
+Para un enfrentamiento sin ataque declarado, start_combat deja una transición pendiente; incluí a los héroes disponibles. No anuncies el inicio del combate ni la iniciativa en la narración de esta ronda: la mesa los anuncia. No juegues esos turnos ni preguntes cómo empezar el combate.`;
 
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const label = z.string().trim().min(1).max(80);
@@ -112,9 +112,9 @@ export type AddressedTurn = {
   manualRolls?: boolean;
 };
 
-export type DmTurn = AddressedTurn | {
+export type DmTurn = (AddressedTurn | {
   actions: readonly { playerId: string; text: string }[];
-};
+}) & { deferClosingNarration?: boolean };
 
 type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
 type Trace = (call: ToolCall, result: ToolResult) => void;
@@ -136,7 +136,8 @@ function openingPhrase(text: string) {
 
 const fight = "(?:el\\s+|la\\s+|un\\s+|una\\s+)?(?:combate|pelea|enfrentamiento|batalla)";
 const startsFight = "(?:inici|arranc|comienz|comenz|empiez|empez)(?:a|an|as|amos|e|en|es|emos|o|aron|aba|aban|ando)";
-const fightOpening = new RegExp(`\\b(?:${startsFight}\\s+${fight}|${fight}\\s+(?:se\\s+)?(?:${startsFight}|estall(?:a|o|aba)|da\\s+comienzo)|da(?:n|mos)?\\s+inicio\\s+(?:al|a\\s+la)\\s+${fight})\\b`, "gu");
+const fightBegan = "ha(?:n)?\\s+(?:iniciado|arrancado|comenzado|empezado|estallado)";
+const fightOpening = new RegExp(`\\b(?:(?:${startsFight}|${fightBegan})\\s+${fight}|${fight}\\s+(?:se\\s+)?(?:${startsFight}|${fightBegan}|estall(?:a|o|aba)|da\\s+comienzo)|da(?:n|mos)?\\s+inicio\\s+(?:al|a\\s+la)\\s+${fight})\\b`, "gu");
 const nonActualOpening = /\b(?:si|cuando|no|casi|para|sin|antes de|a punto de|ojala|hasta que|(?:esper(?:a|an|as|amos|o|aron)|quier(?:e|en|es|o)|queremos|tem(?:e|en|es|emos|o|ieron)|dese(?:a|an|as|amos|o|aron)|pid(?:e|en|es|o)|pedimos) que)(?:\s+(?:\[\[[^\]\n]+\]\]|(?!y\b|pero\b)[\p{L}\p{N}_-]+)){0,5}\s+$/u;
 
 function announcesCombatOpening(text: string) {
@@ -468,6 +469,7 @@ export class DmAgent {
     const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
     const managedMonster = canon20?.combat.monsters.find(({ id }) => id === managedActor);
     const managedHero = Boolean(managedActor && !managedMonster);
+    const downedHero = playerSheet?.caido && playerSheet.id === managedActor ? playerSheet : undefined;
     const answeredEnd = answered?.result.ok && (answered.result.value as { ended?: unknown } | undefined)?.ended;
     const ongoingCombat = Boolean(canon20?.combat.active || answeredEnd);
     const willTelegraph = managedMonster && !managedMonster.specialReady && managedMonster.telegraphedSpecial;
@@ -523,7 +525,9 @@ export class DmAgent {
     const preparedManeuvers: { call: ToolCall; actorId: string }[] = [];
     const resolvedSharedActions = new Set<string>();
     const unresolvedManeuvers = new Map<string, string>();
-    const resolvedManeuvers: { text: string; record?: number }[] = [];
+    const resolvedManeuvers: { text: string; record: number }[] = [];
+    const openingRefusals = new Set<string>();
+    const openingDiagnostics = new Set<string>();
     const turnStartLines: string[] = [];
     const records: CombatNarrationContext["records"][number][] = [];
     const committedTravel: RecordedTravel[] = [];
@@ -541,7 +545,9 @@ export class DmAgent {
       if (currentTurn?.type === "rule_resolved") {
         const outcome = currentTurn.payload.outcome as D20Outcome;
         if (outcome.kind === "turn_started" && outcome.actor.sheet.id === managedActor) {
-          const description = describeCombatOutcome(outcome, currentTurn.payload.args, nameOf, addressedHeroId);
+          const description = downedHero && outcome.deathSave
+            ? describeDeathSave(downedHero.name, outcome.deathSave)
+            : describeCombatOutcome(outcome, currentTurn.payload.args, nameOf, addressedHeroId);
           if (description) turnStartLines.push(description);
         }
       }
@@ -638,7 +644,6 @@ export class DmAgent {
         const obstacle = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
         const arrivals: string[] = [];
         const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
-          if (record === undefined) return combatNarration ? [text] : [];
           if (covered?.has(record)) return [];
           const { outcome } = records[record];
           const travel = outcome.kind === "party_moved";
@@ -649,7 +654,8 @@ export class DmAgent {
           const healingBeforeInitiative = pendingCombat && healthRecoveryTarget(outcome) !== undefined;
           return combatNarration || travel || healingBeforeInitiative ? [text] : [];
         });
-        narration = [...(combatNarration ? turnStartLines : []), ...fallback, narration, ...arrivals, obstacle].filter(Boolean).join(" ")
+        const refusals = !narration ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
+        narration = [...(combatNarration ? turnStartLines : []), ...fallback, ...refusals, narration, ...arrivals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
       if (opening && combatNow().combat.active) {
@@ -679,6 +685,7 @@ export class DmAgent {
       }
       return this.#rememberNarration(narration.trim());
     };
+    if (downedHero) return completeTurn(turnStartLines.length ? "" : `${downedHero.name} sigue sin poder actuar.`);
     if (answered) {
       reportResult(answered.call, answered.result);
       const { reason } = answered.call.args as { reason?: string };
@@ -710,10 +717,14 @@ export class DmAgent {
     const rejections = new Map<string, string>();
     const checkNarration = (text: string): CheckedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
-      if (d20 && !narratesCombat() && announcesCombatOpening(draft)) {
-        return { error: "El motor todavía no confirmó el combate. Narrá la tensión o las intenciones sin anunciar el inicio del enfrentamiento ni la iniciativa." };
+      if (d20 && (!narratesCombat() || opening) && announcesCombatOpening(draft)) {
+        return { error: opening
+          ? "La mesa anuncia el inicio y la iniciativa. Narrá solo lo que sucede con las acciones de los héroes."
+          : "El motor todavía no confirmó el combate. Narrá la tensión o las intenciones sin anunciar el inicio del enfrentamiento ni la iniciativa." };
       }
       if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
+        || (openingRefusals.size && (/\bmaniobra de [^\n.!?]+:/iu.test(draft)
+          || [...openingDiagnostics].some((line) => draft.toLowerCase().includes(line.toLowerCase()))))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
       }
@@ -779,7 +790,10 @@ export class DmAgent {
         reportResult(call, result);
         if (result.ok) return { actorId, name: call.name, ok: true, event: result.event };
         const obstacle = describeRejection(result.error, combatNow().combat);
-        if (opening) resolvedManeuvers.push({ text: `Maniobra de ${nameOf(actorId)}: ${obstacle}` });
+        if (opening) {
+          openingRefusals.add(actorId);
+          for (const line of obstacle.split(/(?<=\.) /u)) openingDiagnostics.add(line);
+        }
         rejections.set(result.error, obstacle);
         return { actorId, name: call.name, ok: false, error: obstacle };
       });
@@ -889,6 +903,7 @@ export class DmAgent {
         prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) resolveOpening();
       }
+      if (turn.deferClosingNarration && this.#beat(replay(this.canon.read()))?.terminal) return completeTurn("");
       const narrationOnly = openingResultsReady || round === toolRounds;
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
