@@ -31,6 +31,7 @@ Use the current turn from state, not the example's turn. An accepted action retu
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
+actions lists accepted player lines; pass the last actionCursor as afterAction (initially 0).
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
 If phase is retryable, a joined player can POST /games/$GAME/retry with {"turn":1}
 (use the current turn) and their Bearer token. Do not resubmit the stored actions.
@@ -210,7 +211,10 @@ export function createGameServer(model: DmModel, options: {
           const afterRoll = url.searchParams.get("afterRoll") ?? "0";
           const rollCursor = Number(afterRoll);
           if (!/^\d+$/.test(afterRoll) || !Number.isSafeInteger(rollCursor)) throw new GameError(400, "Invalid afterRoll cursor.");
-          return send(response, 200, game.state(cursor, rollCursor));
+          const afterAction = url.searchParams.get("afterAction") ?? "0";
+          const actionCursor = Number(afterAction);
+          if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
+          return send(response, 200, game.state(cursor, rollCursor, actionCursor));
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);

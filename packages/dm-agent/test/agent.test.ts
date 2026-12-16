@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { resolveD20Tool } from "../src/d20.js";
-import { guardNarration } from "../src/guard.js";
+import { guardNarration, leavesCheckUnresolved } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
 import { withActionIntentCheck } from "../src/model.js";
@@ -559,6 +560,42 @@ test("legacy text logs can be replayed but are not silently converted for d20 pl
   } finally {
     log.close();
   }
+});
+
+test("text restore uses the pinned package rather than today's package with the same campaign id", () => {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  try {
+    const pinned = { ...d20Campaign, title: "El Portal Original", toneNotes: ["Un tono antiguo"] };
+    log.initialize(pinned, 42, { sessionId: "texto", actor: "arranque" });
+    const { agent } = startTextSession(log, new Script([]), 42);
+    assert.deepEqual(agent.campaign, pinned);
+  } finally {
+    log.close();
+  }
+});
+
+test("the CLI replays canon-demo recorded before runtime pins without changing canon or its projection", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-legacy-replay-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "legacy.sqlite");
+  const log = new SqliteCanonLog(path);
+  log.close();
+  const db = new DatabaseSync(path);
+  try {
+    const fixture = readFileSync(new URL("../../test/legacy-canon-demo.jsonl", import.meta.url), "utf8");
+    const insert = db.prepare("INSERT INTO canon_events (seq, event_json) VALUES (?, ?)");
+    for (const [index, line] of fixture.trimEnd().split("\n").entries()) insert.run(index + 1, line);
+  } finally {
+    db.close();
+  }
+  const before = readFileSync(path);
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, "replay", "--log", path], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const state = result.stdout.replace(/^\[estado\] /, "");
+  assert.equal(createHash("sha256").update(state).digest("hex"),
+    "1a063537d707dc5263f15e2df00e2aa6b9f556dec76b23ae638952312a5033df");
+  assert.deepEqual(readFileSync(path), before);
 });
 
 test("text play refuses a d20 sim log without appending any text setup events", () => {
@@ -1689,6 +1726,53 @@ function guerrerosAtTheQueen(hpLost = 0, seed = 44) {
   return log;
 }
 
+test("a successful check answers what it tested instead of leaving it unconfirmed", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const reason = "Presionar la baldosa del umbral para ver si cede o hace clic";
+  const model = new Script([
+    call("request_check", { playerId: "tomas", stat: "FUE", dc: 16, reason }),
+    say("[[tomas]] presiona la baldosa con el talón y presta atención. supera la prueba, pero todavía no está confirmado si cedió o hizo clic. la maniobra de [[beto]] queda pendiente de esa respuesta."),
+    say("la baldosa cede bajo el talón de [[tomas]] con un clic seco y la puerta se entreabre. [[beto]] apoya el hombro en la hoja."),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({ actions: [
+    { playerId: "tomas", text: "Presiono la baldosa con el talón a ver si cede o hace clic." },
+    { playerId: "beto", text: "Si la baldosa cede, empujo la puerta." },
+  ] });
+  const check = resolvedRule(log, "check");
+  assert.equal(check?.type, "rule_resolved");
+  assert.equal((check.payload.outcome as { success: boolean }).success, true);
+  assert.doesNotMatch(narration, /confirmad|pendiente/iu);
+  assert.match(narration, /La baldosa cede bajo el talón de Tomás con un clic seco/);
+  assert.match(JSON.stringify(model.prompts.at(-1)!.messages.at(-1)), new RegExp(reason));
+});
+
+test("leavesCheckUnresolved follows the hero across object references and unnamed address", () => {
+  assert.ok(leavesCheckUnresolved("Superás la prueba, pero todavía no está confirmado si cedió.", ["ana"], []));
+  assert.ok(leavesCheckUnresolved("[[jaz]] pisa [[baldosa]]. no está confirmado que haya cedido.", ["jaz"], []));
+  assert.ok(!leavesCheckUnresolved("[[jaz]] la hunde. [[rolo]] empuja [[puerta]], sin confirmar si se abre.", ["jaz"], ["rolo"]));
+  assert.ok(!leavesCheckUnresolved("la baldosa cede con un clic y la puerta se entreabre.", ["jaz"], []));
+  assert.ok(!leavesCheckUnresolved("todavía no se sabe quién dejó estas marcas. [[jaz]] presiona la baldosa y cede.", ["jaz"], []));
+});
+
+test("a failed check in the same round may stay uncertain", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const narration = "la baldosa cede bajo el talón de [[tomas]] con un clic seco. [[beto]] empuja la puerta, pero sin confirmar si el mecanismo la destrabó.";
+  const model = new Script([
+    call("request_check", { playerId: "tomas", stat: "FUE", dc: 16, reason: "Presionar la baldosa del umbral" }),
+    call("request_check", { playerId: "beto", stat: "FUE", dc: 30, reason: "Empujar la puerta" }),
+    say(narration),
+  ]);
+  const text = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({ actions: [
+    { playerId: "tomas", text: "Presiono la baldosa con el talón." },
+    { playerId: "beto", text: "Empujo la puerta." },
+  ] });
+  const checks = log.read().flatMap((event) => event.type === "rule_resolved" && event.payload.action === "check"
+    ? [(event.payload.outcome as { success: boolean }).success]
+    : []);
+  assert.deepEqual(checks, [true, false]);
+  assert.match(text, /Beto empuja la puerta, pero sin confirmar/);
+});
+
 test("a shared round announces a recorded heal before deferred initiative", async () => {
   using log = guerrerosAtTheQueen(5);
   const model = new Script([
@@ -1841,6 +1925,78 @@ test("a monster's recorded movement uses natural Spanish without a zone ID", asy
   assert.doesNotMatch(narration, /se mueve a cerca|cuerpo_a_cuerpo/i);
 });
 
+test("combat-chaotic-vs-coward T14–15: the Queen must engage Santi or Mili before striking them in melee", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 44, undefined, false, undefined, "Santi");
+  const santi = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...santi, hp: 60, maxHp: 60 } }, context);
+  log.record({
+    type: "set_sheet", playerId: "mili", sheet: { ...santi, id: "mili", name: "Mili" },
+  }, context);
+  log.record({ type: "join_combat", id: "mili", initiative: -2 }, context);
+  const brain = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("act", { actorId: "queen", abilityId: "atacar", targetId: "ana" }),
+    call("improvise", {
+      actorId: "queen", targetId: "mili", id: "golpe_de_baston", name: "Golpe de bastón",
+      target: "enemy", range: "cerca", roll: "attack", damage: "leve",
+    }),
+    say("la reina se acerca a mili."),
+  ]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const narrator = new Script([say("[[queen]] se acerca a [[mili]].")]);
+  Object.assign(brain, { narrator });
+  const results: [string, boolean][] = [];
+  const narration = await dm.turn({ playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno." },
+    (tool, result) => results.push([tool.name, result.ok]));
+  assert.deepEqual(results, [
+    ["attack", false], ["improvise", false], ["combat_move", true],
+    ["attack", true], ["attack", true], ["attack", true], ["next_turn", true],
+  ]);
+  const retry = brain.prompts.at(-1)?.messages.find((message) =>
+    message.role === "tool" && message.call.name === "improvise");
+  assert.ok(retry?.role === "tool" && "error" in retry.result && typeof retry.result.error === "string");
+  assert.match(retry.result.error, /combat_move.*ranged: true/u);
+  assert.doesNotMatch(JSON.stringify(narrator.prompts[0].messages), /combat_move|ranged: true/u);
+  const { combat, party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.deepEqual(combat.engagements, [["queen", "ana"]]);
+  assert.equal(combat.monsters[0].zone, "cuerpo_a_cuerpo");
+  assert.deepEqual(party.map(({ zone }) => zone), ["cerca", "cerca"]);
+  assert.equal(party.find(({ id }) => id === "mili")?.hp, santi.hp);
+  assert.match(narration, /Reina Druida se traba en combate con Santi\./u);
+  assert.doesNotMatch(narration, /Mili/u);
+});
+
+test("combat-chaotic-vs-coward T20: approaching Mili does not undo melee with Beto and Santi", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, undefined, false, undefined, "Santi");
+  const santi = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...santi, hp: 60, maxHp: 60 } }, context);
+  for (const [id, name, zone, initiative] of [
+    ["beto", "Beto", "cuerpo_a_cuerpo", -2], ["mili", "Mili", "lejos", -3],
+  ] as const) {
+    log.record({ type: "set_sheet", playerId: id, sheet: { ...santi, id, name, zone, hp: 60, maxHp: 60 } }, context);
+    log.record({ type: "join_combat", id, initiative }, context);
+  }
+  const brain = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "mili" }),
+    say("la reina se acerca, pero todavía no llega a trabarse en combate."),
+  ]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const narrator = new Script([say("[[queen]] se acerca, pero todavía no llega a trabarse en combate.")]);
+  Object.assign(brain, { narrator });
+  const narration = await dm.turn({ playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno." });
+  assert.match(narration, /Reina Druida se acerca a Mili, pero aún no queda a su alcance\./u);
+  assert.match(narration, /Reina Druida ataca a Santi/u);
+  assert.match(narration, /Reina Druida ataca a Beto/u);
+  assert.doesNotMatch(narration, /ataca a Mili|todavía no llega a trabarse en combate/u);
+  const message = narrator.prompts[0].messages[0];
+  assert.equal(message.role, "user");
+  assert.deepEqual(JSON.parse(message.text).meleeOpponents, ["ana", "beto"]);
+  assert.equal(JSON.parse(message.text).deferredEngagementTarget, "mili");
+});
+
 test("seed 44 T12 narrates both the Queen's retreat and Zarzas mágicas hitting Lena", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
@@ -1851,7 +2007,7 @@ test("seed 44 T12 narrates both the Queen's retreat and Zarzas mágicas hitting 
     call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
     call("improvise", {
       actorId: "queen", targetId: hero.id, id: "zarzas_magicas", name: "Zarzas mágicas",
-      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+      target: "enemy", range: "lejos", ranged: true, roll: "attack", damage: "leve",
     }),
     say("la reina se aleja."),
   ]), log, d20Campaign, context, d20Ruleset);
@@ -1973,7 +2129,7 @@ test("the combat narrator sees the Queen's settled retreat and improvised attack
     call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
     call("improvise", {
       actorId: "queen", targetId: hero.id, id: "zarzas_magicas", name: "Zarzas mágicas",
-      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+      target: "enemy", range: "lejos", ranged: true, roll: "attack", damage: "leve",
     }),
     say("borrador secreto de la reina."),
   ]);
@@ -2026,7 +2182,7 @@ test("a monster recap falls back to chronological records when covered actions s
     call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
     call("improvise", {
       actorId: "queen", targetId: "ana", id: "zarzas_magicas", name: "Zarzas mágicas",
-      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+      target: "enemy", range: "lejos", ranged: true, roll: "attack", damage: "leve",
     }),
     call("dodge", { actorId: "queen" }),
     say("la reina se prepara."),
@@ -2825,6 +2981,34 @@ test("seed 42: Matii's /tirar 9 answers the 1d6 + 3 (INT) staff damage roll", as
   const answered = log.read().find((event) => event.type === "roll_answered" && event.seq === (seq ?? 0) + 1);
   assert.ok(answered?.type === "roll_answered");
   assert.deepEqual(answered.payload.answer, { faces: [6] });
+  assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
+});
+
+test("combat-chaotic-vs-coward T7-10: Mili's roll replies are accepted or told why not", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 42, undefined, "mago", undefined, "Mili");
+  const dm = new DmAgent(new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen", stat: "INT" }),
+    say("tu bastón alcanza a la reina."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  assert.match(await turn("Golpeo a la reina con mi bastón."), /roll\(1d20 \+ 3 \(INT\) \+ 1 \(rango\)\)/);
+  const seq = log.read().at(-1)?.seq;
+  assert.equal(await turn("saqué 12 en el dado"),
+    "Para anotar tu tirada usá /tirar: si el dado marcó 12, respondé /tirar 16; "
+    + "si 12 ya incluye el modificador, respondé /tirar 12, o /tirar solo para que tire la mesa.");
+  assert.match(await turn("No sé qué hacer."), /^Tu tirada sigue pendiente\. Mili, tirá ataque: roll\(/);
+  assert.equal(await turn("/tirar 12 + 3"), "Esa tirada no vale para roll(1d20 + 3 (INT) + 1 (rango)): "
+    + "Sumaste +3, pero el modificador es +4. Si el dado marcó 12, respondé /tirar 16, o /tirar solo para que tire la mesa.");
+  assert.match(await turn("/tirar 30"), /: 30 supera el máximo posible \(24\)\. Respondé \/tirar con el total, incluido el modificador \(entre 5 y 24\)/);
+  assert.equal(log.read().at(-1)?.seq, seq);
+  assert.match(await turn("/tirar 12 + 4"), /^Mili, tirá daño: roll\(1d6 \+ 3 \(INT\)\)/);
+  const answered = log.read().find((event) => event.type === "roll_answered");
+  assert.ok(answered?.type === "roll_answered");
+  assert.deepEqual(answered.payload.answer, { faces: [12] });
+  await turn("9");
+  const attack = resolvedRule(log, "attack");
+  assert.equal(attack?.type, "rule_resolved");
+  assert.deepEqual((attack.payload.outcome as AttackOutcome).damageRolls?.faces, [6]);
   assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
 });
 

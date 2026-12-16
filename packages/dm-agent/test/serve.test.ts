@@ -151,6 +151,16 @@ test("the invite page reveals no game data and every browser game endpoint requi
     ["state", 404], ["join", 201], ["join", 201], ["state", 200], ["actions", 401], ["actions", 202],
   ]);
   assert.doesNotMatch(JSON.stringify(audit), new RegExp(`${password}|${hostToken}|${token}`));
+  const waiting = await player("?after=1", password);
+  assert.equal(waiting.status, 200);
+  const view = await waiting.json();
+  assert.equal(view.phase, "waiting");
+  assert.deepEqual(view.submitted, ["hero_1"]);
+  assert.deepEqual(view.eligible, ["hero_1", "hero_2"]);
+  assert.ok(view.deadline > Date.now());
+  assert.equal(view.actionCursor, 1);
+  assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor }]);
+  assert.deepEqual((await (await player("?afterAction=1", password)).json()).actions, []);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
@@ -347,10 +357,11 @@ test("retry starts the first initiative turn when the provider fails after the o
   assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "attack" && ok).length, 1);
 });
 
-for (const [scenario, committed, legacy] of [
+for (const [scenario, committed, legacy, withoutTranscript] of [
   ["resolves both accepted actions before the first canon write", false, false],
   ["does not replay actions after a canon write", true, false],
-  ["recovers a legacy checkpoint at the last narrated sequence", false, true],
+  ["recovers a legacy checkpoint at the last narrated sequence", false, true, true],
+  ["keeps accepted lines from a checkpoint without a transcript after a canon write", true, false, true],
 ] as const) {
   test(`host restart ${scenario}`, async (t) => {
     let unblock!: () => void;
@@ -371,6 +382,7 @@ for (const [scenario, committed, legacy] of [
       { playerId: second.playerId, text: "Voy con Irma." },
     ];
     const before = await game.state();
+    const transcript = actions.map((action) => ({ ...action, afterNarration: before.cursor, afterRoll: before.rollCursor }));
     const crashDir = tempGameDir();
     t.after(() => rmSync(crashDir, { recursive: true, force: true }));
     try {
@@ -382,6 +394,7 @@ for (const [scenario, committed, legacy] of [
       assert.equal(resolving.cursor, before.cursor);
       assert.equal(resolving.rollCursor, before.rollCursor + Number(committed));
       assert.deepEqual(resolving.submitted, actions.map(({ playerId }) => playerId));
+      assert.deepEqual(resolving.actions, transcript);
 
       // Copy the durable state of the stalled host, before graceful shutdown can finish the turn.
       const file = `${game.gameId}.sqlite`;
@@ -392,10 +405,11 @@ for (const [scenario, committed, legacy] of [
       } finally {
         db.close();
       }
-      if (legacy) {
+      if (legacy || withoutTranscript) {
         const older = new DatabaseSync(snapshot);
         try {
-          older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.resolutionStartSeq')");
+          if (legacy) older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.resolutionStartSeq')");
+          if (withoutTranscript) older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.actions')");
         } finally {
           older.close();
         }
@@ -422,9 +436,17 @@ for (const [scenario, committed, legacy] of [
     assert.equal(after.rollCursor, before.rollCursor + 1);
     assert.equal(after.locationId, "southern_dungeon");
     assert.deepEqual(after.submitted, []);
+    assert.equal(after.actionCursor, transcript.length);
+    assert.deepEqual(after.actions, transcript);
     assert.equal(after.narration.length, committed ? 0 : 1);
     if (!committed) assert.equal(after.narration[0].turn, 1);
     await restarted.stop();
+    if (withoutTranscript) {
+      const reopened = await setup(t, { async generate() { throw new Error("Unexpected model call"); } },
+        15_000, undefined, false, crashDir);
+      assert.deepEqual((await reopened.request(path, 200)).actions, transcript);
+      await reopened.stop();
+    }
   });
 }
 
@@ -572,6 +594,7 @@ test("an idle player cannot block an exploration round", async (t) => {
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
   assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor }]);
+  assert.deepEqual(resolved.actions, [{ playerId: active.playerId, text: "Busco huellas.", afterNarration: 1, afterRoll: 7 }]);
 });
 
 for (const scenario of [

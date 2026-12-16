@@ -1,8 +1,11 @@
 import { z } from "zod";
+import { lintAdventureKit } from "./kit-lint.js";
+import { campaignPackageV2Schema } from "./kit.js";
+import { idSchema, text, rulesetRefSchema } from "./primitives.js";
 
-export const idSchema = z.string().regex(/^[a-z][a-z0-9_-]*$/);
-const text = z.string().trim().min(1);
-export const rulesetRefSchema = z.strictObject({ id: idSchema, version: text });
+export { idSchema, rulesetRefSchema } from "./primitives.js";
+export { campaignPackageV2Schema } from "./kit.js";
+export type { CampaignPackageV2 } from "./kit.js";
 const named = { id: idSchema, name: text };
 const assetPath = z.string().regex(/^[\w.-]+(?:\/[\w.-]+)*$/)
   .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".."));
@@ -197,8 +200,21 @@ function lint(campaign: CampaignPackage): string[] {
 }
 
 export function parseCampaignPackage(input: unknown): CampaignPackage {
-  const campaign = campaignPackageSchema.parse(input);
-  const issues = lint(campaign);
+  return validateCampaign(campaignPackageSchema.parse(input));
+}
+
+export const adventurePackageSchema = z.discriminatedUnion("schemaVersion", [
+  campaignPackageSchema, campaignPackageV2Schema,
+]);
+export const adventurePackageJsonSchema = z.toJSONSchema(adventurePackageSchema);
+export type AdventurePackage = z.infer<typeof adventurePackageSchema>;
+
+export function parseAdventurePackage(input: unknown): AdventurePackage {
+  return validateCampaign(adventurePackageSchema.parse(input));
+}
+
+function validateCampaign<T extends AdventurePackage>(campaign: T): T {
+  const issues = campaign.schemaVersion === 1 ? lint(campaign) : lintAdventureKit(campaign.kit);
   if (issues.length) throw new Error(`Invalid campaign package:\n${issues.join("\n")}`);
   return campaign;
 }
