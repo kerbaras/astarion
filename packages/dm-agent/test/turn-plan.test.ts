@@ -1940,6 +1940,29 @@ test("fear explains the blocked approach and the declared carry that depended on
   ]);
 });
 
+test("a failed prerequisite does not imply the ally needs approaching when already in the same zone", (t) => {
+  const { store, ctx, state, position } = positionedCombat(t, { engaged: false });
+  store.record({ type: "set_sheet", playerId: "ana", sheet: {
+    ...makeSheet("ana", "Ana"), conditions: [{ kind: "asustado", sourceId: "guard" }],
+  } }, ctx);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Bea"), hp: 0, caido: true,
+  } }, ctx);
+  assert.equal(position("ana"), position("bea"));
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: "ana", text: "Me acerco al Sereno y uso Huir cargando a Bea" }],
+    intents: [
+      { id: "step", actor: "ana", kind: "move_local", targetId: "guard", span: "Me acerco al Sereno" },
+      { id: "carry", actor: "ana", kind: "flee", exitId: "enter_travel", carryId: "bea",
+        span: "uso Huir cargando a Bea", dependsOn: ["step"] },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ rejection }) => rejection?.code), ["combat_restriction", "dependency_not_met"]);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.equal(outcome.beats[1].requiredText, "no pudo concretar la huida cargando a Bea");
+});
+
 test("an out-of-range carry names Mara and points to the movement that would help", (t) => {
   const { store, ctx, play, state } = positionedCombat(t, { allyZone: "lejos", engaged: false });
   store.record({ type: "set_sheet", playerId: "bea", sheet: {

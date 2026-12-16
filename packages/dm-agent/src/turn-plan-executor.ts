@@ -452,9 +452,17 @@ export function executeTurnPlan(
       const failedDep = intent.dependsOn.map((id) => resultsById.get(id))
         .find((dep) => dep?.status !== "applied");
       if (failedDep !== undefined || intent.dependsOn.some((id) => !resultsById.has(id))) {
-        const carryObstacle = intent.kind === "flee" && intent.carryId && failedDep?.status === "rejected"
-          ? `no puede cargar a ${resolveCombatant(state, context.sessionId, intent.carryId)?.sheet.name ?? "su aliado"} para huir sin llegar antes a su zona`
-          : undefined;
+        let carryObstacle: string | undefined;
+        if (intent.kind === "flee" && intent.carryId && failedDep?.status === "rejected") {
+          const fight = state.sceneWorld?.actions.get(context.sessionId);
+          const ally = resolveCombatant(state, context.sessionId, intent.carryId);
+          const actorZone = fight?.positions.get(intent.actor) ?? resolveCombatant(state, context.sessionId, intent.actor)?.sheet.zone;
+          const allyZone = fight?.positions.get(intent.carryId) ?? ally?.sheet.zone;
+          const allyName = ally?.sheet.name ?? "su aliado";
+          carryObstacle = actorZone && allyZone && actorZone !== allyZone
+            ? `no puede cargar a ${allyName} para huir sin llegar antes a su zona`
+            : `no pudo concretar la huida cargando a ${allyName}`;
+        }
         const depResult: IntentResult = failedDep?.status === "rejected"
           ? reject(intent, "dependency_not_met", "El paso previo requerido no se aplicó.", state, context.sessionId, carryObstacle)
           : {
