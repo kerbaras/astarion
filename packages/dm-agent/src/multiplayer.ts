@@ -321,7 +321,8 @@ export class MultiplayerGame {
     const view = this.#view(events, state);
     const player = this.#seat(token, view.party);
     if (input.kind === "query") {
-      return { kind: "query", turn: this.#turn, answer: answerQuery(player, input.text) };
+      const otherNames = view.party.filter(({ id }) => id !== player.id).map(({ name }) => name);
+      return { kind: "query", turn: this.#turn, answer: answerQuery(player, input.text, otherNames) };
     }
     const { kind, turn, inputId } = input;
     const key = `${player.id}:${inputId}`;

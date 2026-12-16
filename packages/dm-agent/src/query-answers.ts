@@ -13,37 +13,61 @@ const cost = /\b(?:costos?|cuesta[n]?|gasta[n]?)\b/;
 const range = /\b(?:alcance|distancia|rango de ataque)\b/;
 const professions = /\b(?:habilidades(?! entrenad[ao]s?\b)|hechizos|conjuros)\b/;
 const training = /\b(?:entrenad[oa]s?|entrenamientos?)\b/;
-const nextQuestion = /\b(?:y(?: tambien)?|tambien) (?=(?:(?:en|de|a|por|con) )?(?:que|cuant[oa]s?|cual(?:es)?|como|quien(?:es)?|donde)\b)/;
+const resource = /\b(?:(mis?) (?:puntos de )?)?(pv|hp|vida|pm|mp|mana|estado|como estoy)\b/g;
+const self = /\b(?:(?:tienen?|le quedan?|le restan?) (?:a )?mi personaje|tengo|me quedan?|me restan?|yo|mi personaje)\b/;
+const thirdPerson = /\b(?:tienen?|le quedan?|le restan?|sus?|(?:aliad|companer|enemig)[oa]s?|otr[oa]s? (?:personajes?|jugador(?:a|es|as)?))\b/;
 
-function statusAnswers(sheet: QuerySheet, text: string): string[] {
-  const ownStatus = /\b(?:tengo|me quedan?|me restan?|como estoy|yo|mi personaje)\b/.test(text)
-    || /\bmis? (?:puntos de )?(?:pv|hp|vida|pm|mp|mana|estado)\b/.test(text)
-    || /^(?:pv|hp|vida|pm|mp|mana|estado|pv y pm|vida y mana)$/.test(text);
-  const health = /\b(?:pv|hp|vida)\b/.test(text);
-  const mana = /\b(?:pm|mp|mana)\b/.test(text);
-  if (!ownStatus) {
-    return !cost.test(text) && (health || mana)
-      ? ["No puedo dar los puntos de vida o maná de otro personaje. Preguntame por los tuyos."] : [];
+const mentions = (text: string, name: string) => ` ${text} `.includes(` ${words(name)} `);
+
+function statusAnswers(sheet: QuerySheet, text: string, otherNames: readonly string[]): string[] {
+  const requests = [...text.matchAll(resource)];
+  if (!requests.length) return [];
+  const names = otherNames.map(words).filter(Boolean);
+  const other = names.length ? new RegExp(`${thirdPerson.source}|(?<!\\S)(?:${names.join("|")})(?!\\S)`, "u") : thirdPerson;
+  const firstCue = (context: string) => {
+    const cues = [["self", self], ["other", other], ["cost", cost]] as const;
+    let first: (typeof cues)[number][0] | undefined;
+    let offset = Infinity;
+    for (const [kind, pattern] of cues) {
+      const index = context.search(pattern);
+      if (index >= 0 && index < offset) {
+        first = kind;
+        offset = index;
+      }
+    }
+    return first;
+  };
+  const targets = requests.map(([match, possessive, field], i) => possessive || field === "como estoy"
+    ? "self" : firstCue(text.slice(requests[i].index + match.length, requests[i + 1]?.index)));
+  const sharedTarget = firstCue(text.slice(0, requests[0].index));
+  const ownFields = new Set<string>();
+  let denied = false;
+  let previousTarget: (typeof targets)[number];
+  for (const [i, [, , field]] of requests.entries()) {
+    const target = targets[i] ?? sharedTarget ?? targets.slice(i + 1).find(Boolean) ?? previousTarget;
+    if (target === "other") denied = true;
+    else if (target !== "cost") ownFields.add(field);
+    previousTarget = targets[i] ?? previousTarget;
   }
   const answers: string[] = [];
-  const general = /\b(?:estado|como estoy)\b/.test(text);
-  if (!cost.test(text) || /\b(?:tengo|tiene|me quedan?|le quedan?|me restan?|le restan?)\b/.test(text)) {
-    if (health || general) answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
-    if (mana || general) answers.push(`Tenés ${sheet.mp} de ${sheet.maxMp} puntos de maná.`);
+  const general = ownFields.has("estado") || ownFields.has("como estoy");
+  if (general || ["pv", "hp", "vida"].some((field) => ownFields.has(field))) {
+    answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
   }
+  if (general || ["pm", "mp", "mana"].some((field) => ownFields.has(field))) {
+    answers.push(`Tenés ${sheet.mp} de ${sheet.maxMp} puntos de maná.`);
+  }
+  if (denied) answers.push("No puedo dar los puntos de vida o maná de otro personaje. Preguntame por los tuyos.");
   return answers;
 }
 
-export function answerQuery(sheet: QuerySheet, question: string): string {
-  const parts = question.split(/[¿?!;\n]/u).flatMap((part) => words(part).split(nextQuestion))
-    .map((part) => part.trim()).filter(Boolean);
-  const asks = (pattern: RegExp) => parts.some((part) => pattern.test(part));
-  const answers = parts.flatMap((part) => statusAnswers(sheet, part));
+export function answerQuery(sheet: QuerySheet, question: string, otherNames: readonly string[] = []): string {
+  const text = words(question);
+  const asks = (pattern: RegExp) => pattern.test(text);
+  const answers = statusAnswers(sheet, text, otherNames);
   const skillList = asks(professions);
   const known = sheet.jobSkills.map((id) => JOB_SKILLS[id]).filter(Boolean);
-  const mentions = (part: string, name: string) => ` ${part} `.includes(` ${words(name)} `);
-  const detailsForList = skillList && parts.some((part) => (range.test(part) || cost.test(part))
-    && (professions.test(part) || !known.some(({ name }) => mentions(part, name))));
+  const detailsForList = skillList && (asks(range) || asks(cost));
   const skillDetail = (skill: (typeof known)[number]) => {
     const reach = sheet.abilities.find(({ id }) => id === skill.id)?.range;
     return `${skill.name}: ${skill.mpCost} PM${reach ? `, alcance ${ranges[reach]}` : ""}. ${skill.summary}`;
@@ -52,8 +76,8 @@ export function answerQuery(sheet: QuerySheet, question: string): string {
     answers.push(known.length ? `Conocés estas habilidades de profesión: ${list.format(known.map(({ name }) => name))}.`
       : "No tenés habilidades de profesión anotadas.");
   }
-  answers.push(...known.filter(({ name }) => detailsForList || parts.some((part) => mentions(part, name))).map(skillDetail));
-  if (parts.some((part) => range.test(part) && /\b(?:arma|ataque)\b/.test(part))) {
+  answers.push(...known.filter(({ name }) => detailsForList || mentions(text, name)).map(skillDetail));
+  if (asks(range) && asks(/\b(?:arma|ataque)\b/)) {
     const attack = sheet.abilities.find(({ id }) => id === "atacar");
     if (attack?.range) answers.push(`${attack.name} tiene alcance ${ranges[attack.range]}.`);
   }
