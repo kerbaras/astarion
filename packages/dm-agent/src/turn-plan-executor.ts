@@ -1,4 +1,4 @@
-import { dealStruck, formatRoll, inspirationBalance, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { dealStruck, formatRoll, inspirationBalance, isCheckSuccessTransition, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS,
@@ -733,8 +733,10 @@ function adjudicateIntent(
           const approachedFeature = !inCombat && intent.targetId && !target
             ? scene.features.get(intent.targetId) : undefined;
           if (approachedFeature) {
+            const sceneChecks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
             const available = (approachedFeature.transitions ?? [])
-              .filter(({ from }) => from === approachedFeature.state)
+              .filter(({ id, from }) => from === approachedFeature.state
+                && !sceneChecks.some((check) => isCheckSuccessTransition(check, approachedFeature.id, id)))
               .map(({ action: text }) => text.charAt(0).toLowerCase() + text.slice(1));
             const heroName = hero?.name ?? intent.actor;
             const summary = available.length > 0

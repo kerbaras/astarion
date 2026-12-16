@@ -1,4 +1,4 @@
-import { dealStruck, inspirationBalance, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
+import { dealStruck, inspirationBalance, isCheckSuccessTransition, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -553,6 +553,7 @@ function clarificationIntentProblem(
   label: string,
   intent: TurnPlanIntent,
   context: PlanContext,
+  state: Projection,
 ): string | undefined {
   const { scene, combat, party } = context;
   const monsters = combat.monsters ?? [];
@@ -594,6 +595,11 @@ function clarificationIntentProblem(
       if (feature.state === transition.to) return `La opción «${label}» ya se resolvió en ${feature.name}.`;
       if (feature.state !== transition.from) {
         return `La opción «${label}» no se puede ejecutar todavía: ${feature.name} está en estado ${feature.state}, no en ${transition.from}. Si solo otra lectura es ejecutable ahora, ejecutala directamente sin pedir aclaración.`;
+      }
+      const gate = state.sceneWorld?.scenes.get(scene.id)?.definition.checks
+        ?.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
+      if (gate) {
+        return `La opción «${label}» requiere la prueba autorizada ${gate.id} (usá kind:"check" con checkId:"${gate.id}", no kind:"interact").`;
       }
       return undefined;
     }
@@ -687,6 +693,11 @@ function clarificationIntentProblem(
           if (!transition || feature.state !== transition.from) {
             return `La opción «${label}» usa una transición no disponible en ${feature.name}.`;
           }
+          const gate = state.sceneWorld?.scenes.get(scene!.id)?.definition.checks
+            ?.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
+          if (gate) {
+            return `La opción «${label}» requiere la prueba autorizada ${gate.id} (usá kind:"check" con checkId:"${gate.id}", no kind:"stunt").`;
+          }
         }
         return undefined;
       }
@@ -722,6 +733,7 @@ function validateClarification(
   intents: readonly TurnPlanIntent[],
   inputs: readonly { seat: string; text: string }[],
   context: PlanContext,
+  state: Projection,
 ): string | undefined {
   if (!/^¿[^¿?]+\?$/u.test(clarification.question)) {
     return "La aclaración debe ser una sola pregunta dentro de la ficción, sin preámbulo.";
@@ -740,7 +752,7 @@ function validateClarification(
     if (intent.dependsOn?.length || intent.fallbackFor) {
       return `La opción «${label}» debe ser una acción independiente (sin dependsOn ni fallbackFor).`;
     }
-    const problem = clarificationIntentProblem(label, intent, context);
+    const problem = clarificationIntentProblem(label, intent, context, state);
     if (problem) return problem;
     const sig = optionSignature(intent);
     if (seen.has(sig)) {
@@ -809,7 +821,7 @@ export async function planTurn(
     const parsed = turnPlanDraftSchema.safeParse(raw);
     const problem = parsed.success
       ? (parsed.data.clarification
-        ? validateClarification(parsed.data.clarification, parsed.data.intents, params.inputs, context)
+        ? validateClarification(parsed.data.clarification, parsed.data.intents, params.inputs, context, params.state)
         : undefined)
         ?? droppedIndependentInspection(params.inputs, parsed.data.intents, parsed.data.clarification, context.scene)
         ?? competingFeatureAction(parsed.data.intents, context.scene)

@@ -1122,3 +1122,52 @@ test("a clarification reply with trailing text selects the matching reading and 
   assert.equal(clar?.selectedReading, "A Ilse");
   assert.deepEqual(clar?.selectedIntent, firstIntent);
 });
+
+test("check-gated feature transitions are rejected as direct clarification actions and omitted from move_local observation", async (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      if (calls === 1) {
+        return {
+          calls: [{
+            id: "plan", name: "submit_turn_plan", args: {
+              intents: [],
+              clarification: {
+                seat: "ana", question: "¿Qué hacés con el farol?",
+                options: [
+                  { label: "Encender el farol", intent: { id: "o1", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" } },
+                  { label: "Salir al camino", intent: { id: "o2", kind: "travel", actor: "ana", span: "Salgo al camino", routeId: "walk" } },
+                ],
+              },
+            },
+          }],
+        };
+      }
+      return {
+        calls: [{
+          id: "plan", name: "submit_turn_plan", args: {
+            intents: [{ id: "c1", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" }],
+          },
+        }],
+      };
+    },
+  };
+  const planned = await planTurn(model, {
+    runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events,
+    inputs: [{ seat: "ana", text: "Quiero prender el farol" }],
+  });
+  assert.equal(calls, 2);
+  assert.equal(planned.intents[0]?.kind, "check");
+
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: events.at(-1)?.seq ?? 0,
+    inputs: [{ seat: "ana", text: "Me acerco al farol a mirarlo" }],
+    intents: [{ id: "m1", kind: "move_local", actor: "ana", span: "Me acerco al farol", targetId: "lantern" }],
+  }, store, ctx);
+  assert.equal(execution.results[0]?.status, "applied");
+  assert.doesNotMatch(execution.results[0]?.summary ?? "", /encender el farol/i);
+});
