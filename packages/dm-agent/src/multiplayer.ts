@@ -9,10 +9,11 @@ import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { playerScene, playerSheet } from "./player-panels.js";
+import { answerQuery } from "./query-answers.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
 import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
-import type { Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
+import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, restoreDemoCampaign } from "./text-session.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
@@ -314,12 +315,14 @@ export class MultiplayerGame {
     this.#accept(view, player.id, turn, text, events.at(-1)?.seq ?? 0);
   }
 
-  message(token: string | undefined, input: TableMessage): SubmissionReceipt {
+  message(token: string | undefined, input: TableMessage): SubmissionReceipt | QueryAnswer {
     const events = this.#events();
     const state = replay(events);
     const view = this.#view(events, state);
     const player = this.#seat(token, view.party);
-    if (input.kind === "query") throw new GameError(501, "Las consultas de mesa todavía no están disponibles.");
+    if (input.kind === "query") {
+      return { kind: "query", turn: this.#turn, answer: answerQuery(player, input.text) };
+    }
     const { kind, turn, inputId } = input;
     const key = `${player.id}:${inputId}`;
     const previous = this.#receipts.get(key);

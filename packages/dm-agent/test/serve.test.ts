@@ -159,7 +159,7 @@ test("typed table: accepted input is confirmed once, readiness can pass, and que
   const input = { kind: "action", turn: 1, inputId: "mira-1", text: "Escucho." };
   await post({ ...input, playerId: second.playerId }, 400);
   await post(input, 401, "not-a-token");
-  await post({ kind: "query", turn: 1, text: "¿Cuántos PV tengo?" }, 501, second.token);
+  await post({ kind: "query", turn: 1, text: "¿Cuántos PV tengo?" }, 200, second.token);
   assert.deepEqual((await state(second.token)).submitted, []);
   const receipt = await post(input, 202);
   const waiting = await state(first.token);
