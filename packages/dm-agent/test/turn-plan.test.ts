@@ -1517,7 +1517,7 @@ test("a spent potion names the item and uses the ally's canonical standing state
   assert.equal(outcome.beats[0].requiredText, "no le queda Poción de vida en el morral; Bea ya está en pie con 1/10 PV");
 
   store.record({ type: "set_sheet", playerId: "bea", sheet: {
-    ...makeSheet("bea", "Bea"), hp: 1, conditions: [{ kind: "derribado" }],
+    ...makeSheet("bea", "Bea"), hp: 1, conditions: [{ kind: "derribado", sourceId: null }],
   } }, ctx);
   assert.equal(play("ana", potion).results[0].rejection?.obstacle,
     "no le queda Poción de vida en el morral; Bea ya está consciente con 1/10 PV");
