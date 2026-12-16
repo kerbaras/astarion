@@ -14,12 +14,12 @@ export function explicitFlight(text: string, destinations: Iterable<{ name: stri
   if (clause.endsWith("?")) return false;
   if (/^(?:(?:quiero|intento|voy a)\s+)?(?:huir|huyo|huimos|escapar(?:me|nos)?|me escapo|nos escapamos)\b/u.test(clause)) return kind;
   const direction = /^(?:vamonos|me voy|nos vamos|corro|corremos|me mando a correr|salgo corriendo|salimos corriendo)(?: todos)? (?:a|hacia|para) (.+)$/u.exec(clause)?.[1];
-  if (!direction) return false;
+  if (!direction || /\b(?:para|sin salir)\b/u.test(direction)) return false;
   for (const { name } of destinations) {
     const place = normalize(name);
     if (direction === place || direction.startsWith(`${place} `)) return kind;
   }
-  return /^(?:la salida|la puerta de salida)\b/u.test(direction) ? kind : false;
+  return false;
 }
 
 export function explicitRetreat(text: string, adversaries: readonly { name: string }[]) {
