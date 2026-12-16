@@ -1170,15 +1170,29 @@ test("a stakes check calls its roll aloud and tells every committed clock tick, 
 
 test("committed payoff: a repeatable check tells its Feature result, not just the attempt", async (t) => {
   const { store, ctx } = setup(t, checkKit());
-  const { execution } = play(store, ctx, 1, [
+  const { execution, outcome } = play(store, ctx, 1, [
     { id: "t1", kind: "check", actor: "ana", span: "Trepar hasta el farol", checkId: "trepar" },
   ]);
   const events = store.read();
   const state = replay(events, d20Ruleset);
   assert.equal(state.sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+
+  const draft = goodDraft(outcome);
+  const [roll, payoff] = outcome.beats;
+  const total = /\((\d+) contra CD 1/.exec(roll.fact)?.[1];
+  assert.ok(total, roll.fact);
+  assert.equal(payoff.featureResult?.actor, "Ana");
+  draft.beats[0].text = `A Ana le basta con un ${total} en la tirada para alcanzar el farol.`;
+  draft.beats[1].text = "Ana prende el farol.";
+  const natural = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(natural.fallback, false);
+  assert.match(natural.text, /para alcanzar el farol\. Ana prende el farol\./);
+  assert.doesNotMatch(natural.text, /logra completar la maniobra/i);
+
   const { model } = narratorReturning(new Error("provider down"));
   const narration = await narrateTurnOutcome(model, { events, state, sessionId: ctx.sessionId, execution });
   assert.match(narration.text, /Ana consigue encender el farol/);
+  assert.doesNotMatch(narration.text, /logra completar la maniobra/i);
 });
 
 test("committed payoff: the natural 20 tells both Feature transitions, including disarming the tile", async (t) => {
