@@ -199,7 +199,7 @@ Reglas estrictas:
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
 - Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo ("¿hay algo raro en el desagüe?", "¿el guardia parece nervioso?") es kind:"check" con la prueba de scene.checks que corresponda (o kind:"interact" si una transición lo resuelve). Una pregunta a los compañeros es charla de mesa y no lleva intent.
-- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va.
+- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va. heldDepartures son los viajes que el turno anterior dejó esperando al grupo: si un jugador dice que va o sigue a ese líder ("voy con Ana", "vamos con ella"), usá la routeId de ese líder aunque haya varias salidas abiertas.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits.
 - Diálogo (talk): hablar con un PNJ presente es kind:"talk" con npcId, y el PNJ siempre contesta en canon con una línea en su voz. dialogueKind: "answer" con clueId (si la pista está disponible y su gate abierto), "refusal_gated" con clueId (si la pista tiene gate cerrado), "refusal_boundary" (si lo pedido cruza el boundary del PNJ), "offer" con offerId (el PNJ pone sobre la mesa una de sus offers cuando viene al caso: le piden ayuda, paso o algo que el PNJ controla, o es un villano que ofrece sus términos antes de pelear; también cuando el grupo quiere aceptar pero todavía no tiene en la ficción lo que el trato pide entregar en el acto), "deal" con offerId (solo si el grupo acepta explícitamente una de sus offers y ya tiene en la ficción lo que el trato pide entregar o mostrar en el acto, como un objeto que todavía no consiguió; prometer algo a futuro, como escoltar o cubrir al PNJ, se acepta al comprometerse; sella el trato en canon), "threat" (amenazar o intimidar al PNJ) o "plea" (suplicarle, rogarle o convencerlo de ceder o de frenar una pelea): el motor los resuelve con la prueba de scene.checks dirigida a ese PNJ con la skill que corresponde (intimidar para threat, persuadir para plea) o, si no hay, con su boundary. Sin dialogueKind (charla, preguntas sin pista concreta, "¿qué querés?"), el motor elige la réplica: su oferta, lo que todavía no puede contar o su agenda, sin repetir lo que el grupo ya oyó; para que revele una pista usá "answer" con clueId. offers[].status dice si la oferta ya se propuso ("proposed") o se selló ("struck"). Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ.
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
@@ -221,6 +221,16 @@ type Route = NonNullable<Projection["sceneWorld"]>["topology"]["routes"][number]
 /** The scene a travel intent heads for, by its destination or its route. */
 export function travelDestination(state: Projection, { destinationId, routeId }: Pick<TurnPlanIntent, "destinationId" | "routeId">) {
   return destinationId ?? state.sceneWorld?.topology.routes.find(({ id }) => id === routeId)?.to;
+}
+
+export type HeldDeparture = Pick<TurnPlanIntent, "actor" | "routeId" | "destinationId">;
+
+/** The travels a turn left waiting for the table, so a later "voy con Ana" can follow the way Ana chose. */
+export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[]): HeldDeparture[] {
+  return results.flatMap(({ intentId, rejection }) => {
+    const travel = rejection?.code === "party_split" ? plan.intents.find(({ id }) => id === intentId) : undefined;
+    return travel ? [{ actor: travel.actor, routeId: travel.routeId, destinationId: travel.destinationId }] : [];
+  });
 }
 
 /** What the fiction still asks before the party can take an authored route, or undefined once the engine opens it. */
@@ -253,6 +263,7 @@ export function buildPlanContext(
   events: readonly CanonEvent[],
   sessionId: string,
   inputs: readonly { seat: string; text: string }[],
+  held: readonly HeldDeparture[] = [],
 ) {
   const scene = projectScene(state, sessionId);
   const world = state.sceneWorld;
@@ -382,11 +393,18 @@ export function buildPlanContext(
     spentActors: actionState ? [...actionState.actions.entries()].filter(([, s]) => s.used > 0).map(([actor]) => actor) : [],
   } : { active: false };
 
+  const heldContext = held.flatMap(({ actor, routeId, destinationId }) => {
+    const exit = scene?.reachableExits.find((route) => routeId ? route.id === routeId : route.to === destinationId);
+    const leader = sheets.get(actor);
+    return exit && leader ? [{ leaderId: actor, leaderName: leader.name, routeId: exit.id, to: exit.to }] : [];
+  });
+
   return {
     sequence: events.at(-1)?.seq ?? state.seq,
     scene: sceneContext,
     combat: combatContext,
     party,
+    heldDepartures: heldContext,
     inputs,
   };
 }
@@ -409,9 +427,10 @@ export async function planTurn(
     state: Projection;
     events: readonly CanonEvent[];
     inputs: readonly { seat: string; text: string }[];
+    heldDepartures?: readonly HeldDeparture[];
   },
 ): Promise<TurnPlan> {
-  const context = buildPlanContext(params.state, params.events, params.sessionId, params.inputs);
+  const context = buildPlanContext(params.state, params.events, params.sessionId, params.inputs, params.heldDepartures);
   const messages: { role: "user" | "assistant"; text?: string; reply?: { text?: string } }[] = [
     { role: "user", text: JSON.stringify(context) },
   ];

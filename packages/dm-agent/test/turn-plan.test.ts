@@ -704,6 +704,72 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   assert.ok((narration as { text: string }[]).some(({ text }) => text.includes("silencio") || text.includes(cue)));
 });
 
+test("a hosted runtime 2 'voy con Ana' on the next turn follows the way Ana chose, even with several exits open", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-follow-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const model: DmModel = {
+    async generate(_system, messages, tools): Promise<Reply> {
+      if (!tools.some((tool) => tool.name === "submit_turn_plan")) return { text: "La lluvia no afloja.", calls: [] };
+      const user = messages.filter((m): m is { role: "user"; text: string } => m.role === "user").at(-1)!;
+      const { inputs, heldDepartures } = JSON.parse(user.text) as {
+        inputs: { seat: string; text: string }[];
+        heldDepartures?: { leaderId: string; routeId: string }[];
+      };
+      const intents = inputs.flatMap(({ seat, text }, i): Record<string, string>[] => {
+        if (text === "Voy por la compuerta") return [{ id: `t${i}`, kind: "travel", actor: seat, span: text, routeId: "sluice_gate" }];
+        if (text === "Enciendo el farol") {
+          return [{ id: `a${i}`, kind: "interact", actor: seat, span: text, featureId: "lantern", transitionId: "light" }];
+        }
+        const routeId = heldDepartures?.find(({ leaderId }) => leaderId === "hero_1")?.routeId;
+        return routeId ? [{ id: `t${i}`, kind: "travel", actor: seat, span: text, routeId }] : [];
+      });
+      const clarification = intents.length ? undefined
+        : { seat: inputs[0].seat, question: "¿Por dónde vas?", readings: ["Por la entrada", "Por la compuerta"] };
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, ...(clarification && { clarification }) } }] };
+    },
+  };
+  const kitCampaign = sluiceKit();
+  kitCampaign.kit.topologies[0].routes.push({ id: "sluice_gate", from: "yard", to: "inside", method: "travel", requires: [] });
+  const hostToken = "follow-host";
+  const srv = createGameServer(model, { audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, kitCampaign });
+  await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
+  const req = async (path: string, token: string, body?: unknown) => {
+    const res = await fetch(`${base}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return await res.json() as Record<string, any>;
+  };
+  const until = async (token: string, done: (body: Record<string, any>) => boolean) => {
+    for (let i = 0; i < 200; i++) {
+      const body = await req(`/games/${gameId}?after=0`, token);
+      if (done(body)) return body;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail("hosted table did not reach the expected state");
+  };
+
+  const gameId = String((await req("/games", hostToken, { size: 2, runtime: 2 })).gameId);
+  const [ana, bea] = await Promise.all([["Ana", "guerrero"], ["Bea", "asesino"]].map(async ([name, job]) =>
+    String((await req(`/games/${gameId}/join`, "", { name, job, gender: "femenino" })).token)));
+  await until(ana, (body) => body.turn === 1 && body.phase === "waiting");
+  await req(`/games/${gameId}/messages`, ana, { kind: "action", turn: 1, inputId: "a1", text: "Voy por la compuerta" });
+  await req(`/games/${gameId}/messages`, bea, { kind: "action", turn: 1, inputId: "b1", text: "Enciendo el farol" });
+  await until(ana, (body) => body.turn === 2 && body.phase === "waiting");
+  await req(`/games/${gameId}/messages`, bea, { kind: "action", turn: 2, inputId: "b2", text: "Voy con Ana" });
+  await req(`/games/${gameId}/messages`, ana, { kind: "ready", turn: 2, inputId: "a2" });
+  await until(ana, (body) => body.turn === 3 && body.phase === "waiting");
+  await srv.close();
+
+  const log = new SqliteCanonLog(join(dir, `${gameId}.sqlite`), undefined, { readOnly: true });
+  t.after(() => log.close());
+  const travels = log.read().filter((event): event is Extract<CanonEvent, { type: "scene_traveled" }> => event.type === "scene_traveled");
+  assert.deepEqual(travels.map(({ payload }) => [payload.routeId, payload.actorIds]), [["sluice_gate", ["hero_1", "hero_2"]]]);
+  assert.equal(projectScene(replay(log.read(), d20Ruleset), gameId)?.id, "inside");
+});
+
 test("fresh Ayuda declared before another check's manual roll still unlocks the missed hero's retry after resume", (t) => {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
