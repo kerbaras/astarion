@@ -7,7 +7,11 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 
 export function fingerprint(state: Projection): string {
   return createHash("sha256")
-    .update(JSON.stringify(state, (_key, value: unknown) => value instanceof Map ? [...value] : value))
+    .update(JSON.stringify(state, (key, value: unknown) => {
+      if (!(value instanceof Map)) return value;
+      // Logs without player rolls keep the fingerprints recorded before rolls existed.
+      return key === "rolls" && value.size === 0 ? undefined : [...value];
+    }))
     .digest("hex");
 }
 

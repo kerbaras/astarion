@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { DmModel, Reply } from "@astarion/dm-agent";
+import { rngDice } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { campaign, estimatedUsd, players, runSession } from "../src/session.js";
@@ -45,6 +47,21 @@ test("partial DM and player usage from a failed session counts toward batch spen
   assert.deepEqual(report.errors[0].usd, { dm: 60, players: 60 });
   assert.equal(report.errors[0].usage.dm.inputTokens, 240_000_000);
   assert.equal(report.errors[0].usage.players.inputTokens, 240_000_000);
+});
+
+test("logs without player rolls keep the fingerprint recorded before rolls existed", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-fingerprint-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = new SqliteCanonLog(join(dir, "run.sqlite"), d20Ruleset);
+  log.initialize(campaign, 42, { sessionId: "sim", actor: "test" });
+  const state = log.project();
+  log.close();
+  const { rolls, ...before } = state;
+  assert.equal(rolls.size, 0);
+  const recorded = createHash("sha256")
+    .update(JSON.stringify(before, (_key, value: unknown) => value instanceof Map ? [...value] : value))
+    .digest("hex");
+  assert.equal(fingerprint(state), recorded);
 });
 
 test("replay fails if a reported session log is absent", (t) => {
@@ -186,7 +203,7 @@ test("post-death druid attitudes are contradictions only when asserted", () => {
 test("only d20 checks before the dungeon journey or initiative count as exploration", () => {
   const context = { sessionId: "sim", actor: "test" };
   const { style: _style, ...proposal } = players[0];
-  const created = d20Ruleset.resolve(proposal, () => assert.fail("Character creation does not roll"));
+  const created = d20Ruleset.resolve(proposal, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   for (const boundary of ["before", "travel", "initiative"] as const) {
     const log = new SqliteCanonLog(":memory:", d20Ruleset);

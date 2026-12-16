@@ -1,7 +1,7 @@
-import { ARMORS, DIFFICULTIES, rangoForLevel } from "./constants.js";
+import { ARMORS, DIFFICULTIES, rangoForLevel, SKILL_LABELS } from "./constants.js";
 import type { ConditionId, SkillId, StatId } from "./constants.js";
 import { rollD20 } from "./dice.js";
-import type { D20RollResult, DrawFn } from "./dice.js";
+import type { D20RollResult, Dice } from "./dice.js";
 import type { CharacterSheet, D20Proposal } from "./schemas.js";
 
 export type CheckOutcome = {
@@ -34,7 +34,7 @@ function hasCondition(character: CharacterSheet, condition: ConditionId): boolea
 
 export function resolveCheck(
   proposal: Extract<D20Proposal, { kind: "check" }>,
-  draw: DrawFn,
+  dice: Dice,
 ): CheckOutcome {
   const { character, stat } = proposal;
   const skill = proposal.skill ?? null;
@@ -52,7 +52,12 @@ export function resolveCheck(
   if (hasCondition(character, "asustado")) disadvantageSources++;
   if (skill === "sigilo" && ARMORS[character.armor].stealthDisadvantage) disadvantageSources++;
 
-  const roll = rollD20(draw, advantageSources, disadvantageSources);
+  const owner = {
+    roller: character.id,
+    label: `prueba de ${skill ? SKILL_LABELS[skill] : stat}`,
+    terms: [{ label: stat, value: statBonus }, ...(rangoBonus ? [{ label: "rango", value: rangoBonus }] : [])],
+  };
+  const roll = rollD20(dice, owner, advantageSources, disadvantageSources);
   const total = roll.kept + statBonus + rangoBonus;
   const success = roll.natural20 ? true : roll.natural1 ? false : total >= dc;
 
@@ -76,7 +81,7 @@ export function resolveCheck(
 
 export function resolveMedicinaRevive(
   proposal: Extract<D20Proposal, { kind: "medicina_revive" }>,
-  draw: DrawFn,
+  dice: Dice,
 ): MedicinaReviveOutcome {
   if (proposal.healer.caido || proposal.healer.deathSaves.dead) {
     throw new Error("A downed or dead character cannot perform a Medicina check");
@@ -98,7 +103,7 @@ export function resolveMedicinaRevive(
       disadvantage: proposal.disadvantage,
       helpedBy: proposal.helpedBy,
     },
-    draw,
+    dice,
   );
   if (!check.success) {
     return {

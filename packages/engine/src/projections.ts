@@ -2,8 +2,11 @@ import { isDeepStrictEqual } from "node:util";
 import { locationTemplateSchema } from "@astarion/package-schema";
 import { eventSchema } from "./events.js";
 import type { CanonEvent, RunStarted } from "./events.js";
+import { acceptAnswer } from "./dice.js";
 import { draw } from "./rng.js";
 import type { Draw } from "./rng.js";
+import { answeredRolls, resolveRule } from "./rolls.js";
+import type { RollRecord } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
 
 type Snapshot = RunStarted["payload"];
@@ -37,6 +40,7 @@ export type Projection = {
   dice: DiceRoll[];
   tableResults: { seq: number; tableId: string; entryIndex: number; value: TableValue }[];
   ruleResults: { seq: number; result: RuleResult }[];
+  rolls: Map<string, RollRecord>;
 };
 
 function initialState(event: RunStarted): Projection {
@@ -59,6 +63,7 @@ function initialState(event: RunStarted): Projection {
     dice: [],
     tableResults: [],
     ruleResults: [],
+    rolls: new Map(),
   };
 }
 
@@ -142,24 +147,64 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
       break;
     }
     case "rule_resolved": {
+      const { outcome, ...rule } = event.payload;
       if (ruleset) {
-        if (ruleset.id !== run.ruleset.id || ruleset.version !== run.ruleset.version) {
-          throw new Error("No matching ruleset is configured");
-        }
-        const draws: Draw[] = [];
-        const recomputed = ruleset.resolve({ action: event.payload.action, args: event.payload.args }, (bound) => {
-          const next = draw(run.seed, state.nextDrawIndex + draws.length, bound);
-          draws.push(next);
-          return next.value;
-        });
-        if (!isDeepStrictEqual(recomputed, event.payload.outcome)) {
+        const resolution = resolveRule(state, ruleset, rule);
+        if (resolution.kind !== "resolved" || !isDeepStrictEqual(resolution.outcome, outcome)) {
           throw new Error(`Rule replay mismatch at event ${event.seq}`);
         }
-        expectedDraws = draws;
+        expectedDraws = resolution.rng;
       } else {
+        answeredRolls(state, rule);
         expectedDraws = event.rng.map(({ bound }, offset) => draw(run.seed, state.nextDrawIndex + offset, bound));
       }
+      for (const rollId of rule.rolls ?? []) state.rolls.get(rollId)!.status = "consumed";
       state.ruleResults.push({ seq: event.seq, result: event.payload });
+      break;
+    }
+    case "roll_requested": {
+      const { rollId, request, pending } = event.payload;
+      if (rollId !== `roll-${event.seq}`) throw new Error(`Roll id must be roll-${event.seq}`);
+      if (!pending.manual?.includes(request.roller)) throw new Error(`${request.roller} does not roll their own dice`);
+      const chain = new Set(pending.rolls ?? []);
+      const open = [...state.rolls].find(([id, roll]) => roll.request.roller === request.roller
+        && (roll.status === "pending" || roll.status === "answered") && !chain.has(id));
+      if (open) throw new Error(`${request.roller} still has roll ${open[0]} open`);
+      if (ruleset) {
+        const resolution = resolveRule(state, ruleset, pending);
+        if (resolution.kind !== "roll_needed" || !isDeepStrictEqual(resolution.request, request)) {
+          throw new Error(`Roll request replay mismatch at event ${event.seq}`);
+        }
+      } else {
+        answeredRolls(state, pending);
+      }
+      state.rolls.set(rollId, { seq: event.seq, request, pending, status: "pending", by: null, result: null });
+      break;
+    }
+    case "roll_answered": {
+      const { rollId, by, answer } = event.payload;
+      const roll = state.rolls.get(rollId);
+      if (roll?.status !== "pending") throw new Error(`Roll ${rollId} is not waiting for an answer`);
+      if (by === "engine") {
+        expectedDraws = Array.from({ length: roll.request.count },
+          (_, i) => draw(run.seed, state.nextDrawIndex + i, roll.request.sides));
+        if (!("faces" in answer) || !isDeepStrictEqual(answer.faces, expectedDraws.map(({ value }) => value))) {
+          throw new Error(`Engine roll replay mismatch at event ${event.seq}`);
+        }
+      }
+      Object.assign(roll, { status: "answered", by, result: acceptAnswer(roll.request, answer) });
+      break;
+    }
+    case "roll_cancelled": {
+      const { rollId } = event.payload;
+      const roll = state.rolls.get(rollId);
+      if (roll?.status !== "pending" && roll?.status !== "answered") throw new Error(`Roll ${rollId} is not open`);
+      const chainLength = (record: RollRecord) => record.pending.rolls?.length ?? 0;
+      const [tailId, tail] = [...state.rolls]
+        .filter(([id, other]) => (other.status === "pending" || other.status === "answered")
+          && (id === rollId || other.pending.rolls?.includes(rollId)))
+        .reduce((last, next) => chainLength(next[1]) > chainLength(last[1]) ? next : last);
+      for (const id of [...(tail.pending.rolls ?? []), tailId]) state.rolls.get(id)!.status = "cancelled";
       break;
     }
     case "dice_rolled": {
