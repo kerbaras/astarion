@@ -40,20 +40,22 @@ function trace(topology: Topology, routes: Route[]) {
       incoming.set(next, edges);
     }
   }
-  const canEnd = new Set<string>();
   const playableRoutes = new Set<string>();
   const visited = new Set<string>();
   while (pending.length) {
     const current = pending.pop()!;
     if (visited.has(current)) continue;
     visited.add(current);
-    canEnd.add(states.get(current)!.sceneId);
     for (const { previous, routeId } of incoming.get(current) ?? []) {
       playableRoutes.add(routeId);
       pending.push(previous);
     }
   }
-  return { reachedScenes, canEnd, playableRoutes };
+  const strandedScenes = new Set<string>();
+  for (const [state, { sceneId }] of states) {
+    if (!visited.has(state)) strandedScenes.add(sceneId);
+  }
+  return { reachedScenes, strandedScenes, playableRoutes };
 }
 
 export function lintAdventureKit(kit: Kit): string[] {
@@ -173,10 +175,10 @@ export function lintAdventureKit(kit: Kit): string[] {
       issues.push(`${owner} exceeds the route analysis limit of ${maxRouteStates} states`);
       continue;
     }
-    const { reachedScenes, canEnd } = graph;
+    const { reachedScenes, strandedScenes } = graph;
     for (const sceneId of scenes.keys()) {
       if (!reachedScenes.has(sceneId)) issues.push(`Unreachable scene ${sceneId} in topology ${id}`);
-      else if (!canEnd.has(sceneId)) issues.push(`Scene ${sceneId} has no path to an ending in topology ${id}`);
+      else if (strandedScenes.has(sceneId)) issues.push(`Scene ${sceneId} has no path to an ending in topology ${id} for some arrivals`);
     }
     const localObjectives = [...objectives.values()].filter((objective) => objective.topologyId === id);
     if (!localObjectives.length) issues.push(`${owner} has no objectives`);

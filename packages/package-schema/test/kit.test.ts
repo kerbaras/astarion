@@ -79,6 +79,20 @@ test("does not combine prerequisites from mutually exclusive walks", () => {
   assert.throws(() => parseAdventurePackage(input), /Unreachable scene vault in topology sluice/);
 });
 
+test("rejects a stranded arrival even when another arrival at the same scene can end", () => {
+  const input = kit();
+  const layout = input.kit.topologies[0];
+  layout.scenes.push({ ...layout.scenes[0], id: "hall", npcIds: [], features: [] });
+  layout.routes.push(
+    { id: "key", from: "yard", to: "hall", method: "travel", requires: [] },
+    { id: "shortcut", from: "yard", to: "hall", method: "travel", requires: [] },
+    { id: "gate", from: "hall", to: "inside", method: "travel", requires: ["key"] },
+  );
+  assert.throws(() => parseAdventurePackage(input), /Scene hall has no path to an ending in topology sluice/);
+  layout.routes.push({ id: "backtrack", from: "hall", to: "yard", method: "travel", requires: [] });
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});
+
 test("rejects references outside their pool or scene", () => {
   const input = kit();
   input.kit.bosses[0].npcId = "absent";
