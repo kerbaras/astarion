@@ -1346,6 +1346,77 @@ test("hosted runtime 2 groups multiple messages and fresh input supersedes an un
   assert.deepEqual(table.state().submitted, []);
 });
 
+test("a newer declaration already in the inbox supersedes a skipped declaration at the beat boundary", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const table = hostedBeats(t, async ({ inputs }) => {
+    if (inputs[0].id === "m1") {
+      await gate;
+      return { consumedInputIds: ["m2"], intents: [] };
+    }
+    return { intents: [] };
+  }, 2);
+  const noa = table.join("Noa");
+  const ivo = table.join("Ivo");
+  try {
+    table.action(noa, "old", "Uso Curar sobre Ivo");
+    table.action(ivo, "first", "Espero.");
+    assert.equal(table.state().phase, "resolving");
+    table.action(noa, "new", "Inspecciono la runa partida.");
+    table.action(ivo, "late", "Trazo el cierre sobre la grieta.");
+  } finally {
+    release();
+  }
+  await table.until(({ turn }) => turn === 2);
+  table.action(ivo, "next", "Inspecciono la runa al pie del arco.");
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m3", "m5"]);
+});
+
+test("a planner cannot replay a completed feature action on a fresh declaration by the same seat", async (t) => {
+  const lift = { id: "light", kind: "interact", actor: "hero_1", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" };
+  const table = hostedBeats(t, ({ inputs }) => ({
+    consumedInputIds: inputs.map(({ id }) => id),
+    intents: [inputs[0].text === lift.span ? lift : table.seen.length === 2 ? lift
+      : { id: "inspect", kind: "move_local", actor: "hero_1", span: inputs[0].text, targetId: "lantern" }],
+  }), 2);
+  const ivo = table.join("Ivo");
+  const noa = table.join("Noa");
+  table.action(ivo, "light", lift.span);
+  table.action(noa, "first", "Espero.");
+  await table.until(({ turn }) => turn === 2);
+  table.action(ivo, "inspect", "Inspecciono el farol.");
+  table.action(noa, "next", "Espero.");
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.seen.map(({ inputs }) => inputs.map(({ id }) => id)),
+    [["m1", "m2"], ["m3", "m4"], ["m3", "m4"]]);
+  assert.ok(!table.state().narration.some(({ turn, text }) => turn === 2 && /ya (?:está|quedó)/u.test(text)));
+});
+
+test("standalone cheers cannot give travel consent, but explicit follow-ups can", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => {
+    const attempt = table.seen.length;
+    const leader = inputs.find(({ seat }) => seat === "hero_1")!;
+    const intents = inputs.filter(({ seat, text }) => seat === "hero_1" || attempt === 1 || text.startsWith("Voy"))
+      .map(({ seat, text }, i) => ({ id: `go${i}`, kind: "travel", actor: seat, span: text, routeId: "walk" }));
+    return { consumedInputIds: attempt === 2 ? [leader.id] : inputs.map(({ id }) => id), intents };
+  }, 3);
+  const mara = table.join("Mara");
+  const ivo = table.join("Ivo");
+  const noa = table.join("Noa");
+  table.action(mara, "go", "Cruzo a la sala de cadenas.");
+  table.action(ivo, "cheer", "¡Dale, vamos!");
+  table.action(noa, "cheer", "¡Vamos, equipo!");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.state().sceneId, "yard");
+  assert.equal(table.seen.length, 3);
+  table.action(mara, "go-again", "Cruzo a la sala de cadenas.");
+  table.action(ivo, "follow", "Voy con Mara.");
+  table.action(noa, "follow", "Voy a la sala con el grupo.");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.state().sceneId, "inside");
+});
+
 test("an explicit empty selection defers actions and clarifications without losing buffered replies", async (t) => {
   const originalText = "Le pregunto por la reja.";
   const question = "¿A quién le preguntás?";
@@ -1712,7 +1783,7 @@ test("a planner failure retries the same beat without losing messages that arriv
       throw new Error("Brain unavailable");
     }
     return { intents: [] };
-  }, 1);
+  }, 1, 150);
   const ana = table.join("Ana");
   try {
     table.action(ana, "first", "Tomo el farol");
@@ -1726,9 +1797,8 @@ test("a planner failure retries the same beat without losing messages that arriv
   await table.until(({ turn }) => turn === 2);
   assert.deepEqual(table.seen[0].inputs, table.seen[1].inputs);
   assert.deepEqual(table.state().submitted, ["hero_1"]);
-  table.action(ana, "next", "Me acerco", 1);
   await table.until(({ turn }) => turn === 3);
-  assert.deepEqual(table.seen[2].inputs.map(({ id }) => id), ["m2", "m3"]);
+  assert.deepEqual(table.seen[2].inputs.map(({ id, carriedOver }) => [id, carriedOver]), [["m2", true]]);
 });
 
 test("a refused interaction names the obstacle in the fiction without exposing planner IDs", (t) => {
@@ -2001,7 +2071,7 @@ test("check-gated feature transitions are rejected as direct clarification actio
       return {
         calls: [{
           id: "plan", name: "submit_turn_plan", args: {
-            intents: [{ id: "c1", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" }],
+            intents: [{ id: "c1", kind: "check", actor: "ana", span: "Quiero prender el farol", checkId: "trepar" }],
           },
         }],
       };
@@ -2060,7 +2130,7 @@ test("planTurn rejects flee clarification options targeting unvisited non-travel
       return {
         calls: [{
           id: "plan", name: "submit_turn_plan", args: {
-            intents: [{ id: "f1", kind: "flee", actor: "ana", span: "Huyo por el camino", exitId: "walk" }],
+            intents: [{ id: "f1", kind: "flee", actor: "ana", span: "Salgo corriendo de acá", exitId: "walk" }],
           },
         }],
       };

@@ -1255,7 +1255,7 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
                 intents: [
                   { id: "d1", kind: "talk", actor: "hero_1", span: "pregunto al Sereno", npcId: "guard", dialogueKind: "answer", clueId: "latch" },
                   { id: "t0", kind: "travel", actor: "hero_1", span: "y entramos", routeId: "enter_travel", dependsOn: ["d1"] },
-                  { id: "t1", kind: "travel", actor: "hero_2", span: "entramos a la sala", routeId: "enter_travel", dependsOn: ["d1"] },
+                  { id: "t1", kind: "travel", actor: "hero_2", span: "entramos usando el pestillo", routeId: "enter_travel", dependsOn: ["d1"] },
                 ],
               },
             }],

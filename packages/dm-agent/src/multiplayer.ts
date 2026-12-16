@@ -963,14 +963,17 @@ export class MultiplayerGame {
       const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
       const chosen = journal.plan?.consumedInputIds;
       const late = this.#inbox.filter(({ id }) => !seen.has(id));
-      this.#inbox = this.#inbox.flatMap((message) => {
+      const newerSeats = new Set<string>();
+      this.#inbox = [...this.#inbox].reverse().flatMap((message) => {
         if (!eligible.has(message.playerId)
           || ((sceneChanged || message.sceneId !== undefined) && message.sceneId !== view.sceneId)
           || (combatBoundary && (message.turn ?? journal.turn) <= journal.turn)) return [];
-        if (!seen.has(message.id)) return [message];
-        if (message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
+        const superseded = newerSeats.has(message.playerId);
+        newerSeats.add(message.playerId);
+        if (!seen.has(message.id)) return [{ ...message, carriedOver: true }];
+        if (superseded || message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
         return [{ ...message, carriedOver: true }];
-      });
+      }).reverse();
       const kept = new Set(this.#inbox.map(({ id }) => id));
       const names = (keep: boolean) => view.party.filter(({ id }) => late.some((message) =>
         message.playerId === id && kept.has(message.id) === keep))
