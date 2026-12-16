@@ -31,7 +31,7 @@ function hasLeakedHeading(text: string): boolean {
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (!trimmed.endsWith(":")) continue;
-    const next = lines[i + 1];
+    const next = lines.slice(i + 1).find((line) => line.trim().length > 0);
     if (next !== undefined && dialogueLineStart.test(next)) continue;
     return true;
   }

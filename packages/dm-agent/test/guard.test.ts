@@ -182,6 +182,10 @@ test("guard rejects leaked section headings while keeping dialogue introductions
     guard("la reina dice:\n«nadie pasa.»\n[[hero_1]] observa la entrada.").text,
     "La reina dice:\n«Nadie pasa.»\nMira observa la entrada.",
   );
+  assert.equal(
+    guard("la reina dice:\n\n«nadie pasa.»\n[[hero_1]] observa la entrada.").text,
+    "La reina dice:\n\n«Nadie pasa.»\nMira observa la entrada.",
+  );
 });
 
 test("repeatsPreviousNarration catches copied paragraphs and long sentences without flagging short replies", () => {
