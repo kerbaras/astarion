@@ -3175,3 +3175,101 @@ test("scene_question disambiguates head nouns, offers alternative maneuvers with
   assert.match(crossedText, /Compuerta de Servicio ya está abierta/u);
   assert.doesNotMatch(crossedText, /no hay indicios/u);
 });
+
+test("partial travel and return to an unconscious ally never credit unmoved heroes with arriving", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  topology.routes.push({ id: "regresar", from: "boveda_de_raices", to: "camara_del_portal", method: "travel", requires: [] });
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  const init = { ...ctx, actor: "setup" };
+  store.initialize(campaign, 1, init, { topologyId: topology.id });
+  store.record({ type: "enter_scene", sceneId: topology.entrySceneId, cause: { sourceId: "setup" } }, init);
+  store.record({ type: "set_sheet", playerId: "mara", sheet: sheet("mara", "Mara") }, init);
+  store.record({ type: "set_sheet", playerId: "ivo", sheet: { ...sheet("ivo", "Ivo"), hp: 0, caido: true } }, init);
+
+  // Partial retreat: Mara escapes to Bóveda de Raíces while Ivo stays unconscious in Cámara del Portal.
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "mara", isPlayer: true, agi: 1 },
+    { id: "ivo", isPlayer: true, agi: 1 },
+    { id: "queen", isPlayer: false, agi: 1, monster: createMonster("E", { id: "queen", name: "Reina Druida" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [
+    { id: "mara", initiative: 20 }, { id: "ivo", initiative: 15 }, { id: "queen", initiative: 10 },
+  ], resume: { actor: "mara", round: 1 } }, ctx);
+  const flee = play(store, ctx, 1, [
+    { id: "f1", kind: "flee", actor: "mara", span: "Huyo hacia la Bóveda", exitId: "retroceder_boveda" },
+  ]);
+  assert.equal(flee.execution.results[0].status, "applied", JSON.stringify(flee.execution.results[0].rejection));
+  const retreatArrival = flee.outcome.beats.find(({ fact }) => fact.includes("llega a Bóveda de Raíces"));
+  assert.ok(retreatArrival, JSON.stringify(flee.outcome.beats));
+  assert.equal(retreatArrival.fact, "Mara llega a Bóveda de Raíces. Ivo queda inconsciente en Cámara del Portal.");
+  assert.equal(retreatArrival.requiredText, retreatArrival.fact);
+  assert.deepEqual(retreatArrival.notMoved, ["Ivo"]);
+
+  // Scene B246: Mara returns alone to Cámara del Portal without a pact; Ivo never moved.
+  const back = play(store, ctx, 2, [
+    { id: "b1", kind: "travel", actor: "mara", span: "Vuelvo a la Cámara del Portal", routeId: "regresar" },
+  ]);
+  assert.equal(back.execution.results[0].status, "applied", JSON.stringify(back.execution.results[0].rejection));
+  const arrivalIndex = back.outcome.beats.findIndex(({ fact }) => fact.includes("Cámara del Portal"));
+  assert.ok(arrivalIndex >= 0, JSON.stringify(back.outcome.beats));
+  const arrival = back.outcome.beats[arrivalIndex];
+  assert.equal(arrival.fact, "Mara llega a Cámara del Portal. Ivo sigue inconsciente en Cámara del Portal.");
+  assert.equal(arrival.requiredText, arrival.fact);
+  assert.deepEqual(arrival.notMoved, ["Ivo"]);
+
+  const base = goodDraft(back.outcome);
+  for (const goodText of [
+    `${arrival.fact} En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida.`,
+    `${arrival.fact} Al llegar, Mara se encuentra con Ivo junto al arco de raíces.`,
+    `${arrival.fact} Mara llega a la cámara y se encuentra con Ivo.`,
+  ]) {
+    const valid = {
+      ...base,
+      beats: base.beats.map((b, i) => i === arrivalIndex ? { ...b, text: goodText } : b),
+    };
+    assert.deepEqual(checkNarration(back.outcome, valid), [], goodText);
+  }
+
+  // Rewriting the arrival as "Mara e Ivo llegan" must fail.
+  const movedBoth = {
+    ...base,
+    beats: base.beats.map((b, i) => i === arrivalIndex
+      ? { ...b, text: "Mara e Ivo llegan a Cámara del Portal." }
+      : b),
+  };
+  assert.notEqual(checkNarration(back.outcome, movedBoth).length, 0);
+
+  // Even if requiredText is included, crediting Ivo with moving or saying "El grupo llega" must fail.
+  for (const badText of [
+    `${arrival.fact} Mara e Ivo entran bajo el arco de raíces.`,
+    `El grupo llega a Cámara del Portal. ${arrival.fact}`,
+    `Mara vuelve a Cámara del Portal junto a Ivo. ${arrival.fact}`,
+    `${arrival.fact} Mara vuelve a Cámara del Portal, acompañada de Ivo.`,
+    `${arrival.fact} Mara entra cargando a Ivo.`,
+    `${arrival.fact} Mara cruza el umbral llevando en brazos a Ivo.`,
+  ]) {
+    const bad = {
+      ...base,
+      beats: base.beats.map((b, i) => i === arrivalIndex ? { ...b, text: badText } : b),
+    };
+    assert.notEqual(checkNarration(back.outcome, bad).length, 0, badText);
+  }
+
+  // Another beat on the same turn crediting Ivo with returning or claiming "Todos entran" must also fail.
+  const reactionIndex = back.outcome.beats.findIndex(({ fact }) => fact.includes("Reina Druida"));
+  assert.ok(reactionIndex >= 0);
+  for (const badReactionText of [
+    `${back.outcome.beats[reactionIndex].fact} Reina Druida ve volver a Mara e Ivo.`,
+    `${back.outcome.beats[reactionIndex].fact} Todos entran bajo el arco.`,
+  ]) {
+    const badReaction = {
+      ...base,
+      beats: base.beats.map((b, i) => i === reactionIndex ? { ...b, text: badReactionText } : b),
+    };
+    assert.notEqual(checkNarration(back.outcome, badReaction).length, 0, badReactionText);
+  }
+});
