@@ -1,4 +1,5 @@
 import type { MultiplayerGame } from "./multiplayer.js";
+import type { Submission } from "./table-protocol.js";
 
 export const gamePage = `<!doctype html>
 <html lang="es">
@@ -25,6 +26,7 @@ export const gamePage = `<!doctype html>
   #readiness { display: block; }
   #countdown { color: #f2c998; font-variant-numeric: tabular-nums; }
   #error { color: #ffb8b8; }
+  #recovery-link { overflow-wrap: anywhere; }
 </style>
 <script src="/app.js" defer></script>
 <main>
@@ -60,7 +62,10 @@ export const gamePage = `<!doctype html>
       <label for="text">Tu acción</label>
       <input id="text" required maxlength="1000" autocomplete="off" disabled>
       <button disabled>Enviar</button>
+      <button id="ready" type="button" disabled>Pasar</button>
     </form>
+    <button id="recovery" type="button">Recuperar en otra pestaña</button>
+    <a id="recovery-link" hidden rel="noreferrer">Abrir enlace de un solo uso (5 minutos)</a>
   </section>
 </main>
 </html>`;
@@ -69,6 +74,8 @@ function webClient() {
   type State = ReturnType<MultiplayerGame["state"]>;
   type Seat = ReturnType<MultiplayerGame["join"]> & { name: string };
   const api = "/games/" + location.pathname.split("/").at(-1);
+  const recoveryCode = new URLSearchParams(location.hash?.slice(1)).get("recovery");
+  if (recoveryCode) history.replaceState(null, "", location.pathname);
   const unlock = document.querySelector<HTMLFormElement>("#unlock")!;
   const join = document.querySelector<HTMLFormElement>("#join")!;
   const action = document.querySelector<HTMLFormElement>("#action")!;
@@ -79,6 +86,9 @@ function webClient() {
   const progress = document.querySelector<HTMLElement>("#turn-progress")!;
   const readiness = document.querySelector<HTMLElement>("#readiness")!;
   const countdown = document.querySelector<HTMLElement>("#countdown")!;
+  const ready = document.querySelector<HTMLButtonElement>("#ready")!;
+  const recovery = document.querySelector<HTMLButtonElement>("#recovery")!;
+  const recoveryLink = document.querySelector<HTMLAnchorElement>("#recovery-link")!;
   const status = document.querySelector<HTMLElement>("#status")!;
   const error = document.querySelector<HTMLElement>("#error")!;
   const seatLabel = document.querySelector<HTMLElement>("#seat")!;
@@ -92,8 +102,13 @@ function webClient() {
   let rollCursor = 0;
   let actionCursor = 0;
   let turn: number | undefined;
-  let sentTurn: number | undefined;
+  let pendingRollId: string | undefined;
+  let lastInput: Submission | undefined;
   let sending = false;
+
+  class RequestError extends Error {
+    constructor(readonly status: number, message: string) { super(message); }
+  }
 
   function showError(cause: unknown) {
     error.textContent = cause instanceof Error ? cause.message : "No se pudo conectar con la mesa.";
@@ -108,7 +123,7 @@ function webClient() {
       redirect: "error", signal: AbortSignal.timeout(10_000),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? "No se pudo conectar con la mesa.");
+    if (!response.ok) throw new RequestError(response.status, data.error ?? "No se pudo conectar con la mesa.");
     return data as T;
   }
 
@@ -123,10 +138,11 @@ function webClient() {
   function updateProgress(state: State) {
     progress.hidden = state.phase !== "waiting";
     if (progress.hidden) return;
-    const ready = state.party.filter(({ id }) => state.submitted.includes(id));
-    const waiting = state.party.filter(({ id }) => state.eligible.includes(id) && !state.submitted.includes(id));
-    const names = (players: State["party"]) => players.map(({ name }) => name).join(", ");
-    const summary = [ready.length + "/" + (ready.length + waiting.length) + " con acción",
+    const ready = state.readiness.filter((seat) => seat.ready);
+    const waiting = state.readiness.filter((seat) => state.eligible.includes(seat.playerId) && !seat.ready);
+    const names = (seats: State["readiness"]) => seats.map(({ playerId, present }) =>
+      (state.party.find(({ id }) => id === playerId)?.name ?? playerId) + (present ? "" : " (sin conexión)")).join(", ");
+    const summary = [state.submitted.length + "/" + (ready.length + waiting.length) + " con acción",
       ...(ready.length ? ["Listo: " + names(ready)] : []),
       ...(waiting.length ? ["Falta: " + names(waiting)] : []),
     ].join(" · ");
@@ -141,9 +157,10 @@ function webClient() {
   }
 
   function updateAction() {
-    const disabled = turn === undefined || turn === sentTurn || sending;
+    const disabled = turn === undefined || sending;
     action.querySelector("button")!.disabled = disabled;
     textInput.disabled = disabled;
+    ready.disabled = disabled || pendingRollId !== undefined;
   }
 
   function appendTranscript({ actions, narration, rollResults, party }: State, playerId: string) {
@@ -171,9 +188,11 @@ function webClient() {
     appendRolls(Infinity);
   }
 
-  async function poll(playerId: string) {
+  async function poll(player: Seat) {
+    const playerId = player.playerId;
     try {
-      const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor + "&afterAction=" + actionCursor);
+      const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor + "&afterAction=" + actionCursor,
+        undefined, player.token);
       appendTranscript(state, playerId);
       cursor = state.cursor;
       rollCursor = state.rollCursor;
@@ -185,29 +204,39 @@ function webClient() {
       exploration.hidden = !explorationText;
       if (exploration.textContent !== explorationText) exploration.textContent = explorationText;
       updateProgress(state);
-      turn = state.eligible.includes(playerId) && !state.submitted.includes(playerId) ? state.turn : undefined;
-      updateAction();
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
+      const confirmed = state.readiness.find((item) => item.playerId === playerId)?.ready;
+      turn = state.eligible.includes(playerId) && !confirmed ? state.turn : undefined;
+      pendingRollId = roll?.rollId;
+      updateAction();
       const actor = [...state.party, ...state.combat.monsters].find(({ id }) => id === state.combat.currentActor);
       if (state.phase === "finished") {
+        recovery.disabled = true;
+        recoveryLink.hidden = true;
         status.textContent = "La partida terminó.";
         return;
       }
       status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
         : state.phase === "resolving" ? "El DM está resolviendo las acciones…"
-          : turn !== undefined && turn !== sentTurn ? "Turno " + turn + " · " + (roll
+          : turn !== undefined ? "Turno " + turn + " · " + (roll
             ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
             : "Escribí tu acción.")
-            : "Turno " + state.turn + " · " + (state.submitted.includes(playerId)
-              ? "Acción recibida."
-              : "Esperando a " + (actor?.name ?? "la mesa") + "…");
-    } catch {
+            : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
+              : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
+    } catch (cause) {
       turn = undefined;
       updateAction();
       progress.hidden = true;
+      if (cause instanceof RequestError && cause.status === 401) {
+        try { sessionStorage.removeItem(api); } catch { /* Session storage may be unavailable. */ }
+        status.textContent = "Esta pestaña ya no tiene acceso al asiento. Usá un enlace de recuperación o recargá la página.";
+        recovery.disabled = true;
+        recoveryLink.hidden = true;
+        return;
+      }
       status.textContent = "Se perdió la conexión. Reintentando…";
     }
-    window.setTimeout(() => void poll(playerId), 1000);
+    window.setTimeout(() => void poll(player), 1000);
   }
 
   function showGame(player: Seat) {
@@ -215,7 +244,13 @@ function webClient() {
     join.hidden = true;
     game.hidden = false;
     seatLabel.textContent = "Jugás como " + player.name + ".";
-    void poll(player.playerId);
+    void poll(player);
+  }
+
+  function remember(player: Seat) {
+    seat = player;
+    try { sessionStorage.setItem(api, JSON.stringify(player)); } catch { /* Session storage may be unavailable. */ }
+    showGame(player);
   }
 
   unlock.addEventListener("submit", async (event) => {
@@ -225,21 +260,24 @@ function webClient() {
     error.textContent = "";
     password = passwordInput.value;
     try {
-      const state = await request<State>("?after=0");
-      passwordInput.value = "";
-      try {
-        const saved = sessionStorage.getItem(api);
-        if (saved) seat = JSON.parse(saved) as Seat;
-      } catch { /* Session storage may be unavailable. */ }
-      if (seat && state.party.some(({ id }) => id === seat?.playerId)) showGame(seat);
-      else if (state.phase !== "lobby") {
-        unlock.hidden = true;
-        showError(new Error("Esta mesa ya está completa."));
+      if (recoveryCode) {
+        remember(await request<Seat>("/recover", { code: recoveryCode }));
       } else {
-        unlock.hidden = true;
-        join.hidden = false;
-        nameInput.focus();
+        const state = await request<Pick<State, "phase">>("/lobby");
+        try {
+          const saved = sessionStorage.getItem(api);
+          if (saved) seat = JSON.parse(saved) as Seat;
+        } catch { /* Session storage may be unavailable. */ }
+        if (seat) showGame(seat);
+        else if (state.phase !== "lobby") {
+          throw new Error("Esta mesa ya está completa. Usá un enlace para recuperar tu asiento.");
+        } else {
+          unlock.hidden = true;
+          join.hidden = false;
+          nameInput.focus();
+        }
       }
+      passwordInput.value = "";
     } catch (cause) {
       password = "";
       showError(cause);
@@ -256,9 +294,7 @@ function webClient() {
     try {
       const name = nameInput.value.trim();
       const { playerId, token } = await request<Omit<Seat, "name">>("/join", { name, job: jobInput.value });
-      seat = { playerId, token, name };
-      try { sessionStorage.setItem(api, JSON.stringify(seat)); } catch { /* Session storage may be unavailable. */ }
-      showGame(seat);
+      remember({ playerId, token, name });
     } catch (cause) {
       showError(cause);
     } finally {
@@ -266,24 +302,54 @@ function webClient() {
     }
   });
 
-  action.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const text = textInput.value.trim();
-    const current = turn;
-    if (!seat || !text || current === undefined || current === sentTurn || sending) return;
+  async function sendInput(candidate: Submission) {
+    if (!seat || sending) return;
+    if (lastInput && JSON.stringify({ ...lastInput, inputId: candidate.inputId }) === JSON.stringify(candidate)) {
+      candidate = lastInput;
+    }
+    lastInput = candidate;
     sending = true;
     updateAction();
     error.textContent = "";
     try {
-      await request("/actions", { text, turn: current }, seat.token);
-      sentTurn = current;
-      textInput.value = "";
-      if (turn === current) status.textContent = "Acción recibida.";
+      await request("/messages", candidate, seat.token);
+      if (candidate.kind !== "ready") textInput.value = "";
+      if (turn === candidate.turn) {
+        turn = undefined;
+        status.textContent = candidate.kind === "ready" ? "Confirmado: pasaste." : "Acción recibida.";
+      }
     } catch (cause) {
       showError(cause);
     } finally {
       sending = false;
       updateAction();
+    }
+  }
+
+  action.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = textInput.value.trim();
+    if (!text || turn === undefined) return;
+    const inputId = crypto.randomUUID();
+    const answer = /^\/tirar(?:\s+([\s\S]+))?$/i.exec(text);
+    await sendInput(pendingRollId && answer
+      ? { kind: "roll", turn, inputId, rollId: pendingRollId, ...(answer[1] && { answer: answer[1] }) }
+      : { kind: "action", turn, inputId, text });
+  });
+
+  ready.addEventListener("click", async () => {
+    if (turn !== undefined) await sendInput({ kind: "ready", turn, inputId: crypto.randomUUID() });
+  });
+
+  recovery.addEventListener("click", async () => {
+    if (!seat) return;
+    try {
+      const { code } = await request<{ code: string }>("/recovery", {}, seat.token);
+      recoveryLink.href = location.pathname + "#recovery=" + code;
+      recoveryLink.target = "_blank";
+      recoveryLink.hidden = false;
+    } catch (cause) {
+      showError(cause);
     }
   });
 }

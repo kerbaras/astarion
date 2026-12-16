@@ -31,9 +31,9 @@ async function hosted() {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     const request = async (path, body, token) => {
-      const result = await fetch(base + path, body && {
-        method: "POST", body: JSON.stringify(body),
-        headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) },
+      const result = await fetch(base + path, {
+        method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+        headers: { ...(body && { "content-type": "application/json" }), ...(token && { authorization: `Bearer ${token}` }) },
       });
       if (!result.ok) throw new Error(`${path}: HTTP ${result.status}`);
       return result.json();
@@ -54,7 +54,7 @@ async function hosted() {
     let cursor = 1, rollCursor = 0;
     async function read(turn) {
       for (let attempt = 0; attempt < 100; attempt++) {
-        const state = await request(`${table}?after=${cursor}&afterRoll=${rollCursor}`);
+        const state = await request(`${table}?after=${cursor}&afterRoll=${rollCursor}`, undefined, hostToken);
         if (state.turn === turn && state.phase === "waiting") {
           console.log(`GET /games/<id> → HTTP 200 · turno ${turn}`);
           for (const { text } of state.narration) console.log(`DM> ${text}`);

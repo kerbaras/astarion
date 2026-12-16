@@ -71,10 +71,10 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
       console.log(`HTTP ${status} ${JSON.stringify(visibleData)}`);
       return data;
     }
-    const response = await fetch(base + path, input && {
-      method: "POST",
-      body: JSON.stringify(input),
-      headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) },
+    const response = await fetch(base + path, {
+      method: input ? "POST" : "GET",
+      body: input && JSON.stringify(input),
+      headers: { ...(input && { "content-type": "application/json" }), ...(token && { authorization: `Bearer ${token}` }) },
     });
     assert.equal(response.status, status, path);
     return path === "/" ? response.text() : response.json();
@@ -86,7 +86,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
       gameId,
       join: (name: string, job: string, status = 201, gender?: string) =>
         request(path + "/join", status, { name, job, ...(gender && { gender }) }),
-      state: (after = 0, afterRoll = 0) => request(path + `?after=${after}&afterRoll=${afterRoll}`, 200),
+      state: (after = 0, afterRoll = 0) => request(path + `?after=${after}&afterRoll=${afterRoll}`, 200, undefined, hostToken),
       act: (turn: number, text: string, token?: string, status = 202) =>
         request(path + "/actions", status, { turn, text }, token),
     };
@@ -117,8 +117,15 @@ test("typed table: NFC names and authenticated, single-use seat recovery survive
   assert.equal((await fetch(initial.base + path)).status, 401);
   assert.deepEqual(await initial.request(path + "/lobby", 200), { phase: "lobby" });
   await initial.request(path + "/recovery", 401, {}, "José");
-  const { code } = await initial.request(path + "/recovery", 201, {}, seated.token);
+  const expired = await initial.request(path + "/recovery", 201, {}, seated.token);
   await initial.stop();
+  const db = new DatabaseSync(join(dataDir, `${game.gameId}.sqlite`));
+  db.exec("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.recovery[0][1].expires', 1)");
+  db.close();
+  const second = await setup(t, model, 10_000, undefined, false, dataDir);
+  await second.request(path + "/recover", 401, { code: expired.code });
+  const { code } = await second.request(path + "/recovery", 201, {}, seated.token);
+  await second.stop();
   const resumed = await setup(t, model, 10_000, undefined, false, dataDir);
   const restored = await resumed.request(path + "/recover", 200, { code });
   assert.equal(restored.playerId, seated.playerId);
@@ -135,7 +142,7 @@ test("typed table: accepted input is confirmed once, readiness can pass, and que
   const { base, create, request } = await setup(t, {
     async generate(_system, messages) {
       rounds.push(JSON.parse((messages[0] as { text: string }).text).actions);
-      return { text: "El bosque guarda silencio." };
+      return { text: "[[hero_1]] escucha en silencio." };
     },
   }, 10_000);
   const game = await create(2);
@@ -249,17 +256,18 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.equal(joined.status, 201);
   const { token } = await joined.json();
   assert.equal((await player("/join", password, { name: "Luz", job: "sanador" })).status, 201);
-  const state = await player("?after=0", password);
+  assert.equal((await player("?after=0", password)).status, 401);
+  const state = await player("?after=0", password, undefined, token);
   assert.equal(state.status, 200);
   assert.deepEqual((await state.json()).party.map(({ name }: { name: string }) => name), ["Mira", "Luz"]);
   assert.equal((await player("/actions", undefined, { turn: 1, text: "Escucho." }, token)).status, 401);
   assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." })).status, 401);
   assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." }, token)).status, 202);
   assert.deepEqual(audit.filter(({ event }) => event === "request").map(({ route, status }) => [route, status]), [
-    ["state", 404], ["join", 201], ["join", 201], ["state", 200], ["actions", 401], ["actions", 202],
+    ["state", 404], ["join", 201], ["join", 201], ["state", 401], ["state", 200], ["actions", 401], ["actions", 202],
   ]);
   assert.doesNotMatch(JSON.stringify(audit), new RegExp(`${password}|${hostToken}|${token}`));
-  const waiting = await player("?after=1", password);
+  const waiting = await player("?after=1", password, undefined, token);
   assert.equal(waiting.status, 200);
   const view = await waiting.json();
   assert.equal(view.phase, "waiting");
@@ -268,7 +276,7 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.ok(view.deadline > Date.now());
   assert.equal(view.actionCursor, 1);
   assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor }]);
-  assert.deepEqual((await (await player("?afterAction=1", password)).json()).actions, []);
+  assert.deepEqual((await (await player("?afterAction=1", password, undefined, token)).json()).actions, []);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
@@ -303,10 +311,13 @@ test("hosted canon replays from SQLite and the same players can continue after r
 
   const restarted = await setup(t, model, 15_000, undefined, false, dataDir);
   const path = `/games/${game.gameId}`;
-  assert.deepEqual(await restarted.request(path, 200), before);
+  assert.deepEqual(await restarted.request(path, 200, undefined, hostToken), {
+    ...before,
+    readiness: before.readiness.map((seat: object) => ({ ...seat, present: false })),
+  });
   await restarted.request(path + "/actions", 409, { turn: 2, text: "Repito." }, first.token);
   await restarted.request(path + "/actions", 202, { turn: 2, text: "Espero." }, second.token);
-  const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 3);
+  const after = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 3);
   assert.equal(after.phase, "waiting");
   await restarted.stop();
 });
@@ -384,7 +395,7 @@ for (const [scenario, committed, legacy, withoutTranscript] of [
       return { text: "[[hero_1]] y [[hero_2]] llegan al calabozo." };
     } }, 15_000, undefined, false, crashDir);
     const path = `/games/${game.gameId}?after=${before.cursor}`;
-    const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 2);
+    const after = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
     assert.deepEqual(resumedActions, committed ? [] : [actions, actions]);
     assert.equal(after.phase, "waiting");
     assert.equal(after.rollCursor, before.rollCursor + 1);
@@ -398,7 +409,7 @@ for (const [scenario, committed, legacy, withoutTranscript] of [
     if (withoutTranscript) {
       const reopened = await setup(t, { async generate() { throw new Error("Unexpected model call"); } },
         15_000, undefined, false, crashDir);
-      assert.deepEqual((await reopened.request(path, 200)).actions, transcript);
+      assert.deepEqual((await reopened.request(path, 200, undefined, hostToken)).actions, transcript);
       await reopened.stop();
     }
   });
@@ -547,7 +558,10 @@ test("an idle player cannot block an exploration round", async (t) => {
   const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
-  assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor }]);
+  assert.deepEqual(resolved.narration, [
+    { cursor: 2, turn: 1, kind: "table", text: "Se agotó el tiempo de exploración. Sin respuesta: Irma.", seq: resolved.rollCursor },
+    { cursor: 3, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor },
+  ]);
   assert.deepEqual(resolved.actions, [{ playerId: active.playerId, text: "Busco huellas.", afterNarration: 1, afterRoll: 7 }]);
 });
 
@@ -1898,7 +1912,7 @@ test("the hosted seed-44 victory tells the T18 rewards and faction consequence",
   db.close();
 
   const { request } = await setup(t, model, 2_000, undefined, false, dataDir, 44);
-  const state = await poll(() => request(`/games/${game.gameId}`, 200), ({ phase }) => phase === "finished");
+  const state = await poll(() => request(`/games/${game.gameId}`, 200, undefined, hostToken), ({ phase }) => phase === "finished");
   assert.equal(state.turn, 18);
   assert.equal(state.sceneId, "gate");
   assert.deepEqual(state.party.map(({ xp, inventory }: { xp: number; inventory: { coins: number } }) =>
@@ -1954,7 +1968,7 @@ test("Push seed 43 T8: a coordinated three-hero door push rolls with Ayuda", asy
 });
 
 test("a hosted hero with manual rolls answers the DM's roll request with /tirar", async (t) => {
-  const { create, audit } = await setup(t, {
+  const { create, audit, request } = await setup(t, {
     async generate(_system, messages) {
       const { canon, actions, player, playerInput } = JSON.parse((messages[0] as { text: string }).text);
       const toolCount = messages.filter(({ role }) => role === "tool").length;
@@ -1986,6 +2000,11 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.match(asked.narration.at(-1).text, /tirá .*roll\(1d20.*\/tirar/);
   assert.match(asked.pendingRolls[0].instructions, /Respondé \/tirar con el total/);
   assert.ok(!asked.narration.some(({ turn, text }: { turn: number; text: string }) => turn === 3 && /¿Qué hacés/.test(text)));
+  const rollId = asked.pendingRolls[0].rollId;
+  const rollPath = `/games/${game.gameId}/messages`;
+  const rejected = await request(rollPath, 400, { kind: "roll", turn: 3, inputId: "bad-roll", rollId, answer: "25" }, current.token);
+  assert.match(rejected.error, /Esa tirada no vale/);
+  assert.equal((await game.state()).pendingRolls[0].rollId, rollId);
   await game.act(3, "/tirar 25", current.token);
   const corrected = await poll(() => game.state(), ({ turn }) => turn === 4);
   assert.equal(corrected.phase, "waiting");
@@ -1993,12 +2012,14 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.equal(corrected.pendingRolls.length, 1);
   assert.match(corrected.narration.at(-1).text, /Esa tirada no vale/);
   const modifier = asked.party.find(({ id }: { id: string }) => id === current.playerId).stats.FUE;
-  await game.act(4, `/tirar ${12 + modifier}`, current.token);
+  const input = { kind: "roll", turn: 4, inputId: "accepted-roll", rollId, answer: String(12 + modifier) };
+  const receipt = await request(rollPath, 202, input, current.token);
   const answered = await poll(() => game.state(0, corrected.rollCursor), ({ turn }) => turn === 5);
   assert.deepEqual(answered.pendingRolls, []);
   assert.equal(answered.rollResults.length, 1);
   assert.match(answered.rollResults[0].text, / · Prueba de FUE: 1d20: 12.* vs CD 12 → éxito$/);
   assert.ok(answered.rollResults[0].seq > asked.rollCursor);
+  assert.deepEqual(await request(rollPath, 202, input, current.token), receipt);
   assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),
     JSON.stringify(audit.filter(({ event }) => event === "tool")));
 });

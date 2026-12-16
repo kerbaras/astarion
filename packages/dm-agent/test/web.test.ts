@@ -29,9 +29,10 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
     window: { setTimeout: (poll: () => void) => scheduled.push(poll) },
     AbortSignal,
     Date: { now },
+    URLSearchParams,
     async fetch(url: string) {
       const path = url.slice("/games/example".length);
-      const state = states.get(path.replace(/&afterAction=0$/, ""));
+      const state = states.get(path) ?? states.get(path === "/lobby" ? "?after=0" : path.replace(/&afterAction=0$/, ""));
       return { ok: !!state, json: async () => state ?? { error: "Unexpected state request: " + url } };
     },
   });
@@ -54,6 +55,7 @@ const idle = {
   phase: "waiting", turn: 1, eligible: ["hero_1"], submitted: [], actions: [], actionCursor: 0, pendingRolls: [], deadline: null,
   party: [{ id: "hero_1", name: "Tomás" }], combat: { monsters: [], currentActor: null },
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
+  readiness: [{ playerId: "hero_1", ready: false, present: true }],
 };
 
 test("typed table: a returning seat renders server-confirmed readiness, actions and deadline without duplicates", async () => {
@@ -67,7 +69,7 @@ test("typed table: a returning seat renders server-confirmed readiness, actions 
   };
   const { readiness, log, poll, elements } = await openGame(new Map([
     ["?after=0", state], ["?after=0&afterRoll=0", state],
-    ["?after=0&afterRoll=0&afterAction=0", state], ["?after=0&afterRoll=4&afterAction=1", state],
+    ["?after=0&afterRoll=0&afterAction=0", state], ["?after=0&afterRoll=4&afterAction=1", { ...state, actions: [] }],
   ]));
   assert.match(readiness.textContent, /Tomás.*Luz/);
   assert.match(elements.get("#countdown")!.textContent, /0:\d\d/);
@@ -89,10 +91,12 @@ test("both seats see Nerea's accepted line, who is still needed, and the turn de
   const opening = {
     ...idle, eligible: ["hero_1", "hero_2"],
     party: [{ id: "hero_1", name: "Nerea" }, { id: "hero_2", name: "Facu" }],
+    readiness: [...idle.readiness, { playerId: "hero_2", ready: false, present: true }],
     deadline: null,
   };
   const waiting = {
     ...opening, deadline: now + 90_000, submitted: ["hero_1"],
+    readiness: [{ playerId: "hero_1", ready: true, present: true }, opening.readiness[1]],
     actionCursor: 1, actions: [{ playerId: "hero_1", text, afterNarration: 0, afterRoll: 4 }],
   };
   const states = new Map<string, object>([["?after=0", opening], ["?after=0&afterRoll=0", opening]]);
