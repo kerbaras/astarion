@@ -1617,6 +1617,27 @@ test("Luli gets her recorded spell list immediately in a shared exploration roun
   assert.equal(narrator.prompts.length, 0);
 });
 
+test("shared status reports don't hide an opening charge the brain omitted", async () => {
+  using log = guerrerosAtTheQueen();
+  const brain = new Script([
+    { calls: [
+      { id: "tomas-status", name: "report_status", args: { heroId: "tomas", fields: ["hp"] } },
+      { id: "beto-status", name: "report_status", args: { heroId: "beto", fields: ["hp"] } },
+    ] },
+    say(""),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ actions: [
+      { playerId: "tomas", text: "Cargo contra la Reina Druida. Decime cuánta vida tengo." },
+      { playerId: "beto", text: "Decime cuánta vida tengo." },
+    ] });
+  assert.match(narration, /Tomás, tenés \d+ de \d+ puntos de vida/u);
+  assert.match(narration, /Beto, tenés \d+ de \d+ puntos de vida/u);
+  assert.ok(resolvedRule(log, "attack"));
+  assert.match(narration, /El enfrentamiento estalla/u);
+});
+
 test("a paraphrased status question and a declared attack deliver both the grounded answer and the action", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo");
   const [{ mp, maxMp }] = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party;

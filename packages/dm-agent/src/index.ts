@@ -633,7 +633,7 @@ export class DmAgent {
     let monsterAttackAttempted = false;
     let lookedUpCanon = false;
     let proposedAction = false;
-    const statusOnly = (draft?: string) => reports.size > 0 && !proposedAction
+    const statusOnly = (draft?: string) => reports.size > 0 && !proposedAction && !openingResultsReady
       && (!actions || (!draft?.trim() && actingPlayers.every((id) => reports.has(id))));
     const reportStatus = (call: ToolCall) => observeTool(call, (): ToolResult => {
       const parsed = statusReportSchema.safeParse(call.args);
@@ -1101,9 +1101,9 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
     };
     for (let round = 0; round <= toolRounds; round++) {
       if (round === toolRounds) {
-        if (statusOnly()) return "";
         await prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) resolveOpening();
+        if (statusOnly()) return "";
       }
       if (turn.deferClosingNarration && this.#beat(replay(this.canon.read()))?.terminal) return completeTurn("");
       const narrationOnly = openingResultsReady || round === toolRounds;
@@ -1203,7 +1203,6 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         }
         continue;
       }
-      if (statusOnly(reply.text)) return "";
       if (!narrationOnly) {
         await prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) {
@@ -1211,6 +1210,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           continue;
         }
       }
+      if (statusOnly(reply.text)) return "";
       if (managedMonster) {
         settleMonsterTurn(/\?/.test(reply.text ?? ""));
         if (narrationOnly && !records.length) return completeTurn("");
