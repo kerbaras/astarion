@@ -104,6 +104,35 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   throw new Error("Game state did not advance");
 }
 
+test("runtime 2 includes declarations posted over HTTP after all seats have spoken in the same plan", async (t) => {
+  const plans: { inputs: { seat: string; text: string }[] }[] = [];
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "" };
+      plans.push(JSON.parse((messages[0] as { text: string }).text));
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] };
+    },
+  };
+  const { request } = await setup(t, model);
+  const { gameId } = await request("/games", 201, { size: 3, runtime: 2 }, hostToken);
+  const path = `/games/${gameId}`;
+  const noa = await request(path + "/join", 201, { name: "Noa", job: "sanador" });
+  const ivo = await request(path + "/join", 201, { name: "Ivo", job: "mago" });
+  const mara = await request(path + "/join", 201, { name: "Mara", job: "guerrero" });
+  const posts = [
+    [noa, "¡Bueno, que no se entere ni el agua!"],
+    [ivo, "¡Che, pará!"],
+    [mara, "Busco el pasador de bronce junto a la compuerta lateral, sin hacer sonar la cadena."],
+    [ivo, "¿Vieron algún mensajero para escoltar o una carta para entregar?"],
+    [noa, "Reviso el mecanismo de la compuerta lateral."],
+  ] as const;
+  for (const [index, [seat, text]] of posts.entries()) {
+    await request(path + "/messages", 202, { turn: 1, kind: "action", inputId: `post-${index}`, text }, seat.token);
+  }
+  await poll(() => request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
+  assert.deepEqual(plans[0].inputs.map(({ seat, text }) => [seat, text]), posts.map(([seat, text]) => [seat.playerId, text]));
+});
+
 test("typed table: NFC names and authenticated, single-use seat recovery survive a host restart", async (t) => {
   const model: DmModel = { async generate() { throw new Error("A lobby must not call the model"); } };
   const dataDir = tempGameDir();

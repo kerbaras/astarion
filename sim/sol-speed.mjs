@@ -191,7 +191,7 @@ async function run([id, provider, version, effort, tier, budget], out) {
         // Client polling reads the database inside the same process; exclude it from measured canon work.
         nesting++;
         const got = await http(`${path}?after=${state.cursor}`, undefined, hostToken).finally(() => nesting--);
-        if (got.phase !== "resolving") {
+        if (got.phase !== "resolving" && !got.settling) {
           active.narration = got.narration;
           state = got;
           break;
