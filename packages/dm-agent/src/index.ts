@@ -496,14 +496,19 @@ export class DmAgent {
     }
   }
 
-  async turn(turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void): Promise<string> {
+  async turn(
+    turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void, onRecapAnchor?: (seq: number) => void,
+  ): Promise<string> {
     const observability = this.model.observability;
+    const play = () => this.#playTurn(turn, trace, onNarrationRepair, onRecapAnchor);
     return observability
-      ? observability.turn(this.context.sessionId, turn, () => this.#playTurn(turn, trace, onNarrationRepair))
-      : this.#playTurn(turn, trace, onNarrationRepair);
+      ? observability.turn(this.context.sessionId, turn, play)
+      : play();
   }
 
-  async #playTurn(turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void): Promise<string> {
+  async #playTurn(
+    turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void, onRecapAnchor?: (seq: number) => void,
+  ): Promise<string> {
     const d20Turn = usesD20(this.ruleset) && "playerId" in turn ? turn : undefined;
     this.#rollers = d20Turn?.manualRolls ? [d20Turn.playerId] : [];
     const answered = d20Turn && this.#answerRoll(d20Turn);
@@ -759,6 +764,7 @@ export class DmAgent {
         }
       }
       if (managedActor && combatNow().combat.currentActor === managedActor) {
+        onRecapAnchor?.(this.canon.read().at(-1)?.seq ?? 0);
         const call: ToolCall = { id: "auto-next-turn", name: "next_turn", args: {} };
         const result = this.#execute(call, confirmedDeath);
         trace?.(call, result);

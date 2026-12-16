@@ -8,6 +8,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { DmModel } from "../src/index.js";
 import { createGameServer } from "../src/serve.js";
 
@@ -1259,6 +1261,54 @@ test("initiative accepts only the current hero and the DM takes monster turns", 
   assert.equal(finished.combat.currentActor, current.playerId);
   assert.ok(finished.narration.every(({ kind }: { kind: string }) => kind === "table"));
   assert.match(finished.narration.at(-1).text, /inactividad/);
+});
+
+test("the hosted combat recap precedes the next combatant's recorded death save", async (t) => {
+  const { create, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const prompt = (messages[0] as { text: string }).text;
+      if (!prompt.startsWith("{")) return { text: "La tensión aumenta." };
+      const { actions, player } = JSON.parse(prompt);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+      ] };
+      if (player?.id === "hero_2" && messages.length === 1) return { calls: [
+        { id: "check", name: "request_check", args: { playerId: "hero_2", skill: "percibir", dc: 12, reason: "Examinar la sala" } },
+      ] };
+      return { text: "La tensión aumenta." };
+    },
+  }, 15_000);
+  const game = await create(2);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  await game.act(1, "Viajo al calabozo.", tomas.token);
+  await game.act(1, "Sigo a Tomás.", lena.token);
+  const opening = await poll(() => game.state(), ({ turn, phase }) => turn === 2 || phase === "finished");
+  assert.equal(opening.phase, "waiting", JSON.stringify(opening.narration));
+  assert.equal(opening.turnOrder.current.id, lena.playerId);
+  assert.equal(opening.turnOrder.next.id, tomas.playerId);
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const sheet = characterSheetSchema.parse(log.project().party.get(tomas.playerId)?.sheet);
+    log.record({ type: "set_sheet", playerId: tomas.playerId, sheet: { ...sheet, hp: 0, caido: true } },
+      { sessionId: game.gameId, actor: "setup" });
+  } finally {
+    log.close();
+  }
+
+  await game.act(2, "Examino la sala.", lena.token);
+  const resolved = await poll(() => game.state(opening.cursor, opening.rollCursor),
+    ({ turn, phase }) => turn === 3 || phase === "finished");
+  const recap = resolved.narration.find(({ playerId }: { playerId: string }) => playerId === lena.playerId);
+  const ownRoll = resolved.rollResults.find(({ text }: { text: string }) => text.startsWith("Lena · Prueba"));
+  const deathSave = resolved.rollResults.find(({ text }: { text: string }) => text.startsWith("Tomás · Salvación contra la muerte"));
+  assert.ok(recap && ownRoll && deathSave, JSON.stringify({ narration: resolved.narration, rolls: resolved.rollResults }));
+  assert.ok(ownRoll.seq <= recap.seq && recap.seq < deathSave.seq,
+    `Expected Lena's roll (${ownRoll.seq}) ≤ her recap (${recap.seq}) < Tomás's death save (${deathSave.seq})`);
+  const reloaded = await game.state();
+  assert.deepEqual(reloaded.narration.slice(opening.cursor), resolved.narration);
+  assert.deepEqual(reloaded.rollResults.filter(({ seq }: { seq: number }) => seq > opening.rollCursor), resolved.rollResults);
 });
 
 test("join capitalizes lowercase character names, stores optional gender, and resolves opening markup in Spanish", async (t) => {
