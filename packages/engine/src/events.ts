@@ -109,7 +109,10 @@ const enterScene = z.strictObject({ ...sceneScope, routeId: idSchema.optional() 
 const exitScene = z.strictObject(sceneScope);
 const transitionFeature = z.strictObject({ ...sceneScope, featureId: idSchema, transitionId: idSchema });
 const localMoveFields = { ...sceneScope, actorId: idSchema };
-const stepLocal = z.strictObject({ ...localMoveFields, action: z.literal("step"), targetZone: zoneIdSchema, targetId: idSchema.optional() });
+const stepLocal = z.strictObject({
+  ...localMoveFields, action: z.literal("step"), targetZone: zoneIdSchema,
+  targetId: idSchema.optional(), reposition: z.literal(true).optional(),
+});
 const standLocal = z.strictObject({ ...localMoveFields, action: z.literal("stand_up") });
 const localMove = z.discriminatedUnion("action", [stepLocal, standLocal]);
 const travel = z.strictObject({ ...sceneScope, routeId: idSchema, actorIds: recipients });

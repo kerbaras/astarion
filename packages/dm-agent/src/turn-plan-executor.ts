@@ -784,13 +784,14 @@ function adjudicateIntent(
           const committed = recordIdempotent.previous(intent.id, "move-local");
           const step = committed?.type === "local_moved" && committed.payload.action === "step" ? committed.payload : undefined;
           const targetZone = step?.targetZone ?? (engage ? "cuerpo_a_cuerpo" : intent.zone ?? nextBand);
-          if (!committed && action === "step" && targetZone === currentZone && (target || !inCombat)) {
-            if (target && actor.sheet.conditions.some(({ kind }) => kind === "derribado" || kind === "aturdido")) {
-              return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
-            }
-            if (combat && combat.actor !== intent.actor) {
-              return { result: reject(intent, "invalid_timing", "No es su turno de moverse.", state, sessionId) };
-            }
+          const sameBand = !committed && action === "step" && targetZone === currentZone;
+          if (sameBand && target && actor.sheet.conditions.some(({ kind }) => kind === "derribado" || kind === "aturdido")) {
+            return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
+          }
+          if (sameBand && target && combat && combat.actor !== intent.actor) {
+            return { result: reject(intent, "invalid_timing", "No es su turno de moverse.", state, sessionId) };
+          }
+          if (sameBand && !inCombat) {
             return {
               result: {
                 intentId: intent.id,
@@ -805,6 +806,7 @@ function adjudicateIntent(
             };
           }
           const engagementTarget = step ? step.targetId : engage ? target?.sheet.id : undefined;
+          const reposition = step ? step.reposition : sameBand && inCombat && target;
           const command: Command = action === "stand_up"
             ? {
               type: "move_local",
@@ -820,6 +822,7 @@ function adjudicateIntent(
               action: "step",
               targetZone,
               ...(engagementTarget && { targetId: engagementTarget }),
+              ...(reposition && { reposition: true }),
               cause: { sourceId: intent.actor },
             };
           const event = recordIdempotent(command, intent.id, "move-local");
@@ -832,7 +835,7 @@ function adjudicateIntent(
               eventSeqs: [event.seq],
               summary: action !== "stand_up" && target
                 ? `${actor.sheet.name} ${engagementTarget ? "se traba cuerpo a cuerpo con" : target.actorKind === actor.actorKind && targetZone === anchorZone
-                  ? "se coloca junto a" : "avanza un tramo hacia"} ${target.sheet.name}.`
+                  ? "se coloca junto a" : reposition ? "se coloca en dirección a" : "avanza un tramo hacia"} ${target.sheet.name}.`
                 : undefined,
               spentAction: false,
             },

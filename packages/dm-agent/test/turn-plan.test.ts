@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { CURRENT_RUNTIME_VERSION, inspirationBalance, LEGACY_RUNTIME_VERSION, projectScene, replay, resumeRule } from "@astarion/engine";
-import type { CanonEvent } from "@astarion/engine";
+import type { CanonEvent, Command } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -1391,6 +1391,33 @@ test("combat positioning beside an ally does not engage and leaves the declared 
   assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
   assert.equal(rules("dodge").length, 1);
   assert.ok(!state().sceneWorld?.actions.get(ctx.sessionId)?.engagements.has(actor));
+});
+
+test("same-band positioning beside an ally spends movement before an out-of-range melee attack", (t) => {
+  const { store, ctx, state, combat, rules } = combatTable(t);
+  const record = (command: Command) => store.record(command, ctx);
+  openEncounter(state, ctx.sessionId, ["guard"], record);
+  advanceCombat(state, ctx.sessionId, record);
+  const actor = combat()!.actor!;
+  const ally = actor === "ana" ? "bea" : "ana";
+  const start = state();
+  const fight = start.sceneWorld!.actions.get(ctx.sessionId)!;
+  for (const id of [actor, ally]) assert.equal(fight.positions.get(id) ?? start.party.get(id)?.sheet.zone, "cerca");
+  assert.equal(fight.positions.get("guard") ?? fight.monsters.get("guard")?.zone, "cuerpo_a_cuerpo");
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: actor, text: "Me pongo junto a mi aliada y ataco al Sereno" }],
+    intents: [
+      { id: "step", actor, kind: "move_local", targetId: ally, span: "Me pongo junto a mi aliada" },
+      { id: "attack", actor, kind: "attack", targetId: "guard", span: "ataco al Sereno", dependsOn: ["step"] },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status, rejection }) => [status, rejection?.code]), [
+    ["applied", undefined], ["rejected", "out_of_range"],
+  ]);
+  assert.deepEqual(store.read().filter(({ seq }) => seq > start.seq).filter((event) => event.type === "local_moved")
+    .flatMap(({ payload }) => payload.action === "step" ? [[payload.actorId, payload.targetZone]] : []), [[actor, "cerca"]]);
+  assert.equal(rules("act").length, 0);
 });
 
 test("a step toward a distant enemy moves one band without engaging", (t) => {

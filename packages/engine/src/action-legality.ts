@@ -220,6 +220,16 @@ export function applyLocalMove(state: Projection, event: Extract<SceneEvent, { t
   const actor = ready(state, sessionId, payload.actorId, "move");
   const local = localActions(state, sessionId);
   const combat = state.sessions.get(sessionId)?.combat;
+  if (payload.action === "step" && payload.reposition) {
+    if (!combat || payload.targetId || payload.targetZone !== actor.sheet.zone) {
+      throw new Error("Repositioning requires stepping within the same zone without engaging in combat");
+    }
+    if (actor.sheet.conditions.some(({ kind }) => kind === "derribado" || kind === "aturdido")) {
+      throw new Error("An incapacitated combatant cannot reposition");
+    }
+    local.moved = true;
+    return;
+  }
   const target = payload.action === "step" && payload.targetId ? activeTarget(state, sessionId, payload.targetId) : undefined;
   if (target && (!combat || target.actorKind === actor.actorKind || isActorIncapacitated(target))) {
     throw new Error("Engagement requires an active enemy in combat");
