@@ -164,6 +164,16 @@ function openingPhrase(text: string) {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
 }
 
+function narratesOpeningRefusal(text: string, actor: string) {
+  const prose = text.replace(/«[^»]*»|“[^”]*”|"[^"]*"|—[^—\r\n]*—/gu, "");
+  const subject = `${openingPhrase(actor)} `;
+  return prose.split(/(?<=[.!?…;])\s+|\n+/u).some((clause) => {
+    const line = openingPhrase(clause).replace(/^(?:mientras tanto|sin embargo|aun asi|por su parte),\s*/u, "");
+    return line.startsWith(subject)
+      && /^(?:no (?:logra|logro|consigue|consiguio|puede|pudo)\s+|(?:falla|fallo) al\s+)/u.test(line.slice(subject.length));
+  });
+}
+
 const fight = "(?:el\\s+|la\\s+|un\\s+|una\\s+)?(?:combate|pelea|enfrentamiento|batalla)";
 const startsFight = "(?:inici|arranc|comienz|comenz|empiez|empez)(?:a|an|as|amos|e|en|es|emos|o|aron|aba|aban|ando)";
 const fightBegan = "ha(?:n)?\\s+(?:iniciado|arrancado|comenzado|empezado|estallado)";
@@ -629,7 +639,6 @@ export class DmAgent {
     const answersCombatQuestion = () => Boolean(this.model.narrator) && narratesCombat() && !managedMonster
       && (lookedUpCanon || resolvedSocialCheck()
         || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
-    const recapOpeningRefusals = () => openingRefusals.size > 0 && answersCombatQuestion();
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
       if (call.name === "look_up" && result.ok) lookedUpCanon = true;
@@ -744,8 +753,10 @@ export class DmAgent {
           if (combatNarration || travel || recoveryBeforeInitiative) lines[record] = text;
         }
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
-        const refusals = strictRecap || recapOpeningRefusals() || !keptDraft
-          ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
+        const refusals = strictRecap || !keptDraft || answersCombatQuestion()
+          ? [...openingRefusals].map(nameOf)
+            .filter((name) => !keptDraft || !narratesOpeningRefusal(narration, name))
+            .map((name) => `${name} no logra llevar a cabo la maniobra.`) : [];
         narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
@@ -1082,10 +1093,9 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const narrationOnly = openingResultsReady || round === toolRounds;
       if (narrationOnly && !managedMonster && this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (narrationOnly) {
-        messages.push({
-          role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas."
-            + (recapOpeningRefusals() ? " La mesa anuncia las maniobras rechazadas en la apertura; no repitas esos rechazos." : ""),
-        });
+        messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas."
+          + (openingRefusals.size && answersCombatQuestion()
+            ? " Para una maniobra rechazada en la apertura, empezá la frase con la referencia al héroe y «no logra», y contá qué no pudo hacer." : "") });
       }
       let reply = narrationOnly && !managedMonster
         ? await narrate(system, messages)

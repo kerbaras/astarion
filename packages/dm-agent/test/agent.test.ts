@@ -2249,12 +2249,21 @@ test("an opening refusal is still reported when only atmosphere survives the rec
   assert.equal(narration.match(/no logra/gu)?.length, 1);
 });
 
-test("a shared opening keeps both an NPC's social-check reply and a rejected maneuver", async () => {
+test("a shared opening keeps both an NPC's social-check reply and one refusal", async (t) => {
+  await t.test("draft omits the refusal", () => sharedOpeningWithSocialReply(
+    "[[tomas]] espera junto a las raíces.", /Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u,
+  ));
+  await t.test("draft already narrates the refusal", () => sharedOpeningWithSocialReply(
+    "[[tomas]] no consigue encender las raíces húmedas.", /Tomás no consigue encender las raíces húmedas\./u,
+  ));
+});
+
+async function sharedOpeningWithSocialReply(openingDraft: string, expectedRefusal: RegExp) {
   using log = guerrerosAtTheQueen(0, 43);
   const brain = new Script([
     call("request_check", { playerId: "beto", skill: "persuadir", dc: 12, reason: "Que Reina Druida diga por qué pelea" }),
     refusedOpening, say(""),
-    say("[[tomas]] espera junto a las raíces. [[queen]] le responde a [[beto]]: «protejo a quienes viven en el bosque»."),
+    say(`${openingDraft} [[queen]] le responde a [[beto]]: «protejo a quienes viven en el bosque».`),
   ]);
   const narrator = new Script([say("las ramas crujen.")]);
   const results: [string, boolean][] = [];
@@ -2264,8 +2273,9 @@ test("a shared opening keeps both an NPC's social-check reply and a rejected man
   assert.deepEqual(results, [["request_check", true], ["start_combat", true], ["improvise", false], ["next_turn", true]]);
   assert.match(JSON.stringify(resolvedRule(log, "check")?.payload), /"success":true/u);
   assert.match(narration, /Reina Druida le responde a Beto: «protejo a quienes viven en el bosque»/iu);
-  assert.match(narration, /Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u);
-});
+  assert.match(narration, expectedRefusal);
+  assert.equal(narration.match(/Tomás no (?:logra|consigue)/gu)?.length, 1, narration);
+}
 
 test("a refused opening improvisation has an in-story fallback when the draft echoes boilerplate", async () => {
   using log = guerrerosAtTheQueen();
