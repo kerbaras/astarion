@@ -547,7 +547,7 @@ export function buildSceneOutcome(params: {
       }
       if (event?.type !== "npc_utterance") continue;
       const { npcId, response } = event.payload;
-      if (response?.kind !== "acknowledge") substantiveNpcs.add(npcId);
+      if (response?.kind === "deal") substantiveNpcs.add(npcId);
       if (response?.kind !== "answer" && response?.kind !== "known" && response?.kind !== "identity"
         && response?.kind !== "agenda" && response?.kind !== "fear") continue;
       const questions = answers.get(npcId) ?? new Set<string>();

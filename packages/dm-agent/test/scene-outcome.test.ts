@@ -2086,14 +2086,24 @@ test("stock cues (Ya está acordado, spotlight cue, Recuerdan el trato) do not a
   ]);
   assert.doesNotMatch(renderSceneOutcome(combined.outcome), /Ya está acordado/u);
 
-  // Standalone acknowledge never uses literal "Ya está acordado"
+  // Standalone acknowledge never uses literal "Ya está acordado" and does not replay initial offer.seal
+  campaign.kit.npcs[1].offers.at(-1)!.seal = "Solo te lo muestro en el patio.";
   const soloAck = play(store, ctx, 3, [
     { id: "ack2", kind: "talk", actor: "ana", span: "¿Sigue en pie?", npcId: "herbalist", dialogueKind: "acknowledge", offerId: "show" },
   ]);
-  assert.doesNotMatch(renderSceneOutcome(soloAck.outcome), /Ya está acordado/u);
+  assert.doesNotMatch(renderSceneOutcome(soloAck.outcome), /Ya está acordado|Solo te lo muestro/u);
+
+  // Acknowledge paired with an unrelated question to the same NPC keeps both beats
+  const ackPlusFear = play(store, ctx, 4, [
+    { id: "ack3", kind: "talk", actor: "ana", span: "¿Sigue en pie el trato?", npcId: "herbalist", dialogueKind: "acknowledge", offerId: "show" },
+    { id: "fear1", kind: "talk", actor: "bea", span: "¿A qué le tenés miedo?", npcId: "herbalist", dialogueKind: "fear" },
+  ]);
+  assert.equal(ackPlusFear.outcome.beats.length, 2);
+  assert.match(ackPlusFear.outcome.beats[0].fact, /Seguimos como quedamos/u);
+  assert.match(ackPlusFear.outcome.beats[1].fact, /fuego/iu);
 
   // Travel turn: no "Recuerdan el trato" callback, and exploration_turn_completed folds invitedId into invitation instead of spotlight beat
-  const travel = play(store, ctx, 4, [
+  const travel = play(store, ctx, 5, [
     { id: "w1", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" },
   ]);
   assert.ok(!travel.outcome.callbacks.some(({ fact }) => /Recuerdan el trato/u.test(fact)));
