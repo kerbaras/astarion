@@ -6,6 +6,7 @@ import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
 import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
+import { nextTurn } from "./turns.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
@@ -13,6 +14,8 @@ export type { CanonEvent, Command, EventContext, RuleRequest } from "./events.js
 export type { Projection } from "./projections.js";
 export type { RollRecord } from "./rolls.js";
 export type { JsonValue, Ruleset } from "./ruleset.js";
+export { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
+export type { Combat, TurnEntry } from "./turns.js";
 export { openRoll } from "./rolls.js";
 export { replay } from "./projections.js";
 
@@ -60,7 +63,15 @@ export function propose(
       case "grant_xp": return { ...envelope, type: "xp_granted", payload };
       case "set_quest": return { ...envelope, type: "quest_set", payload };
       case "set_scene": return { ...envelope, type: "scene_set", payload };
-      case "set_initiative": return { ...envelope, type: "initiative_set", payload };
+      case "start_combat": return { ...envelope, type: "combat_started", payload };
+      case "next_turn": {
+        const combat = state.sessions.get(context.sessionId)?.combat;
+        if (!combat) throw new Error("No combat in progress");
+        return { ...envelope, type: "turn_started", payload: nextTurn(combat) };
+      }
+      case "join_combat": return { ...envelope, type: "combatant_joined", payload };
+      case "leave_combat": return { ...envelope, type: "combatant_left", payload };
+      case "end_combat": return { ...envelope, type: "combat_ended", payload };
       case "declare_fact": return { ...envelope, type: "fact_declared", payload };
       case "resolve_rule": {
         const { type: _, ...rule } = command;

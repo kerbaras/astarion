@@ -1,4 +1,5 @@
-import type { CanonEvent, Command, Projection } from "@astarion/engine";
+import { joinCombat, startCombat } from "@astarion/engine";
+import type { CanonEvent, Combat, Command, Projection } from "@astarion/engine";
 import {
   characterSheetSchema, combatDistance, consumableIdSchema, createMonster, d20Ruleset, initiativeProposalSchema,
   monsterRankIdSchema, monsterSheetSchema, skillIdSchema, statIdSchema, WEAPONS, zoneIdSchema,
@@ -114,6 +115,7 @@ function updatedCombatants(outcome: D20Outcome): Combatant[] {
 
 function projectCombat(log: readonly CanonEvent[], sessionId: string) {
   let order: string[] = [];
+  let turns: Combat | null = null;
   const monsters = new Map<string, MonsterSheet>();
   let currentActor: string | null = null;
   let deathSave: Extract<D20Outcome, { kind: "turn_started" }>["deathSave"] = null;
@@ -129,6 +131,16 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
     if (event.sessionId !== sessionId) continue;
     if (event.type === "initiative_set") {
       order = event.payload.order;
+      continue;
+    }
+    if (event.type === "combat_started" || event.type === "combatant_joined") {
+      turns = event.type === "combat_started" ? startCombat(event.payload) : joinCombat(turns!, event.payload);
+      order = turns.order.map(({ id }) => id);
+      continue;
+    }
+    if (event.type === "combat_ended") {
+      turns = null;
+      order = [];
       continue;
     }
     if (event.type !== "rule_resolved") continue;
@@ -325,6 +337,58 @@ export function resolveD20Tool(
     }
     return killed;
   };
+  /**
+   * Advances the engine's turn order, taking out combatants who died since their last turn.
+   * A turn the engine started whose start_turn was never resolved is resumed instead of skipped.
+   */
+  const takeTurn = (): Combatant | null => {
+    const alive = (actor: Combatant) => actor.actorKind === "monster" ? actor.sheet.hp > 0 : !actor.sheet.deathSaves.dead;
+    if (!combat.order.some((id) => alive(combatant(id)))) return null;
+    const turns = state.sessions.get(sessionId)?.combat;
+    const started = turns?.order.find(({ id, active }) => active && id === turns.actor)?.id;
+    let pending = started && started !== combat.currentActor ? started : null;
+    for (;;) {
+      let id = pending;
+      pending = null;
+      if (!id) {
+        const turn = record({ type: "next_turn" });
+        if (turn.type !== "turn_started") throw new Error("Se esperaba un turno");
+        id = turn.payload.actor;
+      }
+      const actor = combatant(id);
+      if (alive(actor)) return actor;
+      record({ type: "leave_combat", id, reason: "dead" });
+    }
+  };
+  /** A fight saved before the turn machine has only its initiative order: start its engine turns at the current actor and round. */
+  const adoptLegacyCombat = () => {
+    let rolled: Extract<D20Outcome, { kind: "initiative_rolled" }> | undefined;
+    let round = 0;
+    let previous = -1;
+    for (const entry of log) {
+      if (entry.sessionId !== sessionId || entry.type !== "rule_resolved") continue;
+      const outcome = outcomeOf(entry);
+      if (outcome.kind === "initiative_rolled") {
+        rolled = outcome;
+        round = 0;
+        previous = -1;
+      } else if (outcome.kind === "turn_started") {
+        const index = combat.order.indexOf(outcome.actor.sheet.id);
+        if (!round || index <= previous) round++;
+        previous = index;
+      }
+    }
+    const totals = new Map(rolled?.entries.map(({ id, total }) => [id, total]));
+    record({
+      type: "start_combat",
+      order: combat.order.map((id) => {
+        const initiative = totals.get(id);
+        if (initiative === undefined) throw new Error(`No hay tirada de iniciativa para ${id}`);
+        return { id, initiative };
+      }),
+      ...(combat.currentActor && { resume: { actor: combat.currentActor, round } }),
+    });
+  };
   const finish = () => {
     if (!combat.order.length) return null;
     const outcome = [...combat.monsters.values()].every(({ hp }) => hp === 0) ? "party_won"
@@ -338,13 +402,15 @@ export function resolveD20Tool(
         record({ type: "set_inventory", playerId: id, itemId: coinItemId, quantity: coins + combat.monsters.size });
       }
     }
-    if (outcome) record({ type: "set_initiative", order: [] });
+    if (outcome) record({ type: "end_combat", reason: outcome });
     if (outcome === "party_won") {
       const ending = completedEnding(campaign, state, sessionId, [...combat.monsters.keys()]);
       if (ending) record({ type: "set_scene", sceneId: ending.id });
     }
     return outcome;
   };
+
+  if (active && !state.sessions.get(sessionId)?.combat) adoptLegacyCombat();
 
   let event: RuleEvent;
   switch (name) {
@@ -368,8 +434,9 @@ export function resolveD20Tool(
       });
       const initiative = outcomeOf(event);
       if (initiative.kind !== "initiative_rolled") throw new Error("Se esperaba la iniciativa");
-      record({ type: "set_initiative", order: initiative.order });
+      record({ type: "start_combat", order: initiative.entries.map(({ id, total }) => ({ id, initiative: total })) });
       if (opening) return { event, killed: [], ended: null };
+      record({ type: "next_turn" });
       const start = resolve({ kind: "start_turn", actor: roster.get(initiative.order[0])! });
       combat.order = initiative.order;
       for (const actor of actors) if (actor.actorKind === "monster") combat.monsters.set(actor.sheet.id, actor.sheet);
@@ -378,10 +445,7 @@ export function resolveD20Tool(
     case "next_turn": {
       combatTools.next_turn.schema.parse(input);
       if (!active) throw new Error("No hay combate activo");
-      const index = combat.currentActor ? combat.order.indexOf(combat.currentActor) : -1;
-      const next = Array.from({ length: combat.order.length },
-        (_, offset) => combatant(combat.order[(index + 1 + offset) % combat.order.length]))
-        .find((actor) => actor.actorKind === "monster" ? actor.sheet.hp > 0 : !actor.sheet.deathSaves.dead);
+      const next = takeTurn();
       if (!next) throw new Error("No hay otro turno disponible");
       event = resolve({ kind: "start_turn", actor: next });
       break;

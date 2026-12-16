@@ -4,6 +4,9 @@ import {
 import { z } from "zod";
 import { rollAnswerSchema, rollRequestSchema } from "./dice.js";
 import { drawSchema, seedSchema } from "./rng.js";
+import {
+  endCombatSchema, joinCombatSchema, leaveCombatSchema, nextTurnSchema, startCombatSchema, turnStartedSchema,
+} from "./turns.js";
 
 const envelope = {
   seq: z.int().positive(),
@@ -76,7 +79,11 @@ export const commandSchema = z.discriminatedUnion("type", [
   grantXp.extend({ type: z.literal("grant_xp") }),
   setQuest.extend({ type: z.literal("set_quest") }),
   setScene.extend({ type: z.literal("set_scene") }),
-  setInitiative.extend({ type: z.literal("set_initiative") }),
+  startCombatSchema.extend({ type: z.literal("start_combat") }),
+  nextTurnSchema.extend({ type: z.literal("next_turn") }),
+  joinCombatSchema.extend({ type: z.literal("join_combat") }),
+  leaveCombatSchema.extend({ type: z.literal("leave_combat") }),
+  endCombatSchema.extend({ type: z.literal("end_combat") }),
   declareFact.extend({ type: z.literal("declare_fact") }),
   resolveRule.extend({ type: z.literal("resolve_rule") }),
   answerRoll.extend({ type: z.literal("answer_roll") }),
@@ -100,7 +107,13 @@ export const eventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("xp_granted"), payload: grantXp }),
   z.strictObject({ ...envelope, type: z.literal("quest_set"), payload: setQuest }),
   z.strictObject({ ...envelope, type: z.literal("scene_set"), payload: setScene }),
+  // Logs recorded before the turn machine; no command produces it any more.
   z.strictObject({ ...envelope, type: z.literal("initiative_set"), payload: setInitiative }),
+  z.strictObject({ ...envelope, type: z.literal("combat_started"), payload: startCombatSchema }),
+  z.strictObject({ ...envelope, type: z.literal("turn_started"), payload: turnStartedSchema }),
+  z.strictObject({ ...envelope, type: z.literal("combatant_joined"), payload: joinCombatSchema }),
+  z.strictObject({ ...envelope, type: z.literal("combatant_left"), payload: leaveCombatSchema }),
+  z.strictObject({ ...envelope, type: z.literal("combat_ended"), payload: endCombatSchema }),
   z.strictObject({ ...envelope, type: z.literal("fact_declared"), payload: declareFact }),
   z.strictObject({
     ...envelope, type: z.literal("rule_resolved"), payload: resolveRule.extend({ outcome: safeJson }),
