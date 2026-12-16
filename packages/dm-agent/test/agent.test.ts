@@ -357,6 +357,23 @@ test("successive pacing rounds can both require the same origin correction", asy
     /^El grupo sigue en Encrucijada\..*sendero.*queda al sur/iu);
 });
 
+test("successive origin corrections cannot repeat the same narration body", async () => {
+  using log = Object.assign(new SqliteCanonLog(":memory:"), { [Symbol.dispose]() { log.close(); } });
+  const brain = new Script([]);
+  const narrator = new Script([]);
+  const { agent, playerId } = startTextSession(log, Object.assign(brain, { narrator }), 42);
+  const actions = [{ playerId, text: "Me quedo donde estoy." }];
+  const invalid = say(`[[${playerId}]] llega a [[southern_dungeon]].`);
+  const correction = "el grupo sigue en [[crossroads]].";
+  const repeated = say(`${correction} [[${playerId}]] escucha el viento entre las ramas. las hojas secas rozan las piedras.`);
+  const fresh = say(`${correction} [[${playerId}]] observa motas de polvo girando sobre el sendero.`);
+  brain.replies.push(invalid, invalid);
+  narrator.replies.push(invalid, repeated);
+  assert.match(await agent.turn({ actions }), /escucha el viento/iu);
+  narrator.replies.push(invalid, repeated, fresh);
+  assert.match(await agent.turn({ actions }), /^El grupo sigue en Encrucijada\..*motas de polvo/iu);
+});
+
 test("text play provisions a solo d20 hero who can check, fight and replay the run", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-text-"));
   const path = join(dir, "play.sqlite");

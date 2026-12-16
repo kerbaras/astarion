@@ -992,7 +992,8 @@ export class DmAgent {
         && leadHashes(newProse).some((hash) => priorLeadHashes.includes(hash))) {
         return { error: "La escena repite una frase del último avance. Contá lo nuevo sin repetirla." };
       }
-      if (newProse !== undefined && repeatsPreviousNarration(newProse, this.#previousNarration)) {
+      if (newProse !== undefined && this.#previousNarration
+        && repeatsPreviousNarration(newProse, withoutTravelCorrection(this.#previousNarration))) {
         return { error: "No repitas párrafos ni oraciones de la narración anterior; narrá solo lo nuevo de este turno." };
       }
       if (!travel || guarded.text === undefined) return guarded;
