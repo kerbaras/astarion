@@ -1,8 +1,8 @@
 import { joinCombat, replay, resumeRule, startCombat } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, Projection } from "@astarion/engine";
 import {
-  builtinPresets, characterSheetSchema, combatDistance, conditionIdSchema, consumableIdSchema, createMonster, d20Ruleset,
-  difficultyIdSchema, improvisationReferences, improvisationSchema, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, priceImprovisation, skillIdSchema, statIdSchema,
+  builtinPreset, builtinPresets, characterSheetSchema, combatDistance, conditionIdSchema, consumableIdSchema, createMonster, d20Ruleset,
+  DIFFICULTIES, difficultyIdSchema, improvisationReferences, improvisationSchema, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, priceImprovisation, skillIdSchema, statIdSchema,
   WEAPONS, zoneIdSchema,
 } from "@astarion/engine/rulesets/d20";
 import type {
@@ -208,6 +208,22 @@ function registeredPresets(log: readonly CanonEvent[]) {
     presets.set(outcome.preset.id, legacy ? priceImprovisation(legacy) : outcome.preset);
   }
   return presets;
+}
+
+export function lookupD20Ability(id: string, log: readonly CanonEvent[]) {
+  const preset = builtinPreset(id) ?? registeredPresets(log).get(id);
+  if (!preset) return undefined;
+  const skill = preset.kind === "skill" && Object.hasOwn(JOB_SKILLS, id) ? JOB_SKILLS[id] : undefined;
+  const roll = preset.roll?.kind === "check"
+    ? { ...preset.roll, dc: DIFFICULTIES[preset.roll.difficulty] }
+    : preset.roll;
+  const allyHeal = preset.effects.find((effect) => effect.stat === "hp" && effect.op === "add" && effect.to === "target");
+  return {
+    ...preset,
+    ...(roll && { roll }),
+    ...(allyHeal && { downedTargetEffect: { when: allyHeal.when, to: "target", stat: "hp", op: "set", value: 1 } }),
+    ...(skill && { job: skill.job, tier: skill.tier }),
+  };
 }
 
 export function consumesCombatAction(kind: string): boolean {

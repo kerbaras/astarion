@@ -1,0 +1,239 @@
+import { isDeepStrictEqual } from "node:util";
+import { idSchema } from "@astarion/package-schema";
+import type { StakesCheckDefinition } from "@astarion/package-schema";
+import { z } from "zod";
+import type { Command, EventContext, EventV2, RuleRequest, SceneEvent } from "./events.js";
+import type { Projection } from "./projections.js";
+import { resolveRule } from "./rolls.js";
+import type { Ruleset } from "./ruleset.js";
+import { resolveCheck } from "./rulesets/d20/checks.js";
+import type { CheckOutcome } from "./rulesets/d20/checks.js";
+import { D20_RULESET_ID, D20_RULESET_VERSION } from "./rulesets/d20/constants.js";
+import { characterSheetSchema, checkProposalSchema } from "./rulesets/d20/schemas.js";
+import { applySceneEvent } from "./scenes.js";
+import type { SceneWorld } from "./scenes.js";
+
+export const STAKES_CHECK = "stakes_check";
+const bindingSchema = z.strictObject({
+  playerId: idSchema, checkId: idSchema, sceneId: idSchema, sessionId: idSchema,
+  visitSeq: z.int().positive(), targetState: z.string(), helpSeq: z.int().positive().optional(),
+});
+type Binding = z.infer<typeof bindingSchema>;
+type Edge = StakesCheckDefinition["success"][number];
+type Scope = EventContext & { seq: number };
+export type StakesCheckOutcome = Omit<CheckOutcome, "kind"> & {
+  kind: "stakes_check_resolved";
+  checkId: string;
+  target: StakesCheckDefinition["target"];
+  reason: string;
+  participants: string[];
+  effects: Edge[];
+  complicationIds: string[];
+  targetStateAfter: string;
+};
+
+function sceneCheck(state: Projection, sessionId: string, checkId: string) {
+  const world = state.sceneWorld;
+  const sceneId = state.sessions.get(sessionId)?.sceneId;
+  const scene = sceneId ? world?.scenes.get(sceneId) : undefined;
+  const visit = world?.visits.get(sessionId)?.at(-1);
+  const definition = scene?.definition.checks?.find(({ id }) => id === checkId);
+  if (!world || !scene || !definition || !sceneId || !visit) {
+    throw new Error(`No authored check ${checkId} in the active scene`);
+  }
+  if (state.sessions.get(sessionId)?.combat) {
+    throw new Error("Authored scene checks require exploration, not an active combat");
+  }
+  return { world, scene, definition, sceneId, visitSeq: visit.entered.seq };
+}
+
+function targetState(world: SceneWorld, binding: Pick<Binding, "sceneId" | "sessionId">,
+  target: StakesCheckDefinition["target"]): string {
+  const scene = world.scenes.get(binding.sceneId)!;
+  switch (target.type) {
+    case "feature": return scene.features.get(target.featureId)!.state;
+    case "npc": return world.npcs.get(target.npcId)!.disposition;
+    case "clock": return String(scene.clocks.get(target.clockId)!.progress);
+    case "clue": return String(world.clues.get(target.clueId)!.discoveries.some((entry) =>
+      entry.sceneId === binding.sceneId && entry.sessionId === binding.sessionId));
+  }
+}
+
+function standingHero(state: Projection, id: string) {
+  const sheet = characterSheetSchema.safeParse(state.party.get(id)?.sheet);
+  return sheet.success && sheet.data.id === id && sheet.data.hp > 0 && !sheet.data.caido && !sheet.data.deathSaves.dead
+    && !sheet.data.conditions.some(({ kind }) => kind === "aturdido") ? sheet.data : undefined;
+}
+
+export function declareCheckHelp(state: Projection, event: Extract<EventV2, { type: "check_help_declared" }>) {
+  const { sessionId, actor, payload: { playerId, checkId, participation } } = event;
+  const { world, definition, sceneId, visitSeq } = sceneCheck(state, sessionId, checkId);
+  if (event.rng.length !== 0 || !definition.help || participation !== definition.help
+    || playerId === actor || !standingHero(state, actor) || !standingHero(state, playerId)) {
+    throw new Error("Invalid help: a different eligible hero must declare the authored participation");
+  }
+  world.checkHelp.set(event.seq, {
+    ...event, visitSeq, targetState: targetState(world, { sceneId, sessionId }, definition.target),
+  });
+  state.seq = event.seq;
+}
+
+export function bindStakesCheck(
+  state: Projection, command: Extract<Command, { type: "resolve_stakes_check" }>, context: EventContext,
+): RuleRequest {
+  const { sessionId } = context;
+  const { playerId, checkId, helpSeq, manual } = command;
+  const { world, definition, sceneId, visitSeq } = sceneCheck(state, sessionId, checkId);
+  return {
+    action: STAKES_CHECK,
+    args: {
+      sessionId, sceneId, visitSeq, playerId, checkId,
+      targetState: targetState(world, { sceneId, sessionId }, definition.target),
+      ...(helpSeq !== undefined && { helpSeq }),
+    },
+    ...(manual && { manual: [playerId] }),
+  };
+}
+
+function applyEffects(state: Projection, binding: Binding, scope: Scope, participants: string[], effects: Edge[]) {
+  const world = state.sceneWorld!;
+  const scene = world.scenes.get(binding.sceneId)!;
+  const start = scene.consequences.length;
+  const base = { ...scope, rng: [] };
+  const location = { sceneId: binding.sceneId, cause: { sourceId: binding.checkId } };
+  for (const effect of effects) {
+    let event: SceneEvent;
+    switch (effect.type) {
+      case "feature": {
+        const { featureId, transitionId } = effect;
+        event = { ...base, type: "feature_transitioned", payload: { ...location, featureId, transitionId } };
+        break;
+      }
+      case "clock": {
+        const { clockId, amount } = effect;
+        event = { ...base, type: "clock_advanced", payload: { ...location, clockId, amount } };
+        break;
+      }
+      case "npc": {
+        const { npcId, from, disposition } = effect;
+        if (world.npcs.get(npcId)?.disposition !== from) throw new Error(`NPC ${npcId} is not ${from}`);
+        event = { ...base, type: "npc_disposition_changed", payload: { ...location, npcId, disposition } };
+        break;
+      }
+      case "clue": {
+        const { clueId, method, sourceId } = effect;
+        const known = new Set(world.clues.get(clueId)?.discoveries
+          .filter((entry) => entry.sessionId === scope.sessionId).flatMap(({ recipients }) => recipients));
+        const recipients = participants.filter((id) => !known.has(id));
+        if (!recipients.length) throw new Error(`Clue ${clueId} is already known to all participants`);
+        event = { ...base, type: "clue_revealed", payload: { ...location, clueId, method, sourceId, recipients } };
+        break;
+      }
+    }
+    applySceneEvent(state, event);
+  }
+  return scene.consequences.slice(start).map(({ id }) => id);
+}
+
+export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope): Ruleset {
+  const binding = bindingSchema.parse(rule.args);
+  const { checkId, playerId, helpSeq } = binding;
+  const { world, definition, sceneId, visitSeq } = sceneCheck(state, scope.sessionId, checkId);
+  if (binding.sessionId !== scope.sessionId || binding.sceneId !== sceneId || binding.visitSeq !== visitSeq
+    || binding.targetState !== targetState(world, binding, definition.target)) {
+    throw new Error("The check belongs to a different scene or its target has changed");
+  }
+  if (rule.revision !== undefined || (rule.manual && !isDeepStrictEqual(rule.manual, [playerId]))
+    || (rule.rolls && !rule.manual)) throw new Error("Invalid stakes check roll source");
+  for (const result of state.ruleResults) {
+    if (result.result.action !== STAKES_CHECK) continue;
+    const previous = bindingSchema.parse(result.result.args);
+    const outcome = result.result.outcome as StakesCheckOutcome;
+    if (previous.sessionId === binding.sessionId && previous.sceneId === sceneId && previous.checkId === checkId
+      && (previous.targetState === binding.targetState || outcome.targetStateAfter === binding.targetState)) {
+      throw new Error("Cannot retry the same unchanged check");
+    }
+  }
+  for (const [id, roll] of state.rolls) {
+    if (roll.pending.action !== STAKES_CHECK || rule.rolls?.includes(id)) continue;
+    const pending = bindingSchema.parse(roll.pending.args);
+    if (pending.sessionId !== binding.sessionId) continue;
+    const sameCheck = pending.sceneId === sceneId && pending.checkId === checkId;
+    if (roll.status === "cancelled" && roll.result && sameCheck && pending.targetState === binding.targetState) {
+      throw new Error("Cannot retry the same unchanged check after its dice were answered");
+    }
+    if ((roll.status === "pending" || roll.status === "answered") && (pending.playerId === playerId || sameCheck)) {
+      throw new Error("A roll for this check or hero is already open");
+    }
+  }
+  const character = standingHero(state, playerId);
+  if (!character) throw new Error(`Hero ${playerId} cannot attempt this check`);
+  const help = helpSeq === undefined ? undefined : world.checkHelp.get(helpSeq);
+  if (helpSeq !== undefined && (!help || help.sessionId !== scope.sessionId || help.visitSeq !== visitSeq
+    || help.targetState !== binding.targetState || help.payload.checkId !== checkId || help.payload.playerId !== playerId
+    || !standingHero(state, help.actor))) throw new Error("No valid help declaration for this check");
+  const participants = help ? [playerId, help.actor] : [playerId];
+  const proposal = checkProposalSchema.parse({
+    kind: "check", character, stat: definition.stat, skill: definition.skill, difficulty: definition.dc,
+    helpedBy: help?.actor,
+  });
+  const prepare = (effects: Edge[]) => {
+    const draft = { ...state, sceneWorld: structuredClone(world), sessions: new Map(state.sessions) };
+    const complicationIds = applyEffects(draft, binding, scope, participants, effects);
+    return { effects, complicationIds, world: draft.sceneWorld! };
+  };
+  const success = prepare(definition.success);
+  const failure = prepare(definition.failure);
+  if (isDeepStrictEqual(success.world, failure.world)) throw new Error("Check has no meaningful stakes");
+  const nat20 = prepare([...definition.success, ...definition.natural20]);
+  const nat1 = prepare([...definition.failure, ...definition.natural1]);
+  if (isDeepStrictEqual(success.world, nat20.world) || isDeepStrictEqual(failure.world, nat1.world)) {
+    throw new Error("Check has no meaningful critical stakes");
+  }
+  return {
+    id: D20_RULESET_ID,
+    version: D20_RULESET_VERSION,
+    resolve(_proposal, dice): StakesCheckOutcome {
+      const result = resolveCheck(proposal, dice);
+      const { effects, complicationIds, world } = result.criticalSuccess ? nat20
+        : result.failForwardComplication ? nat1 : result.success ? success : failure;
+      return {
+        ...result, kind: "stakes_check_resolved", checkId, target: definition.target, reason: definition.reason,
+        participants, effects, complicationIds, targetStateAfter: targetState(world, binding, definition.target),
+      };
+    },
+  };
+}
+
+export function applyStakesOutcome(state: Projection, event: Extract<EventV2, { type: "rule_resolved" }>) {
+  const binding = bindingSchema.parse(event.payload.args);
+  const { participants, effects } = event.payload.outcome as StakesCheckOutcome;
+  const { seq, sessionId, actor } = event;
+  applyEffects(state, binding, { seq, sessionId, actor }, participants, effects);
+  for (const [id, help] of state.sceneWorld!.checkHelp) {
+    if (help.sessionId === sessionId && help.visitSeq === binding.visitSeq && help.payload.checkId === binding.checkId) {
+      state.sceneWorld!.checkHelp.delete(id);
+    }
+  }
+}
+
+export function authorizeStakesRoll(
+  state: Projection, event: Extract<EventV2, { type: "roll_answered" | "roll_cancelled" }>,
+) {
+  const roll = state.rolls.get(event.payload.rollId);
+  if (roll?.pending.action !== STAKES_CHECK) return;
+  if (bindingSchema.parse(roll.pending.args).sessionId !== event.sessionId) throw new Error("Roll belongs to another session");
+  if (event.type === "roll_answered" && event.payload.by === "player" && event.actor !== roll.request.roller) {
+    throw new Error("Only the roll owner can submit its dice");
+  }
+  if (event.type === "roll_cancelled" && roll.status === "answered") {
+    const rule = { ...roll.pending, rolls: [...(roll.pending.rolls ?? []), event.payload.rollId] };
+    let stillLegal = false;
+    try {
+      stillLegal = resolveRule(state, stakesRuleset(state, rule, event), rule, event.sessionId).kind === "resolved";
+    } catch {
+      // A stale request can be cleared without replacing its answered dice.
+    }
+    if (stillLegal) throw new Error("An answered check must commit its outcome");
+  }
+}

@@ -113,7 +113,7 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
 export * from "./constants.js";
 export * from "./dice.js";
 export * from "./expressions.js";
-export { BUILTIN_PRESET_IDS, builtinPresets, improvisationReferences, priceImprovisation } from "./presets.js";
+export { BUILTIN_PRESET_IDS, builtinPreset, builtinPresets, improvisationReferences, priceImprovisation } from "./presets.js";
 export type { ActOutcome, AppliedEffect, PresetRegisteredOutcome } from "./actions.js";
 export * from "./schemas.js";
 export { calcInventorySlots, createMonster } from "./character.js";

@@ -25,23 +25,29 @@ Players set BASE to this URL and GAME to the gameId supplied by your host.
 
 Choose guerrero, asesino, mago or sanador (optional gender: femenino, masculino or neutro). Keep your token private; it lets you act as your playerId.
 Poll every 2–5 seconds with after set to the last cursor you received (initially 0).
+Seat polls include panels.scene and panels.sheet with visible scene information and your own sheet.
 turnOrder.text shows who acts now, who's next, and the initiative order.
 rollResults contains recorded rolls and outcomes; pass the last rollCursor as afterRoll (initially 0).
 Use actionCursor as afterAction to receive only new confirmed submissions.
 POST /games/$GAME/messages accepts action, roll, query and ready envelopes with your seat token.
 Send {"kind":"action","turn":1,"inputId":"your-unique-id","text":"Escucho."}; use ready to pass,
-or roll with the pending rollId and optional answer (omit it for a table roll). Queries are reserved.
+or roll with the pending rollId and optional answer (omit it for a table roll).
+Send {"kind":"query","turn":1,"text":"¿Cuántos PV tengo?"} for a private HTTP 200 reply
+with kind, current turn and answer. Queries work outside your turn and do not submit an action.
 POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /recover with {"code":"..."}.
 Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
+Supply an optional commandId (1–128 URL-safe characters) to safely retry the same action.
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
+If phase is retryable, a joined player can POST /games/$GAME/retry with {"turn":1}
+(use the current turn) and their Bearer token. Do not resubmit the stored actions.
 Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
 When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
-Submit "/tirar" alone to let the table roll; pendingRolls lists the open rolls. A missed turn cancels its roll.
+Submit "/tirar" alone to let the table roll; pendingRolls lists your open rolls. A missed turn cancels its roll.
 deadline is Unix time in milliseconds or null. Stop when phase is finished.
 Games resume from SQLite after a restart; the host keeps a separate transcript log. Narration is in Spanish.
 `;
@@ -52,9 +58,13 @@ const joinInput = z.strictObject({
   job: z.enum(["guerrero", "asesino", "mago", "sanador"]),
   gender: z.enum(["femenino", "masculino", "neutro"]).optional(),
 });
-const actionInput = z.strictObject({ turn: tableTurn, text: actionText });
+const actionInput = z.strictObject({
+  turn: tableTurn, text: actionText,
+  commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
+});
+const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|lobby|messages|recovery|recover|close))?$/;
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|retry|lobby|messages|recovery|recover|close))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
@@ -225,19 +235,26 @@ export function createGameServer(model: DmModel, options: {
           const afterAction = url.searchParams.get("afterAction") ?? "0";
           const actionCursor = Number(afterAction);
           if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
-          return send(response, 200, game.state(cursor, rollCursor, actionCursor, host ? null : { token }));
+          return send(response, 200, host ? game.state(cursor, rollCursor, actionCursor, null)
+            : game.playerState(cursor, rollCursor, actionCursor, token));
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);
           return send(response, 201, game.join(name, job, gender));
         }
         if (route === "actions" && method === "POST") {
-          const { turn, text } = await body(request, actionInput);
-          game.submit(token, turn, text);
+          const { turn, text, commandId } = await body(request, actionInput);
+          game.submit(token, turn, text, commandId);
+          return send(response, 202, { accepted: true, turn });
+        }
+        if (route === "retry" && method === "POST") {
+          const { turn } = await body(request, retryInput);
+          game.retry(token, turn);
           return send(response, 202, { accepted: true, turn });
         }
         if (route === "messages" && method === "POST") {
-          return send(response, 202, game.message(token, await body(request, tableMessage)));
+          const result = game.message(token, await body(request, tableMessage));
+          return send(response, result.kind === "query" ? 200 : 202, result);
         }
         if (route === "recovery" && method === "POST") return send(response, 201, game.recoveryLink(token));
         if (route === "recover" && method === "POST") {

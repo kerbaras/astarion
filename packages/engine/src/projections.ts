@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { locationTemplateSchema } from "@astarion/package-schema";
-import type { CanonEvent, RunStarted } from "./events.js";
+import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
+import type { EscapeState } from "./flee.js";
 import { acceptAnswer } from "./dice.js";
 import { draw } from "./rng.js";
 import type { Draw } from "./rng.js";
@@ -17,8 +18,8 @@ type Faction = Snapshot["factions"][number];
 type Npc = Snapshot["npcs"][number] & { alive: boolean; appeared?: true };
 type Sheet = Extract<CanonEvent, { type: "sheet_set" }>["payload"]["sheet"];
 type Player = { sheet: Sheet; inventory: Map<string, number>; xp: number };
-/** `initiative` lists every combatant in turn order, including those who left; `combat` is unset outside combat. */
-type Session = { sceneId: string | null; initiative: string[]; combat?: Combat };
+/** `combat.order` retains departed slots for turn advancement; `initiative` omits heroes who used Huir. */
+type Session = { sceneId: string | null; initiative: string[]; combat?: Combat } & EscapeState;
 type DiceRoll = { seq: number; count: number; sides: number; faces: number[]; total: number };
 type QuestFlag = Extract<CanonEvent, { type: "quest_set" }>["payload"]["flag"];
 type TableValue = Snapshot["tables"][number]["entries"][number]["value"];
@@ -41,6 +42,7 @@ export type Projection = {
   party: Map<string, Player>;
   sessions: Map<string, Session>;
   sceneWorld?: SceneWorld;
+  generatedWorld?: WorldGenerated["payload"];
   dice: DiceRoll[];
   tableResults: { seq: number; tableId: string; entryIndex: number; value: TableValue }[];
   ruleResults: { seq: number; result: RuleResult }[];
@@ -86,7 +88,7 @@ export function createLocation(run: Snapshot, slot: Snapshot["slots"][number], i
   return { rng, location: { ...coordinates, ...locationTemplateSchema.parse(value) } };
 }
 
-export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunStarted>, ruleset?: Ruleset) {
+export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunStarted | WorldGenerated>, ruleset?: Ruleset) {
   const { run, world } = state;
   let expectedDraws: Draw[] = [];
   if (event.type !== "location_instantiated" && state.nextSlotIndex !== run.slots.length) {
@@ -168,10 +170,11 @@ export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunSt
       if (kind === "npc") world.npcs.set(id, { id, name, locationId, goals: [], secrets: [], alive: true });
       break;
     }
+    case "combat_fled":
     case "rule_resolved": {
       const { outcome, ...rule } = event.payload;
       if (ruleset) {
-        const resolution = resolveRule(state, ruleset, rule);
+        const resolution = resolveRule(state, ruleset, rule, event.sessionId);
         if (resolution.kind !== "resolved" || !isDeepStrictEqual(resolution.outcome, outcome)) {
           throw new Error(`Rule replay mismatch at event ${event.seq}`);
         }
@@ -193,7 +196,7 @@ export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunSt
         && (roll.status === "pending" || roll.status === "answered") && !chain.has(id));
       if (open) throw new Error(`${request.roller} still has roll ${open[0]} open`);
       if (ruleset) {
-        const resolution = resolveRule(state, ruleset, pending);
+        const resolution = resolveRule(state, ruleset, pending, event.sessionId);
         if (resolution.kind !== "roll_needed" || !isDeepStrictEqual(resolution.request, request)) {
           throw new Error(`Roll request replay mismatch at event ${event.seq}`);
         }

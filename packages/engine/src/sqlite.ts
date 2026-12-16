@@ -1,9 +1,24 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { propose, replay, startRun } from "./index.js";
 import type { RunSelection } from "./index.js";
+import { commandSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext } from "./events.js";
 import { reducerFor } from "./replay.js";
 import type { Ruleset } from "./ruleset.js";
+
+export type CommandIdentity = {
+  id: string;
+  expectedSeq?: number;
+  step?: { turn: number; id: string };
+};
+
+function orderedJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item !== null && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : item);
+}
 
 export class SqliteCanonLog {
   readonly #db: DatabaseSync;
@@ -28,6 +43,16 @@ export class SqliteCanonLog {
           BEFORE UPDATE ON canon_events BEGIN SELECT RAISE(ABORT, 'Canon is append-only'); END;
         CREATE TRIGGER IF NOT EXISTS canon_no_delete
           BEFORE DELETE ON canon_events BEGIN SELECT RAISE(ABORT, 'Canon is append-only'); END;
+        CREATE TABLE IF NOT EXISTS command_receipts (
+          session_id TEXT NOT NULL,
+          command_id TEXT NOT NULL CHECK (length(command_id) > 0),
+          input_digest TEXT NOT NULL,
+          event_seq INTEGER NOT NULL UNIQUE REFERENCES canon_events(seq),
+          turn INTEGER CHECK (turn > 0),
+          step_id TEXT,
+          CHECK ((turn IS NULL) = (step_id IS NULL)),
+          PRIMARY KEY (session_id, command_id)
+        ) STRICT;
       `);
     } catch (error) {
       this.#db.close();
@@ -58,14 +83,43 @@ export class SqliteCanonLog {
     }));
   }
 
-  record(command: Command, context: EventContext, ruleset: Ruleset | undefined = this.#ruleset): CanonEvent {
-    return this.transaction((record) => record(command, context, ruleset));
+  record(command: Command, context: EventContext, ruleset?: Ruleset, identity?: CommandIdentity): CanonEvent {
+    return this.transaction((record) => record(command, context, ruleset, identity));
   }
 
   /** Use the provided recorder for synchronous writes that must commit together. */
   transaction<T>(operation: (record: SqliteCanonLog["record"]) => T): T {
-    return this.#transaction(() => operation((command, context, ruleset = this.#ruleset) =>
-      this.#append((log) => [propose(log, command, context, ruleset)])[0]));
+    return this.#transaction(() => operation((command, context, ruleset = this.#ruleset, identity) =>
+      this.#record(command, context, ruleset, identity)));
+  }
+
+  #record(command: Command, context: EventContext, ruleset?: Ruleset, identity?: CommandIdentity): CanonEvent {
+    if (!identity) return this.#append((log) => [propose(log, command, context, ruleset)])[0];
+    const input = commandSchema.parse(command);
+    const digest = createHash("sha256").update(orderedJson({
+      command: input, actor: context.actor, step: identity.step,
+    })).digest("hex");
+    const prior = this.#db.prepare(`
+      SELECT input_digest, event_seq FROM command_receipts
+      WHERE session_id = ? AND command_id = ?
+    `).get(context.sessionId, identity.id);
+    if (prior) {
+      if (prior.input_digest !== digest) throw new Error(`Command ID collision: ${identity.id}`);
+      const event = this.read().find(({ seq }) => seq === prior.event_seq);
+      if (!event) throw new Error(`Missing canon event for command ${identity.id}`);
+      return event;
+    }
+    const [event] = this.#append((log) => {
+      if (identity.expectedSeq !== undefined && (log.at(-1)?.seq ?? 0) !== identity.expectedSeq) {
+        throw new Error(`Canon head changed before command ${identity.id}`);
+      }
+      return [propose(log, input, context, ruleset)];
+    });
+    this.#db.prepare(`
+      INSERT INTO command_receipts (session_id, command_id, input_digest, event_seq, turn, step_id)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(context.sessionId, identity.id, digest, event.seq, identity.step?.turn ?? null, identity.step?.id ?? null);
+    return event;
   }
 
   #transaction<T>(operation: () => T): T {

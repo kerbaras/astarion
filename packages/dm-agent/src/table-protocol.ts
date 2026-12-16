@@ -15,3 +15,4 @@ export const tableMessage = z.discriminatedUnion("kind", [
 export type TableMessage = z.infer<typeof tableMessage>;
 export type Submission = Exclude<TableMessage, { kind: "query" }>;
 export type SubmissionReceipt = Pick<Submission, "kind" | "turn" | "inputId"> & { accepted: true };
+export type QueryAnswer = { kind: "query"; turn: number; answer: string };

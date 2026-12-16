@@ -2,6 +2,7 @@ import { formatRoll, openRoll, replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, RollRequest, Ruleset } from "@astarion/engine";
 import { characterSheetSchema, combatDistance, CONSUMABLES, improvisationReferences, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, SKILL_EFFECTS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
+import type { CommandIdentity } from "@astarion/engine/sqlite";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { healthRecoveryTarget } from "./combat-guard.js";
@@ -9,7 +10,7 @@ import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitFlight, explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
 import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
-import { builtinActionTools, combatTools, consumesCombatAction, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, monsterMeleeRangeError, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
+import { builtinActionTools, combatTools, consumesCombatAction, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, lookupD20Ability, monsterMeleeRangeError, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { explorationContext } from "./exploration.js";
 import { guardNarration, leavesCheckUnresolved, repeatsPreviousNarration } from "./guard.js";
@@ -93,7 +94,7 @@ const id = z.string().regex(/^[a-z][a-z0-9_-]*$/);
 const label = z.string().trim().min(1).max(80);
 const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
 const catalog = {
-  look_up: tool(z.strictObject({ id }), "Consultá una entidad, una tabla o una misión por su ID."),
+  look_up: tool(z.strictObject({ id }), "Consultá una entidad, una habilidad, una tabla o una misión por su ID."),
   move_party: tool(z.strictObject({ locationId: id }), "Viajá con el grupo a otro lugar canónico conectado, solo si lo pidieron. No sirve para moverse dentro del lugar actual."),
   declare_fact: tool(z.strictObject({ id, name: label, kind: z.enum(["npc", "place_detail"]), locationId: id }),
     "Declaración aditiva: registrá un PNJ o detalle con un nombre nuevo en la ubicación actual."),
@@ -124,7 +125,7 @@ const d20Tools = describeTools({ ...catalog, ...combatTools,
 
 export interface CanonStore {
   read(): readonly CanonEvent[];
-  record(command: Command, context: EventContext, ruleset?: Ruleset): CanonEvent;
+  record(command: Command, context: EventContext, ruleset?: Ruleset, identity?: CommandIdentity): CanonEvent;
   transaction?<T>(operation: (record: CanonStore["record"]) => T): T;
 }
 
@@ -324,6 +325,7 @@ export class DmAgent {
   #previousNarration?: string;
   #recentAmbience: string[] = [];
   #rollers: readonly string[] = [];
+  #step?: { turn: number; id: string; nextCommand: number; expectedSeq: number };
 
   constructor(
     readonly model: DmModel,
@@ -337,6 +339,28 @@ export class DmAgent {
     return this.canon.transaction
       ? this.canon.transaction(operation)
       : operation(this.canon.record.bind(this.canon));
+  }
+
+  #record(record: CanonStore["record"], command: Command) {
+    const step = this.#step;
+    if (!step) return record(command, this.context, this.ruleset);
+    const event = record(command, this.context, this.ruleset, {
+      id: JSON.stringify(["turn", step.turn, step.id, step.nextCommand++]),
+      expectedSeq: step.expectedSeq,
+      step: { turn: step.turn, id: step.id },
+    });
+    step.expectedSeq = event.seq;
+    return event;
+  }
+
+  #atomic<T>(operation: (record: CanonStore["record"]) => T): T {
+    const seq = this.#step?.expectedSeq;
+    try {
+      return this.#transaction(operation);
+    } catch (error) {
+      if (this.#step && seq !== undefined) this.#step.expectedSeq = seq;
+      throw error;
+    }
   }
 
   #narrationEntities() {
@@ -407,11 +431,11 @@ export class DmAgent {
     const call = { id: rollId, name: pending.action, args: pending.args };
     const result = observeTool(call, (): ToolResult => {
       try {
-        return this.#transaction((record) => {
-          record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+        return this.#atomic((record) => {
+          this.#record(record, { type: "answer_roll", rollId, ...(answer && { answer }) });
           const log = this.canon.read();
           return this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
-            this.context.sessionId, (next) => record(next, this.context, this.ruleset)));
+            this.context.sessionId, (next) => this.#record(record, next)));
         });
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : "Error desconocido" };
@@ -433,7 +457,6 @@ export class DmAgent {
         if (d20 && isSoloDefeated(state, this.context.sessionId)) throw new Error("La partida terminó en derrota");
         if (this.#beat(state)?.terminal) throw new Error("La aventura ya terminó");
       };
-      const append = (command: Command) => this.canon.record(command, this.context, this.ruleset);
       if (d20 && Object.hasOwn(combatTools, call.name)) {
         requireActiveAdventure();
         if (call.name === "rest") {
@@ -452,9 +475,9 @@ export class DmAgent {
         }
         const resolve = (record: CanonStore["record"]) => this.#d20Result(resolveD20Tool(
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId,
-          (command) => record(command, this.context, this.ruleset), opening, { manual: this.#rollers, declaration },
+          (command) => this.#record(record, command), opening, { manual: this.#rollers, declaration },
         ));
-        return call.name === "rest" ? this.#transaction(resolve) : resolve(this.canon.record.bind(this.canon));
+        return this.#step || call.name === "rest" ? this.#atomic(resolve) : resolve(this.canon.record.bind(this.canon));
       }
       if (!Object.hasOwn(catalog, call.name) || (d20 && call.name === "apply_damage")) {
         throw new Error("Herramienta desconocida");
@@ -462,20 +485,23 @@ export class DmAgent {
       const name = call.name as ToolName;
       if (name !== "look_up") requireActiveAdventure();
       const record = (command: Command): ToolResult => {
-        const event = append(command);
-        let projected = replay(this.canon.read());
-        if (event.type === "npc_killed" && !projected.sessions.get(this.context.sessionId)?.initiative.length) {
-          const ending = completedEnding(this.campaign, projected, this.context.sessionId, [event.payload.npcId]);
-          if (ending) {
-            append({ type: "set_scene", sceneId: ending.id });
-            projected = replay(this.canon.read());
+        const apply = (append: CanonStore["record"]) => {
+          const event = this.#record(append, command);
+          let projected = replay(this.canon.read());
+          if (event.type === "npc_killed" && !projected.sessions.get(this.context.sessionId)?.initiative.length) {
+            const ending = completedEnding(this.campaign, projected, this.context.sessionId, [event.payload.npcId]);
+            if (ending) {
+              this.#record(append, { type: "set_scene", sceneId: ending.id });
+              projected = replay(this.canon.read());
+            }
           }
-        }
-        const value = event.type === "npc_killed" ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude }))
-          : event.type === "table_rolled" ? projected.tableResults.find(({ seq }) => seq === event.seq)?.value : undefined;
-        const updatesExploration = event.type === "party_moved" || event.type === "scene_set" || event.type === "npc_killed";
-        return { ok: true, event, ...(value !== undefined && { value }),
-          ...(updatesExploration && { exploration: explorationContext(this.campaign, projected, this.context.sessionId, d20) }) };
+          const value = event.type === "npc_killed" ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude }))
+            : event.type === "table_rolled" ? projected.tableResults.find(({ seq }) => seq === event.seq)?.value : undefined;
+          const updatesExploration = event.type === "party_moved" || event.type === "scene_set" || event.type === "npc_killed";
+          return { ok: true as const, event, ...(value !== undefined && { value }),
+            ...(updatesExploration && { exploration: explorationContext(this.campaign, projected, this.context.sessionId, d20) }) };
+        };
+        return this.#step ? this.#atomic(apply) : apply(this.canon.record.bind(this.canon));
       };
       switch (name) {
         case "look_up": {
@@ -488,7 +514,8 @@ export class DmAgent {
           const value = faction ? { id, name: faction.name, attitude: faction.attitude }
             : npc ? { id, name: npc.name, alive: npc.alive, locationId: npc.locationId, factionId: npc.factionId, ...(monster && { combat: monster }) }
             : monster ?? world.locations.get(id) ?? world.facts.get(id)
-              ?? state.run.tables.find((table) => table.id === id) ?? world.quests.get(id);
+              ?? state.run.tables.find((table) => table.id === id) ?? world.quests.get(id)
+              ?? (d20 ? lookupD20Ability(id, log) : undefined);
           if (value === undefined) throw new Error(`No existe: ${id}`);
           return { ok: true, value };
         }
@@ -541,6 +568,7 @@ export class DmAgent {
 
   async turn(
     turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void, onRecapAnchor?: (seq: number) => void,
+    step?: { turn: number; id: string; expectedSeq: number },
   ): Promise<string> {
     const observability = this.model.observability;
     const play = async () => {
@@ -548,9 +576,12 @@ export class DmAgent {
       const narration = await this.#playTurn(turn, reports, trace, onNarrationRepair, onRecapAnchor);
       return [...Array.from(reports.values()).flatMap((answers) => [...answers]), narration].filter(Boolean).join(" ");
     };
-    return observability
-      ? observability.turn(this.context.sessionId, turn, play)
-      : play();
+    this.#step = step && { ...step, nextCommand: 0 };
+    try {
+      return await (observability ? observability.turn(this.context.sessionId, turn, play) : play());
+    } finally {
+      this.#step = undefined;
+    }
   }
 
   async #playTurn(

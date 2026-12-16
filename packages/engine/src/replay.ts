@@ -1,12 +1,15 @@
 import { z } from "zod";
-import { eventSchemaV1, eventSchemaV2 } from "./events.js";
-import type { CanonEvent, RunStarted } from "./events.js";
-import { verifyPackagePin } from "./package-pin.js";
+import { eventSchemaV1, eventSchemaV2, eventSchemaV3 } from "./events.js";
+import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
+import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
+import { CURRENT_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, verifyPackagePin } from "./package-pin.js";
 import { applyEventV1, initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
 import type { Ruleset } from "./ruleset.js";
 import { d20Ruleset } from "./rulesets/d20/index.js";
 import { applySceneEvent, initialStateV2 } from "./scenes.js";
+import { applyStakesOutcome, authorizeStakesRoll, declareCheckHelp, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
+import { applyGeneratedWorld } from "./world-generation.js";
 
 type CanonReducer = {
   parse: (input: unknown) => CanonEvent;
@@ -16,34 +19,78 @@ type CanonReducer = {
 };
 
 const rulesets = new Map([["astarion-d20@0.3.0", d20Ruleset]]);
+
+function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted | WorldGenerated>, ruleset?: Ruleset) {
+  switch (event.type) {
+    case "scene_entered":
+    case "scene_exited":
+    case "feature_transitioned":
+    case "clue_revealed":
+    case "npc_disposition_changed":
+    case "npc_utterance":
+    case "clock_advanced":
+      return applySceneEvent(state, event);
+    case "check_help_declared":
+      return declareCheckHelp(state, event);
+    case "roll_requested":
+      return applyEventV1(state, event, event.payload.pending.action === STAKES_CHECK
+        ? stakesRuleset(state, event.payload.pending, event)
+        : isFleeRule(state, event.payload.pending.action) ? ruleset ?? d20Ruleset : ruleset);
+    case "combat_fled":
+    case "rule_resolved":
+      if (event.type === "rule_resolved" && event.payload.action === STAKES_CHECK) {
+        applyEventV1(state, event, stakesRuleset(state, event.payload, event));
+        return applyStakesOutcome(state, event);
+      }
+      if (isFleeRule(state, event.payload.action)) {
+        applyEventV1(state, event, ruleset ?? d20Ruleset);
+        return applyFlee(state, event);
+      }
+      if (event.type === "combat_fled") throw new Error("Huir requires an adventure kit using d20");
+      break;
+    case "roll_answered":
+    case "roll_cancelled":
+      authorizeStakesRoll(state, event);
+      return applyEventV1(state, event, ruleset);
+    case "scene_set":
+      throw new Error("Adventure kits require authored scene entry and exit");
+  }
+  applyEventV1(state, event, ruleset);
+  applyEscapeCombat(state, event);
+}
+
 export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number, CanonReducer>([
   [1, {
     parse: (input) => eventSchemaV1.parse(input),
     initialize: initialStateV1,
-    apply: applyEventV1,
+    apply: (state, event, ruleset) => {
+      if (event.type === "world_generated") throw new Error("Runtime 1 does not support generated worlds");
+      applyEventV1(state, event, ruleset);
+    },
     rulesets,
   }],
-  [2, {
+  [SCENE_RUNTIME_VERSION, {
     parse: (input) => eventSchemaV2.parse(input),
     initialize: (event) => {
-      if (event.payload.runtimeVersion !== 2) throw new Error("Expected a runtime 2 run header");
+      if (event.payload.runtimeVersion !== SCENE_RUNTIME_VERSION) throw new Error("Expected a runtime 2 run header");
       return initialStateV2({ ...event, payload: event.payload });
     },
     apply: (state, event, ruleset) => {
-      switch (event.type) {
-        case "scene_entered":
-        case "scene_exited":
-        case "feature_transitioned":
-        case "clue_revealed":
-        case "npc_disposition_changed":
-        case "npc_utterance":
-        case "clock_advanced":
-          return applySceneEvent(state, event);
-        case "scene_set":
-          throw new Error("Adventure kits require authored scene entry and exit");
-        default:
-          return applyEventV1(state, event, ruleset);
+      if (event.type === "world_generated") throw new Error("Runtime 2 does not support generated worlds");
+      applyKitEvent(state, event, ruleset);
+    },
+    rulesets,
+  }],
+  [CURRENT_RUNTIME_VERSION, {
+    parse: (input) => eventSchemaV3.parse(input),
+    initialize: initialStateV1,
+    apply: (state, event, ruleset) => {
+      if (event.type === "world_generated") {
+        if (event.seq !== 2) throw new Error("world_generated must be the second event");
+        return applyGeneratedWorld(state, event);
       }
+      if (!state.generatedWorld) throw new Error("Canon log is missing world_generated");
+      applyKitEvent(state, event, ruleset);
     },
     rulesets,
   }],
@@ -82,6 +129,9 @@ export function replay(log: readonly unknown[], ruleset?: Ruleset | "pinned"): P
   }
   if (state.nextSlotIndex !== state.run.slots.length) {
     throw new Error("Canon log is missing procedural locations");
+  }
+  if (state.run.runtimeVersion === CURRENT_RUNTIME_VERSION && !state.generatedWorld) {
+    throw new Error("Canon log is missing world_generated");
   }
   return state;
 }

@@ -1964,6 +1964,83 @@ test("a combat lookup keeps the brain's guarded answer without handing the trans
   assert.equal(narrator.prompts.length, 0);
 });
 
+test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar, potions, atacar and registered abilities", async () => {
+  using log = queenAtRange();
+  const brain = new Script([
+    call("register_ability", {
+      id: "salto_arriesgado",
+      name: "Salto arriesgado",
+      target: "enemy",
+      range: "cerca",
+      roll: "check",
+      stat: "AGI",
+      difficulty: "dificil",
+      condition: "derribado",
+    }),
+    {
+      calls: [
+        { id: "1", name: "look_up", args: { id: "curar" } },
+        { id: "2", name: "look_up", args: { id: "reanimar" } },
+        { id: "3", name: "look_up", args: { id: "atacar" } },
+        { id: "4", name: "look_up", args: { id: "pocion_vida" } },
+        { id: "5", name: "look_up", args: { id: "punalada_letal" } },
+        { id: "6", name: "look_up", args: { id: "salto_arriesgado" } },
+      ],
+    },
+    say("curar cuesta 1 punto de maná y llega a corta distancia; reanimar exige una prueba de medicina con dificultad media sobre un aliado caído."),
+    say("curar cuesta 1 punto de maná y llega a corta distancia; reanimar exige una prueba de medicina con dificultad media sobre un aliado caído."),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const results = new Map<string, { ok: boolean; value?: Record<string, unknown>; error?: string }>();
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná cuesta Curar y cómo funciona Reanimar?" }, (toolCall, result) => {
+      if (toolCall.name === "look_up") {
+        const id = (toolCall.args as { id: string }).id;
+        results.set(id, result as { ok: boolean; value?: Record<string, unknown>; error?: string });
+      }
+    });
+
+  const curar = results.get("curar");
+  assert.equal(curar?.ok, true, curar?.error);
+  assert.deepEqual(curar?.value?.cost, [{ stat: "mp", amount: 1 }]);
+  assert.equal(curar?.value?.range, "cerca");
+  assert.equal(curar?.value?.target, "ally");
+  assert.equal(curar?.value?.job, "sanador");
+  assert.deepEqual(curar?.value?.effects, [{ when: "always", to: "target", stat: "hp", op: "add", value: "2d6 + @INT" }]);
+  assert.deepEqual(curar?.value?.downedTargetEffect, { when: "always", to: "target", stat: "hp", op: "set", value: 1 });
+  assert.equal(curar?.value?.summary, undefined);
+
+  const reanimar = results.get("reanimar");
+  assert.equal(reanimar?.ok, true, reanimar?.error);
+  assert.equal(reanimar?.value?.range, "lejos");
+  assert.equal(reanimar?.value?.target, "ally");
+  assert.deepEqual(reanimar?.value?.requires, { target: "downed" });
+  assert.deepEqual(reanimar?.value?.roll, { kind: "check", stat: "INT", skill: "medicina", difficulty: "media", dc: 12 });
+  assert.deepEqual(reanimar?.value?.effects, [{ when: "success", to: "target", stat: "hp", op: "set", value: 1 }]);
+
+  const atacar = results.get("atacar");
+  assert.equal(atacar?.ok, true, atacar?.error);
+  assert.equal(atacar?.value?.kind, "weapon");
+  assert.equal(atacar?.value?.range, "weapon");
+
+  const potion = results.get("pocion_vida");
+  assert.equal(potion?.ok, true, potion?.error);
+  assert.deepEqual(potion?.value?.cost, [{ stat: "item:pocion_vida", amount: 1 }]);
+  assert.deepEqual(potion?.value?.downedTargetEffect, { when: "always", to: "target", stat: "hp", op: "set", value: 1 });
+
+  const backstab = results.get("punalada_letal");
+  assert.equal(backstab?.ok, true, backstab?.error);
+  assert.equal(backstab?.value?.requires, undefined);
+  assert.equal(backstab?.value?.summary, undefined);
+
+  const custom = results.get("salto_arriesgado");
+  assert.equal(custom?.ok, true, custom?.error);
+  assert.deepEqual(custom?.value?.roll, { kind: "check", stat: "AGI", difficulty: "dificil", dc: 16 });
+
+  assert.match(narration, /Curar cuesta 1 punto de maná/u);
+  assert.equal(narrator.prompts.length, 0);
+});
+
 test("Mili's repeated status question gives recorded Queen HP and own mana without ending her combat turn", async () => {
   using log = queenAtRange("cerca", "cerca", 42, 17, "mago", undefined, "Mili");
   const sheet = characterSheetSchema.parse(log.project().party.get("ana")!.sheet);

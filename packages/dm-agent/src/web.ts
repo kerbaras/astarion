@@ -15,7 +15,17 @@ export const gamePage = `<!doctype html>
   label { display: block; margin-top: .5rem; }
   input, select, button { font: inherit; padding: .45rem .7rem; margin: .25rem 0; max-width: 100%; }
   input { width: 26rem; box-sizing: border-box; }
-  #turn-order, #exploration { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .2rem solid #d7dea1; background: #202631; color: #d7dea1; overflow-wrap: anywhere; }
+  #turn-order { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .2rem solid #d7dea1; background: #202631; color: #d7dea1; overflow-wrap: anywhere; }
+  main:has(#game:not([hidden])) { max-width: 76rem; }
+  .table-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 22rem); gap: 1rem; align-items: start; }
+  #panels { display: grid; gap: .75rem; }
+  #panels[hidden] { display: none; }
+  .panel { background: #202631; border: 1px solid #4d5563; border-radius: .5rem; padding: .7rem 1rem; overflow-wrap: anywhere; }
+  .panel h2 { margin: 0; color: #d7dea1; font-size: .85rem; }
+  .panel h3 { margin: .25rem 0; font-size: 1.1rem; }
+  .panel p { margin: .35rem 0; font-size: .9rem; white-space: pre-line; }
+  #sheet-vitals { color: #a9e1ce; }
+  @media (max-width: 48rem) { .table-layout { grid-template-columns: minmax(0, 1fr); } }
   #log { height: min(45vh, 26rem); overflow: auto; overflow-wrap: anywhere; }
   #log p { white-space: pre-wrap; }
   .dm { color: #b7deff; }
@@ -51,13 +61,15 @@ export const gamePage = `<!doctype html>
   <section id="game" hidden>
     <p id="seat"></p>
     <p id="turn-order" role="status" hidden></p>
-    <p id="exploration" role="status" hidden></p>
+    <div class="table-layout">
+    <div>
     <div id="log" role="log" aria-label="Narración, acciones y tiradas de la mesa" tabindex="0"></div>
     <div id="turn-progress" hidden>
       <strong id="readiness" role="status"></strong>
       <span id="countdown" role="timer"></span>
     </div>
     <p id="status" role="status"></p>
+    <button id="retry" type="button" hidden>Reintentar turno</button>
     <form id="action">
       <label for="text">Tu acción</label>
       <input id="text" required maxlength="1000" autocomplete="off" disabled>
@@ -66,12 +78,31 @@ export const gamePage = `<!doctype html>
     </form>
     <button id="recovery" type="button">Recuperar en otra pestaña</button>
     <a id="recovery-link" hidden rel="noreferrer">Abrir enlace de un solo uso (5 minutos)</a>
+    </div>
+    <aside id="panels" aria-label="Escena y ficha" hidden>
+      <section class="panel" id="scene-panel" aria-labelledby="scene-heading" hidden>
+        <h2 id="scene-heading">Escena</h2>
+        <h3 id="scene-name"></h3>
+        <p id="scene-frame" hidden></p>
+        <p id="scene-clues"></p>
+        <p id="scene-options"></p>
+      </section>
+      <section class="panel" aria-labelledby="sheet-heading">
+        <h2 id="sheet-heading">Tu ficha</h2>
+        <h3 id="sheet-name"></h3>
+        <p id="sheet-vitals"></p>
+        <p id="sheet-stats"></p>
+        <p id="sheet-skills"></p>
+        <p id="sheet-inventory"></p>
+      </section>
+    </aside>
+    </div>
   </section>
 </main>
 </html>`;
 
 function webClient() {
-  type State = ReturnType<MultiplayerGame["state"]>;
+  type State = ReturnType<MultiplayerGame["playerState"]>;
   type Seat = ReturnType<MultiplayerGame["join"]> & { name: string };
   const api = "/games/" + location.pathname.split("/").at(-1);
   let recoveryCode = new URLSearchParams(location.hash?.slice(1)).get("recovery");
@@ -79,10 +110,12 @@ function webClient() {
   const unlock = document.querySelector<HTMLFormElement>("#unlock")!;
   const join = document.querySelector<HTMLFormElement>("#join")!;
   const action = document.querySelector<HTMLFormElement>("#action")!;
+  const retry = document.querySelector<HTMLButtonElement>("#retry")!;
   const game = document.querySelector<HTMLElement>("#game")!;
   const log = document.querySelector<HTMLElement>("#log")!;
   const turnOrder = document.querySelector<HTMLElement>("#turn-order")!;
-  const exploration = document.querySelector<HTMLElement>("#exploration")!;
+  const panels = document.querySelector<HTMLElement>("#panels")!;
+  const scenePanel = document.querySelector<HTMLElement>("#scene-panel")!;
   const progress = document.querySelector<HTMLElement>("#turn-progress")!;
   const readiness = document.querySelector<HTMLElement>("#readiness")!;
   const countdown = document.querySelector<HTMLElement>("#countdown")!;
@@ -102,6 +135,7 @@ function webClient() {
   let rollCursor = 0;
   let actionCursor = 0;
   let turn: number | undefined;
+  let retryTurn: number | undefined;
   let pendingRollId: string | undefined;
   let lastInput: Submission | undefined;
   let sending = false;
@@ -135,6 +169,26 @@ function webClient() {
     log.scrollTop = log.scrollHeight;
   }
 
+  function updatePanels(data?: State["panels"]) {
+    const { scene, sheet } = data ?? {};
+    panels.hidden = !sheet;
+    scenePanel.hidden = !scene;
+    const setText = (id: string, text: string) => {
+      const element = document.querySelector<HTMLElement>("#" + id)!;
+      element.hidden = !text;
+      if (element.textContent !== text) element.textContent = text;
+    };
+    setText("scene-name", scene?.name ?? "");
+    setText("scene-frame", scene?.frame ?? "");
+    setText("scene-clues", scene ? "Pistas: " + (scene.clues.join("; ") || "ninguna descubierta acá.") : "");
+    setText("scene-options", scene ? "Opciones: " + (scene.options.join("; ") || "ninguna indicada.") : "");
+    setText("sheet-name", sheet ? sheet.name + " · " + sheet.job : "");
+    setText("sheet-vitals", sheet ? `${sheet.hp}/${sheet.maxHp} PV · ${sheet.mp}/${sheet.maxMp} PM\nNivel ${sheet.level} · ${sheet.xp} XP` : "");
+    setText("sheet-stats", sheet?.stats.join(" · ") ?? "");
+    setText("sheet-skills", sheet ? "Habilidades: " + (sheet.skills.join(", ") || "ninguna") : "");
+    setText("sheet-inventory", sheet ? "Inventario: " + (sheet.inventory.join(", ") || "vacío") : "");
+  }
+
   function updateProgress(state: State) {
     progress.hidden = state.phase !== "waiting";
     if (progress.hidden) return;
@@ -161,6 +215,8 @@ function webClient() {
     action.querySelector("button")!.disabled = disabled;
     textInput.disabled = disabled;
     ready.disabled = disabled || pendingRollId !== undefined;
+    retry.hidden = retryTurn === undefined;
+    retry.disabled = sending;
   }
 
   function appendTranscript({ actions, narration, rollResults, party }: State, playerId: string) {
@@ -200,14 +256,13 @@ function webClient() {
       const orderText = state.turnOrder?.text ?? "";
       turnOrder.hidden = !orderText;
       if (turnOrder.textContent !== orderText) turnOrder.textContent = orderText;
-      const explorationText = state.exploration ?? "";
-      exploration.hidden = !explorationText;
-      if (exploration.textContent !== explorationText) exploration.textContent = explorationText;
+      updatePanels(state.panels);
       updateProgress(state);
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
       const confirmed = state.readiness.find((item) => item.playerId === playerId)?.ready;
       turn = state.eligible.includes(playerId) && !confirmed ? state.turn : undefined;
       pendingRollId = roll?.rollId;
+      retryTurn = state.phase === "retryable" ? state.turn : undefined;
       updateAction();
       const actor = [...state.party, ...state.combat.monsters].find(({ id }) => id === state.combat.currentActor);
       if (state.phase === "finished") {
@@ -218,16 +273,19 @@ function webClient() {
       }
       status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
         : state.phase === "resolving" ? "El DM está resolviendo las acciones…"
-          : turn !== undefined ? "Turno " + turn + " · " + (roll
-            ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
-            : "Escribí tu acción.")
-            : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
-              : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
+          : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
+            : turn !== undefined ? "Turno " + turn + " · " + (roll
+              ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
+              : "Escribí tu acción.")
+              : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
+                : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
     } catch (cause) {
       turn = undefined;
+      retryTurn = undefined;
       updateAction();
       progress.hidden = true;
       if (cause instanceof RequestError && cause.status === 401) {
+        updatePanels();
         if (cause.code === "invalid_password") {
           password = "";
           game.hidden = true;
@@ -366,6 +424,23 @@ function webClient() {
       recoveryLink.hidden = false;
     } catch (cause) {
       showError(cause);
+    }
+  });
+
+  retry.addEventListener("click", async () => {
+    if (!seat || retryTurn === undefined || sending) return;
+    sending = true;
+    updateAction();
+    error.textContent = "";
+    try {
+      await request("/retry", { turn: retryTurn }, seat.token);
+      retryTurn = undefined;
+      status.textContent = "El DM está resolviendo las acciones…";
+    } catch (cause) {
+      showError(cause);
+    } finally {
+      sending = false;
+      updateAction();
     }
   });
 }

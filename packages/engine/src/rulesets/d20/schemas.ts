@@ -108,6 +108,10 @@ export const monsterSheetSchema = z.strictObject({
   xp: z.int().nonnegative(),
   traits: z.array(z.string().min(1)).max(2),
   telegraphedSpecial: z.string().min(1).nullable(),
+  escapeRestriction: z.strictObject({
+    exitIds: z.array(z.string().min(1)).min(1),
+    cue: z.string().trim().min(1),
+  }).optional(),
   conditions: z.array(activeConditionSchema),
   zone: zoneIdSchema,
   agi: z.int(),

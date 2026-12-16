@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { projectScene, replay, startRun } from "../src/index.js";
-import type { SceneCommand } from "../src/index.js";
+import { projectScene, propose, replay, resumeRule, startRun } from "../src/index.js";
+import type { Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
+import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 
 const context = { sessionId: "first", actor: "dm" };
@@ -59,6 +61,140 @@ function kit(): CampaignPackageV2 {
   };
 }
 
+function stakesFixture(t: TestContext, dc = 30) {
+  const door = { type: "feature", featureId: "door" };
+  const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
+  const authored = kit();
+  Object.assign(authored.kit.topologies[0].scenes[0], {
+    checks: [{
+      id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
+      help: "I brace the door",
+      success: [{ ...door, transitionId: "force" }], failure,
+      natural20: [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
+      natural1: failure,
+    }],
+  });
+  const log = new SqliteCanonLog(":memory:");
+  t.after(() => log.close());
+  const record = (command: unknown, actor = context.actor, sessionId = context.sessionId) =>
+    log.record(command as Command, { actor, sessionId });
+  log.initialize(authored, 12, context);
+  record({ type: "enter_scene", sceneId: "yard", cause });
+  for (const id of ["ana", "bea"]) {
+    const sheet: CharacterSheet = {
+      id, name: id, job: "guerrero", weapon: "mandoble", armor: "ninguna",
+      stats: { FUE: 3, VIT: 2, AGI: 1, PER: 0, INT: -1 },
+      trainedSkills: [], jobSkills: [], level: 1, xp: 0, hp: 10, maxHp: 10, mp: 1, maxMp: 1,
+      inventory: { weapons: [], armors: [], coins: 0, consumables: { pocion_vida: 0, pocion_mana: 0 } },
+      conditions: [], caido: false, zone: "cerca",
+      deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+    };
+    record({ type: "set_sheet", playerId: id, sheet });
+  }
+  const check = (extra: Record<string, unknown> = {}) => record({
+    type: "resolve_stakes_check", checkId: "force_door", playerId: "ana", manual: true, ...extra,
+  });
+  const help = (actor = "bea") => record({
+    type: "declare_check_help", checkId: "force_door", playerId: "ana", participation: "I brace the door",
+  }, actor);
+  const reply = (roll: ReturnType<typeof check>, faces: number[]) => {
+    assert.equal(roll.type, "roll_requested");
+    const { rollId } = roll.payload;
+    record({ type: "answer_roll", rollId, answer: { faces } }, "ana");
+    return record(resumeRule(log.project(), rollId));
+  };
+  return { log, record, check, help, reply, scene: () => projectScene(log.project(), context.sessionId)! };
+}
+
+test("stakes check commits a failed consequence and disallows an unchanged retry", (t) => {
+  const { log, check, reply, scene } = stakesFixture(t);
+  const resolved = reply(check(), [7]);
+  assert.equal(resolved.type, "rule_resolved");
+  assert.equal(scene().features.get("door")?.state, "locked");
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.equal(scene().clocks.get("alarm")?.advancedBy?.seq, resolved.seq);
+  const before = log.read();
+  assert.throws(() => check({ playerId: "bea" }), /unchanged/);
+  assert.deepEqual(log.read(), before);
+});
+
+test("kept natural 20 passes below DC with its bonus and only declared Ayuda", (t) => {
+  const { log, check, help, reply, scene, record } = stakesFixture(t);
+  assert.throws(() => help("ana"), /help/);
+  assert.throws(() => help("absent"), /help/);
+  assert.throws(() => check({ helpSeq: 999 }), /help/);
+  const declared = help();
+  const offer = check({ helpSeq: declared.seq });
+  assert.equal(offer.type, "roll_requested");
+  assert.equal(offer.payload.request.count, 2);
+  assert.throws(() => record({ type: "answer_roll", rollId: offer.payload.rollId, answer: { faces: [8, 20] } }, "bea"), /owner/);
+  const resolved = reply(offer, [8, 20]);
+  assert.equal(resolved.type, "rule_resolved");
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.equal(scene().features.get("door")?.changedBy?.seq, resolved.seq);
+  assert.deepEqual(scene().clues.get("latch")?.discoveries[0].recipients, ["ana", "bea"]);
+  assert.equal(scene().clocks.get("alarm")?.progress, 0);
+  const { outcome } = resolved.payload;
+  assert.ok(outcome && typeof outcome === "object" && !Array.isArray(outcome));
+  assert.equal(outcome.helpedBy, "bea");
+  assert.equal(outcome.success, true);
+  const tampered = [...log.read().slice(0, -1), {
+    ...resolved, payload: { ...resolved.payload, outcome: { ...outcome, success: false } },
+  }];
+  assert.throws(() => replay(tampered), /replay mismatch/);
+});
+
+test("natural 1 commits both the failure and its authorized complication", (t) => {
+  const { check, reply, scene } = stakesFixture(t);
+  const resolved = reply(check(), [1]);
+  assert.equal(scene().features.get("door")?.state, "locked");
+  assert.equal(scene().clocks.get("alarm")?.progress, 2);
+  assert.equal(scene().consequences[0]?.triggeredBy.seq, resolved.seq);
+});
+
+test("unbound or impossible checks are rejected without offering dice", (t) => {
+  const { log, record, check } = stakesFixture(t);
+  assert.throws(() => check({ checkId: "tie_moss" }), /authored check/);
+  assert.throws(() => record({ type: "resolve_rule", action: "check", args: {} }), /authored check/);
+  record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "force", cause });
+  const before = log.read();
+  assert.throws(() => check(), /Cannot apply transition/);
+  assert.deepEqual(log.read(), before);
+});
+
+test("ordinary success commits only its base edge and Ayuda cancels Desventaja", (t) => {
+  const { check, help, log, reply, scene, record } = stakesFixture(t, 10);
+  const sheet = log.project().party.get("ana")!.sheet;
+  record({ type: "set_sheet", playerId: "ana", sheet: { ...sheet,
+    conditions: [{ kind: "asustado", sourceId: null }] } });
+  assert.throws(() => record({ type: "declare_check_help", checkId: "force_door", playerId: "ana",
+    participation: "I stand nearby" }, "bea"), /Invalid help/);
+  const roll = check({ helpSeq: help().seq });
+  assert.equal(roll.type, "roll_requested");
+  assert.equal(roll.payload.request.count, 1);
+  const result = reply(roll, [7]);
+  assert.equal(result.type, "rule_resolved");
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.equal(scene().clues.size, 0);
+  assert.equal(scene().clocks.get("alarm")?.progress, 0);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
+test("cancelling an answered roll cannot be used to fish for new dice", (t) => {
+  const { check, log, record, scene } = stakesFixture(t);
+  const roll = check();
+  assert.equal(roll.type, "roll_requested");
+  const { rollId } = roll.payload;
+  assert.throws(() => record({ type: "answer_roll", rollId, answer: { faces: [6] } }, "ana", "second"), /another session/);
+  record({ type: "answer_roll", rollId, answer: { faces: [6] } }, "ana");
+  assert.throws(() => record({ type: "cancel_roll", rollId }), /must commit/);
+  const result = record(resumeRule(log.project(), rollId));
+  assert.equal(result.type, "rule_resolved");
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.throws(() => check(), /unchanged/);
+  assert.equal(log.project().nextDrawIndex, 0);
+});
+
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-scenes-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -68,7 +204,7 @@ test("scene state, discoveries, scoped dialogue and clock consequences survive a
   const scene = () => projectScene(log.project(), context.sessionId)!;
   try {
     log.initialize(kit(), 12, context);
-    assert.equal(log.project().run.runtimeVersion, 2);
+    assert.equal(log.project().run.runtimeVersion, 3);
     assert.equal(scene(), undefined);
     assert.throws(() => record({ type: "enter_scene", sceneId: "inside" }), /entry scene/);
     record({ type: "enter_scene", sceneId: "yard" });
@@ -137,20 +273,237 @@ test("scene state, discoveries, scoped dialogue and clock consequences survive a
   }
 });
 
-test("pins the chosen topology without selecting a generated world", () => {
+const dialogue = {
+  type: "npc_dialogue", sceneId: "yard", npcId: "guard", recipients: ["ana"], cause,
+} as const satisfies Omit<NpcDialogueCommand, "response">;
+const answer = { ...dialogue, response: { kind: "answer", clueId: "latch" } } satisfies NpcDialogueCommand;
+const refusal = { ...dialogue, response: { kind: "refusal", reason: "boundary" } } satisfies NpcDialogueCommand;
+const gatedRefusal = {
+  ...dialogue, response: { kind: "refusal", reason: "gated", clueId: "latch" },
+} satisfies NpcDialogueCommand;
+
+function dialogueLog(input = kit()) {
+  const log = new SqliteCanonLog(":memory:");
+  log.initialize(input, 12, context);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: {} }, context);
+  log.record({ type: "enter_scene", sceneId: "yard", cause }, context);
+  return log;
+}
+
+function speak(log: SqliteCanonLog, fixture: NpcDialogueCommand, gist: string, disclosures: string[]) {
+  const event = log.record(fixture, context);
+  assert.equal(event.type, "npc_utterance");
+  assert.equal(event.payload.gist, gist);
+  assert.deepEqual(event.payload.disclosures, disclosures);
+  assert.deepEqual(event.payload.response, fixture.response);
+  const projected = projectScene(log.project(), context.sessionId);
+  const heard = projected?.npcs.get("guard")?.utterances.at(-1);
+  assert.equal(heard?.gist, gist);
+  assert.deepEqual(heard?.recipients, ["ana"]);
+  assert.deepEqual(heard?.disclosures, disclosures);
+  assert.deepEqual(heard?.response, fixture.response);
+  assert.equal(heard?.seq, event.seq);
+  assert.deepEqual([...projected!.clues.keys()], disclosures);
+  return event;
+}
+
+test("NPC dialogue commits a known answer and its recipient-scoped discovery", (t) => {
+  const log = dialogueLog();
+  t.after(() => log.close());
+  const event = speak(log, answer, "The hidden latch opens the door", ["latch"]);
+  t.diagnostic(JSON.stringify(event.payload));
+  assert.throws(() => replay([...log.read().slice(0, -1), {
+    ...event, payload: { ...event.payload, gist: "I promise you'll be safe." },
+  }]), /authored dialogue/);
+});
+
+test("NPC dialogue commits an authored boundary refusal without a discovery", (t) => {
+  const log = dialogueLog();
+  t.after(() => log.close());
+  const event = speak(log, refusal, "No open breach", []);
+  t.diagnostic(JSON.stringify(event.payload));
+});
+
+test("NPC dialogue withholds a gated clue until the current Feature state allows its reveal", (t) => {
+  const input = kit();
+  const ask = {
+    topologyId: "sluice", sceneId: "yard", npcId: "guard", method: "ask",
+    answer: "Use the latch, quick.",
+    gate: { featureId: "door", state: "forced", refusal: "Make that door safe first." },
+  } as const;
+  input.kit.clues[0].discoveries[1] = { ...ask, gate: { ...ask.gate, featureId: "unknown" } };
+  assert.throws(() => startRun(input, 12, context), /unknown reveal gate Feature unknown/);
+  input.kit.clues[0].discoveries[1] = { ...ask, gate: { ...ask.gate, state: "unknown" } };
+  assert.throws(() => startRun(input, 12, context), /unknown reveal gate state unknown/);
+  input.kit.clues[0].discoveries[1] = ask;
+  const log = dialogueLog(input);
+  t.after(() => log.close());
+  const before = log.read();
+  assert.throws(() => log.record(answer, context), /reveal gate/);
+  assert.throws(() => log.record({
+    type: "record_npc_utterance", sceneId: "yard", npcId: "guard", cause, gist: "Use the latch",
+    disclosures: ["latch"], recipients: ["ana"],
+  }, context), /reveal gate/);
+  assert.throws(() => log.record({
+    type: "reveal_clue", sceneId: "yard", cause, method: "ask", clueId: "latch", sourceId: "guard",
+    recipients: ["ana"],
+  }, context), /reveal gate/);
+  assert.deepEqual(log.read(), before);
+  const refused = speak(log, gatedRefusal, ask.gate.refusal, []);
+  log.record({ type: "transition_feature", sceneId: "yard", cause, featureId: "door", transitionId: "force" }, context);
+  assert.throws(() => log.record(gatedRefusal, context), /gate is open/);
+  const revealed = speak(log, answer, ask.answer, ["latch"]);
+  t.diagnostic(JSON.stringify({ refused: refused.payload, revealed: revealed.payload }));
+});
+
+test("NPC dialogue rejects unknown knowledge, absent speakers and invalid audiences atomically", (t) => {
+  const log = dialogueLog();
+  t.after(() => log.close());
+  const before = log.read();
+  assert.throws(() => log.record({ ...answer, response: { kind: "answer", clueId: "unknown" } }, context), /discovery/);
+  assert.throws(() => log.record({ ...answer, npcId: "stranger" }, context), /not present/);
+  assert.throws(() => log.record({ ...answer, recipients: ["ana", "stranger"] }, context), /Unknown dialogue recipient/);
+  assert.throws(() => log.record({ ...answer, sceneId: "inside" }, context), /active scene/);
+  assert.deepEqual(log.read(), before);
+});
+
+function seededKit() {
   const input = kit();
   const other = structuredClone(input.kit.topologies[0]);
-  other.id = "other";
+  other.id = "ridge";
   other.scenes[0].clocks = [];
+  other.scenes[0].npcIds = ["courier"];
+  other.scenes[0].features.push({ id: "ledge", name: "Ledge", initialState: "clear", states: ["clear"] });
+  other.routes = [
+    { id: "challenge", from: "yard", to: "inside", method: "combat", npcId: "courier", requires: [] },
+    { id: "escort", from: "yard", to: "inside", method: "social", npcId: "courier", offerId: "passage", requires: [] },
+    { id: "climb", from: "yard", to: "inside", method: "stealth", featureId: "ledge", requires: [] },
+    ...other.routes.filter(({ id }) => id === "walk" || id === "back"),
+  ];
   input.kit.topologies.push(other);
-  input.kit.clues[0].discoveries.push({ topologyId: "other", sceneId: "yard", featureId: "door", method: "inspect" });
-  input.kit.objectives.push({ id: "other_entry", topologyId: "other", goal: "Get inside", routeIds: ["fight", "talk", "search"] });
-  assert.throws(() => startRun(input, 12, context), /Choose a topology/);
+  input.kit.npcs.push({ id: "courier", name: "Courier", archetype: "Messenger", want: "Deliver a warning",
+    fear: "Being followed", boundary: "No fighting on the ridge", voice: "Hushed",
+    offers: [{ id: "passage", terms: "Escort me past the ridge", cost: "Travel together" }] });
+  input.kit.objectives.push(
+    { id: "seal_breach", topologyId: "sluice", goal: "Seal the breach before the water rises", routeIds: ["fight", "talk", "search"] },
+    { id: "warning", topologyId: "ridge", goal: "Deliver the warning", routeIds: ["challenge", "escort", "climb"] },
+    { id: "rescue_lookout", topologyId: "ridge", goal: "Bring back the missing lookout", routeIds: ["challenge", "escort", "climb"] },
+  );
+  input.kit.clues.push({ id: "tracks", fact: "Boot prints lead back from the ridge",
+    discoveries: [{ topologyId: "ridge", sceneId: "yard", featureId: "ledge", method: "inspect" }] });
+  input.kit.twists.push(
+    { id: "hidden_entrance", topologyId: "sluice", clueId: "latch", description: "The guard uses the latch" },
+    { id: "inside_job", topologyId: "sluice", clueId: "latch", description: "Someone opened the latch from inside" },
+    { id: "double_back", topologyId: "ridge", clueId: "tracks", description: "The lookout doubled back to warn the village" },
+    { id: "false_trail", topologyId: "ridge", clueId: "tracks", description: "The tracks were left to lure pursuers away" },
+  );
+  input.kit.complications.push(
+    { id: "rising_water", topologyId: "sluice", sceneId: "yard", cue: "Water reaches the first step" },
+    { id: "jammed_winch", topologyId: "sluice", sceneId: "yard", cue: "The winch stops halfway" },
+    { id: "rockfall", topologyId: "ridge", sceneId: "yard", cue: "Loose stones tumble down the slope" },
+    { id: "approaching_patrol", topologyId: "ridge", sceneId: "yard", cue: "Lanterns appear above the ledge" },
+  );
+  input.kit.bosses.push({ id: "ridge_boss", npcId: "courier", motive: "Keep the warning secret",
+    tactics: [{ cue: "Backs away", tactic: "Withdraws along the ridge" }] });
+  input.kit.palettes.push({ id: "rain", regionId: "south", details: ["Rain on stone"] },
+    { id: "wind", regionId: "south", details: ["Wind through reeds"] },
+    { id: "fog", regionId: "south", details: ["Fog pooling around the rocks"] });
+  return input;
+}
+
+test("explicit topology selection still works and legacy kit headers still replay", () => {
+  const input = seededKit();
   assert.throws(() => startRun(input, 12, context, { topologyId: "missing" }), /Unknown topology/);
-  const [run] = startRun(input, 12, context, { topologyId: "other" });
+  const events = startRun(input, 12, context, { topologyId: "ridge" });
+  const [run] = events;
   assert.equal(run.type, "run_started");
-  assert.equal(run.payload.runtimeVersion, 2);
-  assert.equal(run.payload.topologyId, "other");
-  assert.equal(replay([run]).sceneWorld?.topology.id, "other");
-  assert.throws(() => replay([{ ...run, payload: { ...run.payload, topologyId: "missing" } }]), /Unknown topology/);
+  assert.equal(run.payload.runtimeVersion, 3);
+  assert.equal(replay(events).sceneWorld?.topology.id, "ridge");
+  const legacy = { ...run, payload: { ...run.payload, runtimeVersion: 2, topologyId: "ridge" } };
+  assert.equal(replay([legacy]).sceneWorld?.topology.id, "ridge");
+  assert.equal(propose([legacy], { type: "enter_scene", sceneId: "yard", cause }, context).seq, 2);
+  assert.throws(() => replay([{ ...legacy, payload: { ...legacy.payload, topologyId: "missing" } }]), /Unknown topology/);
+});
+
+test("seed matrix: pinned decision graphs vary and same-seed canon replays byte-identically", (t) => {
+  const kit = seededKit();
+  const matrix = [0, 1, 2, 3, 4, 5, 6, 7].map((seed) => {
+    const [header, world, ...rest] = startRun(kit, seed, context);
+    const events = [header, world];
+    assert.deepEqual(events.map(({ type }) => type), ["run_started", "world_generated"]);
+    assert.deepEqual(rest, []);
+    assert.equal(world.type, "world_generated");
+    const same = startRun(structuredClone(kit), seed, context);
+    assert.equal(JSON.stringify(events), JSON.stringify(same));
+    const state = replay(JSON.parse(JSON.stringify(events)));
+    assert.deepEqual(state, replay(same));
+    const topology = state.sceneWorld!.topology;
+    const enter = propose(events, { type: "enter_scene", sceneId: topology.entrySceneId, cause }, context);
+    const scene = projectScene(replay([...events, enter]), context.sessionId)!;
+    const noncombat = scene.reachableExits.filter(({ method }) => method === "social" || method === "investigation" || method === "stealth");
+    assert.equal(noncombat.length, 2);
+    const travel = propose([...events, enter], { type: "enter_scene", sceneId: noncombat[0].to,
+      routeId: noncombat[0].id, cause }, context);
+    assert.equal(projectScene(replay([...events, enter, travel]), context.sessionId)?.id, noncombat[0].to);
+    const roll = propose(events, { type: "roll_dice", count: 1, sides: 6 }, context);
+    assert.equal(roll.rng[0].index, events[1].rng.length);
+    const { objectiveId, twistId, bossId, paletteIds, complicationIds } = world.payload;
+    assert.equal(kit.kit.objectives.find(({ id }) => id === objectiveId)?.topologyId, topology.id);
+    assert.equal(kit.kit.twists.find(({ id }) => id === twistId)?.topologyId, topology.id);
+    assert.deepEqual(state.generatedWorld, world.payload);
+    assert.deepEqual([...state.sceneWorld!.npcs.keys()].sort(), [...world.payload.npcIds].sort());
+    assert.equal(bossId, topology.id === "ridge" ? "ridge_boss" : undefined);
+    assert.equal(complicationIds.includes("bell"), topology.id === "sluice");
+    const optionalComplications = complicationIds.filter((id) => id !== "bell");
+    assert.equal(optionalComplications.length, 1);
+    const [complication] = optionalComplications;
+    assert.equal(kit.kit.complications.find(({ id }) => id === complication)?.topologyId, topology.id);
+    assert.equal(paletteIds.length, 1);
+    return { seed, runtime: state.run.runtimeVersion, hash: state.run.packageHash, topology: topology.id,
+      objective: objectiveId, twist: twistId, complication, exits: scene.reachableExits.map(({ id }) => id),
+      npcs: [...scene.npcs.keys()], boss: bossId ?? null, palette: paletteIds[0],
+      draws: world.rng.length, replay: "byte-identical" };
+  });
+  assert.equal(new Set(matrix.map(({ topology }) => topology)).size, 2);
+  const signatures = matrix.map(({ topology, objective, twist, complication, palette }) =>
+    JSON.stringify([topology, objective, twist, complication, palette]));
+  assert.equal(new Set(signatures).size, matrix.length);
+  const choices = ["objective", "twist", "complication", "palette"] as const;
+  for (const topology of ["sluice", "ridge"]) {
+    const rows = matrix.filter((row) => row.topology === topology);
+    for (const key of choices) assert.ok(new Set(rows.map((row) => row[key])).size >= 2, `${topology}: ${key} varies`);
+  }
+  for (const row of matrix) t.diagnostic(JSON.stringify(row));
+});
+
+test("replay rejects missing, duplicated or tampered world generation", () => {
+  const [run, world] = startRun(seededKit(), 1, context);
+  assert.equal(world.type, "world_generated");
+  assert.throws(() => replay([run]), /missing world_generated/);
+  assert.throws(() => replay([run, world, { ...world, seq: 3 }]), /must be the second event/);
+  assert.throws(() => replay([run, { ...world, payload: { ...world.payload, objectiveId: "other" } }]), /pinned kit and draws/);
+  const [first, ...remaining] = world.rng;
+  assert.throws(() => replay([run, { ...world, rng: [{ ...first, value: first.value + 1 }, ...remaining] }]), /RNG replay mismatch/);
+});
+
+test("invalid kit combinations fail deterministically without initializing canon", () => {
+  const input = seededKit();
+  const ridge = input.kit.topologies[1];
+  ridge.routes.find(({ id }) => id === "escort")!.requires = ["challenge"];
+  const log = new SqliteCanonLog(":memory:");
+  try {
+    const errors = [1, 1].map((seed) => {
+      let message = "";
+      assert.throws(() => log.initialize(input, seed, context), (error: Error) => {
+        message = error.message;
+        return /seed 1/.test(message) && /Objective warning needs a playable social path without combat/.test(message);
+      });
+      assert.deepEqual(log.read(), []);
+      return message;
+    });
+    assert.equal(errors[0], errors[1]);
+    assert.equal(log.initialize(seededKit(), 1, context).length, 2);
+  } finally {
+    log.close();
+  }
 });

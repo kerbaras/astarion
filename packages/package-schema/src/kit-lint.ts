@@ -3,7 +3,22 @@ import type { CampaignPackageV2 } from "./kit.js";
 type Kit = CampaignPackageV2["kit"];
 type Topology = Kit["topologies"][number];
 type Route = Topology["routes"][number];
+type Feature = Topology["scenes"][number]["features"][number];
 const maxRouteStates = 10_000;
+
+function reachableFeatureStates({ initialState, transitions = [] }: Feature): Set<string> {
+  const outgoing = new Map<string, string[]>();
+  for (const { from, to } of transitions) {
+    const edges = outgoing.get(from) ?? [];
+    edges.push(to);
+    outgoing.set(from, edges);
+  }
+  const reachable = new Set([initialState]);
+  for (const state of reachable) {
+    for (const next of outgoing.get(state) ?? []) reachable.add(next);
+  }
+  return reachable;
+}
 
 function trace(topology: Topology, routes: Route[]) {
   const usedAsPrerequisites = new Set(routes.flatMap((route) => route.requires));
@@ -110,10 +125,19 @@ export function lintAdventureKit(kit: Kit): string[] {
       const scenes = scenesByTopology.get(discovery.topologyId)!;
       if (!reference(scenes, discovery.sceneId, owner, "scene")) continue;
       const scene = scenes.get(discovery.sceneId)!;
+      const features = featuresByTopology.get(discovery.topologyId)!.get(scene.id)!;
       if (discovery.method === "ask") {
         reference(new Set(scene.npcIds), discovery.npcId, owner, `NPC in scene ${scene.id}:`);
+        const gate = discovery.gate;
+        if (gate && reference(features, gate.featureId, owner, "reveal gate Feature")) {
+          const feature = features.get(gate.featureId)!;
+          if (!feature.states.includes(gate.state)) {
+            issues.push(`${owner} references unknown reveal gate state ${gate.state} for Feature ${gate.featureId}`);
+          } else if (!reachableFeatureStates(feature).has(gate.state)) {
+            issues.push(`${owner} references unreachable reveal gate state ${gate.state} for Feature ${gate.featureId}`);
+          }
+        }
       } else {
-        const features = featuresByTopology.get(discovery.topologyId)!.get(scene.id)!;
         if (!features.has(discovery.featureId)) {
           issues.push(`${owner} references unknown Feature ${discovery.featureId} in scene ${scene.id}`);
         }
@@ -130,7 +154,8 @@ export function lintAdventureKit(kit: Kit): string[] {
     for (const scene of scenes.values()) {
       reference(regions, scene.regionId, `Scene ${scene.id}`, "region");
       for (const npcId of scene.npcIds) reference(npcs, npcId, `Scene ${scene.id}`, "NPC");
-      for (const clock of index(scene.clocks ?? [], `clock in scene ${scene.id}`).values()) {
+      const clocks = index(scene.clocks ?? [], `clock in scene ${scene.id}`);
+      for (const clock of clocks.values()) {
         const complication = complications.get(clock.onFillComplicationId);
         if (complication?.topologyId !== id || complication.sceneId !== scene.id) {
           issues.push(`Clock ${clock.id} needs a complication in scene ${scene.id} of topology ${id}: ${clock.onFillComplicationId}`);
@@ -143,6 +168,57 @@ export function lintAdventureKit(kit: Kit): string[] {
         for (const transition of index(feature.transitions ?? [], `transition in Feature ${feature.id}`).values()) {
           reference(states, transition.from, `Transition ${transition.id}`, "source state");
           reference(states, transition.to, `Transition ${transition.id}`, "destination state");
+        }
+      }
+      for (const check of index(scene.checks ?? [], `check in scene ${scene.id}`).values()) {
+        const label = `Check ${check.id} in scene ${scene.id}`;
+        const edges = [...check.success, ...check.failure, ...check.natural20, ...check.natural1];
+        for (const edge of [undefined, ...edges]) {
+          const ref = edge ?? check.target;
+          switch (ref.type) {
+            case "feature": {
+              const feature = features.get(scene.id)!.get(ref.featureId);
+              if (!feature) issues.push(`${label} references unknown Feature ${ref.featureId}`);
+              else if (edge?.type === "feature" && !feature.transitions?.some(({ id, from, to }) => id === edge.transitionId && from !== to)) {
+                issues.push(`${label} references unknown or trivial transition ${edge.transitionId} on Feature ${ref.featureId}`);
+              }
+              break;
+            }
+            case "clock":
+              reference(clocks, ref.clockId, label, "clock");
+              break;
+            case "npc":
+              reference(new Set(scene.npcIds), ref.npcId, label, "local NPC");
+              if (edge?.type === "npc" && edge.from === edge.disposition) issues.push(`${label} has a trivial disposition edge`);
+              break;
+            case "clue": {
+              const found = clues.get(ref.clueId)?.discoveries.some((route) => route.topologyId === id
+                && route.sceneId === scene.id && (edge?.type !== "clue" || (route.method === edge.method
+                  && (route.method === "ask" ? route.npcId : route.featureId) === edge.sourceId)));
+              if (!found) issues.push(`${label} references a clue without a matching local discovery: ${ref.clueId}`);
+              break;
+            }
+          }
+        }
+        const outcomes = {
+          success: check.success,
+          failure: check.failure,
+          natural20: [...check.success, ...check.natural20],
+          natural1: [...check.failure, ...check.natural1],
+        };
+        for (const [outcome, effects] of Object.entries(outcomes)) {
+          const totals = new Map<string, number>();
+          for (const effect of effects) {
+            if (effect.type === "clock") {
+              totals.set(effect.clockId, (totals.get(effect.clockId) ?? 0) + effect.amount);
+            }
+          }
+          for (const [clockId, total] of totals) {
+            const clock = clocks.get(clockId);
+            if (clock && total > clock.segments) {
+              issues.push(`${label} outcome ${outcome} advances clock ${clockId} by ${total}, exceeding its ${clock.segments} segments`);
+            }
+          }
         }
       }
     }
