@@ -453,10 +453,15 @@ test("hosted scene compaction runs in the background, persists across resume and
 
   await beat(3, "Escucho las cadenas.", "Me quedo a esperar.");
   assert.ok(Array.isArray(contexts.at(-1)?.previousScenesSummary), "a pending summary must not delay the next beat");
+  game.submit(ana.token, 4, "Sigo buscando una salida.");
+  const waiting = game.state(0, 0, 0, null);
+  assert.ok(waiting.deadline);
+  assert.deepEqual(waiting.submitted, [ana.playerId]);
   finishFirst(summary);
   await game.close();
   game = new MultiplayerGame(model, "compaction", path, () => {});
   game.resume();
+  assert.equal(game.state(0, 0, 0, null).deadline, waiting.deadline);
   await beat(4, "Sigo buscando una salida.", "Vigilo el canal.");
   assert.equal(contexts.at(-1)?.previousScenesSummary, summary);
   assert.equal(compactions.length, 1, "resume reused the persisted summary");

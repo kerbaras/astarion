@@ -1154,7 +1154,8 @@ export class MultiplayerGame {
         const latest = tableKnowledge(replay(this.#store.read()), this.id);
         const safe = safeSummary(text, [...latest.withheldNames, ...latest.hiddenTerms, ...latest.privateClueFacts]);
         this.#sceneCompaction = { attemptedThrough: through, summary: safe ? { through, text: safe } : previous };
-        this.#save();
+        this.#db.prepare("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.sceneCompaction', json(?)) WHERE id = 1")
+          .run(JSON.stringify(this.#sceneCompaction));
       }
     }).catch(() => {
       this.audit({ event: "scene_compaction_error", gameId: this.id });
