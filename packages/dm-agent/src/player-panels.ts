@@ -4,6 +4,7 @@ import { ARMORS, CONSUMABLES, JOBS, JOB_SKILLS, SKILL_LABELS, WEAPONS } from "@a
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { explorationContext } from "./exploration.js";
+import { routeNeed } from "./turn-plan.js";
 
 export function playerScene(state: Projection, sessionId: string, playerId: string, campaign?: CampaignPackage) {
   const scene = projectScene(state, sessionId);
@@ -13,11 +14,10 @@ export function playerScene(state: Projection, sessionId: string, playerId: stri
       frame: scene.sensoryFrame,
       clues: [...scene.clues.values()].filter(({ discoveries }) =>
         discoveries.some(({ recipients }) => recipients.includes(playerId))).map(({ fact }) => fact),
-      // Reachability only checks route history, not whether a gated method has succeeded.
-      options: scene.reachableExits.flatMap(({ method, to }) => {
-        const destination = method === "travel" && state.sceneWorld?.scenes.get(to);
+      options: [...new Set(scene.reachableExits.flatMap((route) => {
+        const destination = !routeNeed(state, sessionId, route) && state.sceneWorld?.scenes.get(route.to);
         return destination ? [`Ir a ${destination.definition.name}`] : [];
-      }),
+      }))],
     };
   }
   const location = state.world.locations.get(state.world.partyLocationId ?? "");

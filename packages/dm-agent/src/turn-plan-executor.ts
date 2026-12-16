@@ -568,7 +568,9 @@ function adjudicateIntent(
         if (!scene) {
           return { result: reject(intent, "route_unavailable", "No hay una escena activa para viajar.", state, sessionId) };
         }
-        if (intent.destinationId && intent.destinationId === scene.id) {
+        const target = intent.destinationId
+          ?? state.sceneWorld?.topology.routes.find(({ id }) => id === intent.routeId)?.to;
+        if (target === scene.id) {
           return {
             result: reject(intent, "already_resolved", `El grupo ya está en ${scene.name}.`, state, sessionId),
           };

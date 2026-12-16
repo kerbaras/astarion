@@ -52,8 +52,9 @@ test("kit panels show only this seat's discovered clues and ungated routes in th
   assert.deepEqual(scene("hero_1"), publicScene);
   record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "tile",
     recipients: ["hero_1"], cause });
-  assert.deepEqual(scene("hero_1"), { ...publicScene, clues: ["La baldosa oculta un pasador."] });
-  assert.deepEqual(scene("hero_2"), publicScene);
+  const searched = { ...publicScene, options: ["Ir a Garita oculta", "Ir a Puente"] };
+  assert.deepEqual(scene("hero_1"), { ...searched, clues: ["La baldosa oculta un pasador."] });
+  assert.deepEqual(scene("hero_2"), searched);
   record({ type: "enter_scene", sceneId: "bridge", routeId: "cross", cause });
   assert.deepEqual(scene("hero_1"), { name: "Puente", frame: undefined, clues: [], options: ["Ir a Patio"] });
   record({ type: "enter_scene", sceneId: "yard", routeId: "return", cause });

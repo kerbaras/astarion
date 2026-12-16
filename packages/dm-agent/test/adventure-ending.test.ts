@@ -45,6 +45,7 @@ async function playToEnding(t: TestContext, seed: number, turns: { say: string; 
     call(`/games/${gameId}/join`, undefined, { name: "Bea", job: "sanador", gender: "femenino" }),
   ]).then((joined) => joined.map(({ token }) => String(token)));
   const scenes: string[] = [];
+  const options: unknown[] = [];
   let state: Record<string, unknown> = {};
   for (const [index, { say }] of turns.entries()) {
     const turn = index + 1;
@@ -56,18 +57,20 @@ async function playToEnding(t: TestContext, seed: number, turns: { say: string; 
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     scenes.push(String(state.sceneId));
+    options.push(((await call(`/games/${gameId}?after=0&afterRoll=0&afterAction=0`, ana)).panels as { scene: { options: string[] } }).scene.options);
   }
-  return { scenes, state, narration: (state.narration as { kind: string; text: string }[]).map(({ text }) => text) };
+  return { scenes, options, state, narration: (state.narration as { kind: string; text: string }[]).map(({ text }) => text) };
 }
 
 test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a stealth Feature and two NPC deals", async (t) => {
-  const { scenes, state, narration } = await playToEnding(t, 2, [
+  const { scenes, options, state, narration } = await playToEnding(t, 2, [
     { say: "aflojo el pasador y abrimos la compuerta lateral", intents: [
       { id: "i1", kind: "interact", actor: "hero_1", span: "aflojo el pasador", featureId: "compuerta_lateral", transitionId: "aflojar_pasador" },
       { id: "i2", kind: "interact", actor: "hero_2", span: "abrimos la compuerta", featureId: "compuerta_lateral", transitionId: "abrir_compuerta", dependsOn: ["i1"] },
     ] },
     { say: "nos deslizamos por la compuerta", intents: [
       { id: "t1", kind: "travel", actor: "hero_1", span: "nos deslizamos", routeId: "deslizarse_compuerta" },
+      { id: "t2", kind: "travel", actor: "hero_2", span: "nos deslizamos", routeId: "deslizarse_compuerta", dependsOn: ["t1"] },
     ] },
     { say: "aceptamos el salvoconducto de la herbalista y la seguimos", intents: [
       { id: "d1", kind: "talk", actor: "hero_1", span: "aceptamos", npcId: "herbalista", dialogueKind: "deal", offerId: "salvoconducto_raices" },
@@ -79,8 +82,10 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
     ] },
   ]);
   assert.deepEqual(scenes, ["crossroads", "boveda_de_raices", "camara_del_portal", "portal_del_sur"]);
+  assert.deepEqual(options[0], ["Ir a Bóveda de Raíces"], "the open stealth route and the travel route share one destination");
   assert.equal(state.phase, "finished");
   assert.match(narration.at(-1)!, /Sellaron el trato con .+\.\n\nObjetivo cumplido: /);
+  assert.match(narration[2]!, /Bea: El grupo ya está en Bóveda de Raíces\./, "a second seat taking the party's route is already there");
 });
 
 test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which has no travel exit", async (t) => {
