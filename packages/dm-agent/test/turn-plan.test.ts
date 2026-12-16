@@ -229,6 +229,31 @@ test("the Brain sees the ordered stream and returns a beat decision with known m
   assert.equal(pendingClarification(advance)?.originalText, "Quiero entrar.\nPor esa puerta.");
 });
 
+test("the Brain can advance with an empty selection only when it must advance", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ id: "m1", seat: "ana", text: "¿Entramos o esperamos?" }];
+  const options = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs };
+  let attempts = 0;
+  const model: DmModel = {
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "advance", name: "submit_turn_plan", args: {
+        decision: "advance", consumedInputIds: [], intents: [],
+      } }] };
+    },
+  };
+  const plan = await planTurn(model, { ...options, mustAdvance: true });
+  assert.equal(attempts, 1);
+  assert.equal(plan.decision, "advance");
+  assert.deepEqual(plan.consumedInputIds, []);
+
+  await assert.rejects(
+    planTurn(model, { ...options, mustAdvance: false }),
+    /Usá decision:"wait"/u,
+  );
+});
+
 test("closed catalog enforces exact 16 kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "move_local", "travel",
