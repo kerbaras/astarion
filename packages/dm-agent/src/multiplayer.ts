@@ -19,8 +19,8 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { planTurn } from "./turn-plan.js";
-import type { IntentResult, TurnPlan } from "./turn-plan.js";
+import { heldDepartures, planTurn } from "./turn-plan.js";
+import type { HeldDeparture, IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
@@ -998,6 +998,7 @@ export class MultiplayerGame {
         state,
         events,
         inputs,
+        heldDepartures: this.#heldDepartures(),
       });
       journal.plan = plan;
       journal.stage = "planned";
@@ -1027,6 +1028,13 @@ export class MultiplayerGame {
     await this.#narrateOutcome({ ...execution, directorSeqs: this.#completeExplorationTurn(journal, execution) });
     this.#publishRecaps(journal);
     return "done";
+  }
+
+  /** Travels the previous turn left waiting for the table. */
+  #heldDepartures(): HeldDeparture[] {
+    const row = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(this.#turn - 1);
+    const previous = row && JSON.parse(String(row.journal)) as Journal;
+    return previous && previous.plan ? heldDepartures(previous.plan, previous.planResults ?? []) : [];
   }
 
   /**

@@ -253,14 +253,14 @@ test("executor enforces movement + primary action budget, read-only queries, and
     runId: "run_1",
     turn: 1,
     sequence: beforeSeq,
-    inputs: [{ seat: "ana", text: "¿PV? Me acerco, enciendo el farol y viajo." }],
+    inputs: [{ seat: "ana", text: "¿PV? Me acerco, enciendo el farol y fuerzo la puerta." }],
     intents: [
       { id: "q1", kind: "query", actor: "ana", span: "¿Cuántos PV tengo?", question: "¿Cuántos PV tengo?" },
       { id: "m1", kind: "move_local", actor: "ana", span: "Me acerco", zone: "cuerpo_a_cuerpo" },
       { id: "m2", kind: "move_local", actor: "ana", span: "Me alejo", zone: "lejos" },
       { id: "unauth", kind: "rest", actor: "bea", span: "Bea descansa sin enviar turno", restKind: "corto" },
       { id: "a1", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
-      { id: "a2", kind: "travel", actor: "ana", span: "Voy a la sala", routeId: "enter_travel" },
+      { id: "a2", kind: "check", actor: "ana", span: "Fuerzo la puerta", checkId: "force_door" },
     ],
   };
 
@@ -294,6 +294,194 @@ test("executor enforces movement + primary action budget, read-only queries, and
   };
   const restExec = executeTurnPlan(restPlan, store, ctx, { manualRolls: false });
   assert.equal(restExec.results[0].status, "applied");
+});
+
+test("one hero's travel waits for the table: in-place actions resolve first and the party moves once everyone who spoke goes", (t) => {
+  const { store, ctx } = setupStore(t);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: makeSheet("cai", "Cai") }, { ...ctx, actor: "setup" });
+  const state = () => replay(store.read(), d20Ruleset);
+  const travels = () => store.read().filter((event) => event.type === "scene_traveled");
+  const proposal: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Voy hacia la sala" }, { seat: "bea", text: "Enciendo el farol" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Voy hacia la sala", routeId: "enter_travel" },
+      { id: "a1", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+    ],
+  };
+  const held = executeTurnPlan(proposal, store, ctx, { manualRolls: false });
+  assert.deepEqual(held.results.map(({ intentId, status }) => [intentId, status]), [["a1", "applied"], ["t1", "rejected"]]);
+  assert.equal(held.results[1].rejection?.code, "party_split");
+  assert.equal(held.results[1].rejection?.message, "rumbo a Sala de cadenas, falta saber si Bea va también");
+  assert.deepEqual(held.results[1].rejection?.alternatives, ["Ir con Ana hacia Sala de cadenas"]);
+  assert.equal(held.results[1].spentAction, false);
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard", "nobody leaves on one hero's word");
+  assert.equal(projectScene(state(), ctx.sessionId)?.features.get("lantern")?.state, "lit", "Bea's declared action resolves");
+  assert.equal(travels().length, 0);
+
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: held, delivered: [] });
+  assert.deepEqual(outcome.beats.map(({ kind, fact }) => [kind, fact]), [
+    ["event", "Bea: Encender el farol (Farol del patio)."],
+    ["rejected", "Ana: rumbo a Sala de cadenas, falta saber si Bea va también."],
+  ]);
+  assert.equal(outcome.invitation?.question, "¿Van con Ana hacia Sala de cadenas?");
+  assert.equal(outcome.invitation?.choices[0], "Ir con Ana hacia Sala de cadenas");
+  assert.ok(!outcome.invitation?.choices.includes("Ir hacia Sala de cadenas"));
+
+  const seq = store.read().at(-1)!.seq;
+  const resumed = executeTurnPlan(proposal, store, ctx, { manualRolls: false, existingResults: held.results });
+  assert.deepEqual(resumed.results, held.results, "re-running the committed plan changes nothing");
+  assert.deepEqual(replay(store.read(), d20Ruleset), state(), "replay is identical");
+  assert.equal(store.read().at(-1)!.seq, seq);
+
+  const follow: TurnPlan = {
+    runId: "run_1",
+    turn: 2,
+    sequence: seq,
+    inputs: [{ seat: "bea", text: "Voy con Ana" }],
+    intents: [{ id: "t2", kind: "travel", actor: "bea", span: "Voy con Ana", routeId: "enter_travel" }],
+  };
+  const moved = executeTurnPlan(follow, store, ctx, { manualRolls: false });
+  assert.equal(moved.results[0].status, "applied", JSON.stringify(moved.results[0].rejection));
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  assert.equal(travels().length, 1);
+  assert.deepEqual(travels()[0].payload, {
+    sceneId: "yard", routeId: "enter_travel", actorIds: ["ana", "bea", "cai"], cause: { sourceId: "bea" },
+  });
+});
+
+test("heroes who all say they go travel once together, after the in-place action declared before it", (t) => {
+  const { store, ctx } = setupStore(t);
+  const plan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "bea", text: "Voy con Ana" }, { seat: "ana", text: "Enciendo el farol y entramos" }],
+    intents: [
+      { id: "t2", kind: "travel", actor: "bea", span: "Voy con Ana", destinationId: "inside" },
+      { id: "a1", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+      { id: "t1", kind: "travel", actor: "ana", span: "entramos", routeId: "enter_travel" },
+    ],
+  };
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, status }) => [intentId, status]), [["a1", "applied"], ["t2", "applied"], ["t1", "applied"]]);
+  const [lit] = execution.results;
+  const traveled = store.read().filter((event) => event.type === "scene_traveled");
+  assert.equal(traveled.length, 1);
+  assert.deepEqual(execution.results[1].eventSeqs, [traveled[0].seq]);
+  assert.deepEqual(execution.results[2].eventSeqs, [traveled[0].seq]);
+  assert.ok(lit.eventSeqs[0] < traveled[0].seq, "the farol is lit before the party leaves");
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
+
+  const outcome = buildSceneOutcome({
+    events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+  });
+  assert.deepEqual(outcome.beats.map(({ fact }) => fact), ["Ana: Encender el farol (Farol del patio).", "El grupo llega a Sala de cadenas."]);
+});
+
+test("a companion whose own first step fails does not count as going, and a hero's fallback for a closed route keeps its place", (t) => {
+  const { store, ctx } = setupStore(t);
+  const state = () => replay(store.read(), d20Ruleset);
+  const companion = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Voy a la sala" }, { seat: "bea", text: "Empujo la puerta y la sigo" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Voy a la sala", routeId: "enter_travel" },
+      { id: "o1", kind: "interact", actor: "bea", span: "Empujo la puerta", featureId: "door", transitionId: "open" },
+      { id: "t2", kind: "travel", actor: "bea", span: "la sigo", routeId: "enter_travel", dependsOn: ["o1"] },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(companion.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
+    ["o1", "rejected", "invalid_timing"], ["t1", "rejected", "party_split"], ["t2", "rejected", "dependency_not_met"],
+  ]);
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
+
+  const fallback = executeTurnPlan({
+    runId: "run_1",
+    turn: 2,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Entro por el pestillo; si no puedo, enciendo el farol. Después fuerzo la puerta" }],
+    intents: [
+      { id: "s1", kind: "travel", actor: "ana", span: "Entro por el pestillo", routeId: "search" },
+      { id: "f1", kind: "interact", actor: "ana", span: "enciendo el farol", featureId: "lantern", transitionId: "light", fallbackFor: { intentId: "s1" } },
+      { id: "d1", kind: "interact", actor: "ana", span: "fuerzo la puerta", featureId: "door", transitionId: "force" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(fallback.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
+    ["s1", "rejected", "route_unavailable"], ["f1", "applied", undefined], ["d1", "rejected", "action_budget_exhausted"],
+  ]);
+
+  const blockedFallback = executeTurnPlan({
+    runId: "run_1",
+    turn: 3,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Voy a la sala" }, { seat: "bea", text: "Empujo la puerta; si no cede, entro por el pestillo" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Voy a la sala", routeId: "enter_travel" },
+      { id: "o1", kind: "interact", actor: "bea", span: "Empujo la puerta", featureId: "door", transitionId: "open" },
+      { id: "s2", kind: "travel", actor: "bea", span: "entro por el pestillo", routeId: "search", fallbackFor: { intentId: "o1" } },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(blockedFallback.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
+    ["o1", "rejected", "invalid_timing"], ["t1", "rejected", "party_split"], ["s2", "rejected", "route_unavailable"],
+  ]);
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
+});
+
+test("heroes who pick different open routes to the same scene are asked which way the party goes", (t) => {
+  const { store, ctx } = setupStore(t);
+  store.record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "door",
+    recipients: ["bea"], cause: { sourceId: "setup" } }, { ...ctx, actor: "setup" });
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Entro por la puerta" }, { seat: "bea", text: "Yo entro por el pestillo" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Entro por la puerta", routeId: "enter_travel" },
+      { id: "t2", kind: "travel", actor: "bea", span: "entro por el pestillo", routeId: "search" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, rejection }) => [intentId, rejection?.code]), [["t1", "party_split"], ["t2", "party_split"]]);
+  assert.equal(store.read().filter((event) => event.type === "scene_traveled").length, 0);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "yard");
+  const outcome = buildSceneOutcome({
+    events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+  });
+  assert.deepEqual(outcome.invitation, {
+    question: "¿Por dónde van hacia Sala de cadenas?",
+    choices: ["Ir con Ana hacia Sala de cadenas", "Ir con Bea hacia Sala de cadenas", "Quedarse y seguir acá"],
+  });
+});
+
+test("a held travel joins the party when a companion's fallback takes the same route", (t) => {
+  const { store, ctx } = setupStore(t);
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Entro por la puerta" }, { seat: "bea", text: "Entro por el pestillo; si no puedo, sigo a Ana" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Entro por la puerta", routeId: "enter_travel" },
+      { id: "p2", kind: "travel", actor: "bea", span: "Entro por el pestillo", routeId: "search" },
+      { id: "f2", kind: "travel", actor: "bea", span: "sigo a Ana", routeId: "enter_travel", fallbackFor: { intentId: "p2" } },
+      { id: "a1", kind: "interact", actor: "ana", span: "", featureId: "lantern", transitionId: "light", dependsOn: ["t1"] },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
+    ["t1", "applied", undefined], ["p2", "rejected", "route_unavailable"], ["f2", "applied", undefined], ["a1", "rejected", "dependency_not_met"],
+  ]);
+  const traveled = store.read().filter((event) => event.type === "scene_traveled");
+  assert.equal(traveled.length, 1);
+  assert.deepEqual(execution.results[0].eventSeqs, [traveled[0].seq]);
+  const outcome = buildSceneOutcome({
+    events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+  });
+  assert.notEqual(outcome.invitation?.question, "¿Van con Ana hacia Sala de cadenas?");
 });
 
 test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {
@@ -516,6 +704,72 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   assert.ok((narration as { text: string }[]).some(({ text }) => text.includes("silencio") || text.includes(cue)));
 });
 
+test("a hosted runtime 2 'voy con Ana' on the next turn follows the way Ana chose, even with several exits open", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-follow-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const model: DmModel = {
+    async generate(_system, messages, tools): Promise<Reply> {
+      if (!tools.some((tool) => tool.name === "submit_turn_plan")) return { text: "La lluvia no afloja.", calls: [] };
+      const user = messages.filter((m): m is { role: "user"; text: string } => m.role === "user").at(-1)!;
+      const { inputs, heldDepartures } = JSON.parse(user.text) as {
+        inputs: { seat: string; text: string }[];
+        heldDepartures?: { leaderId: string; routeId: string }[];
+      };
+      const intents = inputs.flatMap(({ seat, text }, i): Record<string, string>[] => {
+        if (text === "Voy por la compuerta") return [{ id: `t${i}`, kind: "travel", actor: seat, span: text, routeId: "sluice_gate" }];
+        if (text === "Enciendo el farol") {
+          return [{ id: `a${i}`, kind: "interact", actor: seat, span: text, featureId: "lantern", transitionId: "light" }];
+        }
+        const routeId = heldDepartures?.find(({ leaderId }) => leaderId === "hero_1")?.routeId;
+        return routeId ? [{ id: `t${i}`, kind: "travel", actor: seat, span: text, routeId }] : [];
+      });
+      const clarification = intents.length ? undefined
+        : { seat: inputs[0].seat, question: "¿Por dónde vas?", readings: ["Por la entrada", "Por la compuerta"] };
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, ...(clarification && { clarification }) } }] };
+    },
+  };
+  const kitCampaign = sluiceKit();
+  kitCampaign.kit.topologies[0].routes.push({ id: "sluice_gate", from: "yard", to: "inside", method: "travel", requires: [] });
+  const hostToken = "follow-host";
+  const srv = createGameServer(model, { audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, kitCampaign });
+  await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
+  const req = async (path: string, token: string, body?: unknown) => {
+    const res = await fetch(`${base}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return await res.json() as Record<string, any>;
+  };
+  const until = async (token: string, done: (body: Record<string, any>) => boolean) => {
+    for (let i = 0; i < 200; i++) {
+      const body = await req(`/games/${gameId}?after=0`, token);
+      if (done(body)) return body;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail("hosted table did not reach the expected state");
+  };
+
+  const gameId = String((await req("/games", hostToken, { size: 2, runtime: 2 })).gameId);
+  const [ana, bea] = await Promise.all([["Ana", "guerrero"], ["Bea", "asesino"]].map(async ([name, job]) =>
+    String((await req(`/games/${gameId}/join`, "", { name, job, gender: "femenino" })).token)));
+  await until(ana, (body) => body.turn === 1 && body.phase === "waiting");
+  await req(`/games/${gameId}/messages`, ana, { kind: "action", turn: 1, inputId: "a1", text: "Voy por la compuerta" });
+  await req(`/games/${gameId}/messages`, bea, { kind: "action", turn: 1, inputId: "b1", text: "Enciendo el farol" });
+  await until(ana, (body) => body.turn === 2 && body.phase === "waiting");
+  await req(`/games/${gameId}/messages`, bea, { kind: "action", turn: 2, inputId: "b2", text: "Voy con Ana" });
+  await req(`/games/${gameId}/messages`, ana, { kind: "ready", turn: 2, inputId: "a2" });
+  await until(ana, (body) => body.turn === 3 && body.phase === "waiting");
+  await srv.close();
+
+  const log = new SqliteCanonLog(join(dir, `${gameId}.sqlite`), undefined, { readOnly: true });
+  t.after(() => log.close());
+  const travels = log.read().filter((event): event is Extract<CanonEvent, { type: "scene_traveled" }> => event.type === "scene_traveled");
+  assert.deepEqual(travels.map(({ payload }) => [payload.routeId, payload.actorIds]), [["sluice_gate", ["hero_1", "hero_2"]]]);
+  assert.equal(projectScene(replay(log.read(), d20Ruleset), gameId)?.id, "inside");
+});
+
 test("fresh Ayuda declared before another check's manual roll still unlocks the missed hero's retry after resume", (t) => {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
@@ -643,6 +897,7 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
               args: {
                 intents: [
                   { id: "d1", kind: "talk", actor: "hero_1", span: "pregunto al Sereno", npcId: "guard", dialogueKind: "answer", clueId: "latch" },
+                  { id: "t0", kind: "travel", actor: "hero_1", span: "y entramos", routeId: "enter_travel", dependsOn: ["d1"] },
                   { id: "t1", kind: "travel", actor: "hero_2", span: "entramos a la sala", routeId: "enter_travel", dependsOn: ["d1"] },
                 ],
               },
@@ -796,7 +1051,7 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
   await req(`/games/${gameId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${t1}` },
-    body: JSON.stringify({ kind: "action", turn: 2, inputId: "t2_a1", text: "le pregunto al Sereno por el pestillo" }),
+    body: JSON.stringify({ kind: "action", turn: 2, inputId: "t2_a1", text: "le pregunto al Sereno por el pestillo y entramos" }),
   });
   await req(`/games/${gameId}/messages`, {
     method: "POST",

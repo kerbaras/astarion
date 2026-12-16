@@ -6,7 +6,7 @@ import { DEFEATED } from "./combat-driver.js";
 import type { DmModel, Message, Reply } from "./model.js";
 import { withModelRole } from "./observability.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { projectCharacterSheets, routeNeed } from "./turn-plan.js";
+import { projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult } from "./turn-plan.js";
 
 type Npc = { id: string; name: string; archetype: string; voice: string };
@@ -314,13 +314,16 @@ const REFUSALS: Record<IntentRejection["code"], string> = {
   gate_closed: "ese camino sigue cerrado",
   roll_pending: "primero se resuelve la tirada que ya está en el aire",
   rule_rejected: "la escena no lo permite",
+  party_split: "el grupo todavía no decidió si sale junto",
 };
 
 const ROUTE_NEED = /^Ese camino todavía no se abre: falta /u;
 
 /** One refusal as the table hears it: the obstacle in the fiction, never the engine's or the planner's wording. */
 function refusalLine(kind: IntentResult["kind"], { code, message }: IntentRejection) {
-  if (kind === "travel" && (code === "already_resolved" || ROUTE_NEED.test(message))) return message.replace(/\.$/u, "");
+  if (kind === "travel" && (code === "already_resolved" || code === "party_split" || ROUTE_NEED.test(message))) {
+    return message.replace(/\.$/u, "");
+  }
   return code === "rule_rejected" && /inspiraci[oó]n/i.test(message) ? "no queda Inspiración para gastar" : REFUSALS[code];
 }
 
@@ -394,8 +397,19 @@ export function buildSceneOutcome(params: {
     ...offerMotifs(state, scene?.regionId, delivered),
     callbacks: callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact }) => ({ ref, fact })),
-    invitation: execution.pendingRoll ? null : invitationFor(state, sessionId),
+    invitation: execution.pendingRoll ? null : departureInvitation(execution, state, nameOf) ?? invitationFor(state, sessionId),
   };
+}
+
+/** A hero heading out while others have not said they follow: ask the table whether everyone goes. */
+function departureInvitation(execution: PlanExecutionResult, state: Projection, nameOf: (id: string) => string) {
+  const held = execution.results.find(({ rejection }) => rejection?.code === "party_split");
+  const travel = held && execution.plan.intents.find(({ id }) => id === held.intentId);
+  const destination = travel && travelDestination(state, travel);
+  if (!held?.rejection || !destination) return undefined;
+  const name = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
+  const question = held.rejection.alternatives.length > 1 ? `¿Por dónde van hacia ${name}?` : `¿Van con ${nameOf(held.actor)} hacia ${name}?`;
+  return { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] };
 }
 
 /** Names of kit NPCs the table has not met in this session; prose must never mention them. */
