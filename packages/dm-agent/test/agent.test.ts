@@ -1940,6 +1940,23 @@ test("a status report leaves room to retry a declared step proposed to the wrong
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].zone, "cuerpo_a_cuerpo");
 });
 
+test("a status report explains a rejected step if the brain never corrects it", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const brain = new Script([
+    { calls: [
+      { id: "status", name: "report_status", args: { heroId: "ana", fields: ["mp"] } },
+      { id: "wrong-step", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+    ] },
+    say(""),
+    say(""),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Doy un paso a cuerpo a cuerpo. ¿Cuánto maná me queda?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná\. No diste el paso que pediste/u);
+  assert.deepEqual(log.read(), events);
+});
+
 test("a status report in the same batch reads health at its position relative to a rest", async () => {
   for (const restFirst of [true, false]) {
     using log = guerrerosAtTheQueen(5);

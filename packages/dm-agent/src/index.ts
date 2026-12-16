@@ -621,6 +621,7 @@ export class DmAgent {
     const preparedManeuvers: { call: ToolCall; actorId: string }[] = [];
     const resolvedSharedActions = new Set<string>();
     const unresolvedManeuvers = new Map<string, string>();
+    let rejectedRequestedStep = false;
     const resolvedManeuvers: { text: string; record: number }[] = [];
     const openingRefusals = new Set<string>();
     const openingDiagnostics = new Set<string>();
@@ -822,7 +823,8 @@ export class DmAgent {
           || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
-        const obstacle = unresolved && toldRefusal(unresolved, managedHero);
+        const obstacle = unresolved ? toldRefusal(unresolved, managedHero)
+          : reports.size && rejectedRequestedStep ? "No diste el paso que pediste: el movimiento propuesto iba hacia otra distancia." : undefined;
         const arrivals = new Set<number>();
         const lines = new Array<string | undefined>(records.length);
         for (const { text, record } of resolvedManeuvers) {
@@ -1246,6 +1248,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             ? addressed?.text ?? (actions?.length === 1 ? actions[0].text : undefined) : undefined;
           const combatMove = requestedZone && call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
           if (combatMove?.action === "step" && combatMove.actorId === playerSheet?.id && combatMove.targetZone !== requestedZone) {
+            rejectedRequestedStep = true;
             const error = `El paso debe respetar la zona solicitada por el jugador: ${requestedZone}.`;
             const result = { ok: false, error } as const;
             rejections.set(error, describeRejection(error, canon20?.combat, managedHero));
@@ -1319,6 +1322,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
           if (result.ok) {
+            if (combatMove?.action === "step" && combatMove.actorId === playerSheet?.id) rejectedRequestedStep = false;
             unresolvedManeuvers.delete(call.name);
             messages.push({ role: "tool", call: proposed, result });
           } else {
