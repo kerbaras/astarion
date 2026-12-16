@@ -1566,13 +1566,9 @@ test("a rescued ally can be checked after the party travels to safety", (t) => {
   store.record({ type: "set_sheet", playerId: "bea", sheet: {
     ...makeSheet("bea", "Mara"), hp: 0, caido: true,
   } }, ctx);
-  play("ana", { kind: "flee", exitId: "enter_travel", carryId: "bea" }, "Cargo a Mara y huyo");
-  assert.ok(state().sessions.get(ctx.sessionId)?.escapePositions?.has("bea"));
-  const beforeTravel = play("ana", { kind: "check_condition", targetId: "bea" });
-  assert.equal(beforeTravel.results[0].rejection?.code, "invalid_target");
-  const travel = play("ana", { kind: "travel", routeId: "enter_travel" }, "Entro a la sala con Mara");
-  assert.equal(travel.results[0].status, "applied");
-  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  const flee = play("ana", { kind: "flee", exitId: "enter_travel", carryId: "bea" }, "Cargo a Mara y huyo");
+  assert.equal(flee.results[0].status, "applied", JSON.stringify(flee.results[0].rejection));
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside", "the full retreat carries the party to safety");
   const { results: [check] } = play("ana", { kind: "check_condition", targetId: "bea" }, "Le reviso la respiración a Mara");
   assert.equal(check.status, "applied", JSON.stringify(check.rejection));
   assert.match(check.summary ?? "", /Mara.*inconsciente/);
