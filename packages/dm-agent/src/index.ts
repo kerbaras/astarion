@@ -1,12 +1,12 @@
 import { formatRoll, openRoll, replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, RollRequest, Ruleset } from "@astarion/engine";
-import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, combatDistance, CONSUMABLES, improvisationReferences, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, SKILL_EFFECTS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
-import { explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
+import { explicitFlight, explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
 import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
@@ -31,6 +31,7 @@ const instructions = `Sos quien dirige una aventura de rol. Narrá en español r
 El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
 Usá herramientas para proponer acciones y esperá sus resultados. No inventes tiradas, resultados ni cambios de estado.
 Si el jugador dice que va a otro lugar conectado, usá move_party primero, antes de proponer acciones ahí.
+Rodear o explorar el lugar actual es movimiento local, incluso si el grupo indica un rumbo: resolvelo ahí o explicá el límite sin usar move_party.
 En el mapa, un valor y menor queda más al sur. No confundas una pregunta por el camino con una orden de moverse.
 No cambies el mapa ni las actitudes de las facciones. Si hubo una muerte confirmada por el árbitro, registrala con kill_npc.
 Para inventar un PNJ con nombre o un detalle con nombre de un lugar, primero usá declare_fact.
@@ -50,8 +51,10 @@ Si le toca a un monstruo, dirigí su turno con combat_move y act con atacar. Si 
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 En combate cada héroe tiene un movimiento y una acción por turno. Si el jugador combina moverse con más de una acción en el mismo turno, resolvé el movimiento si corresponde y ejecutá la acción declarada que sea legal y esté al alcance desde la posición resultante (revisá el alcance en abilities y priorizá act antes que improvise); no quemes el turno con una acción fuera de alcance ni fusiones dos acciones en una improvisación.
 Usá act solo si una habilidad de abilities ejecuta la maniobra declarada con el mismo medio y objetivo. Si no hay una que encaje, usá improvise: mantené la maniobra y su objetivo, elegí la tirada y los efectos disponibles más fieles, y dejá los números al motor. Por ejemplo, arrojar ceniza para cegar a una rival es una improvisación contra esa rival, no un ataque de arma ni una curación. Si la maniobra se va a repetir, registrala con register_ability.
+Nunca uses improvise para eludir una habilidad rechazada, un objeto agotado o faltante, ni un costo que el héroe no pueda pagar. Explicá qué falta y dejá que el jugador elija otra maniobra.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
 Si el jugador indica la zona en la que quiere quedar, esa zona tiene prioridad sobre un paso genérico de retirada. Si ya está en esa zona y no está trabado, no uses combat_move para dar un paso; resolvé el resto de su acción.
+Huir de la escena no es retroceder dentro de ella. Si el jugador quiere huir, salir del lugar o viajar a otra ubicación mientras el combate sigue activo, explicá que no hay una regla para resolver esa huida: puede retroceder un paso dentro de la escena si tiene movimiento disponible, o usar una acción para esquivar. No lo muevas ni pidas una tirada de escape por esa declaración sola.
 Si pide retroceder o alejarse sin indicar una zona, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
 Si hay un deathSave en el turno actual, no vuelvas a tirar: la mesa anuncia el resultado.
 La mesa anuncia la recuperación de vida por habilidades y pociones; no la repitas.
@@ -63,12 +66,15 @@ En combate narrá con detalles sensoriales, en frases cortas separadas de los ef
 Una prueba genérica (check_resolved) solo confirma si se superó la prueba: nunca cura, estabiliza, reanima, hace daño ni inmoviliza. No inventes trabas para moverse ni digas que un héroe caído dejó de sangrar o se estabilizó sin un resultado que lo confirme.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
+const flightRefusal = "No podés huir de la escena mientras el combate está activo: las reglas no definen cómo resolver esa huida. Si te queda movimiento y hay espacio, podés retroceder un paso sin salir del lugar; si te queda una acción, podés esquivar.";
+
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
 Narrá una sola escena en tercera persona, desde tu rol de DM. Nunca hables ni hagas preguntas en primera persona como un personaje jugador; no imites ni cites sus frases.
 Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usando su ID real, en prosa corrida sin títulos ni encabezados. Si no se puede resolver, contá una sola vez en la escena qué la impide, sin copiar el diagnóstico. No decidas por nadie ni inventes acciones de quienes no enviaron una.
 Combiná los intentos sobre un mismo objeto sin resolver dos veces el mismo cambio. Conservá los hechos previos; registrá detalles persistentes con declare_fact. Si una acción debe ocurrir antes de viajar, resolvela en origen antes de move_party; las acciones en destino van después.
 Sin un move_party confirmado, el grupo sigue en canon.here: no narres que partió, dejó atrás ese lugar ni llegó a otro. Indicar un rumbo o prepararse para viajar no equivale a partir.
 Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
+Si varios héroes colaboran en el mismo esfuerzo, hacé una sola request_check para quien lo lidera y poné en helpedBy el ID de uno de los aliados que declaró ayuda y puede contribuir en esa situación. Aplicá las consecuencias a quienes participaron; no inventes ayuda ni des Ventaja por la mera presencia de un aliado.
 Una maniobra ofensiva ya declarada inicia el enfrentamiento: usá act si encaja una habilidad, o improvise si no, contra el adversario en esta misma ronda, sin pedir confirmación ni esperar la iniciativa. Proponé todas las acciones hostiles declaradas, una por héroe; el orden normal de turnos empieza después. Resolvé el viaje o las pruebas de exploración que deban ocurrir antes del ataque primero. Si el héroe pide cargar o acercarse antes de atacar, proponé combat_move antes de su ataque; el movimiento queda preparado para cuando arranque el combate.
 Una maniobra preparada todavía no sucedió. Proponé las demás acciones de la ronda; cuando terminen las propuestas, vas a recibir los resultados definitivos antes de narrar.
 Si ya preparaste un ataque contra un adversario del lugar, el grupo se queda ahí: no propongas viajar ni actuar en destino.
@@ -79,7 +85,7 @@ const label = z.string().trim().min(1).max(80);
 const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schema, description });
 const catalog = {
   look_up: tool(z.strictObject({ id }), "Consultá una entidad, una tabla o una misión por su ID."),
-  move_party: tool(z.strictObject({ locationId: id }), "Mové el grupo a una ubicación canónica conectada."),
+  move_party: tool(z.strictObject({ locationId: id }), "Viajá con el grupo a otro lugar canónico conectado, solo si lo pidieron. No sirve para moverse dentro del lugar actual."),
   declare_fact: tool(z.strictObject({ id, name: label, kind: z.enum(["npc", "place_detail"]), locationId: id }),
     "Declaración aditiva: registrá un PNJ o detalle con un nombre nuevo en la ubicación actual."),
   kill_npc: tool(z.strictObject({ npcId: id }), "Registrá una muerte ya confirmada por el árbitro. No resuelve ataques."),
@@ -254,16 +260,25 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
   if (/no podés viajar durante un combate/i.test(error)) {
     return advice("El enfrentamiento impide que el grupo se marche.", "Podés buscar una posición segura acá.");
   }
+  if (error === travelIntentMismatch) {
+    return "El grupo sigue en el lugar actual. Resolvé la exploración ahí o explicá el límite sin cambiar de ubicación.";
+  }
   if (/no hay un combate activo para esquivar/i.test(error)) {
     return advice("No hay ningún ataque que esquivar.", "Podés mantenerte alerta.");
   }
   if (/not enough MP/i.test(error)) {
-    return advice("No te queda energía para ese conjuro.", "Probá un ataque que no dependa de la magia.");
+    return advice("No te queda energía para esa maniobra.", "Probá una acción que no requiera esa energía.");
+  }
+  const missing = /has no '([^']+)' left/u.exec(error)?.[1];
+  const item = Object.values(CONSUMABLES).find(({ id }) => id === missing);
+  if (item) {
+    return advice(`No te queda ninguna ${item.name.toLowerCase()}.`, "Podés intentar otra maniobra sin ese objeto.");
   }
   return advice(`${noOpening}.`, `Podés ${otherTactic}.`);
 }
 
 const noOpening = "No encontrás una oportunidad para esa maniobra";
+const travelIntentMismatch = "Las declaraciones no confirmaron ese viaje del grupo.";
 const otherTactic = "intentar otra táctica";
 const isUnexplainedRefusal = (obstacle: string) => obstacle.startsWith(noOpening);
 const echoesUnexplainedRefusal = (text: string) =>
@@ -381,11 +396,11 @@ export class DmAgent {
     return { call, result };
   }
 
-  #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {
-    return observeTool(call, () => this.#executeTool(call, confirmedDeath, actingPlayers, opening));
+  #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false, declaration?: string): ToolResult {
+    return observeTool(call, () => this.#executeTool(call, confirmedDeath, actingPlayers, opening, declaration));
   }
 
-  #executeTool(call: ToolCall, confirmedDeath: string | undefined, actingPlayers: readonly string[], opening: boolean): ToolResult {
+  #executeTool(call: ToolCall, confirmedDeath: string | undefined, actingPlayers: readonly string[], opening: boolean, declaration?: string): ToolResult {
     try {
       const log = this.canon.read();
       const state = replay(log);
@@ -413,7 +428,7 @@ export class DmAgent {
         }
         const resolve = (record: CanonStore["record"]) => this.#d20Result(resolveD20Tool(
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId,
-          (command) => record(command, this.context, this.ruleset), opening, { manual: this.#rollers },
+          (command) => record(command, this.context, this.ruleset), opening, { manual: this.#rollers, declaration },
         ));
         return call.name === "rest" ? this.#transaction(resolve) : resolve(this.canon.record.bind(this.canon));
       }
@@ -523,6 +538,8 @@ export class DmAgent {
     const actions = "actions" in turn ? turn.actions : undefined;
     const addressed = "playerId" in turn ? turn : undefined;
     const actingPlayers = addressed ? [addressed.playerId] : (actions ?? []).map(({ playerId }) => playerId);
+    const declarationFor = (actorId: string) => addressed?.playerId === actorId ? addressed.text
+      : actions?.find(({ playerId }) => playerId === actorId)?.text;
     const player = addressed && state.party.get(addressed.playerId);
     const confirmedDeath = addressed?.confirmedDeath;
     const d20 = usesD20(this.ruleset);
@@ -537,6 +554,8 @@ export class DmAgent {
     const willTelegraph = managedMonster && !managedMonster.specialReady && managedMonster.telegraphedSpecial;
     const playerIntent = canon20?.combat.active && playerSheet?.id === canon20.combat.currentActor
       ? addressed!.text.toLowerCase().trim() : "";
+    const flight = !downedHero && playerIntent && explicitFlight(playerIntent,
+      [...world.locations.values()].filter(({ id }) => id !== world.partyLocationId));
     const requestedZone = requestedCombatZone(playerIntent);
     const managedIntent = managedActor ? playerIntent : "";
     const holdPosition = /^(?:sin moverme\b|(?:me quedo|mantengo mi posición)\s*(?:a distancia\b|en (?:mi |el )?lugar\b|[.,;]|$))/.test(managedIntent);
@@ -600,6 +619,32 @@ export class DmAgent {
     const mapLocations = [...world.locations.values()];
     const startLocationId = world.partyLocationId;
     let partyLocation = startLocationId;
+    const travelDecisions = new Map<string, boolean>();
+    const declarations = addressed ? [addressed.text] : (actions ?? []).map(({ text }) => text);
+    const checkTravelIntent = async (call: ToolCall) => {
+      const args = catalog.move_party.schema.safeParse(call.args);
+      if (!args.success) return true;
+      if (openingTargets.size || (d20 && combatNow().combat.active)) return true;
+      const { locationId } = args.data;
+      if (partyLocation === locationId) return false;
+      const from = partyLocation && world.locations.get(partyLocation);
+      const to = world.locations.get(locationId);
+      if (!this.model.verifyTravelIntent || !from || !to
+        || !state.run.travel.some((edge) => edge.from === from.id && edge.to === to.id)) return true;
+      const key = JSON.stringify([from.id, to.id]);
+      const cached = travelDecisions.get(key);
+      if (cached !== undefined) return cached;
+      const endpoint = ({ id, name, x, y }: typeof from) => ({ id, name, x, y });
+      let matches = false;
+      try {
+        matches = (await withModelRole("travel-intent", () => this.model.verifyTravelIntent!({
+          from: endpoint(from), to: endpoint(to), partySize: state.party.size, declarations,
+          previousNarration: this.#previousNarration,
+        }))) === true;
+      } catch { /* No confirmes un viaje sin verificar el destino. */ }
+      travelDecisions.set(key, matches);
+      return matches;
+    };
     const checkTravel = (draft: string) => checkTravelNarration(draft, mapLocations, committedTravel, startLocationId);
     const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
@@ -740,7 +785,7 @@ export class DmAgent {
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
         const refusals = strictRecap || !keptDraft
           ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
-        narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
+        narration = [...(combatNarration ? turnStartLines : []), flight === "compound" && flightRefusal, ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
       if (opening && combatNow().combat.active) {
@@ -888,6 +933,10 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const { reason } = answered.call.args as { reason?: string };
       messages.push({ role: "user", text: `La tirada del jugador ya resolvió su acción pendiente${reason ? ` (${reason})` : ""}: ${JSON.stringify(answered.result)}. Narrá ese resultado; no vuelvas a resolver la acción.` });
     }
+    if (flight === "bare") return completeTurn(flightRefusal);
+    if (flight === "compound") {
+      messages.push({ role: "user", text: `La mesa ya informa: ${flightRefusal} No repitas esa explicación. No conviertas la huida en movimiento, una tirada u otra acción. Resolvé solo las demás maniobras que el jugador sí declaró, incluidas las que pidió si no podía huir. Si no declaró otra maniobra, no uses herramientas ni narres acciones.` });
+    }
     if (!requestedZone && managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
       if (playerSheet.zone === "lejos") {
         const engaged = canon20.combat.engagements.some((pair) => pair.includes(managedActor));
@@ -929,7 +978,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const used = call.name === "combat_move" ? openingMoves : openedWith;
       if (used.has(actorId)) return { ok: false, error: call.name === "combat_move"
         ? "Ya usó el movimiento del turno" : "No le quedan acciones en este turno" };
-      const result = this.#execute(call, confirmedDeath, actingPlayers, true);
+      const result = this.#execute(call, confirmedDeath, actingPlayers, true, declarationFor(actorId));
       if (result.ok) used.add(actorId);
       return result;
     };
@@ -1020,14 +1069,35 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
     };
     const toolRounds = 6;
     let actionReminder = false;
+    const refusedSkills: { actorId: string; skillId: string; targetId?: string; error: string }[] = [];
+    const refusedSkillFor = (call: ToolCall) => {
+      if (call.name !== "improvise") return;
+      const args = combatTools.improvise.schema.safeParse(call.args).data;
+      if (!args) return;
+      const { skills } = improvisationReferences(`${args.id} ${args.name}`);
+      return refusedSkills.find(({ actorId, skillId, targetId }) => {
+        if (actorId !== args.actorId) return false;
+        if (skills.includes(skillId)) return true;
+        if (targetId !== args.targetId) return false;
+        const effect = SKILL_EFFECTS[skillId];
+        if (!effect) return false;
+        switch (effect.type) {
+          case "weapon_attack": case "magic_attack":
+            return effect.conditionOnHit !== undefined && Boolean(args.damage) && args.condition === effect.conditionOnHit;
+          case "inflict_condition":
+            return args.condition === effect.condition;
+          default:
+            return false;
+        }
+      })?.error;
+    };
     const intentDecisions = new Map<string, boolean>();
     const checkIntent = async (call: ToolCall) => {
       if (!d20 || managedMonster || !this.model.verifyActionIntent) return true;
       const action = proposedManeuver(call);
       if (!action) return true;
       const { actorId, abilityId, targetId, improvisation } = action;
-      const declaration = addressed?.playerId === actorId ? addressed.text
-        : actions?.find(({ playerId }) => playerId === actorId)?.text;
+      const declaration = declarationFor(actorId);
       if (!declaration?.trim() || answered) return true;
       const key = JSON.stringify(action);
       const cached = intentDecisions.get(key);
@@ -1087,6 +1157,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         if (narrationOnly) break;
         for (const proposed of reply.calls) {
           const call = d20 ? routeAct(proposed) : proposed;
+          const registrationDeclaration = call.name === "register_ability"
+            ? addressed?.text ?? (actions?.length === 1 ? actions[0].text : undefined) : undefined;
           const combatMove = requestedZone && call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
           if (combatMove?.action === "step" && combatMove.actorId === playerSheet?.id && combatMove.targetZone !== requestedZone) {
             const error = `El paso debe respetar la zona solicitada por el jugador: ${requestedZone}.`;
@@ -1097,9 +1169,13 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             continue;
           }
           let result: ToolResult;
+          const refusedSkill = refusedSkillFor(call);
           if (!(await checkIntent(call))) {
             result = { ok: false, error: intentMismatch };
             trace?.(call, result);
+          } else if (refusedSkill) {
+            result = { ok: false, error: refusedSkill };
+            reportResult(call, result);
           } else if (actions && d20 && call.name === "start_combat" && !opening) {
             try {
               if (pendingCombat) throw new Error("Ya hay una propuesta de combate pendiente");
@@ -1119,6 +1195,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
               result = { ok: false, error: "El jugador eligió no moverse" };
             } else if (openingTargets.size && call.name === "move_party") {
               result = { ok: false, error: "No podés viajar durante un combate activo" };
+            } else if (call.name === "move_party" && !(await checkTravelIntent(call))) {
+              result = { ok: false, error: travelIntentMismatch };
             } else if (actions && d20 && !canon20?.combat.active) {
               const attack = call.name === "attack" ? combatTools.attack.schema.safeParse(call.args).data : undefined;
               const skill = call.name === "use_skill" ? combatTools.use_skill.schema.safeParse(call.args).data : undefined;
@@ -1137,11 +1215,14 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
                 result = prepareOpeningAction(call, actorId, enemy);
               } else if (actorId && (move || dodge || openingTargets.size)) result = prepareOpeningAction(call, actorId);
               else {
-                result = this.#execute(call, confirmedDeath, actingPlayers);
+                result = this.#execute(call, confirmedDeath, actingPlayers, false,
+                  actorId ? declarationFor(actorId) : registrationDeclaration);
                 if (result.ok && actorId && !move) resolvedSharedActions.add(actorId);
               }
             } else {
-              result = this.#execute(call, confirmedDeath, actingPlayers);
+              const actorId = call.name === "improvise" ? combatTools.improvise.schema.safeParse(call.args).data?.actorId : undefined;
+              result = this.#execute(call, confirmedDeath, actingPlayers, false,
+                actorId ? declarationFor(actorId) : registrationDeclaration);
             }
             if (!result.ok || preparedManeuvers.at(-1)?.call !== call) reportResult(call, result);
             if (result.ok && result.event?.type === "roll_requested") return this.#rollPrompt(result.event.payload);
@@ -1157,6 +1238,10 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             }
             messages.push({ role: "tool", call: proposed, result });
           } else {
+            if (call.name === "use_skill" && result.error !== intentMismatch) {
+              const skill = combatTools.use_skill.schema.safeParse(call.args).data;
+              if (skill) refusedSkills.push({ ...skill, error: result.error });
+            }
             const combat = d20 ? combatNow().combat : undefined;
             const obstacle = describeRejection(result.error, combat, managedHero);
             rejections.set(result.error, obstacle);

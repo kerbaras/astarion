@@ -7,6 +7,7 @@ import {
   builtinPresets,
   createMonster,
   d20Ruleset,
+  improvisationReferences,
   JOB_SKILLS,
   JOBS,
   parseDiceExpr,
@@ -215,6 +216,7 @@ const improvised = (overrides: Partial<Improvisation>): Improvisation => ({
 test("improvised actions are priced from tiers and bounded", () => {
   assert.deepEqual(priceImprovisation(improvised({ effects: [{ kind: "damage", tier: "media" }, { kind: "condition", condition: "derribado" }] })), {
     id: "lanzar_barril", name: "Lanzar un barril", kind: "action", range: "cerca", target: "enemy",
+    cost: [{ stat: "mp", amount: 2 }],
     roll: { kind: "check", stat: "FUE", skill: "atletismo", difficulty: "media" },
     effects: [
       { when: "success", to: "target", stat: "hp", op: "sub", value: "@weapon + @stat" },
@@ -257,6 +259,125 @@ test("an improvised action resolves through the same effects, and registering it
   assert.deepEqual(registered, { kind: "preset_registered", preset: priceImprovisation(improvised({})) });
   assert.throws(() => resolve({ kind: "register_preset", improvisation: improvised({ id: "curar" }) }, rngDice(() => 1)),
     /built-in preset/);
+});
+
+test("seed 44: improvising with a health potion checks stock before rolling and spends it", () => {
+  const jaz = makeCharacter("jaz", "mago");
+  const actor = { ...jaz, inventory: { ...jaz.inventory, consumables: { pocion_vida: 1, pocion_mana: 0 } } };
+  const rolo = makeCharacter("rolo", "guerrero", { hp: 0, caido: true });
+  const used = resolve({ kind: "use_item", actor, itemId: "pocion_vida", target: rolo }, seeded(44));
+  assert.equal(used.kind, "item_used");
+  assert.equal(used.actor.inventory.consumables.pocion_vida, 0);
+  assert.equal(used.target.hp, 1);
+
+  const proposal = {
+    kind: "improvise" as const, target: asCharacter(rolo), actor: asCharacter(used.actor),
+    improvisation: improvised({
+      id: "auxiliar", name: "darle la poción de vida a un aliado caído", target: "ally", roll: undefined,
+      effects: [{ kind: "healing", to: "target", tier: "leve" }],
+    }),
+  };
+  const noDice = rngDice(() => assert.fail("An exhausted item must be rejected before any roll"));
+  for (const name of [proposal.improvisation.name, "usar poción", "usar pocion", "give health potion", "give health_potion"]) {
+    assert.throws(() => resolve({
+      ...proposal, improvisation: { ...proposal.improvisation, name },
+    }, noDice), /no 'pocion_vida' left/);
+  }
+  assert.equal(rolo.hp, 0);
+  assert.equal(rolo.caido, true);
+  const result = resolve({ ...proposal, actor: asCharacter(actor) }, seeded(44));
+  assert.equal(result.kind, "acted");
+  assert.equal(result.actor.actorKind, "character");
+  assert.deepEqual(result.itemsSpent, { pocion_vida: 1 });
+  assert.equal(result.actor.sheet.inventory.consumables.pocion_vida, 0);
+  assert.equal(result.target.sheet.hp, 1);
+});
+
+test("a generic potion name does not add a health potion to a specific mana potion cost", () => {
+  const potion = improvised({ id: "beber_pocion", name: "beber poción" });
+  const mana = "pocion_mana";
+  const cost = [{ stat: "item:pocion_mana", amount: 1 }];
+  assert.deepEqual(priceImprovisation({ ...potion, itemId: mana }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, requiredItems: [mana] }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, id: "beber_pocion_mana" }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, name: "Beber poción de maná" }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, itemId: mana }, undefined, 1).cost,
+    [{ stat: "item:pocion_vida", amount: 1 }, ...cost]);
+});
+
+test("negating or saving a potion or skill does not make it an improvisation dependency", () => {
+  for (const declaration of [
+    "sin usar la poción de vida, improviso un vendaje",
+    "no uso la poción, lo ayudo",
+    "guardo mi poción de vida y ataco",
+    "ahorro la poción de maná",
+    "without using a potion",
+    "don't use my health potion",
+    "save my mana potion",
+    "no lanzo Proyectil arcano",
+    "sin usar la habilidad Curar",
+  ]) {
+    assert.deepEqual(improvisationReferences(declaration), { items: [], skills: [] }, declaration);
+  }
+  assert.deepEqual(improvisationReferences("Guardo la poción de vida, pero uso Embestida"),
+    { items: [], skills: ["embestida"] });
+  assert.deepEqual(improvisationReferences("Sin lanzar Embestida, bebo mi poción de maná"),
+    { items: ["pocion_mana"], skills: [] });
+  assert.deepEqual(improvisationReferences("Sin usar la poción de vida, improviso un vendaje", { revision: 2 }).items,
+    ["pocion_vida"]);
+});
+
+test("improvisation enforces other declared item costs and priced MP costs", () => {
+  const jaz = makeCharacter("jaz", "mago", { mp: 0 });
+  const actor = asCharacter({ ...jaz, inventory: { ...jaz.inventory, consumables: { pocion_vida: 1, pocion_mana: 0 } } });
+  const target = goblin();
+  const noDice = rngDice(() => assert.fail("An unaffordable improvisation must not roll"));
+  const base = { kind: "improvise" as const, actor, target };
+  const flask = { ...improvised({ name: "Arrojar un frasco" }), itemId: "pocion_mana" as const };
+  assert.throws(() => resolve({ ...base, improvisation: flask }, noDice), /no 'pocion_mana' left/);
+  assert.throws(() => resolve({ ...base, improvisation: improvised({ name: "Arrojar la poción de maná" }) }, noDice),
+    /no 'pocion_mana' left/);
+  assert.throws(() => resolve({
+    ...base, improvisation: improvised({ effects: [{ kind: "damage", tier: "grave" }] }),
+  }, noDice), /Not enough MP/);
+  const result = resolve({ ...base, improvisation: improvised({}) }, seeded(44));
+  assert.equal(result.kind, "acted");
+  assert.deepEqual(result.itemsSpent, {});
+  assert.equal(result.mpSpent, 0);
+});
+
+for (const [job, name, effects, cost] of [
+  ["guerrero", "Choque y mandoblazo", [{ kind: "damage", tier: "media" }, { kind: "condition", condition: "derribado" }], 2],
+  ["mago", "Doble proyectil arcano", [{ kind: "damage", tier: "media" }], 1],
+  ["guerrero", "Aturdir con el pomo", [{ kind: "condition", condition: "aturdido" }], 2],
+] as const) {
+  test(`improvising "${name}" cannot bypass ${cost} MP even on a hard check`, () => {
+    const actor = makeCharacter("hero", job, { mp: 0 });
+    const target = goblin();
+    const proposal = {
+      kind: "improvise" as const, actor: asCharacter(actor), target,
+      improvisation: improvised({
+        id: "maniobra", name, effects: [...effects], roll: { kind: "check", stat: "FUE", difficulty: "dificil" },
+      }),
+    };
+    assert.throws(() => resolve(proposal, rngDice(() => assert.fail("Not enough MP must be detected before rolling"))),
+      new RegExp(`Not enough MP.*needs ${cost}`));
+    const result = resolve({ ...proposal, actor: asCharacter({ ...actor, mp: cost }) },
+      rngDice((sides) => sides));
+    assert.equal(result.kind, "acted");
+    assert.equal(result.mpSpent, cost);
+    assert.equal(result.actor.actorKind, "character");
+    assert.equal(result.actor.sheet.mp, 0);
+    assert.equal(result.effects.length, effects.length);
+  });
+}
+
+test("improvising does not grant an unknown class skill", () => {
+  const actor = asCharacter(makeCharacter("rolo", "guerrero"));
+  const improvisation = improvised({ name: "Doble proyectil arcano" });
+  assert.throws(() => resolve({ kind: "improvise", actor, target: goblin(), improvisation },
+    rngDice(() => assert.fail("An unknown skill must be rejected before rolling"))),
+  /does not know skill 'proyectil_arcano'/);
 });
 
 test("act enforces target, range, requirements and cost", () => {
