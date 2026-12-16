@@ -166,7 +166,7 @@ function summarizeRuleOutcome(event: CanonEvent): string {
     case "stakes_check_resolved": {
       const success = Boolean(outcome.success);
       const total = Number(outcome.total ?? 0);
-      const dc = Number(outcome.difficulty ?? 0);
+      const dc = Number(outcome.dc ?? 0);
       const spent = event.payload.inspiration ? " Gastó Inspiración para tener Ventaja." : "";
       const earned = outcome.inspirationGranted ? " Ganó Inspiración." : "";
       return `${success ? "Éxito" : "Fallo"} en la prueba (${total} vs CD ${dc}): ${String(outcome.reason ?? "")}.${spent}${earned}`;

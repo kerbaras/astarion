@@ -10,7 +10,9 @@ import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { DmModel, Message, Reply, Tool } from "../src/model.js";
+import { d20Canon } from "../src/d20.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
+import { tableRollResults } from "../src/table-display.js";
 import { buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
@@ -93,12 +95,36 @@ function sheet(id: string, name: string): CharacterSheet {
   };
 }
 
-function setup(t: TestContext) {
+/** The voices kit with authored stakes checks in the yard: one that ticks a clock on failure, one that reveals a clue. */
+function checkKit(): CampaignPackageV2 {
+  const campaign = kit();
+  const yard = campaign.kit.topologies[0].scenes[0];
+  yard.clocks = [{ id: "crecida", name: "La crecida", segments: 2, signal: "El agua sube por la reja", onFillComplicationId: "desborde" },
+    { id: "vigia", name: "El vigía", segments: 3, signal: "Una sombra se asoma al muro", onFillComplicationId: "desborde" }];
+  const tick = { type: "clock" as const, clockId: "crecida", amount: 2 };
+  const reveal = { type: "clue" as const, clueId: "tubo", method: "inspect" as const, sourceId: "door" };
+  const light = { type: "feature" as const, featureId: "lantern", transitionId: "light" };
+  const check = (id: string, dc: number, reason: string) => ({
+    id, target: { type: "feature" as const, featureId: "lantern" }, stat: "PER" as const, dc, reason,
+    success: [light], failure: [tick], natural20: [reveal], natural1: [{ type: "clock" as const, clockId: "vigia", amount: 1 }],
+  });
+  yard.checks = [
+    check("forzar", 40, "Forzar el farol oxidado"),
+    { ...check("mirar", 1, "Revisar la puerta trabada"), target: { type: "clue", clueId: "tubo" }, success: [reveal], natural20: [light] },
+    check("trepar", 1, "Trepar hasta el farol"),
+  ];
+  campaign.kit.clues.push({ id: "tubo", fact: "Una carta sellada explica cómo contener la crecida",
+    discoveries: [{ topologyId: "dique", sceneId: "yard", featureId: "door", method: "inspect" }] });
+  campaign.kit.complications.push({ id: "desborde", topologyId: "dique", sceneId: "yard", cue: "El agua desborda el patio" });
+  return campaign;
+}
+
+function setup(t: TestContext, campaign = kit()) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
   const ctx = { sessionId: "run_1", actor: "dm" };
   const init = { ...ctx, actor: "setup" };
-  store.initialize(kit(), 7, init);
+  store.initialize(campaign, 7, init);
   store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, init);
   store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Ana") }, init);
   store.record({ type: "set_sheet", playerId: "bea", sheet: sheet("bea", "Bea") }, init);
@@ -319,4 +345,65 @@ test("hosted runtime 2 narrates from SceneOutcome, keeps motifs across restart, 
   assert.match(turnTwo.text, /^Ceniza tibia flotando en el aire\./);
   assert.match(turnTwo.text, /Sala de cadenas/);
   assert.match(turnTwo.text, /Opciones: /);
+});
+
+test("a stakes check calls its roll aloud and tells every committed clock tick, complication, Inspiración and clue", (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  const first = play(store, ctx, 1, [
+    { id: "f1", kind: "check", actor: "ana", span: "Fuerzo el farol", checkId: "forzar" },
+    { id: "m1", kind: "check", actor: "bea", span: "Reviso la puerta", checkId: "mirar" },
+  ]).outcome.beats.map(({ fact }) => fact);
+  assert.match(first[0], /^Ana no logra: Forzar el farol oxidado \(\d+ contra CD 40\)\.$/);
+  assert.ok(first.includes("La crecida avanza: El agua sube por la reja."), first.join("\n"));
+  assert.ok(first.includes("El agua desborda el patio."), first.join("\n"));
+  assert.ok(first.includes("Ana gana Inspiración."), first.join("\n"));
+  assert.ok(first.includes("Bea se guarda una pista."), first.join("\n"));
+  assert.ok(!first.some((fact) => fact.includes("Una carta sellada")), "a clue only some seats found stays off the shared narration");
+
+  const second = play(store, ctx, 2, [
+    { id: "t2", kind: "check", actor: "ana", span: "Gasto mi Inspiración y trepo", checkId: "trepar", inspiration: true },
+  ]).outcome.beats;
+  assert.match(second[0].fact, /^Ana logra: Trepar hasta el farol \(\d+ contra CD 1, con Ventaja por Inspiración\)\.$/);
+
+  const events = store.read();
+  const rolls = tableRollResults(events, 0, ctx.sessionId, d20Canon(replay(events, d20Ruleset), events, ctx.sessionId)).map(({ text }) => text);
+  assert.equal(rolls.length, 3, rolls.join("\n"));
+  assert.match(rolls[0], /^Ana · Prueba de PER: 1d20: \d+.* = \d+ vs CD 40 → fallo · gana Inspiración$/);
+  assert.match(rolls[1], /^Bea · Prueba de PER: 1d20: \d+.* = \d+ vs CD 1 → éxito$/);
+  assert.match(rolls[2], /^Ana · Prueba de PER: 2d20: \d+, \d+ \(ventaja; queda \d+\).* = \d+ vs CD 1 → éxito · Ventaja por Inspiración$/);
+});
+
+test("refusals are told once per cause, in the fiction, after what changed", (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  play(store, ctx, 1, [{ id: "f1", kind: "check", actor: "ana", span: "Fuerzo el farol", checkId: "forzar" }]);
+  const { outcome } = play(store, ctx, 2, [
+    { id: "a2", kind: "check", actor: "ana", span: "Lo fuerzo otra vez", checkId: "forzar" },
+    { id: "b2", kind: "check", actor: "bea", span: "Lo fuerzo yo", checkId: "forzar" },
+    { id: "c2", kind: "check", actor: "cai", span: "Pruebo yo también", checkId: "forzar" },
+    { id: "d2", kind: "talk", actor: "bea", span: "Le pregunto a Ilse", npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
+  ]);
+  const refusals = outcome.beats.filter(({ kind }) => kind === "rejected");
+  assert.equal(refusals.length, 1, refusals.map(({ fact }) => fact).join("\n"));
+  assert.match(refusals[0].fact, /^Ana, Bea y Caio: eso ya se intentó y nada cambió desde entonces/);
+  assert.equal(outcome.beats.at(-1), refusals[0]);
+  assert.doesNotMatch(JSON.stringify(outcome.beats), /paso previo|no puede repetir|retry|unchanged|Cannot/i);
+});
+
+test("an action's narration reports the HP that actually changed, not the dice", (t) => {
+  const { store, ctx } = setup(t);
+  const events = store.read();
+  const last = events.at(-1)!;
+  const act = (seq: number, effect: object) => ({
+    ...last, seq, type: "rule_resolved", payload: { action: "act", args: {}, outcome: {
+      kind: "acted", preset: { name: "Golpe" }, actor: { sheet: { id: "ana" } }, target: { sheet: { id: "bea" } },
+      attack: null, effects: [{ targetId: "bea", value: null, ...effect }], targetDowned: false,
+    } },
+  }) as unknown as (typeof events)[number];
+  const hit = act(last.seq + 1, { stat: "hp", op: "sub", amount: 4, before: 1, after: 0 });
+  const heal = act(last.seq + 2, { stat: "hp", op: "add", amount: 11, before: 5, after: 10 });
+  const execution = { plan: plan(store, 1, []), committedSeqs: [], results: [
+    { intentId: "h", kind: "attack" as const, actor: "ana", status: "applied" as const, eventSeqs: [hit.seq, heal.seq] },
+  ] };
+  const { beats } = buildSceneOutcome({ events: [...events, hit, heal], state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.deepEqual(beats.map(({ fact }) => fact), ["Ana usa Golpe contra Bea: 1 de daño a Bea.", "Ana usa Golpe contra Bea: Bea recupera 5 PV."]);
 });
