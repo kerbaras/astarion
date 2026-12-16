@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { replay, resumeRule } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
-import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
@@ -1557,6 +1557,93 @@ test("an empty selection does not bypass declaration coverage for a hosted comba
     { inputs: [{ seat: "hero_1", text }], mustAdvance: true },
     { inputs: [{ seat: "hero_1", text }], mustAdvance: true },
   ]);
+});
+
+test("runtime 2 refuses a combat move sent after its own turn timed out but keeps later asides", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let fought = false;
+  const table: ReturnType<typeof hostedBeats> = hostedBeats(t, () => {
+    if (!fought) {
+      fought = true;
+      const store = new SqliteCanonLog(table.path, d20Ruleset);
+      try {
+        const ctx = { sessionId: table.sessionId, actor: "dm" };
+        const raider = createMonster("E", { id: "raider", name: "Saqueador", zone: "cuerpo_a_cuerpo" });
+        store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+          { id: "hero_1", isPlayer: true, agi: 1 }, { id: "hero_2", isPlayer: true, agi: 1 },
+          { id: "raider", isPlayer: false, agi: raider.agi, monster: raider },
+        ] } }, ctx);
+        store.record({ type: "start_combat", order: [
+          { id: "hero_1", initiative: 20 }, { id: "raider", initiative: 15 }, { id: "hero_2", initiative: 10 },
+        ] }, ctx);
+        store.record({ type: "next_turn" }, ctx);
+      } finally {
+        store.close();
+      }
+    }
+    return { intents: [] };
+  }, 2, 400, async () => {
+    if (table.state().combat.currentActor !== "hero_1") await gate;
+  });
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "look", "Miro el jardín.");
+  table.action(bea, "wait", "Espero.");
+  await table.until(({ combat, phase }) => combat.currentActor === "hero_1" && phase === "waiting");
+  const missed = table.state().turn;
+  try {
+    await table.until(({ combat, phase }) => phase === "resolving" && combat.active && combat.currentActor !== "hero_1");
+    assert.equal(table.state().turn, missed);
+    assert.equal(table.player(ana).canAside, false);
+    assert.throws(() => table.action(ana, "flee", "Cargo a Bea y huyo hacia la Bóveda.", missed),
+      { status: 409, message: /deadline has passed/ });
+    assert.throws(() => table.submit(ana, "Huyo hacia la Bóveda.", "legacy-flee"), { status: 409, message: /deadline has passed/ });
+  } finally {
+    release();
+  }
+  await table.until(({ turn, phase }) => turn > missed && phase === "waiting");
+  assert.notEqual(table.state().combat.currentActor, "hero_1");
+  assert.throws(() => table.action(ana, "stale", "Huyo hacia la Bóveda.", missed), { status: 409, message: /deadline has passed/ });
+  assert.equal(table.player(ana).canAside, true);
+  assert.deepEqual(table.action(ana, "aside", "¡Aguantá, Bea!"),
+    { accepted: true, kind: "action", turn: table.state().turn, inputId: "aside" });
+  assert.deepEqual(table.state().actions.map(({ text }) => text), ["Miro el jardín.", "Espero.", "¡Aguantá, Bea!"]);
+  assert.ok(table.state().narration.some(({ text }) => text === "Se agotó el tiempo de este turno."));
+  await table.restart();
+  assert.throws(() => table.action(ana, "stale-after-restart", "Huyo.", missed), { status: 409, message: /deadline has passed/ });
+});
+
+test("runtime 2 tells the table when a seat named silent by the exploration timeout posts while the beat resolves", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  const table = hostedBeats(t, async () => {
+    if (++calls === 1) await gate;
+    return { intents: [] };
+  }, 2, 150);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  const late = "Reina, ¿la runa partida es una de las exteriores?";
+  table.action(ana, "look", "Sostengo las runas exteriores.");
+  try {
+    await table.until(({ phase }) => phase === "resolving");
+    assert.deepEqual(table.action(bea, "late", late), { accepted: true, kind: "action", turn: 1, inputId: "late" });
+  } finally {
+    release();
+  }
+  await table.until(({ turn }) => turn > 1);
+  const notes = table.state().narration.filter(({ kind }) => kind === "table").map(({ text }) => text);
+  assert.deepEqual(notes, [
+    "Se agotó el tiempo de exploración. Sin respuesta: Bea.",
+    "Mensajes llegados después del cierre; quedan para esta ronda: Bea.",
+  ]);
+  await table.until(({ turn }) => turn > 2);
+  assert.ok(table.seen[1].inputs.some(({ text }) => text === late));
 });
 
 test("a held beat stays silent and keeps its messages across restart until a follow-up", async (t) => {
