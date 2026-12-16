@@ -44,3 +44,28 @@ test("mentions of a range are not requests to end there", () => {
     assert.equal(requestedCombatZone(text), null, text);
   }
 });
+
+test("the last explicit range wins over an earlier request", () => {
+  assert.equal(requestedCombatZone("Me quedo cerca. Mejor quedar lejos."), "lejos");
+  assert.equal(requestedCombatZone("Me quedo cerca, mejor quedar lejos."), "lejos");
+  assert.equal(requestedCombatZone("Retrocedo a lejos, pero mejor me quedo cerca."), "cerca");
+  assert.equal(requestedCombatZone("Me quedo cerca. La Reina está lejos."), "cerca");
+});
+
+test("direct movement and coordinated combat actions can name a destination", () => {
+  for (const [text, zone] of [
+    ["Retrocedo a cerca", "cerca"],
+    ["Retrocedo a cerca para esquivar.", "cerca"],
+    ["Me alejo a lejos", "lejos"],
+    ["Me acerco a cuerpo a cuerpo", "cuerpo_a_cuerpo"],
+    ["Esquivo y me quedo cerca.", "cerca"],
+  ] as const) {
+    assert.equal(requestedCombatZone(text), zone, text);
+  }
+  assert.equal(requestedCombatZone("¿Esquivo y me quedo cerca y espero?"), null);
+});
+
+test("single-quoted dialogue does not become a range request", () => {
+  assert.equal(requestedCombatZone("Le digo: 'Me quedo lejos. No te acerques.' Me quedo cerca."), "cerca");
+  assert.equal(requestedCombatZone("Le digo: ‘No te acerques. Me quedo lejos.’"), null);
+});
