@@ -616,6 +616,25 @@ test("an improvised action without stakes can address a present NPC without roll
   assert.ok(outcome.beats.some(({ fact }) => /Tirar la soga.*Sereno.*maniobra realizada/i.test(fact)));
 });
 
+test("showing a potion requires stock but does not consume it; spending it does", (t) => {
+  const { store, ctx } = setupStore(t);
+  const run = (turn: number, span: string, improvisation: TurnPlanIntent["improvisation"]) => executeTurnPlan({
+    runId: ctx.sessionId, turn, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: span }],
+    intents: [{ id: "potion", kind: "improvise", actor: "ana", span, improvisation,
+      ...(improvisation?.target === "any" && { targetId: "guard" }) }],
+  }, store, ctx).results[0];
+  const stock = () => (replay(store.read(), "pinned").party.get("ana")!.sheet as CharacterSheet).inventory.consumables.pocion_vida;
+  const show = { id: "mostrar_pocion", name: "Mostrar la poción de vida", target: "any", roll: "none" } as const;
+  assert.equal(run(1, "Le muestro la poción de vida al sereno", show).status, "applied");
+  assert.equal(stock(), 1);
+  assert.equal(run(2, "Vierto la poción de vida en el suelo", {
+    ...show, id: "verter_pocion", name: "Verter la poción de vida", target: "self", itemId: "pocion_vida",
+  }).status, "applied");
+  assert.equal(stock(), 0);
+  assert.equal(run(3, "Le muestro la poción de vida al sereno", show).status, "rejected");
+});
+
 test("exploration cover, guard, watch and listen each get a result without inventing a check", (t) => {
   const { store, ctx } = setupStore(t);
   const cases = [

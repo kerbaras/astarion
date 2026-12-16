@@ -119,7 +119,7 @@ export const BUILTIN_PRESET_IDS: ReadonlySet<string> = new Set([
 const DAMAGE = { leve: "1d4", media: "@weapon + @stat", grave: "@weapon + 1d6 + @stat" } as const;
 const HEALING = { leve: "1d4", media: "1d6 + @stat", grave: "2d6 + @stat" } as const;
 const GRAVE_MP = 2;
-export const improvisationRevision = 3;
+export const improvisationRevision = 4;
 
 const actionWords = (text: string) => text.normalize("NFD").toLowerCase().replace(/\p{M}/gu, "")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -209,9 +209,18 @@ export function priceImprovisation(input: Improvisation, actor?: Combatant, revi
     if (effect.tier === "grave" && !hardCheck) mp = Math.max(mp, GRAVE_MP);
     return { when: onSuccess, to: "target", stat: "hp", op: "sub", value: DAMAGE[effect.tier] };
   });
+  const spentItems = revision >= 4 && !effects.length
+    ? dependencies.items.filter((id) => id === input.itemId) : dependencies.items;
+  if (revision >= 4 && !effects.length && actor) {
+    for (const item of dependencies.items) {
+      if (actor.actorKind !== "character" || !actor.sheet.inventory.consumables[item]) {
+        throw new Error(`Character '${actor.sheet.id}' has no '${item}' left`);
+      }
+    }
+  }
   const cost: NonNullable<Preset["cost"]> = [
     ...(mp ? [{ stat: "mp" as const, amount: mp }] : []),
-    ...dependencies.items.map((id) => ({ stat: `item:${id}` as const, amount: 1 })),
+    ...spentItems.map((id) => ({ stat: `item:${id}` as const, amount: 1 })),
   ];
   return {
     id: input.id,

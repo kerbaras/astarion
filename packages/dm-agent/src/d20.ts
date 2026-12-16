@@ -34,7 +34,10 @@ const improvisedActionSchema = z.strictObject({
   condition: conditionIdSchema.optional(),
   itemId: consumableIdSchema.optional().describe("Consumible que la maniobra usa o gasta."),
 });
-export const sceneImprovisationSchema = improvisedActionSchema.extend({ skill: skillIdSchema.optional() })
+export const sceneImprovisationSchema = improvisedActionSchema.extend({
+  skill: skillIdSchema.optional(),
+  itemId: consumableIdSchema.optional().describe("Solo si la maniobra gasta el consumible. No lo indiques si solo lo muestra."),
+})
   .describe("Maniobra literal del jugador sin acción canónica equivalente. Los efectos se omiten si solo hay un resultado narrativo.");
 
 export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer<typeof improvisedActionSchema>, "roll" | "stat" | "difficulty">) {
