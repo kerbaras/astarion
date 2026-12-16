@@ -137,8 +137,11 @@ function ready(state: Projection, sessionId: string, id: string, use: "action" |
 
 function activeTarget(state: Projection, sessionId: string, id: string) {
   const target = combatant(state, sessionId, id);
-  const combat = state.sessions.get(sessionId)?.combat;
-  if (combat ? !combat.order.some((entry) => entry.active && entry.id === id) : target.actorKind === "monster") {
+  const session = state.sessions.get(sessionId);
+  const combat = session?.combat;
+  if (combat
+    ? !combat.order.some((entry) => entry.active && entry.id === id)
+    : target.actorKind === "monster" || session?.leftBehind?.has(id)) {
     throw new Error(`Target ${id} is not present`);
   }
   return target;

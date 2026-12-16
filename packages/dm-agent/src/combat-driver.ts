@@ -1,9 +1,9 @@
-import { bossTactic, DEFEATED_DISPOSITION, projectScene } from "@astarion/engine";
+import { bossTactic, DEFEATED_DISPOSITION, presentHeroes, projectScene } from "@astarion/engine";
 import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import { combatDistance, createMonster } from "@astarion/engine/rulesets/d20";
 import type { MonsterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
-import { projectCharacterSheets } from "./turn-plan.js";
+import { projectCharacterSheets, routeNeed } from "./turn-plan.js";
 
 /** Records one engine command; `key` is stable for the canon head it was decided at, so a retry never applies it twice. */
 export type CombatRecorder = (command: Command, key: string) => CanonEvent;
@@ -40,7 +40,8 @@ export function openEncounter(read: () => Projection, sessionId: string, npcIds:
     if (!name) throw new Error(`Ese PNJ no está presente para pelear: ${id}`);
     return encounterMonster(state, id, name);
   });
-  const heroes = [...projectCharacterSheets(state).values()].filter(({ hp, caido }) => hp > 0 && !caido);
+  const withTable = new Set(presentHeroes(state, sessionId));
+  const heroes = [...projectCharacterSheets(state).values()].filter(({ id, hp, caido }) => withTable.has(id) && hp > 0 && !caido);
   if (!monsters.length || !heroes.length) throw new Error("El combate requiere al menos un héroe en pie y un adversario");
   const key = `open-${state.seq}`;
   const rolled = record({
@@ -96,6 +97,8 @@ export function advanceCombat(
       apply(survivors.length
         ? { type: "end_combat", reason: "partial_retreat", survivors, fallen }
         : { type: "end_combat", reason: "party_defeated" }, "loss-end");
+      const travel = survivors.length ? retreatTravel(read(), sessionId, survivors[0]) : undefined;
+      if (travel) apply(travel, "retreat-travel");
       return events;
     }
     const actor = combat.actor;
@@ -120,6 +123,24 @@ export function advanceCombat(
     apply({ type: "next_turn" });
   }
   throw new Error("El combate no avanzó a un turno jugable");
+}
+
+/**
+ * Takes the heroes who escaped through one exit, carried allies included, to where they fled; anyone who did not
+ * escape stays behind in the room. Undefined when the escapes split across exits or that route is closed.
+ */
+export function retreatTravel(state: Projection, sessionId: string, sourceId: string): Command | undefined {
+  const escapes = state.sessions.get(sessionId)?.escapePositions;
+  const escaped = presentHeroes(state, sessionId).filter((id) => escapes?.has(id));
+  const positions = escaped.map((id) => escapes!.get(id)!);
+  const scene = projectScene(state, sessionId);
+  const [position] = positions;
+  if (!position || !scene || positions.some(({ exitId, sceneId }) => exitId !== position.exitId || sceneId !== scene.id)) {
+    return undefined;
+  }
+  const route = scene.reachableExits.find(({ id }) => id === position.exitId);
+  if (!route || routeNeed(state, sessionId, route)) return undefined;
+  return { type: "travel", sceneId: scene.id, routeId: route.id, actorIds: escaped, cause: { sourceId } };
 }
 
 function finish(

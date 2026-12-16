@@ -19,7 +19,7 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { heldDepartures, pendingClarification, planTurn, TurnPlanRejectedError } from "./turn-plan.js";
+import { heldDepartures, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
@@ -1288,7 +1288,8 @@ export class MultiplayerGame {
     if (!sceneId || !scene || scene.definition.terminal || session.combat) return [];
     // An arrival turn is not a stalled turn in the destination: its count starts with the next turn there.
     if ((state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0) > journal.startSeq) return [];
-    const seatIds = [...state.party.keys()];
+    const seatIds = spotlightSeats(state, this.id);
+    if (!seatIds.length) return [];
     const actedIds = [...new Set(execution.results
       .filter(({ kind, status }) => kind !== "query" && status !== "not_chosen").map(({ actor }) => actor))]
       .filter((id) => seatIds.includes(id));
