@@ -2,6 +2,7 @@ import { JOB_SKILLS, moveProposalSchema, ZONE_ORDER } from "@astarion/engine/rul
 import type { ActOutcome, AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/rulesets/d20";
 
 export type CombatNarrationContext = {
+  strictRecap?: boolean;
   addressedId?: string;
   partyTravelers?: readonly string[];
   combatants?: readonly { id: string; name: string; role?: string; downed?: boolean; dead?: boolean; stabilized?: boolean }[];
@@ -96,6 +97,7 @@ const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(
 const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
 const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
 const criticalHit = /\bgolpe critic[oa]\b/u;
+const combatAction = /\b(?:atac\w*|golpe\w*|embist\w*|arremet\w*|dispar\w*|dan[oa]\w*|levant\w*|reincorpor\w*|reanim\w*|recuper\w* (?:vida|energia)|(?:super\w*|fall\w*) la prueba)\b/u;
 const damageClauseBoundary = /[,;]|\b(?:y|e|pero|mientras|por su parte)\b/u;
 const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
 const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
@@ -103,7 +105,7 @@ const sentenceEnd = /[.!?…][»”"'’)\]]*$/u;
 const sentenceBoundary = /(?<=[.!?…])\s+|(?<!:\s*)\n+/u;
 const quotedSentenceAndTail = /^(.+[.!?…][»”"'’)\]]+)\s+(\S.*)$/su;
 
-export function filterCombatProse(draft: string, { addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
+export function filterCombatProse(draft: string, { strictRecap, addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
   const rests = outcomes.flatMap((outcome, index) => outcome.kind === "rested" ? [{ outcome, index }] : []);
   const arrivals = outcomes.flatMap((outcome, index) =>
@@ -152,6 +154,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   });
   const checkableClaims = [zoneLabel, deathSave, movementDenied, restraint, actionBlocked, stepBlocked, impact, missed, dead, stabilized, recovery, newlyDowned, downed, healing, dodge, motion, backstep, forcedMovement,
     casting, damageAmount, healthLost, ...conditions.map(([, pattern]) => pattern)];
+  const outcomeClaims = [combatAction, arrival, criticalHit, restAction, ...checkableClaims];
   const combatantNames = state.flatMap(({ name, role }) => [normalize(name), ...(role ? [normalize(role)] : [])]);
   const namePattern = (name: string) => new RegExp("(?<!\\p{L})" + name.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&") + "(?!\\p{L})", "gu");
   const mentions = (text: string) => [
@@ -165,6 +168,11 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     || combatantNames.some((name) => new RegExp(`(?<!\\p{L})${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?!\\p{L})`, "u").test(clause));
   const recordedSkills = outcomes.flatMap((outcome) => outcome.kind === "skill_used"
     ? [`[[${outcome.skillId}]]`, ...(outcome.skillId in JOB_SKILLS ? [normalize(JOB_SKILLS[outcome.skillId].name)] : [])] : []);
+  const maneuverNames = strictRecap ? [
+    ...recordedSkills,
+    ...outcomes.flatMap((outcome) => outcome.kind === "acted" ? [normalize(outcome.preset.name)]
+      : outcome.kind === "attack_resolved" && outcome.special ? [normalize(outcome.special.name)] : []),
+  ] : [];
   // A consequence clause acting on a combatant must make a claim the checks in keep() can verify against canon.
   const unrecordedEffect = (clause: string, head: boolean, clash: boolean) => {
     if (defenseBreak.test(clause)) return true;
@@ -426,13 +434,25 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     return quoted ? quoted.slice(1) : [sentence];
   });
   const safe: string[] = [];
+  let lastCovered = -1;
   let gap: boolean = false;
   let clipped = 0;
   for (const sentence of sentences) {
     const segment: string = gap ? sentence.replace(leadingConnector, "") : sentence;
     if (gap && implicitSubject.test(normalize(segment))) continue;
     const pruned = sentenceEnd.test(segment.trimEnd()) ? prune(segment) : undefined;
+    const previousCoverage = strictRecap ? new Set(covered) : undefined;
     gap = !pruned || !sentenceEnd.test(pruned.text.trimEnd()) || !keep(pruned.text);
+    if (!gap && pruned && previousCoverage) {
+      const line = canonical(pruned.text);
+      const added = [...covered].filter((index) => !previousCoverage.has(index));
+      const claimsOutcome = namesCombatant(line) || maneuverNames.some((name) => line.includes(name))
+        || outcomeClaims.some((claim) => line.search(claim) >= 0);
+      if (added.length ? added.length !== 1 || added[0] <= lastCovered : claimsOutcome) {
+        for (const index of added) covered.delete(index);
+        gap = true;
+      } else if (added.length) lastCovered = added[0];
+    }
     if (!pruned || gap) continue;
     safe.push(pruned.text);
     clipped += pruned.dropped;

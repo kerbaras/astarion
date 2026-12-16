@@ -1583,6 +1583,28 @@ test("a managed monster doesn't add automatic strikes after a recorded improvise
   assert.deepEqual(actions, ["improvise", "next_turn"]);
 });
 
+test("seed 42 T6 tells the recorded Embestida hit and knockdown once", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 42);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: hero.id, sheet: { ...hero, name: "Tomás" } }, context);
+  log.record({ type: "roll_dice", count: 15 - log.project().nextDrawIndex, sides: 20 }, context);
+  const brain = new Script([
+    call("use_skill", { actorId: hero.id, skillId: "embestida", targetId: "queen" }),
+    say("el golpe derriba a [[queen]]."),
+  ]);
+  const narrator = new Script([say("usás embestida contra [[queen]] y le causás daño. [[queen]] cae al suelo. el eco resuena entre las raíces.")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    ...player, mode: "combate", autoAdvanceCombat: true,
+    text: "Si hace falta, me acerco un paso a la reina antes de actuar. Uso Embestida contra la Reina Druida.",
+  });
+  const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(combat.monsters[0].hp, 50);
+  assert.deepEqual(combat.monsters[0].conditions.map(({ kind }) => kind), ["derribado"]);
+  assert.equal(narrator.prompts.length, 1);
+  assert.equal(narration, "Usás «Embestida» contra Reina Druida y le causás 10 puntos de daño. Reina Druida cae al suelo. El eco resuena entre las raíces.");
+});
+
 test("the combat narrator sees the Queen's settled retreat and improvised attack, not the brain's draft", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
@@ -1599,7 +1621,8 @@ test("the combat narrator sees the Queen's settled retreat and improvised attack
   ]);
   const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
   await dm.turn({ ...player, mode: "combate", text: "Paso." });
-  const narrator = new Script([say("[[queen]] se aleja. crujen las hojas secas entre las raíces. la salud de [[ana]] baja a 2. sentís el impacto en tu armadura.")]);
+  const narrator = new Script([say("[[queen]] se aleja. crujen las hojas secas entre las raíces. la salud de [[ana]] baja a 2. sentís el impacto en tu armadura."
+    + " [[queen]] golpea a [[ana]]. después, [[queen]] se aleja.")]);
   const seenHp: number[] = [];
   Object.assign(brain, { narrator: { generate: async (...args: Parameters<DmModel["generate"]>) => {
     seenHp.push(characterSheetSchema.parse(log.project().party.get(hero.id)?.sheet).hp);
@@ -1617,6 +1640,7 @@ test("the combat narrator sees the Queen's settled retreat and improvised attack
   assert.equal(narration.match(/Reina Druida se aleja\./gu)?.length, 1);
   assert.match(narration, /Crujen las hojas secas entre las raíces\./u);
   assert.doesNotMatch(narration, /baja a 2|sentís el impacto/u);
+  assert.doesNotMatch(narration, /golpea a Lena|después, Reina Druida se aleja/iu);
 });
 
 test("the monster narrator receives automatic attacks and a provider failure preserves them", async () => {
