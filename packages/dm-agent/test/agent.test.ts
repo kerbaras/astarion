@@ -2643,3 +2643,23 @@ test("multi-action intent verification accepts one declared action and ignores a
   assert.doesNotMatch(narration, /No lográs llevar a cabo la maniobra/i);
   assert.doesNotMatch(narration, /El golpe no llega hasta ahí/i);
 });
+
+test("register_ability does not erase an earlier failed combat action refusal", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 42, 60, "mago", undefined, "Mili");
+  const model = new Script([
+    { calls: [
+      { id: "move", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+      { id: "melee", name: "act", args: { actorId: "ana", abilityId: "atacar", targetId: "queen" } },
+    ] },
+    call("register_ability", torch),
+    say("te alejás sin atacar."),
+    say("no llega el golpe."),
+  ]);
+  const narrator = new Script([say("el aire queda quieto.")]);
+  const dm = new DmAgent({ generate: model.generate.bind(model), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Retrocedo y le tiro un bastonazo a la Reina Druida.",
+  });
+
+  assert.match(narration, /El golpe no llega hasta ahí/i);
+});

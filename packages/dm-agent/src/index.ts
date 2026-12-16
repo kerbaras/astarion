@@ -25,6 +25,7 @@ export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
 
 type CheckedNarration = GuardedNarration & { departed?: boolean };
+const combatActionTools = new Set(["act", "improvise", "attack", "dodge", "use_skill", "use_item", "medicina_revive"]);
 
 const instructions = `Sos quien dirige una aventura de rol. Narrá en español rioplatense, con voseo.
 El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
@@ -1146,11 +1147,12 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             if (result.ok && result.event?.type === "roll_requested") return this.#rollPrompt(result.event.payload);
           }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
+          const combatAction = combatActionTools.has(call.name);
           if (result.ok) {
             unresolvedManeuvers.delete(call.name);
-            if (managedHero && call.name !== "combat_move" && Object.hasOwn(combatTools, call.name)) {
+            if (managedHero && combatAction) {
               for (const name of [...unresolvedManeuvers.keys()]) {
-                if (name !== "combat_move") unresolvedManeuvers.delete(name);
+                if (combatActionTools.has(name)) unresolvedManeuvers.delete(name);
               }
             }
             messages.push({ role: "tool", call: proposed, result });
@@ -1159,7 +1161,6 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             const obstacle = describeRejection(result.error, combat, managedHero);
             rejections.set(result.error, obstacle);
             if (isUnexplainedRefusal(obstacle)) unexplainedRefusal = true;
-            const combatAction = call.name !== "combat_move" && Object.hasOwn(combatTools, call.name);
             const actionLeft = Boolean(managedHero && combatAction && combat && combat.currentActor === managedActor && combat.actionsRemaining > 0);
             if (result.error !== intentMismatch && Object.hasOwn(combatTools, call.name)
               && !(managedHero && combatAction && combat && combat.actionsRemaining === 0)) {
