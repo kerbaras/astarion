@@ -3,16 +3,35 @@ import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
-import { defaultGeminiModel, defaultOpenAiModel, gemini, openai } from "./providers.js";
+import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
 import { serve } from "./serve.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
+
+function configuredModel(provider: string, name?: string, effort?: string) {
+  if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
+    throw new Error(`Proveedor desconocido: ${provider}`);
+  }
+  const reasoning = (["none", "minimal", "low", "medium", "high", "xhigh"] as const).find((level) => level === effort);
+  if (effort !== undefined && (!reasoning || provider === "gemini")) throw new Error(`Esfuerzo inválido para ${provider}: ${effort}`);
+  const keyEnv = `${provider.toUpperCase()}_API_KEY`;
+  const key = process.env[keyEnv];
+  if (!key) throw new Error(`Falta la variable ${keyEnv}`);
+  const modelName = name ?? (provider === "gemini" ? defaultGeminiModel : provider === "openai" ? defaultOpenAiModel : "");
+  if (!modelName) throw new Error(`Falta el nombre del modelo de ${provider}`);
+  return {
+    modelName,
+    model: provider === "gemini" ? gemini(key, modelName)
+      : provider === "openai" ? openai(key, modelName, reasoning) : openrouter(key, modelName, reasoning),
+  };
+}
 
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
       log: { type: "string" }, seed: { type: "string" }, provider: { type: "string" },
-      model: { type: "string" }, trace: { type: "boolean" },
+      model: { type: "string" }, trace: { type: "boolean" }, "reasoning-effort": { type: "string" },
+      "narrator-model": { type: "string" }, "narrator-provider": { type: "string" }, "narrator-reasoning-effort": { type: "string" },
       port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
       "data-dir": { type: "string" },
     },
@@ -20,9 +39,12 @@ async function main() {
   const [action = "play"] = positionals;
   if (!values.log || positionals.length > 1 || !["play", "replay", "serve"].includes(action)
     || (values["data-dir"] !== undefined && (action !== "serve" || !values["data-dir"]))
-    || !["manual", "auto", undefined].includes(values.dados)) {
-    throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--provider gemini|openai] [--model nombre] [--seed n] [--dados manual|auto] [--trace]\n"
-      + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--provider gemini|openai] [--model nombre] [--seed n] [--dados manual|auto]");
+    || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !values["narrator-model"])
+    || values["narrator-model"] === "" || !["manual", "auto", undefined].includes(values.dados)) {
+    throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
+      + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
+      + "Modelos (play y serve): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel]\n"
+      + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]");
   }
   if (action === "replay") {
     const log = new SqliteCanonLog(values.log);
@@ -35,12 +57,10 @@ async function main() {
   }
   const manualRolls = values.dados !== "auto";
   const provider = values.provider ?? "gemini";
-  if (provider !== "gemini" && provider !== "openai") throw new Error(`Proveedor desconocido: ${provider}`);
-  const keyEnv = provider === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY";
-  const key = process.env[keyEnv];
-  if (!key) throw new Error(`Falta la variable ${keyEnv}`);
-  const modelName = values.model ?? (provider === "gemini" ? defaultGeminiModel : defaultOpenAiModel);
-  const model = provider === "gemini" ? gemini(key, modelName) : openai(key, modelName);
+  const { model, modelName } = configuredModel(provider, values.model, values["reasoning-effort"]);
+  if (values["narrator-model"]) {
+    model.narrator = configuredModel(values["narrator-provider"] ?? provider, values["narrator-model"], values["narrator-reasoning-effort"]).model;
+  }
   if (action === "serve") {
     const port = Number(values.port ?? "8787");
     const timeout = Number(values["turn-timeout"] ?? "90");

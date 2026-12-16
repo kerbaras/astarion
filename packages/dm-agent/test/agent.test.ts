@@ -176,6 +176,29 @@ test("an action committed in the sixth tool round still gets guarded narration",
   assert.match(JSON.stringify(model.prompts[6].messages.at(-2)), /party_moved/);
 });
 
+test("a separate narrator gets confirmed tool results without provider history or tools", async () => {
+  using log = disposableLog();
+  const brain = new Script([
+    { ...call("move_party", { locationId: "southern_dungeon" }), providerData: { reasoning: "private trace" } },
+    say("llegás a [[southern_dungeon]]."),
+  ]);
+  const narrator = new Script([say("llegás a [[never_recorded]]."), say("llegás a [[southern_dungeon]].")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, campaign, context);
+  const name = log.project().world.locations.get("southern_dungeon")?.name;
+  assert.equal(await dm.turn({ ...player, text: "Voy al sur." }), `Llegás a ${name}.`);
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
+  assert.equal(brain.prompts.length, 2);
+  assert.ok(brain.prompts.every(({ tools }) => tools.some(({ name }) => name === "move_party")));
+  assert.equal(narrator.prompts.length, 2);
+  for (const { messages, tools } of narrator.prompts) {
+    assert.deepEqual(tools, []);
+    assert.deepEqual(messages.map(({ role }) => role), ["user"]);
+    assert.match(JSON.stringify(messages), /party_moved/);
+    assert.doesNotMatch(JSON.stringify(messages), /private trace/);
+  }
+  assert.match(JSON.stringify(narrator.prompts[1].messages), /Reescribí la narración/);
+});
+
 test("the prompt includes projected player state even after XP awards leave recent history", async () => {
   using log = disposableLog();
   log.record({ type: "set_sheet", playerId: "ana", sheet: { name: "Ana" } }, context);

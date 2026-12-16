@@ -12,6 +12,7 @@ import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedFo
 import type { CombatToolName } from "./d20.js";
 import { guardNarration, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
+import { narrationContext } from "./model.js";
 import type { DmModel, Message, ToolCall } from "./model.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
@@ -911,6 +912,9 @@ export class DmAgent {
       return matches;
     };
     const intentMismatch = "La maniobra o su objetivo no coincide con lo que el jugador declaró.";
+    const narrate = (prompt: string, context: readonly Message[]) => this.model.narrator
+      ? this.model.narrator.generate(prompt, narrationContext(context), [])
+      : this.model.generate(prompt, context, []);
     for (let round = 0; round <= toolRounds; round++) {
       if (round === toolRounds) {
         await prepareMissingOpeningManeuvers();
@@ -921,7 +925,7 @@ export class DmAgent {
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
-      const reply = await this.model.generate(system, messages, narrationOnly ? [] : available);
+      let reply = narrationOnly ? await narrate(system, messages) : await this.model.generate(system, messages, available);
       messages.push({ role: "assistant", reply });
       if (reply.calls?.length) {
         if (narrationOnly) break;
@@ -1011,10 +1015,17 @@ export class DmAgent {
         }
       }
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
+      if (!narrationOnly && this.model.narrator) {
+        reply = await narrate(system, [...messages, {
+          role: "user", text: "Narrá el resultado confirmado; no propongas acciones ni des por hecho el borrador.",
+        }]);
+        if (reply.calls?.length) break;
+        messages.push({ role: "assistant", reply });
+      }
       const checked = checkNarration(reply.text ?? "");
       if (checked.text !== undefined || checked.removed) return completeTurn(checked.text ?? "", false, checked);
       messages.push({ role: "user", text: `Reescribí la narración, sin herramientas ni acciones nuevas. ${checked.error}` });
-      const revised = await this.model.generate(system, messages, []);
+      const revised = await narrate(system, messages);
       if (!revised.calls?.length) {
         const guarded = checkNarration(revised.text ?? "");
         if (guarded.text !== undefined || guarded.removed) return completeTurn(guarded.text ?? "", false, guarded);
@@ -1030,10 +1041,10 @@ export class DmAgent {
           const priorContext = this.#previousNarration && problem?.includes("narración anterior")
             ? `\nNarración anterior (no la repitas): ${this.#previousNarration}`
             : "";
-          const clean = await this.model.generate(repairSystem, [{
+          const clean = await narrate(repairSystem, [{
             role: "user",
             text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}${priorContext}`,
-          }], []);
+          }]);
           if (clean.calls?.length) continue;
           const checkedClean = checkNarration(clean.text?.toLowerCase() ?? "");
           if (checkedClean.text !== undefined || checkedClean.removed) return completeTurn(checkedClean.text ?? "", false, checkedClean);
