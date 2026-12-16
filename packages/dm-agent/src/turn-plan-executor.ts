@@ -14,7 +14,7 @@ import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, withheldNames } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
-import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
+import { declarationContains, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -1095,7 +1095,7 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_source", "Indicá cómo querés revisar el cuerpo.", state, sessionId) };
         }
         const taking = intent.bodyAction === "take";
-        if (taking && intent.itemSpan && !intent.span.includes(intent.itemSpan)) {
+        if (taking && intent.itemSpan && !declarationContains(intent.span, intent.itemSpan)) {
           return { result: reject(intent, "invalid_source", "Indicá el objeto que se mencionó al revisar el cuerpo.", state, sessionId) };
         }
         if (taking && intent.itemSpan && !intent.clueId) {

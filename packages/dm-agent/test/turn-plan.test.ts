@@ -1815,6 +1815,21 @@ test("a named pickup never takes unrelated props, but looting the body still can
   assert.equal(unnamed.eventSeqs.length, 1);
 });
 
+test("a named pickup grounds the item in the declaration regardless of capitalization", (t) => {
+  const kit = sluiceKit();
+  kit.kit.clues[0].prop = {
+    holderNpcId: "guard", name: "el papel del pestillo", releases: [{ topologyId: "sluice", sceneId: "yard" }],
+  };
+  const { store, ctx, play } = combatTable(t, 12, kit);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const result = play("ana", {
+    kind: "search_body", npcId: "guard", bodyAction: "take", clueId: "latch", itemSpan: "el papel del pestillo",
+  }, "Me llevo el PAPEL del pestillo del cuerpo").results[0];
+  assert.equal(result.status, "applied", JSON.stringify(result.rejection));
+  assert.equal(result.eventSeqs.length, 1);
+});
+
 test("recovering an authored prop cannot bypass its release scene", (t) => {
   const kit = sluiceKit();
   kit.kit.clues[0].prop = {

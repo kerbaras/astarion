@@ -935,6 +935,11 @@ function declarationWords(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
+export function declarationContains(text: string, span: string): boolean {
+  const words = declarationWords(span);
+  return Boolean(words) && ` ${declarationWords(text)} `.includes(` ${words} `);
+}
+
 type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string };
 const declarationSeparator = /[.!;…\n]+/u;
 
@@ -1059,8 +1064,7 @@ function intentSourceProblem(
   for (const intent of intents) {
     const { actor, kind, span } = intent;
     const actorInputs = inputs.filter(({ seat }) => seat === actor);
-    const words = declarationWords(span);
-    const cited = actorInputs.filter(({ text }) => words && ` ${declarationWords(text)} `.includes(` ${words} `));
+    const cited = actorInputs.filter(({ text }) => declarationContains(text, span));
     const replyingToClarification = clarification?.seat === actor && actorInputs.length > 0;
     if (!cited.length && !replyingToClarification) {
       return `El intent de ${actor} («${span}») no cita su declaración en los mensajes consumidos de este beat.`;
