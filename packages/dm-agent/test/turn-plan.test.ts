@@ -194,6 +194,82 @@ function setupStore(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   return { store, ctx };
 }
 
+test("a beat cannot consume authored transitions as observation or unrelated dialogue", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "seal", name: "Sello de Raíces", initialState: "read", states: ["read", "closed"],
+    transitions: [{ id: "invert", from: "read", to: "closed", action: "Invertir el pulso del sello para estabilizar el portal" }],
+  });
+  const { store, ctx } = setupStore(t, 12, kit);
+  store.record({ type: "set_sheet", playerId: "ivo", sheet: makeSheet("ivo", "Ivo") }, ctx);
+  const inputs = ["ana", "bea", "ivo"].map((seat) => ({
+    id: seat, seat, text: "—Intento invertir el pulso del sello siguiendo la grieta de la runa partida para cerrar el arco.",
+  }));
+  const events = store.read();
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const intents = inputs.map(({ seat, text }) => ({
+        id: seat, actor: seat, span: text,
+        ...(attempts === 0 ? { kind: "move_local", targetId: "seal" }
+          : { kind: "interact", featureId: "seal", transitionId: "invert" }),
+      }));
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        decision: "advance", consumedInputIds: inputs.map(({ id }) => id), intents,
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 2);
+  const execution = executeTurnPlan(plan, store, ctx);
+  assert.deepEqual(execution.results.map(({ status, rejection }) => [status, rejection?.code]), [
+    ["applied", undefined], ["rejected", "already_resolved"], ["rejected", "already_resolved"],
+  ]);
+  assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.features.get("seal")?.state, "closed");
+});
+
+for (const staleGuard of [false, true]) {
+  test(staleGuard ? "a carried-over guard cannot spend the action of a fresh declared skill"
+    : "a beat cannot skip a declared skill in favour of another hero's dialogue", async (t) => {
+    const { store, ctx } = setupStore(t);
+    store.record({ type: "set_sheet", playerId: "ana", sheet: {
+      ...makeSheet("ana", "Noa"), job: "sanador", jobSkills: ["curar"], mp: 5, maxMp: 5,
+    } }, ctx);
+    store.record({ type: "set_sheet", playerId: "bea", sheet: {
+      ...makeSheet("bea", "Mara"), hp: 0, caido: true,
+    } }, ctx);
+    store.record({ type: "set_sheet", playerId: "ivo", sheet: makeSheet("ivo", "Ivo") }, ctx);
+    const guard = { id: "previous", seat: "ana", text: "Me mantengo en guardia.", carriedOver: true as const };
+    const aside = { id: "aside", seat: "ana", text: "Sereno, no venimos por tu llave. Mara se nos muere ahí." };
+    const heal = { id: "heal", seat: "ana", text: "—Uso Curar sobre Mara." };
+    const question = { id: "talk", seat: "ivo", text: "Sereno, ¿qué querés que hagamos?" };
+    const inputs = [staleGuard ? guard : aside, heal, question];
+    const events = store.read();
+    let attempts = 0;
+    const plan = await planTurn({
+      async generate() {
+        attempts++;
+        const intents = [
+          { id: "talk", actor: "ivo", span: question.text, kind: "talk", npcId: "guard", dialogueKind: "agenda" },
+          ...(staleGuard && attempts === 1
+            ? [{ id: "guard", actor: "ana", span: guard.text, kind: "support", supportAction: "guard" }] : []),
+          ...(!staleGuard && attempts === 2
+            ? [{ id: "aside", actor: "ana", span: aside.text, kind: "talk", npcId: "guard", dialogueKind: "banter" }] : []),
+          ...(staleGuard || attempts > 1
+            ? [{ id: "heal", actor: "ana", span: heal.text, kind: "skill", abilityId: "curar", targetId: "bea" }] : []),
+        ];
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+          decision: "advance", consumedInputIds: inputs.map(({ id }) => id), intents,
+        } }] };
+      },
+    }, { runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+    assert.equal(attempts, staleGuard ? 2 : 3);
+    const execution = executeTurnPlan(plan, store, ctx);
+    assert.deepEqual(execution.results.map(({ kind, status }) => [kind, status]), [["talk", "applied"], ["skill", "applied"]]);
+    assert.ok((replay(store.read()).party.get("bea")?.sheet as CharacterSheet).hp > 0);
+  });
+}
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
