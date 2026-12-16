@@ -12,7 +12,7 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
-import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderSceneOutcome, withheldNames } from "./scene-outcome.js";
+import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, withheldNames } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
@@ -256,6 +256,7 @@ function npcReply(state: Projection, sessionId: string, npcId: string, intent: T
 
 function freeNpcReply(state: Projection, sessionId: string, response: DialogueResponse) {
   if (response.kind === "farewell" || response.kind === "acknowledge") return true;
+  if (response.kind === "identity") return !state.sessions.get(sessionId)?.combat;
   if (response.kind !== "answer" && !(response.kind === "refusal" && response.reason === "gated")) return false;
   const world = state.sceneWorld;
   const session = state.sessions.get(sessionId);
@@ -762,6 +763,12 @@ function adjudicateIntent(
       } };
     }
     switch (intent.kind) {
+      case "scene_question": {
+        return {
+          result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], spentAction: false },
+        };
+      }
+
       case "query": {
         const hero = sheets.get(intent.actor);
         if (!hero) {
@@ -822,15 +829,8 @@ function adjudicateIntent(
           const approachedFeature = !inCombat && intent.targetId && !target && action === "step"
             ? scene.features.get(intent.targetId) : undefined;
           if (approachedFeature) {
-            const sceneChecks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
-            const available = (approachedFeature.transitions ?? [])
-              .filter(({ id, from }) => from === approachedFeature.state
-                && !sceneChecks.some((check) => isCheckSuccessTransition(check, approachedFeature.id, id)))
-              .map(({ action: text }) => text.charAt(0).toLowerCase() + text.slice(1));
             const heroName = hero?.name ?? intent.actor;
-            const summary = available.length > 0
-              ? `${heroName} revisa ${approachedFeature.name}; puede ${available.join(" o ")}.`
-              : `${heroName} se acerca a ${approachedFeature.name} y observa el lugar desde ahí.`;
+            const summary = `${heroName} se acerca a ${approachedFeature.name} y observa el lugar desde ahí.`;
             return {
               result: {
                 intentId: intent.id,
@@ -1245,6 +1245,11 @@ function adjudicateIntent(
             ),
           };
         }
+        const gate = state.sceneWorld?.scenes.get(scene.id)?.definition.checks
+          ?.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
+        if (gate) {
+          return { result: reject(intent, "gate_closed", `La maniobra requiere: ${gate.reason}.`, state, sessionId) };
+        }
         const event = recordIdempotent({
           type: "transition_feature",
           sceneId: scene.id,
@@ -1272,6 +1277,13 @@ function adjudicateIntent(
         const exitId = intent.exitId ?? intent.routeId;
         if (!exitId) {
           return { result: reject(intent, "route_unavailable", "Indicá una salida conectada para huir.", state, sessionId) };
+        }
+        const carried = intent.carryId && session?.escapePositions?.get(intent.carryId);
+        if (carried && intent.carryId) {
+          const ally = sheets.get(intent.carryId)?.name ?? intent.carryId;
+          const destination = state.sceneWorld?.scenes.get(carried.destinationId)?.definition.name;
+          const obstacle = `${ally} ya salió${destination ? ` hacia ${destination}` : " de la escena"}; no está acá para cargarlo`;
+          return { result: reject(intent, "invalid_target", obstacle, state, sessionId, obstacle) };
         }
         const helpedBy = combatHelperByTarget.get(intent.actor);
         const event = recordIdempotent({
@@ -1646,7 +1658,7 @@ export async function narrateTurnOutcome(
   if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
   const narration = params.plannerFallback && !defeated ? {
     text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
-    motifIds: outcome.motifs.slice(0, 1).map(({ id }) => id),
+    motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, withheldNames(state, sessionId));
   return { ...narration, text: [...queryParts, narration.text, followUp].filter(Boolean).join("\n\n"),

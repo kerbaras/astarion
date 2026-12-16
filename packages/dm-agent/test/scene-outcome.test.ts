@@ -414,6 +414,9 @@ test("acknowledging a settled promise does not crowd out opening, delivering and
   const campaign = kit();
   campaign.kit.npcs[1].offers.push({ id: "show", terms: "Te voy a mostrar el pestillo", cost: "No toques las ramas" });
   campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const discovery = campaign.kit.clues[0].discoveries.find((entry) => entry.method === "ask" && entry.npcId === "herbalist");
+  if (!discovery || discovery.method !== "ask") assert.fail("Expected the herbalist's clue answer");
+  discovery.answer = "Un pestillo oculto abre la reja. Díganme y les entrego el estuche.";
   const { store, ctx } = setup(t, campaign);
   play(store, ctx, 1, [{ id: "deal", kind: "talk", actor: "ana", span: "Acepto", npcId: "herbalist", dialogueKind: "deal", offerId: "show" }]);
   const { execution, outcome } = play(store, ctx, 2, [
@@ -425,6 +428,7 @@ test("acknowledging a settled promise does not crowd out opening, delivering and
   assert.ok(!outcome.beats.some(({ fact }) => /Ya está acordado/u.test(fact)));
   assert.equal(outcome.beats[0].confirmedResult, "Ilse abre el estuche de hierro y se lo entrega a Ana.");
   assert.deepEqual(outcome.beats[1].disclosures, ["Un pestillo oculto abre la reja"]);
+  assert.equal(outcome.beats[1].quote, "Un pestillo oculto abre la reja");
 });
 
 test("the planner can match one player's acceptance with another player's proof from a prior scene", async (t) => {
