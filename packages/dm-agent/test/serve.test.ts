@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,10 +28,10 @@ function tempGameDir() {
 }
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
-  existingDir?: string, seed = 42, gamePassword?: string) {
+  existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, audit: (event) => {
     audit.push(event);
     auditWrite?.(event);
   } });
@@ -287,6 +287,30 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.deepEqual((await (await player("?afterAction=1", password, undefined, token)).json()).actions, []);
 });
 
+test("the existing invite and seat link serve Mesa assets on the authenticated API origin", async (t) => {
+  const mesa = tempGameDir();
+  t.after(() => rmSync(mesa, { recursive: true, force: true }));
+  mkdirSync(join(mesa, "assets"));
+  writeFileSync(join(mesa, "index.html"), '<script type="module" src="/assets/mesa.js"></script>');
+  writeFileSync(join(mesa, "assets", "mesa.js"), "/* Mesa client */");
+  writeFileSync(join(mesa, "private.json"), '{"private":true}');
+  const password = "table-auth-test";
+  const { base, create } = await setup(t, { async generate() { throw new Error("No generation expected"); } },
+    2_000, undefined, false, undefined, 42, password, mesa);
+  const { gameId } = await create(2);
+  const play = await fetch(base + `/play/${gameId}#recovery=code`);
+  assert.equal(play.status, 200);
+  assert.equal(play.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(play.headers.get("cache-control"), "no-store");
+  assert.match(play.headers.get("content-security-policy") ?? "", /connect-src 'self'/);
+  assert.match(await play.text(), /assets\/mesa.js/);
+  const script = await fetch(base + "/assets/mesa.js");
+  assert.equal(await script.text(), "/* Mesa client */");
+  assert.equal((await fetch(base + "/private.json")).status, 404);
+  assert.equal((await fetch(base + "/api/livekit/token", { method: "POST" })).status, 404);
+  assert.equal((await fetch(base + `/games/${gameId}/lobby`)).status, 401);
+});
+
 test("player polls expose local scene options and only the authenticated character sheet", async (t) => {
   const { create, request } = await setup(t, { async generate() { throw new Error("Polling must not call the model"); } });
   const game = await create(2);
@@ -301,6 +325,8 @@ test("player polls expose local scene options and only the authenticated charact
   assert.deepEqual(b.panels.scene, a.panels.scene);
   assert.equal(a.panels.sheet.name, "Ana");
   assert.equal(b.panels.sheet.name, "Luz");
+  assert.equal(characterSheetSchema.parse(a.panels.character).id, ana.playerId);
+  assert.equal(characterSheetSchema.parse(b.panels.character).id, luz.playerId);
   assert.deepEqual(a.party, [{ id: ana.playerId, name: "Ana" }, { id: luz.playerId, name: "Luz" }]);
   assert.deepEqual(Object.keys(a.combat).sort(), ["currentActor", "monsters"]);
   for (const view of [a, b]) {
@@ -2963,6 +2989,10 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.match(asked.narration.at(-1).text, /tirá .*roll\(1d20.*\/tirar/);
   assert.match(asked.pendingRolls[0].instructions, /Respondé \/tirar con el total/);
   assert.ok(!asked.narration.some(({ turn, text }: { turn: number; text: string }) => turn === 3 && /¿Qué hacés/.test(text)));
+  const playerView = await request(`/games/${game.gameId}`, 200, undefined, current.token);
+  assert.equal(playerView.manualRolls, true);
+  assert.equal(playerView.pendingRolls[0].dice.count, 1);
+  assert.equal(playerView.pendingRolls[0].dice.sides, 20);
   const rollId = asked.pendingRolls[0].rollId;
   const rollPath = `/games/${game.gameId}/messages`;
   const rejected = await request(rollPath, 400, { kind: "roll", turn: 3, inputId: "bad-roll", rollId, answer: "25" }, current.token);

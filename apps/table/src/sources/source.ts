@@ -1,4 +1,4 @@
-import type { PlayerIntent, TableEvent } from "../protocol/table";
+import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protocol/table";
 
 /** `reconnecting` means the room was live and is trying to come back. */
 export type ConnectionStatus = "connecting" | "live" | "reconnecting" | "replay" | "ended" | "error";
@@ -29,5 +29,7 @@ export interface TableSource {
   readonly voice?: VoiceChannel;
   connect(listener: SourceListener): Promise<void>;
   send(intent: PlayerIntent): Promise<void>;
+  submit?(intent: PlayerIntent | HostedIntent): Promise<Receipt>;
+  retry?(turn: number): Promise<void>;
   disconnect(): void;
 }

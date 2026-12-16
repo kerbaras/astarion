@@ -53,7 +53,7 @@ export function Feed({ feed, seats, isMine, onOpen, empty, footer }: Props) {
       <div className="feed" ref={scroller} onScroll={onScroll} role="log" aria-live="polite">
         {feed.length === 0 && empty}
         {feed.map((entry, index) => {
-          const divider = entry.kind !== "handout" && entry.kind !== "scene" && entry.turn > turn ? (turn = entry.turn) : 0;
+          const divider = "turn" in entry && entry.kind !== "scene" && entry.turn > turn ? (turn = entry.turn) : 0;
           return (
             <Fragment key={feedId(entry)}>
               {index === away && <div className="away-divider"><span>Mientras no estabas</span></div>}
@@ -109,6 +109,8 @@ type ItemProps = {
 
 function FeedItem({ entry, mine, name, hue, onOpen }: ItemProps) {
   switch (entry.kind) {
+    case "table_note":
+      return <p className="table-note" data-entry>{entry.text}</p>;
     case "scene":
       return (
         <header className="scene-mark" data-entry>

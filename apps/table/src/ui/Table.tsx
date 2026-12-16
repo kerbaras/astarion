@@ -17,6 +17,7 @@ import type { RollPreset } from "./DiceTray";
 import { DieGlyph } from "./Die";
 import { Feed } from "./Feed";
 import { HandoutToast, HandoutViewer } from "./Handouts";
+import { HostedRollTray, HostedTurnBar, useHostedControls, useTurnClock } from "./HostedControls";
 import { GrimoirePanel, MapsPanel, PackPanel, SheetPanel } from "./Panels";
 import { Vitals } from "./Vitals";
 
@@ -48,9 +49,10 @@ type Props = {
   recorded: boolean;
   onLeave: () => void;
   onRestart: () => void;
+  recoveryLink?: () => Promise<string>;
 };
 
-export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
+export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink }: Props) {
   const { state, connection, send, isMine } = useTable(source);
   const voice = useVoice(source.voice);
   const motion = useMotion();
@@ -65,9 +67,19 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
   const [info, setInfo] = useState<Info | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [seenMaps, setSeenMaps] = useState<number | null>(null);
+  const [query, setQuery] = useState(false);
+  const [queryText, setQueryText] = useState("");
+  const [link, setLink] = useState("");
+  const [linkError, setLinkError] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
 
   const { status } = connection;
   const playing = status === "live" || status === "replay";
+  const hosted = state.hosted;
+  const hostedInput = useHostedControls(source, state.turn, seat.id, hosted?.roll?.rollId);
+  const seconds = useTurnClock(hosted ? state.deadline : null);
+  const canAct = playing && hosted?.canAct && seconds !== 0 && !hostedInput.confirmed;
+  const hostedRoll = canAct ? hosted.roll : null;
   const sheet = state.sheets[seat.id];
   const party = state.seats.flatMap(({ id }) => (state.sheets[id] ? [state.sheets[id]] : []));
   const requests = playing ? state.requests.filter(({ playerId }) => playerId === seat.id) : [];
@@ -94,7 +106,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
     navigator.vibrate?.([30, 60, 30]);
   }, [request]);
 
-  useShake(motion.state === "on" && Boolean(request) && !dice, () => setDice({ autoRoll: true }));
+  useShake(motion.state === "on" && Boolean(request || hostedRoll) && !dice && !hostedInput.sending, () => setDice({ autoRoll: true }));
 
   const leave = useCallback(() => {
     if (playing) setConfirmLeave(true);
@@ -122,6 +134,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
   };
 
   const prefill = (text: string) => {
+    setQuery(false);
     setDraft((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
     setTab("mesa");
     setFocusDraft((count) => count + 1);
@@ -138,6 +151,18 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
 
   const actions = { onInfo: setInfo, onRoll: (preset: RollPreset) => setDice({ preset }), onUse: prefill };
   const dmSpeaking = voice.speakers.includes(DM_IDENTITY);
+  const hostedClosed = query || (canAct && !hostedRoll) ? null
+    : hostedRoll ? "Respondé la tirada pendiente." : "Esperá tu turno para actuar.";
+  const receiptText = hostedInput.receipt?.kind === "accepted" ? "Confirmado por la mesa."
+    : hostedInput.receipt?.kind === "rejected" ? hostedInput.receipt.error : null;
+  const createLink = async () => {
+    if (!recoveryLink || linkBusy) return;
+    setLinkBusy(true);
+    setLinkError("");
+    try { setLink(await recoveryLink()); }
+    catch (error) { setLinkError(error instanceof Error ? error.message : "No se pudo crear el enlace."); }
+    finally { setLinkBusy(false); }
+  };
 
   return (
     <div className={`table${short ? " short" : ""}${composing ? " composing" : ""}`}>
@@ -169,6 +194,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
         </span>
       </header>
 
+      {hosted && <HostedTurnBar state={hosted} playerId={seat.id} seconds={seconds} />}
       {sheet ? (
         <Vitals sheet={sheet} speaking={voice.talking} onInfo={setInfo} />
       ) : (
@@ -180,7 +206,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
           <Feed
             feed={state.feed}
             seats={state.seats}
-            isMine={isMine}
+            isMine={(entry) => hosted && entry.kind === "action" ? entry.playerId === seat.id : isMine(entry)}
             onOpen={open}
             empty={playing || status === "connecting" ? <Waiting live={!recorded} /> : null}
             footer={
@@ -196,27 +222,53 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
         {tab === "mapas" && <MapsPanel handouts={state.handouts} onOpen={open} />}
       </main>
 
-      {request && !dice && (
+      {hosted && status === "live" && tab === "mesa" && !short && state.scene &&
+        Boolean(state.scene.clues?.length || state.scene.options?.length) && (
+          <details className="hosted-scene">
+            <summary>Pistas y opciones</summary>
+            {state.scene.clues?.map((clue, index) => <p key={index}>{clue}</p>)}
+            {state.scene.options?.map((option, index) => <button key={index} type="button" className="ghost" disabled={!canAct || Boolean(hostedRoll)} onClick={() => prefill(option)}>{option}</button>)}
+          </details>
+        )}
+      {(request || hostedRoll) && !dice && (
         <div className="request-banner" role="alert">
-          <DieGlyph sides={request.sides} />
+          <DieGlyph sides={request?.sides ?? hostedRoll?.dice.sides ?? 20} />
           <div>
             <span className="eyebrow">El DM te pide una tirada</span>
-            <strong>{request.label}{request.dc !== undefined && <span> · CD {request.dc}</span>}</strong>
+            <strong>{request?.label ?? hostedRoll?.label}{request?.dc !== undefined && <span> · CD {request.dc}</span>}</strong>
           </div>
           <button type="button" className="cta" onClick={() => setDice({})}>Tirar</button>
         </div>
       )}
+      {hosted && tab === "mesa" && status === "live" && (
+        <div className="hosted-actions">
+          <button type="button" className="ghost" aria-pressed={query} disabled={hostedInput.sending} onClick={() => setQuery(!query)}>{query ? "Volver a mi acción" : "Consulta privada"}</button>
+          {hosted.phase === "retryable"
+            ? <button type="button" className="ghost" disabled={hostedInput.sending} onClick={() => void hostedInput.retry()}>Retomar turno</button>
+            : <button type="button" className="ghost" disabled={!canAct || Boolean(hostedRoll) || hostedInput.sending} onClick={() => void hostedInput.submit({ kind: "ready" })}>Pasar turno</button>}
+        </div>
+      )}
+      {receiptText && !(dice && hostedRoll) && (
+        <button type="button" className="composer-notice hosted-receipt" role={hostedInput.receipt?.kind === "rejected" ? "alert" : "status"} onClick={hostedInput.clearReceipt}>
+          {receiptText}
+        </button>
+      )}
 
       {tab === "mesa" && (
         <Composer
-          name={seat.name}
-          text={draft}
-          onText={setDraft}
+          name={sheet?.name ?? seat.name}
+          text={query ? queryText : draft}
+          onText={query ? setQueryText : setDraft}
           voice={voice}
-          closed={closed}
+          closed={closed ?? (hosted ? hostedInput.sending ? "Enviando…" : hostedClosed : null)}
           focusToken={focusDraft}
           onFocus={setComposing}
-          onSend={(text) => send({ kind: "action", playerId: seat.id, text })}
+          query={query}
+          reportFailure={!hosted}
+          onSend={async (text) => {
+            if (!hosted) return send({ kind: "action", playerId: seat.id, text });
+            if (!(await hostedInput.submit({ kind: query ? "query" : "action", text }))) throw new Error("Submission rejected");
+          }}
         />
       )}
 
@@ -236,7 +288,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
           className={`tab-dice${request ? " requested" : ""}`}
           onClick={() => setDice({})}
           disabled={!playing}
-          aria-label={request ? `Tirar ${request.label}` : "Tirar dados"}
+          aria-label={request || hostedRoll ? `Tirar ${request?.label ?? hostedRoll?.label}` : "Tirar dados"}
         >
           <span className="medal"><DieGlyph sides={20} /></span>
           <span className="tab-label">Dados</span>
@@ -245,7 +297,12 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
 
       {toast && !dice && !viewing && <HandoutToast handout={toast} onOpen={() => open(toast)} onDismiss={dismissToast} />}
       {viewing && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
-      {dice && playing && (
+      {dice && playing && hostedRoll && !dice.preset && (
+        <HostedRollTray key={hostedRoll.rollId} request={hostedRoll} manual={hosted!.manualRolls} motion={motion}
+          autoRoll={Boolean(dice.autoRoll)} sending={hostedInput.sending} error={hostedInput.receipt?.kind === "rejected" ? receiptText : null}
+          onSubmit={(answer) => hostedInput.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer })} onClose={() => setDice(null)} />
+      )}
+      {dice && playing && (!hostedRoll || dice.preset) && (
         <DiceTray
           request={dice.preset ? undefined : request}
           preset={dice.preset}
@@ -254,16 +311,30 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
           autoRoll={dice.autoRoll}
           onClose={() => setDice(null)}
           onRoll={(roll, _terms, requestId) =>
-            send({ kind: "roll", playerId: seat.id, requestId, sides: roll.sides, rolls: roll.rolls, modifier: roll.modifier, mode: roll.mode })
+            hosted ? Promise.resolve()
+              : send({ kind: "roll", playerId: seat.id, requestId, sides: roll.sides, rolls: roll.rolls, modifier: roll.modifier, mode: roll.mode })
           }
         />
       )}
       {info && <InfoSheet info={playing ? info : { ...info, action: undefined }} onClose={closeInfo} />}
+      {hostedInput.answer !== null && (
+        <BottomSheet label="Respuesta privada" className="info-sheet" onClose={hostedInput.closeAnswer}>
+          <h2>Respuesta privada</h2>
+          <p className="hosted-answer">{hostedInput.answer}</p>
+        </BottomSheet>
+      )}
       {confirmLeave && (
         <BottomSheet label="Dejar la mesa" className="info-sheet" onClose={closeConfirm}>
           <span className="eyebrow">{recorded ? "Partida grabada" : "Sala en vivo"}</span>
           <h2>¿Dejar la mesa?</h2>
           <p>{recorded ? "Si volvés, la partida grabada empieza de nuevo." : "Tu grupo sigue jugando. Podés volver a entrar con el mismo personaje."}</p>
+          {recoveryLink && status === "live" && (
+            <div>
+              <button type="button" className="ghost" disabled={linkBusy} onClick={() => void createLink()}>Crear enlace de recuperación</button>
+              {linkError && <p role="alert">{linkError}</p>}
+              {link && <p><a href={link} target="_blank" rel="noreferrer">Recuperar este asiento</a> · Privado, válido por 5 min y de un solo uso.</p>}
+            </div>
+          )}
           <div className="sheet-actions">
             <button type="button" className="ghost" onClick={closeConfirm}>Quedarme</button>
             <button type="button" className="cta danger" onClick={onLeave}>Salir</button>

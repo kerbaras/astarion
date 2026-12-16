@@ -17,7 +17,7 @@ import { SKILL_LABELS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import type { Handout, Sheet, TableEvent } from "../src/protocol/table.ts";
 import type { Recording } from "../src/sources/recording.ts";
-import { tableSheet } from "./engine-sheet.ts";
+import { tableSheet } from "../src/protocol/engine-sheet.ts";
 
 type Canon = { seq: number; type: string; actor: string; payload: Record<string, unknown> };
 type Checkpoint = {

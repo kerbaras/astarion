@@ -1,0 +1,119 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { HostedApi, HostedSource } from "../sources/hosted";
+import type { HostedSeat } from "../sources/hosted";
+import { Table } from "./Table";
+
+type Job = Parameters<HostedApi["join"]>[1];
+const JOBS: { id: Job; label: string }[] = [
+  { id: "guerrero", label: "Guerrero" }, { id: "asesino", label: "Asesino" },
+  { id: "mago", label: "Mago" }, { id: "sanador", label: "Sanador" },
+];
+
+function savedSeat(path: string): HostedSeat | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(path) ?? "null");
+    if (typeof value?.playerId === "string" && typeof value?.token === "string" && typeof value?.name === "string") return value;
+  } catch { /* Session storage is optional. */ }
+  return null;
+}
+
+export function HostedTable({ gameId }: { gameId: string }) {
+  const [recovery, setRecovery] = useState(() => new URLSearchParams(location.hash.slice(1)).get("recovery"));
+  const [password, setPassword] = useState("");
+  const [api, setApi] = useState<HostedApi | null>(null);
+  const [session, setSession] = useState<{ seat: HostedSeat; source: HostedSource; attempt: number } | null>(null);
+  const [name, setName] = useState("");
+  const [job, setJob] = useState<Job>("guerrero");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const path = `/games/${gameId}`;
+
+  useEffect(() => {
+    if (location.hash) history.replaceState(history.state, "", location.pathname);
+  }, []);
+
+  const sit = (client: HostedApi, seat: HostedSeat, attempt = 0) => {
+    try { sessionStorage.setItem(path, JSON.stringify(seat)); } catch { /* Keep playing in this tab. */ }
+    setApi(client);
+    setSession({ seat, source: new HostedSource(client, seat), attempt });
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (api) {
+        sit(api, await api.join(name.trim(), job));
+      } else {
+        const client = new HostedApi(gameId, password);
+        if (recovery) {
+          sit(client, await client.recover(recovery));
+          setRecovery(null);
+        } else {
+          const lobby = await client.lobby();
+          const seat = savedSeat(path);
+          if (seat) sit(client, seat);
+          else if (lobby.phase === "lobby") setApi(client);
+          else throw new Error("La mesa ya empezó. Abrí un enlace para recuperar tu asiento.");
+        }
+        setPassword("");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (session && api) {
+    const { seat, source, attempt } = session;
+    return (
+      <Table
+        key={`${seat.playerId}-${attempt}`}
+        seat={{ id: seat.playerId, name: seat.name, job: "" }}
+        source={source}
+        recorded={false}
+        onRestart={() => sit(api, seat, attempt + 1)}
+        onLeave={() => {
+          source.disconnect();
+          if (history.state?.table) history.back();
+          setSession(null);
+          setApi(null);
+        }}
+        recoveryLink={async () => {
+          const { code } = await api.recovery(seat.token);
+          return new URL(`${location.pathname}#recovery=${code}`, location.origin).href;
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="gate">
+      <div className="gate-art" aria-hidden />
+      <header className="gate-title">
+        <p className="eyebrow">Mesa en vivo</p>
+        <h1>Astarion</h1>
+        <p className="gate-sub">{recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Entrá a la mesa"}</p>
+      </header>
+      <form className="gate-fields" onSubmit={(event) => void submit(event)}>
+        {api ? (
+          <>
+            <label>Nombre del personaje<input required autoComplete="off" maxLength={32} value={name} onChange={(event) => setName(event.target.value)} /></label>
+            <label>Clase<select value={job} onChange={(event) => setJob(event.target.value as Job)}>
+              {JOBS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            </select></label>
+          </>
+        ) : (
+          <label>Contraseña de la mesa<input required type="password" autoComplete="off" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+        )}
+        {error && <p className="composer-notice" role="alert">{error}</p>}
+        <button type="submit" className="cta" disabled={busy}>{api ? "Sentarme a la mesa" : "Entrar"}</button>
+        {!api && recovery && <button type="button" className="ghost" disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>Usar la invitación sin recuperar asiento</button>}
+      </form>
+    </div>
+  );
+}

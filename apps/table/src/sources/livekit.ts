@@ -4,7 +4,7 @@ import { INTENT_TOPIC, DM_IDENTITY, TABLE_TOPIC, isTableEvent } from "../protoco
 import type { PlayerIntent } from "../protocol/table";
 import type { SourceListener, TableSource, VoiceChannel } from "./source";
 
-export type LiveKitGrant = { url: string; token: string; room: string; identity: string };
+export type LiveKitGrant = { url: string; token: string };
 
 const ENDED: Partial<Record<DisconnectReason, string>> = {
   [DisconnectReason.DUPLICATE_IDENTITY]: "Alguien se sentó como este personaje en otro dispositivo.",
@@ -93,7 +93,7 @@ export class LiveKitSource implements TableSource, VoiceChannel {
       await room.connect(url, token);
       live();
     } catch (error) {
-      listener.status("error", error instanceof GrantError ? error.message : "No encontramos la sala. Revisá que el DM esté conectado en esta red.");
+      listener.status("error", "No encontramos la sala. Revisá que el DM esté conectado y que el token siga vigente.");
       throw error;
     }
   }
@@ -140,17 +140,4 @@ export class LiveKitSource implements TableSource, VoiceChannel {
     this.#dmAudio.clear();
     void this.#room.disconnect();
   }
-}
-
-/** A token request the table server refused; its message is safe to show players. */
-class GrantError extends Error {}
-
-export async function fetchGrant(identity: string, name: string): Promise<LiveKitGrant> {
-  const response = await fetch("/api/livekit/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ identity, name }),
-  }).catch(() => null);
-  if (!response?.ok) throw new GrantError("La mesa no responde. Revisá que el servidor de la mesa esté encendido.");
-  return (await response.json()) as LiveKitGrant;
 }

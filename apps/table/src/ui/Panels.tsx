@@ -51,6 +51,7 @@ export function SheetPanel({ sheet, party, seats, onInfo, onRoll }: { sheet: She
         <button type="button" onClick={() => onInfo(TERMS.DEF)}><span>Defensa</span><strong>{sheet.defense ?? "—"}</strong></button>
         <button type="button" onClick={() => onInfo(TERMS.Rango)}><span>Rango</span><strong>{sheet.rank === undefined ? "—" : signed(sheet.rank)}</strong></button>
         <button type="button" onClick={() => onInfo(TERMS.PX)}><span>Nivel {sheet.level}</span><strong>{sheet.xp} PX</strong></button>
+        {sheet.inspiration !== undefined && <div><span>Inspiración</span><strong>{sheet.inspiration}</strong></div>}
       </section>
       <section>
         <Label info={TERMS.Competencias} onInfo={onInfo}>Competencias</Label>
