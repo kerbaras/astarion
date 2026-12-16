@@ -12,10 +12,10 @@ export type CommandIdentity = {
   expectedSeq?: number;
   step?: { turn: number; id: string };
   /**
-   * Unfinished earlier attempts of this step in the same turn, and how many of their commands this one has repeated
-   * in order: a command matching the next one they committed returns that event instead of applying again.
+   * Unfinished earlier attempts of this step in the same turn, and the last of their events this one has repeated:
+   * a command matching one they committed later, in order, returns that event instead of applying again.
    */
-  resumes?: { steps: readonly string[]; index: number };
+  resumes?: { steps: readonly string[]; after: number };
 };
 
 function orderedJson(value: unknown): string {
@@ -122,13 +122,14 @@ export class SqliteCanonLog {
     }
     if (identity.step && identity.resumes?.steps.length) {
       const { turn } = identity.step;
-      const { steps, index } = identity.resumes;
-      const next = this.#db.prepare(`
+      const { steps, after } = identity.resumes;
+      const repeated = this.#db.prepare(`
         SELECT step_id, input_digest, event_seq FROM command_receipts
-        WHERE session_id = ? AND turn = ? AND step_id IN (${steps.map(() => "?").join(", ")})
-        ORDER BY event_seq LIMIT 1 OFFSET ?
-      `).get(context.sessionId, turn, ...steps, index);
-      if (next && next.input_digest === digest({ turn, id: String(next.step_id) })) return committed(next.event_seq);
+        WHERE session_id = ? AND turn = ? AND event_seq > ? AND step_id IN (${steps.map(() => "?").join(", ")})
+        ORDER BY event_seq
+      `).all(context.sessionId, turn, after, ...steps)
+        .find((receipt) => receipt.input_digest === digest({ turn, id: String(receipt.step_id) }));
+      if (repeated) return committed(repeated.event_seq);
     }
     const [event] = this.#append((log) => {
       if (identity.expectedSeq !== undefined && (log.at(-1)?.seq ?? 0) !== identity.expectedSeq) {

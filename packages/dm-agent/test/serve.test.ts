@@ -669,7 +669,11 @@ test("retry does not repeat an effect the failed step committed before sealing i
         if (failing) throw new Error("OpenAI HTTP 503");
         return { text: "[[hero_1]] recibe su recompensa y [[hero_2]] la felicita." };
       }
-      return { calls: [{ id: "reward", name: "grant_xp", args: { playerId: "hero_1", amount: 50 } }] };
+      // On retry the party is already there, so the repeated travel is refused before it reaches canon.
+      return { calls: [
+        { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "reward", name: "grant_xp", args: { playerId: "hero_1", amount: 50 } },
+      ] };
     },
   });
   const game = await create(2);
@@ -686,6 +690,7 @@ test("retry does not repeat an effect the failed step committed before sealing i
   try {
     const events = log.read();
     assert.equal(events.filter(({ type }) => type === "xp_granted").length, 1);
+    assert.equal(events.filter(({ type }) => type === "party_moved").length, 2);
     assert.deepEqual(events.flatMap((event) => event.type === "action_resolved" ? [event.payload.actionId] : []),
       [`turn-1-${first.playerId}`, `turn-1-${second.playerId}`]);
   } finally {

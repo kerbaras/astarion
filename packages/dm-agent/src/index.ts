@@ -325,7 +325,7 @@ function entities(state: Projection, monsters: NarrationEntity[] = []): Map<stri
 export type StepActions = {
   actions?: readonly { actionId: string; playerId: string }[];
   settled?: readonly string[];
-  /** Unfinished earlier attempts of this step: while it repeats their committed commands in order, it reuses them. */
+  /** Unfinished earlier attempts of this step: until its first new effect, repeating their commands reuses them. */
   resumes?: readonly string[];
 };
 
@@ -344,7 +344,7 @@ export class DmAgent {
   #step?: {
     turn: number; id: string; nextCommand: number; expectedSeq: number;
     actions: ReadonlyMap<string, string>; settled: ReadonlySet<string>;
-    resumes: readonly string[]; repeated: number;
+    resumes: readonly string[]; repeatedSeq: number;
   };
 
   constructor(
@@ -368,11 +368,11 @@ export class DmAgent {
       id: JSON.stringify(["turn", step.turn, step.id, step.nextCommand++]),
       expectedSeq: step.expectedSeq,
       step: { turn: step.turn, id: step.id },
-      ...(step.resumes.length && { resumes: { steps: step.resumes, index: step.repeated } }),
+      ...(step.resumes.length && { resumes: { steps: step.resumes, after: step.repeatedSeq } }),
     });
     // An effect an earlier attempt committed comes back from behind the head; the first new one ends the repetition.
     if (event.seq <= step.expectedSeq) {
-      step.repeated++;
+      step.repeatedSeq = event.seq;
     } else {
       step.resumes = [];
       step.expectedSeq = event.seq;
@@ -627,7 +627,7 @@ export class DmAgent {
     this.#step = step && {
       turn: step.turn, id: step.id, expectedSeq: step.expectedSeq, nextCommand: 0,
       actions: new Map(step.actions?.map(({ actionId, playerId }) => [playerId, actionId])),
-      settled: new Set(step.settled), resumes: step.resumes ?? [], repeated: 0,
+      settled: new Set(step.settled), resumes: step.resumes ?? [], repeatedSeq: 0,
     };
     try {
       return await (observability ? observability.turn(this.context.sessionId, turn, play) : play());
