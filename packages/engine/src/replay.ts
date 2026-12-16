@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { applyActionEvent, usesActionPolicy } from "./action-legality.js";
+import { applyBossTactic } from "./boss-tactics.js";
 import { applyDirectorEvent, projectDirector } from "./director.js";
 import { eventSchemaV1, eventSchemaV2, eventSchemaV3 } from "./events.js";
 import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
@@ -35,6 +36,8 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
     case "npc_utterance":
     case "clock_advanced":
       return applySceneEvent(state, event);
+    case "boss_tactic_used":
+      return applyBossTactic(state, event);
     case "exploration_turn_completed":
     case "pressure_pause_set":
     case "spotlight_declined":

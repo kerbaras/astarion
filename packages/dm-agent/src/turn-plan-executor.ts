@@ -1,5 +1,5 @@
 import { dealStruck, formatRoll, inspirationBalance, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
-import type { CanonEvent, Command, EventContext, Projection, RollAnswer } from "@astarion/engine";
+import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS,
 } from "@astarion/engine/rulesets/d20";
@@ -7,6 +7,7 @@ import type { CharacterSheet, Combatant, D20Outcome, MonsterSheet } from "@astar
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, DEFEATED, hostileTargets, openEncounter } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
+import { describeFlee } from "./combat-narration.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
@@ -152,8 +153,12 @@ function reject(
   };
 }
 
-function summarizeRuleOutcome(event: CanonEvent): string {
-  if (event.type === "combat_fled") return "El grupo logró huir del combate.";
+function summarizeRuleOutcome(event: CanonEvent, state?: Projection): string {
+  if ((event.type === "combat_fled" || event.type === "rule_resolved") && event.payload.action === "flee") {
+    const sheets = state ? projectCharacterSheets(state) : undefined;
+    return describeFlee(event.payload.outcome as FleeOutcome,
+      (id) => sheets?.get(id)?.name ?? state?.sceneWorld?.npcs.get(id)?.name ?? id);
+  }
   if (event.type === "npc_utterance") return event.payload.gist;
   if (event.type === "feature_transitioned") {
     return `Transición aplicada en ${event.payload.featureId} (${event.payload.transitionId}).`;
@@ -173,10 +178,6 @@ function summarizeRuleOutcome(event: CanonEvent): string {
       const earned = outcome.inspirationGranted ? " Ganó Inspiración." : "";
       return `${success ? "Éxito" : "Fallo"} en la prueba (${total} vs CD ${dc}): ${String(outcome.reason ?? "")}.${spent}${earned}`;
     }
-    case "flee_resolved":
-      return outcome.escaped
-        ? "Logró escapar por la salida declarada."
-        : "No logró escapar y quedó trabado en combate.";
     case "acted": {
       const attack = outcome.attack as { hit?: boolean } | null;
       const damage = (outcome.effects as { stat: string; op: string; amount: number | null }[])
@@ -351,7 +352,7 @@ export function executeTurnPlan(
       waiting.status = "applied";
       waiting.rollId = undefined;
       waiting.spentAction = PRIMARY_ACTION_KINDS.has(waiting.kind);
-      waiting.summary = summarizeRuleOutcome(resumedEvent);
+      waiting.summary = summarizeRuleOutcome(resumedEvent, stateAfterAnswer);
     }
   }
 
@@ -1072,7 +1073,7 @@ function adjudicateIntent(
         const event = recordIdempotent({
           type: "resolve_rule",
           action: "flee",
-          args: { actorId: intent.actor, exitId, ...(helpedBy && { helpedBy }) },
+          args: { actorId: intent.actor, exitId, ...(helpedBy && { helpedBy }), ...(intent.carryId && { carryId: intent.carryId }) },
           ...(manualRolls && { manual: [intent.actor] }),
         }, intent.id, "flee");
         if (event.type === "roll_requested") {
@@ -1097,7 +1098,7 @@ function adjudicateIntent(
             actor: intent.actor,
             status: "applied",
             eventSeqs: [event.seq],
-            summary: summarizeRuleOutcome(event),
+            summary: summarizeRuleOutcome(event, state),
             spentAction: true,
           },
         };
@@ -1263,8 +1264,9 @@ function adjudicateIntent(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const obstacle = intent.kind === "flee" && message.includes("aliado caído") ? message.replace(/\.$/u, "") : undefined;
     return {
-      result: reject(intent, classifyError(message), message, state, sessionId),
+      result: reject(intent, classifyError(message), message, state, sessionId, obstacle),
     };
   }
 }
@@ -1308,10 +1310,12 @@ function adjudicateAct(
     const turn = current.sessions.get(sessionId)?.combat?.actor;
     if (turn !== hero.id) {
       const first = turn ? projectCharacterSheets(current).get(turn)?.name : undefined;
+      const deferredAttack = turn && presetId === "atacar" ? `${hero.name} podrá atacar cuando llegue su turno` : undefined;
       return {
         result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: opening,
-          summary: `Comienza el combate.${first ? ` La iniciativa le da el primer turno a ${first}.` : ""}`,
+          summary: `Comienza el combate.${first ? ` La iniciativa le da el primer turno a ${first}.` : ""}${deferredAttack ? ` ${deferredAttack}.` : ""}`,
+          ...(deferredAttack && { deferredAttack }),
           spentAction: false,
         },
       };

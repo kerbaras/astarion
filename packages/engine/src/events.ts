@@ -139,6 +139,16 @@ const recordNpcUtterance = z.strictObject({
   disclosures: z.array(idSchema).refine((ids) => new Set(ids).size === ids.length, "Duplicate disclosure"), recipients,
 });
 const advanceClock = z.strictObject({ ...sceneScope, clockId: idSchema, amount: z.int().positive() });
+const useBossTactic = z.strictObject({ actorId: idSchema });
+const bossTacticUsed = z.strictObject({
+  ...envelope, type: z.literal("boss_tactic_used"), payload: useBossTactic.extend({
+    sceneId: idSchema, cue: z.string().min(1), tactic: z.string().min(1),
+    effect: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.enum(["entangle", "push", "frighten"]), targetId: idSchema }),
+      z.strictObject({ kind: z.literal("advance_clock"), clockId: idSchema }),
+    ]),
+  }),
+});
 const checkParticipant = { checkId: idSchema, playerId: idSchema };
 const declareCheckHelp = z.strictObject({
   ...checkParticipant, participation: z.string().trim().min(1),
@@ -177,6 +187,7 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
 ]);
 export const commandSchema = z.discriminatedUnion("type", [
   ...sceneCommandSchema.options,
+  useBossTactic.extend({ type: z.literal("use_boss_tactic") }),
   declareCheckHelp.extend({ type: z.literal("declare_check_help") }),
   resolveStakesCheck.extend({ type: z.literal("resolve_stakes_check") }),
   ...directorCommandSchema.options,
@@ -261,7 +272,9 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("clue_revealed"), payload: revealClue }),
   z.strictObject({ ...envelope, type: z.literal("npc_disposition_changed"), payload: changeNpcDisposition }),
   z.strictObject({
-    ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance.extend({ response: dialogueResponse.optional() }),
+    ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance.extend({
+      response: dialogueResponse.optional(), ceasefire: z.literal(true).optional(),
+    }),
   }),
   z.strictObject({ ...envelope, type: z.literal("clock_advanced"), payload: advanceClock }),
 ]);
@@ -280,7 +293,7 @@ const directorEventSchema = z.discriminatedUnion("type", [
 ]);
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
-  checkHelpEvent, combatFledEvent, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
+  checkHelpEvent, combatFledEvent, bossTacticUsed, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 export const worldGeneratedSchema = z.strictObject({
   ...envelope, type: z.literal("world_generated"),
@@ -291,7 +304,7 @@ export const worldGeneratedSchema = z.strictObject({
 });
 export const eventSchemaV3 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: generatedSnapshotSchema }),
-  worldGeneratedSchema, checkHelpEvent, combatFledEvent, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
+  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;

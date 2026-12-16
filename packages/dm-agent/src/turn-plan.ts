@@ -86,6 +86,7 @@ export const turnPlanIntentSchema = z.strictObject({
   escort: z.literal(true).optional(),
   routeId: idSchema.optional(),
   exitId: idSchema.optional(),
+  carryId: idSchema.optional(),
   destinationId: idSchema.optional(),
   zone: zoneSchema.optional(),
   moveAction: z.enum(["step", "stand_up"]).optional(),
@@ -160,6 +161,7 @@ export type IntentResult = {
   rejection?: IntentRejection;
   queryAnswer?: string;
   summary?: string;
+  deferredAttack?: string;
   spentAction?: boolean;
   /** Seq of the earlier utterance a repeated question is answered with, instead of a new line. */
   repeatOf?: number;
@@ -202,7 +204,7 @@ Reglas estrictas:
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
 - Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo ("¿hay algo raro en el desagüe?", "¿el guardia parece nervioso?") es kind:"check" con la prueba de scene.checks que corresponda (o kind:"interact" si una transición lo resuelve). Una pregunta a los compañeros es charla de mesa y no lleva intent.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va. heldDepartures son los viajes que el turno anterior dejó esperando al grupo: si un jugador dice que va o sigue a ese líder ("voy con Ana", "vamos con ella"), usá la routeId de ese líder aunque haya varias salidas abiertas.
-- Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits.
+- Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
   - Preguntas: "answer" con clueId para una pista que responde la pregunta y tiene gate abierto; "refusal_gated" con clueId si esa pista tiene gate cerrado; "agenda" si pregunta por want, "fear" si pregunta por fear, "refusal_boundary" si lo pedido cruza boundary y "refusal_unknown" si no hay respuesta en canon. "banter" es charla sin una pregunta concreta. No inventes una pista ni uses otra pista o el boundary para esquivar la pregunta.
   - Negociación: "offer" con offerId solo si los términos responden a lo que el jugador plantea (pide ayuda, paso o algo que el PNJ controla, ofrece sus propios términos antes de pelear, o falta entregar algo que el trato exige en el acto). "deal" con offerId solo si acepta explícitamente y cumple lo que debe entregar o mostrar en el acto; para un compromiso futuro (p. ej. escoltar al PNJ) alcanza con comprometerse. Si offers[].status es "struck", ese trato sigue vigente: usá "acknowledge" con offerId si preguntan por el trato, por lo pactado o vuelven a aceptar; nunca lo vuelvas a ofrecer, sellar o condicionar. "proposed" significa que se propuso pero aún no se selló.
@@ -314,6 +316,7 @@ export function buildPlanContext(
     inspiration: inspirationBalance(state, hero.id),
     zone: scene?.positions.get(hero.id) ?? hero.zone,
     caido: hero.caido,
+    escapedTo: session?.escapePositions?.get(hero.id)?.destinationId ?? null,
     conditions: hero.conditions.map(({ kind }) => kind),
     weapons: hero.inventory.weapons.map((id) => ({ id, name: WEAPONS[id].name, range: WEAPONS[id].maxRange })),
     jobSkills: hero.jobSkills.flatMap((id) => {
@@ -419,9 +422,9 @@ export function buildPlanContext(
     currentActor: combat.actor,
     order: combat.order.filter(({ active }) => active).map(({ id }) => id),
     monsters: actionState
-      ? [...actionState.monsters.values()].map((monster) => ({
+      ? [...actionState.monsters.values()].filter(({ id }) => combat.order.some((entry) => entry.id === id && entry.active)).map((monster) => ({
         id: monster.id, name: monster.name, hp: monster.hp, maxHp: monster.maxHp,
-        zone: monster.zone, isBoss: monster.isBoss,
+        zone: actionState.positions.get(monster.id) ?? monster.zone, isBoss: monster.isBoss,
         escapeRestriction: monster.escapeRestriction ?? null,
       }))
       : [],

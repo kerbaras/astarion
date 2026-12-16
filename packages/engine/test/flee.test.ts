@@ -205,6 +205,30 @@ test("uncontested heroes escape independently without rolling, then retreat with
   assert.deepEqual(replay(JSON.parse(JSON.stringify(game.log)), "pinned"), after);
 });
 
+test("a hero can escape with a downed ally, but not with a standing one", () => {
+  const { record, project, bea } = fight({ twoHeroes: true });
+  const fleeCarrying = () => record({ type: "resolve_rule", action: "flee", args: { actorId: "ana", exitId: "gate", carryId: "bea" } });
+  assert.throws(fleeCarrying, /aliado caído/);
+  record({ type: "set_sheet", playerId: "bea", sheet: { ...bea, hp: 0, caido: true } });
+  assert.equal(fleeCarrying().type, "combat_fled");
+  const session = project().sessions.get(ctx.sessionId)!;
+  assert.equal(session.combat, undefined);
+  assert.deepEqual([...session.escapePositions!.keys()], ["ana", "bea"]);
+  assert.deepEqual(session.escapePositions!.get("bea"), session.escapePositions!.get("ana"));
+});
+
+test("a failed contested escape does not move a downed ally", () => {
+  const { record, project, answer, bea } = fight({ twoHeroes: true, engaged: [enemy("guard", 2, 15)] });
+  record({ type: "set_sheet", playerId: "bea", sheet: { ...bea, hp: 0, caido: true } });
+  const ask = record({ type: "resolve_rule", action: "flee",
+    args: { actorId: "ana", exitId: "gate", carryId: "bea" }, manual: ["ana"] });
+  assert.equal(ask.type, "roll_requested");
+  assert.equal(outcome(answer(ask.payload.rollId, [1])).escaped, false);
+  const session = project().sessions.get(ctx.sessionId)!;
+  assert.equal(session.escapePositions, undefined);
+  assert.equal(session.combat?.order.find(({ id }) => id === "bea")?.active, true);
+});
+
 test("scene exits still resolve and replay on a runtime-2 run", () => {
   const game = fight({ runtime2: true });
   assert.equal(game.flee().type, "combat_fled");

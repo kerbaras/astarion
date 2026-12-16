@@ -1,8 +1,9 @@
 import { dealStruck, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astarion/engine";
-import type { CanonEvent, Projection, StakesCheckOutcome } from "@astarion/engine";
+import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
+import { describeFlee } from "./combat-narration.js";
 import type { DmModel, Message, Reply } from "./model.js";
 import { withModelRole } from "./observability.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
@@ -176,13 +177,37 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "combat_ended":
       if (event.payload.reason === "party_won") return beat("El combate termina: el grupo vence");
       if (event.payload.reason === "party_defeated") return beat("El combate termina: el grupo cae");
+      if (event.payload.reason === "truce") return beat("El trato sellado pone fin al combate");
+      if (event.payload.reason === "partial_retreat") {
+        const survivors = (event.payload.survivors ?? []).map(nameOf);
+        const fallen = (event.payload.fallen ?? []).map(nameOf);
+        const safe = `${listed(survivors)} ${survivors.length === 1 ? "escapó" : "escaparon"}`;
+        const left = fallen.length ? `; ${listed(fallen)} ${fallen.length === 1 ? "cayó" : "cayeron"} en la escena` : "";
+        const fact = `${safe}${left}`;
+        return beat(`El combate termina tras la retirada: ${fact}`, { requiredText: fact });
+      }
       return undefined;
+    case "boss_tactic_used": {
+      const { actorId, sceneId, cue, tactic, effect } = event.payload;
+      const consequence = {
+        entangle: (target: string) => `${target} queda en el suelo, enredado en las raíces`,
+        push: (target: string) => `${target} queda lejos, fuera del cuerpo a cuerpo`,
+        frighten: (target: string) => `${target} queda bajo el efecto de miedo`,
+      };
+      const result = effect.kind === "advance_clock"
+        ? `Avanza ${sceneDef(sceneId)?.clocks?.find(({ id }) => id === effect.clockId)?.name ?? effect.clockId}`
+        : consequence[effect.kind](nameOf(effect.targetId));
+      return beat(`${nameOf(actorId)}: ${sentence(cue)} ${sentence(tactic)} ${result}`, { requiredText: result });
+    }
     case "xp_granted":
       return beat(`${nameOf(event.payload.playerId)} gana ${event.payload.amount} XP`);
     case "check_help_declared":
       return beat(`${nameOf(event.actor)} ayuda a ${nameOf(event.payload.playerId)}`);
-    case "combat_fled":
-      return beat("El grupo logra huir del combate");
+    case "combat_fled": {
+      const outcome = event.payload.outcome as FleeOutcome;
+      const fact = describeFlee(outcome, nameOf, sceneDef(outcome.position.destinationId)?.name);
+      return beat(fact, { requiredText: fact });
+    }
     case "exploration_turn_completed": {
       const { sceneId, invitedId } = event.payload;
       const cue = world?.scenes.get(sceneId)?.pressureCues.find(({ triggeredBy }) => triggeredBy.seq === event.seq)?.cue;
@@ -192,7 +217,11 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "rule_resolved": {
       const outcome = event.payload.outcome as Record<string, unknown>;
       let fact: string | undefined;
-      if (outcome.kind === "stakes_check_resolved") {
+      if (outcome.kind === "flee_resolved") {
+        const flee = event.payload.outcome as FleeOutcome;
+        fact = describeFlee(flee, nameOf, sceneDef(flee.position.destinationId)?.name);
+        return beat(fact, { ...(flee.escaped && { requiredText: fact }) });
+      } else if (outcome.kind === "stakes_check_resolved") {
         fact = stakesCheckBeats(event, state, sessionId).map(({ fact }) => fact).join(" ");
       } else if (outcome.kind === "initiative_rolled") {
         const entries = outcome.entries as { id: string; total: number }[];
@@ -364,8 +393,12 @@ function tell(event: CanonEvent, state: Projection, sessionId: string, privatePa
   } else {
     const beat = describe(event, state, sessionId, "live", privatePayoffs);
     beats = beat ? [beat] : [];
-    if (event.type === "clock_advanced" || event.type === "exploration_turn_completed") {
+    if (event.type === "clock_advanced" || event.type === "exploration_turn_completed" || event.type === "boss_tactic_used") {
       beats.push(...complicationBeats(state, event, event.payload.sceneId));
+    }
+    if (event.type === "npc_utterance" && event.payload.ceasefire) {
+      const fact = `${names(state, sessionId)(event.payload.npcId)} deja de pelear al sellar el trato`;
+      beats.push(eventBeat(fact, { requiredText: fact }));
     }
   }
   return beats.map((beat, index) => ({ ...beat, ref: index ? `e${event.seq}.${index}` : `e${event.seq}` }));
@@ -449,6 +482,7 @@ export function buildSceneOutcome(params: {
       if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs));
       told.add(seq);
     }
+    if (result.deferredAttack) beats.push({ ref, ...eventBeat(result.deferredAttack, { requiredText: result.deferredAttack }) });
     if (beats.length === before && result.summary) {
       beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }

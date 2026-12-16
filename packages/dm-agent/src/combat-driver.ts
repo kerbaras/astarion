@@ -1,4 +1,4 @@
-import { DEFEATED_DISPOSITION, projectScene } from "@astarion/engine";
+import { bossTactic, DEFEATED_DISPOSITION, projectScene } from "@astarion/engine";
 import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import { combatDistance, createMonster } from "@astarion/engine/rulesets/d20";
 import type { MonsterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
@@ -80,14 +80,22 @@ export function advanceCombat(
     if (!combat || !local) return events;
     const heroes = projectCharacterSheets(state);
     const active = combat.order.filter(({ active }) => active).map(({ id }) => id);
-    const foes = combat.order.map(({ id }) => id).filter((id) => local.monsters.has(id));
+    const foes = combat.order.filter(({ id }) => local.monsters.has(id));
     const party = active.filter((id) => heroes.has(id));
-    if (foes.every((id) => local.monsters.get(id)!.hp <= 0)) {
-      finish(state, sessionId, foes, party, apply);
+    if (!foes.some(({ id, active }) => active && local.monsters.get(id)!.hp > 0)) {
+      if (foes.some(({ truce }) => truce)) apply({ type: "end_combat", reason: "truce" }, "truce-end");
+      else if (foes.every(({ id }) => local.monsters.get(id)!.hp <= 0)) finish(state, sessionId, foes.map(({ id }) => id), party, apply);
+      else apply({ type: "end_combat", reason: "ended" }, "no-foes-end");
       return events;
     }
     if (party.every((id) => heroes.get(id)!.hp <= 0)) {
-      apply({ type: "end_combat", reason: "party_defeated" }, "loss-end");
+      const escaped = state.sessions.get(sessionId)?.escapePositions;
+      const participants = combat.order.map(({ id }) => id).filter((id) => heroes.has(id));
+      const survivors = participants.filter((id) => escaped?.has(id) && heroes.get(id)!.hp > 0 && !heroes.get(id)!.caido);
+      const fallen = participants.filter((id) => !escaped?.has(id) && heroes.get(id)!.hp <= 0);
+      apply(survivors.length
+        ? { type: "end_combat", reason: "partial_retreat", survivors, fallen }
+        : { type: "end_combat", reason: "party_defeated" }, "loss-end");
       return events;
     }
     const actor = combat.actor;
@@ -140,6 +148,10 @@ function playMonster(read: () => Projection, sessionId: string, id: string, appl
     const local = state.sceneWorld!.actions.get(sessionId)!;
     const monster = local.monsters.get(id)!;
     if (monster.hp <= 0 || (local.actions.get(id)?.used ?? 0) >= monster.actionsPerRound) return;
+    if (bossTactic(state, sessionId, id)) {
+      apply({ type: "use_boss_tactic", actorId: id });
+      continue;
+    }
     const combat = state.sessions.get(sessionId)!.combat!;
     const scene = projectScene(state, sessionId)!;
     const heroes = projectCharacterSheets(state);

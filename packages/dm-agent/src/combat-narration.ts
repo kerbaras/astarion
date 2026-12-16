@@ -1,3 +1,4 @@
+import type { FleeOutcome } from "@astarion/engine";
 import { CONSUMABLES, JOB_SKILLS, moveProposalSchema } from "@astarion/engine/rulesets/d20";
 import type { ActOutcome, AttackOutcome, ConditionId, DeathSaveOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 
@@ -45,6 +46,18 @@ export function describeDeathSave(hero: string, save: DeathSaveOutcome) {
   const status = dead ? ` ${hero} muere.` : stabilized ? ` ${hero} se estabiliza, pero sigue sin poder actuar.`
     : deathWarning ? " Ojo: un fallo más sería mortal." : "";
   return `${result} ${count}${status}`;
+}
+
+export function describeFlee(outcome: FleeOutcome, nameOf: (id: string) => string, destination?: string) {
+  const hero = nameOf(outcome.actorId);
+  const ally = outcome.carryId ? nameOf(outcome.carryId) : undefined;
+  if (outcome.escaped) {
+    return `${hero} logra escapar ${destination ? `hacia ${destination}` : "por la salida declarada"}${ally ? ` llevando a ${ally}` : ""}.`;
+  }
+  const retaliation = outcome.retaliation;
+  const reply = retaliation
+    ? ` ${nameOf(retaliation.attackerId)} contraataca y ${attackResult(retaliation, false)}.` : "";
+  return `${hero} no logra escapar${ally ? ` con ${ally}` : ""}.${reply}`;
 }
 
 export function describeCombatOutcome(

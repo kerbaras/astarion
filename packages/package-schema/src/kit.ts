@@ -93,7 +93,15 @@ export const campaignPackageV2Schema = z.strictObject({
     })),
     bosses: z.array(z.strictObject({
       ...identified, npcId: idSchema, motive: text,
-      tactics: z.array(z.strictObject({ cue: text, tactic: text })).min(1),
+      tactics: z.array(z.strictObject({
+        cue: text, tactic: text,
+        effect: z.discriminatedUnion("kind", [
+          z.strictObject({ kind: z.literal("entangle") }),
+          z.strictObject({ kind: z.literal("push") }),
+          z.strictObject({ kind: z.literal("frighten") }),
+          z.strictObject({ kind: z.literal("advance_clock"), clockId: idSchema }),
+        ]).optional(),
+      })).min(1),
     })),
     palettes: z.array(z.strictObject({ ...identified, regionId: idSchema, details: z.array(text).min(1) })),
   }),

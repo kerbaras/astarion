@@ -397,6 +397,18 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
     };
   });
   const combat = combatView(projectCombat(log, sessionId));
+  if (state.sceneWorld) {
+    const session = state.sessions.get(sessionId);
+    const current = session?.combat;
+    const local = state.sceneWorld.actions.get(sessionId);
+    combat.active = Boolean(current);
+    combat.initiative = current?.order.filter(({ active }) => active).map(({ id }) => id) ?? [];
+    combat.currentActor = current?.actor ?? null;
+    combat.engagements = current && local ? [...local.engagements] : [];
+    combat.monsters = combat.monsters.filter(({ id }) => !current || current.order.some((entry) => entry.id === id && !entry.truce))
+      .map((monster) => ({ ...monster, zone: local?.positions.get(monster.id) ?? monster.zone }));
+    for (const hero of party) hero.zone = local?.positions.get(hero.id) ?? hero.zone;
+  }
   return {
     party, combat,
     encounterMonsters: campaign

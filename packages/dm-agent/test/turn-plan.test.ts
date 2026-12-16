@@ -11,6 +11,8 @@ import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { advanceCombat, openEncounter } from "../src/combat-driver.js";
+import { d20Canon } from "../src/d20.js";
 import type { DmModel, Reply } from "../src/model.js";
 import { createGameServer } from "../src/serve.js";
 import {
@@ -24,7 +26,7 @@ import { buildSceneOutcome, checkNarration } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import type { TurnPlanIntent } from "../src/turn-plan.js";
-import { textSnapshot } from "../src/text-session.js";
+import { loadDemoKitCampaign, textSnapshot } from "../src/text-session.js";
 
 function sluiceKit(dc = 12): CampaignPackageV2 {
   const door = { type: "feature" as const, featureId: "door" };
@@ -1169,6 +1171,129 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   const onward = play("ana", { kind: "travel", routeId: "fight" });
   assert.equal(onward.results[0].status, "applied", JSON.stringify(onward.results[0].rejection));
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+});
+
+test("an opening mandoble attack waits for its hero's turn and says so aloud", (t) => {
+  const { store, ctx, state, play, combat, rules } = combatTable(t);
+  const execution = play("bea", { kind: "attack", targetId: "guard" }, "Te ataco con mi mandoble");
+  assert.equal(combat()?.actor, "ana");
+  assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
+  assert.match(execution.results[0].summary ?? "", /Bea podrá atacar cuando llegue su turno/);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => /Bea podrá atacar cuando llegue su turno/.test(fact)));
+});
+
+test("sealing a combatant's deal ends the fight without another attack or victory rewards", (t) => {
+  const { store, ctx, state, play, combat, rules } = combatTable(t);
+  play("ana", { kind: "attack", targetId: "guard" });
+  const before = rules("act").length;
+  const execution = play(combat()!.actor!, { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(combat(), undefined);
+  assert.equal(rules("act").length, before);
+  assert.equal(store.read().some(({ type }) => type === "xp_granted"), false);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => /trato.*combate/.test(fact)));
+});
+
+test("a deal removes only its signer from a fight with two foes", (t) => {
+  const kit = sluiceKit();
+  kit.kit.npcs.push({ ...kit.kit.npcs[0], id: "backup", name: "Vigía", offers: [] });
+  kit.kit.topologies[0].scenes[0].npcIds.push("backup");
+  const { store, ctx, state, play, combat, rules } = combatTable(t, 12, kit);
+  const record = (command: Parameters<typeof store.record>[0]) => store.record(command, ctx);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), hp: 100, maxHp: 100 } });
+  }
+  openEncounter(state, ctx.sessionId, ["guard", "backup"], record);
+  advanceCombat(state, ctx.sessionId, record);
+  const before = state().seq;
+  play(combat()!.actor!, { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
+  assert.equal(combat()?.order.find(({ id }) => id === "guard")?.active, false);
+  assert.ok(!d20Canon(state(), store.read(), ctx.sessionId).combat.initiative.includes("guard"));
+  assert.deepEqual(buildPlanContext(state(), store.read(), ctx.sessionId, []).combat.monsters?.map(({ id }) => id), ["backup"]);
+  play(combat()!.actor!, { kind: "defend" });
+  const enemies = rules("act").filter(({ seq }) => seq > before).map(({ payload }) => payload.args.actorId);
+  assert.ok(enemies.includes("backup"));
+  assert.ok(!enemies.includes("guard"));
+});
+
+for (const boss of loadDemoKitCampaign().kit.bosses) {
+  test(`the selected boss stance ${boss.id} uses both authored moves and ordinary attacks`, (t) => {
+    const kit = sluiceKit();
+    kit.kit.bosses = [{ ...boss, npcId: "guard" }];
+    const scene = kit.kit.topologies[0].scenes[0];
+    scene.clocks!.push({ ...scene.clocks![0], id: "brecha_desbordada", name: "La brecha" });
+    const { store, ctx, state, play, combat, rules, executions } = combatTable(t, 12, kit);
+    for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+      store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), hp: 100, maxHp: 100 } }, ctx);
+    }
+    play("ana", { kind: "attack", targetId: "guard" });
+    while ((combat()?.round ?? 10) < 3 && executions.length < 10) play(combat()!.actor!, { kind: "defend" });
+    const beats = executions.flatMap((execution) => buildSceneOutcome({
+      events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [],
+    }).beats);
+    const tactics = store.read().filter((event) => event.type === "boss_tactic_used");
+    for (const { cue, tactic, effect } of boss.tactics) {
+      assert.ok(beats.some(({ fact }) => fact.includes(cue) && fact.includes(tactic)), cue);
+      const used = tactics.find(({ payload }) => payload.cue === cue)!;
+      assert.equal(used.payload.effect.kind, effect?.kind);
+      const after = replay(store.read().slice(0, used.seq), "pinned");
+      const applied = used.payload.effect;
+      if (applied.kind === "advance_clock") {
+        assert.equal(projectScene(after, ctx.sessionId)?.clocks.get(applied.clockId)?.progress, 1);
+      } else if (applied.kind === "push") {
+        assert.equal(projectScene(after, ctx.sessionId)?.positions.get(applied.targetId), "lejos");
+      } else {
+        const sheet = after.party.get(applied.targetId)!.sheet as CharacterSheet;
+        assert.ok(sheet.conditions.some(({ kind }) => kind === (applied.kind === "entangle" ? "derribado" : "asustado")));
+      }
+    }
+    assert.ok(rules("act").some(({ payload }) => payload.args.actorId === "guard"));
+  });
+}
+
+test("a standing escapee is named when the other hero falls", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  play("ana", { kind: "attack", targetId: "guard" });
+  const escaping = combat()!.actor!;
+  const staying = escaping === "ana" ? "bea" : "ana";
+  const name = escaping === "ana" ? "Ana" : "Bea";
+  const other = staying === "ana" ? "Ana" : "Bea";
+  const flight = play(escaping, { kind: "flee", exitId: "enter_travel" });
+  assert.ok(state().sessions.get(ctx.sessionId)?.escapePositions?.has(escaping));
+  store.record({ type: "set_sheet", playerId: staying, sheet: { ...makeSheet(staying, other), hp: 0, caido: true } }, ctx);
+  const ending = play(staying, { kind: "query", question: "¿Cuántos PV tengo?" });
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: ending, delivered: [] });
+  assert.equal(combat(), undefined);
+  assert.ok(outcome.beats.some(({ fact }) => fact.includes(`${name} escapó`) && fact.includes(`${other} cayó`)));
+  assert.equal(outcome.beats.some(({ fact }) => fact.includes("el grupo cae")), false);
+  assert.match(flight.results[0].summary ?? "", new RegExp(`${name} logra escapar`));
+});
+
+test("a planned Huir carries the named ally through the exit and narrates both names", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: "lejos" } }, ctx);
+  }
+  play("bea", { kind: "attack", targetId: "guard" });
+  const carrier = combat()!.actor!;
+  const carryId = carrier === "ana" ? "bea" : "ana";
+  const carrierName = carrier === "ana" ? "Ana" : "Bea";
+  const allyName = carryId === "ana" ? "Ana" : "Bea";
+  const sheet = state().party.get(carrier)!.sheet as CharacterSheet;
+  store.record({ type: "set_sheet", playerId: carryId, sheet: {
+    ...makeSheet(carryId, allyName), hp: 0, caido: true,
+    zone: projectScene(state(), ctx.sessionId)?.positions.get(carrier) ?? sheet.zone,
+  } }, ctx);
+  const intent = { kind: "flee", exitId: "enter_travel", carryId } as const;
+  assert.ok(turnPlanIntentSchema.safeParse({ ...intent, id: "carry", actor: carrier, span: `Cargo a ${allyName} y huyo` }).success);
+  const execution = play(carrier, intent, `Cargo a ${allyName} y huyo a la sala`);
+  assert.equal(execution.results[0].status, "applied");
+  assert.match(execution.results[0].summary ?? "", new RegExp(`${carrierName} logra escapar.*llevando a ${allyName}`));
+  assert.equal(combat(), undefined);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => fact.includes(`${carrierName} logra escapar`) && fact.includes(`llevando a ${allyName}`)));
 });
 
 test("Inspiración spent on an attack grants Ventaja once through the sourced act", (t) => {
