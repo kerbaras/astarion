@@ -6,7 +6,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { openAction, projectDirector, projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
-import type { Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
+import { DEFAULT_CHECK_OPTIONS, inspirationBalance, pinnedCheckOptions } from "../src/index.js";
+import type { CanonEvent, CheckOptions, Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -63,7 +64,8 @@ function kit(): CampaignPackageV2 {
 }
 
 function stakesFixture(t: TestContext, dc = 30,
-  options?: "success" | "failure" | "natural20" | "success_and_natural20" | { segments: number; failureAmount: number; clockOnSuccess?: boolean }) {
+  options?: "success" | "failure" | "natural20" | "success_and_natural20" | { segments: number; failureAmount: number; clockOnSuccess?: boolean },
+  run: { secondCheck?: boolean; checks?: Partial<CheckOptions> } = {}) {
   const sideEffect = typeof options === "string" ? options : undefined;
   const pressure = typeof options === "object" ? options : undefined;
   const door = { type: "feature", featureId: "door" };
@@ -86,8 +88,7 @@ function stakesFixture(t: TestContext, dc = 30,
       { id: "approach", kind: "advance_clock", clockId: "alarm" },
     ];
   }
-  Object.assign(yard, {
-    checks: [{
+  const forceDoorCheck = {
       id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
       help: "I brace the door",
       success: pressure?.clockOnSuccess ? [clock] : [forceDoor,
@@ -96,13 +97,16 @@ function stakesFixture(t: TestContext, dc = 30,
       natural20: sideEffect === "natural20" || sideEffect === "success_and_natural20" ? [release]
         : [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
       natural1: [clock],
-    }],
+  };
+  Object.assign(yard, {
+    checks: run.secondCheck ? [forceDoorCheck, { ...forceDoorCheck, id: "shove_door", reason: "Shove the jammed door" }]
+      : [forceDoorCheck],
   });
   const log = new SqliteCanonLog(":memory:");
   t.after(() => log.close());
   const record = (command: unknown, actor = context.actor, sessionId = context.sessionId) =>
     log.record(command as Command, { actor, sessionId });
-  log.initialize(authored, 12, context);
+  log.initialize(authored, 12, context, run.checks && { checks: run.checks });
   record({ type: "enter_scene", sceneId: "yard", cause });
   for (const id of ["ana", "bea"]) {
     const sheet: CharacterSheet = {
@@ -981,7 +985,8 @@ test("explicit topology selection still works and legacy kit headers still repla
   assert.equal(run.type, "run_started");
   assert.equal(run.payload.runtimeVersion, 3);
   assert.equal(replay(events).sceneWorld?.topology.id, "ridge");
-  const legacy = { ...run, payload: { ...run.payload, runtimeVersion: 2, topologyId: "ridge" } };
+  const { checkOptions: _, ...payload } = run.payload as typeof run.payload & { checkOptions?: unknown };
+  const legacy = { ...run, payload: { ...payload, runtimeVersion: 2, topologyId: "ridge" } };
   assert.equal(replay([legacy]).sceneWorld?.topology.id, "ridge");
   assert.equal(propose([legacy], { type: "enter_scene", sceneId: "yard", cause }, context).seq, 2);
   assert.throws(() => replay([{ ...legacy, payload: { ...legacy.payload, topologyId: "missing" } }]), /Unknown topology/);
@@ -1244,4 +1249,118 @@ test("canon-demo v2 kit Director advances authored pressureMoves, fills clocks a
     assert.deepEqual(projectDirector(replayed, context.sessionId), projectDirector(log.project(), context.sessionId));
     t.diagnostic(JSON.stringify({ topologyId: scenario.topologyId, seed: scenario.seed, moves }));
   }
+});
+
+function stakesOutcome(event: { type: string; payload: unknown }) {
+  assert.equal(event.type, "rule_resolved");
+  const { outcome } = event.payload as { outcome: { success: boolean; inspirationGranted?: boolean; roll: { mode: string } } };
+  return outcome;
+}
+
+test("new runs pin Inspiración and natural 20 defaults while older runs keep neither token nor option", (t) => {
+  const { log } = stakesFixture(t);
+  assert.deepEqual(pinnedCheckOptions(log.project().run), DEFAULT_CHECK_OPTIONS);
+  assert.deepEqual(DEFAULT_CHECK_OPTIONS, { natural20Passes: true, inspirationCap: 1 });
+  const [started, generated] = log.read();
+  const unpinned = { ...started, payload: { ...started.payload, checkOptions: undefined } };
+  assert.deepEqual(pinnedCheckOptions(replay([unpinned, generated]).run), { natural20Passes: true, inspirationCap: 0 });
+});
+
+test("a failed stakes check earns visible Inspiración, keeps its consequence, and respects the cap", (t) => {
+  const { log, check, reply, scene } = stakesFixture(t, 30, undefined, { secondCheck: true });
+  const missed = stakesOutcome(reply(check(), [5]));
+  assert.equal(missed.success, false);
+  assert.equal(missed.inspirationGranted, true);
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.equal(inspirationBalance(log.project(), "ana"), 1);
+  const capped = stakesOutcome(reply(check({ checkId: "shove_door" }), [5]));
+  assert.equal(capped.inspirationGranted, false);
+  assert.equal(scene().clocks.get("alarm")?.progress, 2);
+  assert.equal(inspirationBalance(log.project(), "ana"), 1);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
+test("a spent Inspiración grants Ventaja on a later check only once and never on a rejected action", (t) => {
+  const { log, check, help, reply, scene } = stakesFixture(t, 30, undefined, { secondCheck: true });
+  assert.throws(() => check({ inspiration: true }), /no Inspiración/);
+  reply(check({ checkId: "shove_door" }), [5]);
+  const before = log.read().length;
+  assert.throws(() => check({ checkId: "missing", inspiration: true }), /check/i);
+  assert.equal(log.read().length, before);
+  assert.equal(inspirationBalance(log.project(), "ana"), 1);
+  const offer = check({ inspiration: true, helpSeq: help().seq });
+  assert.equal(offer.type, "roll_requested");
+  assert.equal(offer.payload.request.count, 2);
+  assert.equal(inspirationBalance(log.project(), "ana"), 1);
+  const resolved = stakesOutcome(reply(offer, [4, 20]));
+  assert.equal(resolved.success, true);
+  assert.equal(resolved.roll.mode, "ventaja");
+  assert.equal(resolved.inspirationGranted, false);
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.equal(inspirationBalance(log.project(), "ana"), 0);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
+test("a spent token that misses can be earned back, but replays and forged grants cannot farm more", (t) => {
+  const { log, check, reply } = stakesFixture(t, 30, undefined, { secondCheck: true });
+  reply(check(), [5]);
+  assert.throws(() => check(), /unchanged check/);
+  const missed = reply(check({ checkId: "shove_door", inspiration: true }), [2, 6]);
+  assert.equal(stakesOutcome(missed).inspirationGranted, true);
+  assert.equal(inspirationBalance(log.project(), "ana"), 1);
+  const events = log.read();
+  assert.equal(inspirationBalance(replay(JSON.parse(JSON.stringify(events))), "ana"), 1);
+  assert.throws(() => replay([...events, { ...missed, seq: missed.seq + 1 }]), /unchanged check/);
+  const [first] = events.filter((event) => event.type === "rule_resolved");
+  const forged = events.map((event) => event === first ? {
+    ...first, payload: { ...first.payload, outcome: { ...stakesOutcome(first), inspirationGranted: false } },
+  } : event);
+  assert.throws(() => replay(forged), /replay mismatch/);
+});
+
+test("a successful or disabled check never earns Inspiración", (t) => {
+  const passed = stakesFixture(t, 10);
+  assert.equal(stakesOutcome(passed.reply(passed.check(), [9])).inspirationGranted, false);
+  const disabled = stakesFixture(t, 30, undefined, { checks: { inspirationCap: 0 } });
+  assert.throws(() => disabled.check({ inspiration: true }), /disabled/);
+  assert.equal(stakesOutcome(disabled.reply(disabled.check(), [5])).inspirationGranted, undefined);
+  assert.equal(inspirationBalance(disabled.log.project(), "ana"), 0);
+});
+
+test("natural 20 passes every legal check unless the run pinned that option off", (t) => {
+  const pinnedOff = stakesFixture(t, 30, undefined, { checks: { natural20Passes: false } });
+  const outcome = stakesOutcome(pinnedOff.reply(pinnedOff.check(), [20]));
+  assert.equal(outcome.success, false);
+  assert.equal(pinnedOff.scene().features.get("door")?.state, "locked");
+  assert.equal(pinnedOff.scene().clocks.get("alarm")?.progress, 1);
+  assert.deepEqual(replay(pinnedOff.log.read(), "pinned"), pinnedOff.log.project());
+  const pinnedOn = stakesFixture(t, 30);
+  assert.equal(stakesOutcome(pinnedOn.reply(pinnedOn.check(), [20])).success, true);
+});
+
+test("a spent Inspiración grants Ventaja on a later hero attack", (t) => {
+  const { log, check, record, reply } = stakesFixture(t);
+  reply(check(), [5]);
+  const rule = (command: object) => log.record(command as Command, context, d20Ruleset);
+  const monster = createMonster("E", { id: "guard", name: "Guard", zone: "cerca" });
+  rule({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "guard", agi: monster.agi, isPlayer: false, monster },
+  ] } });
+  record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] });
+  record({ type: "next_turn" });
+  rule({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
+  record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "guard" });
+  const offer = rule({ type: "resolve_rule", action: "act", args: { actorId: "ana", targetId: "guard", presetId: "atacar" },
+    manual: ["ana"], inspiration: true });
+  assert.equal(offer.type, "roll_requested");
+  assert.equal(offer.payload.request.count, 2);
+  let resolved: CanonEvent = offer;
+  for (const faces of [[3, 19], [4]]) {
+    assert.equal(resolved.type, "roll_requested");
+    record({ type: "answer_roll", rollId: resolved.payload.rollId, answer: { faces } }, "ana");
+    resolved = rule(resumeRule(log.project(), resolved.payload.rollId));
+  }
+  assert.equal(resolved.type, "rule_resolved");
+  assert.equal(inspirationBalance(log.project(), "ana"), 0);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
 });

@@ -13,6 +13,7 @@ import { D20_RULESET_ID } from "./rulesets/d20/constants.js";
 import type { D20Outcome } from "./rulesets/d20/index.js";
 import { characterSheetSchema } from "./rulesets/d20/schemas.js";
 import type { Combatant } from "./rulesets/d20/schemas.js";
+import { pinnedCheckOptions } from "./check-options.js";
 import { projectScene } from "./scenes.js";
 import { leaveCombat } from "./turns.js";
 
@@ -111,7 +112,8 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
     }
   }
 
-  const check = enemy ? resolveCheck({ kind: "check", character: sheet, stat: "AGI", difficulty: enemy.def, helpedBy }, dice) : null;
+  const check = enemy ? resolveCheck({ kind: "check", character: sheet, stat: "AGI", difficulty: enemy.def, helpedBy }, dice,
+    pinnedCheckOptions(state.run).natural20Passes) : null;
   const escaped = check?.success ?? true;
   let retaliation: AttackOutcome | null = null;
   let attackBlocked = false;

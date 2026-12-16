@@ -5,6 +5,7 @@ import type { EscapeState } from "./flee.js";
 import { acceptAnswer } from "./dice.js";
 import { draw } from "./rng.js";
 import type { Draw } from "./rng.js";
+import { spendInspiration } from "./inspiration.js";
 import { answeredRolls, resolveRule } from "./rolls.js";
 import type { RollRecord } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
@@ -53,6 +54,7 @@ export type Projection = {
   ruleResults: { seq: number; result: RuleResult }[];
   rolls: Map<string, RollRecord>;
   actions: Map<string, ActionRecord>;
+  inspiration: Map<string, number>;
 };
 
 /** The player's accepted action that has no terminal record yet. */
@@ -87,6 +89,7 @@ export function initialStateV1(event: RunStarted): Projection {
     ruleResults: [],
     rolls: new Map(),
     actions: new Map(),
+    inspiration: new Map(),
   };
 }
 
@@ -201,6 +204,7 @@ export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunSt
         expectedDraws = event.rng.map(({ bound }, offset) => draw(run.seed, state.nextDrawIndex + offset, bound));
       }
       for (const rollId of rule.rolls ?? []) state.rolls.get(rollId)!.status = "consumed";
+      spendInspiration(state, rule);
       state.ruleResults.push({ seq: event.seq, result: event.payload });
       break;
     }

@@ -35,6 +35,7 @@ function hasCondition(character: CharacterSheet, condition: ConditionId): boolea
 export function resolveCheck(
   proposal: Extract<D20Proposal, { kind: "check" }>,
   dice: Dice,
+  natural20Passes = true,
 ): CheckOutcome {
   const { character, stat } = proposal;
   const skill = proposal.skill ?? null;
@@ -59,7 +60,7 @@ export function resolveCheck(
   };
   const roll = rollD20(dice, owner, advantageSources, disadvantageSources);
   const total = roll.kept + statBonus + rangoBonus;
-  const success = roll.natural20 ? true : roll.natural1 ? false : total >= dc;
+  const success = roll.natural20 && natural20Passes ? true : roll.natural1 ? false : total >= dc;
 
   return {
     kind: "check_resolved",
@@ -73,7 +74,7 @@ export function resolveCheck(
     rangoBonus,
     total,
     success,
-    criticalSuccess: roll.natural20,
+    criticalSuccess: roll.natural20 && success,
     failForwardComplication: roll.natural1,
     helpedBy,
   };

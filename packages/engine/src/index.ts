@@ -1,6 +1,8 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { validateActionCommand } from "./action-legality.js";
 export { isCheckSuccessTransition } from "./action-legality.js";
+import { DEFAULT_CHECK_OPTIONS } from "./check-options.js";
+import type { CheckOptions } from "./check-options.js";
 import { proposeDirector } from "./director.js";
 import { commandSchema, eventSchemaV1, eventSchemaV3, worldGeneratedSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
@@ -23,6 +25,9 @@ export type {
   CanonEvent, Command, EventContext, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
+export { DEFAULT_CHECK_OPTIONS, pinnedCheckOptions } from "./check-options.js";
+export type { CheckOptions } from "./check-options.js";
+export { inspirationBalance } from "./inspiration.js";
 export type { DirectorCommand, DirectorEvent } from "./events.js";
 export { projectDirector } from "./director.js";
 export { isActionRecord, openAction } from "./projections.js";
@@ -45,7 +50,7 @@ export function resumeRule(state: Projection, rollId: string): Extract<Command, 
   return { type: "resolve_rule", ...pending, rolls: [...(pending.rolls ?? []), rollId] };
 }
 
-export type RunSelection = { topologyId: string };
+export type RunSelection = { topologyId?: string; checks?: Partial<CheckOptions> };
 
 export function startRun(campaignInput: unknown, seed: number, context: EventContext, selection?: RunSelection): CanonEvent[] {
   const campaign = (() => {
@@ -70,11 +75,13 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
     return [eventSchemaV3.parse({
       ...envelope, payload: {
         ...setup, runtimeVersion: CURRENT_RUNTIME_VERSION, ...(topologyId !== undefined && { topologyId }),
+        checkOptions: { ...DEFAULT_CHECK_OPTIONS, ...selection?.checks },
         locations: [], slots: [], travel: [], tables: [], npcs: [], factions: [], consequences: [],
       },
     }), worldGeneratedSchema.parse({ ...context, seq: 2, type: "world_generated", ...generated })];
   }
-  if (selection) throw new Error("Legacy campaigns do not use topologies");
+  if (selection?.topologyId !== undefined) throw new Error("Legacy campaigns do not use topologies");
+  if (selection?.checks) throw new Error("Legacy campaigns do not pin check options");
   const run: RunStarted = {
     ...envelope,
     payload: {

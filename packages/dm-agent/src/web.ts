@@ -183,7 +183,7 @@ function webClient() {
     setText("scene-clues", scene ? "Pistas: " + (scene.clues.join("; ") || "ninguna descubierta acá.") : "");
     setText("scene-options", scene ? "Opciones: " + (scene.options.join("; ") || "ninguna indicada.") : "");
     setText("sheet-name", sheet ? sheet.name + " · " + sheet.job : "");
-    setText("sheet-vitals", sheet ? `${sheet.hp}/${sheet.maxHp} PV · ${sheet.mp}/${sheet.maxMp} PM\nNivel ${sheet.level} · ${sheet.xp} XP` : "");
+    setText("sheet-vitals", sheet ? `${sheet.hp}/${sheet.maxHp} PV · ${sheet.mp}/${sheet.maxMp} PM · Inspiración ${sheet.inspiration ?? 0}\nNivel ${sheet.level} · ${sheet.xp} XP` : "");
     setText("sheet-stats", sheet?.stats.join(" · ") ?? "");
     setText("sheet-skills", sheet ? "Habilidades: " + (sheet.skills.join(", ") || "ninguna") : "");
     setText("sheet-inventory", sheet ? "Inventario: " + (sheet.inventory.join(", ") || "vacío") : "");
