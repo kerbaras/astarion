@@ -1145,8 +1145,14 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
     [[current.playerId, "1d20"]]);
   assert.match(asked.narration.at(-1).text, /tirá .*roll\(1d20.*\/tirar/);
   assert.ok(!asked.narration.some(({ turn, text }: { turn: number; text: string }) => turn === 3 && /¿Qué hacés/.test(text)));
-  await game.act(3, "/tirar 12", current.token);
-  const answered = await poll(() => game.state(), ({ turn }) => turn === 4);
+  await game.act(3, "/tirar 25", current.token);
+  const corrected = await poll(() => game.state(), ({ turn }) => turn === 4);
+  assert.equal(corrected.phase, "waiting");
+  assert.deepEqual(corrected.eligible, [current.playerId]);
+  assert.equal(corrected.pendingRolls.length, 1);
+  assert.match(corrected.narration.at(-1).text, /Esa tirada no vale/);
+  await game.act(4, "/tirar 12", current.token);
+  const answered = await poll(() => game.state(), ({ turn }) => turn === 5);
   assert.deepEqual(answered.pendingRolls, []);
   assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),
     JSON.stringify(audit.filter(({ event }) => event === "tool")));

@@ -1481,9 +1481,9 @@ test("a manual roller answers the attack and damage rolls with /tirar", async ()
   assert.match(await turn("Ataco a la reina."), /^Ana, tirá .*roll\(1d20 \+ .*\/tirar/);
   assert.equal(log.read().at(-1)?.type, "roll_requested");
   assert.match(await turn("Espero."), /roll\(1d20/);
-  await assert.rejects(turn("/tirar 25"), /Esa tirada no vale para roll\(1d20/);
-  await assert.rejects(turn("/tirar -20"), /Respondé \/tirar con los números de roll\(1d20/);
-  await assert.rejects(turn("/tirar 12.5"), /Respondé \/tirar con los números de roll\(1d20/);
+  assert.match(await turn("/tirar 25"), /Esa tirada no vale para roll\(1d20/);
+  assert.match(await turn("/tirar -20"), /Respondé \/tirar con los números de roll\(1d20/);
+  assert.match(await turn("/tirar 12.5"), /Respondé \/tirar con los números de roll\(1d20/);
   assert.match(await turn("/tirar 20"), /^Ana, tirá .*roll\(\d+d\d+/);
   await turn("/tirar");
   const answers = log.read().flatMap((event) => event.type === "roll_answered" ? [event.payload] : []);
@@ -1496,8 +1496,8 @@ test("a manual roller answers the attack and damage rolls with /tirar", async ()
   assert.doesNotThrow(() => replay(log.read(), d20Ruleset));
 });
 
-test("/tirar without an open roll is rejected before the model runs", async () => {
+test("/tirar without an open roll is answered before the model runs", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const dm = new DmAgent(new Script([]), log, d20Campaign, context, d20Ruleset);
-  await assert.rejects(dm.turn({ ...player, mode: "combate", text: "/tirar 12", manualRolls: true }), /No hay ninguna tirada pendiente/);
+  assert.equal(await dm.turn({ ...player, mode: "combate", text: "/tirar 12", manualRolls: true }), "No hay ninguna tirada pendiente.");
 });

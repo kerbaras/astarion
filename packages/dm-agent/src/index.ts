@@ -301,17 +301,17 @@ export class DmAgent {
     const open = openRoll(replay(this.canon.read()), playerId);
     const command = /^\/tirar(?:\s+(.*))?$/.exec(text.trim());
     if (!command) return open && this.#rollPrompt(open[1]);
-    if (!open) throw new Error("No hay ninguna tirada pendiente");
+    if (!open) return "No hay ninguna tirada pendiente.";
     const [rollId, { request, pending }] = open;
     const dice = command[1]?.split(/[\s,]+/).map(Number);
     if (dice?.some((die) => !Number.isSafeInteger(die) || die < 1)) {
-      throw new Error(`Respondé /tirar con los números de roll(${formatRoll(request)})`);
+      return `Respondé /tirar con los números de roll(${formatRoll(request)}).`;
     }
     const answer = !dice ? undefined : dice.length === 1 && request.count > 1 ? { total: dice[0] } : { faces: dice };
     try {
       this.canon.record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
     } catch (error) {
-      throw new Error(`Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`);
+      return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
     }
     const log = this.canon.read();
     let result: ToolResult;
