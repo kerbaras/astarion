@@ -14,6 +14,7 @@ import { guardNarration, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
+import { observeTool, withModelRole } from "./observability.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
@@ -361,24 +362,30 @@ export class DmAgent {
     }
     const answer = !dice ? undefined : dice.length === 1 && request.count > 1 ? { total: dice[0] } : { faces: dice };
     const call = { id: rollId, name: pending.action, args: pending.args };
-    try {
-      const result = this.#transaction((record) => {
-        try {
-          record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
-        } catch (error) {
-          return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
-        }
-        const log = this.canon.read();
-        return this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
-          this.context.sessionId, (next) => record(next, this.context, this.ruleset)));
-      });
-      return typeof result === "string" ? result : { call, result };
-    } catch (error) {
-      return { call, result: { ok: false, error: error instanceof Error ? error.message : "Error desconocido" } };
-    }
+    const result = observeTool(call, (): ToolResult | string => {
+      try {
+        return this.#transaction((record) => {
+          try {
+            record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+          } catch (error) {
+            return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
+          }
+          const log = this.canon.read();
+          return this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
+            this.context.sessionId, (next) => record(next, this.context, this.ruleset)));
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "Error desconocido" };
+      }
+    });
+    return typeof result === "string" ? result : { call, result };
   }
 
   #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {
+    return observeTool(call, () => this.#executeTool(call, confirmedDeath, actingPlayers, opening));
+  }
+
+  #executeTool(call: ToolCall, confirmedDeath: string | undefined, actingPlayers: readonly string[], opening: boolean): ToolResult {
     try {
       const log = this.canon.read();
       const state = replay(log);
@@ -489,6 +496,13 @@ export class DmAgent {
   }
 
   async turn(turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void): Promise<string> {
+    const observability = this.model.observability;
+    return observability
+      ? observability.turn(this.context.sessionId, turn, () => this.#playTurn(turn, trace, onNarrationRepair))
+      : this.#playTurn(turn, trace, onNarrationRepair);
+  }
+
+  async #playTurn(turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void): Promise<string> {
     const d20Turn = usesD20(this.ruleset) && "playerId" in turn ? turn : undefined;
     this.#rollers = d20Turn?.manualRolls ? [d20Turn.playerId] : [];
     const answered = d20Turn && this.#answerRoll(d20Turn);
@@ -835,7 +849,7 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
         const prompt = attempt === 0 ? tone : `${tone}\nContá la escena con una sola frase sencilla, sin encabezados ni preguntas.`;
         let reply;
         try {
-          reply = await narrator.generate(prompt, input, []);
+          reply = await withModelRole("narrator", () => narrator.generate(prompt, input, []));
         } catch {
           break;
         }
@@ -1003,9 +1017,9 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
       const target = targetId ? { id: targetId, name: nameOf(targetId) } : undefined;
       let matches: boolean;
       try {
-        matches = (await this.model.verifyActionIntent({
+        matches = (await withModelRole("action-intent", () => this.model.verifyActionIntent!({
           declaration, actor: { id: actor.id, name: actor.name }, maneuver, target,
-        })) !== false;
+        }))) !== false;
       } catch {
         matches = true;
       }
@@ -1016,9 +1030,10 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
     let narrator = this.model.narrator;
     const narratorDrafts = new Set<Reply>();
     const narrate = async (prompt: string, context: readonly Message[], fallback?: Reply) => {
-      if (narrator && !answersCombatQuestion()) {
+      const currentNarrator = narrator;
+      if (currentNarrator && !answersCombatQuestion()) {
         try {
-          const draft = await narrator.generate(prompt, narrationContext(context), []);
+          const draft = await withModelRole("narrator", () => currentNarrator.generate(prompt, narrationContext(context), []));
           narratorDrafts.add(draft);
           return draft;
         } catch {
