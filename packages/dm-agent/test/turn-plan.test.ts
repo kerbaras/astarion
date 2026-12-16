@@ -347,6 +347,22 @@ test("authorized fallback runs only on matching typed rejection and is not_chose
   assert.equal(scene.clues.get("latch")?.discoveries.length, 1);
 });
 
+test("an unaffordable Inspiración spend is rejected before dice and leaves the check available", (t) => {
+  const { store, ctx } = setupStore(t, 2);
+  const plan = (turn: number, id: string, inspiration?: true): TurnPlan => ({
+    runId: "run_1",
+    turn,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Gasto mi Inspiración y fuerzo la puerta." }],
+    intents: [{ id, kind: "check", actor: "ana", span: "Fuerzo la puerta", checkId: "force_door", ...(inspiration && { inspiration }) }],
+  });
+
+  const spent = executeTurnPlan(plan(1, "c1", true), store, ctx, { manualRolls: false });
+  assert.equal(spent.results[0].status, "rejected");
+  const retried = executeTurnPlan(plan(2, "c2"), store, ctx, { manualRolls: false });
+  assert.equal(retried.results[0].status, "applied");
+});
+
 test("manual roll continuation suspends TurnPlan and resumes from persisted rollId with Help", async (t) => {
   const { store, ctx } = setupStore(t, 12);
   const seq = store.read().at(-1)!.seq;

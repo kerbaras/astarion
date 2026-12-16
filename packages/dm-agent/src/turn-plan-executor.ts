@@ -166,7 +166,9 @@ function summarizeRuleOutcome(event: CanonEvent): string {
       const success = Boolean(outcome.success);
       const total = Number(outcome.total ?? 0);
       const dc = Number(outcome.difficulty ?? 0);
-      return `${success ? "Éxito" : "Fallo"} en la prueba (${total} vs CD ${dc}): ${String(outcome.reason ?? "")}.`;
+      const spent = event.payload.inspiration ? " Gastó Inspiración para tener Ventaja." : "";
+      const earned = outcome.inspirationGranted ? " Ganó Inspiración." : "";
+      return `${success ? "Éxito" : "Fallo"} en la prueba (${total} vs CD ${dc}): ${String(outcome.reason ?? "")}.${spent}${earned}`;
     }
     case "flee_resolved":
       return outcome.escaped
@@ -732,6 +734,7 @@ function adjudicateIntent(
           checkId: intent.checkId,
           ...(helpSeq !== undefined && { helpSeq }),
           ...(manualRolls && { manual: true }),
+          ...(intent.inspiration && { inspiration: true }),
         }, intent.id, "stakes-check");
         if (event.type === "roll_requested") {
           return {

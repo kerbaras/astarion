@@ -64,8 +64,9 @@ function fight(options: {
   if (runtime2) {
     const [run] = log;
     assert.equal(run.type, "run_started");
+    const { checkOptions: _, ...payload } = run.payload as typeof run.payload & { checkOptions?: unknown };
     log.splice(0, log.length, eventSchemaV2.parse({
-      ...run, payload: { ...run.payload, runtimeVersion: 2, topologyId: "yard" },
+      ...run, payload: { ...payload, runtimeVersion: 2, topologyId: "yard" },
     }));
   }
   const project = () => replay(log, "pinned");

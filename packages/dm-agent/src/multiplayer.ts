@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { formatRoll, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION } from "@astarion/engine";
+import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION } from "@astarion/engine";
 import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
@@ -468,7 +468,7 @@ export class MultiplayerGame {
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
       panels: {
         scene: scene && { ...scene, options: canAct ? scene.options : [] },
-        sheet: playerSheet(player),
+        sheet: playerSheet(player, inspirationBalance(state, player.id)),
       },
     };
   }

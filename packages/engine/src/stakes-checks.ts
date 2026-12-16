@@ -2,7 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import { idSchema } from "@astarion/package-schema";
 import type { StakesCheckDefinition } from "@astarion/package-schema";
 import { z } from "zod";
+import { pinnedCheckOptions } from "./check-options.js";
 import type { Command, EventContext, EventV2, RuleRequest, SceneEvent } from "./events.js";
+import { earnsInspiration, grantInspiration } from "./inspiration.js";
 import type { Projection } from "./projections.js";
 import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
@@ -30,6 +32,7 @@ export type StakesCheckOutcome = Omit<CheckOutcome, "kind"> & {
   effects: Edge[];
   complicationIds: string[];
   targetStateAfter: string;
+  inspirationGranted?: boolean;
 };
 
 export function reservedStakesClocks(state: Projection, sceneId: string): Set<string> {
@@ -108,7 +111,7 @@ export function bindStakesCheck(
   state: Projection, command: Extract<Command, { type: "resolve_stakes_check" }>, context: EventContext,
 ): RuleRequest {
   const { sessionId } = context;
-  const { playerId, checkId, helpSeq, manual } = command;
+  const { playerId, checkId, helpSeq, manual, inspiration } = command;
   const { world, definition, sceneId, visitSeq } = sceneCheck(state, sessionId, checkId);
   return {
     action: STAKES_CHECK,
@@ -118,6 +121,7 @@ export function bindStakesCheck(
       ...(helpSeq !== undefined && { helpSeq }),
     },
     ...(manual && { manual: [playerId] }),
+    ...(inspiration && { inspiration }),
   };
 }
 
@@ -224,7 +228,7 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   const participants = help ? [playerId, help.actor] : [playerId];
   const proposal = checkProposalSchema.parse({
     kind: "check", character, stat: definition.stat, skill: definition.skill, difficulty: definition.dc,
-    helpedBy: help?.actor,
+    helpedBy: help?.actor, ...(rule.inspiration && { advantage: true }),
   });
   const { target, success: onSuccess, failure: onFailure, natural20, natural1 } = definition;
   const satisfiedSideEffects = new Map<Edge, string>();
@@ -244,6 +248,7 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   if (!success.effects.length || (!failure.effects.length && !failure.skippedClocks) || isDeepStrictEqual(success.world, failure.world)) {
     throw new Error("Check has no meaningful stakes");
   }
+  const { natural20Passes, inspirationCap } = pinnedCheckOptions(state.run);
   const nat20 = prepare([...onSuccess, ...natural20]);
   const nat1 = prepare([...onFailure, ...natural1]);
   if ((nat20.skipped === success.skipped && isDeepStrictEqual(success.world, nat20.world))
@@ -254,12 +259,13 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
     id: D20_RULESET_ID,
     version: D20_RULESET_VERSION,
     resolve(_proposal, dice): StakesCheckOutcome {
-      const result = resolveCheck(proposal, dice);
+      const result = resolveCheck(proposal, dice, natural20Passes);
       const { effects, complicationIds, world } = result.criticalSuccess ? nat20
         : result.failForwardComplication ? nat1 : result.success ? success : failure;
       return {
         ...result, kind: "stakes_check_resolved", checkId, target: definition.target, reason: definition.reason,
         participants, effects, complicationIds, targetStateAfter: targetState(world, binding, definition.target),
+        ...(inspirationCap > 0 && { inspirationGranted: !result.success && earnsInspiration(state, rule, playerId) }),
       };
     },
   };
@@ -267,7 +273,8 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
 
 export function applyStakesOutcome(state: Projection, event: Extract<EventV2, { type: "rule_resolved" }>) {
   const binding = bindingSchema.parse(event.payload.args);
-  const { participants, effects } = event.payload.outcome as StakesCheckOutcome;
+  const { participants, effects, inspirationGranted } = event.payload.outcome as StakesCheckOutcome;
+  if (inspirationGranted) grantInspiration(state, binding.playerId);
   const { seq, sessionId, actor } = event;
   applyEffects(state, binding, { seq, sessionId, actor }, participants, effects);
   for (const [id, help] of state.sceneWorld!.checkHelp) {

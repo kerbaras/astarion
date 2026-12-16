@@ -2,6 +2,7 @@ import {
   consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcSchema, rulesetRefSchema, slotSchema, tableSchema,
 } from "@astarion/package-schema";
 import { z } from "zod";
+import { checkOptionsSchema } from "./check-options.js";
 import { rollAnswerSchema, rollRequestSchema } from "./dice.js";
 import { drawSchema, seedSchema } from "./rng.js";
 import { zoneIdSchema } from "./rulesets/d20/schemas.js";
@@ -47,7 +48,7 @@ const kitSnapshotSchema = z.strictObject({
   factions: z.tuple([]), npcs: z.tuple([]), consequences: z.tuple([]),
 });
 const generatedSnapshotSchema = kitSnapshotSchema.extend({
-  runtimeVersion: z.literal(3), topologyId: idSchema.optional(),
+  runtimeVersion: z.literal(3), topologyId: idSchema.optional(), checkOptions: checkOptionsSchema.optional(),
 });
 
 const moveParty = z.strictObject({ locationId: idSchema });
@@ -81,6 +82,7 @@ const resolveRule = z.strictObject({
     .pipe(z.record(z.string(), safeJson)),
   manual: z.array(z.string().min(1).max(64)).min(1).max(16).optional(),
   rolls: z.array(idSchema).min(1).max(32).optional(),
+  inspiration: z.literal(true).optional(),
 });
 const answerRoll = z.strictObject({ rollId: idSchema, answer: rollAnswerSchema.optional() });
 const cancelRoll = z.strictObject({ rollId: idSchema });
@@ -135,6 +137,7 @@ const declareCheckHelp = z.strictObject({
 });
 const resolveStakesCheck = z.strictObject({
   ...checkParticipant, manual: z.boolean().optional(), helpSeq: z.int().positive().optional(),
+  inspiration: z.literal(true).optional(),
 });
 
 const completeExplorationTurn = z.strictObject({

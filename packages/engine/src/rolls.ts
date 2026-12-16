@@ -4,6 +4,7 @@ import { rollRequestSchema } from "./dice.js";
 import type { Dice, RollRequest, RolledDice } from "./dice.js";
 import type { RuleRequest } from "./events.js";
 import { isFleeRule, resolveFlee } from "./flee.js";
+import { authorizeInspiration } from "./inspiration.js";
 import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
 import type { Draw } from "./rng.js";
@@ -30,7 +31,7 @@ const canonical = (request: RollRequest): RollRequest => JSON.parse(JSON.stringi
 
 function sameRule(a: RuleRequest, b: RuleRequest) {
   return a.action === b.action && a.revision === b.revision && isDeepStrictEqual(a.args, b.args)
-    && isDeepStrictEqual(a.manual ?? [], b.manual ?? []);
+    && isDeepStrictEqual(a.manual ?? [], b.manual ?? []) && a.inspiration === b.inspiration;
 }
 
 export function answeredRolls(state: Projection, rule: RuleRequest): RollRecord[] {
@@ -51,6 +52,7 @@ export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rul
     throw new Error("No matching ruleset is configured");
   }
   const answered = answeredRolls(state, rule);
+  authorizeInspiration(state, rule);
   const { action, args } = authorizeRule(state, sessionId, rule);
   const manual = new Set(rule.manual ?? []);
   const rng: Draw[] = [];

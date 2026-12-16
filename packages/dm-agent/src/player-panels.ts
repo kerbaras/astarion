@@ -34,10 +34,10 @@ export function playerScene(state: Projection, sessionId: string, playerId: stri
   };
 }
 
-export function playerSheet(hero: CharacterSheet) {
+export function playerSheet(hero: CharacterSheet, inspiration = 0) {
   const { name, job, level, xp, hp, maxHp, mp, maxMp, stats, trainedSkills, jobSkills, inventory } = hero;
   return {
-    name, job: JOBS[job].name, level, xp, hp, maxHp, mp, maxMp,
+    name, job: JOBS[job].name, level, xp, hp, maxHp, mp, maxMp, inspiration,
     stats: Object.entries(stats).map(([stat, value]) => `${stat} ${value >= 0 ? "+" : ""}${value}`),
     skills: [
       ...trainedSkills.map((skill) => SKILL_LABELS[skill]),

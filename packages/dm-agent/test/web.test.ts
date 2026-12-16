@@ -98,11 +98,11 @@ test("the browser retries the stored turn without asking for another action", as
 });
 
 test("read-only panels render server text and clear old clues and options on the next poll", async () => {
-  const sheet = { name: "Tomás", job: "Mago", level: 1, xp: 0, hp: 8, maxHp: 10, mp: 5, maxMp: 6,
+  const sheet = { name: "Tomás", job: "Mago", level: 1, xp: 0, hp: 8, maxHp: 10, mp: 5, maxMp: 6, inspiration: 1,
     stats: ["INT +3"], skills: ["Investigar"], inventory: ["Bastón"] };
   const initial = { ...idle, panels: { sheet, scene: { name: "Umbral", frame: "La entrada está a oscuras.",
     clues: ["<b>Un pasador</b>"], options: ["Volver al patio"] } } };
-  const next = { ...idle, panels: { sheet: { ...sheet, hp: 7 }, scene: { name: "Patio", clues: [], options: [] } } };
+  const next = { ...idle, panels: { sheet: { ...sheet, hp: 7, inspiration: 0 }, scene: { name: "Patio", clues: [], options: [] } } };
   const page = await openGame(new Map([["?after=0", idle], ["?after=0&afterRoll=0", initial], ["?after=0&afterRoll=4", next]]));
   const get = (id: string) => page.elements.get("#" + id)!;
   assert.equal(get("panels").hidden, false);
@@ -110,13 +110,13 @@ test("read-only panels render server text and clear old clues and options on the
   assert.match(get("scene-clues").textContent, /<b>Un pasador<\/b>/);
   assert.match(get("scene-options").textContent, /Volver al patio/);
   assert.match(get("sheet-name").textContent, /Tomás/);
-  assert.match(get("sheet-vitals").textContent, /8\/10 PV/);
+  assert.match(get("sheet-vitals").textContent, /8\/10 PV · 5\/6 PM · Inspiración 1/);
   await page.poll();
   assert.equal(get("scene-name").textContent, "Patio");
   assert.equal(get("scene-frame").textContent, "");
   assert.doesNotMatch(get("scene-clues").textContent, /pasador/);
   assert.doesNotMatch(get("scene-options").textContent, /patio/);
-  assert.match(get("sheet-vitals").textContent, /7\/10 PV/);
+  assert.match(get("sheet-vitals").textContent, /7\/10 PV · 5\/6 PM · Inspiración 0/);
   assert.deepEqual(page.submissions, []);
 });
 

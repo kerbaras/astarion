@@ -173,6 +173,9 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const local = localActions(state, sessionId);
   const combat = state.sessions.get(sessionId)?.combat;
   if (preset.roll?.kind === "attack" && !combat) throw new Error("Attacks require active combat");
+  if (rule.inspiration && (preset.roll?.kind !== "attack" || actor.actorKind !== "character")) {
+    throw new Error("Inspiración only grants Ventaja on a hero's attack");
+  }
   const flanked = target && combat?.order.some(({ id, active }) => {
     if (!active || id === actorId || !engaged(local, id, target.sheet.id)) return false;
     const ally = combatant(state, sessionId, id);
@@ -181,7 +184,7 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const notActed = target && combat && combat.order.findIndex(({ id }) => id === target.sheet.id)
     > combat.order.findIndex(({ id }) => id === actorId);
   const args: Record<string, JsonValue> = {
-    actor, preset, ...(stat && { stat }), ...(target && {
+    actor, preset, ...(stat && { stat }), ...(rule.inspiration && { advantage: true }), ...(target && {
       target, engaged: engaged(local, actorId, target.sheet.id), unseenOrFlanked: Boolean(flanked || notActed),
     }),
   };

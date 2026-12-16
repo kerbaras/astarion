@@ -1,4 +1,4 @@
-import { projectScene } from "@astarion/engine";
+import { inspirationBalance, projectScene } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -75,6 +75,7 @@ export const turnPlanIntentSchema = z.strictObject({
   featureId: idSchema.optional(),
   transitionId: idSchema.optional(),
   checkId: idSchema.optional(),
+  inspiration: z.literal(true).optional(),
   participation: z.string().trim().min(1).max(160).optional(),
   helpedPlayerId: idSchema.optional(),
   npcId: idSchema.optional(),
@@ -197,7 +198,7 @@ Reglas estrictas:
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es viajar por una ruta conectada (routeId) fuera de combate. Rodear o explorar el lugar actual nunca es travel.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits.
 - Diálogo (talk): para hablar con un PNJ presente, usá kind:"talk" con npcId y dialogueKind: "answer" (si la pista está disponible y su gate abierto), "refusal_gated" (si la pista tiene gate cerrado), "refusal_boundary" (si cruza el límite del PNJ), o "banter" (charla sin revelación ni cambio material).
-- Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check".
+- Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la prueba queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId cuando corresponda a una transición autorizada sin prueba (o kind:"stunt" con stuntSource si es una maniobra improvisada con fuente canónica).
 - Ambigüedad genuina: solo si una declaración es genuinamente ambigua y no puede mapearse sin adivinar, devolvé intents: [] y clarification con una pregunta breve y 2-4 lecturas concretas.`;
 
@@ -233,6 +234,7 @@ export function buildPlanContext(
     maxHp: hero.maxHp,
     mp: hero.mp,
     maxMp: hero.maxMp,
+    inspiration: inspirationBalance(state, hero.id),
     zone: scene?.positions.get(hero.id) ?? hero.zone,
     caido: hero.caido,
     conditions: hero.conditions.map(({ kind }) => kind),
