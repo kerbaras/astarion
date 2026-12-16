@@ -89,10 +89,13 @@ type ResponsesItem = { id?: string } & (
 
 export function openaiResponses(key: string, model: string, reasoningEffort?: ReasoningEffort,
   serviceTier: "default" | "priority" = "default"): DmModel {
+  const parameters = { service_tier: serviceTier, max_output_tokens: 4096 };
   return withActionIntentCheck({
-    async generate(system, messages, tools) {
+    generate: observeGeneration("OpenAI", model, {
+      ...parameters, ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
+    }, async (system, messages, tools) => {
       const data = await request("https://api.openai.com/v1/responses", { Authorization: `Bearer ${key}` }, {
-        model, instructions: system, service_tier: serviceTier, max_output_tokens: 4096,
+        model, instructions: system, ...parameters,
         ...(reasoningEffort && { reasoning: { effort: reasoningEffort } }),
         store: false, include: ["reasoning.encrypted_content"],
         input: messages.flatMap<object>((message) => {
@@ -124,7 +127,7 @@ export function openaiResponses(key: string, model: string, reasoningEffort?: Re
           cachedTokens: usage.input_tokens_details?.cached_tokens,
         } }),
       };
-    },
+    }),
   });
 }
 

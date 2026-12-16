@@ -118,6 +118,29 @@ test("Langfuse exports the turn, model iterations and tool span without changing
   assert.match(serialized, /\[REDACTED\]/);
 });
 
+test("the default OpenAI Sol adapter traces Responses usage without private reasoning data", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    status: "completed",
+    output: [
+      { id: "rs_1", type: "reasoning", encrypted_content: "not-for-trace" },
+      { type: "message", content: [{ type: "output_text", text: "hola" }] },
+    ],
+    usage: { input_tokens: 42, output_tokens: 6, input_tokens_details: { cached_tokens: 12 } },
+  }));
+  const traces: TurnTrace[] = [];
+  const tracer = new DmTracer((trace) => { traces.push(trace); });
+  const model = openai(env.OPENAI_API_KEY, "gpt-6.2-sol", "low");
+  assert.equal(await tracer.turn("test", "Miro.", async () =>
+    (await model.generate("DM", [{ role: "user", text: "Miro." }], [])).text ?? ""), "hola");
+  const step = traces[0]?.observations[0];
+  assert.ok(step?.kind === "generation");
+  assert.equal(step.provider, "OpenAI");
+  assert.equal(step.model, "gpt-6.2-sol");
+  assert.deepEqual(step.parameters, { service_tier: "default", max_output_tokens: 4096, reasoning_effort: "low" });
+  assert.deepEqual(step.usage, { inputTokens: 42, outputTokens: 6, cachedTokens: 12 });
+  assert.ok(!JSON.stringify(traces).includes("not-for-trace"));
+});
+
 test("Gemini tool calls without provider IDs link to their results only in the trace", async (t) => {
   const parts = [
     { functionCall: { name: "look_up", args: { id: "crossroads" } } },
