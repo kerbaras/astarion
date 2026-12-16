@@ -59,6 +59,21 @@ export function repeatsPreviousNarration(text: string, previous?: string): boole
   return false;
 }
 
+const unresolvedResult = /\b(?:no|ni|sin)\b[^.!?;]{0,40}\bconfirmad[oa]s?\b|\bsin confirmar\b|\b(?:queda|sigue|esta)n?\s+pendientes?\b|\b(?:todavia|aun) no se sabe\b/u;
+
+export function leavesCheckUnresolved(text: string, passed: readonly string[], failed: readonly string[]): boolean {
+  const sentences = text.split(/(?<=[.!?…])\s+|\n+/u).map((sentence) => ({
+    sentence,
+    named: [...sentence.matchAll(/\[\[([^\]]+)\]\]/gu)].map(([, id]) => id!)
+      .filter((id) => passed.includes(id) || failed.includes(id)),
+  }));
+  let subjects = failed.length || sentences.some(({ named }) => named.length) ? [] : passed;
+  return sentences.some(({ sentence, named }) => {
+    if (named.length) subjects = named;
+    return subjects.some((id) => passed.includes(id)) && unresolvedResult.test(normalizeProse(sentence));
+  });
+}
+
 function wrongJobPhrases(job: JobId, gender: Gender, definiteOnly: boolean): { phrases: string[]; expected: string } {
   const masc = `(?:${definiteOnly ? MASC_DEFINITE : MASC_ARTICLES})\\s+${JOB_LABELS[job].masculino}`;
   const fem = `(?:${definiteOnly ? FEM_DEFINITE : FEM_ARTICLES})\\s+${JOB_LABELS[job].femenino}`;

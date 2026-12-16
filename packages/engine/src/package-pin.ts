@@ -1,0 +1,26 @@
+import { createHash } from "node:crypto";
+import { parseCampaignPackage } from "@astarion/package-schema";
+import type { CanonEvent, RunStarted } from "./events.js";
+
+export const CURRENT_RUNTIME_VERSION = 1;
+
+export function hashCampaignPackage(campaign: unknown): string {
+  const canonical = JSON.stringify(campaign, (_key, value: unknown) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+export function verifyPackagePin(run: RunStarted["payload"]) {
+  if (run.packageHash === undefined) return;
+  if (hashCampaignPackage(run.campaignPackage) !== run.packageHash) {
+    throw new Error("Campaign package hash mismatch");
+  }
+}
+
+export function resolvePinnedCampaign(header: CanonEvent | undefined) {
+  if (header?.type !== "run_started" || header.payload.packageHash === undefined) return;
+  verifyPackagePin(header.payload);
+  return parseCampaignPackage(header.payload.campaignPackage);
+}
