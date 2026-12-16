@@ -168,6 +168,24 @@ describe("Hosted Mesa", () => {
     }
   });
 
+  it("keeps a runtime-1 status answer as narration before the compact roll note", () => {
+    const state = hostedState();
+    const answer = "Tenés 12 de 12 puntos de vida.";
+    const formula = "1d20 + 3 (FUE) + 1 (rango)";
+    state.narration = [{
+      cursor: 2, seq: 11, kind: "dm", turn: 5, playerId: "hero_2",
+      text: `${answer} Luz, tirá ataque: roll(${formula}). Respondé /tirar con el total, incluido el modificador (entre 5 y 24), o /tirar solo para que tire la mesa.`,
+    }];
+    state.actions = [];
+    state.rollResults = [];
+    const table = hostedEvents(state, { cursor: 1, rollCursor: 10, actionCursor: 1 }, seat.playerId)
+      .reduce(applyTableEvent, emptyTable);
+    expect(table.feed.filter((entry) => "id" in entry && entry.id.startsWith("dm-2"))).toEqual([
+      { kind: "narration", id: "dm-2", turn: 5, text: answer },
+      { kind: "table_note", id: "dm-2-roll", turn: 5, text: `Luz tira ataque · ${formula}` },
+    ]);
+  });
+
   it("polls independent cursors, shows combat lock and replaces the deadline and pending roll from canon", async () => {
     vi.useFakeTimers();
     const first = hostedState();

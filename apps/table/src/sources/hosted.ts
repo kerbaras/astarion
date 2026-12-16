@@ -90,11 +90,16 @@ export class HostedApi {
 const ZERO = { cursor: 0, rollCursor: 0, actionCursor: 0 };
 
 function rollRequestNote(text: string, actor?: string) {
-  const prompt = /^(.+): roll\((.+)\)\. Respondé \/tirar con .+, o \/tirar solo para que tire la mesa\.$/u.exec(text);
+  const prompt = /^([\s\S]+?): roll\((.+)\)\. Respondé \/tirar con .+, o \/tirar solo para que tire la mesa\.$/u.exec(text);
   if (!prompt) return;
-  const [, label, formula] = prompt;
+  const [, lead, formula] = prompt;
   const address = `${actor}, tirá `;
-  return actor ? `${actor} tira ${label.startsWith(address) ? label.slice(address.length) : label} · ${formula}` : `${label} · ${formula}`;
+  const start = actor ? lead.lastIndexOf(address) : -1;
+  const label = start < 0 ? lead : lead.slice(start + address.length);
+  return {
+    narration: start > 0 ? lead.slice(0, start).trimEnd() : "",
+    text: `${actor ? `${actor} tira ` : ""}${label} · ${formula}`,
+  };
 }
 
 export function hostedEvents(state: HostedState, from: Cursor, playerId: string): TableEvent[] {
@@ -115,7 +120,9 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
       const actor = state.party.find(({ id }) => id === entry.playerId)?.name ?? entry.playerId;
       const note = entry.kind === "dm" ? rollRequestNote(entry.text, actor) : undefined;
       if (note) {
-        events.push({ kind: "table_note", id: `dm-${entry.cursor}`, turn: entry.turn, text: note });
+        const id = `dm-${entry.cursor}`;
+        if (note.narration) events.push({ kind: "narration", id, turn: entry.turn, text: note.narration });
+        events.push({ kind: "table_note", id: note.narration ? `${id}-roll` : id, turn: entry.turn, text: note.text });
         continue;
       }
       events.push(entry.kind === "dm"
