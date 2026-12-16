@@ -306,7 +306,8 @@ export async function serve(
     console.log(`Invitación: ${web?.publicOrigin ?? localOrigin}${invitePath}`);
     if (!web?.publicOrigin) console.log(`Para compartir vía ngrok, agregá ${invitePath} a la URL HTTPS del túnel.`);
     if (web?.password === undefined) console.log(`Contraseña de la mesa (compartila por separado): ${password}`);
-  } else if (!configuredToken) {
+  }
+  if (!configuredToken) {
     console.log(`Host token (keep private): ${hostToken}`);
   }
   const stop = () => { void game.close().catch(() => { process.exitCode = 1; }); };

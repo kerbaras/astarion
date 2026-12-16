@@ -428,14 +428,15 @@ test("host startup prints a fresh invite even after restoring eight unfinished l
 
   const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
     import { serve } from ${JSON.stringify(new URL("../src/serve.js", import.meta.url).href)};
-    process.env.ASTARION_HOST_TOKEN = "test-host-token";
+    delete process.env.ASTARION_HOST_TOKEN;
     await serve({}, process.argv[2], process.argv[1], 0, 42, 2000, false, {
       publicOrigin: "https://demo.example", password: "test-password-47",
     });
     process.kill(process.pid, "SIGTERM");
   `, first.dataDir, join(first.dataDir, "demo.jsonl")], { timeout: 5000 });
   const invite = stdout.match(/^Invitación: https:\/\/demo\.example\/play\/(game_[a-f0-9]{32})$/m);
-  assert.ok(invite, stdout);
+  assert.ok(invite, "Expected an invite on startup");
+  assert.ok(/^Host token \(keep private\): [a-f0-9]{64}$/m.test(stdout), "Expected a generated host token on startup");
   assert.ok(!restoredIds.includes(invite[1]));
   assert.deepEqual(readdirSync(first.dataDir).filter((file) => file.endsWith(".sqlite")).sort(),
     [...restoredIds, invite[1]].map((id) => `${id}.sqlite`).sort());
