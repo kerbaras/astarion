@@ -3,7 +3,22 @@ import type { CampaignPackageV2 } from "./kit.js";
 type Kit = CampaignPackageV2["kit"];
 type Topology = Kit["topologies"][number];
 type Route = Topology["routes"][number];
+type Feature = Topology["scenes"][number]["features"][number];
 const maxRouteStates = 10_000;
+
+function reachableFeatureStates({ initialState, transitions = [] }: Feature): Set<string> {
+  const outgoing = new Map<string, string[]>();
+  for (const { from, to } of transitions) {
+    const edges = outgoing.get(from) ?? [];
+    edges.push(to);
+    outgoing.set(from, edges);
+  }
+  const reachable = new Set([initialState]);
+  for (const state of reachable) {
+    for (const next of outgoing.get(state) ?? []) reachable.add(next);
+  }
+  return reachable;
+}
 
 function trace(topology: Topology, routes: Route[]) {
   const usedAsPrerequisites = new Set(routes.flatMap((route) => route.requires));
@@ -110,10 +125,19 @@ export function lintAdventureKit(kit: Kit): string[] {
       const scenes = scenesByTopology.get(discovery.topologyId)!;
       if (!reference(scenes, discovery.sceneId, owner, "scene")) continue;
       const scene = scenes.get(discovery.sceneId)!;
+      const features = featuresByTopology.get(discovery.topologyId)!.get(scene.id)!;
       if (discovery.method === "ask") {
         reference(new Set(scene.npcIds), discovery.npcId, owner, `NPC in scene ${scene.id}:`);
+        const gate = discovery.gate;
+        if (gate && reference(features, gate.featureId, owner, "reveal gate Feature")) {
+          const feature = features.get(gate.featureId)!;
+          if (!feature.states.includes(gate.state)) {
+            issues.push(`${owner} references unknown reveal gate state ${gate.state} for Feature ${gate.featureId}`);
+          } else if (!reachableFeatureStates(feature).has(gate.state)) {
+            issues.push(`${owner} references unreachable reveal gate state ${gate.state} for Feature ${gate.featureId}`);
+          }
+        }
       } else {
-        const features = featuresByTopology.get(discovery.topologyId)!.get(scene.id)!;
         if (!features.has(discovery.featureId)) {
           issues.push(`${owner} references unknown Feature ${discovery.featureId} in scene ${scene.id}`);
         }

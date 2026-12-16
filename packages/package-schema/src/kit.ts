@@ -61,7 +61,10 @@ const clueSchema = z.strictObject({
   ...identified, fact: text, discoveries: z.array(z.discriminatedUnion("method", [
     z.strictObject({ ...discovery, method: z.literal("inspect"), featureId: idSchema, stakes: text.optional() }),
     z.strictObject({ ...discovery, method: z.literal("trigger"), featureId: idSchema, stakes: text.optional() }),
-    z.strictObject({ ...discovery, method: z.literal("ask"), npcId: idSchema, stakes: text.optional() }),
+    z.strictObject({
+      ...discovery, method: z.literal("ask"), npcId: idSchema, stakes: text.optional(), answer: text.optional(),
+      gate: z.strictObject({ featureId: idSchema, state: idSchema, refusal: text }).optional(),
+    }),
   ])).min(1),
 });
 const objectiveSchema = z.strictObject({

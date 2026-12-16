@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { projectScene, propose, replay, resumeRule, startRun } from "../src/index.js";
-import type { Command, SceneCommand } from "../src/index.js";
+import type { Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 
@@ -271,6 +271,100 @@ test("scene state, discoveries, scoped dialogue and clock consequences survive a
   } finally {
     log.close();
   }
+});
+
+const dialogue = {
+  type: "npc_dialogue", sceneId: "yard", npcId: "guard", recipients: ["ana"], cause,
+} as const satisfies Omit<NpcDialogueCommand, "response">;
+const answer = { ...dialogue, response: { kind: "answer", clueId: "latch" } } satisfies NpcDialogueCommand;
+const refusal = { ...dialogue, response: { kind: "refusal", reason: "boundary" } } satisfies NpcDialogueCommand;
+const gatedRefusal = {
+  ...dialogue, response: { kind: "refusal", reason: "gated", clueId: "latch" },
+} satisfies NpcDialogueCommand;
+
+function dialogueLog(input = kit()) {
+  const log = new SqliteCanonLog(":memory:");
+  log.initialize(input, 12, context);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: {} }, context);
+  log.record({ type: "enter_scene", sceneId: "yard", cause }, context);
+  return log;
+}
+
+function speak(log: SqliteCanonLog, fixture: NpcDialogueCommand, gist: string, disclosures: string[]) {
+  const event = log.record(fixture, context);
+  assert.equal(event.type, "npc_utterance");
+  assert.equal(event.payload.gist, gist);
+  assert.deepEqual(event.payload.disclosures, disclosures);
+  assert.deepEqual(event.payload.response, fixture.response);
+  const projected = projectScene(log.project(), context.sessionId);
+  const heard = projected?.npcs.get("guard")?.utterances.at(-1);
+  assert.equal(heard?.gist, gist);
+  assert.deepEqual(heard?.recipients, ["ana"]);
+  assert.deepEqual(heard?.disclosures, disclosures);
+  assert.deepEqual(heard?.response, fixture.response);
+  assert.equal(heard?.seq, event.seq);
+  assert.deepEqual([...projected!.clues.keys()], disclosures);
+  return event;
+}
+
+test("NPC dialogue commits a known answer and its recipient-scoped discovery", (t) => {
+  const log = dialogueLog();
+  t.after(() => log.close());
+  const event = speak(log, answer, "The hidden latch opens the door", ["latch"]);
+  t.diagnostic(JSON.stringify(event.payload));
+  assert.throws(() => replay([...log.read().slice(0, -1), {
+    ...event, payload: { ...event.payload, gist: "I promise you'll be safe." },
+  }]), /authored dialogue/);
+});
+
+test("NPC dialogue commits an authored boundary refusal without a discovery", (t) => {
+  const log = dialogueLog();
+  t.after(() => log.close());
+  const event = speak(log, refusal, "No open breach", []);
+  t.diagnostic(JSON.stringify(event.payload));
+});
+
+test("NPC dialogue withholds a gated clue until the current Feature state allows its reveal", (t) => {
+  const input = kit();
+  const ask = {
+    topologyId: "sluice", sceneId: "yard", npcId: "guard", method: "ask",
+    answer: "Use the latch, quick.",
+    gate: { featureId: "door", state: "forced", refusal: "Make that door safe first." },
+  } as const;
+  input.kit.clues[0].discoveries[1] = { ...ask, gate: { ...ask.gate, featureId: "unknown" } };
+  assert.throws(() => startRun(input, 12, context), /unknown reveal gate Feature unknown/);
+  input.kit.clues[0].discoveries[1] = { ...ask, gate: { ...ask.gate, state: "unknown" } };
+  assert.throws(() => startRun(input, 12, context), /unknown reveal gate state unknown/);
+  input.kit.clues[0].discoveries[1] = ask;
+  const log = dialogueLog(input);
+  t.after(() => log.close());
+  const before = log.read();
+  assert.throws(() => log.record(answer, context), /reveal gate/);
+  assert.throws(() => log.record({
+    type: "record_npc_utterance", sceneId: "yard", npcId: "guard", cause, gist: "Use the latch",
+    disclosures: ["latch"], recipients: ["ana"],
+  }, context), /reveal gate/);
+  assert.throws(() => log.record({
+    type: "reveal_clue", sceneId: "yard", cause, method: "ask", clueId: "latch", sourceId: "guard",
+    recipients: ["ana"],
+  }, context), /reveal gate/);
+  assert.deepEqual(log.read(), before);
+  const refused = speak(log, gatedRefusal, ask.gate.refusal, []);
+  log.record({ type: "transition_feature", sceneId: "yard", cause, featureId: "door", transitionId: "force" }, context);
+  assert.throws(() => log.record(gatedRefusal, context), /gate is open/);
+  const revealed = speak(log, answer, ask.answer, ["latch"]);
+  t.diagnostic(JSON.stringify({ refused: refused.payload, revealed: revealed.payload }));
+});
+
+test("NPC dialogue rejects unknown knowledge, absent speakers and invalid audiences atomically", (t) => {
+  const log = dialogueLog();
+  t.after(() => log.close());
+  const before = log.read();
+  assert.throws(() => log.record({ ...answer, response: { kind: "answer", clueId: "unknown" } }, context), /discovery/);
+  assert.throws(() => log.record({ ...answer, npcId: "stranger" }, context), /not present/);
+  assert.throws(() => log.record({ ...answer, recipients: ["ana", "stranger"] }, context), /Unknown dialogue recipient/);
+  assert.throws(() => log.record({ ...answer, sceneId: "inside" }, context), /active scene/);
+  assert.deepEqual(log.read(), before);
 });
 
 function seededKit() {
