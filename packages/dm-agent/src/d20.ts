@@ -61,7 +61,10 @@ export const combatTools = {
     stat: statIdSchema.optional().describe("Solo para atacar: omití para que el motor elija el mejor atributo del arma."),
   }), "Ejecutá una de las abilities del actor solo cuando coincida con la maniobra y el objetivo declarados. "
     + "No sustituyas una maniobra por otra habilidad; para eso no se usa act. El motor valida alcance, costo y objetivo."),
-  improvise: tool(z.strictObject({ actorId: id, targetId: id.optional(), ...improvisedActionSchema.shape }),
+  improvise: tool(z.strictObject({
+    actorId: id, targetId: id.optional(), ...improvisedActionSchema.shape,
+    ranged: z.literal(true).optional().describe("Solo para ataques de monstruo con un medio a distancia real, como un proyectil o magia a distancia; no para golpes de arma o contacto."),
+  }),
     "Resolvé la maniobra declarada cuando ninguna ability coincide. Conservá su medio y objetivo, y elegí los efectos "
     + "disponibles más fieles. Para daño o condiciones, elegí una tirada (attack o check). El motor fija dados y costos."),
   register_ability: tool(improvisedActionSchema,
@@ -707,9 +710,14 @@ export function resolveD20Tool(
         break;
       }
       case "improvise": {
-        const { actorId, targetId, ...improvised } = combatTools.improvise.schema.parse(input);
+        const { actorId, targetId, ranged, ...improvised } = combatTools.improvise.schema.parse(input);
         const improvisation = toImprovisation(improvised);
-        event = resolve({ kind: "improvise", ...actOn(actorId, targetId, improvisation.roll?.kind === "attack"), improvisation });
+        const attack = improvisation.roll?.kind === "attack";
+        const actors = actOn(actorId, targetId, attack);
+        if (actors.actor.actorKind === "monster" && attack && !ranged && improvisation.range && improvisation.range !== "cuerpo_a_cuerpo") {
+          throw new Error("Un ataque cuerpo a cuerpo no puede ampliar su alcance; usá combat_move o elegí un ataque genuinamente a distancia");
+        }
+        event = resolve({ kind: "improvise", ...actors, improvisation });
         break;
       }
       case "register_ability": {
