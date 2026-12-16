@@ -114,9 +114,10 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     : outcome.kind === "acted" ? outcome.effects.flatMap(({ stat, op, targetId, value }) => stat === "condition" && op !== "sub"
       ? [{ id: targetId, effect: value as ConditionId }] : []) : []);
   const heals = outcomes.flatMap((outcome) => healthRecoveryTarget(outcome) ?? []);
-  const recoveries = new Set([...heals, ...outcomes.flatMap((outcome) => {
+  const stabilizations = new Set(outcomes.flatMap((outcome) =>
+    outcome.kind === "turn_started" && outcome.deathSave?.stabilized ? [outcome.actor.sheet.id] : []));
+  const recoveries = new Set([...heals, ...stabilizations, ...outcomes.flatMap((outcome) => {
     if (outcome.kind === "medicina_revive_resolved" && outcome.revived) return [outcome.target.id];
-    if (outcome.kind === "turn_started" && outcome.deathSave?.stabilized) return [outcome.actor.sheet.id];
     if (outcome.kind === "acted") return outcome.effects.flatMap(({ stat, before, after, targetId }) =>
       stat === "hp" && (after ?? 0) > (before ?? 0) ? [targetId] : []);
     return [];
@@ -226,11 +227,16 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     for (const claim of line.matchAll(new RegExp(stabilized.source, "gu"))) {
       const id = effectTarget(claim);
       const alreadyStable = stableState.test(claim[0]) && state.some((actor) => actor.id === id && actor.stabilized);
-      if (!alreadyStable && !recoveries.has(id ?? "")) return false;
+      if (!alreadyStable && !stabilizations.has(id ?? "")) return false;
     }
     const impediment = line.replace(generalCombatPressure, "");
-    const supportedImpediment = (claim: RegExpMatchArray, condition: ConditionId) =>
-      effects.some(({ id, effect }) => id === effectTarget(claim, impediment) && effect === condition);
+    const supportedImpediment = (claim: RegExpMatchArray, condition: ConditionId) => {
+      const target = effectTarget(claim, impediment);
+      const cause = impediment.slice(0, claim.index);
+      const existingIncapacity = /(?:\b(?:la|su|tu) caida\b|\bestar (?:caid[oa]|inconsciente)\b)[^.!?;,]*$/u.test(cause)
+        && state.some(({ id, downed }) => id === target && downed);
+      return existingIncapacity || effects.some(({ id, effect }) => id === target && effect === condition);
+    };
     if ([...impediment.matchAll(stepBlocked)].some((claim) => !supportedImpediment(claim, "derribado"))) return false;
     if ([...impediment.matchAll(actionBlocked)].some((claim) => !supportedImpediment(claim, "aturdido"))) return false;
     if (restraint.test(impediment)) return false;

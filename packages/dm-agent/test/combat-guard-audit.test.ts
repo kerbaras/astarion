@@ -468,3 +468,22 @@ test("a recovery claim needs a recovery outcome for that combatant", () => {
   } as D20Outcome);
   assert.equal(clauses(draft, [heal]).text, "[[hero_3]] deja de desangrarse.");
 });
+
+test("health potion recovery isn't death-save stabilization", () => {
+  const draft = "[[hero_3]] queda estabilizada. las gotas repiquetean contra la piedra.";
+  const potion = event({
+    kind: "item_used", itemId: "pocion_vida", target: { id: "hero_3" }, amount: 4,
+  } as D20Outcome);
+  const standing = { id: "hero_3", name: "Mira", downed: false, stabilized: false };
+  assert.equal(filterCombatProse(draft, { records: [potion], combatants: [standing] }).text,
+    "las gotas repiquetean contra la piedra.");
+  assert.equal(filterCombatProse(draft, { records: [], combatants: [{ ...standing, downed: true, stabilized: true }] }).text, draft);
+});
+
+test("being down explains existing incapacity but doesn't ground a new restraint", () => {
+  const tomas = { id: "tomas", name: "Tomás", downed: true };
+  const inability = "la caída de [[tomas]] le impide moverse. estar caído le impide actuar a [[tomas]].";
+  const restraint = "la enredadera le impide moverse a [[tomas]].";
+  assert.equal(filterCombatProse(`${inability} ${restraint}`, { records: [], combatants: [tomas] }).text, inability);
+  assert.equal(filterCombatProse(inability, { records: [], combatants: [{ ...tomas, downed: false }] }).text, "");
+});

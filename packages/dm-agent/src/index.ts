@@ -600,8 +600,12 @@ export class DmAgent {
       }
     }
     let monsterAttackAttempted = false;
+    let lookedUpCanon = false;
+    const answersCombatQuestion = () => Boolean(this.model.narrator) && narratesCombat() && !managedMonster
+      && (lookedUpCanon || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
+      if (call.name === "look_up" && result.ok) lookedUpCanon = true;
       if (result.ok && result.event?.type === "rule_resolved") {
         const outcome = result.event.payload.outcome as D20Outcome;
         if (d20) {
@@ -665,7 +669,8 @@ export class DmAgent {
           }
         }
         for (let next = monsterTargets();
-          !usedOffensiveManeuver && next.combat.currentActor === managedActor && next.combat.actionsRemaining > 0;
+          (!usedOffensiveManeuver || next.monster?.specialReady)
+            && next.combat.currentActor === managedActor && next.combat.actionsRemaining > 0;
           next = monsterTargets()) {
           const target = next.inReach.find(({ id }) => !next.combat.attackedThisTurn.includes(id)) ?? next.inReach[0];
           if (!target || !perform("attack", { attackerId: managedActor, targetId: target.id })) break;
@@ -680,9 +685,12 @@ export class DmAgent {
       const combatNarration = narratesCombat();
       if (managedMonster) {
         const lines = records.map(describeRecord);
+        const firstCovered = lines.findIndex((_line, index) => covered?.has(index));
+        const anchor = firstCovered < 0 ? lines.length : firstCovered;
         narration = [
-          ...lines.filter((line, index) => line && !covered?.has(index)),
+          ...lines.slice(0, anchor),
           narration,
+          ...lines.slice(anchor).filter((_line, index) => !covered?.has(index + anchor)),
           telegraphLine(),
         ].filter(Boolean).join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
@@ -697,8 +705,8 @@ export class DmAgent {
             arrivals.push(text);
             return [];
           }
-          const healingBeforeInitiative = pendingCombat && healthRecoveryTarget(outcome) !== undefined;
-          return combatNarration || travel || healingBeforeInitiative ? [text] : [];
+          const recoveryBeforeInitiative = pendingCombat && (outcome.kind === "rested" || healthRecoveryTarget(outcome) !== undefined);
+          return combatNarration || travel || recoveryBeforeInitiative ? [text] : [];
         });
         const refusals = !narration ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
         narration = [...(combatNarration ? turnStartLines : []), ...fallback, ...refusals, narration, ...arrivals, obstacle].filter(Boolean).join(" ")
@@ -997,7 +1005,7 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
     let narrator = this.model.narrator;
     const narratorDrafts = new Set<Reply>();
     const narrate = async (prompt: string, context: readonly Message[], fallback?: Reply) => {
-      if (narrator) {
+      if (narrator && !answersCombatQuestion()) {
         try {
           const draft = await narrator.generate(prompt, narrationContext(context), []);
           narratorDrafts.add(draft);
@@ -1019,7 +1027,7 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
       }
       if (turn.deferClosingNarration && this.#beat(replay(this.canon.read()))?.terminal) return completeTurn("");
       const narrationOnly = openingResultsReady || round === toolRounds;
-      if (narrationOnly && !managedMonster && this.model.narrator && narratesCombat()) return narrateCombatTurn();
+      if (narrationOnly && !managedMonster && this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
@@ -1110,7 +1118,7 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
         if (narrationOnly && !records.length) return completeTurn("");
         return narrateCombatTurn();
       }
-      if (managedActor && !actionReminder && !narrationOnly) {
+      if (managedActor && !actionReminder && !narrationOnly && !answersCombatQuestion()) {
         const { combat, party } = combatNow();
         const hero = party.find(({ id }) => id === managedActor);
         if (combat.currentActor === managedActor && combat.actionsRemaining > 0 && !hero?.caido) {
@@ -1119,9 +1127,9 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
           continue;
         }
       }
-      if (this.model.narrator && narratesCombat()) return narrateCombatTurn();
+      if (this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
-      if (!narrationOnly && narrator) {
+      if (!narrationOnly && narrator && !answersCombatQuestion()) {
         const narrated = await narrate(system, [...messages, {
           role: "user", text: "Narrá el resultado confirmado; no propongas acciones ni des por hecho el borrador.",
         }], reply);
@@ -1165,6 +1173,7 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
         settleMonsterTurn(false);
         if (!records.length) return completeTurn("");
       }
+      if (answersCombatQuestion()) return completeTurn("No tengo una respuesta confirmada para esa pregunta.");
       return narrateCombatTurn();
     }
     if (actions) {
