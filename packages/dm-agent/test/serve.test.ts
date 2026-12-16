@@ -509,7 +509,7 @@ test("retry after a mid-turn provider failure does not repeat committed effects"
     source.close();
   }
 
-  // The regenerated draft repeats the committed travel, which returns the arrival the failed step already recorded.
+  // The regenerated draft repeats the committed travel, which is refused because the party is already there.
   const resumed = () => {
     let attempt = 0;
     return { async generate() {
@@ -693,6 +693,47 @@ test("retry does not repeat an effect the failed step committed before sealing i
     assert.equal(events.filter(({ type }) => type === "party_moved").length, 2);
     assert.deepEqual(events.flatMap((event) => event.type === "action_resolved" ? [event.payload.actionId] : []),
       [`turn-1-${first.playerId}`, `turn-1-${second.playerId}`]);
+  } finally {
+    log.close();
+  }
+});
+
+test("retry that heads back to the first stop of a failed two-trip step ends where canon says", async (t) => {
+  let retrying = false;
+  let calls = 0;
+  let start = "";
+  const { create, request, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const input = JSON.parse((messages[0] as { text: string }).text);
+      if (!input.actions) return { text: "El camino sigue." };
+      if (++calls % 2 === 0) {
+        if (!retrying) throw new Error("OpenAI HTTP 503");
+        return { text: "[[hero_1]] y [[hero_2]] vuelven al calabozo." };
+      }
+      return { calls: retrying
+        ? [{ id: "back", name: "move_party", args: { locationId: "southern_dungeon" } }]
+        : [
+          { id: "there", name: "move_party", args: { locationId: "southern_dungeon" } },
+          { id: "home", name: "move_party", args: { locationId: start } },
+        ] };
+    },
+  });
+  const game = await create(2);
+  start = (await game.state()).locationId;
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  await game.act(1, "Vamos al calabozo y volvemos.", first.token);
+  await game.act(1, "Voy con Irma.", second.token);
+  const failed = await poll(() => game.state(), ({ phase }) => phase === "retryable");
+  assert.equal(failed.locationId, start);
+
+  retrying = true;
+  await request(`/games/${game.gameId}/retry`, 202, { turn: 1 }, first.token);
+  const resolved = await poll(() => game.state(), ({ turn }) => turn === 2);
+  assert.equal(resolved.locationId, "southern_dungeon");
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    assert.equal(log.project().world.partyLocationId, "southern_dungeon");
   } finally {
     log.close();
   }

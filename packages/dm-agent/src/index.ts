@@ -364,17 +364,20 @@ export class DmAgent {
   #record(record: CanonStore["record"], command: Command) {
     const step = this.#step;
     if (!step) return record(command, this.context, this.ruleset);
+    // Travel is never reused: a receipt cannot tell a repeated trip from a new one to the same place, and a repeat
+    // of the latest trip is already refused because the party is there.
+    const travel = command.type === "move_party";
     const event = record(command, this.context, this.ruleset, {
       id: JSON.stringify(["turn", step.turn, step.id, step.nextCommand++]),
       expectedSeq: step.expectedSeq,
       step: { turn: step.turn, id: step.id },
-      ...(step.resumes.length && { resumes: { steps: step.resumes, after: step.repeatedSeq } }),
+      ...(step.resumes.length && !travel && { resumes: { steps: step.resumes, after: step.repeatedSeq } }),
     });
     // An effect an earlier attempt committed comes back from behind the head; the first new one ends the repetition.
     if (event.seq <= step.expectedSeq) {
       step.repeatedSeq = event.seq;
     } else {
-      step.resumes = [];
+      if (!travel) step.resumes = [];
       step.expectedSeq = event.seq;
     }
     return event;
