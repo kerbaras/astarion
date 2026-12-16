@@ -1,7 +1,7 @@
 import { clueProp, dealStruck, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
-  builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
+  builtinPresets, CombatRangeError, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
@@ -112,6 +112,17 @@ function classifyError(message: string): RejectionCode {
   if (lower.includes("target") || lower.includes("objetivo") || lower.includes("not present")) return "invalid_target";
   if (lower.includes("no le queda una acción") || lower.includes("action")) return "action_budget_exhausted";
   return "rule_rejected";
+}
+
+function rejectRange(intent: TurnPlanIntent, error: CombatRangeError, state: Projection, sessionId: string): IntentResult {
+  const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
+  const targetZone = target && (state.sceneWorld?.actions.get(sessionId)?.positions.get(target.sheet.id) ?? target.sheet.zone);
+  const namedTarget = target && (intent.kind !== "move_local" || !intent.zone || intent.zone === targetZone);
+  const subject = namedTarget ? target.sheet.name : error.movementLimit ? "Esa zona" : "El objetivo";
+  const distance = `${error.distance} ${error.distance === 1 ? "zona" : "zonas"}`;
+  const obstacle = error.movementLimit ? `${subject} está a ${distance}; solo podés avanzar 1 zona por turno.`
+    : `${subject} está a ${distance}, fuera de alcance.`;
+  return reject(intent, "out_of_range", error.message, state, sessionId, obstacle);
 }
 
 function reject(
@@ -548,8 +559,8 @@ export function executeTurnPlan(
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
   const turnStart = store.read()
     .filter((event) => event.type === "turn_started" && event.payload.actor === turnActor).at(-1)?.seq ?? Infinity;
-  // An action spends this combat turn when it committed canon after the turn began, or when the whole plan was made during it.
-  const handOff = results.some((r) => r.actor === turnActor && r.spentAction && r.status === "applied"
+  // Hand off only for a pass or action taken during this combat turn.
+  const handOff = results.some((r) => r.actor === turnActor && (r.spentAction || r.kind === "pass_turn") && r.status === "applied"
     && (plan.sequence >= turnStart || r.eventSeqs.some((seq) => seq > turnStart))) ? turnActor : undefined;
   const enemyTurns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff });
   combatSeqs.push(...enemyTurns.map(({ seq }) => seq));
@@ -1338,6 +1349,23 @@ function adjudicateIntent(
         return adjudicateAct(intent, itemId, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
       }
 
+      case "pass_turn": {
+        if (!combat) {
+          return { result: reject(intent, "combat_restriction", "Solo podés ceder la iniciativa en combate.", state, sessionId) };
+        }
+        if (combat.actor !== intent.actor) {
+          return { result: reject(intent, "invalid_timing", "Todavía no es tu turno en el combate.", state, sessionId) };
+        }
+        const hero = sheets.get(intent.actor);
+        if (!hero || hero.hp <= 0 || hero.caido || hero.deathSaves.dead) {
+          return { result: reject(intent, "invalid_actor", "El personaje no puede ceder la iniciativa ahora.", state, sessionId) };
+        }
+        return { result: {
+          intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+          eventSeqs: [], summary: `${hero.name} cede la iniciativa.`, spentAction: false,
+        } };
+      }
+
       case "defend": {
         if (!inCombat) {
           return { result: reject(intent, "combat_restriction", "Esquivar solo aplica durante un combate.", state, sessionId) };
@@ -1455,6 +1483,7 @@ function adjudicateIntent(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof CombatRangeError) return { result: rejectRange(intent, error, state, sessionId) };
     if (error instanceof FleeCarryOutOfRangeError) {
       return { result: reject(intent, "out_of_range", message, state, sessionId, message) };
     }
@@ -1576,6 +1605,7 @@ function adjudicateAct(
     };
   } catch (error) {
     combatSeqs.push(...opening);
+    if (error instanceof CombatRangeError) return { result: rejectRange(intent, error, read(), sessionId) };
     const message = error instanceof Error ? error.message : String(error);
     return { result: reject(intent, classifyError(message), message, read(), sessionId) };
   }

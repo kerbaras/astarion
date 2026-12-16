@@ -253,6 +253,12 @@ export function resolveInitiative(
   };
 }
 
+export class CombatRangeError extends Error {
+  constructor(message: string, readonly distance: number, readonly movementLimit = false) {
+    super(message);
+  }
+}
+
 export function resolveMove(
   proposal: Extract<D20Proposal, { kind: "move" }>,
 ): MoveOutcome {
@@ -282,8 +288,9 @@ export function resolveMove(
   if (engageTargetId && (engageTargetId === actor.sheet.id || nextRank !== 0)) {
     throw new Error("Engaging requires stepping into melee with another combatant");
   }
-  if (Math.abs(nextRank - currentRank) > 1) {
-    throw new Error(`Cannot move more than one zone per turn: ${actor.sheet.zone} -> ${targetZone}`);
+  const distance = Math.abs(nextRank - currentRank);
+  if (distance > 1) {
+    throw new CombatRangeError(`Cannot move more than one zone per turn: ${actor.sheet.zone} -> ${targetZone}`, distance, true);
   }
   if (hasCondition(actor, "asustado") && proposal.fearSourceZone) {
     const sourceRank = ZONE_ORDER[proposal.fearSourceZone];

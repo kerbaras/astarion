@@ -641,7 +641,9 @@ export function buildSceneOutcome(params: {
     }
     if (result.deferredAttack) beats.push({ ref, ...eventBeat(result.deferredAttack, { requiredText: result.deferredAttack }) });
     if (beats.length === before && !suppressed && result.summary) {
-      beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
+      beats.push(result.kind === "pass_turn"
+        ? { ref, ...eventBeat(result.summary, { confirmedResult: result.summary }) }
+        : { ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
   }
   for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? []]) {
