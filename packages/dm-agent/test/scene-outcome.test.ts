@@ -2790,3 +2790,157 @@ test("a party wipe closes the outcome even though the scene has open exits", (t)
   assert.match(renderSceneOutcome(outcome), /el grupo cae\.$/u);
   assert.notDeepEqual(checkNarration(outcome, { ...goodDraft(outcome), invitation: "¿A dónde van ahora?" }), []);
 });
+
+test("scene_question answers directly from committed feature state instead of saying no hay indicios", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  const { store, ctx } = setup(t, campaign, dry);
+
+  const locked = play(store, ctx, 1, [
+    { id: "q1", kind: "scene_question", actor: "ana", span: "¿Qué impide abrir la compuerta de servicio?" },
+  ]);
+  const lockedFact = locked.outcome.beats.find(({ ref }) => ref === "r:q1")?.confirmedResult ?? "";
+  assert.doesNotMatch(lockedFact, /no hay indicios/iu);
+  assert.match(lockedFact, /Compuerta de Servicio.*trabada/iu);
+  assert.match(lockedFact, /pasador de bronce/iu);
+
+  store.record({ type: "transition_feature", sceneId: "crossroads", featureId: "compuerta_lateral", transitionId: "aflojar_pasador", cause: { sourceId: "bea" } }, ctx);
+  store.record({ type: "transition_feature", sceneId: "crossroads", featureId: "compuerta_lateral", transitionId: "abrir_compuerta", cause: { sourceId: "bea" } }, ctx);
+
+  const open = play(store, ctx, 2, [
+    { id: "q2", kind: "scene_question", actor: "ana", span: "¿Ya quedó abierta la compuerta, o falta algo para pasar?" },
+  ]);
+  const openFact = open.outcome.beats.find(({ ref }) => ref === "r:q2")?.confirmedResult ?? "";
+  assert.doesNotMatch(openFact, /no hay indicios/iu);
+  assert.match(openFact, /Compuerta de Servicio.*abierta/iu);
+});
+
+test("repeated known NPC answer confirms the canonical state directly and combat boss tactics are never recalled", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const flooded = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  flooded.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, flooded);
+
+  const first = play(store, ctx, 1, [
+    { id: "t1", kind: "talk", actor: "ana", span: "¿Qué pasa con la brecha?", npcId: "queen", dialogueKind: "known", answerId: "estado_de_la_brecha" },
+  ]);
+  assert.equal(first.outcome.beats[0].kind, "utterance");
+
+  const second = play(store, ctx, 2, [
+    { id: "t2", kind: "talk", actor: "bea", span: "¿La Reina sigue sosteniendo la brecha?", npcId: "queen", dialogueKind: "known", answerId: "estado_de_la_brecha" },
+  ]);
+  const repeatedFact = second.outcome.beats.find(({ ref }) => ref === "r:t2")?.confirmedResult ?? "";
+  assert.doesNotMatch(repeatedFact, /remite a sus indicaciones anteriores/iu);
+  assert.match(repeatedFact, /Reina Druida.*runa partida|Reina Druida.*arco todavía aguanta/iu);
+});
+
+test("two standing players asking distinct questions to the same NPC both get answered in one turn", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const flooded = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  flooded.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, flooded);
+
+  const turn = play(store, ctx, 1, [
+    { id: "t1", kind: "talk", actor: "ana", span: "¿Por qué empuja la brecha?", npcId: "queen", dialogueKind: "known", answerId: "estado_de_la_brecha" },
+    { id: "t2", kind: "talk", actor: "bea", span: "¿Cómo sostenemos las runas exteriores?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
+  ]);
+  const text = renderSceneOutcome(turn.outcome);
+  assert.match(text, /runa partida/iu);
+  assert.match(text, /glifo exterior/iu);
+});
+
+test("departure invitation addresses every undecided companion instead of asking one player to answer for two", (t) => {
+  const { store, ctx } = setup(t);
+  const execution = executeTurnPlan(
+    plan(store, 1, [
+      { id: "go", kind: "travel", actor: "ana", span: "Voy hacia la sala de cadenas", routeId: "walk" },
+      { id: "stay_q", kind: "scene_question", actor: "bea", span: "¿Qué hay acá?" },
+      { id: "stay_q2", kind: "scene_question", actor: "cai", span: "¿Quién vigila?" },
+    ]),
+    store,
+    ctx,
+  );
+  const director = store.record({
+    type: "complete_exploration_turn", sceneId: "yard", turn: 1, seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [],
+  }, ctx);
+  const events = store.read();
+  const outcome = buildSceneOutcome({
+    events,
+    state: replay(events, d20Ruleset),
+    sessionId: ctx.sessionId,
+    execution: { ...execution, directorSeqs: [director.seq] },
+    delivered: [],
+  });
+  assert.equal(outcome.invitation?.addressedTo, "Bea y Caio");
+  assert.notDeepEqual(
+    checkNarration(outcome, { ...goodDraft(outcome), invitation: "Bea, ¿vos y Caio van con Ana hacia Sala de cadenas o se quedan acá?" }),
+    [],
+  );
+  assert.deepEqual(
+    checkNarration(outcome, { ...goodDraft(outcome), invitation: "Bea y Caio, ¿van con Ana hacia Sala de cadenas o se quedan acá?" }),
+    [],
+  );
+});
+
+test("check-gated and paraphrased ritual steps already offered in an invitation are not re-offered on the next turn", async (t) => {
+  const campaign = loadDemoKitCampaign();
+  const flooded = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  flooded.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, flooded);
+
+  // Check-gated transition (inestable -> leido via estabilizar_sello) must be tracked in invitationGuidance
+  const initial = play(store, ctx, 1, [
+    { id: "t0", kind: "talk", actor: "ana", span: "¿Qué pasa con el sello?", npcId: "queen", dialogueKind: "known", answerId: "estado_de_la_brecha" },
+  ]);
+  assert.ok(initial.outcome.invitation?.choices.some((choice) => /Estabilizar el Sello de Raíces/iu.test(choice)));
+  assert.ok(initial.outcome.invitationGuidance?.some(({ choice }) => /Estabilizar el Sello de Raíces/iu.test(choice)));
+
+  // After transitioning to leido, a paraphrased narrator invitation offering the next step must mark it delivered
+  const pending = store.record({ type: "resolve_stakes_check", checkId: "estabilizar_sello", playerId: "ana", manual: true }, { ...ctx, actor: "ana" });
+  assert.equal(pending.type, "roll_requested");
+  store.record({ type: "answer_roll", rollId: pending.payload.rollId, answer: { total: 18 } }, { ...ctx, actor: "ana" });
+  const first = play(store, ctx, 2, [
+    { id: "t1", kind: "talk", actor: "ana", span: "¿Cómo sostenemos las runas?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
+  ]);
+  const narrated = await narrateSceneOutcome({
+    generate: async () => ({
+      text: JSON.stringify({
+        ...goodDraft(first.outcome),
+        invitation: "¿Cierran la grieta del sello sin romper el arco ahora, o prefieren volver a Bóveda de Raíces?",
+      }),
+    }),
+  }, first.outcome, []);
+  const second = play(store, ctx, 3, [
+    { id: "t2", kind: "talk", actor: "bea", span: "¿La Reina sigue sosteniendo la brecha?", npcId: "queen", dialogueKind: "known", answerId: "estado_de_la_brecha" },
+  ], narrated.motifIds);
+  assert.ok(!second.outcome.invitation?.choices.some((choice) => /Cerrar la grieta del sello/iu.test(choice)));
+});
+
+test("settling a scene's handoff retires its stale initial scene question", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const flooded = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  flooded.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, flooded);
+
+  const handoff = play(store, ctx, 1, [
+    { id: "h1", kind: "handoff", actor: "ana", span: "Lucho, dale el tubo sellado a Mireya", clueId: "carta_de_contencion", fromId: "mensajero", targetId: "vigia" },
+  ]);
+  assert.doesNotMatch(handoff.outcome.invitation?.question ?? "", /prueba del mensajero/iu);
+});
+
+test("an NPC warning delivered in the current scene visit is not echoed as a callback on the next turn", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  dry.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, dry);
+
+  const first = play(store, ctx, 1, [
+    { id: "t1", kind: "talk", actor: "ana", span: "Mireya, ¿qué hay con la baldosa?", npcId: "vigia", dialogueKind: "answer", clueId: "mecanismo_baldosa" },
+  ]);
+  assert.match(renderSceneOutcome(first.outcome), /losa floja|pasador izquierdo/iu);
+
+  const second = play(store, ctx, 2, [
+    { id: "q1", kind: "scene_question", actor: "bea", span: "¿Se escucha algo desde abajo?" },
+  ]);
+  assert.ok(!second.outcome.callbacks.some(({ fact }) => /losa floja|pasador izquierdo|campana/iu.test(fact)));
+});
