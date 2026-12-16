@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseDiceExpr } from "./expressions.js";
 import {
   ARMOR_IDS,
   CONDITIONS,
@@ -117,6 +118,137 @@ export const combatantSchema = z.discriminatedUnion("actorKind", [
   z.strictObject({ actorKind: z.literal("monster"), sheet: monsterSheetSchema }),
 ]);
 export type Combatant = z.infer<typeof combatantSchema>;
+
+const isDiceExpr = (expr: string) => {
+  try {
+    parseDiceExpr(expr);
+    return true;
+  } catch {
+    return false;
+  }
+};
+export const diceExprSchema = z.string().trim().min(1).max(80)
+  .refine(isDiceExpr, { message: "Expected a dice expression such as '@weapon + 1d8 + @stat'" });
+
+export const presetIdSchema = z.string().regex(/^[a-z0-9_]{1,48}$/);
+const presetTargetSchema = z.enum(["self", "ally", "enemy", "any"]);
+const attackRollSchema = z.strictObject({
+  kind: z.literal("attack"),
+  stat: z.union([z.literal("weapon"), statIdSchema]),
+  advantage: z.boolean().optional(),
+});
+const checkRollSchema = z.strictObject({
+  kind: z.literal("check"),
+  stat: statIdSchema,
+  skill: skillIdSchema.optional(),
+  difficulty: difficultyIdSchema,
+});
+const presetRollSchema = z.discriminatedUnion("kind", [attackRollSchema, checkRollSchema]);
+const effectWhenSchema = z.enum(["always", "hit", "miss", "success", "failure"]);
+const effectToSchema = z.enum(["target", "self"]);
+
+export const presetEffectSchema = z.union([
+  z.strictObject({
+    when: effectWhenSchema,
+    to: effectToSchema,
+    stat: z.enum(["hp", "mp"]),
+    op: z.enum(["add", "sub", "set"]),
+    value: z.union([z.int().min(0).max(100), diceExprSchema]),
+  }),
+  z.strictObject({
+    when: effectWhenSchema,
+    to: effectToSchema,
+    stat: z.literal("condition"),
+    op: z.literal("set"),
+    value: conditionIdSchema,
+  }),
+  z.strictObject({
+    when: effectWhenSchema,
+    to: effectToSchema,
+    stat: z.literal("condition"),
+    op: z.literal("sub"),
+    value: z.union([conditionIdSchema, z.literal("all")]),
+  }),
+]);
+export type PresetEffect = z.infer<typeof presetEffectSchema>;
+
+const costStats = ["mp", ...CONSUMABLE_IDS.map((id) => `item:${id}` as const)] as const;
+
+/** A named action: what it costs, what it rolls and which effects each roll result applies. */
+export const presetSchema = z.strictObject({
+  id: presetIdSchema,
+  name: z.string().trim().min(1).max(60),
+  kind: z.enum(["weapon", "skill", "item", "action"]),
+  cost: z.array(z.strictObject({ stat: z.enum(costStats), amount: z.int().min(1).max(20) })).max(2).optional(),
+  range: z.union([zoneIdSchema, z.enum(["self", "weapon"])]),
+  target: presetTargetSchema,
+  requires: z.strictObject({
+    target: z.enum(["downed", "standing"]).optional(),
+    flag: z.literal("unseen_or_flanked").optional(),
+  }).optional(),
+  roll: presetRollSchema.optional(),
+  effects: z.array(presetEffectSchema).min(1).max(6),
+}).superRefine((preset, ctx) => {
+  for (const [index, { when }] of preset.effects.entries()) {
+    const needs = when === "hit" || when === "miss" ? "attack" : when === "success" || when === "failure" ? "check" : null;
+    if (needs && preset.roll?.kind !== needs) {
+      ctx.addIssue({ code: "custom", path: ["effects", index, "when"], message: `'${when}' needs a ${needs} roll` });
+    }
+  }
+  if ((preset.target === "self") !== (preset.range === "self")) {
+    ctx.addIssue({ code: "custom", path: ["range"], message: "Only self-targeted presets have range 'self'" });
+  }
+  if (preset.target === "self" && preset.roll?.kind === "attack") {
+    ctx.addIssue({ code: "custom", path: ["roll"], message: "An attack needs another target" });
+  }
+});
+export type Preset = z.infer<typeof presetSchema>;
+
+export const improvisationTierSchema = z.enum(["leve", "media", "grave"]);
+
+/** An improvised action described in tiers; the engine prices it into a preset. */
+export const improvisationSchema = z.strictObject({
+  id: presetIdSchema,
+  name: z.string().trim().min(1).max(60),
+  target: presetTargetSchema,
+  range: zoneIdSchema.optional(),
+  roll: presetRollSchema.optional(),
+  effects: z.array(z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("damage"), tier: improvisationTierSchema }),
+    z.strictObject({ kind: z.literal("healing"), to: effectToSchema, tier: improvisationTierSchema }),
+    z.strictObject({ kind: z.literal("condition"), condition: conditionIdSchema }),
+  ])).min(1).max(3),
+});
+export type Improvisation = z.infer<typeof improvisationSchema>;
+
+const actOptions = {
+  target: combatantSchema.nullable().optional(),
+  stat: statIdSchema.nullable().optional(),
+  advantage: z.boolean().optional(),
+  disadvantage: z.boolean().optional(),
+  engaged: z.boolean().optional(),
+  unseenOrFlanked: z.boolean().optional(),
+  helpedBy: z.string().min(1).nullable().optional(),
+};
+
+export const actProposalSchema = z.strictObject({
+  kind: z.literal("act"),
+  actor: combatantSchema,
+  preset: presetSchema,
+  ...actOptions,
+});
+
+export const improviseProposalSchema = z.strictObject({
+  kind: z.literal("improvise"),
+  actor: combatantSchema,
+  improvisation: improvisationSchema,
+  ...actOptions,
+});
+
+export const registerPresetProposalSchema = z.strictObject({
+  kind: z.literal("register_preset"),
+  improvisation: improvisationSchema,
+});
 
 export const initiativeEntryInputSchema = z.strictObject({
   id: z.string().min(1),
@@ -257,5 +389,8 @@ export const d20ProposalSchema = z.discriminatedUnion("kind", [
   restProposalSchema,
   applyConditionProposalSchema,
   clearConditionProposalSchema,
+  actProposalSchema,
+  improviseProposalSchema,
+  registerPresetProposalSchema,
 ]);
 export type D20Proposal = z.infer<typeof d20ProposalSchema>;

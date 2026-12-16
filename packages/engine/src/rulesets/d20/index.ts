@@ -3,6 +3,8 @@ import type { Ruleset } from "../../ruleset.js";
 import type { Dice } from "./dice.js";
 import { createCharacter, levelUpCharacter, restCharacter } from "./character.js";
 import type { CreateCharacterOutcome, LevelUpOutcome, RestOutcome } from "./character.js";
+import { resolveAct, resolveImprovise, resolveRegisterPreset } from "./actions.js";
+import type { ActOutcome, PresetRegisteredOutcome } from "./actions.js";
 import { resolveCheck, resolveMedicinaRevive } from "./checks.js";
 import type { CheckOutcome, MedicinaReviveOutcome } from "./checks.js";
 import {
@@ -43,7 +45,9 @@ export type D20Outcome =
   | UseSkillOutcome
   | UseItemOutcome
   | StartTurnOutcome
-  | ConditionOutcome;
+  | ConditionOutcome
+  | ActOutcome
+  | PresetRegisteredOutcome;
 
 type JsonValue = z.infer<ReturnType<typeof z.json>>;
 export type D20RuleEnvelope = { action: string; args: Record<string, JsonValue> };
@@ -94,12 +98,21 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
         return resolveApplyCondition(proposal);
       case "clear_condition":
         return resolveClearCondition(proposal);
+      case "act":
+        return resolveAct(proposal, dice);
+      case "improvise":
+        return resolveImprovise(proposal, dice);
+      case "register_preset":
+        return resolveRegisterPreset(proposal);
     }
   },
 };
 
 export * from "./constants.js";
 export * from "./dice.js";
+export * from "./expressions.js";
+export { BUILTIN_PRESET_IDS, builtinPresets, priceImprovisation } from "./presets.js";
+export type { ActOutcome, AppliedEffect, PresetRegisteredOutcome } from "./actions.js";
 export * from "./schemas.js";
 export { calcInventorySlots, createMonster } from "./character.js";
 export { combatDistance, isHostileJobSkill } from "./combat.js";
