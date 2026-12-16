@@ -376,10 +376,7 @@ export function executeTurnPlan(
     // Check authorized fallback condition
     if (intent.fallbackFor) {
       const primary = resultsById.get(intent.fallbackFor.intentId);
-      const rejectionMatches = primary?.status === "rejected"
-        && (!intent.fallbackFor.onRejection
-          || (primary.rejection !== undefined && intent.fallbackFor.onRejection.includes(primary.rejection.code)));
-      if (!rejectionMatches) {
+      if (!fallbackActivated(intent.fallbackFor, primary)) {
         const skipped: IntentResult = {
           intentId: intent.id,
           kind: intent.kind,
@@ -502,12 +499,24 @@ export function executeTurnPlan(
   return { plan, results, committedSeqs, combatSeqs };
 }
 
-/** Declared order, except that travel and whatever hangs on it run after every action taken in place. */
+function fallbackActivated(rule: NonNullable<TurnPlanIntent["fallbackFor"]>, primary: IntentResult | undefined) {
+  return primary?.status === "rejected"
+    && (!rule.onRejection || (primary.rejection !== undefined && rule.onRejection.includes(primary.rejection.code)));
+}
+
+/**
+ * Declared order, except that a hero's travel, with whatever that hero declared after it and whatever hangs on it,
+ * runs after every other action taken in place.
+ */
 function departureLast(intents: readonly TurnPlanIntent[]): TurnPlanIntent[] {
   const leaving = new Set<string>();
+  const travellers = new Set<string>();
   for (const intent of intents) {
-    if (intent.kind === "travel" || intent.dependsOn?.some((id) => leaving.has(id))
-      || (intent.fallbackFor && leaving.has(intent.fallbackFor.intentId))) leaving.add(intent.id);
+    if (intent.kind === "travel" || travellers.has(intent.actor) || intent.dependsOn?.some((id) => leaving.has(id))
+      || (intent.fallbackFor && leaving.has(intent.fallbackFor.intentId))) {
+      leaving.add(intent.id);
+      if (intent.kind === "travel") travellers.add(intent.actor);
+    }
   }
   return [...intents.filter(({ id }) => !leaving.has(id)), ...intents.filter(({ id }) => leaving.has(id))];
 }
@@ -530,8 +539,11 @@ function partyDeparture(
 ): IntentResult | undefined {
   const destination = travelDestination(state, intent);
   if (!destination) return undefined;
-  const headingThere = (other: TurnPlanIntent) =>
-    other.kind === "travel" && !other.fallbackFor && travelDestination(state, other) === destination;
+  const resolved = new Map(results.map((result) => [result.intentId, result]));
+  const headingThere = (other: TurnPlanIntent) => other.kind === "travel"
+    && travelDestination(state, other) === destination
+    && !other.dependsOn?.some((id) => resolved.has(id) && resolved.get(id)!.status !== "applied")
+    && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)));
   const departed = results.find((result) => result.kind === "travel" && result.status === "applied"
     && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
   if (departed && projectScene(state, sessionId)?.id === destination) {

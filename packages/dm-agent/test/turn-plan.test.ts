@@ -358,15 +358,15 @@ test("heroes who all say they go travel once together, after the in-place action
     runId: "run_1",
     turn: 1,
     sequence: store.read().at(-1)!.seq,
-    inputs: [{ seat: "ana", text: "Entramos, pero antes enciendo el farol" }, { seat: "bea", text: "Voy con Ana" }],
+    inputs: [{ seat: "bea", text: "Voy con Ana" }, { seat: "ana", text: "Enciendo el farol y entramos" }],
     intents: [
-      { id: "t1", kind: "travel", actor: "ana", span: "Entramos", routeId: "enter_travel" },
-      { id: "a1", kind: "interact", actor: "ana", span: "enciendo el farol", featureId: "lantern", transitionId: "light" },
       { id: "t2", kind: "travel", actor: "bea", span: "Voy con Ana", destinationId: "inside" },
+      { id: "a1", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+      { id: "t1", kind: "travel", actor: "ana", span: "entramos", routeId: "enter_travel" },
     ],
   };
   const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
-  assert.deepEqual(execution.results.map(({ intentId, status }) => [intentId, status]), [["a1", "applied"], ["t1", "applied"], ["t2", "applied"]]);
+  assert.deepEqual(execution.results.map(({ intentId, status }) => [intentId, status]), [["a1", "applied"], ["t2", "applied"], ["t1", "applied"]]);
   const [lit] = execution.results;
   const traveled = store.read().filter((event) => event.type === "scene_traveled");
   assert.equal(traveled.length, 1);
@@ -379,6 +379,41 @@ test("heroes who all say they go travel once together, after the in-place action
     events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
   });
   assert.deepEqual(outcome.beats.map(({ fact }) => fact), ["Ana: Encender el farol (Farol del patio).", "El grupo llega a Sala de cadenas."]);
+});
+
+test("a companion whose own first step fails does not count as going, and a hero's fallback for a closed route keeps its place", (t) => {
+  const { store, ctx } = setupStore(t);
+  const state = () => replay(store.read(), d20Ruleset);
+  const companion = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Voy a la sala" }, { seat: "bea", text: "Empujo la puerta y la sigo" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Voy a la sala", routeId: "enter_travel" },
+      { id: "o1", kind: "interact", actor: "bea", span: "Empujo la puerta", featureId: "door", transitionId: "open" },
+      { id: "t2", kind: "travel", actor: "bea", span: "la sigo", routeId: "enter_travel", dependsOn: ["o1"] },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(companion.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
+    ["o1", "rejected", "invalid_timing"], ["t1", "rejected", "party_split"], ["t2", "rejected", "dependency_not_met"],
+  ]);
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
+
+  const fallback = executeTurnPlan({
+    runId: "run_1",
+    turn: 2,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Entro por el pestillo; si no puedo, enciendo el farol. Después fuerzo la puerta" }],
+    intents: [
+      { id: "s1", kind: "travel", actor: "ana", span: "Entro por el pestillo", routeId: "search" },
+      { id: "f1", kind: "interact", actor: "ana", span: "enciendo el farol", featureId: "lantern", transitionId: "light", fallbackFor: { intentId: "s1" } },
+      { id: "d1", kind: "interact", actor: "ana", span: "fuerzo la puerta", featureId: "door", transitionId: "force" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(fallback.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
+    ["s1", "rejected", "route_unavailable"], ["f1", "applied", undefined], ["d1", "rejected", "action_budget_exhausted"],
+  ]);
 });
 
 test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {
