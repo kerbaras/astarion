@@ -800,7 +800,7 @@ export class DmAgent {
       messages.push({ role: "user", text: `Resultados definitivos de la apertura: ${JSON.stringify(results)}` });
       openingResultsReady = true;
     };
-    const prepareMissingOpeningManeuvers = () => {
+    const prepareMissingOpeningManeuvers = async () => {
       if (!actions || !d20 || canon20?.combat.active || openingResultsReady || opening) return;
       const latestLog = this.canon.read();
       const latest = replay(latestLog);
@@ -822,7 +822,7 @@ export class DmAgent {
           const call: ToolCall = intent.skillId
             ? { id: `opening-skill-${playerId}`, name: "use_skill", args: { actorId: playerId, skillId: intent.skillId, targetId } }
             : { id: `opening-attack-${playerId}`, name: "attack", args: { attackerId: playerId, targetId } };
-          if (!prepareOpeningAction(call, playerId, targetId).ok) continue;
+          if (!(await checkIntent(call)) || !prepareOpeningAction(call, playerId, targetId).ok) continue;
         }
         if (!intent.approach || preparedManeuvers.some(({ call, actorId }) => actorId === playerId && call.name === "combat_move")) continue;
         const attackIndex = preparedManeuvers.findIndex(({ call, actorId }) => actorId === playerId
@@ -837,7 +837,7 @@ export class DmAgent {
         const hero = party.find(({ id }) => id === playerId);
         if (!hero || hero.caido || hero.deathSaves.dead || hasAction(playerId)) continue;
         const call = explicitOpeningSupport(text, playerId, party, hero.jobSkills);
-        if (call) prepareOpeningAction(call, playerId);
+        if (call && await checkIntent(call)) prepareOpeningAction(call, playerId);
       }
     };
     const needsOpeningResolution = () => !openingResultsReady
@@ -900,7 +900,7 @@ export class DmAgent {
     const intentMismatch = "La maniobra o su objetivo no coincide con lo que el jugador declaró.";
     for (let round = 0; round <= toolRounds; round++) {
       if (round === toolRounds) {
-        prepareMissingOpeningManeuvers();
+        await prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) resolveOpening();
       }
       if (turn.deferClosingNarration && this.#beat(replay(this.canon.read()))?.terminal) return completeTurn("");
@@ -979,7 +979,7 @@ export class DmAgent {
         continue;
       }
       if (!narrationOnly) {
-        prepareMissingOpeningManeuvers();
+        await prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) {
           resolveOpening();
           continue;

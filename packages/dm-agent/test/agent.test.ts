@@ -1535,6 +1535,26 @@ test("an overlong improvisation name returns actionable feedback for retrying th
 const refusedOpening = call("improvise", {
   actorId: "tomas", targetId: "queen", id: "quemar_raices", name: "Quemar raíces", target: "enemy", roll: "none",
 });
+
+test("the opening fallback does not queue a weapon attack rejected by the intent check", async () => {
+  using log = guerrerosAtTheQueen();
+  const declaration = "Cargo contra la Reina Druida. No, mejor le tiro ceniza a los ojos para cegarla.";
+  const model = Object.assign(new Script([
+    call("act", { actorId: "tomas", abilityId: "atacar", targetId: "queen" }),
+    say("[[tomas]] prepara la ceniza."), say("[[tomas]] prepara la ceniza."),
+  ]), {
+    async verifyActionIntent(intent: ActionIntent) {
+      return intent.declaration !== declaration || intent.maneuver.id !== "atacar";
+    },
+  });
+  const attacks: boolean[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "tomas", text: declaration }],
+  }, (tool, result) => { if (tool.name === "attack") attacks.push(result.ok); });
+  assert.deepEqual(attacks, [false]);
+  assert.equal(resolvedRule(log, "start_combat"), undefined);
+});
+
 const facingTheQueen = {
   actions: [{ playerId: "tomas", text: "Intento prender fuego a las raíces." }, { playerId: "beto", text: "Me mantengo alerta." }],
 };
