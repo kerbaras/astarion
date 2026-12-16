@@ -20,6 +20,19 @@ const deadline = 1730000000000;
 afterEach(() => vi.useRealTimers());
 
 describe("Hosted Mesa", () => {
+  it("calls the default browser fetch with its global receiver when unlocking the lobby", async () => {
+    vi.stubGlobal("fetch", async function (this: unknown, url: string) {
+      if (this !== globalThis) throw new TypeError("Illegal invocation");
+      expect(url).toBe(path + "/lobby");
+      return Response.json({ phase: "lobby" });
+    });
+    try {
+      await expect(new HostedApi(game, password).lobby()).resolves.toEqual({ phase: "lobby" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("uses the host's invite path and recovers with the separate table password", async () => {
     expect(hostedGameId(`/play/${game}`)).toBe(game);
     expect(hostedGameId(path)).toBeUndefined();

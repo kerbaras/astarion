@@ -43,10 +43,10 @@ export const motionSupported = () => typeof window !== "undefined" && window.isS
 /** iOS gates motion behind a user gesture; other browsers grant it implicitly. */
 export async function requestMotion(): Promise<boolean> {
   if (!motionSupported()) return false;
-  const request = (DeviceMotionEvent as unknown as MotionPermission).requestPermission;
-  if (!request) return true;
+  const motion = DeviceMotionEvent as unknown as MotionPermission;
+  if (!motion.requestPermission) return true;
   try {
-    return (await request()) === "granted";
+    return (await motion.requestPermission()) === "granted";
   } catch {
     return false;
   }

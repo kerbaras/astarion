@@ -23,7 +23,7 @@ export class HostedError extends Error {
 export class HostedApi {
   readonly path: string;
 
-  constructor(gameId: string, private readonly password: string, private readonly fetcher = fetch) {
+  constructor(gameId: string, private readonly password: string, private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args)) {
     this.path = `/games/${gameId}`;
   }
 

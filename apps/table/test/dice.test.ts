@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cryptoRandom, rollCheck, rollDice } from "../src/dice/dice.ts";
-import { ShakeDetector } from "../src/dice/shake.ts";
+import { requestMotion, ShakeDetector } from "../src/dice/shake.ts";
 
 describe("rollDice", () => {
   it("adds the modifier to every die", () => {
@@ -50,4 +50,20 @@ describe("ShakeDetector", () => {
     expect([18, -18, 18].map((x, i) => detector.sample(x, 0, 0, 400 + i * 100))).toEqual([false, false, false]);
     expect([18, -18, 18].map((x, i) => detector.sample(x, 0, 0, 1300 + i * 100))).toEqual([false, false, true]);
   });
+});
+
+it("requests motion permission on the DeviceMotionEvent constructor", async () => {
+  const motion = {
+    async requestPermission() {
+      if (this !== motion) throw new TypeError("Illegal invocation");
+      return "granted";
+    },
+  };
+  vi.stubGlobal("window", { isSecureContext: true, DeviceMotionEvent: motion });
+  vi.stubGlobal("DeviceMotionEvent", motion);
+  try {
+    await expect(requestMotion()).resolves.toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
