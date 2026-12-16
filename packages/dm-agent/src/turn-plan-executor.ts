@@ -226,33 +226,26 @@ const responseKey = (response: DialogueResponse) => [
   "offerId" in response ? response.offerId : "",
 ].join(":");
 
-/** What a present NPC answers when no specific reply was asked for: news first, then their price, then their agenda. */
+/** What a present NPC answers when no specific reply was asked for: their price, then what they can't tell yet, then their agenda. */
 function npcReply(state: Projection, sessionId: string, npcId: string): DialogueResponse {
   const world = state.sceneWorld!;
   const scene = projectScene(state, sessionId)!;
   const npc = scene.npcs.get(npcId)!;
-  const party = [...state.party.keys()];
   const heard = new Set(npc.utterances.flatMap(({ response }) => response ? [responseKey(response)] : []));
   const struck = new Set(world.npcs.get(npcId)!.utterances.flatMap(({ sessionId: session, response }) =>
     session === sessionId && response?.kind === "deal" ? [response.offerId] : []));
-  const asks = [...world.clues.values()].flatMap(({ definition }) => {
+  const gated = [...world.clues.values()].flatMap(({ definition }) => {
     const routes = definition.discoveries.filter((route) => route.method === "ask"
       && route.topologyId === world.topology.id && route.sceneId === scene.id && route.npcId === npcId);
-    if (!routes.length) return [];
-    const known = scene.clues.get(definition.id)?.discoveries.flatMap(({ recipients }) => recipients) ?? [];
-    return [{
-      clueId: definition.id,
-      known: party.every((id) => known.includes(id)),
-      open: routes.some((route) => route.method === "ask"
-        && (!route.gate || scene.features.get(route.gate.featureId)?.state === route.gate.state)),
-    }];
+    const open = routes.some((route) => !route.gate
+      || scene.features.get(route.gate.featureId)?.state === route.gate.state);
+    return routes.length && !open ? [definition.id] : [];
   });
   const offers = npc.offers.filter(({ id }) => !struck.has(id))
     .map(({ id }): DialogueResponse => ({ kind: "offer", offerId: id }));
   const candidates: DialogueResponse[] = [
-    ...asks.filter(({ open, known }) => open && !known).map(({ clueId }): DialogueResponse => ({ kind: "answer", clueId })),
     ...offers,
-    ...asks.filter(({ open }) => !open).map(({ clueId }): DialogueResponse => ({ kind: "refusal", reason: "gated", clueId })),
+    ...gated.map((clueId): DialogueResponse => ({ kind: "refusal", reason: "gated", clueId })),
     { kind: "agenda" },
   ];
   return candidates.find((response) => !heard.has(responseKey(response))) ?? offers[0] ?? { kind: "agenda" };
