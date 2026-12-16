@@ -227,7 +227,7 @@ export const improvisationSchema = z.strictObject({
     z.strictObject({ kind: z.literal("damage"), tier: improvisationTierSchema }),
     z.strictObject({ kind: z.literal("healing"), to: effectToSchema, tier: improvisationTierSchema }),
     z.strictObject({ kind: z.literal("condition"), condition: conditionIdSchema }),
-  ])).min(1).max(3),
+  ])).max(3),
 });
 export type Improvisation = z.infer<typeof improvisationSchema>;
 
@@ -257,7 +257,7 @@ export const improviseProposalSchema = z.strictObject({
 
 export const registerPresetProposalSchema = z.strictObject({
   kind: z.literal("register_preset"),
-  improvisation: improvisationSchema,
+  improvisation: improvisationSchema.refine(({ effects }) => effects.length > 0, "A registered preset needs an effect"),
 });
 
 export const initiativeEntryInputSchema = z.strictObject({

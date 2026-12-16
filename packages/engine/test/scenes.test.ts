@@ -475,7 +475,7 @@ test("redesign action authorization uses canonical ownership, cost and range bef
     assert.throws(() => request("stunt", { actorId: "ana", targetId: "ana", source: { kind: "item", id: "pocion_vida" } }), /no 'pocion_vida' left/);
     assert.throws(() => request("act", { actorId: "ana", targetId: "guard", presetId: "atacar" }), /out of range/);
     assert.throws(() => request("act", { actorId: "ana", targetId: "guard", presetId: "atacar", ranged: true }), /ranged/);
-    assert.throws(() => request("improvise", {}), /stunt/);
+    assert.throws(() => request("improvise", {}), /actorId/);
     assert.throws(() => request("check", { kind: "improvise" }), /override/);
     assert.equal(log.project().seq, before.seq);
     assert.equal(log.project().nextDrawIndex, before.nextDrawIndex);
@@ -487,6 +487,42 @@ test("redesign action authorization uses canonical ownership, cost and range bef
     record({ type: "resolve_rule", action: "act", args: roll.payload.pending.args, manual: ["ana"], rolls: [roll.payload.rollId] });
     assert.throws(() => request("stunt", { actorId: "ana", targetId: "guard", source: { kind: "weapon", id: "baston" } }), /No combat actions/);
     assert.equal(replay(log.read(), "pinned").rolls.get(roll.payload.rollId)?.status, "consumed");
+  } finally { log.close(); }
+});
+
+test("scene-world improvisation uses canonical sheets, range, costs and the combat action budget", () => {
+  const { log, record, hero } = legalityFixture();
+  try {
+    const improvisation = {
+      id: "trabar_con_baston", name: "Trabar con bastón", target: "enemy", range: "cuerpo_a_cuerpo",
+      roll: { kind: "check", stat: "FUE", difficulty: "media" },
+      effects: [{ kind: "condition", condition: "derribado" }],
+    };
+    const request = (args: object = {}) => record({
+      type: "resolve_rule", action: "improvise", args: { actorId: "ana", targetId: "guard", improvisation, ...args },
+      manual: ["ana"],
+    });
+    assert.throws(() => request(), /active combat/);
+    record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] });
+    record({ type: "next_turn" });
+    assert.throws(() => request(), /turn start/);
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
+    const before = log.project();
+    assert.throws(() => request({ actor: { actorKind: "character", sheet: hero } }), /unrecognized_keys[\s\S]*"actor"/);
+    assert.throws(() => request({ targetId: "absent" }), /Unknown combatant/);
+    assert.throws(() => request(), /out of range/);
+    assert.equal(log.project().seq, before.seq);
+    assert.equal(log.project().nextDrawIndex, before.nextDrawIndex);
+    record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "guard" });
+    assert.throws(() => request({ improvisation: { ...improvisation, itemId: "pocion_vida" } }), /no 'pocion_vida' left/);
+    const roll = request();
+    assert.equal(roll.type, "roll_requested");
+    record({ type: "answer_roll", rollId: roll.payload.rollId, answer: { faces: [20] } });
+    const resolved = record(resumeRule(log.project(), roll.payload.rollId));
+    assert.equal(resolved.type, "rule_resolved");
+    const projected = replay(log.read(), "pinned");
+    assert.equal(projected.sceneWorld?.actions.get(context.sessionId)?.monsters.get("guard")?.conditions[0]?.kind, "derribado");
+    assert.throws(() => request(), /No combat actions remaining/);
   } finally { log.close(); }
 });
 

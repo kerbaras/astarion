@@ -34,14 +34,17 @@ const improvisedActionSchema = z.strictObject({
   condition: conditionIdSchema.optional(),
   itemId: consumableIdSchema.optional().describe("Consumible que la maniobra usa o gasta."),
 });
+export const sceneImprovisationSchema = improvisedActionSchema.extend({ skill: skillIdSchema.optional() })
+  .describe("Maniobra literal del jugador sin acción canónica equivalente. Los efectos se omiten si solo hay un resultado narrativo.");
 
 export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer<typeof improvisedActionSchema>, "roll" | "stat" | "difficulty">) {
   if (roll === "check" && (!stat || !difficulty)) return "Una prueba necesita stat y difficulty";
 }
 
-function toImprovisation(
-  { roll, stat, difficulty, damage, healing, healSelf, condition, ...preset }: z.infer<typeof improvisedActionSchema>,
+export function toImprovisation(
+  { roll, stat, skill, difficulty, damage, healing, healSelf, condition, ...preset }: z.infer<typeof sceneImprovisationSchema>,
   declaration?: string,
+  allowNarrative = false,
 ): Improvisation {
   const checkError = improvisationCheckError({ roll, stat, difficulty });
   if (checkError) throw new Error(checkError);
@@ -50,7 +53,7 @@ function toImprovisation(
     ...(healing ? [{ kind: "healing" as const, to: healSelf ? "self" as const : "target" as const, tier: healing }] : []),
     ...(condition ? [{ kind: "condition" as const, condition }] : []),
   ];
-  if (!effects.length) throw new Error("Elegí al menos un efecto: damage, healing o condition");
+  if (!effects.length && !allowNarrative) throw new Error("Elegí al menos un efecto: damage, healing o condition");
   const { items, skills } = improvisationReferences(declaration ?? "", {
     genericPotion: !preset.itemId && ![preset.id, preset.name].some((text) =>
       improvisationReferences(text, { genericPotion: false }).items.length),
@@ -60,7 +63,7 @@ function toImprovisation(
     ...(items.length && { requiredItems: items }),
     ...(skills.length && { requiredSkills: skills }),
     ...(roll === "attack" && { roll: { kind: "attack", stat: stat ?? "weapon" } }),
-    ...(roll === "check" && { roll: { kind: "check", stat, difficulty } }),
+    ...(roll === "check" && { roll: { kind: "check", stat, difficulty, ...(skill && { skill }) } }),
     effects,
   });
 }

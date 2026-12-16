@@ -4,6 +4,7 @@ import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rule
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { idSchema } from "@astarion/package-schema";
 import { z } from "zod";
+import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { withModelRole } from "./observability.js";
 
@@ -12,6 +13,7 @@ export const TURN_PLAN_KINDS = [
   "skill",
   "item",
   "stunt",
+  "improvise",
   "move_local",
   "travel",
   "check",
@@ -108,6 +110,12 @@ export const turnPlanIntentSchema = z.strictObject({
   stat: statSchema.optional(),
   question: z.string().trim().min(1).max(400).optional(),
   stuntSource: stuntSourceSchema.optional(),
+  improvisation: sceneImprovisationSchema.optional(),
+}).superRefine(({ kind, improvisation }, ctx) => {
+  const message = kind === "improvise"
+    ? improvisation ? improvisationCheckError(improvisation) : "Falta describir la maniobra improvisada."
+    : improvisation && "Solo kind:improvise lleva improvisation.";
+  if (message) ctx.addIssue({ code: "custom", path: ["improvisation"], message });
 });
 
 export type TurnPlanIntent = z.infer<typeof turnPlanIntentSchema>;
@@ -216,6 +224,7 @@ export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
   "skill",
   "item",
   "stunt",
+  "improvise",
   "check",
   "talk",
   "help",
@@ -245,7 +254,8 @@ Reglas estrictas:
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
-- Catálogo cerrado de intents (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}.
+- Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
+- Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
 - Conservá el orden declarado por cada jugador. En combate, el movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
 - En combate, si el jugador activo declara que cede la iniciativa ("Paso turno", "Termino mi turno"), usá kind:"pass_turn", con esa declaración literal en span, aunque venga después de charla o ya haya usado el movimiento. No es Esquivar ni consume una acción. No lo uses para preguntas, sugerencias a otro jugador ni charla que no declare ceder el turno.
@@ -283,7 +293,7 @@ Reglas estrictas:
   - Si varios héroes ayudan en la misma prueba, agregá un intent help para cada uno y una sola prueba para quien la lidera; la Ventaja no se acumula.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - combat.movementSpent indica que currentActor ya usó el movimiento de su turno de iniciativa. Si insiste en moverse, registrá lo que pidió para que el motor le explique el límite; no inventes una acción ni descartes otra acción independiente que sí declaró.
-- Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource para la maniobra improvisada. Asigná la transición al héroe que declara hacer la maniobra concreta. Pedirle a otro héroe que la haga ("Ivo, invertí el pulso"), apoyarlo o compartir su objetivo no es hacer la maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
+- Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource si la maniobra usa la transición canónica. Asigná la transición al héroe que declara hacer la maniobra concreta. Pedirle a otro héroe que la haga ("Ivo, invertí el pulso"), apoyarlo o compartir su objetivo no es hacer la maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
 - Si varios héroes declaran hacer por su cuenta la misma maniobra directa disponible sin prueba, conservá los intentos kind:"interact" con el mismo transitionId explícito. El motor aplica el cambio una sola vez; no inventes otro paso ni una aclaración.
 - Ambigüedad genuina: usá clarification SOLO cuando una declaración tenga 2-4 lecturas distintas y TODAS sean ejecutables ahora mismo en canon. Cada entrada de options lleva { label, intent } con un intent distinto y ejecutable para ese seat (PNJ presente y no derrotado, transición cuyo from coincida con feature.state, prueba disponible, salida con open:true, objetivo existente). Si solo una lectura es ejecutable ahora (p. ej. una compuerta trabada solo admite calzar el pasador, no levantarla), ejecutala directamente sin preguntar. No inventes alternativas que el jugador no mencionó, ni pidas aclaración para un seat que ya viaja a otra escena en este turno. La mesa lee question y los label textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones e inspecciones independientes y claras del turno, incluso de otros seats y otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
@@ -845,6 +855,16 @@ function clarificationIntentProblem(
         ? undefined
         : `La opción «${label}» usa un objeto que ${hero.name} no tiene.`;
     }
+    case "improvise": {
+      if (!scene || !intent.improvisation) return `La opción «${label}» requiere una improvisación en una escena activa.`;
+      if (combat.active && combat.currentActor !== intent.actor) return `No es el turno de ${hero.name}.`;
+      if (intent.targetId && !party.some(({ id }) => id === intent.targetId)
+        && !monsters.some(({ id }) => id === intent.targetId)
+        && !scene.npcs.some(({ id, disposition }) => id === intent.targetId && disposition !== "defeated")) {
+        return `La opción «${label}» requiere un objetivo presente.`;
+      }
+      return undefined;
+    }
     case "defend":
       return combat.active ? undefined : `La opción «${label}» solo se puede usar durante un combate.`;
     case "pass_turn":
@@ -863,7 +883,7 @@ function optionSignature(intent: TurnPlanIntent): string {
     intent.kind, intent.targetId, intent.npcId, intent.dialogueKind, intent.clueId, intent.offerId,
     intent.featureId, intent.transitionId, intent.checkId, intent.routeId, intent.exitId,
     intent.destinationId, intent.abilityId, intent.itemId, intent.helpedPlayerId, intent.zone,
-    intent.moveAction, intent.restKind, intent.stuntSource, intent.question, intent.bodyAction, intent.itemSpan,
+    intent.moveAction, intent.restKind, intent.stuntSource, intent.question, intent.improvisation, intent.bodyAction, intent.itemSpan,
   ]);
 }
 

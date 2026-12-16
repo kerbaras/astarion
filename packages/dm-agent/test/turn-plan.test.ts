@@ -495,7 +495,7 @@ test("the Brain can advance with an empty selection only when it must advance", 
 
 test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
-    "attack", "skill", "item", "stunt", "move_local", "travel",
+    "attack", "skill", "item", "stunt", "improvise", "move_local", "travel",
     "check", "check_condition", "search_body", "talk", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
@@ -547,6 +547,73 @@ test("closed catalog enforces the exact kinds and Brain planner exposes only sub
   assert.equal(plan.intents.length, 2);
   assert.equal(plan.intents[0].kind, "query");
   assert.equal(plan.intents[1].kind, "check");
+});
+
+test("runtime 2 resolves an improvised rope throw and hiding without changing authored features", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "walkway", name: "Pasarela", initialState: "loose", states: ["loose", "secured"],
+    transitions: [{ id: "atar_cuerda", from: "loose", to: "secured", action: "Atar una cuerda a la pasarela" }],
+  });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const inputs = [
+    { seat: "ana", text: "Ato la soga y se la tiro a Bea" },
+    { seat: "bea", text: "Me escondo" },
+  ];
+  const events = store.read();
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [
+          { id: "rope", kind: "improvise", actor: "ana", targetId: "bea", span: inputs[0].text,
+            improvisation: { id: "tirar_soga", name: "Atar y tirar la soga", target: "ally", roll: "check", stat: "AGI", difficulty: "media" } },
+          { id: "hide", kind: "improvise", actor: "bea", span: inputs[1].text,
+            improvisation: { id: "esconderse", name: "Esconderse", target: "self", roll: "check", stat: "AGI", skill: "sigilo", difficulty: "media" } },
+        ],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  const first = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.equal(first.pendingRoll?.playerId, "ana");
+  const second = executeTurnPlan(plan, store, ctx, {
+    manualRolls: true, existingResults: first.results,
+    resumedRoll: { rollId: first.pendingRoll!.rollId, answer: { faces: [18] } },
+  });
+  assert.equal(second.pendingRoll?.playerId, "bea");
+  const done = executeTurnPlan(plan, store, ctx, {
+    manualRolls: true, existingResults: second.results,
+    resumedRoll: { rollId: second.pendingRoll!.rollId, answer: { faces: [2] } },
+  });
+  assert.deepEqual(done.results.map(({ status, spentAction }) => [status, spentAction]), [["applied", true], ["applied", true]]);
+  const finalEvents = store.read();
+  const state = replay(finalEvents, "pinned");
+  assert.equal(projectScene(state, ctx.sessionId)?.features.get("walkway")?.state, "loose");
+  const outcome = buildSceneOutcome({ state, events: finalEvents, sessionId: ctx.sessionId, execution: done, delivered: [] });
+  const facts = outcome.beats.map(({ fact }) => fact).join("\n");
+  assert.match(facts, /Atar y tirar la soga.*Bea.*éxito/iu);
+  assert.match(facts, /Esconderse.*fallo/iu);
+});
+
+test("an improvised action without stakes can address a present NPC without rolling or opening combat", (t) => {
+  const { store, ctx } = setupStore(t);
+  const span = "Le tiro la soga al sereno";
+  const plan: TurnPlan = {
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: span }],
+    intents: [{
+      id: "rope", kind: "improvise", actor: "ana", span, targetId: "guard",
+      improvisation: { id: "tirar_soga", name: "Tirar la soga", target: "any", roll: "none" },
+    }],
+  };
+  const done = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.equal(done.results[0].status, "applied");
+  assert.equal(done.pendingRoll, undefined);
+  const events = store.read();
+  const state = replay(events, "pinned");
+  assert.equal(state.nextDrawIndex, 0);
+  assert.equal(state.sessions.get(ctx.sessionId)?.combat, undefined);
+  const outcome = buildSceneOutcome({ state, events, sessionId: ctx.sessionId, execution: done, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => /Tirar la soga.*Sereno.*maniobra realizada/i.test(fact)));
 });
 
 test("exploration cover, guard, watch and listen each get a result without inventing a check", (t) => {
