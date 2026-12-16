@@ -1,0 +1,32 @@
+[
+  {
+    "when": { "location": "Encrucijada" },
+    "handout": {
+      "id": "mapa-encrucijada",
+      "kind": "map",
+      "title": "Mapa de la Encrucijada",
+      "caption": "El sendero del sur baja entre los pinos hasta la Puerta del Musgo.",
+      "src": "/handouts/mapa-encrucijada.webp"
+    }
+  },
+  {
+    "when": { "location": "Puerta del Musgo" },
+    "handout": {
+      "id": "puerta-del-musgo",
+      "kind": "image",
+      "title": "La Puerta del Musgo",
+      "caption": "Piedra tallada, raíces húmedas y una luz verde que se filtra por la juntura.",
+      "src": "/handouts/puerta-del-musgo.webp"
+    }
+  },
+  {
+    "when": { "location": "Puerta del Musgo", "mentions": "Reina Druida" },
+    "handout": {
+      "id": "reina-druida",
+      "kind": "image",
+      "title": "La Reina Druida",
+      "caption": "Corona de astas y hiedra viva. Vigila la entrada.",
+      "src": "/handouts/reina-druida.webp"
+    }
+  }
+]

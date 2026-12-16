@@ -1,0 +1,1144 @@
+{
+ "title": "La Puerta del Musgo",
+ "source": {
+  "kind": "hosted-game-sqlite",
+  "file": "game.sqlite",
+  "model": "OpenAI gpt-6.2-sol (DM) / gpt-6.1-terra (narrador, jugadores)"
+ },
+ "liveFrom": 13,
+ "events": [
+  {
+   "at": 0,
+   "event": {
+    "kind": "seats",
+    "seats": [
+     {
+      "id": "hero_1",
+      "name": "Kael",
+      "job": "Guerrero"
+     },
+     {
+      "id": "hero_2",
+      "name": "Sora",
+      "job": "Asesino"
+     },
+     {
+      "id": "hero_3",
+      "name": "Lyra",
+      "job": "Mago"
+     }
+    ]
+   }
+  },
+  {
+   "at": 800,
+   "event": {
+    "kind": "scene",
+    "name": "Encrucijada"
+   }
+  },
+  {
+   "at": 2300,
+   "event": {
+    "kind": "handout",
+    "handout": {
+     "id": "mapa-encrucijada",
+     "kind": "map",
+     "title": "Mapa de la Encrucijada",
+     "caption": "El sendero del sur baja entre los pinos hasta la Puerta del Musgo.",
+     "src": "/handouts/mapa-encrucijada.webp"
+    }
+   }
+  },
+  {
+   "at": 2300,
+   "event": {
+    "kind": "sheet",
+    "sheet": {
+     "id": "hero_1",
+     "name": "Kael",
+     "job": "Guerrero",
+     "gender": "masculino",
+     "level": 1,
+     "xp": 0,
+     "hp": 14,
+     "maxHp": 14,
+     "mp": 2,
+     "maxMp": 2,
+     "defense": 13,
+     "stats": {
+      "FUE": 3,
+      "AGI": 1,
+      "PER": 0,
+      "VIT": 2,
+      "INT": -1
+     },
+     "skills": [
+      {
+       "id": "atletismo",
+       "label": "Atletismo"
+      },
+      {
+       "id": "intimidar",
+       "label": "Intimidar"
+      },
+      {
+       "id": "supervivencia",
+       "label": "Supervivencia"
+      }
+     ],
+     "abilities": [
+      {
+       "id": "embestida",
+       "name": "Embestida",
+       "cost": 2,
+       "summary": "Ataque cuerpo a cuerpo; si impacta, el objetivo queda Derribado.",
+       "tier": 1,
+       "learned": true
+      },
+      {
+       "id": "golpe_demoledor",
+       "name": "Golpe demoledor",
+       "cost": 2,
+       "summary": "Ataque cuerpo a cuerpo con +1d8 de daño.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "grito_de_guerra",
+       "name": "Grito de guerra",
+       "cost": 2,
+       "summary": "Intimida a un enemigo cercano y lo deja Asustado.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "guardia_ferrea",
+       "name": "Guardia férrea",
+       "cost": 2,
+       "summary": "Recupera 1d6 + VIT de Vida al afianzar la postura.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "tajo_aturdidor",
+       "name": "Tajo aturdidor",
+       "cost": 3,
+       "summary": "Ataque cuerpo a cuerpo que inflige +1d6 y deja Aturdido al impactar.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "embate_imparable",
+       "name": "Embate imparable",
+       "cost": 3,
+       "summary": "Ataque con Ventaja que inflige +2d6 de daño.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "muro_de_acero",
+       "name": "Muro de acero",
+       "cost": 3,
+       "summary": "Recupera 2d6 + VIT de Vida y se limpia de Derribado.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "ejecucion",
+       "name": "Ejecución",
+       "cost": 4,
+       "summary": "Ataque brutal con Ventaja y +3d6 de daño.",
+       "tier": 9,
+       "learned": false
+      },
+      {
+       "id": "terremoto_marcial",
+       "name": "Terremoto marcial",
+       "cost": 4,
+       "summary": "Ataque de FUE con +2d8 de daño que deja Derribado.",
+       "tier": 9,
+       "learned": false
+      },
+      {
+       "id": "voluntad_indomable",
+       "name": "Voluntad indomable",
+       "cost": 4,
+       "summary": "Recupera 3d8 + VIT de Vida y elimina condiciones.",
+       "tier": 9,
+       "learned": false
+      }
+     ],
+     "inventory": {
+      "weapons": [
+       {
+        "id": "mandoble",
+        "name": "Mandoble",
+        "detail": "1d10 · FUE",
+        "equipped": true
+       }
+      ],
+      "armor": [
+       {
+        "id": "media",
+        "name": "Armadura media",
+        "detail": "+2 DEF",
+        "equipped": true
+       }
+      ],
+      "consumables": [
+       {
+        "id": "pocion_vida",
+        "name": "Poción de vida",
+        "count": 1,
+        "detail": "Recupera 2d4 + 2 PV"
+       },
+       {
+        "id": "pocion_mana",
+        "name": "Poción de maná",
+        "count": 0,
+        "detail": "Recupera 2d4 + 2 PM"
+       }
+      ],
+      "coins": 0
+     },
+     "conditions": [],
+     "down": false
+    }
+   }
+  },
+  {
+   "at": 2300,
+   "event": {
+    "kind": "sheet",
+    "sheet": {
+     "id": "hero_2",
+     "name": "Sora",
+     "job": "Asesino",
+     "gender": "femenino",
+     "level": 1,
+     "xp": 0,
+     "hp": 12,
+     "maxHp": 12,
+     "mp": 2,
+     "maxMp": 2,
+     "defense": 14,
+     "stats": {
+      "FUE": 0,
+      "AGI": 3,
+      "PER": 2,
+      "VIT": 1,
+      "INT": -1
+     },
+     "skills": [
+      {
+       "id": "sigilo",
+       "label": "Sigilo"
+      },
+      {
+       "id": "acrobacia",
+       "label": "Acrobacia"
+      },
+      {
+       "id": "percibir",
+       "label": "Percibir"
+      }
+     ],
+     "abilities": [
+      {
+       "id": "golpe_en_las_sombras",
+       "name": "Golpe en las sombras",
+       "cost": 1,
+       "summary": "+1d6 de daño contra un objetivo que aún no actuó o está en cuerpo a cuerpo con un aliado.",
+       "tier": 1,
+       "learned": true
+      },
+      {
+       "id": "hoja_venenosa",
+       "name": "Hoja venenosa",
+       "cost": 2,
+       "summary": "Ataque de AGI que deja Envenenado al objetivo si impacta.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "paso_sombrio",
+       "name": "Paso sombrío",
+       "cost": 2,
+       "summary": "Ataque con Ventaja desde las sombras.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "disparo_preciso",
+       "name": "Disparo preciso",
+       "cost": 2,
+       "summary": "Ataque a distancia con +1d8 de daño.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "punalada_letal",
+       "name": "Puñalada letal",
+       "cost": 3,
+       "summary": "Ataque con Ventaja y +2d6 de daño contra objetivos distraídos.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "veneno_paralizante",
+       "name": "Veneno paralizante",
+       "cost": 3,
+       "summary": "Ataque de AGI con +1d6 que deja Aturdido al impactar.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "lluvia_de_filos",
+       "name": "Lluvia de filos",
+       "cost": 3,
+       "summary": "Ataque de AGI hasta Cerca con +2d6 de daño.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "marca_de_muerte",
+       "name": "Marca de muerte",
+       "cost": 4,
+       "summary": "Ataque con Ventaja y +3d6 de daño.",
+       "tier": 9,
+       "learned": false
+      },
+      {
+       "id": "sombra_mortal",
+       "name": "Sombra mortal",
+       "cost": 4,
+       "summary": "Ataque de AGI con +2d8 que deja Envenenado.",
+       "tier": 9,
+       "learned": false
+      },
+      {
+       "id": "golpe_fantasma",
+       "name": "Golpe fantasma",
+       "cost": 4,
+       "summary": "Ataque de AGI con Ventaja que deja Aturdido y suma +2d6.",
+       "tier": 9,
+       "learned": false
+      }
+     ],
+     "inventory": {
+      "weapons": [
+       {
+        "id": "daga",
+        "name": "Daga",
+        "detail": "1d4 · AGI",
+        "equipped": true
+       },
+       {
+        "id": "daga",
+        "name": "Daga",
+        "detail": "1d4 · AGI",
+        "equipped": true
+       }
+      ],
+      "armor": [
+       {
+        "id": "ligera",
+        "name": "Armadura ligera",
+        "detail": "+1 DEF",
+        "equipped": true
+       }
+      ],
+      "consumables": [
+       {
+        "id": "pocion_vida",
+        "name": "Poción de vida",
+        "count": 1,
+        "detail": "Recupera 2d4 + 2 PV"
+       },
+       {
+        "id": "pocion_mana",
+        "name": "Poción de maná",
+        "count": 0,
+        "detail": "Recupera 2d4 + 2 PM"
+       }
+      ],
+      "coins": 0
+     },
+     "conditions": [],
+     "down": false
+    }
+   }
+  },
+  {
+   "at": 2300,
+   "event": {
+    "kind": "sheet",
+    "sheet": {
+     "id": "hero_3",
+     "name": "Lyra",
+     "job": "Mago",
+     "gender": "femenino",
+     "level": 1,
+     "xp": 0,
+     "hp": 10,
+     "maxHp": 10,
+     "mp": 10,
+     "maxMp": 10,
+     "defense": 12,
+     "stats": {
+      "FUE": -1,
+      "AGI": 2,
+      "PER": 1,
+      "VIT": 0,
+      "INT": 3
+     },
+     "skills": [
+      {
+       "id": "saber_arcano",
+       "label": "Saber arcano"
+      },
+      {
+       "id": "investigar",
+       "label": "Investigar"
+      },
+      {
+       "id": "percibir",
+       "label": "Percibir"
+      }
+     ],
+     "abilities": [
+      {
+       "id": "proyectil_arcano",
+       "name": "Proyectil arcano",
+       "cost": 1,
+       "summary": "Ataque a distancia con INT que inflige 1d10 + INT.",
+       "tier": 1,
+       "learned": true
+      },
+      {
+       "id": "descarga_conmocionante",
+       "name": "Descarga conmocionante",
+       "cost": 2,
+       "summary": "Ataque mágico de INT (1d8 + INT) que deja Aturdido si impacta.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "lanza_de_escarcha",
+       "name": "Lanza de escarcha",
+       "cost": 2,
+       "summary": "Ataque mágico de INT (2d6 + INT) que derriba al objetivo.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "terror_arcano",
+       "name": "Terror arcano",
+       "cost": 2,
+       "summary": "Ataque mágico de INT (1d8 + INT) que deja Asustado.",
+       "tier": 3,
+       "learned": false
+      },
+      {
+       "id": "rayo_concentrado",
+       "name": "Rayo concentrado",
+       "cost": 3,
+       "summary": "Ataque mágico de INT con Ventaja que inflige 2d10 + INT.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "nube_toxica",
+       "name": "Nube tóxica",
+       "cost": 3,
+       "summary": "Ataque mágico de INT (2d8 + INT) que deja Envenenado.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "pulso_gravitatorio",
+       "name": "Pulso gravitatorio",
+       "cost": 3,
+       "summary": "Ataque mágico de INT (2d8 + INT) que deja Derribado.",
+       "tier": 6,
+       "learned": false
+      },
+      {
+       "id": "desintegrar",
+       "name": "Desintegrar",
+       "cost": 4,
+       "summary": "Ataque mágico de INT que inflige 4d10 + INT.",
+       "tier": 9,
+       "learned": false
+      },
+      {
+       "id": "tormenta_arcana",
+       "name": "Tormenta arcana",
+       "cost": 4,
+       "summary": "Ataque mágico de INT con Ventaja (3d10 + INT) que deja Aturdido.",
+       "tier": 9,
+       "learned": false
+      },
+      {
+       "id": "vacio_devorador",
+       "name": "Vacío devorador",
+       "cost": 4,
+       "summary": "Ataque mágico de INT (3d10 + INT) que deja Asustado.",
+       "tier": 9,
+       "learned": false
+      }
+     ],
+     "inventory": {
+      "weapons": [
+       {
+        "id": "baston",
+        "name": "Bastón",
+        "detail": "1d6 · FUE/INT",
+        "equipped": true
+       }
+      ],
+      "armor": [],
+      "consumables": [
+       {
+        "id": "pocion_vida",
+        "name": "Poción de vida",
+        "count": 1,
+        "detail": "Recupera 2d4 + 2 PV"
+       },
+       {
+        "id": "pocion_mana",
+        "name": "Poción de maná",
+        "count": 0,
+        "detail": "Recupera 2d4 + 2 PM"
+       }
+      ],
+      "coins": 0
+     },
+     "conditions": [],
+     "down": false
+    }
+   }
+  },
+  {
+   "at": 2900,
+   "event": {
+    "kind": "turn",
+    "turn": 1,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 7964,
+   "event": {
+    "kind": "narration",
+    "id": "dm-7",
+    "turn": 1,
+    "text": "El grupo se reúne en Encrucijada. Hacia el sur, entre los árboles, se esconde un calabozo. ¿Qué hacen?"
+   }
+  },
+  {
+   "at": 11740,
+   "event": {
+    "kind": "action",
+    "id": "turn-1-hero_1",
+    "turn": 1,
+    "playerId": "hero_1",
+    "text": "Examino el camino hacia el sur desde la encrucijada, buscando huellas o señales de peligro antes de avanzar."
+   }
+  },
+  {
+   "at": 15032,
+   "event": {
+    "kind": "action",
+    "id": "turn-1-hero_2",
+    "turn": 1,
+    "playerId": "hero_2",
+    "text": "Miro a Kael y a Lyra: «¿Saben quién está en ese calabozo y por qué iríamos para allá?»"
+   }
+  },
+  {
+   "at": 18390,
+   "event": {
+    "kind": "action",
+    "id": "turn-1-hero_3",
+    "turn": 1,
+    "playerId": "hero_3",
+    "text": "Me dirijo hacia el sur con el bastón en mano, atenta a cualquier señal entre los árboles."
+   }
+  },
+  {
+   "at": 19990,
+   "event": {
+    "kind": "roll",
+    "id": "roll-13",
+    "turn": 1,
+    "playerId": "hero_1",
+    "label": "Supervivencia · PER",
+    "sides": 20,
+    "rolls": [
+     8
+    ],
+    "modifier": 1,
+    "total": 9,
+    "dc": 12,
+    "success": false
+   }
+  },
+  {
+   "at": 35454,
+   "event": {
+    "kind": "narration",
+    "id": "dm-12",
+    "turn": 1,
+    "text": "En Encrucijada, Kael examina el camino del sur, pero no distingue huellas claras ni señales que permitan descartar peligro.\n\nSora pregunta quién está en el calabozo y por qué irían. El grupo busca el calabozo del sur y se ha propuesto derrotar a Reina Druida, pero sus compañeros todavía no le responden.\n\nLyra se orienta hacia el sur, atenta a los árboles y con el bastón en mano. El grupo sigue en Encrucijada.\n\n¿Qué deciden?"
+   }
+  },
+  {
+   "at": 36054,
+   "event": {
+    "kind": "turn",
+    "turn": 2,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 40732,
+   "event": {
+    "kind": "action",
+    "id": "turn-2-hero_1",
+    "turn": 2,
+    "playerId": "hero_1",
+    "text": "«Buscamos el calabozo para derrotar a la Reina Druida, Sora. No pude descartar peligros en el camino, así que propongo avanzar juntos y con cuidado»."
+   }
+  },
+  {
+   "at": 43870,
+   "event": {
+    "kind": "action",
+    "id": "turn-2-hero_2",
+    "turn": 2,
+    "playerId": "hero_2",
+    "text": "Miro a Kael y a Lyra: «¿Qué hizo la Reina Druida para que queramos derrotarla?»"
+   }
+  },
+  {
+   "at": 48592,
+   "event": {
+    "kind": "action",
+    "id": "turn-2-hero_3",
+    "turn": 2,
+    "playerId": "hero_3",
+    "text": "«Buscamos a la Reina Druida para derrotarla; no sé quién más está ahí», le digo a Sora mientras avanzo con cautela hacia el sur, con el bastón en mano."
+   }
+  },
+  {
+   "at": 57144,
+   "event": {
+    "kind": "narration",
+    "id": "dm-17",
+    "turn": 2,
+    "text": "Kael propone avanzar juntos y con cuidado. Sora pregunta qué hizo Reina Druida, pero no se ha aclarado el motivo para enfrentarla. Lyra intenta avanzar hacia el sur; el grupo sigue en Encrucijada.\n\n¿Qué deciden?"
+   }
+  },
+  {
+   "at": 57744,
+   "event": {
+    "kind": "turn",
+    "turn": 3,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 61036,
+   "event": {
+    "kind": "action",
+    "id": "turn-3-hero_1",
+    "turn": 3,
+    "playerId": "hero_1",
+    "text": "«No sé qué hizo la Reina Druida, Sora. Lyra, ¿vos sabés por qué queremos enfrentarla?»"
+   }
+  },
+  {
+   "at": 64922,
+   "event": {
+    "kind": "action",
+    "id": "turn-3-hero_2",
+    "turn": 3,
+    "playerId": "hero_2",
+    "text": "Avanzo con el grupo hacia el sur, con la intención de hablar con la Reina Druida antes de decidir si enfrentarla."
+   }
+  },
+  {
+   "at": 67620,
+   "event": {
+    "kind": "action",
+    "id": "turn-3-hero_3",
+    "turn": 3,
+    "playerId": "hero_3",
+    "text": "«No sé qué hizo. Kael, ¿sabés por qué queremos derrotarla?»"
+   }
+  },
+  {
+   "at": 68420,
+   "event": {
+    "kind": "scene",
+    "name": "Puerta del Musgo"
+   }
+  },
+  {
+   "at": 69920,
+   "event": {
+    "kind": "handout",
+    "handout": {
+     "id": "puerta-del-musgo",
+     "kind": "image",
+     "title": "La Puerta del Musgo",
+     "caption": "Piedra tallada, raíces húmedas y una luz verde que se filtra por la juntura.",
+     "src": "/handouts/puerta-del-musgo.webp"
+    }
+   }
+  },
+  {
+   "at": 81928,
+   "event": {
+    "kind": "narration",
+    "id": "dm-24",
+    "turn": 3,
+    "text": "Kael y Lyra reconocen que no saben qué hizo la reina ni por qué quieren enfrentarla.\n\nSora avanza hacia el sur con el grupo y llegan al calabozo que buscaban. Allí está la reina; Sora quiere hablar con ella antes de decidir si enfrentarla. Un ataque deliberado podría abrir el combate.\n\nEl grupo debe decidir qué hacer."
+   }
+  },
+  {
+   "at": 82528,
+   "event": {
+    "kind": "turn",
+    "turn": 4,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 86700,
+   "event": {
+    "kind": "action",
+    "id": "turn-4-hero_1",
+    "turn": 4,
+    "playerId": "hero_1",
+    "text": "Me mantengo junto al grupo y, sin desenvainar, le pregunto a la reina: «¿Podemos hablar? Queremos saber qué está pasando acá»."
+   }
+  },
+  {
+   "at": 89838,
+   "event": {
+    "kind": "action",
+    "id": "turn-4-hero_2",
+    "turn": 4,
+    "playerId": "hero_2",
+    "text": "Me dirijo a la reina sin sacar la daga: «¿Por qué querría alguien enfrentarte?»"
+   }
+  },
+  {
+   "at": 93548,
+   "event": {
+    "kind": "action",
+    "id": "turn-4-hero_3",
+    "turn": 4,
+    "playerId": "hero_3",
+    "text": "Me acerco a la reina con el bastón bajo y le pregunto: «¿Podemos hablar? Queremos entender qué pasa acá»."
+   }
+  },
+  {
+   "at": 106676,
+   "event": {
+    "kind": "narration",
+    "id": "dm-29",
+    "turn": 4,
+    "text": "Kael permanece junto al grupo sin desenvainar, mientras Lyra se acerca con el bastón bajo. Sora también se dirige a Reina Druida sin sacar la daga.\n\n—Sí, podemos hablar. Estoy acá para vigilar la entrada. A más de uno le alcanza con que le diga que no puede pasar para querer pelear, pero a ustedes todavía no les dije que no.\n\n¿Qué le responde el grupo?"
+   }
+  },
+  {
+   "at": 108176,
+   "event": {
+    "kind": "handout",
+    "handout": {
+     "id": "reina-druida",
+     "kind": "image",
+     "title": "La Reina Druida",
+     "caption": "Corona de astas y hiedra viva. Vigila la entrada.",
+     "src": "/handouts/reina-druida.webp"
+    }
+   }
+  },
+  {
+   "at": 108776,
+   "event": {
+    "kind": "turn",
+    "turn": 5,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 112068,
+   "event": {
+    "kind": "action",
+    "id": "turn-5-hero_1",
+    "turn": 5,
+    "playerId": "hero_1",
+    "text": "Sin desenvainar, le pregunto a la reina: «¿Qué hay detrás de la entrada que vigilás?»."
+   }
+  },
+  {
+   "at": 115778,
+   "event": {
+    "kind": "action",
+    "id": "turn-5-hero_2",
+    "turn": 5,
+    "playerId": "hero_2",
+    "text": "«¿Qué protegés detrás de esa entrada?», le pregunto a la reina, manteniendo las manos lejos de mis dagas."
+   }
+  },
+  {
+   "at": 119180,
+   "event": {
+    "kind": "action",
+    "id": "turn-5-hero_3",
+    "turn": 5,
+    "playerId": "hero_3",
+    "text": "Mantengo el bastón bajo y le pregunto a la reina: «¿Qué hay adentro que necesitás vigilar?»"
+   }
+  },
+  {
+   "at": 127348,
+   "event": {
+    "kind": "narration",
+    "id": "dm-35",
+    "turn": 5,
+    "text": "Reina Druida escucha las preguntas de Kael, Sora y Lyra.\n\n—No les voy a contar qué hay adentro. Pero si me dicen qué vinieron a buscar, puedo decirles si tiene sentido que pasen.\n\n¿Qué hace el grupo?"
+   }
+  },
+  {
+   "at": 127948,
+   "event": {
+    "kind": "turn",
+    "turn": 6,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 131856,
+   "event": {
+    "kind": "action",
+    "id": "turn-6-hero_1",
+    "turn": 6,
+    "playerId": "hero_1",
+    "text": "«Vinimos a investigar el calabozo, pero no sabemos qué buscamos y no queremos pelear. ¿Tiene sentido que pasemos?»"
+   }
+  },
+  {
+   "at": 135940,
+   "event": {
+    "kind": "action",
+    "id": "turn-6-hero_2",
+    "turn": 6,
+    "playerId": "hero_2",
+    "text": "«La verdad es que no sabemos bien qué buscamos; vinimos a investigar y no queremos pelear sin motivo», le digo a la reina."
+   }
+  },
+  {
+   "at": 140706,
+   "event": {
+    "kind": "action",
+    "id": "turn-6-hero_3",
+    "turn": 6,
+    "playerId": "hero_3",
+    "text": "«Llegamos buscando el calabozo, pero no sabemos qué hay adentro ni tenemos una razón para enfrentarte. ¿Podemos pasar a explorarlo sin causar problemas?»"
+   }
+  },
+  {
+   "at": 153162,
+   "event": {
+    "kind": "narration",
+    "id": "dm-40",
+    "turn": 6,
+    "text": "Kael y Lyra preguntan si tiene sentido explorar sin pelear; Sora le explica a Reina Druida que no buscan enfrentarse a nadie.\n\n—Ya están en el calabozo. No les voy a decir qué hay adentro, pero si algo les llama la atención, pregúntenme.\n\nUna gota cae en algún punto del lugar. El sonido resuena en la oscuridad.\n\n¿Qué hace el grupo?"
+   }
+  },
+  {
+   "at": 153762,
+   "event": {
+    "kind": "turn",
+    "turn": 7,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 157208,
+   "event": {
+    "kind": "action",
+    "id": "turn-7-hero_1",
+    "turn": 7,
+    "playerId": "hero_1",
+    "text": "Me mantengo junto al grupo y le pregunto a la reina: «¿Ese sonido de gotas es habitual acá?»."
+   }
+  },
+  {
+   "at": 159906,
+   "event": {
+    "kind": "action",
+    "id": "turn-7-hero_2",
+    "turn": 7,
+    "playerId": "hero_2",
+    "text": "«¿Sabés de dónde viene ese goteo?», le pregunto a la reina."
+   }
+  },
+  {
+   "at": 163726,
+   "event": {
+    "kind": "action",
+    "id": "turn-7-hero_3",
+    "turn": 7,
+    "playerId": "hero_3",
+    "text": "Mantengo el bastón bajo y examino con atención la Puerta del Musgo, buscando inscripciones o señales de magia."
+   }
+  },
+  {
+   "at": 165326,
+   "event": {
+    "kind": "roll",
+    "id": "roll-56",
+    "turn": 7,
+    "playerId": "hero_3",
+    "label": "Saber arcano · INT",
+    "sides": 20,
+    "rolls": [
+     17
+    ],
+    "modifier": 4,
+    "total": 21,
+    "dc": 12,
+    "success": true
+   }
+  },
+  {
+   "at": 180182,
+   "event": {
+    "kind": "narration",
+    "id": "dm-46",
+    "turn": 7,
+    "text": "Kael permanece junto al grupo mientras Sora también consulta por el goteo. Reina Druida les responde:\n\n—Sí, es habitual. El agua se filtra por la piedra y cae en una canaleta al pie del muro; el eco la hace sonar más lejos.\n\nCon el bastón bajo, Lyra examina la entrada y distingue la Marca de desagüe entre el musgo: tres surcos de cantería que señalan la canaleta, no un sello mágico.\n\n¿Cómo sigue el grupo?"
+   }
+  },
+  {
+   "at": 180782,
+   "event": {
+    "kind": "turn",
+    "turn": 8,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 184712,
+   "event": {
+    "kind": "action",
+    "id": "turn-8-hero_1",
+    "turn": 8,
+    "playerId": "hero_1",
+    "text": "Me mantengo junto al grupo y examino la Puerta del Musgo en busca de trampas o señales de peligro antes de avanzar."
+   }
+  },
+  {
+   "at": 187322,
+   "event": {
+    "kind": "action",
+    "id": "turn-8-hero_2",
+    "turn": 8,
+    "playerId": "hero_2",
+    "text": "Le pregunto a la reina: «¿Por qué vigilás este lugar?»."
+   }
+  },
+  {
+   "at": 190658,
+   "event": {
+    "kind": "action",
+    "id": "turn-8-hero_3",
+    "turn": 8,
+    "playerId": "hero_3",
+    "text": "Me acerco a la canaleta y la examino, siguiendo con la mirada los surcos entre el musgo."
+   }
+  },
+  {
+   "at": 192258,
+   "event": {
+    "kind": "roll",
+    "id": "roll-65",
+    "turn": 8,
+    "playerId": "hero_1",
+    "label": "Percibir · PER",
+    "sides": 20,
+    "rolls": [
+     2
+    ],
+    "modifier": 0,
+    "total": 2,
+    "dc": 12,
+    "success": false
+   }
+  },
+  {
+   "at": 193858,
+   "event": {
+    "kind": "roll",
+    "id": "roll-67",
+    "turn": 8,
+    "playerId": "hero_3",
+    "label": "Investigar · INT",
+    "sides": 20,
+    "rolls": [
+     18
+    ],
+    "modifier": 4,
+    "total": 22,
+    "dc": 12,
+    "success": true
+   }
+  },
+  {
+   "at": 206442,
+   "event": {
+    "kind": "narration",
+    "id": "dm-53",
+    "turn": 8,
+    "text": "Kael examina la entrada sin apartarse del grupo, pero no logra descartar que haya trampas.\n\nAnte la pregunta de Sora, Reina Druida responde: «vigilo para que nadie arranque las raíces que sujetan la entrada. Sin ellas, la piedra se vendría abajo».\n\nLyra sigue los surcos entre el musgo hasta la Ranura del desagüe.\n\n¿Cómo sigue el grupo?"
+   }
+  },
+  {
+   "at": 207042,
+   "event": {
+    "kind": "turn",
+    "turn": 9,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 210774,
+   "event": {
+    "kind": "action",
+    "id": "turn-9-hero_1",
+    "turn": 9,
+    "playerId": "hero_1",
+    "text": "Le pregunto a la Reina Druida: «¿Cómo podemos pasar sin dañar las raíces ni poner en peligro la entrada?»."
+   }
+  },
+  {
+   "at": 213670,
+   "event": {
+    "kind": "action",
+    "id": "turn-9-hero_2",
+    "turn": 9,
+    "playerId": "hero_2",
+    "text": "Le pregunto a la reina: «¿Cómo podemos pasar sin dañar las raíces?»."
+   }
+  },
+  {
+   "at": 217336,
+   "event": {
+    "kind": "action",
+    "id": "turn-9-hero_3",
+    "turn": 9,
+    "playerId": "hero_3",
+    "text": "Examino la ranura del desagüe con cuidado, sin tocar las raíces, buscando si hay algo más allá de ella."
+   }
+  },
+  {
+   "at": 218936,
+   "event": {
+    "kind": "roll",
+    "id": "roll-75",
+    "turn": 9,
+    "playerId": "hero_3",
+    "label": "Investigar · INT",
+    "sides": 20,
+    "rolls": [
+     9
+    ],
+    "modifier": 4,
+    "total": 13,
+    "dc": 12,
+    "success": true
+   }
+  },
+  {
+   "at": 230432,
+   "event": {
+    "kind": "narration",
+    "id": "dm-59",
+    "turn": 9,
+    "text": "En Puerta del Musgo, Reina Druida responde a Kael y Sora: «pasen de a uno por el centro de las losas. No se agarren de las raíces para mantener el equilibrio».\n\nSin tocarlas, Lyra distingue un Canal de piedra detrás de Ranura del desagüe. Desde allí puede examinarlo más de cerca.\n\n¿Cómo sigue el grupo?"
+   }
+  },
+  {
+   "at": 231032,
+   "event": {
+    "kind": "turn",
+    "turn": 10,
+    "phase": "collecting"
+   }
+  },
+  {
+   "at": 234588,
+   "event": {
+    "kind": "action",
+    "id": "turn-10-hero_1",
+    "turn": 10,
+    "playerId": "hero_1",
+    "text": "Le pregunto a la Reina Druida: «¿Sabés si hay trampas en las losas o del otro lado de la puerta?»."
+   }
+  },
+  {
+   "at": 237704,
+   "event": {
+    "kind": "action",
+    "id": "turn-10-hero_2",
+    "turn": 10,
+    "playerId": "hero_2",
+    "text": "Le pregunto a la reina: «¿Sabés si hay algún peligro más allá de la entrada?»."
+   }
+  },
+  {
+   "at": 240534,
+   "event": {
+    "kind": "action",
+    "id": "turn-10-hero_3",
+    "turn": 10,
+    "playerId": "hero_3",
+    "text": "Me acerco para examinar el canal de piedra, sin tocar las raíces."
+   }
+  },
+  {
+   "at": 242134,
+   "event": {
+    "kind": "roll",
+    "id": "roll-84",
+    "turn": 10,
+    "playerId": "hero_3",
+    "label": "Investigar · INT",
+    "sides": 20,
+    "rolls": [
+     6
+    ],
+    "modifier": 4,
+    "total": 10,
+    "dc": 12,
+    "success": false
+   }
+  },
+  {
+   "at": 252126,
+   "event": {
+    "kind": "narration",
+    "id": "dm-65",
+    "turn": 10,
+    "text": "Reina Druida les responde a Kael y Sora: «no conozco ninguna trampa en las losas, pero no les puedo asegurar que del otro lado sea seguro».\n\nLyra examina el Canal de piedra sin tocar las raíces, pero no logra distinguir su recorrido.\n\n¿Cómo sigue el grupo?"
+   }
+  }
+ ]
+}
