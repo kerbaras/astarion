@@ -13,13 +13,14 @@ async function main() {
     options: {
       log: { type: "string" }, seed: { type: "string" }, provider: { type: "string" },
       model: { type: "string" }, trace: { type: "boolean" },
-      port: { type: "string" }, "turn-timeout": { type: "string" },
+      port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
     },
   });
   const [action = "play"] = positionals;
-  if (!values.log || positionals.length > 1 || !["play", "replay", "serve"].includes(action)) {
-    throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--provider gemini|openai] [--model nombre] [--seed n] [--trace]\n"
-      + "     pnpm dm serve --log <archivo.jsonl> [--port 8787] [--turn-timeout 90] [--provider gemini|openai] [--model nombre] [--seed n]");
+  if (!values.log || positionals.length > 1 || !["play", "replay", "serve"].includes(action)
+    || !["manual", "auto", undefined].includes(values.dados)) {
+    throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--provider gemini|openai] [--model nombre] [--seed n] [--dados manual|auto] [--trace]\n"
+      + "     pnpm dm serve --log <archivo.jsonl> [--port 8787] [--turn-timeout 90] [--provider gemini|openai] [--model nombre] [--seed n] [--dados manual|auto]");
   }
   if (action === "replay") {
     const log = new SqliteCanonLog(values.log);
@@ -30,6 +31,7 @@ async function main() {
     }
     return;
   }
+  const manualRolls = values.dados !== "auto";
   const provider = values.provider ?? "gemini";
   if (provider !== "gemini" && provider !== "openai") throw new Error(`Proveedor desconocido: ${provider}`);
   const keyEnv = provider === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY";
@@ -44,7 +46,7 @@ async function main() {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Puerto inválido");
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Semilla inválida");
-    await serve(model, values.log, port, seed, timeout * 1000);
+    await serve(model, values.log, port, seed, timeout * 1000, manualRolls);
     return;
   }
   const log = new SqliteCanonLog(values.log);
@@ -76,6 +78,7 @@ async function main() {
       return;
     }
     console.log(`La aventura d20 está lista (${provider}/${modelName}). Jugás como ${playerName}. Contá qué hacés o escribí /salir.`);
+    if (manualRolls) console.log("Tirás tus propios dados: cuando el DM pida roll(…), respondé /tirar con lo que salió, o /tirar para que tire la mesa.");
     showCombat(initial);
     const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
     try {
@@ -84,14 +87,14 @@ async function main() {
         if (!text) continue;
         if (text === "/salir") break;
         const confirmedDeath = /^\/confirmar-muerte ([a-z][a-z0-9_-]*)$/.exec(text)?.[1];
-        if (text.startsWith("/") && !confirmedDeath) {
+        if (text.startsWith("/") && !confirmedDeath && !/^\/tirar(?:\s|$)/.test(text)) {
           console.log("Comando desconocido.");
           continue;
         }
         console.log(`${playerName}> ${text}`);
         try {
           const narration = await agent.turn({
-            playerId, mode: view().combat.active ? "combate" : "exploracion", confirmedDeath,
+            playerId, mode: view().combat.active ? "combate" : "exploracion", confirmedDeath, manualRolls,
             text: confirmedDeath ? "El árbitro confirma una muerte ya resuelta. Registrala y narrá las consecuencias." : text,
           }, values.trace ? (call, result) => {
             console.log(`[tool] ${call.name} ${JSON.stringify(call.args)} → ${JSON.stringify(result)}`);

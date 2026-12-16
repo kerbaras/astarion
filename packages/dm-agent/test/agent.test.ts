@@ -844,7 +844,9 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
   assert.deepEqual(results, [true, false, true, true]);
 });
 
-function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42) {
+function queenAtRange(
+  heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42, queenHp?: number,
+) {
   const log = disposableD20Log();
   log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
@@ -855,7 +857,10 @@ function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca",
   }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   const hero = { ...created.character, zone: heroZone };
-  const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone });
+  const queen = {
+    ...createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone }),
+    ...(queenHp && { hp: queenHp }),
+  };
   log.record({ type: "set_sheet", playerId: hero.id, sheet: hero }, context);
   log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
     { id: hero.id, isPlayer: true, agi: hero.stats.AGI },
@@ -1468,4 +1473,74 @@ test("a dodging target imposes disadvantage on attacks, not on checks against it
   const acted = resolvedRule(log, "act");
   assert.equal(acted?.type, "rule_resolved");
   assert.equal(acted.payload.args.disadvantage, undefined);
+});
+
+test("a manual roller answers the attack and damage rolls with /tirar", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const dm = new DmAgent(new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }),
+    say("tu golpe alcanza a la reina."),
+    say("tu golpe alcanza a la reina."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  assert.match(await turn("Ataco a la reina."), /^Ana, tirá .*roll\(1d20 \+ .*\/tirar/);
+  assert.equal(log.read().at(-1)?.type, "roll_requested");
+  assert.match(await turn("Espero."), /roll\(1d20/);
+  assert.match(await turn("/tirar 25"), /Esa tirada no vale para roll\(1d20/);
+  assert.match(await turn("/tirar -20"), /Respondé \/tirar con los números de roll\(1d20/);
+  assert.match(await turn("/tirar 12.5"), /Respondé \/tirar con los números de roll\(1d20/);
+  assert.match(await turn("/tirar 20"), /^Ana, tirá .*roll\(\d+d\d+/);
+  await turn("/tirar");
+  const answers = log.read().flatMap((event) => event.type === "roll_answered" ? [event.payload] : []);
+  assert.deepEqual(answers.map(({ by }) => by), ["player", "engine"]);
+  assert.deepEqual(answers[0].answer, { faces: [20] });
+  const attack = resolvedRule(log, "attack");
+  assert.equal(attack?.type, "rule_resolved");
+  assert.equal(attack.payload.rolls?.length, 2);
+  assert.equal((attack.payload.outcome as AttackOutcome).hit, true);
+  assert.doesNotThrow(() => replay(log.read(), d20Ruleset));
+});
+
+test("/tirar without an open roll is answered before the model runs", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const dm = new DmAgent(new Script([]), log, d20Campaign, context, d20Ruleset);
+  assert.equal(await dm.turn({ ...player, mode: "combate", text: "/tirar 12", manualRolls: true }), "No hay ninguna tirada pendiente.");
+});
+
+test("a killing blow answered with /tirar is narrated as combat", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52, 1);
+  const dm = new DmAgent(new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }),
+    ...Array.from({ length: 4 }, () => say("La batalla termina.")),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  await turn("Ataco a la reina.");
+  await turn("/tirar 20");
+  const narration = await turn("/tirar");
+  assert.equal(log.read().some((event) => event.type === "combat_ended"), true);
+  assert.match(narration, /Reina Druida/);
+  assert.match(narration, /daño|cae|derrot/);
+});
+
+test("a check answered with /tirar tells the model what the hero attempted", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const prompts: string[] = [];
+  const replies = [
+    call("request_check", { playerId: "ana", stat: "FUE", dc: 12, reason: "empujar la roca" }),
+    say("Ana empuja la roca."),
+  ];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      prompts.push(JSON.stringify(messages));
+      return replies.shift() ?? say("Ana empuja la roca.");
+    },
+  };
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  assert.match(await turn("Empujo la roca hacia la reina."), /tirá prueba de FUE: roll\(1d20/);
+  await turn("/tirar 15");
+  const check = resolvedRule(log, "check");
+  assert.equal(check?.type, "rule_resolved");
+  assert.equal(check.payload.args.reason, "empujar la roca");
+  assert.match(prompts.at(-1)!, /resolvió su acción pendiente \(empujar la roca\)/);
 });

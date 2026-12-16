@@ -16,9 +16,9 @@ function traceStep(label: string) {
   if (trace) console.log(`\n=== ${label} ===`);
 }
 
-async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void) {
+async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false) {
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, hostToken, audit: (event) => {
+  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, hostToken, manualRolls, audit: (event) => {
     audit.push(event);
     auditWrite?.();
   } });
@@ -1112,4 +1112,48 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     await request("/games", 503, { size: 2 }, hostToken);
     assert.equal((await game.state()).phase, "finished");
   });
+});
+
+test("a hosted hero with manual rolls answers the DM's roll request with /tirar", async (t) => {
+  const { create, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const { canon, actions, player, playerInput } = JSON.parse((messages[0] as { text: string }).text);
+      const toolCount = messages.filter(({ role }) => role === "tool").length;
+      if (actions) {
+        if (toolCount === 0) return { calls: [{ id: "move", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+        if (toolCount === 1) {
+          return { calls: [{ id: "combat", name: "start_combat", args: { participants: [...canon.party.map(({ id }: { id: string }) => id), "queen"] } }] };
+        }
+        return { text: "[[hero_1]] desafía a la reina mientras [[hero_2]] espera." };
+      }
+      if (playerInput === "Empujo la roca hacia la reina." && toolCount === 0) {
+        return { calls: [{ id: "check", name: "request_check", args: { playerId: player.id, stat: "FUE", dc: 12, reason: "empujar la roca" } }] };
+      }
+      return { text: "el combate continúa." };
+    },
+  }, 5_000, undefined, true);
+  const game = await create(2);
+  const seats = [await game.join("Irma", "guerrero"), await game.join("Beto", "asesino")];
+  await game.act(1, "Viajo al sur y desafío a la reina.", seats[0].token);
+  await game.act(1, "Espero.", seats[1].token);
+  const combat = await poll(() => game.state(), ({ turn }) => turn === 2);
+  const current = seats.find(({ playerId }) => playerId === combat.combat.currentActor)!;
+  await game.act(2, "Empujo la roca hacia la reina.", current.token);
+  const asked = await poll(() => game.state(), ({ turn }) => turn === 3);
+  assert.deepEqual(asked.eligible, [current.playerId]);
+  assert.deepEqual(asked.pendingRolls.map(({ playerId, roll }: { playerId: string; roll: string }) => [playerId, roll.split(" ")[0]]),
+    [[current.playerId, "1d20"]]);
+  assert.match(asked.narration.at(-1).text, /tirá .*roll\(1d20.*\/tirar/);
+  assert.ok(!asked.narration.some(({ turn, text }: { turn: number; text: string }) => turn === 3 && /¿Qué hacés/.test(text)));
+  await game.act(3, "/tirar 25", current.token);
+  const corrected = await poll(() => game.state(), ({ turn }) => turn === 4);
+  assert.equal(corrected.phase, "waiting");
+  assert.deepEqual(corrected.eligible, [current.playerId]);
+  assert.equal(corrected.pendingRolls.length, 1);
+  assert.match(corrected.narration.at(-1).text, /Esa tirada no vale/);
+  await game.act(4, "/tirar 12", current.token);
+  const answered = await poll(() => game.state(), ({ turn }) => turn === 5);
+  assert.deepEqual(answered.pendingRolls, []);
+  assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),
+    JSON.stringify(audit.filter(({ event }) => event === "tool")));
 });

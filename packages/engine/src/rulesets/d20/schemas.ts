@@ -287,6 +287,8 @@ export const checkProposalSchema = z.strictObject({
   stat: statIdSchema,
   skill: skillIdSchema.nullable().optional(),
   difficulty: z.union([difficultyIdSchema, z.int().min(1).max(40)]),
+  /** What the character attempts, kept so a check resumed after a player roll can still be narrated. */
+  reason: z.string().trim().min(1).max(80).optional(),
   advantage: z.boolean().optional(),
   disadvantage: z.boolean().optional(),
   helpedBy: z.string().min(1).nullable().optional(),

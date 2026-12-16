@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { replay } from "@astarion/engine";
+import { formatRoll, openRoll, replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -48,6 +48,7 @@ export class MultiplayerGame {
 
   constructor(
     model: DmModel, seed: number, readonly size: number, readonly timeoutMs: number, readonly audit: Audit,
+    readonly manualRolls = false,
   ) {
     const campaign = loadDemoCampaign();
     const context = { sessionId: this.id, actor: "dm" };
@@ -68,6 +69,9 @@ export class MultiplayerGame {
       factions: [...state.world.factions.values()].map(({ id, name, attitude }) => ({ id, name, attitude })),
       travel: state.run.travel,
       sceneId: state.sessions.get(this.id)?.sceneId ?? this.#dm.campaign.spine.entryBeatId,
+      pendingRolls: [...state.rolls].filter(([, { status }]) => status === "pending").map(([rollId, { request }]) => ({
+        rollId, playerId: request.roller, label: request.label, roll: formatRoll(request),
+      })),
     };
   }
 
@@ -176,7 +180,7 @@ export class MultiplayerGame {
         this.#turn++;
         const hero = view.party.find(({ id }) => id === view.combat.currentActor);
         if (hero) {
-          this.#say("dm", `¿Qué hacés, ${hero.name}?`, hero.id);
+          if (!view.pendingRolls.some(({ playerId }) => playerId === hero.id)) this.#say("dm", `¿Qué hacés, ${hero.name}?`, hero.id);
           this.#arm();
         }
       }
@@ -218,10 +222,12 @@ export class MultiplayerGame {
       const id = combat.currentActor;
       const text = this.#pending.get(id);
       this.#idleCombatTurns = text ? 0 : this.#idleCombatTurns + 1;
-      if (text) await this.#narrate({ playerId: id, text, mode: "combate", autoAdvanceCombat: true });
+      if (text) await this.#narrate({ playerId: id, text, mode: "combate", autoAdvanceCombat: true, manualRolls: this.manualRolls });
       else {
         this.#say("table", "Se agotó el tiempo de este turno.", id);
         if (this.#idleCombatTurns >= this.size) return;
+        const open = openRoll(replay(this.#store.read()), id);
+        if (open) this.#store.record({ type: "cancel_roll", rollId: open[0] }, this.#dm.context);
         const events = this.#store.read();
         resolveD20Tool("next_turn", {}, events, replay(events), this.#dm.campaign, this.id,
           (command) => this.#store.record(command, this.#dm.context));

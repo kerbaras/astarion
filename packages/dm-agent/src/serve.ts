@@ -27,6 +27,8 @@ In exploration, the first action starts the deadline; the DM resolves all submit
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
+When the DM asks for roll(1d20 + 3 (FUE)), roll the dice and submit "/tirar 14" with the dice only,
+or "/tirar" to let the table roll; pendingRolls in state lists the open rolls. A missed turn cancels its roll.
 deadline is Unix time in milliseconds or null. Stop when phase is finished.
 Games are held in memory; the host keeps a separate transcript log. Narration is in Spanish.
 `;
@@ -73,7 +75,9 @@ export function fileAudit(path: string): Audit {
   return (event) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n", { mode: 0o600 });
 }
 
-export function createGameServer(model: DmModel, options: { audit: Audit; seed: number; timeoutMs: number; hostToken: string }) {
+export function createGameServer(model: DmModel, options: {
+  audit: Audit; seed: number; timeoutMs: number; hostToken: string; manualRolls?: boolean;
+}) {
   const games = new Map<string, MultiplayerGame>();
   let auditWarning = false;
   const audit: Audit = (event) => {
@@ -102,7 +106,7 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
           if ([...games.values()].filter((game) => !game.finished).length >= 8) {
             throw new GameError(503, "This playtest server has reached its game limit.");
           }
-          const game = new MultiplayerGame(model, options.seed, size, options.timeoutMs, audit);
+          const game = new MultiplayerGame(model, options.seed, size, options.timeoutMs, audit, options.manualRolls);
           games.set(game.id, game);
           gameId = game.id;
           return send(response, 201, { gameId, size });
@@ -149,13 +153,13 @@ export function createGameServer(model: DmModel, options: { audit: Audit; seed: 
   };
 }
 
-export async function serve(model: DmModel, path: string, port: number, seed: number, timeoutMs: number) {
+export async function serve(model: DmModel, path: string, port: number, seed: number, timeoutMs: number, manualRolls: boolean) {
   const configuredToken = process.env.ASTARION_HOST_TOKEN;
   if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
     throw new Error("ASTARION_HOST_TOKEN must be nonempty and contain no whitespace.");
   }
   const hostToken = configuredToken ?? randomBytes(32).toString("hex");
-  const game = createGameServer(model, { audit: fileAudit(path), seed, timeoutMs, hostToken });
+  const game = createGameServer(model, { audit: fileAudit(path), seed, timeoutMs, hostToken, manualRolls });
   await new Promise<void>((resolve, reject) => {
     game.server.once("error", reject);
     game.server.listen(port, "127.0.0.1", () => {
