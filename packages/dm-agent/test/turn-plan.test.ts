@@ -432,6 +432,25 @@ test("a companion whose own first step fails does not count as going, and a hero
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
 });
 
+test("heroes who take different open routes to the same scene still leave together", (t) => {
+  const { store, ctx } = setupStore(t);
+  store.record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "door",
+    recipients: ["bea"], cause: { sourceId: "setup" } }, { ...ctx, actor: "setup" });
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Entro por la puerta" }, { seat: "bea", text: "Yo entro por el pestillo" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Entro por la puerta", routeId: "enter_travel" },
+      { id: "t2", kind: "travel", actor: "bea", span: "entro por el pestillo", routeId: "search" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, status }) => [intentId, status]), [["t1", "applied"], ["t2", "applied"]]);
+  assert.equal(store.read().filter((event) => event.type === "scene_traveled").length, 1);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
+});
+
 test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {
   const { store, ctx } = setupStore(t);
   const plan: TurnPlan = {

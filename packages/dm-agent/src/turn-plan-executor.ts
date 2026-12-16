@@ -556,16 +556,18 @@ function partyDeparture(
       spentAction: false,
     };
   }
-  const route = projectScene(state, sessionId)?.reachableExits.find((exit) =>
+  const exits = projectScene(state, sessionId)?.reachableExits ?? [];
+  const isOpen = (routeId: string) => exits.some((exit) => exit.id === routeId && !routeNeed(state, sessionId, exit));
+  const open = exits.some((exit) =>
     (intent.routeId ? exit.id === intent.routeId : exit.to === destination) && !routeNeed(state, sessionId, exit));
-  if (!route) return undefined;
+  if (!open) return undefined;
   const sheets = projectCharacterSheets(state);
   const declarers = submittingSeats.size > 0 ? submittingSeats : new Set(plan.intents.map(({ actor }) => actor));
   const undecided = [...declarers].filter((seat) => {
     const hero = sheets.get(seat);
     return seat !== intent.actor && hero && hero.hp > 0 && !hero.caido
       && !plan.intents.some((other) => other.actor === seat && headingThere(other)
-        && (!other.routeId || other.routeId === route.id));
+        && (!other.routeId || isOpen(other.routeId)));
   });
   if (!undecided.length) return undefined;
   const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
