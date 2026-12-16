@@ -441,3 +441,30 @@ test("an improvised hit is covered only when every effect it applied is narrated
     [event(torch)]);
   assert.deepEqual([...both.covered], [0]);
 });
+
+test("seed 43 T7 keeps the sensory scene but not an unrecorded vine restraint", () => {
+  const flavor = "el aire huele a tierra mojada. las raíces se enredan entre las piedras.";
+  const draft = `la [[queen]] mira a [[hero_3]] y la rodea con una enredadera espinosa que le corta el paso. ${flavor}`;
+  const result = filterCombatProse(draft, { addressedId: "hero_3", combatants: actors, records: [] });
+  assert.doesNotMatch(result.text, /enredadera|corta el paso/u);
+  assert.match(result.text, /el aire huele a tierra mojada/u);
+  assert.match(result.text, /las raíces se enredan entre las piedras/u);
+});
+
+test("an impediment needs a matching recorded condition on the affected combatant", () => {
+  const draft = "el aturdimiento impide actuar a [[hero_3]].";
+  const stun = (targetId: string) => event({
+    kind: "acted", preset: { kind: "action" }, improvised: false,
+    effects: [{ stat: "condition", op: "set", targetId, value: "aturdido" }],
+  } as D20Outcome);
+  assert.equal(clauses(draft, [stun("hero_3")]).text, draft);
+  assert.equal(clauses(draft, [stun("hero_2")]).text, "");
+});
+
+test("a recovery claim needs a recovery outcome for that combatant", () => {
+  const draft = "[[hero_3]] deja de desangrarse. [[hero_2]] queda fuera de peligro.";
+  const heal = event({
+    kind: "item_used", itemId: "pocion_vida", target: { id: "hero_3" }, amount: 4,
+  } as D20Outcome);
+  assert.equal(clauses(draft, [heal]).text, "[[hero_3]] deja de desangrarse.");
+});
