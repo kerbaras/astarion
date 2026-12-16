@@ -175,10 +175,15 @@ export function lintAdventureKit(kit: Kit): string[] {
       issues.push(`${owner} exceeds the route analysis limit of ${maxRouteStates} states`);
       continue;
     }
-    const { reachedScenes, strandedScenes } = graph;
+    const { reachedScenes, strandedScenes, playableRoutes } = graph;
     for (const sceneId of scenes.keys()) {
       if (!reachedScenes.has(sceneId)) issues.push(`Unreachable scene ${sceneId} in topology ${id}`);
       else if (strandedScenes.has(sceneId)) issues.push(`Scene ${sceneId} has no path to an ending in topology ${id} for some arrivals`);
+    }
+    for (const route of usable) {
+      if (route.method === "fail_forward" && !playableRoutes.has(route.id)) {
+        issues.push(`Fail-forward route ${route.id} has no playable path in topology ${id}`);
+      }
     }
     const localObjectives = [...objectives.values()].filter((objective) => objective.topologyId === id);
     if (!localObjectives.length) issues.push(`${owner} has no objectives`);

@@ -107,6 +107,18 @@ test("rejects references outside their pool or scene", () => {
   ].every((pattern) => pattern.test(error.message)));
 });
 
+test("rejects a fail-forward edge whose prerequisite cannot be earned before it", () => {
+  const input = kit();
+  const layout = input.kit.topologies[0];
+  const fallback = {
+    id: "fallback", from: "yard", to: "inside", method: "fail_forward" as const, requires: ["fight"],
+  };
+  layout.routes.push(fallback);
+  assert.throws(() => parseAdventurePackage(input), /Fail-forward route fallback has no playable path in topology sluice/);
+  fallback.requires = [];
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});
+
 test("lints the legacy campaign via the CLI", () => {
   const path = fileURLToPath(new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url));
   const cli = fileURLToPath(new URL("../src/lint-cli.js", import.meta.url));
