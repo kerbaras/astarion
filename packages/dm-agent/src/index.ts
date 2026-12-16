@@ -602,6 +602,12 @@ export class DmAgent {
     let partyLocation = startLocationId;
     const checkTravel = (draft: string) =>
       checkTravelNarration(draft, mapLocations, committedTravel, startLocationId, committedArrival);
+    const withoutTravelCorrection = (text: string) => {
+      const location = travelNarration.rejected && !committedTravel.length && partyLocation && world.locations.get(partyLocation);
+      const opening = location && `El grupo sigue en ${location.name}.`;
+      const trimmed = text.trimStart();
+      return opening && trimmed.startsWith(opening) ? trimmed.slice(opening.length).trimStart() : text;
+    };
     const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
     const addressedHeroId = managedMonster ? undefined : addressed?.playerId;
@@ -821,7 +827,7 @@ export class DmAgent {
         trace?.(call, result);
       }
       if (stalled) this.canon.record({
-        type: "record_stalled_exploration", ...(pacingDirective && { leadHashes: leadHashes(narration) }),
+        type: "record_stalled_exploration", ...(pacingDirective && { leadHashes: leadHashes(withoutTravelCorrection(narration)) }),
       }, this.context, this.ruleset);
       return this.#rememberNarration(narration.trim());
     };
@@ -862,11 +868,12 @@ export class DmAgent {
         return { error: `El grupo está${location}. Narrá solo viajes confirmados por move_party; distinguí las intenciones de los hechos.` };
       }
       const guarded = guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
-      if (guarded.text !== undefined && priorLeadHashes.length
-        && leadHashes(guarded.text).some((hash) => priorLeadHashes.includes(hash))) {
+      const newProse = guarded.text === undefined ? undefined : withoutTravelCorrection(guarded.text);
+      if (newProse !== undefined && priorLeadHashes.length
+        && leadHashes(newProse).some((hash) => priorLeadHashes.includes(hash))) {
         return { error: "La escena repite una frase del último avance. Contá lo nuevo sin repetirla." };
       }
-      if (guarded.text !== undefined && repeatsPreviousNarration(guarded.text, this.#previousNarration)) {
+      if (newProse !== undefined && repeatsPreviousNarration(newProse, this.#previousNarration)) {
         return { error: "No repitas párrafos ni oraciones de la narración anterior; narrá solo lo nuevo de este turno." };
       }
       if (!travel || guarded.text === undefined) return guarded;

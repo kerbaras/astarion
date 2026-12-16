@@ -331,6 +331,29 @@ test("shared persuasion stalls escalate in fiction and bring the threat into can
   assert.equal(d20Canon(projection, log.read(), agent.context.sessionId, agent.campaign).combat.active, false);
 });
 
+test("successive pacing rounds can both require the same origin correction", async () => {
+  using log = Object.assign(new SqliteCanonLog(":memory:"), { [Symbol.dispose]() { log.close(); } });
+  const brain = new Script([]);
+  const narrator = new Script([]);
+  const { agent, playerId } = startTextSession(log, Object.assign(brain, { narrator }), 42);
+  const actions = [{ playerId, text: "Me quedo donde estoy." }];
+  const context = agent.context;
+  const playPacedRound = async (reaction: string, freshLead: string) => {
+    for (let index = 0; index < 2; index++) log.record({ type: "record_stalled_exploration" }, context);
+    const invalid = say(`[[${playerId}]] llega a [[southern_dungeon]].`);
+    brain.replies.push(invalid);
+    const correction = `el grupo sigue en [[crossroads]]. [[${playerId}]] ${reaction}. ${freshLead}`;
+    narrator.replies.push(invalid, say(correction), say(correction), say(correction));
+    const result = await agent.turn({ actions });
+    narrator.replies.length = 0;
+    return result;
+  };
+  assert.match(await playPacedRound("escucha", "un crujido se oye sobre el camino a [[southern_dungeon]]."),
+    /^El grupo sigue en Encrucijada\..*un crujido/iu);
+  assert.match(await playPacedRound("aguarda", "el sendero hacia [[southern_dungeon]] queda al sur."),
+    /^El grupo sigue en Encrucijada\..*sendero.*queda al sur/iu);
+});
+
 test("text play provisions a solo d20 hero who can check, fight and replay the run", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-text-"));
   const path = join(dir, "play.sqlite");
