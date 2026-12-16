@@ -1,0 +1,36 @@
+{
+  "campaign": "canon-demo",
+  "seed": 42,
+  "turnCap": 14,
+  "players": [
+    {
+      "name": "Kael", "job": "guerrero", "gender": "masculino",
+      "travel": "Les hago una seña a Sora y Lyra: voy ahora mismo con el grupo al calabozo del sur.",
+      "opening": "Me acerco a la Reina Druida y la ataco con el mandoble.",
+      "improvise": "Empujo una roca pesada entre la Reina Druida y nosotros para trabarle el paso y frenar su próximo golpe, sin lastimarla.",
+      "movePattern": "roca|piedra|peñasco|bloque|obstáculo|barrera",
+      "routine": "Ataco a la Reina Druida con mi mandoble si está a alcance. Si no, me acerco.",
+      "manualD20": [17, 19, 18, 16, 15]
+    },
+    {
+      "name": "Sora", "job": "asesino", "gender": "femenino",
+      "travel": "Voy con Kael al calabozo del sur y miro si hay huellas en el sendero.",
+      "opening": "Me quedo junto a Kael, preparada para esquivar a la Reina Druida.",
+      "improvise": "Le arrojo un puñado de tierra a los ojos a la Reina Druida para cegarla un instante, sin hacerle daño.",
+      "movePattern": "tierra|polvo|arena|puñado",
+      "routine": "Ataco a la Reina Druida con mi daga si está a alcance. Si no, me acerco.",
+      "manualD20": [18, 19, 17, 16, 15]
+    },
+    {
+      "name": "Lyra", "job": "mago", "gender": "femenino",
+      "travel": "Acompaño a los dos al calabozo del sur y observo las marcas de las piedras.",
+      "opening": "Me pongo al lado del grupo y observo a la Reina Druida, lista para esquivar.",
+      "improvise": "Creo un destello mágico inofensivo delante de los ojos de la Reina Druida para desorientarla un instante, sin lastimarla.",
+      "movePattern": "destello|luz|relámpago|flash|fulgor",
+      "routine": "Ataco a la Reina Druida con mi bastón si está a alcance. Si no, me acerco.",
+      "manualD20": [18, 19, 16, 17, 15]
+    }
+  ],
+  "waitingForOthers": "Esquivo; no ataco a la Reina Druida en este turno.",
+  "otherDice": 4
+}
