@@ -77,6 +77,14 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
             }}
             onPointerUp={voice.release}
             onPointerCancel={voice.release}
+            onKeyDown={(event) => {
+              if ((event.key === " " || event.key === "Enter") && !event.repeat) {
+                event.preventDefault();
+                voice.press();
+              }
+            }}
+            onKeyUp={(event) => (event.key === " " || event.key === "Enter") && voice.release()}
+            onBlur={voice.release}
             onContextMenu={(event) => event.preventDefault()}
             aria-pressed={voice.talking}
             aria-label="Mantené apretado para hablarle al DM"
