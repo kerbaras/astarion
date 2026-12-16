@@ -212,7 +212,8 @@ Reglas estrictas:
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId cuando corresponda a una transición autorizada sin prueba (o kind:"stunt" con stuntSource si es una maniobra improvisada con fuente canónica).
-- Ambigüedad genuina: si una declaración no puede mapearse sin adivinar, usá clarification con el seat de quien la hizo, una pregunta breve y 2-4 lecturas concretas. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones independientes y claras del turno, incluso otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.`;
+- Ambigüedad genuina: si una declaración no puede mapearse sin adivinar, usá clarification con el seat de quien la hizo, una pregunta breve y 2-4 lecturas concretas. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones independientes y claras del turno, incluso otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
+- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. selectedReading, si aparece, ya indica la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
 
 export function projectCharacterSheets(state: Projection): Map<string, CharacterSheet> {
   const result = new Map<string, CharacterSheet>();
@@ -231,6 +232,28 @@ export function travelDestination(state: Projection, { destinationId, routeId }:
 }
 
 export type HeldDeparture = Pick<TurnPlanIntent, "actor" | "routeId" | "destinationId">;
+
+type PendingClarification = Clarification & { originalText: string; plannedSpans: string[] };
+
+export function pendingClarification(plan: TurnPlan): PendingClarification | undefined {
+  const clarification = plan.clarification;
+  const input = clarification && plan.inputs.find(({ seat }) => seat === clarification.seat);
+  if (!clarification || !input) return undefined;
+  return {
+    ...clarification,
+    originalText: input.text,
+    plannedSpans: plan.intents.filter(({ actor }) => actor === input.seat).map(({ span }) => span),
+  };
+}
+
+function clarificationContext({ seat: _seat, originalText, question, readings, plannedSpans }: PendingClarification, reply: string) {
+  const choice = reply.toLowerCase().trim().replace(/[.!)]$/u, "");
+  const number = /^(?:opci[oó]n\s+)?([1-4])$/u.exec(choice)?.[1];
+  const index = number ? Number(number) - 1
+    : ["primera", "segunda", "tercera", "cuarta"].indexOf(choice.replace(/^la\s+/u, ""));
+  const selectedReading = readings[index];
+  return { originalText, question, readings, plannedSpans, ...(selectedReading && { selectedReading }) };
+}
 
 /** The travels a turn left waiting for the table, so a later "voy con Ana" can follow the way Ana chose. */
 export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[]): HeldDeparture[] {
@@ -271,6 +294,7 @@ export function buildPlanContext(
   sessionId: string,
   inputs: readonly { seat: string; text: string }[],
   held: readonly HeldDeparture[] = [],
+  clarification?: PendingClarification,
 ) {
   const scene = projectScene(state, sessionId);
   const world = state.sceneWorld;
@@ -417,7 +441,9 @@ export function buildPlanContext(
     combat: combatContext,
     party,
     heldDepartures: heldContext,
-    inputs,
+    inputs: inputs.map((input) => clarification?.seat === input.seat
+      ? { ...input, clarification: clarificationContext(clarification, input.text) }
+      : input),
   };
 }
 
@@ -440,9 +466,10 @@ export async function planTurn(
     events: readonly CanonEvent[];
     inputs: readonly { seat: string; text: string }[];
     heldDepartures?: readonly HeldDeparture[];
+    clarification?: PendingClarification;
   },
 ): Promise<TurnPlan> {
-  const context = buildPlanContext(params.state, params.events, params.sessionId, params.inputs, params.heldDepartures);
+  const context = buildPlanContext(params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification);
   const messages: { role: "user" | "assistant"; text?: string; reply?: { text?: string } }[] = [
     { role: "user", text: JSON.stringify(context) },
   ];

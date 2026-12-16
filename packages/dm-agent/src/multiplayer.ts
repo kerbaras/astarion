@@ -19,8 +19,8 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { heldDepartures, planTurn } from "./turn-plan.js";
-import type { HeldDeparture, IntentResult, TurnPlan } from "./turn-plan.js";
+import { heldDepartures, pendingClarification, planTurn } from "./turn-plan.js";
+import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
@@ -1001,6 +1001,7 @@ export class MultiplayerGame {
     if (!inputs.length) return "done";
 
     if (!journal.plan) {
+      const previous = this.#previousTurn();
       const plan = await planTurn(this.#model, {
         runId: this.id,
         turn: this.#turn,
@@ -1008,7 +1009,8 @@ export class MultiplayerGame {
         state,
         events,
         inputs,
-        heldDepartures: this.#heldDepartures(),
+        heldDepartures: previous?.plan ? heldDepartures(previous.plan, previous.planResults ?? []) : [],
+        clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
       });
       journal.plan = plan;
       journal.stage = "planned";
@@ -1040,11 +1042,9 @@ export class MultiplayerGame {
     return "done";
   }
 
-  /** Travels the previous turn left waiting for the table. */
-  #heldDepartures(): HeldDeparture[] {
+  #previousTurn(): Journal | undefined {
     const row = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(this.#turn - 1);
-    const previous = row && JSON.parse(String(row.journal)) as Journal;
-    return previous && previous.plan ? heldDepartures(previous.plan, previous.planResults ?? []) : [];
+    return row ? JSON.parse(String(row.journal)) as Journal : undefined;
   }
 
   /**
