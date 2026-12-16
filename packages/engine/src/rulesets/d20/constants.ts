@@ -1,7 +1,10 @@
+import { D20_SKILLS as SKILLS, D20_STATS as STATS } from "@astarion/package-schema";
+
+export { SKILLS, STATS };
+
 export const D20_RULESET_ID = "astarion-d20" as const;
 export const D20_RULESET_VERSION = "0.3.0" as const;
 
-export const STATS = ["FUE", "AGI", "PER", "VIT", "INT"] as const;
 export type StatId = (typeof STATS)[number];
 
 export const CREATION_STAT_ARRAY = [3, 2, 1, 0, -1] as const;
@@ -21,20 +24,6 @@ export const DIFFICULTIES = {
 } as const;
 export type DifficultyId = keyof typeof DIFFICULTIES;
 
-export const SKILLS = [
-  "atletismo",
-  "sigilo",
-  "acrobacia",
-  "investigar",
-  "supervivencia",
-  "percibir",
-  "persuadir",
-  "enganar",
-  "intimidar",
-  "saber_arcano",
-  "saber_de_mazmorras",
-  "medicina",
-] as const;
 export type SkillId = (typeof SKILLS)[number];
 
 export const SKILL_LABELS: Record<SkillId, string> = {
