@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
@@ -79,6 +80,13 @@ function configuredModel(provider: string, name?: string, effort?: string, openr
   };
 }
 
+function parseSeed(value: string | undefined) {
+  if (value === undefined) return undefined;
+  const seed = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(seed)) throw new Error("Semilla inválida");
+  return seed;
+}
+
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -127,9 +135,10 @@ async function main() {
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)
     || (values.runtime !== undefined && (!hosted || !["1", "2"].includes(values.runtime)))) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
-      + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
+      + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto] [--runtime 1|2]\n"
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
-      + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1]\n"
+      + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1] [--runtime 1|2]\n"
+      + "Partidas nuevas de serve y host: runtime 2 con el kit canon-demo v2 y una semilla nueva por partida; --runtime 1 elige el runtime anterior.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, medium; requieren OPENAI_API_KEY).\n"
@@ -169,10 +178,9 @@ async function main() {
   if (hosted) {
     const port = Number(values.port ?? "8787");
     const timeout = Number(values["turn-timeout"] ?? "90");
-    const seed = Number(values.seed ?? "42");
+    const seed = parseSeed(values.seed);
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Puerto inválido");
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
-    if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Semilla inválida");
     const bind = values.bind ?? "127.0.0.1";
     if (bind !== "127.0.0.1" && bind !== "0.0.0.0") throw new Error("--bind debe ser 127.0.0.1 o 0.0.0.0.");
     const publicUrl = values["public-url"] !== undefined ? URL.parse(values["public-url"]) : undefined;
@@ -187,7 +195,7 @@ async function main() {
     }
     const log = values.log ?? newHostLog();
     const password = process.env.ASTARION_GAME_PASSWORD;
-    const defaultRuntime: 1 | 2 = values.runtime === "2" ? 2 : 1;
+    const defaultRuntime: 1 | 2 = values.runtime === "1" ? 1 : 2;
     await serve(model, log, values["data-dir"] ?? `${log}.games`, port, seed, timeout * 1000, manualRolls,
       action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind } : undefined,
       defaultRuntime);
@@ -195,7 +203,7 @@ async function main() {
   }
   const log = new SqliteCanonLog(values.log!);
   try {
-    const { agent, playerId, playerName } = startTextSession(log, model, Number(values.seed ?? "42"));
+    const { agent, playerId, playerName } = startTextSession(log, model, parseSeed(values.seed) ?? randomInt(2 ** 48 - 1));
     const view = () => {
       const events = log.read();
       const state = replay(events);

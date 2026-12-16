@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -16,6 +16,7 @@ import { mesaAssets, playerPage } from "./mesa-assets.js";
 const help = `Astarion multiplayer playtest
 
 Host: POST /games with {"size":3} (2 or 3, default 3) and Authorization: Bearer $HOST_TOKEN.
+New games use runtime 2 with the canon-demo adventure kit; add "runtime":1 for the legacy runtime.
 Share only the returned gameId, not the host token.
 Players set BASE to this URL and GAME to the gameId supplied by your host.
 
@@ -135,7 +136,7 @@ function lockDataDir(dataDir: string) {
 }
 
 export function createGameServer(model: DmModel, options: {
-  audit: Audit; seed: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
+  audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
   gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string;
 }) {
   const mesa = options.gamePassword && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
@@ -173,7 +174,7 @@ export function createGameServer(model: DmModel, options: {
     lock.close();
     throw error;
   }
-  function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 1, topologyId?: string) {
+  function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string) {
     if (runtime === 1 && topologyId !== undefined) {
       throw new GameError(400, "topologyId is only supported for runtime 2.");
     }
@@ -181,12 +182,12 @@ export function createGameServer(model: DmModel, options: {
     const path = join(options.dataDir, `${gameId}.sqlite`);
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
     const game = new MultiplayerGame(model, gameId, path, audit, {
-      seed: options.seed, size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
+      seed: options.seed ?? randomInt(2 ** 48 - 1), size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
       runtime, ...(topologyId !== undefined && { topologyId }),
       ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
     });
     games.set(gameId, game);
-    return runtime === 2 ? { gameId, size, runtime } : { gameId, size };
+    return { gameId, size, runtime };
   }
   const server = createServer(async (request, response) => {
     const method = request.method;
@@ -303,9 +304,9 @@ export function createGameServer(model: DmModel, options: {
 }
 
 export async function serve(
-  model: DmModel, path: string, dataDir: string, port: number, seed: number, timeoutMs: number, manualRolls: boolean,
+  model: DmModel, path: string, dataDir: string, port: number, seed: number | undefined, timeoutMs: number, manualRolls: boolean,
   web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0" },
-  defaultRuntime: 1 | 2 = 1,
+  defaultRuntime: 1 | 2 = 2,
 ) {
   const configuredToken = process.env.ASTARION_HOST_TOKEN;
   if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
@@ -336,6 +337,8 @@ export async function serve(
     throw error;
   }
   console.log(`Astarion multiplayer: ${localOrigin} (audit: ${path}; canon: ${dataDir})`);
+  console.log(`Partidas nuevas: ${defaultRuntime === 2 ? "runtime 2 (kit canon-demo v2)" : "runtime 1 (legado)"}, ${
+    seed === undefined ? "semilla nueva por partida" : `semilla ${seed}`}.`);
   if (lobby) {
     const invitePath = `/play/${lobby.gameId}`;
     console.log(`Invitación: ${web?.publicOrigin ?? localOrigin}${invitePath}`);

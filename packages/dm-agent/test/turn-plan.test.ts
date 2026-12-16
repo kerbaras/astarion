@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { inspirationBalance, projectScene, replay } from "@astarion/engine";
+import { CURRENT_RUNTIME_VERSION, inspirationBalance, LEGACY_RUNTIME_VERSION, projectScene, replay } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -23,6 +23,7 @@ import { buildSceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import type { TurnPlanIntent } from "../src/turn-plan.js";
+import { textSnapshot } from "../src/text-session.js";
 
 function sluiceKit(dc = 12): CampaignPackageV2 {
   const door = { type: "feature" as const, featureId: "door" };
@@ -494,20 +495,20 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
     return { status: res.status, body: await res.json() as Record<string, unknown> };
   };
 
-  // Default POST /games still creates runtime 1.
+  // POST /games with runtime: 1 still selects the legacy runtime.
   const r1 = await req("/games", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${hostToken}` },
-    body: JSON.stringify({ size: 2 }),
+    body: JSON.stringify({ size: 2, runtime: 1 }),
   });
   assert.equal(r1.status, 201);
-  assert.equal(r1.body.runtime, undefined);
+  assert.equal(r1.body.runtime, 1);
 
-  // POST /games with runtime: 2 creates a hosted runtime-2 game.
+  // Default POST /games creates a hosted runtime-2 game.
   const r2 = await req("/games", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${hostToken}` },
-    body: JSON.stringify({ size: 2, runtime: 2 }),
+    body: JSON.stringify({ size: 2 }),
   });
   assert.equal(r2.status, 201);
   assert.equal(r2.body.runtime, 2);

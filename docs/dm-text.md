@@ -26,7 +26,9 @@ Un narrador explícito hereda el proveedor del director si no indicás
 director predeterminado, agregá `--narrator-provider openrouter` y configurá
 `OPENROUTER_API_KEY`.
 
-`--seed` fija la semilla de un archivo nuevo. Reabrí el mismo archivo para
+`--seed` fija la semilla de un archivo nuevo; sin `--seed`, cada archivo nuevo
+usa una semilla al azar que queda registrada en el canon. `play` sigue en el
+runtime anterior (runtime 1). Reabrí el mismo archivo para
 seguir jugando. El replay no llama al modelo y vuelve a calcular los resultados
 d20 con la semilla y las acciones registradas. Compará su línea `[estado]` con la
 que imprime el juego al salir para verificar la proyección completa. Los
@@ -55,7 +57,12 @@ pnpm dm host
 ```
 
 Cada arranque sin `--log` crea un JSONL nuevo en `~/.local/state/astarion-demo/`
-y guarda el canon en el directorio `<log>.games`. Para retomar un archivo
+y guarda el canon en el directorio `<log>.games`. `host` y `serve` crean las
+partidas nuevas en runtime 2 con el kit canon-demo v2 y una semilla nueva por
+partida (registrada en el canon). `--seed n` fija la semilla y `--runtime 1`
+vuelve al runtime anterior para las partidas nuevas. Las partidas guardadas
+siguen en el runtime con el que empezaron y `pnpm dm replay` las reproduce sin
+cambios. Para retomar un archivo
 anterior, indicá `--log`. Podés indicar otro puerto con `--port`; el puerto
 predeterminado sigue siendo 8787 en loopback.
 

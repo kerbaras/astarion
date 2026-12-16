@@ -31,7 +31,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
   existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, audit: (event) => {
     audit.push(event);
     auditWrite?.(event);
   } });
