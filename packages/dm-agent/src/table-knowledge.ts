@@ -36,11 +36,18 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     }
   }
   const publicClues = new Set<string>();
+  const disclosedFeatures = new Map<string, Set<string>>();
   for (const [id, clue] of world?.clues ?? []) {
     const recipients = clue.discoveries.filter((entry) => entry.sessionId === sessionId).flatMap((entry) => entry.recipients);
     if (!recipients.length || !coversTable(recipients)) continue;
     publicClues.add(id);
     publicFacts.push(clue.definition.fact);
+    for (const discovery of clue.definition.discoveries) {
+      if (discovery.topologyId !== world?.topology.id || !("featureId" in discovery)) continue;
+      const features = disclosedFeatures.get(discovery.sceneId) ?? new Set<string>();
+      features.add(discovery.featureId);
+      disclosedFeatures.set(discovery.sceneId, features);
+    }
   }
   for (const [id, npc] of npcs) {
     if (publicFacts.some((fact) => nameForms(npc.name).some((name) => phrase(name).test(fact)))) known.add(id);
@@ -48,15 +55,17 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const unnamed = [...npcs].filter(([id]) => !known.has(id)).map(([, npc]) => npc);
   const unnamedForms = unnamed.flatMap((npc) => nameForms(npc.name).map((name) => [name, npcRole(npc)] as const));
   const hiddenTerms = new Set<string>();
-  for (const scene of world?.scenes.values() ?? []) {
+  for (const [sceneId, scene] of world?.scenes ?? []) {
+    const undisclosed = (feature: { id: string; state: string }) =>
+      hiddenFeature(feature) && !disclosedFeatures.get(sceneId)?.has(feature.id);
     for (const feature of scene.features.values()) {
-      if (!hiddenFeature(feature)) continue;
+      if (!undisclosed(feature)) continue;
       hiddenTerms.add(feature.name);
       hiddenTerms.add(feature.name.split(/\s+/u)[0]);
     }
     for (const { reason, target } of scene.definition.checks ?? []) {
       const feature = target.type === "feature" && scene.features.get(target.featureId);
-      if ((feature && hiddenFeature(feature))
+      if ((feature && undisclosed(feature))
         || (target.type === "clue" && !publicClues.has(target.clueId))) hiddenTerms.add(reason);
     }
   }

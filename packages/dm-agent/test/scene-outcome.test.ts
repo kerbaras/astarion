@@ -687,6 +687,27 @@ test("questions about an unintroduced NPC or hidden tile do not disclose either;
   assert.match(after, /Baldosa del Umbral/iu);
 });
 
+test("Mireya's disclosed tile clue stays visible while the flooded tile is physically hidden", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  topology.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, topology);
+  const playAnswer = (turn: number) => play(store, ctx, turn, [
+    { id: "warning", kind: "talk", actor: "ana", span: "¿Qué hay bajo el agua?", npcId: "vigia",
+      dialogueKind: "answer", clueId: "mecanismo_baldosa" },
+  ]);
+  play(store, ctx, 1, [
+    { id: "proof", kind: "handoff", actor: "ana", span: "Lucho, dale el tubo a la vigía",
+      clueId: "carta_de_contencion", fromId: "mensajero", targetId: "vigia" },
+  ]);
+  const { outcome } = playAnswer(2);
+  const state = replay(store.read(), d20Ruleset);
+  assert.equal(state.sceneWorld?.scenes.get("boveda_de_raices")?.features.get("baldosa_umbral")?.state, "oculta");
+  const panel = playerScene(state, ctx.sessionId, "ana");
+  assert.match(JSON.stringify(panel), /La baldosa desnivelada del umbral dispara la campana/iu);
+  assert.match(renderSceneOutcome(outcome), /el agua tapa la baldosa del umbral/iu);
+});
+
 test("asked-for Vault hints omit hidden features and now-redundant gate maneuvers", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
