@@ -341,9 +341,9 @@ test("Huir outside combat explains whether the party is already at the declared 
   play(store, ctx, 1, [{ id: "cross", kind: "travel", actor: "ana", span: "Cruzo a la sala", routeId: "walk" }]);
   const flee = { id: "flee", kind: "flee", actor: "ana", span: "Uso Huir", carryId: "bea" } as const;
   for (const [index, destination, obstacle] of [
-    [0, { exitId: "walk" }, "el combate ya terminó y ya están en Sala de cadenas; no hace falta huir"],
-    [1, { destinationId: "inside" }, "el combate ya terminó y ya están en Sala de cadenas; no hace falta huir"],
-    [2, { exitId: "inside" }, "el combate ya terminó y ya están en Sala de cadenas; no hace falta huir"],
+    [0, { exitId: "walk" }, "no hay ningún combate activo y ya están en Sala de cadenas; no hace falta huir"],
+    [1, { destinationId: "inside" }, "no hay ningún combate activo y ya están en Sala de cadenas; no hace falta huir"],
+    [2, { exitId: "inside" }, "no hay ningún combate activo y ya están en Sala de cadenas; no hace falta huir"],
     [3, { exitId: "finish" }, "no hay ningún combate activo acá; no hace falta huir"],
     [4, {}, "no hay ningún combate activo acá; no hace falta huir"],
   ] as const) {

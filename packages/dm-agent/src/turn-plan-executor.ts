@@ -1278,7 +1278,7 @@ function adjudicateIntent(
         if (!inCombat) {
           const destination = travelDestination(state, { destinationId: intent.destinationId, routeId: exitId });
           const obstacle = scene && (scene.id === destination || scene.id === exitId)
-            ? `el combate ya terminó y ya están en ${scene.name}; no hace falta huir`
+            ? `no hay ningún combate activo y ya están en ${scene.name}; no hace falta huir`
             : "no hay ningún combate activo acá; no hace falta huir";
           return { result: reject(intent, "combat_restriction", "Huir solo aplica durante un combate activo.", state, sessionId, obstacle) };
         }
