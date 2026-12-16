@@ -2250,31 +2250,34 @@ test("an opening refusal is still reported when only atmosphere survives the rec
 });
 
 test("a shared opening keeps both an NPC's social-check reply and one refusal", async (t) => {
-  await t.test("draft omits the refusal", () => sharedOpeningWithSocialReply(
-    "[[tomas]] espera junto a las raíces.", /Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u,
-  ));
-  await t.test("draft already narrates the refusal", () => sharedOpeningWithSocialReply(
-    "[[tomas]] no consigue encender las raíces húmedas.", /Tomás no consigue encender las raíces húmedas\./u,
-  ));
+  await t.test("draft omits the hero whose maneuver was rejected", () => sharedOpeningWithSocialReply(""));
+  await t.test("draft describes an unrelated obstacle", () =>
+    sharedOpeningWithSocialReply("[[tomas]] no consigue oír la respuesta. "));
 });
 
-async function sharedOpeningWithSocialReply(openingDraft: string, expectedRefusal: RegExp) {
+async function sharedOpeningWithSocialReply(openingDraft: string) {
   using log = guerrerosAtTheQueen(0, 43);
   const brain = new Script([
     call("request_check", { playerId: "beto", skill: "persuadir", dc: 12, reason: "Que Reina Druida diga por qué pelea" }),
     refusedOpening, say(""),
-    say(`${openingDraft} [[queen]] le responde a [[beto]]: «protejo a quienes viven en el bosque».`),
+    say(`${openingDraft}[[queen]] le responde a [[beto]]: «protejo a quienes viven en el bosque».`),
   ]);
   const narrator = new Script([say("las ramas crujen.")]);
   const results: [string, boolean][] = [];
-  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset).turn({
+  const prompts: string[] = [];
+  const generate: DmModel["generate"] = (system, messages, tools) => {
+    prompts.push(system);
+    return brain.generate(system, messages, tools);
+  };
+  const narration = await new DmAgent({ generate, narrator }, log, d20Campaign, context, d20Ruleset).turn({
     actions: [facingTheQueen.actions[0], { playerId: "beto", text: "Reina, intento persuadirte: ¿por qué estás peleando?" }],
   }, (tool, result) => results.push([tool.name, result.ok]));
   assert.deepEqual(results, [["request_check", true], ["start_combat", true], ["improvise", false], ["next_turn", true]]);
   assert.match(JSON.stringify(resolvedRule(log, "check")?.payload), /"success":true/u);
   assert.match(narration, /Reina Druida le responde a Beto: «protejo a quienes viven en el bosque»/iu);
-  assert.match(narration, expectedRefusal);
-  assert.equal(narration.match(/Tomás no (?:logra|consigue)/gu)?.length, 1, narration);
+  assert.match(narration, /Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u);
+  assert.equal(narration.match(/Tomás no logra llevar a cabo la maniobra\./gu)?.length, 1, narration);
+  assert.match(prompts.at(-1) ?? "", /No narres las maniobras rechazadas en la apertura/);
 }
 
 test("a refused opening improvisation has an in-story fallback when the draft echoes boilerplate", async () => {

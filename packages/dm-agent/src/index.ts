@@ -164,16 +164,6 @@ function openingPhrase(text: string) {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim();
 }
 
-function narratesOpeningRefusal(text: string, actor: string) {
-  const prose = text.replace(/«[^»]*»|“[^”]*”|"[^"]*"|—[^—\r\n]*—/gu, "");
-  const subject = `${openingPhrase(actor)} `;
-  return prose.split(/(?<=[.!?…;])\s+|\n+/u).some((clause) => {
-    const line = openingPhrase(clause).replace(/^(?:mientras tanto|sin embargo|aun asi|por su parte),\s*/u, "");
-    return line.startsWith(subject)
-      && /^(?:no (?:logra|logro|consigue|consiguio|puede|pudo)\s+|(?:falla|fallo) al\s+)/u.test(line.slice(subject.length));
-  });
-}
-
 const fight = "(?:el\\s+|la\\s+|un\\s+|una\\s+)?(?:combate|pelea|enfrentamiento|batalla)";
 const startsFight = "(?:inici|arranc|comienz|comenz|empiez|empez)(?:a|an|as|amos|e|en|es|emos|o|aron|aba|aban|ando)";
 const fightBegan = "ha(?:n)?\\s+(?:iniciado|arrancado|comenzado|empezado|estallado)";
@@ -639,6 +629,7 @@ export class DmAgent {
     const answersCombatQuestion = () => Boolean(this.model.narrator) && narratesCombat() && !managedMonster
       && (lookedUpCanon || resolvedSocialCheck()
         || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
+    const recapsOpeningRefusals = () => openingRefusals.size > 0 && answersCombatQuestion();
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
       if (call.name === "look_up" && result.ok) lookedUpCanon = true;
@@ -753,10 +744,8 @@ export class DmAgent {
           if (combatNarration || travel || recoveryBeforeInitiative) lines[record] = text;
         }
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
-        const refusals = strictRecap || !keptDraft || answersCombatQuestion()
-          ? [...openingRefusals].map(nameOf)
-            .filter((name) => !keptDraft || !narratesOpeningRefusal(narration, name))
-            .map((name) => `${name} no logra llevar a cabo la maniobra.`) : [];
+        const refusals = strictRecap || !keptDraft || recapsOpeningRefusals()
+          ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
         narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
@@ -790,6 +779,8 @@ export class DmAgent {
     };
     const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
+    const requiredSharedActors = () => recapsOpeningRefusals() && sharedActors
+      ? new Set([...sharedActors].filter((id) => !openingRefusals.has(id))) : sharedActors;
     const rejections = new Map<string, string>();
     const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
@@ -825,7 +816,7 @@ export class DmAgent {
         const location = partyLocation ? ` en [[${partyLocation}]]` : "";
         return { error: `El grupo está${location}. Narrá solo viajes confirmados por move_party; distinguí las intenciones de los hechos.` };
       }
-      const guarded = guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
+      const guarded = guardNarration(draft, narrationEntities(), declared, requiredSharedActors(), combatContext);
       if (guarded.text !== undefined && repeatsPreviousNarration(guarded.text, this.#previousNarration)) {
         return { error: "No repitas párrafos ni oraciones de la narración anterior; narrá solo lo nuevo de este turno." };
       }
@@ -1082,7 +1073,10 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         message.role === "assistant" && narratorDrafts.has(message.reply)
           ? { role: "user", text: `Borrador de narración: ${message.reply.text ?? ""}` }
           : message) : context;
-      return fallback ?? this.model.generate(prompt, brainContext, []);
+      const brainPrompt = recapsOpeningRefusals()
+        ? `${prompt}\nNo narres las maniobras rechazadas en la apertura: la mesa ya anuncia esos rechazos. No hace falta mencionar a esos héroes si no hicieron nada más.`
+        : prompt;
+      return fallback ?? this.model.generate(brainPrompt, brainContext, []);
     };
     for (let round = 0; round <= toolRounds; round++) {
       if (round === toolRounds) {
@@ -1093,9 +1087,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const narrationOnly = openingResultsReady || round === toolRounds;
       if (narrationOnly && !managedMonster && this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (narrationOnly) {
-        messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas."
-          + (openingRefusals.size && answersCombatQuestion()
-            ? " Para una maniobra rechazada en la apertura, empezá la frase con la referencia al héroe y «no logra», y contá qué no pudo hacer." : "") });
+        messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
       let reply = narrationOnly && !managedMonster
         ? await narrate(system, messages)
@@ -1228,7 +1220,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           ? "Sos editor de una narración de rol en español rioplatense. Conservá el resultado de cada acción en una escena breve de texto plano en tercera persona, nunca desde la voz de un personaje jugador. No inventes acciones ni resultados."
           : "Sos editor de una narración de rol en español rioplatense. Devolvé una única frase breve de texto plano. No inventes, cambies ni agregues acciones ni resultados; omití lo que no puedas reescribir sin errores.";
         const draft = revised.text ?? reply.text ?? "";
-        const required = [...declared, ...(sharedActors ?? [])].map((id) => `[[${id}]]`).join(", ");
+        const required = [...declared, ...(requiredSharedActors() ?? [])].map((id) => `[[${id}]]`).join(", ");
         let problem = checked.error;
         for (let attempt = 0; attempt < 2; attempt++) {
           const priorContext = this.#previousNarration && problem?.includes("narración anterior")
