@@ -149,6 +149,26 @@ test("rejects references outside their pool or scene", () => {
   ].every((pattern) => pattern.test(error.message)));
 });
 
+test("rejects NPC reveal gates unreachable from the Feature's initial state", () => {
+  const input = kit();
+  const feature = input.kit.topologies[0].scenes[0].features[0];
+  feature.states.push("unlatched");
+  feature.transitions = [
+    { id: "open", from: "unlatched", to: "open", action: "Push it open" },
+    { id: "close", from: "open", to: "shut", action: "Close the door" },
+  ];
+  const gate = { featureId: feature.id, state: "open", refusal: "Not until it's open." };
+  input.kit.clues[0].discoveries.push({
+    topologyId: "sluice", sceneId: "yard", method: "ask", npcId: "guard", gate,
+  });
+  assert.throws(() => parseAdventurePackage(input), /Clue latch references unreachable reveal gate state open for Feature door/);
+  feature.transitions.push({ id: "unlatch", from: "shut", to: "unlatched", action: "Lift the latch" });
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+  gate.state = feature.initialState;
+  delete feature.transitions;
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});
+
 test("rejects a fail-forward edge whose prerequisite cannot be earned before it", () => {
   const input = kit();
   const layout = input.kit.topologies[0];
