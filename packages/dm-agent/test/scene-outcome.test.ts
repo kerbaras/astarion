@@ -1373,6 +1373,34 @@ test("a newer declaration already in the inbox supersedes a skipped declaration 
   assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m3", "m5"]);
 });
 
+test("a late declaration can carry over after the first plan that sees it defers it", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const table = hostedBeats(t, async ({ inputs }) => {
+    if (inputs[0].id === "m1") await gate;
+    return { consumedInputIds: [inputs.at(-1)!.id], intents: [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  try {
+    table.action(ana, "first-ana", "Espero.");
+    table.action(bea, "first-bea", "Escucho.");
+    assert.equal(table.state().phase, "resolving");
+    table.action(ana, "late", "Inspecciono la reja.");
+  } finally {
+    release();
+  }
+  await table.until(({ turn }) => turn === 2);
+  table.action(bea, "second-bea", "Sigo escuchando.");
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.state().submitted, ["hero_1"]);
+  table.action(bea, "third-bea", "Miro el patio.");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen.slice(1).map(({ inputs }) => inputs.map(({ id, carriedOver }) => [id, carriedOver])),
+    [[["m3", undefined], ["m4", undefined]], [["m3", true], ["m5", undefined]]]);
+  assert.deepEqual(table.state().submitted, []);
+});
+
 test("a planner cannot replay a completed feature action on a fresh declaration by the same seat", async (t) => {
   const lift = { id: "light", kind: "interact", actor: "hero_1", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" };
   const table = hostedBeats(t, ({ inputs }) => ({
@@ -1798,7 +1826,7 @@ test("a planner failure retries the same beat without losing messages that arriv
   assert.deepEqual(table.seen[0].inputs, table.seen[1].inputs);
   assert.deepEqual(table.state().submitted, ["hero_1"]);
   await table.until(({ turn }) => turn === 3);
-  assert.deepEqual(table.seen[2].inputs.map(({ id, carriedOver }) => [id, carriedOver]), [["m2", true]]);
+  assert.deepEqual(table.seen[2].inputs.map(({ id, carriedOver }) => [id, carriedOver]), [["m2", undefined]]);
 });
 
 test("a refused interaction names the obstacle in the fiction without exposing planner IDs", (t) => {

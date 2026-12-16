@@ -682,7 +682,8 @@ export class MultiplayerGame {
       if (journal.eligible.every((id) => this.#ready(id))) journal.readyAt = now + explorationQuietMs;
     }
     const priorInbox = this.#inbox;
-    this.#inbox = priorInbox.filter((message) => message.playerId !== playerId || !message.carriedOver);
+    this.#inbox = priorInbox.filter((message) => message.playerId !== playerId
+      || (!message.carriedOver && (message.turn ?? this.#turn) === this.#turn));
     this.#inbox.push({ id: `m${this.#nextMessageId++}`, playerId, text, sceneId: view.sceneId, turn: this.#turn });
     this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
     if (receipt) this.#receipts.set(receipt.key, receipt.input);
@@ -970,7 +971,7 @@ export class MultiplayerGame {
           || (combatBoundary && (message.turn ?? journal.turn) <= journal.turn)) return [];
         const superseded = newerSeats.has(message.playerId);
         newerSeats.add(message.playerId);
-        if (!seen.has(message.id)) return [{ ...message, carriedOver: true }];
+        if (!seen.has(message.id)) return [message];
         if (superseded || message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
         return [{ ...message, carriedOver: true }];
       }).reverse();
