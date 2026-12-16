@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { replay } from "@astarion/engine";
+import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -17,6 +18,7 @@ import { loadDemoKitCampaign } from "../src/text-session.js";
 import { adventureEnding, buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import { planTurn } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
@@ -294,21 +296,9 @@ test("callbacks cannot reopen a sealed deal or change its agreed price", async (
   assert.equal(outcome.scene?.name, "Sala de cadenas");
   for (const earlier of [deal, acknowledgment]) {
     const callback = outcome.callbacks.find(({ ref }) => ref === `callback:${earlier.outcome.beats[0].ref}`);
-    assert.ok(callback, "the earlier deal line is offered as a callback");
-    const draft = (text: string) => ({ ...goodDraft(outcome), callback: { ref: callback.ref, text } });
-    assert.match(checkNarration(outcome, draft(earlier.outcome.beats[0].fact)).join(" "), /trato sellado/,
-      "an absent NPC's old line cannot play as fresh dialogue");
-    assert.match(checkNarration(outcome, draft("El Sereno dice que todavía no hay trato.")).join(" "), /trato sellado/);
-    assert.match(checkNarration(outcome, draft(`${callback.fact} Entregar la espada.`)).join(" "), /trato sellado/);
-    assert.deepEqual(checkNarration(outcome, draft(callback.fact)), []);
-    const { model } = narratorReturning(draft(callback.fact));
-    const events = store.read();
-    const narrated = await narrateTurnOutcome(model, { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
-    assert.equal(narrated.fallback, false);
-    assert.match(narrated.text, /Recuerdan el trato con Sereno\./);
-    assert.doesNotMatch(narrated.text, /Esperar 2 rondas|Probar que el dique aguanta/);
-    assert.doesNotMatch(narrated.text, /Sereno: «/);
+    assert.equal(callback, undefined, "settled deals and acknowledgements are not resurfaced as stock callbacks");
   }
+  assert.ok(!outcome.callbacks.some(({ fact }) => /Recuerdan el trato/u.test(fact)));
 });
 
 test("an introduction and a practical answer use NPC knowledge without revealing a clue", (t) => {
@@ -417,7 +407,7 @@ test("a sealed deal acknowledges acceptance in an authored voice instead of read
   assert.equal(outcome.beats[0].quote, "Bueno. Me quedo acá hasta que pase la ronda; después probamos el dique.");
   assert.doesNotMatch(outcome.beats[0].fact, /Compromiso acordado/);
   const after = play(store, ctx, 3, [{ id: "w", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" }]);
-  assert.ok(after.outcome.callbacks.some(({ fact }) => fact === "Recuerdan el trato con Sereno."));
+  assert.ok(!after.outcome.callbacks.some(({ fact }) => /Recuerdan el trato/u.test(fact)));
 });
 
 test("acknowledging a settled promise does not crowd out opening, delivering and reading its prop", (t) => {
@@ -432,8 +422,9 @@ test("acknowledging a settled promise does not crowd out opening, delivering and
     { id: "read", kind: "talk", actor: "ana", span: "Quiero ver qué dice", npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
   ]);
   assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied", "applied"]);
-  assert.equal(outcome.beats[1].confirmedResult, "Ilse abre el estuche de hierro y se lo entrega a Ana.");
-  assert.deepEqual(outcome.beats[2].disclosures, ["Un pestillo oculto abre la reja"]);
+  assert.ok(!outcome.beats.some(({ fact }) => /Ya está acordado/u.test(fact)));
+  assert.equal(outcome.beats[0].confirmedResult, "Ilse abre el estuche de hierro y se lo entrega a Ana.");
+  assert.deepEqual(outcome.beats[1].disclosures, ["Un pestillo oculto abre la reja"]);
 });
 
 test("the planner can match one player's acceptance with another player's proof from a prior scene", async (t) => {
@@ -1999,4 +1990,169 @@ test("table chatter using paso as a noun next to a feature is not flagged as a d
   });
   assert.equal(calls, 1);
   assert.equal(planned.intents.length, 0);
+});
+
+test("runtime 2 narration respects hero gender in entangle, partyGenders and checkNarration", (t) => {
+  const campaign = loadDemoKitCampaign();
+  campaign.kit.topologies[0].entrySceneId = "camara_del_portal";
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  const init = { ...ctx, actor: "setup" };
+  store.initialize(campaign, 7, init, { topologyId: campaign.kit.topologies[0].id });
+  store.record({ type: "enter_scene", sceneId: "camara_del_portal", cause: { sourceId: "setup" } }, init);
+  store.record({ type: "set_sheet", playerId: "mara", sheet: { ...sheet("mara", "Mara"), gender: "femenino" } }, init);
+  store.record({ type: "set_sheet", playerId: "ivo", sheet: { ...sheet("ivo", "Ivo"), gender: "masculino" } }, init);
+  store.record({ type: "set_sheet", playerId: "noa", sheet: { ...sheet("noa", "Noa"), gender: "neutro" } }, init);
+
+  const syntheticEntangle = (targetId: string, seq: number): CanonEvent => ({
+    seq, sessionId: ctx.sessionId, actor: "dm", rng: [], type: "boss_tactic_used",
+    payload: {
+      actorId: "queen", sceneId: "camara_del_portal",
+      cue: "La Reina Druida apoya el bastón sobre la runa partida.",
+      tactic: "Las raíces se tensan e inmovilizan la zona.",
+      effect: { kind: "entangle", targetId },
+    },
+  });
+  const base = store.read();
+  const state = replay(base, d20Ruleset);
+  const execFor = (seq: number): PlanExecutionResult => ({
+    plan: { runId: "run_1", turn: 1, sequence: base.at(-1)!.seq, inputs: [], intents: [] },
+    results: [], committedSeqs: [seq], combatSeqs: [seq], directorSeqs: [],
+  });
+
+  const maraOutcome = buildSceneOutcome({ events: [...base, syntheticEntangle("mara", 90)], state, sessionId: ctx.sessionId, execution: execFor(90), delivered: [] });
+  assert.match(maraOutcome.beats[0].fact, /Mara queda en el suelo, enredada en las raíces/u);
+  assert.doesNotMatch(maraOutcome.beats[0].fact, /enredado/u);
+  assert.deepEqual(maraOutcome.partyGenders, { Mara: "femenino", Ivo: "masculino", Noa: "neutro" });
+
+  const ivoOutcome = buildSceneOutcome({ events: [...base, syntheticEntangle("ivo", 91)], state, sessionId: ctx.sessionId, execution: execFor(91), delivered: [] });
+  assert.match(ivoOutcome.beats[0].fact, /Ivo queda en el suelo, enredado en las raíces/u);
+
+  const noaOutcome = buildSceneOutcome({ events: [...base, syntheticEntangle("noa", 92)], state, sessionId: ctx.sessionId, execution: execFor(92), delivered: [] });
+  assert.match(noaOutcome.beats[0].fact, /Noa queda en el suelo entre las raíces/u);
+
+  const dodgeOutcome = buildSceneOutcome({
+    events: [...base, {
+      seq: 93, sessionId: ctx.sessionId, actor: "dm", rng: [], type: "rule_resolved",
+      payload: { action: "dodge", args: { actorId: "mara" }, outcome: { kind: "dodged", actorId: "mara" } },
+    }],
+    state, sessionId: ctx.sessionId, execution: execFor(93), delivered: [],
+  });
+  assert.match(dodgeOutcome.beats[0].fact, /^Mara /u);
+  const wrongGender = { ...goodDraft(dodgeOutcome), beats: [{ ref: dodgeOutcome.beats[0].ref, text: "Mara adopta una postura defensiva, listo para esquivar." }] };
+  assert.notEqual(checkNarration(dodgeOutcome, wrongGender).length, 0);
+  const rightGender = { ...goodDraft(dodgeOutcome), beats: [{ ref: dodgeOutcome.beats[0].ref, text: "Mara adopta una postura defensiva, lista para esquivar." }] };
+  assert.deepEqual(checkNarration(dodgeOutcome, rightGender), []);
+});
+
+test("off-turn combat support is rejected as timing without phantom paralysis, and dodge names the hero", (t) => {
+  const campaign = loadDemoKitCampaign();
+  campaign.kit.topologies[0].entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "atk", kind: "attack", actor: "ana", span: "Ataco a la Reina Druida", targetId: "queen" },
+    { id: "supB", kind: "support", actor: "bea", span: "Me quedo cerca de Ana", supportAction: "guard", targetId: "ana" },
+    { id: "supC", kind: "support", actor: "cai", span: "Me quedo cerca de Ana", supportAction: "guard", targetId: "ana" },
+  ]);
+  const offTurn = execution.results.find(({ intentId, status }) => intentId.startsWith("sup") && status === "rejected");
+  assert.ok(offTurn, "at least one off-turn support is rejected");
+  assert.equal(offTurn?.rejection?.code, "invalid_timing");
+  assert.doesNotMatch(renderSceneOutcome(outcome), /cuerpo.*no.*responde/iu);
+
+  const combat = replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.combat;
+  assert.ok(combat?.actor);
+  const activeActor = combat!.actor;
+  const dodgeTurn = play(store, ctx, 2, [
+    { id: "def", kind: "defend", actor: activeActor, span: "Uso Esquivar" },
+  ]);
+  assert.equal(dodgeTurn.execution.results[0].status, "applied");
+  const activeName = replay(store.read(), d20Ruleset).party.get(activeActor)?.sheet.name as string;
+  assert.ok(dodgeTurn.outcome.beats.some(({ fact }) => fact.includes(activeName) && /esquivar/iu.test(fact)),
+    `expected named dodge beat for ${activeName}, got ${JSON.stringify(dodgeTurn.outcome.beats)}`);
+});
+
+test("stock cues (Ya está acordado, spotlight cue, Recuerdan el trato) do not appear in runtime 2 outcomes", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs[1].offers.push({ id: "show", terms: "Te muestro el pestillo", cost: "No toques las ramas" });
+  campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const { store, ctx } = setup(t, campaign);
+  play(store, ctx, 1, [{ id: "deal", kind: "talk", actor: "ana", span: "Acepto", npcId: "herbalist", dialogueKind: "deal", offerId: "show" }]);
+
+  // Redundant acknowledge alongside substantive action by same NPC is suppressed completely
+  const combined = play(store, ctx, 2, [
+    { id: "ack", kind: "talk", actor: "ana", span: "Como quedamos", npcId: "herbalist", dialogueKind: "acknowledge", offerId: "show" },
+    { id: "hand", kind: "handoff", actor: "ana", span: "Pasame el estuche", clueId: "latch", fromId: "herbalist", targetId: "ana" },
+  ]);
+  assert.doesNotMatch(renderSceneOutcome(combined.outcome), /Ya está acordado/u);
+
+  // Standalone acknowledge never uses literal "Ya está acordado"
+  const soloAck = play(store, ctx, 3, [
+    { id: "ack2", kind: "talk", actor: "ana", span: "¿Sigue en pie?", npcId: "herbalist", dialogueKind: "acknowledge", offerId: "show" },
+  ]);
+  assert.doesNotMatch(renderSceneOutcome(soloAck.outcome), /Ya está acordado/u);
+
+  // Travel turn: no "Recuerdan el trato" callback, and exploration_turn_completed folds invitedId into invitation instead of spotlight beat
+  const travel = play(store, ctx, 4, [
+    { id: "w1", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" },
+  ]);
+  assert.ok(!travel.outcome.callbacks.some(({ fact }) => /Recuerdan el trato/u.test(fact)));
+
+  const directorEvent = store.record({
+    type: "complete_exploration_turn", sceneId: "inside", turn: 5, seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [],
+  }, ctx);
+  assert.equal(directorEvent.type, "exploration_turn_completed");
+  assert.ok(directorEvent.payload.invitedId);
+  const events = store.read();
+  const invitedOutcome = buildSceneOutcome({
+    events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+    execution: { plan: plan(store, 5, []), results: [], committedSeqs: [directorEvent.seq], combatSeqs: [], directorSeqs: [directorEvent.seq] },
+    delivered: [],
+  });
+  assert.ok(!invitedOutcome.beats.some(({ fact }) => /La escena se vuelve hacia|La atención se vuelve hacia/iu.test(fact)));
+  assert.equal(invitedOutcome.invitation?.addressedTo, "Bea");
+  const stockSpotlight = { ...goodDraft(invitedOutcome), invitation: "La atención se vuelve hacia Bea. ¿Qué hacés?" };
+  assert.notEqual(checkNarration(invitedOutcome, stockSpotlight).length, 0);
+});
+
+test("Lucho updates his agenda after handing off the sealed tube to Mireya and does not resurface the old goal", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const flooded = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  const init = { ...ctx, actor: "setup" };
+  store.initialize(campaign, 1, init, { topologyId: flooded.id });
+  store.record({ type: "enter_scene", sceneId: flooded.entrySceneId, cause: { sourceId: "setup" } }, init);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Ana") }, init);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: sheet("bea", "Bea") }, init);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: sheet("cai", "Caio") }, init);
+  // Move from crossroads to boveda_de_raices with Lucho escorting
+  play(store, ctx, 1, [
+    { id: "d1", kind: "talk", actor: "ana", span: "Te cubrimos hasta la Bóveda", npcId: "mensajero", dialogueKind: "deal", offerId: "paso_del_mensajero", escort: true },
+  ]);
+  play(store, ctx, 2, [
+    { id: "w1", kind: "travel", actor: "ana", span: "Vamos a la Bóveda", routeId: "escoltar_mensajero" },
+    { id: "w2", kind: "travel", actor: "bea", span: "Voy", routeId: "escoltar_mensajero" },
+    { id: "w3", kind: "travel", actor: "cai", span: "Voy", routeId: "escoltar_mensajero" },
+  ]);
+  // Before handoff: Lucho mentions delivering the tube
+  const before = play(store, ctx, 3, [
+    { id: "a0", kind: "talk", actor: "ana", span: "¿Qué buscás, Lucho?", npcId: "mensajero", dialogueKind: "agenda" },
+  ]);
+  assert.match(before.outcome.beats[0].fact, /Entregar el tubo sellado/iu);
+
+  // Handoff to Mireya
+  const handoff = play(store, ctx, 4, [
+    { id: "h1", kind: "handoff", actor: "ana", span: "Lucho, entregale el tubo a Mireya", clueId: "carta_de_contencion", fromId: "mensajero", targetId: "vigia" },
+  ]);
+  assert.equal(handoff.execution.results[0].status, "applied");
+
+  // After handoff: Lucho's agenda no longer says to deliver the tube, and the old agenda is not offered as a callback
+  const after = play(store, ctx, 5, [
+    { id: "a1", kind: "talk", actor: "ana", span: "Lucho, quedate cerca", npcId: "mensajero", dialogueKind: "agenda" },
+  ]);
+  assert.doesNotMatch(after.outcome.beats[0].fact, /Entregar el tubo/iu);
+  assert.match(after.outcome.beats[0].fact, /salir vivo|Mireya ya tiene/iu);
+  assert.ok(!after.outcome.callbacks.some(({ fact }) => /Entregar el tubo/iu.test(fact)));
 });

@@ -167,6 +167,14 @@ export function npcInScene(world: SceneWorld, sessionId: string, sceneId: string
   return present ? npc : undefined;
 }
 
+export function effectiveNpcWant(world: SceneWorld, sessionId: string, npc: NpcState): string {
+  if (!npc.wantAfterHandoff) return npc.want;
+  const handedOff = [...world.clues.values()].some((clue) =>
+    clue.definition.prop?.holderNpcId === npc.id
+    && (clue.handoffs?.some((entry) => entry.sessionId === sessionId && entry.fromId === npc.id) ?? false));
+  return handedOff ? npc.wantAfterHandoff : npc.want;
+}
+
 export function escortedNpcs(world: SceneWorld, sessionId: string, throughSeq = Infinity) {
   return [...world.npcs.values()].filter((npc) => npcLocation(npc, sessionId, throughSeq)?.kind === "party");
 }
@@ -205,7 +213,7 @@ export function projectScene(state: Projection, sessionId: string) {
       const npc = npcInScene(world, sessionId, scene.definition.id, id);
       if (!npc) return [];
       const { relocations: _, ...visible } = npc;
-      return [[id, { ...visible, escorting: npcLocation(npc, sessionId)?.kind === "party",
+      return [[id, { ...visible, want: effectiveNpcWant(world, sessionId, npc), escorting: npcLocation(npc, sessionId)?.kind === "party",
         utterances: npc.utterances.filter((entry) => entry.sceneId === sceneId && entry.sessionId === sessionId) }] as const];
     })),
     clues: new Map([...world.clues.values()].flatMap(({ definition, discoveries }) => {
@@ -286,7 +294,7 @@ export function resolveNpcDialogue(
     return { gist: "No sé lo suficiente de eso para contestarte.", disclosures: [] };
   }
   if (response.kind === "agenda") {
-    return { gist: npc.want, disclosures: [] };
+    return { gist: effectiveNpcWant(world, sessionId, npc), disclosures: [] };
   }
   if (response.kind === "fear") {
     return { gist: npc.fear, disclosures: [] };

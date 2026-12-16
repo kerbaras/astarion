@@ -58,7 +58,7 @@ export const kitTopologySchema = z.strictObject({
   ...identified, entrySceneId: idSchema, scenes: z.array(sceneSchema).min(1), routes: z.array(routeSchema),
 });
 const npcSchema = z.strictObject({
-  ...named, archetype: text, want: text, fear: text, boundary: text, voice: text,
+  ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,
   introduction: text.optional(),
   answers: z.array(z.strictObject({ ...identified, topic: text, line: text })).optional(),
   offers: z.array(z.strictObject({ ...identified, terms: text, cost: text, seal: text.optional(), sealAction: text.optional() })),

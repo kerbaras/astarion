@@ -612,6 +612,7 @@
         "introduction": "Lucho. Soy el mensajero, che.",
         "archetype": "Correo nervioso",
         "want": "Entregar el tubo sellado de corteza y salir vivo de la hondonada.",
+        "wantAfterHandoff": "Salir vivo de la hondonada ahora que Mireya ya tiene el tubo sellado.",
         "fear": "Quedar atrapado entre la crecida y una patrulla que lo tome por traidor.",
         "boundary": "No pelea en primera línea ni suelta la carta sin garantía de paso.",
         "voice": "Rápido y entrecortado; mira por encima del hombro y usa voseo apurado.",

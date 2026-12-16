@@ -1,4 +1,4 @@
-import { escortedNpcs, isCheckSuccessTransition, objectiveOutcome, projectScene, replay } from "@astarion/engine";
+import { effectiveNpcWant, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, projectScene, replay } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -33,11 +33,12 @@ export type PrivatePayoff = { text: string; recipients: readonly string[] };
 export type SceneOutcome = {
   scene: { name: string; question: string; frame?: string } | null;
   party: string[];
+  partyGenders?: Record<string, "masculino" | "femenino" | "neutro">;
   beats: OutcomeBeat[];
   motifs: { id: string; text: string }[];
   recentImagery: string[];
   callbacks: Pick<OutcomeBeat, "ref" | "fact" | "settled">[];
-  invitation: { question: string; choices: string[] } | null;
+  invitation: { question: string; choices: string[]; addressedTo?: string } | null;
 };
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[] };
 
@@ -116,20 +117,21 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const { gist, disclosures, recipients, response } = event.payload;
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
       if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell" || response?.kind === "offer"
+        || response?.kind === "deal" || response?.kind === "acknowledge"
+        || (response?.kind === "agenda" && world && gist !== effectiveNpcWant(world, sessionId, npc))
         || (response?.kind === "refusal" && response.reason === "unknown"))) return undefined;
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
       if (response?.kind === "deal" || response?.kind === "acknowledge") {
         const offer = npc.offers.find(({ id }) => id === response.offerId);
-        if (mode === "recall") {
-          return beat(`Recuerdan el trato con ${npc.name}`, { settled: true });
-        }
         const joined = npc.relocations?.some(({ seq, sessionId: id, location }) =>
           seq === event.seq && id === sessionId && location.kind === "party");
-        const agreement = response.kind === "deal" ? "Trato hecho." : "Ya está acordado.";
-        const quote = (response.kind === "deal" ? offer?.seal ?? agreement : agreement) + (joined ? " Voy con ustedes." : "");
+        const quote = (response.kind === "deal"
+          ? offer?.seal ?? "Trato hecho."
+          : offer?.seal ?? "Seguimos como quedamos.") + (joined ? " Voy con ustedes." : "");
         const fact = `${npc.name}: «${quote}»`;
         return {
-          kind: "utterance", fact, numbers: numbersIn(fact), quote, settled: true,
+          kind: "utterance", fact, numbers: numbersIn(fact), quote,
+          ...(response.kind === "deal" && { settled: true as const }),
           npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice },
         };
       }
@@ -209,14 +211,21 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       return undefined;
     case "boss_tactic_used": {
       const { actorId, sceneId, cue, tactic, effect } = event.payload;
+      const sheets = projectCharacterSheets(state);
       const consequence = {
-        entangle: (target: string) => `${target} queda en el suelo, enredado en las raíces`,
-        push: (target: string) => `${target} queda lejos, fuera del cuerpo a cuerpo`,
-        frighten: (target: string) => `${target} queda bajo el efecto de miedo`,
+        entangle: (targetId: string) => {
+          const target = nameOf(targetId);
+          const gender = sheets.get(targetId)?.gender;
+          if (gender === "femenino") return `${target} queda en el suelo, enredada en las raíces`;
+          if (gender === "neutro") return `${target} queda en el suelo entre las raíces`;
+          return `${target} queda en el suelo, enredado en las raíces`;
+        },
+        push: (targetId: string) => `${nameOf(targetId)} queda lejos, fuera del cuerpo a cuerpo`,
+        frighten: (targetId: string) => `${nameOf(targetId)} queda bajo el efecto de miedo`,
       };
       const result = effect.kind === "advance_clock"
         ? `Avanza ${sceneDef(sceneId)?.clocks?.find(({ id }) => id === effect.clockId)?.name ?? effect.clockId}`
-        : consequence[effect.kind](nameOf(effect.targetId));
+        : consequence[effect.kind](effect.targetId);
       return beat(`${nameOf(actorId)}: ${sentence(cue)} ${sentence(tactic)} ${result}`, { requiredText: result });
     }
     case "xp_granted":
@@ -229,10 +238,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       return beat(fact, { requiredText: fact });
     }
     case "exploration_turn_completed": {
-      const { sceneId, invitedId } = event.payload;
+      const { sceneId } = event.payload;
       const cue = world?.scenes.get(sceneId)?.pressureCues.find(({ triggeredBy }) => triggeredBy.seq === event.seq)?.cue;
-      const facts = [...cue ? [cue] : [], ...invitedId ? [`La escena se vuelve hacia ${nameOf(invitedId)}`] : []];
-      return facts.length ? beat(facts.map(sentence).join(" ")) : undefined;
+      return cue ? beat(sentence(cue)) : undefined;
     }
     case "rule_resolved": {
       const outcome = event.payload.outcome as Record<string, unknown>;
@@ -251,6 +259,8 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       } else if (outcome.kind === "attack_resolved") {
         const target = nameOf(String(outcome.targetId));
         fact = `${nameOf(String(outcome.attackerId))} ${outcome.hit ? "impacta a" : "falla contra"} ${target} (${Number(outcome.total)} contra defensa ${Number(outcome.targetDef)}${outcome.hit ? `, ${Number(outcome.damage)} de daño` : ""})${outcome.targetDowned ? `; ${target} cae` : ""}`;
+      } else if (outcome.kind === "dodged") {
+        fact = `${nameOf(String(outcome.actorId ?? event.actor))} adopta postura defensiva para esquivar`;
       }
       if (!fact) return undefined;
       return { kind: "event", fact: sentence(fact), numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])] };
@@ -474,7 +484,7 @@ const REFUSALS: Record<IntentRejection["code"], string> = {
   out_of_range: "el objetivo queda fuera de alcance",
   invalid_target: "ese objetivo no está al alcance en esta escena",
   invalid_source: "no hay con qué hacerlo",
-  invalid_actor: "el cuerpo no responde para eso",
+  invalid_actor: "no puede hacerlo en este momento",
   invalid_timing: "todavía no es su momento",
   combat_restriction: "el momento no da para eso",
   route_unavailable: "por ahí no hay paso",
@@ -525,12 +535,19 @@ export function buildSceneOutcome(params: {
   });
   const intents = new Map(execution.plan.intents.map((intent) => [intent.id, intent]));
   const answers = new Map<string, Set<string>>();
+  const substantiveNpcs = new Set<string>();
   for (const result of execution.results) {
     if (result.status !== "applied") continue;
     for (const seq of result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]) {
       const event = bySeq.get(seq);
+      if (event?.type === "clue_handed_off") {
+        substantiveNpcs.add(event.payload.fromId);
+        substantiveNpcs.add(event.payload.toId);
+        continue;
+      }
       if (event?.type !== "npc_utterance") continue;
       const { npcId, response } = event.payload;
+      if (response?.kind !== "acknowledge") substantiveNpcs.add(npcId);
       if (response?.kind !== "answer" && response?.kind !== "known" && response?.kind !== "identity"
         && response?.kind !== "agenda" && response?.kind !== "fear") continue;
       const questions = answers.get(npcId) ?? new Set<string>();
@@ -576,7 +593,9 @@ export function buildSceneOutcome(params: {
       const event = bySeq.get(seq);
       if (event && !told.has(seq)) {
         const utterance = event.type === "npc_utterance" ? event.payload : undefined;
-        if (utterance?.response?.kind === "refusal" && utterance.response.reason === "unknown") {
+        if (utterance?.response?.kind === "acknowledge" && substantiveNpcs.has(utterance.npcId)) {
+          suppressed = true;
+        } else if (utterance?.response?.kind === "refusal" && utterance.response.reason === "unknown") {
           const intent = intents.get(result.intentId);
           const span = intent?.span;
           const question = span && (intent?.dialogueKind === "refusal_unknown" || /¿[^¿?]+\?/u.test(span))
@@ -632,15 +651,24 @@ export function buildSceneOutcome(params: {
   const scene = projectScene(state, sessionId);
   const exclude = new Set([...delivered, ...beats.map(({ ref }) => ref)]);
   const first = Math.min(...told);
+  const sheets = [...projectCharacterSheets(state).values()];
+  const partyGenders = Object.fromEntries(sheets.flatMap(({ name, gender }) => gender ? [[name, gender] as const] : []));
+  const invitedId = [...execution.directorSeqs ?? [], ...execution.committedSeqs]
+    .map((seq) => bySeq.get(seq))
+    .find((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
+      event?.type === "exploration_turn_completed" && Boolean(event.payload.invitedId))
+    ?.payload.invitedId;
+  const baseInvitation = execution.pendingRoll ? null : departureInvitation(execution, state, nameOf)
+    ?? (execution.plan.clarification ? null : invitationFor(state, sessionId));
   return {
     scene: scene ? { name: scene.name, question: scene.question, ...(scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
-    party: [...projectCharacterSheets(state).values()].map(({ name }) => name),
+    party: sheets.map(({ name }) => name),
+    ...(Object.keys(partyGenders).length && { partyGenders }),
     beats,
     ...offerMotifs(state, scene?.terminal ? undefined : scene?.regionId, delivered),
     callbacks: scene?.terminal ? [] : callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
-    invitation: execution.pendingRoll ? null : departureInvitation(execution, state, nameOf)
-      ?? (execution.plan.clarification ? null : invitationFor(state, sessionId)),
+    invitation: baseInvitation ? { ...baseInvitation, ...(invitedId && { addressedTo: nameOf(invitedId) }) } : null,
   };
 }
 
@@ -733,6 +761,10 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (beat.kind === "utterance" && !dialogueMark.test(text)) problems.push(`${ref}: falta la réplica de ${beat.npc?.name} entre «»`);
     checkSettledText(beat, text);
     if (beat.kind !== "utterance" && dialogueMark.test(text)) problems.push(`${ref}: diálogo que no figura en el outcome`);
+    if (beat.kind === "rejected" && /\bel cuerpo\b[^.!?]{0,25}\bno (?:le )?responde\b/iu.test(text)
+      && !/\bel cuerpo\b[^.!?]{0,25}\bno (?:le )?responde\b/iu.test(beat.fact)) {
+      problems.push(`${ref}: no describas parálisis ni «el cuerpo no responde» para un rechazo de turno o acción`);
+    }
   }
   if (draft.ambience && !outcome.motifs.some(({ id }) => id === draft.ambience!.motifId)) problems.push(`Motivo no ofrecido: ${draft.ambience.motifId}`);
   const callback = draft.callback && outcome.callbacks.find(({ ref }) => ref === draft.callback!.ref);
@@ -744,6 +776,25 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
   for (const [label, text] of [["ambience", draft.ambience?.text], ["callback", draft.callback?.text], ["invitation", draft.invitation]] as const) {
     if (text && !(label === "callback" && callback?.settled) && numbersIn(text).length) problems.push(`${label}: sin cifras fuera de los resultados`);
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
+  }
+  const allTexts = [draft.ambience?.text, ...draft.beats.map(({ text }) => text), draft.callback?.text, draft.invitation].filter((t): t is string => Boolean(t));
+  for (const text of allTexts) {
+    if (/\bya est[aá] acordado\b/iu.test(text)) problems.push("Evitá la muletilla «Ya está acordado»");
+    if (/\bla (?:escena|atenci[oó]n) se vuelve hacia\b/iu.test(text)) problems.push("Evitá la muletilla mecánica «La atención/escena se vuelve hacia…»");
+  }
+  if (outcome.partyGenders) {
+    const feminine = Object.entries(outcome.partyGenders).filter(([, g]) => g === "femenino").map(([name]) => name);
+    const masculine = Object.entries(outcome.partyGenders).filter(([, g]) => g === "masculino").map(([name]) => name);
+    const mascAdj = /(?:,\s*|\b(?:queda|quede|est[aá]|est[eé]|cae|caiga|sigue|siga|parece|sale|vuelve)\s+(?:[^.!?]{0,20}\s+)?)\b(listo|enredado|derribado|aturdido|herido|ca[ií]do|preparado|atrapado)\b/iu;
+    for (const text of allTexts) {
+      for (const part of text.split(/[.!?]+/u)) {
+        for (const name of feminine) {
+          if (!part.includes(name) || masculine.some((other) => part.includes(other))) continue;
+          const bad = mascAdj.exec(part);
+          if (bad) problems.push(`Concordancia de género: ${name} es femenino, no uses «${bad[1]}»`);
+        }
+      }
+    }
   }
   const beatProse = draft.beats.map(({ ref, text }) => {
     const beat = outcome.beats.find((candidate) => candidate.ref === ref);
@@ -769,10 +820,11 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
 - Tiradas: si el fact trae «total contra CD», decí de quién es la tirada, el número y si alcanza. Los cambios vienen en sus propios beats; contá cada consecuencia solo en su beat, no la adelantes en la tirada ni la repitas después.
-- rejected: una sola oración en la ficción para todos los nombrados (ya vienen agrupados). Si hay una alternativa pertinente en alternatives, podés mencionarla sin asumir que la eligieron; si no hay, no inventes otra acción. Nunca menciones reglas, pasos ni planes. pending: nombrá la tirada pendiente.
+- rejected: una sola oración en la ficción para todos los nombrados (ya vienen agrupados). Si hay una alternativa pertinente en alternatives, podés mencionarla sin asumir que la eligieron; si no hay, no inventes otra acción. Si un personaje sano no puede actuar por turno o alcance, nunca describas parálisis ni que «el cuerpo no le responde». Nunca menciones reglas, pasos ni planes. pending: nombrá la tirada pendiente.
+- Género gramatical: respetá outcome.partyGenders para concordar adjetivos y participios de cada personaje (femenino: «lista», «enredada»; masculino: «listo», «enredado»; neutro: formulaciones sin marca de género).
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
 - callback: recordá uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null. El fact de un callback settled ya está contado como recuerdo, no como diálogo actual. Para los demás, usá una sola oración.
-- invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices; si es null, null.
+- invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices (si trae addressedTo, dirigila naturalmente a esa persona sin usar fórmulas mecánicas como «La atención se vuelve hacia…» ni «La escena se vuelve hacia…»); si es null, null.
 Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 
 function draftFrom(reply: Reply): unknown {

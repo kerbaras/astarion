@@ -733,8 +733,10 @@ function adjudicateIntent(
       const actor = sheets.get(intent.actor);
       const support = intent.supportAction;
       if (!support) return { result: reject(intent, "invalid_source", "Indicá cómo querés apoyar.", state, sessionId) };
-      if (!scene || !actor || actor.hp <= 0 || actor.caido || actor.conditions.some(({ kind }) => kind === "aturdido")
-        || (combat && combat.actor !== intent.actor)) {
+      if (combat && combat.actor !== intent.actor) {
+        return { result: reject(intent, "invalid_timing", "Todavía no es tu turno en el combate.", state, sessionId) };
+      }
+      if (!scene || !actor || actor.hp <= 0 || actor.caido || actor.conditions.some(({ kind }) => kind === "aturdido")) {
         return { result: reject(intent, "invalid_actor", "El personaje no puede tomar esa postura ahora.", state, sessionId) };
       }
       const ally = intent.targetId && intent.targetId !== actor.id ? sheets.get(intent.targetId) : undefined;
@@ -1032,6 +1034,7 @@ function adjudicateIntent(
           ? undefined
           : [...npc.utterances].reverse().find((entry) => entry.response && heard(entry.seq)
               && responseKey(entry.response) === responseKey(response)
+              && (response.kind !== "agenda" || entry.gist === npc.want)
               && recipients.every((id) => entry.recipients.includes(id)));
         if (earlier) {
           return {
@@ -1074,7 +1077,10 @@ function adjudicateIntent(
       case "check_condition": {
         const actor = sheets.get(intent.actor);
         const ally = intent.targetId !== intent.actor && sheets.get(intent.targetId ?? "");
-        if (!scene || !actor || actor.hp <= 0 || actor.caido || (combat && combat.actor !== actor.id)) {
+        if (combat && combat.actor !== intent.actor) {
+          return { result: reject(intent, "invalid_timing", "Todavía no es tu turno en el combate.", state, sessionId) };
+        }
+        if (!scene || !actor || actor.hp <= 0 || actor.caido) {
           return { result: reject(intent, "invalid_actor", "No podés acercarte a revisar a nadie ahora.", state, sessionId) };
         }
         if (!ally || session?.escapePositions?.has(ally.id)) {
@@ -1351,7 +1357,7 @@ function adjudicateIntent(
             actor: intent.actor,
             status: "applied",
             eventSeqs: [event.seq],
-            summary: summarizeRuleOutcome(event),
+            summary: `${hero.name} adopta postura defensiva para esquivar.`,
             spentAction: true,
           },
         };

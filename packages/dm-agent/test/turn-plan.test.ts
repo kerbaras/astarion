@@ -2256,8 +2256,8 @@ test("NPCs acknowledge a commitment and honor it after a scene change instead of
   assert.deepEqual(utterances(store).map(({ payload }) => payload.response), [
     { kind: "offer", offerId: "proof" }, { kind: "deal", offerId: "proof" }, { kind: "acknowledge", offerId: "proof" },
   ]);
-  assert.match(outcome(followUp).beats[0].quote ?? "", /ya está acordado/i);
-  assert.doesNotMatch(outcome(followUp).beats[0].fact, /Esperar inspección/);
+  assert.match(outcome(followUp).beats[0].quote ?? "", /seguimos como quedamos/i);
+  assert.doesNotMatch(outcome(followUp).beats[0].fact, /ya está acordado|Esperar inspección/i);
 });
 
 test("an agreed escort is shown in arrival narration and remains available to the next planner and dialogue", (t) => {
