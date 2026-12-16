@@ -354,7 +354,7 @@ test("scene continuity compacts older public narration and intentions, without t
       { afterNarration: 6, afterRoll: 21, playerId: "ana", text: long },
     ],
     rolls: [{ seq: 19, text: "Tirada del patio" }, { seq: 22, text: "Tirada de la sala" }],
-  }, []);
+  }, () => true);
   assert.ok(Array.isArray(context.previousScenesSummary));
   assert.equal(context.previousScenesSummary.length, 5);
   assert.doesNotMatch(JSON.stringify(context.previousScenesSummary), new RegExp(early));
@@ -391,6 +391,7 @@ test("hosted scene compaction runs in the background, persists across resume and
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "game.sqlite");
   const campaign = checkKit();
+  campaign.kit.npcs.push({ ...campaign.kit.npcs[2], id: "hidden_ana", name: "Ana, la Desconocida" });
   const { scenes, routes } = campaign.kit.topologies[0];
   const outlet = scenes[2];
   scenes.push({ ...outlet, id: "valley", name: "Valle", y: -3 });
@@ -398,7 +399,8 @@ test("hosted scene compaction runs in the background, persists across resume and
   routes.push({ id: "valley_path", from: outlet.id, to: "valley", method: "travel", requires: [] });
   const summary = "Ana revisó la reja; el grupo quiso cruzar a la sala de cadenas para buscar una salida.";
   const compactions: { previous: string; messages: { speaker: string; text: string }[]; rolls: string[] }[] = [];
-  const contexts: { previousScenesSummary: unknown; currentSceneRolls: string[] }[] = [];
+  const contexts: { previousScenesSummary: unknown; currentSceneMessages: { speaker: string; text: string }[];
+    currentSceneRolls: string[] }[] = [];
   let finishFirst!: (text: string) => void;
   const firstResult = new Promise<string>((resolve) => { finishFirst = resolve; });
   const model: DmModel = {
@@ -459,7 +461,7 @@ test("hosted scene compaction runs in the background, persists across resume and
     assert.equal(state().turn, turn + 1);
     return state();
   };
-  await beat(1, "Reviso la puerta", `¿Reina Ceniza? ¿${SECRET}?`);
+  await beat(1, "Reviso la puerta", `¿Reina Ceniza? ¿${SECRET}? ¿Ana, la Desconocida?`);
   const arrived = await beat(2, "Voy a la sala de cadenas para buscar una salida.", "Voy con Ana a la sala de cadenas.");
   assert.equal(arrived.sceneId, "inside");
   assert.equal(compactions.length, 1);
@@ -470,12 +472,18 @@ test("hosted scene compaction runs in the background, persists across resume and
   }, { narrator: true, compaction: true }, "both prompts include the table's initiative label");
   const compactionInput = JSON.stringify(compactions[0]);
   assert.match(compactionInput, /para buscar una salida/);
+  assert.match(compactionInput, /Voy con Ana a la sala de cadenas/);
   assert.match(compactionInput, /Ana · Prueba de PER/);
+  const declaration = { speaker: "Ana", text: "Reviso la puerta" };
+  assert.deepEqual(contexts[0].currentSceneMessages.find(({ text }) => text === declaration.text), declaration);
+  assert.deepEqual(compactions[0].messages.find(({ text }) => text === declaration.text), declaration);
+  assert.ok(contexts[0].currentSceneRolls.some((text) => text.includes("Ana · Prueba de PER")));
   const arrival = arrived.narration.find(({ turn, kind, text }) => turn === 2 && kind === "dm" && /Sala de cadenas/i.test(text));
   assert.ok(arrival);
   assert.ok(compactions[0].messages.some(({ speaker, text }) => speaker === "DM" && text === arrival.text),
     "compaction includes the public arrival");
   assert.doesNotMatch(compactionInput, /Reina Ceniza|La reina duerme bajo el dique|Una carta sellada/);
+  assert.doesNotMatch(JSON.stringify([contexts[0], compactions[0]]), /Ana, la Desconocida/);
 
   await beat(3, "Escucho las cadenas.", "Me quedo a esperar.");
   assert.ok(Array.isArray(contexts.at(-1)?.previousScenesSummary), "a pending summary must not delay the next beat");

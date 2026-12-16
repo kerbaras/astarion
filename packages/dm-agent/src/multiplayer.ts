@@ -1147,7 +1147,6 @@ export class MultiplayerGame {
         const previous = this.#sceneCompaction?.summary;
         const enteredAt = previous?.through ?? visits[0].entered.seq;
         const knowledge = tableKnowledge(state, this.id);
-        const withheld = [...knowledge.withheldNames, ...knowledge.hiddenTerms, ...knowledge.privateClueFacts];
         const table = this.#view(events, state);
         const visible = buildNarrationContext({
           enteredAt,
@@ -1155,10 +1154,10 @@ export class MultiplayerGame {
           players: this.#actions,
           rolls: this.#publicRollResults(events, enteredAt - 1, table, knowledge),
           names: new Map(table.party.map(({ id, name }) => [id, name])),
-        }, withheld, through);
-        const text = await compactScene(this.#model, previous?.text, visible, withheld);
+        }, knowledge.isPublicTranscriptText, through);
+        const text = await compactScene(this.#model, previous?.text, visible, knowledge.isPublicTranscriptText);
         const latest = tableKnowledge(replay(this.#store.read()), this.id);
-        const safe = safeSummary(text, [...latest.withheldNames, ...latest.hiddenTerms, ...latest.privateClueFacts]);
+        const safe = safeSummary(text, latest.isPublicTranscriptText);
         this.#sceneCompaction = { attemptedThrough: through, summary: safe ? { through, text: safe } : previous };
         this.#db.prepare("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.sceneCompaction', json(?)) WHERE id = 1")
           .run(JSON.stringify(this.#sceneCompaction));
