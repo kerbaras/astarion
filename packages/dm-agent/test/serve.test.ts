@@ -914,6 +914,7 @@ test("seed 44: the hosted table hands off to Mira once even when the narrator ad
     ["es tu turno, mira.", undefined],
     ["el aire se enfría.\n\nle toca a [[hero_3]].", "El aire se enfría."],
     ["le toca a la cuerda soportar todo el peso.", "Le toca a la cuerda soportar todo el peso."],
+    ["¿listos? [[hero_3]], es tu turno.", undefined],
   ] as const;
   let prose = "";
   const { create } = await setup(t, {

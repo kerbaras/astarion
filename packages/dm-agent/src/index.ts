@@ -134,6 +134,7 @@ const directTurnHandoff = new RegExp(
 
 function withoutTurnPrompts(text: string) {
   return text.replace(/¿[^?]*\?/gu, "")
+    .trimStart()
     .replace(/(?:^|(?<=[.!?])\s+)[^.!?]*\?/gu, "")
     .replace(directTurnHandoff, "")
     .replace(/(?:^|(?<=[.!?])\s+)es el turno de\b[^.!?]*[.!]?/giu, "").trim();
