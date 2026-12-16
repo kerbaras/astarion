@@ -326,3 +326,23 @@ test("failure cannot hand retaliation to a different enemy when the selected ene
   assert.deepEqual(resolved.rng, []);
   assert.throws(() => game.record(attack("ana", "fast")), /No combat actions remaining/);
 });
+
+test("a returning enemy uses its new initiative sheet for Huir in the same scene", () => {
+  const game = fight({ engaged: [enemy("guard", 2, 15)] });
+  game.record({ type: "end_combat", reason: "ended" });
+  const guard = enemy("guard", 2, 23);
+  game.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "guard", agi: guard.agi, isPlayer: false, monster: guard },
+    { id: "ana", agi: game.ana.stats.AGI, isPlayer: true },
+  ] } });
+  game.record({ type: "start_combat", order: [{ id: "guard", initiative: 20 }, { id: "ana", initiative: 12 }] });
+  game.next();
+  game.record({ type: "move_local", sceneId: "yard", cause: { sourceId: "opening" }, actorId: "guard",
+    action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" });
+  game.next();
+  const ask = game.flee("ana", "gate", undefined, true);
+  assert.equal(ask.type, "roll_requested");
+  const result = outcome(game.answer(ask.payload.rollId, [20]));
+  assert.equal(result.check?.dc, 23);
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(game.log)), "pinned"), game.project());
+});

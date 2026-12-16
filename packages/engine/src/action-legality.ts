@@ -257,6 +257,10 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
         const result = rosterArgs.safeParse(rule.args);
         if (!result.success) return;
         const local = localActions(state, sessionId);
+        if (!state.sessions.get(sessionId)?.combat) {
+          for (const id of local.monsters.keys()) local.positions.delete(id);
+          local.monsters.clear();
+        }
         for (const { monster } of result.data.combatants) {
           if (monster && !local.monsters.has(monster.id)) local.monsters.set(monster.id, monster);
         }
