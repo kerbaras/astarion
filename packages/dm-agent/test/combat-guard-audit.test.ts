@@ -130,8 +130,8 @@ test("a generic failed retreat keeps the subject of the following dodge prose", 
 
 test("a strict combat recap keeps rising dust but drops an uncovered stand-up", () => {
   const context = { strictRecap: true, addressedId: "hero_3", combatants: actors, records: [] };
-  const atmosphere = "el viento levanta polvo. se levanta polvo entre las raíces.";
-  const draft = `te levantás. se levanta del suelo. ${atmosphere}`;
+  const atmosphere = "el viento levanta polvo. se levanta polvo entre las raíces. se levanta la niebla.";
+  const draft = `te levantás. se levanta del suelo. se levanta despacio. se incorpora. ${atmosphere}`;
   assert.equal(filterCombatProse(draft, context).text, atmosphere);
 });
 

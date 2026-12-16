@@ -98,7 +98,7 @@ const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
 const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
 const criticalHit = /\bgolpe critic[oa]\b/u;
 const combatAction = /\b(?:atac\w*|golpe\w*|embist\w*|arremet\w*|dispar\w*|dan[oa]\w*|reincorpor\w*|reanim\w*|recuper\w* (?:vida|energia)|(?:super\w*|fall\w*) la prueba)\b/u;
-const standingUp = /\b(?:te levant(?:as|aste)\b|se levant\w*(?=\s*[.!?…]|\s+(?:del suelo|con dificultad|de nuevo)\b))/u;
+const standingUp = /\b(?:(?:me|te|nos) levant\w*\b|se levant\w*\b(?!\s+(?:(?:el|la|un|una)\s+)?(?:polvo|humo|niebla|neblina|bruma|viento)\b)|(?:me|te|se|nos) incorpor\w*\b)/u;
 const damageClauseBoundary = /[,;]|\b(?:y|e|pero|mientras|por su parte)\b/u;
 const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
 const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
