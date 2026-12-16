@@ -1,4 +1,4 @@
-import { joinCombat, resumeRule, startCombat } from "@astarion/engine";
+import { joinCombat, replay, resumeRule, startCombat } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, Projection } from "@astarion/engine";
 import {
   builtinPresets, characterSheetSchema, combatDistance, conditionIdSchema, consumableIdSchema, createMonster, d20Ruleset,
@@ -342,6 +342,58 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
       .filter(({ id }) => !state.world.npcs.has(id) || state.world.npcs.get(id)?.alive)
       .map(({ id, name, rank, isBoss }) => ({ id, name, rank, isBoss })),
   };
+}
+
+export function describeVictoryOutcomes(log: readonly CanonEvent[], sessionId: string, sceneId: string): string[] {
+  const scene = log.at(-1);
+  if (scene?.type !== "scene_set" || scene.sessionId !== sessionId || scene.payload.sceneId !== sceneId) return [];
+  const trigger = log.at(-2);
+  if (!trigger || trigger.sessionId !== sessionId) return [];
+  let rewardStart = log.length - 2;
+  let factionStart = rewardStart;
+  if (trigger.type === "combat_ended" && trigger.payload.reason === "party_won") {
+    // Combat persists the decisive rule result's consequences and rewards before combat_ended.
+    while (rewardStart > 1) {
+      const event = log[rewardStart - 1];
+      if (event.sessionId !== sessionId || !["npc_killed", "sheet_set", "xp_granted", "inventory_set"].includes(event.type)) break;
+      rewardStart--;
+    }
+    factionStart = rewardStart;
+    for (let index = rewardStart - 1; index > 0; index--) {
+      const event = log[index];
+      if (event.sessionId !== sessionId) continue;
+      if (event.type === "combat_ended") break;
+      if (event.type === "combat_started") {
+        factionStart = index;
+        if (!event.payload.resume) break;
+      } else if (event.type === "initiative_set" && event.payload.order.length) {
+        factionStart = index;
+        break;
+      }
+    }
+  } else if (trigger.type !== "npc_killed") {
+    return [];
+  }
+
+  const beforeRewards = replay(log.slice(0, rewardStart));
+  const beforeFactions = factionStart === rewardStart ? beforeRewards : replay(log.slice(0, factionStart));
+  const after = replay(log);
+  const lines: string[] = [];
+  for (const [id, { name }] of sheets(after)) {
+    const previous = beforeRewards.party.get(id);
+    const current = after.party.get(id)!;
+    const xp = current.xp - (previous?.xp ?? 0);
+    const coins = (current.inventory.get(coinItemId) ?? 0) - (previous?.inventory.get(coinItemId) ?? 0);
+    const rewards = [xp > 0 ? `${xp} XP` : "", coins > 0 ? `${coins} ${coins === 1 ? "moneda" : "monedas"}` : ""].filter(Boolean);
+    if (rewards.length) lines.push(`${name} recibe ${rewards.join(" y ")}.`);
+  }
+  const attitudes = { friendly: "amistosa", neutral: "neutral", hostile: "hostil" };
+  for (const [id, { name, attitude }] of after.world.factions) {
+    if (beforeFactions.world.factions.get(id)?.attitude !== attitude) {
+      lines.push(`La facción ${name} se vuelve ${attitudes[attitude]} hacia el grupo.`);
+    }
+  }
+  return lines;
 }
 
 export function prepareCombatRoster(

@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1457,6 +1458,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.match(ending.text, /Reina Druida/);
     assert.match(ending.text, /portal/i);
     assert.match(ending.text, /Si mirás/);
+    assert.deepEqual(ending.text.match(/recibe 25 XP y 1 moneda\./gu), Array(3).fill("recibe 25 XP y 1 moneda."));
     assert.deepEqual((await game.state(ending.cursor - 1)).narration, [ending]);
     assert.match(state.narration[0].text, /puntos de daño/);
     const finalTurn = state.narration.map(({ text }: { text: string }) => text).join(" ");
@@ -1478,6 +1480,54 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     await request("/games", 503, { size: 2 }, hostToken);
     assert.equal((await game.state()).phase, "finished");
   });
+});
+
+test("the hosted seed-44 victory tells the T18 rewards and faction consequence", async (t) => {
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const model: DmModel = { async generate() { throw new Error("The ending is already in canon"); } };
+  const { create, stop } = await setup(t, model, 2_000, undefined, false, dataDir, 44);
+  const game = await create(3);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  const mira = await game.join("Mira", "sanador");
+  await stop();
+
+  // Reconstruct the committed T18 outcome from transcript-44, before the host posts the epilogue.
+  const path = join(dataDir, `${game.gameId}.sqlite`);
+  const log = new SqliteCanonLog(path, d20Ruleset);
+  log.transaction((record) => {
+    const context = { sessionId: game.gameId, actor: "dm" };
+    record({ type: "move_party", locationId: "southern_dungeon" }, context);
+    record({ type: "start_combat", order: [
+      { id: lena.playerId, initiative: 20 }, { id: "queen", initiative: 18 },
+      { id: tomas.playerId, initiative: 13 }, { id: mira.playerId, initiative: 3 },
+    ] }, context);
+    record({ type: "kill_npc", npcId: "queen" }, context);
+    for (const { playerId } of [lena, tomas, mira]) {
+      record({ type: "grant_xp", playerId, amount: 25 }, context);
+      record({ type: "set_inventory", playerId, itemId: "coins", quantity: 1 }, context);
+    }
+    record({ type: "end_combat", reason: "party_won" }, context);
+    record({ type: "set_scene", sceneId: "gate" }, context);
+  });
+  log.close();
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'resolving', '$.turn', 18)");
+  db.close();
+
+  const { request } = await setup(t, model, 2_000, undefined, false, dataDir, 44);
+  const state = await poll(() => request(`/games/${game.gameId}`, 200), ({ phase }) => phase === "finished");
+  assert.equal(state.turn, 18);
+  assert.equal(state.sceneId, "gate");
+  assert.deepEqual(state.party.map(({ xp, inventory }: { xp: number; inventory: { coins: number } }) =>
+    [xp, inventory.coins]), [[25, 1], [25, 1], [25, 1]]);
+  assert.equal(state.factions[0].attitude, "hostile");
+  const ending = state.narration.at(-1);
+  assert.equal(ending.kind, "dm");
+  assert.match(ending.text, /portal/i);
+  for (const hero of ["Tomás", "Lena", "Mira"]) assert.match(ending.text, new RegExp(`${hero} recibe 25 XP y 1 moneda\\.`, "u"));
+  assert.match(ending.text, /La facción Druidas se vuelve hostil hacia el grupo\./u);
 });
 
 test("a hosted hero with manual rolls answers the DM's roll request with /tirar", async (t) => {
