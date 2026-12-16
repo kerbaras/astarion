@@ -1361,6 +1361,7 @@ test("a newer declaration already in the inbox supersedes a skipped declaration 
   try {
     table.action(noa, "old", "Uso Curar sobre Ivo");
     table.action(ivo, "first", "Espero.");
+    await table.until(({ phase }) => phase === "resolving");
     assert.equal(table.state().phase, "resolving");
     table.action(noa, "new", "Inspecciono la runa partida.");
     table.action(ivo, "late", "Trazo el cierre sobre la grieta.");
@@ -1385,6 +1386,7 @@ test("a late declaration can carry over after the first plan that sees it defers
   try {
     table.action(ana, "first-ana", "Espero.");
     table.action(bea, "first-bea", "Escucho.");
+    await table.until(({ phase }) => phase === "resolving");
     assert.equal(table.state().phase, "resolving");
     table.action(ana, "late", "Inspecciono la reja.");
   } finally {
