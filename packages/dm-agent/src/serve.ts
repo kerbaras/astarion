@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { GameError, MultiplayerGame } from "./multiplayer.js";
 import type { Audit } from "./multiplayer.js";
@@ -30,7 +32,7 @@ In combat, only the active player submits; missed turns are passed, and the DM p
 When the DM asks for roll(1d20 + 3 (FUE)), roll the dice and submit "/tirar 14" with the dice only,
 or "/tirar" to let the table roll; pendingRolls in state lists the open rolls. A missed turn cancels its roll.
 deadline is Unix time in milliseconds or null. Stop when phase is finished.
-Games are held in memory; the host keeps a separate transcript log. Narration is in Spanish.
+Games resume from SQLite after a restart; the host keeps a separate transcript log. Narration is in Spanish.
 `;
 
 const createInput = z.strictObject({ size: z.int().min(2).max(3).default(3) });
@@ -41,6 +43,7 @@ const joinInput = z.strictObject({
 });
 const actionInput = z.strictObject({ turn: z.int().positive(), text: z.string().trim().min(1).max(1000) });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions))?$/;
+const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 
 async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): Promise<z.output<S>> {
@@ -75,8 +78,24 @@ export function fileAudit(path: string): Audit {
   return (event) => appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n", { mode: 0o600 });
 }
 
+function lockDataDir(dataDir: string) {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const lock = new DatabaseSync(join(dataDir, ".host.lock"));
+  try {
+    // Keep the transaction open for the host's lifetime; SQLite releases the lock on process exit.
+    lock.exec("BEGIN EXCLUSIVE");
+    return lock;
+  } catch (error) {
+    lock.close();
+    if (error instanceof Error && "errcode" in error && error.errcode === 5) {
+      throw new Error(`Hosted data directory is already in use: ${dataDir}`, { cause: error });
+    }
+    throw error;
+  }
+}
+
 export function createGameServer(model: DmModel, options: {
-  audit: Audit; seed: number; timeoutMs: number; hostToken: string; manualRolls?: boolean;
+  audit: Audit; seed: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
 }) {
   const games = new Map<string, MultiplayerGame>();
   let auditWarning = false;
@@ -88,6 +107,27 @@ export function createGameServer(model: DmModel, options: {
       auditWarning = true;
     }
   };
+  const lock = lockDataDir(options.dataDir);
+  try {
+    for (const file of readdirSync(options.dataDir, { withFileTypes: true })) {
+      const match = gameFile.exec(file.name);
+      if (!file.isFile() || !match) continue;
+      const [, gameId] = match;
+      try {
+        const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit);
+        games.set(gameId, game);
+        game.resume();
+      } catch {
+        const game = games.get(gameId);
+        if (game) void game.close().catch(() => {});
+        games.delete(gameId);
+        console.warn(`Astarion could not restore ${gameId} from SQLite.`);
+      }
+    }
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
   const server = createServer(async (request, response) => {
     const method = request.method;
     let route = "unknown";
@@ -106,9 +146,13 @@ export function createGameServer(model: DmModel, options: {
           if ([...games.values()].filter((game) => !game.finished).length >= 8) {
             throw new GameError(503, "This playtest server has reached its game limit.");
           }
-          const game = new MultiplayerGame(model, options.seed, size, options.timeoutMs, audit, options.manualRolls);
-          games.set(game.id, game);
-          gameId = game.id;
+          gameId = `game_${randomBytes(16).toString("hex")}`;
+          const path = join(options.dataDir, `${gameId}.sqlite`);
+          writeFileSync(path, "", { flag: "wx", mode: 0o600 });
+          const game = new MultiplayerGame(model, gameId, path, audit, {
+            seed: options.seed, size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
+          });
+          games.set(gameId, game);
           return send(response, 201, { gameId, size });
         }
       }
@@ -147,27 +191,39 @@ export function createGameServer(model: DmModel, options: {
   return {
     server,
     async close() {
-      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-      await Promise.all([...games.values()].map((game) => game.close()));
+      if (server.listening) {
+        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      }
+      const results = await Promise.allSettled([...games.values()].map((game) => game.close()));
+      lock.close();
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
     },
   };
 }
 
-export async function serve(model: DmModel, path: string, port: number, seed: number, timeoutMs: number, manualRolls: boolean) {
+export async function serve(
+  model: DmModel, path: string, dataDir: string, port: number, seed: number, timeoutMs: number, manualRolls: boolean,
+) {
   const configuredToken = process.env.ASTARION_HOST_TOKEN;
   if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
     throw new Error("ASTARION_HOST_TOKEN must be nonempty and contain no whitespace.");
   }
   const hostToken = configuredToken ?? randomBytes(32).toString("hex");
-  const game = createGameServer(model, { audit: fileAudit(path), seed, timeoutMs, hostToken, manualRolls });
-  await new Promise<void>((resolve, reject) => {
-    game.server.once("error", reject);
-    game.server.listen(port, "127.0.0.1", () => {
-      game.server.off("error", reject);
-      resolve();
+  const game = createGameServer(model, { audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      game.server.once("error", reject);
+      game.server.listen(port, "127.0.0.1", () => {
+        game.server.off("error", reject);
+        resolve();
+      });
     });
-  });
-  console.log(`Astarion multiplayer: http://127.0.0.1:${port} (audit: ${path})`);
+  } catch (error) {
+    await game.close();
+    throw error;
+  }
+  console.log(`Astarion multiplayer: http://127.0.0.1:${port} (audit: ${path}; canon: ${dataDir})`);
   if (!configuredToken) console.log(`Host token (keep private): ${hostToken}`);
   const stop = () => { void game.close().catch(() => { process.exitCode = 1; }); };
   process.once("SIGTERM", stop);

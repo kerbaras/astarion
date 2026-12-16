@@ -100,6 +100,7 @@ const d20Tools = describeTools({ ...catalog, ...combatTools })
 export interface CanonStore {
   read(): readonly CanonEvent[];
   record(command: Command, context: EventContext, ruleset?: Ruleset): CanonEvent;
+  transaction?<T>(operation: (record: CanonStore["record"]) => T): T;
 }
 
 export type AddressedTurn = {
@@ -253,6 +254,12 @@ export class DmAgent {
     readonly ruleset?: Ruleset,
   ) {}
 
+  #transaction<T>(operation: (record: CanonStore["record"]) => T): T {
+    return this.canon.transaction
+      ? this.canon.transaction(operation)
+      : operation(this.canon.record.bind(this.canon));
+  }
+
   #narrationEntities() {
     const latest = this.canon.read();
     const projected = replay(latest);
@@ -309,20 +316,22 @@ export class DmAgent {
       return `Respondé /tirar con los números de roll(${formatRoll(request)}).`;
     }
     const answer = !dice ? undefined : dice.length === 1 && request.count > 1 ? { total: dice[0] } : { faces: dice };
+    const call = { id: rollId, name: pending.action, args: pending.args };
     try {
-      this.canon.record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+      const result = this.#transaction((record) => {
+        try {
+          record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+        } catch (error) {
+          return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
+        }
+        const log = this.canon.read();
+        return this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
+          this.context.sessionId, (next) => record(next, this.context, this.ruleset)));
+      });
+      return typeof result === "string" ? result : { call, result };
     } catch (error) {
-      return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
+      return { call, result: { ok: false, error: error instanceof Error ? error.message : "Error desconocido" } };
     }
-    const log = this.canon.read();
-    let result: ToolResult;
-    try {
-      result = this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
-        this.context.sessionId, (next) => this.canon.record(next, this.context, this.ruleset)));
-    } catch (error) {
-      result = { ok: false, error: error instanceof Error ? error.message : "Error desconocido" };
-    }
-    return { call: { id: rollId, name: pending.action, args: pending.args }, result };
   }
 
   #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {
@@ -351,10 +360,11 @@ export class DmAgent {
             }
           }
         }
-        return this.#d20Result(resolveD20Tool(
-          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append, opening,
-          { manual: this.#rollers },
+        const resolve = (record: CanonStore["record"]) => this.#d20Result(resolveD20Tool(
+          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId,
+          (command) => record(command, this.context, this.ruleset), opening, { manual: this.#rollers },
         ));
+        return call.name === "rest" ? this.#transaction(resolve) : resolve(this.canon.record.bind(this.canon));
       }
       if (!Object.hasOwn(catalog, call.name) || (d20 && call.name === "apply_damage")) {
         throw new Error("Herramienta desconocida");

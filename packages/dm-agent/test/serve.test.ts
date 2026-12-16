@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,14 +19,23 @@ function traceStep(label: string) {
   if (trace) console.log(`\n=== ${label} ===`);
 }
 
-async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false) {
+function tempGameDir() {
+  return mkdtempSync(join(tmpdir(), "astarion-hosted-"));
+}
+
+async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false,
+  existingDir?: string) {
+  const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, hostToken, manualRolls, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed: 42, timeoutMs, hostToken, manualRolls, audit: (event) => {
     audit.push(event);
     auditWrite?.();
   } });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(close);
+  let closing: Promise<void> | undefined;
+  const stop = () => closing ??= close();
+  t.after(stop);
+  if (!existingDir) t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const aliases = new Map([[hostToken, "HOST_TOKEN"]]);
   const request = async (path: string, status: number, input?: object, token?: string) => {
@@ -67,6 +79,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
     const { gameId } = await request("/games", 201, { size }, hostToken);
     const path = `/games/${gameId}`;
     return {
+      gameId,
       join: (name: string, job: string, status = 201, gender?: string) =>
         request(path + "/join", status, { name, job, ...(gender && { gender }) }),
       state: (after = 0) => request(path + `?after=${after}`, 200),
@@ -74,7 +87,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
         request(path + "/actions", status, { turn, text }, token),
     };
   };
-  return { request, create, audit };
+  return { request, create, audit, stop, dataDir };
 }
 
 async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
@@ -86,6 +99,64 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   } while (Date.now() < deadline);
   throw new Error("Game state did not advance");
 }
+
+test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
+  let moved = false;
+  const model: DmModel = { async generate() {
+    if (!moved) {
+      moved = true;
+      return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+    }
+    return { text: "[[hero_1]] escucha." };
+  } };
+  const firstServer = await setup(t, model, 15_000);
+  const { dataDir } = firstServer;
+  const game = await firstServer.create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  await game.act(1, "Voy al calabozo.", first.token);
+  await game.act(1, "Voy con Irma.", second.token);
+  const resolved = await poll(() => game.state(), ({ turn }) => turn === 2);
+  assert.equal(resolved.locationId, "southern_dungeon");
+  await game.act(2, "Escucho.", first.token);
+  const before = await game.state();
+  await firstServer.stop();
+
+  assert.deepEqual(readdirSync(dataDir).filter((name) => name !== ".host.lock"), [`${game.gameId}.sqlite`]);
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    new URL("../src/cli.js", import.meta.url).pathname, "replay", "--log", join(dataDir, `${game.gameId}.sqlite`),
+  ]);
+  const replayed = JSON.parse(stdout.trim().slice("[estado] ".length));
+  assert.deepEqual(replayed.party.map(([id]: [string, unknown]) => id), [first.playerId, second.playerId]);
+  assert.equal(replayed.world.partyLocationId, before.locationId);
+
+  const restarted = await setup(t, model, 15_000, undefined, false, dataDir);
+  const path = `/games/${game.gameId}`;
+  assert.deepEqual(await restarted.request(path, 200), before);
+  await restarted.request(path + "/actions", 409, { turn: 2, text: "Repito." }, first.token);
+  await restarted.request(path + "/actions", 202, { turn: 2, text: "Espero." }, second.token);
+  const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 3);
+  assert.equal(after.phase, "waiting");
+  await restarted.stop();
+});
+
+test("another process cannot restore hosted games while their server owns the data directory", async (t) => {
+  const model: DmModel = { async generate() { throw new Error("Unexpected model call"); } };
+  const first = await setup(t, model);
+  const game = await first.create(2);
+  const second = () => promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+    import { createGameServer } from ${JSON.stringify(new URL("../src/serve.js", import.meta.url).href)};
+    const host = createGameServer({}, {
+      dataDir: process.argv[1], seed: 42, timeoutMs: 2000, hostToken: "test", audit() {},
+    });
+    await new Promise((resolve) => host.server.listen(0, "127.0.0.1", resolve));
+    await host.close();
+  `, first.dataDir]);
+  await assert.rejects(second(), /Hosted data directory is already in use/);
+  assert.equal((await game.state()).phase, "lobby");
+  await first.stop();
+  await second();
+});
 
 test("three seats share actions and incremental narration without sharing player credentials", async (t) => {
   const rounds: unknown[] = [];
