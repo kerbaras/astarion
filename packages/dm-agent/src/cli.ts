@@ -16,13 +16,12 @@ const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "lo
 
 type ModelSettings = { provider?: string; name?: string; effort?: string };
 
-function modelOverrides(layers: ModelSettings[], provider: string) {
+function modelOverrides(layers: { settings: ModelSettings; scope?: string }[], provider: string, defaultProvider: string) {
   let name: string | undefined;
   let effort: string | undefined;
-  for (const layer of layers) {
-    if (layer.provider !== undefined && layer.provider !== provider) continue;
-    name = layer.name ?? name;
-    effort = layer.effort ?? effort;
+  for (const { settings, scope } of layers) {
+    if (scope === undefined || scope === provider) name = settings.name ?? name;
+    if ((scope ?? defaultProvider) === provider) effort = settings.effort ?? effort;
   }
   return { name, effort };
 }
@@ -45,16 +44,16 @@ function resolveModels(layers: { brain: ModelSettings; narrator: ModelSettings }
     hasBrainName ||= brain.name !== undefined;
     const brainScope = brainOverride ?? (hasBrainName ? "gemini" : undefined);
     return {
-      brain: { ...brain, provider: brainScope },
-      narrator: { ...narrator, provider: narratorOverride ?? brainScope },
+      brain: { settings: brain, scope: brainScope },
+      narrator: { settings: narrator, scope: narratorOverride ?? brainScope },
     };
   });
   const customBrain = brainOverride !== undefined || hasBrainName;
   const provider = brainOverride ?? (hasBrainName ? "gemini" : defaultBrain.provider);
   return {
     customBrain, provider, narratorOverride,
-    brainSettings: modelOverrides(scoped.map(({ brain }) => brain), provider),
-    narratorSettings: modelOverrides(scoped.map(({ narrator }) => narrator), narratorOverride ?? provider),
+    brainSettings: modelOverrides(scoped.map(({ brain }) => brain), provider, defaultBrain.provider),
+    narratorSettings: modelOverrides(scoped.map(({ narrator }) => narrator), narratorOverride ?? provider, defaultNarrator.provider),
   };
 }
 

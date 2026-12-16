@@ -72,10 +72,11 @@ ASTARION_NARRATOR_REASONING_EFFORT=medium
 ```
 
 Los flags tienen prioridad sobre el entorno, y el entorno sobre el archivo.
-Para cada rol se toman el modelo y el esfuerzo de las capas que no fijan
-un proveedor o que coinciden con el proveedor elegido. Las claves de los proveedores siguen viniendo
-del entorno (por ejemplo, `OPENROUTER_API_KEY` y `OPENAI_API_KEY`); no las
-guardes en `host.env`.
+Para cada rol se toma el modelo de las capas sin proveedor o cuyo proveedor
+coincide con el elegido. El esfuerzo solo se hereda si el proveedor de esa capa
+coincide; sin otro proveedor, el esfuerzo corresponde a OpenAI. Las claves de
+los proveedores siguen viniendo del entorno (por ejemplo, `OPENROUTER_API_KEY`
+y `OPENAI_API_KEY`); no las guardes en `host.env`.
 
 Si no hay ninguna variable de conexión a Langfuse en el entorno, `host`
 usa las claves `LANGFUSE_INIT_PROJECT_PUBLIC_KEY` y

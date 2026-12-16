@@ -216,6 +216,9 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     ].join("\n"));
     const inferredSwitch = await start(["--provider", "gemini", "--narrator-model", "gemini-other"]);
     assert.match(inferredSwitch, /Director: gemini\/gemini-3\.1-flash-lite; narrador: gemini\/gemini-other$/m);
+    const effortHome = join(home, "effort");
+    mkdirSync(join(effortHome, ".astarion"), { recursive: true });
+    writeFileSync(join(effortHome, ".astarion", "host.env"), "ASTARION_REASONING_EFFORT=medium\n");
     for (const { args, override, expected } of [
       {
         args: ["--narrator-provider", "gemini"],
@@ -231,6 +234,11 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
         args: ["--narrator-provider", "openai"],
         override: { ASTARION_PROVIDER: "gemini" },
         expected: /Director: gemini\/gemini-3\.1-flash-lite; narrador: openai\/gpt-6\.1-terra \(medium\)$/m,
+      },
+      {
+        args: ["--provider", "gemini"],
+        override: { HOME: effortHome, USERPROFILE: effortHome },
+        expected: /Director: gemini\/gemini-3\.1-flash-lite; narrador: gemini\/gemini-3\.1-flash-lite$/m,
       },
     ]) {
       assert.match(await start(args, override), expected);
