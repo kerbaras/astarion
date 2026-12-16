@@ -18,7 +18,7 @@ import type { AttackRoll } from "./combat.js";
 import { rollDice } from "./dice.js";
 import type { Dice, DiceRollResult, RollOwner } from "./dice.js";
 import { parseDiceExpr } from "./expressions.js";
-import { BUILTIN_PRESET_IDS, priceImprovisation } from "./presets.js";
+import { BUILTIN_PRESET_IDS, improvisationRevision, priceImprovisation } from "./presets.js";
 import type { CharacterSheet, Combatant, D20Proposal, Preset, PresetEffect } from "./schemas.js";
 
 /** One effect as applied: the dice rolled for it and the stat before and after. */
@@ -212,6 +212,10 @@ export function resolvePreset(
   initialActor: Combatant, preset: Preset, options: ActOptions, dice: Dice, improvised = false,
 ): ActOutcome {
   if (isActorIncapacitated(initialActor)) throw new Error("An incapacitated combatant cannot act");
+  for (const id of preset.requires?.jobSkills ?? []) {
+    const sheet = character(initialActor, "job skills");
+    if (!sheet.jobSkills.includes(id)) throw new Error(`Character '${sheet.id}' does not know skill '${id}'`);
+  }
   const initialTarget = pickTarget(initialActor, preset, options.target);
   const self = initialTarget.sheet.id === initialActor.sheet.id;
   if (self && preset.roll?.kind === "attack") throw new Error(`'${preset.name}' needs another target`);
@@ -294,13 +298,13 @@ export function resolveAct(proposal: Extract<D20Proposal, { kind: "act" }>, dice
   return resolvePreset(actor, preset, options, dice);
 }
 
-export function resolveImprovise(proposal: Extract<D20Proposal, { kind: "improvise" }>, dice: Dice): ActOutcome {
+export function resolveImprovise(proposal: Extract<D20Proposal, { kind: "improvise" }>, dice: Dice, revision = improvisationRevision): ActOutcome {
   const { kind: _kind, actor, improvisation, ...options } = proposal;
-  return resolvePreset(actor, priceImprovisation(improvisation), options, dice, true);
+  return resolvePreset(actor, priceImprovisation(improvisation, actor, revision), options, dice, true);
 }
 
-export function resolveRegisterPreset(proposal: Extract<D20Proposal, { kind: "register_preset" }>): PresetRegisteredOutcome {
+export function resolveRegisterPreset(proposal: Extract<D20Proposal, { kind: "register_preset" }>, revision = improvisationRevision): PresetRegisteredOutcome {
   const { improvisation } = proposal;
   if (BUILTIN_PRESET_IDS.has(improvisation.id)) throw new Error(`'${improvisation.id}' is a built-in preset`);
-  return { kind: "preset_registered", preset: priceImprovisation(improvisation) };
+  return { kind: "preset_registered", preset: priceImprovisation(improvisation, undefined, revision) };
 }

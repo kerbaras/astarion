@@ -130,6 +130,51 @@ test("a player can let the engine roll for them, and the engine's faces are repl
   assert.throws(() => replay(tampered, d20Ruleset), /Engine roll replay mismatch/);
 });
 
+test("old improvised potion rolls replay, but new commands enforce stock", () => {
+  const oldRuleset = {
+    ...d20Ruleset, revisionFor: undefined,
+    resolve: (input: Parameters<typeof d20Ruleset.resolve>[0], dice: Parameters<typeof d20Ruleset.resolve>[1]) =>
+      d20Ruleset.resolve(input, dice, 0),
+  };
+  const { log, record } = run(44);
+  const potion: Extract<Command, { type: "resolve_rule" }> = {
+    type: "resolve_rule", action: "improvise", manual: ["valen"],
+    args: {
+      actor: { actorKind: "character", sheet: valen },
+      target: { actorKind: "character", sheet: { ...valen, id: "rolo", hp: 0, caido: true } },
+      improvisation: {
+        id: "asistir", name: "Dar la poción de vida", target: "ally",
+        effects: [{ kind: "healing", to: "target", tier: "leve" }],
+      },
+    },
+  };
+  const previous = propose(log, potion, ctx, oldRuleset);
+  assert.equal(previous.type, "roll_requested");
+  assert.equal(previous.payload.pending.revision, undefined);
+  log.push(previous);
+  record({ type: "answer_roll", rollId: previous.payload.rollId, answer: { faces: [3] } });
+  const oldResult = record(resumeRule(replay(log, d20Ruleset), previous.payload.rollId));
+  assert.equal(oldResult.type, "rule_resolved");
+  const outcome = oldResult.payload.outcome as D20Outcome;
+  assert.equal(outcome.kind, "acted");
+  assert.equal(outcome.target.sheet.hp, 1);
+  assert.deepEqual(outcome.itemsSpent, {});
+  assert.equal(replay(log, d20Ruleset).seq, log.length);
+  assert.throws(() => record(potion), /no 'pocion_vida' left/);
+  const stocked = {
+    ...valen, inventory: { ...valen.inventory, consumables: { ...valen.inventory.consumables, pocion_vida: 1 } },
+  };
+  const current = record({ ...potion, args: { ...potion.args, actor: { actorKind: "character", sheet: stocked } } });
+  assert.equal(current.type, "roll_requested");
+  assert.equal(current.payload.pending.revision, 3);
+  record({ type: "answer_roll", rollId: current.payload.rollId, answer: { faces: [3] } });
+  const currentResult = record(resumeRule(replay(log, d20Ruleset), current.payload.rollId));
+  assert.equal(currentResult.type, "rule_resolved");
+  const currentOutcome = currentResult.payload.outcome as D20Outcome;
+  assert.equal(currentOutcome.kind, "acted");
+  assert.deepEqual(currentOutcome.itemsSpent, { pocion_vida: 1 });
+});
+
 test("one open roll per player, and cancelling it frees them for a new action", () => {
   const { log, record } = run();
   const first = record({ type: "resolve_rule", action: "check", args: climb, manual: ["valen"] });

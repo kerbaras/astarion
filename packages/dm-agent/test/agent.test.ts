@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { replay, rngDice } from "@astarion/engine";
 import type { CanonEvent, Command } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
-import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
+import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { resolveD20Tool } from "../src/d20.js";
@@ -2509,6 +2509,88 @@ test("an improvised action is priced and resolved by the engine and narrated by 
   assert.match(narration, outcome.attack.hit ? /recibe \d+ puntos? de daño/u : /fallás/u);
 });
 
+test("seed 44: Jaz's spent potion cannot revive Rolo again through improvisation", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 44, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "jaz", name: "Jaz", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+    consumables: { pocion_vida: 1, pocion_mana: 0 },
+  }, rngDice(() => assert.fail("Character creation does not roll")));
+  assert.equal(created.kind, "character_created");
+  const jaz = { ...created.character, zone: "cerca" as const };
+  const rolo = { ...jaz, id: "rolo", name: "Rolo", hp: 0, caido: true };
+  for (const sheet of [jaz, rolo]) log.record({ type: "set_sheet", playerId: sheet.id, sheet }, context);
+  const spend = call("act", { actorId: jaz.id, abilityId: "pocion_vida", targetId: rolo.id });
+  const heal = {
+    actorId: jaz.id, targetId: rolo.id, id: "asistir_caido", name: "darle la poción de vida a un aliado caído",
+    target: "ally", roll: "none", healing: "leve",
+  };
+  const model = new Script([
+    spend, say("el frasco queda vacío."),
+    spend, say("el frasco tintinea."),
+    call("improvise", heal), say("el viento agita las hojas."),
+    call("improvise", { ...heal, name: "Auxiliar al caído" }), say("la tierra tiembla."),
+  ]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const sheet = (id: string) => characterSheetSchema.parse(log.project().party.get(id)?.sheet);
+  await dm.turn({ playerId: jaz.id, mode: "exploracion", text: "Le doy mi poción de vida a Rolo." });
+  assert.equal(sheet(jaz.id).inventory.consumables.pocion_vida, 0);
+  assert.equal(sheet(rolo.id).hp, 1);
+  log.record({ type: "set_sheet", playerId: rolo.id, sheet: rolo }, context);
+  const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: "cerca" });
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    ...[jaz, rolo].map(({ id, stats }) => ({ id, isPlayer: true, agi: stats.AGI })),
+    { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+  ] } }, context);
+  log.record({ type: "start_combat", order: [jaz.id, queen.id, rolo.id].map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({
+    type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: sheet(jaz.id) } },
+  }, context);
+
+  const since = log.read().length;
+  const turn = { playerId: jaz.id, mode: "combate", manualRolls: true } as const;
+  const retryText = "Intento darle mi poción de vida a Rolo, que está caído.";
+  const refusals = [
+    await dm.turn({ ...turn, text: "Voy a tratar de usar mi última poción de vida en Rolo." }),
+    await dm.turn({ ...turn, text: retryText }),
+  ];
+  assert.ok(!log.read().slice(since).some(({ type }) => type === "roll_requested"), "Neither attempt may request a roll");
+  refusals.push(await dm.turn({ ...turn, text: retryText }));
+  assert.ok(!log.read().slice(since).some(({ type }) => type === "roll_requested"), "Renaming the heal must not request a roll");
+  assert.equal(resolvedRule(log, "improvise"), undefined);
+  assert.equal(sheet(rolo.id).hp, 0);
+  assert.equal(sheet(rolo.id).caido, true);
+  for (const refusal of refusals) assert.match(refusal, /no te queda.*poción de vida/iu);
+  const { party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.ok(!party.find(({ id }) => id === jaz.id)?.abilities.some(({ id }) => id === "pocion_vida"));
+});
+
+test("a refused Embestida cannot be retried as the same damage and knockdown with a different name", async () => {
+  using log = queenAtRange("cerca", "cerca", 44);
+  const model = new Script([
+    call("act", { actorId: "ana", targetId: "queen", abilityId: "embestida" }),
+    call("improvise", {
+      actorId: "ana", targetId: "queen", id: "choque", name: "Choque y mandoblazo",
+      target: "enemy", range: "cerca", roll: "check", stat: "FUE", difficulty: "dificil",
+      damage: "media", condition: "derribado",
+    }),
+    say("el viento agita las hojas."),
+  ]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const results: string[] = [];
+  await dm.turn({ ...player, mode: "combate", manualRolls: true, text: "Cargo contra la Reina y la derribo con el mandoble." },
+    (tool, result) => { if (!result.ok) results.push(`${tool.name}: ${result.error}`); });
+  assert.equal(results.length, 2);
+  assert.match(results[0], /^use_skill: .*out of range/i);
+  assert.equal(results[1], results[0].replace("use_skill:", "improvise:"));
+  assert.ok(!log.read().some(({ type }) => type === "roll_requested"));
+  assert.equal(resolvedRule(log, "improvise"), undefined);
+});
+
 test("a registered ability is listed for the party and used with act", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const model = new Script([
@@ -2525,6 +2607,26 @@ test("a registered ability is listed for the party and used with act", async () 
   assert.equal((acted.payload.outcome as { kind: string }).kind, "acted");
   const { party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
   assert.ok(party[0].abilities.some(({ id }) => id === "antorcha"));
+});
+
+test("registration prices a generic ability using the player's potion declaration", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const model = new Script([
+    call("register_ability", { id: "auxilio", name: "Auxilio rápido", target: "self", roll: "none", healing: "leve" }),
+    call("act", { actorId: "ana", abilityId: "auxilio" }),
+    say("el viento agita las hojas."),
+  ]);
+  const errors: string[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", manualRolls: true, text: "Bebo mi poción de vida para recuperarme.",
+  }, (tool, result) => { if (!result.ok) errors.push(`${tool.name}: ${result.error}`); });
+  const event = resolvedRule(log, "register_preset");
+  assert.equal(event?.type, "rule_resolved");
+  const outcome = event.payload.outcome as D20Outcome;
+  assert.equal(outcome?.kind, "preset_registered");
+  assert.deepEqual(outcome.preset.cost, [{ stat: "item:pocion_vida", amount: 1 }]);
+  assert.match(errors.join("\n"), /act: .*no 'pocion_vida' left/);
+  assert.ok(!log.read().some(({ type }) => type === "roll_requested"));
 });
 
 test("a registered ability aimed at an enemy opens combat in a shared round", async () => {
