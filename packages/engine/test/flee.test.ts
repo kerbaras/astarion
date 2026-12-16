@@ -26,6 +26,7 @@ const kit: CampaignPackageV2 = {
       ],
       routes: [
         { id: "gate", from: "yard", to: "road", method: "travel", requires: [] },
+        { id: "walk_to_porch", from: "yard", to: "porch", method: "travel", requires: [] },
         { id: "shortcut", from: "yard", to: "road", method: "travel", requires: ["gate"] },
         { id: "return", from: "porch", to: "yard", method: "travel", requires: [] },
         { id: "fight", from: "yard", to: "porch", method: "combat", npcId: "keeper", requires: [] },
@@ -203,6 +204,54 @@ test("uncontested heroes escape independently without rolling, then retreat with
   assert.deepEqual(after.party, before.party);
   assert.deepEqual(after.sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard"), game.monsters[0]);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(game.log)), "pinned"), after);
+});
+
+test("a hero can escape with a downed ally, but not with a standing one", () => {
+  const { record, project, bea } = fight({ twoHeroes: true });
+  const fleeCarrying = () => record({ type: "resolve_rule", action: "flee", args: { actorId: "ana", exitId: "gate", carryId: "bea" } });
+  assert.throws(fleeCarrying, /aliado caído/);
+  record({ type: "set_sheet", playerId: "bea", sheet: { ...bea, hp: 0, caido: true } });
+  assert.equal(fleeCarrying().type, "combat_fled");
+  const session = project().sessions.get(ctx.sessionId)!;
+  assert.equal(session.combat, undefined);
+  assert.deepEqual([...session.escapePositions!.keys()], ["ana", "bea"]);
+  assert.deepEqual(session.escapePositions!.get("bea"), session.escapePositions!.get("ana"));
+});
+
+test("a failed contested escape does not move a downed ally", () => {
+  const { record, project, answer, bea } = fight({ twoHeroes: true, engaged: [enemy("guard", 2, 15)] });
+  record({ type: "set_sheet", playerId: "bea", sheet: { ...bea, hp: 0, caido: true } });
+  const ask = record({ type: "resolve_rule", action: "flee",
+    args: { actorId: "ana", exitId: "gate", carryId: "bea" }, manual: ["ana"] });
+  assert.equal(ask.type, "roll_requested");
+  assert.equal(outcome(answer(ask.payload.rollId, [1])).escaped, false);
+  const session = project().sessions.get(ctx.sessionId)!;
+  assert.equal(session.escapePositions, undefined);
+  assert.equal(session.combat?.order.find(({ id }) => id === "bea")?.active, true);
+});
+
+test("a still-downed ally can be carried again after traveling to a new fight", () => {
+  const { record, project, next, ana, bea, monsters: [monster] } = fight({ twoHeroes: true, runtime2: true });
+  const carry = (exitId: string) => record({
+    type: "resolve_rule", action: "flee", args: { actorId: "ana", exitId, carryId: "bea" },
+  });
+  record({ type: "set_sheet", playerId: "bea", sheet: { ...bea, hp: 0, caido: true } });
+  assert.equal(carry("walk_to_porch").type, "combat_fled");
+  assert.equal(project().sessions.get(ctx.sessionId)?.escapePositions?.get("bea")?.destinationId, "porch");
+  record({ type: "travel", sceneId: "yard", routeId: "walk_to_porch", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } });
+
+  record({ type: "resolve_rule", action: "roll_initiative", args: {
+    combatants: [{ id: "ana", agi: ana.stats.AGI, isPlayer: true }, { id: monster.id, agi: monster.agi, isPlayer: false, monster }],
+  } });
+  record({ type: "start_combat", order: [{ id: "ana", initiative: 30 }, { id: monster.id, initiative: 20 }] });
+  next();
+
+  const before = project().sessions.get(ctx.sessionId);
+  assert.equal(before?.combat?.order.some(({ id }) => id === "bea"), false);
+  assert.equal(carry("return").type, "combat_fled");
+  const after = project().sessions.get(ctx.sessionId);
+  assert.deepEqual(after?.escapePositions?.get("bea"), { sceneId: "porch", exitId: "return", destinationId: "yard" });
+  assert.deepEqual(after?.escapePositions?.get("ana"), after?.escapePositions?.get("bea"));
 });
 
 test("scene exits still resolve and replay on a runtime-2 run", () => {

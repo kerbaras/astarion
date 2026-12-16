@@ -1,11 +1,12 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { applyLocalMove, authorizeFeatureStunt } from "./action-legality.js";
+import { applyLocalMove, authorizeFeatureStunt, clearEngagements, localActions } from "./action-legality.js";
 import type { ActionState } from "./action-legality.js";
 import type { SessionDirector } from "./director.js";
 import type { SceneEvent, EventV2, NpcDialogueCommand } from "./events.js";
 import { initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
+import { leaveCombat } from "./turns.js";
 
 type Kit = CampaignPackageV2["kit"];
 type Topology = Kit["topologies"][number];
@@ -395,7 +396,10 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "scene", id: sceneId } });
         }
       } else {
-        const { gist, disclosures, recipients, response } = event.payload;
+        const { gist, disclosures, recipients, response, ceasefire } = event.payload;
+        if (ceasefire && (response?.kind !== "deal" || !session.combat?.order.some(({ id, active }) => id === npcId && active))) {
+          throw new Error(`Ceasefire requires a deal with active combatant ${npcId}`);
+        }
         if (response) {
           const expected = resolveNpcDialogue(state, sessionId, { sceneId, npcId, recipients, response });
           if (gist !== expected.gist || disclosures.length !== expected.disclosures.length
@@ -412,6 +416,15 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "party" } });
         } else if (response?.kind === "part") {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "scene", id: sceneId } });
+        }
+        if (ceasefire) {
+          const combat = leaveCombat(session.combat!, { id: npcId, reason: "removed" });
+          combat.order.find(({ id }) => id === npcId)!.truce = true;
+          session.combat = combat;
+          session.initiative = session.initiative.filter((id) => id !== npcId);
+          const local = localActions(state, sessionId);
+          local.positions.delete(npcId);
+          clearEngagements(local, npcId);
         }
       }
       break;

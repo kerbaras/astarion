@@ -17,7 +17,7 @@ import { pinnedCheckOptions } from "./check-options.js";
 import { projectScene } from "./scenes.js";
 import { leaveCombat } from "./turns.js";
 
-const fleeArgsSchema = z.strictObject({ actorId: idSchema, exitId: idSchema, helpedBy: idSchema.optional() });
+const fleeArgsSchema = z.strictObject({ actorId: idSchema, exitId: idSchema, helpedBy: idSchema.optional(), carryId: idSchema.optional() });
 
 type EscapePosition = { sceneId: string; exitId: string; destinationId: string };
 type EscapeCombat = {
@@ -29,9 +29,10 @@ export type EscapeState = {
   escapePositions?: Map<string, EscapePosition>;
 };
 
-type FleeOutcome = {
+export type FleeOutcome = {
   kind: "flee_resolved";
   actorId: string;
+  carryId?: string;
   position: EscapePosition;
   enemyId: string | null;
   escaped: boolean;
@@ -58,7 +59,7 @@ function hasStun(combatant: Combatant) {
 }
 
 export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequest, dice: Dice): FleeOutcome {
-  const { actorId, exitId, helpedBy } = fleeArgsSchema.parse(rule.args);
+  const { actorId, exitId, helpedBy, carryId } = fleeArgsSchema.parse(rule.args);
   const session = state.sessions.get(sessionId);
   const turn = session?.combat;
   const fight = session?.escapeCombat;
@@ -76,6 +77,15 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
   const actor = { actorKind: "character", sheet } as const;
   if (!isStanding(actor) || hasStun(actor) || local.actions.has(actorId) || local.deferredStuns.has(actorId)) {
     throw new Error("No le queda una acción para huir");
+  }
+  if (carryId) {
+    const ally = hero(carryId);
+    const slot = turn.order.find(({ id }) => id === carryId);
+    if (carryId === actorId || !ally?.caido || ally.hp > 0 || ally.deathSaves.dead
+      || slot?.active === false || session.escapePositions?.has(carryId)) {
+      throw new Error("Solo podés cargar a un aliado caído que siga en la escena.");
+    }
+    if (ally.zone !== sheet.zone) throw new Error("El aliado caído está fuera de alcance para cargarlo.");
   }
   if (rule.manual?.some((id) => id !== actorId)) throw new Error("Solo el héroe puede tirar su prueba de Huir");
   if ([...state.rolls].some(([id, roll]) => roll.request.roller === actorId
@@ -126,9 +136,9 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
         disadvantage: fight.dodging.has(actorId) }, dice);
     }
   }
-  const retreated = escaped && turn.order.every(({ id, active }) => !active || id === actorId || !state.party.has(id));
+  const retreated = escaped && turn.order.every(({ id, active }) => !active || id === actorId || id === carryId || !state.party.has(id));
   return {
-    kind: "flee_resolved", actorId, position: { sceneId: scene.id, exitId, destinationId: exit.to },
+    kind: "flee_resolved", actorId, ...(carryId && { carryId }), position: { sceneId: scene.id, exitId, destinationId: exit.to },
     enemyId: enemy?.id ?? null, escaped, check, retaliation, attackBlocked, retreated,
   };
 }
@@ -138,7 +148,7 @@ export function applyFlee(state: Projection, event: RuleEvent) {
   if ((event.type === "combat_fled") !== result.retreated) throw new Error("Retreat event does not match the escape");
   const session = state.sessions.get(event.sessionId)!;
   const local = localActions(state, event.sessionId);
-  const { actorId, check, position, retaliation } = result;
+  const { actorId, carryId, check, position, retaliation } = result;
   spendAction(local, actorId);
   if (check?.helpedBy) spendAction(local, check.helpedBy, true);
   if (retaliation) {
@@ -146,27 +156,28 @@ export function applyFlee(state: Projection, event: RuleEvent) {
     player.sheet = { ...retaliation.target.sheet, zone: characterSheetSchema.parse(player.sheet).zone };
   }
   if (!result.escaped) return;
-  (session.escapePositions ??= new Map()).set(actorId, position);
-  clearEngagements(local, actorId);
-  local.positions.delete(actorId);
+  for (const id of carryId ? [actorId, carryId] : [actorId]) {
+    (session.escapePositions ??= new Map()).set(id, position);
+    clearEngagements(local, id);
+    local.positions.delete(id);
+    if (session.combat?.order.some((entry) => entry.id === id && entry.active)) {
+      session.combat = leaveCombat(session.combat, { id, reason: "fled" });
+      session.initiative = session.initiative.filter((entry) => entry !== id);
+    }
+  }
   if (result.retreated) {
     local.engagements.clear();
     delete local.deferredEngagementTarget;
     delete session.combat;
     session.initiative = [];
-  } else {
-    session.combat = leaveCombat(session.combat!, { id: actorId, reason: "fled" });
-    session.initiative = session.initiative.filter((id) => id !== actorId);
   }
 }
 
 export function applyEscapeCombat(state: Projection, event: Exclude<CanonEvent, { type: "run_started" }>) {
   if (state.run.ruleset.id !== D20_RULESET_ID) return;
   const session = state.sessions.get(event.sessionId)!;
-  if (event.type === "combat_started" || event.type === "combatant_joined") {
-    const ids = event.type === "combat_started" ? event.payload.order.map(({ id }) => id) : [event.payload.id];
-    for (const id of ids) session.escapePositions?.delete(id);
-  }
+  if (event.type === "combat_started") delete session.escapePositions;
+  if (event.type === "combatant_joined") session.escapePositions?.delete(event.payload.id);
   if (event.type === "combatant_joined" || event.type === "combatant_left") {
     session.initiative = session.initiative.filter((id) => !session.escapePositions?.has(id));
   }

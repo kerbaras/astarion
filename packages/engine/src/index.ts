@@ -1,6 +1,7 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { validateActionCommand } from "./action-legality.js";
 export { isCheckSuccessTransition } from "./action-legality.js";
+import { bossTactic } from "./boss-tactics.js";
 import { DEFAULT_CHECK_OPTIONS } from "./check-options.js";
 import type { CheckOptions } from "./check-options.js";
 import { proposeDirector } from "./director.js";
@@ -25,6 +26,8 @@ export type {
   CanonEvent, Command, EventContext, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
+export { bossTactic } from "./boss-tactics.js";
+export type { FleeOutcome } from "./flee.js";
 export { DEFAULT_CHECK_OPTIONS, pinnedCheckOptions } from "./check-options.js";
 export type { CheckOptions } from "./check-options.js";
 export { inspirationBalance } from "./inspiration.js";
@@ -157,12 +160,19 @@ export function propose(
       case "record_npc_utterance": return { ...envelope, type: "npc_utterance", payload };
       case "npc_dialogue": {
         const { type: _, ...dialogue } = command;
+        const ceasefire = dialogue.response.kind === "deal" && state.sessions.get(context.sessionId)?.combat?.order
+          .some(({ id, active }) => id === dialogue.npcId && active);
         return {
           ...envelope, type: "npc_utterance",
-          payload: { ...dialogue, ...resolveNpcDialogue(state, context.sessionId, dialogue) },
+          payload: { ...dialogue, ...resolveNpcDialogue(state, context.sessionId, dialogue), ...(ceasefire && { ceasefire: true }) },
         };
       }
       case "advance_clock": return { ...envelope, type: "clock_advanced", payload };
+      case "use_boss_tactic": {
+        const tactic = bossTactic(state, context.sessionId, command.actorId);
+        if (!tactic) throw new Error("No boss tactic is available now");
+        return { ...envelope, type: "boss_tactic_used", payload: tactic };
+      }
       case "declare_check_help": return { ...envelope, type: "check_help_declared", payload };
       case "resolve_stakes_check": return resolve(bindStakesCheck(state, command, context));
       case "start_combat": return { ...envelope, type: "combat_started", payload };

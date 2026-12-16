@@ -11,9 +11,13 @@ export const nextTurnSchema = z.strictObject({});
 export const turnStartedSchema = z.strictObject({ actor: idSchema, round: z.int().positive() });
 export const joinCombatSchema = turnEntrySchema;
 export const leaveCombatSchema = z.strictObject({ id: idSchema, reason: z.enum(["fled", "dead", "removed"]) });
-export const endCombatSchema = z.strictObject({ reason: z.enum(["party_won", "party_defeated", "fled", "ended"]) });
+export const endCombatSchema = z.strictObject({
+  reason: z.enum(["party_won", "party_defeated", "fled", "ended", "truce", "partial_retreat"]),
+  survivors: z.array(idSchema).min(1).optional(),
+  fallen: z.array(idSchema).optional(),
+});
 
-export type TurnEntry = z.infer<typeof turnEntrySchema> & { active: boolean };
+export type TurnEntry = z.infer<typeof turnEntrySchema> & { active: boolean; truce?: true };
 /** Turn order, round and current actor of one session's combat, folded from its turn events. */
 export type Combat = { order: TurnEntry[]; round: number; actor: string | null };
 

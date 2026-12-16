@@ -760,8 +760,8 @@
         "npcId": "queen",
         "motive": "Contener la brecha del Portal del Sur sin mostrar debilidad; si cae, los Druidas quedan hostiles.",
         "tactics": [
-          { "cue": "Apoya el bastón sobre la runa partida y las raíces del suelo se tensan", "tactic": "Inmoviliza la zona cuerpo a cuerpo mientras exige que bajen las armas" },
-          { "cue": "El arco vibra con un pulso verde pálido a su espalda", "tactic": "Libera una ráfaga de contención en zona cerca que empuja hacia la reja" }
+          { "cue": "Apoya el bastón sobre la runa partida y las raíces del suelo se tensan", "tactic": "Inmoviliza la zona cuerpo a cuerpo mientras exige que bajen las armas", "effect": { "kind": "entangle" } },
+          { "cue": "El arco vibra con un pulso verde pálido a su espalda", "tactic": "Libera una ráfaga de contención en zona cerca que empuja hacia la reja", "effect": { "kind": "push" } }
         ]
       },
       {
@@ -769,8 +769,8 @@
         "npcId": "queen",
         "motive": "Expulsar a los intrusos antes de que rompan el sello; su muerte vuelve hostiles a todos los Druidas.",
         "tactics": [
-          { "cue": "Levanta dos dedos hacia la bóveda y las espinas crujen sobre los pilares", "tactic": "Cierra el flanco con zarzas y obliga a elegir entre cubrirse o negociar" },
-          { "cue": "Golpea la losa central con la contera del bastón", "tactic": "Acelera la presión del sello y avisa a los druidas del umbral" }
+          { "cue": "Levanta dos dedos hacia la bóveda y las espinas crujen sobre los pilares", "tactic": "Cierra el flanco con zarzas y obliga a elegir entre cubrirse o negociar", "effect": { "kind": "frighten" } },
+          { "cue": "Golpea la losa central con la contera del bastón", "tactic": "Acelera la presión del sello y avisa a los druidas del umbral", "effect": { "kind": "advance_clock", "clockId": "brecha_desbordada" } }
         ]
       }
     ],
