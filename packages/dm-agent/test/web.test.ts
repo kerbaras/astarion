@@ -30,7 +30,8 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
     AbortSignal,
     Date: { now },
     async fetch(url: string) {
-      const state = states.get(url.slice("/games/example".length));
+      const path = url.slice("/games/example".length);
+      const state = states.get(path.replace(/&afterAction=0$/, ""));
       return { ok: !!state, json: async () => state ?? { error: "Unexpected state request: " + url } };
     },
   });
@@ -50,7 +51,7 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
 }
 
 const idle = {
-  phase: "waiting", turn: 1, eligible: ["hero_1"], submitted: [], submittedActions: [], pendingRolls: [], deadline: null,
+  phase: "waiting", turn: 1, eligible: ["hero_1"], submitted: [], actions: [], actionCursor: 0, pendingRolls: [], deadline: null,
   party: [{ id: "hero_1", name: "Tomás" }], combat: { monsters: [], currentActor: null },
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
 };
@@ -68,11 +69,11 @@ test("both seats see Nerea's accepted line, who is still needed, and the turn de
   const opening = {
     ...idle, eligible: ["hero_1", "hero_2"],
     party: [{ id: "hero_1", name: "Nerea" }, { id: "hero_2", name: "Facu" }],
-    deadline: null, submittedActions: [],
+    deadline: null,
   };
   const waiting = {
     ...opening, deadline: now + 90_000, submitted: ["hero_1"],
-    submittedActions: [{ playerId: "hero_1", text }],
+    actionCursor: 1, actions: [{ playerId: "hero_1", text, afterNarration: 0, afterRoll: 4 }],
   };
   const states = new Map<string, object>([["?after=0", opening], ["?after=0&afterRoll=0", opening]]);
   const nerea = await openGame(states, "hero_1", () => now);
@@ -85,6 +86,7 @@ test("both seats see Nerea's accepted line, who is still needed, and the turn de
     assert.match(page.elements.get("#readiness")!.textContent, /1\/2.*Listo: Nerea.*Falta: Facu/);
     assert.match(page.elements.get("#countdown")!.textContent, /1:30/);
   }
+  states.set("?after=0&afterRoll=4&afterAction=1", { ...waiting, actions: [] });
   assert.equal(nerea.elements.get("#action")!.querySelector().disabled, true);
   assert.equal(facu.elements.get("#action")!.querySelector().disabled, false);
   assert.match(facu.status.textContent, /Escribí tu acción/);
@@ -92,7 +94,7 @@ test("both seats see Nerea's accepted line, who is still needed, and the turn de
   await facu.poll();
   assert.match(facu.elements.get("#countdown")!.textContent, /1:29/);
   assert.equal(facu.log.children.length, 1);
-  states.set("?after=0&afterRoll=4", { ...waiting, phase: "resolving", eligible: [], deadline: null });
+  states.set("?after=0&afterRoll=4&afterAction=1", { ...waiting, actions: [], phase: "resolving", eligible: [], deadline: null });
   await facu.poll();
   assert.equal(facu.elements.get("#turn-progress")!.hidden, true);
   assert.match(facu.status.textContent, /El DM está resolviendo/);
@@ -107,7 +109,7 @@ test("the browser keeps turn order current and appends every roll line only once
     ["?after=0", idle],
     ["?after=0&afterRoll=0", idle],
     ["?after=0&afterRoll=4", {
-      ...idle, cursor: 1, rollCursor: 8, narration: [{ kind: "dm", text: "Empieza el combate." }],
+      ...idle, cursor: 1, rollCursor: 8, narration: [{ cursor: 1, kind: "dm", text: "Empieza el combate." }],
       turnOrder: { text: order }, rollResults: [{ seq: 8, text: firstRoll }, { seq: 8, text: secondRoll }],
     }],
     ["?after=1&afterRoll=8", { ...idle, cursor: 1, rollCursor: 9, turnOrder: { text: nextOrder } }],
@@ -133,11 +135,11 @@ test("the browser keeps turn order current and appends every roll line only once
 });
 
 test("the browser places rolls before the narration they precede, including on reload", async () => {
-  const opener = { seq: 4, kind: "dm", text: "Empieza el combate." };
+  const opener = { cursor: 1, seq: 4, kind: "dm", text: "Empieza el combate." };
   const initiative = { seq: 8, text: "Iniciativa · Lena: 1d20: 17 + 2 = 19" };
-  const firstPrompt = { seq: 8, kind: "dm", text: "¿Qué hacés, Lena?" };
+  const firstPrompt = { cursor: 2, seq: 8, kind: "dm", text: "¿Qué hacés, Lena?" };
   const attack = { seq: 12, text: "Lena · Ataque: 1d20: 15 + 2 = 17" };
-  const secondPrompt = { seq: 13, kind: "dm", text: "¿Qué hacés, Tomás?" };
+  const secondPrompt = { cursor: 3, seq: 13, kind: "dm", text: "¿Qué hacés, Tomás?" };
   const game = await openGame(new Map<string, object>([
     ["?after=0", idle],
     ["?after=0&afterRoll=0", { ...idle, cursor: 1, narration: [opener] }],
@@ -162,18 +164,21 @@ test("reloading a waiting turn shows accepted lines after earlier narration and 
   const waiting = {
     ...idle, turn: 2, eligible: ["hero_1", "hero_2", "hero_3"], submitted: ["hero_1", "hero_2"],
     party: [{ id: "hero_1", name: "Tomás" }, { id: "hero_2", name: "Nerea" }, { id: "hero_3", name: "Facu" }],
-    submittedActions: [{ playerId: "hero_1", text: "Examino el sendero." }, { playerId: "hero_2", text: "Voy con vos." }],
-    cursor: 2, rollCursor: 8,
+    actions: [
+      { playerId: "hero_1", text: "Examino el sendero.", afterNarration: 2, afterRoll: 8 },
+      { playerId: "hero_2", text: "Voy con vos.", afterNarration: 2, afterRoll: 8 },
+    ],
+    cursor: 2, rollCursor: 8, actionCursor: 2,
     narration: [
-      { seq: 7, kind: "dm", text: "Están en Encrucijada." },
-      { seq: 8, kind: "dm", text: "Vieron huellas hacia el sur." },
+      { cursor: 1, seq: 7, kind: "dm", text: "Están en Encrucijada." },
+      { cursor: 2, seq: 8, kind: "dm", text: "Vieron huellas hacia el sur." },
     ],
     rollResults: [{ seq: 8, text: "Nerea · Prueba de Percibir: 19 vs CD 12 → éxito" }],
   };
   const page = await openGame(new Map([
     ["?after=0", waiting],
     ["?after=0&afterRoll=0", waiting],
-    ["?after=2&afterRoll=8", { ...waiting, narration: [], rollResults: [] }],
+    ["?after=2&afterRoll=8&afterAction=2", { ...waiting, actions: [], narration: [], rollResults: [] }],
   ]), "hero_3");
   const expected = [
     "DM › Están en Encrucijada.",
@@ -186,4 +191,28 @@ test("reloading a waiting turn shows accepted lines after earlier narration and 
   assert.deepEqual(transcript(), expected);
   await page.poll();
   assert.deepEqual(transcript(), expected);
+});
+
+test("a combat action precedes its roll and recap on an incremental poll and on reload", async () => {
+  const prompt = { cursor: 1, seq: 8, kind: "dm", text: "¿Qué hacés, Tomás?" };
+  const recap = { cursor: 2, seq: 12, kind: "dm", text: "Tomás acierta." };
+  const attack = { seq: 12, text: "Tomás · Ataque: 1d20: 15 + 2 = 17" };
+  const opening = {
+    ...idle, turn: 2, eligible: ["hero_1"], cursor: 1, rollCursor: 8, narration: [prompt],
+    party: [...idle.party, { id: "hero_2", name: "Nerea" }],
+  };
+  const actionHistory = [{ playerId: "hero_1", text: "Ataco.", afterNarration: 1, afterRoll: 8 }];
+  const resolved = { ...opening, turn: 3, cursor: 2, rollCursor: 12, actionCursor: 1, actions: actionHistory,
+    narration: [recap], rollResults: [attack] };
+  const page = await openGame(new Map<string, object>([
+    ["?after=0", opening], ["?after=0&afterRoll=0", opening], ["?after=1&afterRoll=8", resolved],
+  ]), "hero_2");
+  await page.poll();
+  const full = { ...resolved, narration: [prompt, recap] };
+  const reloaded = await openGame(new Map([["?after=0", full], ["?after=0&afterRoll=0", full]]));
+  const expected = ["DM › " + prompt.text, "Tomás › Ataco.", "Dados › " + attack.text, "DM › " + recap.text];
+  assert.deepEqual(page.log.children.map(({ textContent }) => textContent), expected);
+  assert.deepEqual(reloaded.log.children.map(({ textContent }) => textContent), [
+    expected[0], "Vos › Ataco.", ...expected.slice(2),
+  ]);
 });

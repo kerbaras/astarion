@@ -157,7 +157,9 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.deepEqual(view.submitted, ["hero_1"]);
   assert.deepEqual(view.eligible, ["hero_1", "hero_2"]);
   assert.ok(view.deadline > Date.now());
-  assert.deepEqual(view.submittedActions, [{ playerId: "hero_1", text: "Escucho." }]);
+  assert.equal(view.actionCursor, 1);
+  assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor }]);
+  assert.deepEqual((await (await player("?afterAction=1", password)).json()).actions, []);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
@@ -344,6 +346,7 @@ test("an idle player cannot block an exploration round", async (t) => {
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
   assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor }]);
+  assert.deepEqual(resolved.actions, [{ playerId: active.playerId, text: "Busco huellas.", afterNarration: 1, afterRoll: 7 }]);
 });
 
 for (const scenario of [

@@ -88,10 +88,10 @@ function webClient() {
   let seat: Seat | undefined;
   let cursor = 0;
   let rollCursor = 0;
+  let actionCursor = 0;
   let turn: number | undefined;
   let sentTurn: number | undefined;
   let sending = false;
-  const displayedActions = new Map<string, number>();
 
   function showError(cause: unknown) {
     error.textContent = cause instanceof Error ? cause.message : "No se pudo conectar con la mesa.";
@@ -116,12 +116,6 @@ function webClient() {
     line.textContent = text;
     log.append(line);
     log.scrollTop = log.scrollHeight;
-  }
-
-  function showAction(actionTurn: number, playerId: string, name: string, text: string) {
-    if ((displayedActions.get(playerId) ?? 0) >= actionTurn) return;
-    displayedActions.set(playerId, actionTurn);
-    append(name + " › " + text, "player");
   }
 
   function updateProgress(state: State) {
@@ -150,27 +144,38 @@ function webClient() {
     textInput.disabled = disabled;
   }
 
-  async function poll(playerId: string) {
-    try {
-      const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor);
-      cursor = state.cursor;
-      rollCursor = state.rollCursor;
-      const { rollResults } = state;
-      let nextRoll = 0;
-      for (const entry of state.narration) {
-        const seq = entry.seq ?? 0;
-        while (nextRoll < rollResults.length && rollResults[nextRoll].seq <= seq) {
-          append("Dados › " + rollResults[nextRoll++].text, "roll");
-        }
+  function appendTranscript({ actions, narration, rollResults, party }: State, playerId: string) {
+    let nextRoll = 0;
+    let nextEntry = 0;
+    function appendRolls(through: number) {
+      while (nextRoll < rollResults.length && rollResults[nextRoll].seq <= through) {
+        append("Dados › " + rollResults[nextRoll++].text, "roll");
+      }
+    }
+    function appendNarration(through: number) {
+      while (nextEntry < narration.length && narration[nextEntry].cursor <= through) {
+        const entry = narration[nextEntry++];
+        appendRolls(entry.seq ?? 0);
         append((entry.kind === "dm" ? "DM › " : "Mesa › ") + entry.text, entry.kind);
       }
-      for (const { text } of rollResults.slice(nextRoll)) {
-        append("Dados › " + text, "roll");
-      }
-      for (const { playerId: sender, text } of state.submittedActions) {
-        const name = state.party.find(({ id }) => id === sender)?.name;
-        if (name) showAction(state.turn, sender, sender === playerId ? "Vos" : name, text);
-      }
+    }
+    for (const { playerId: sender, text, afterNarration, afterRoll } of actions) {
+      appendNarration(afterNarration);
+      appendRolls(afterRoll);
+      const name = sender === playerId ? "Vos" : party.find(({ id }) => id === sender)?.name;
+      if (name) append(name + " › " + text, "player");
+    }
+    appendNarration(Infinity);
+    appendRolls(Infinity);
+  }
+
+  async function poll(playerId: string) {
+    try {
+      const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor + "&afterAction=" + actionCursor);
+      appendTranscript(state, playerId);
+      cursor = state.cursor;
+      rollCursor = state.rollCursor;
+      actionCursor = state.actionCursor;
       const orderText = state.turnOrder?.text ?? "";
       turnOrder.hidden = !orderText;
       if (turnOrder.textContent !== orderText) turnOrder.textContent = orderText;
@@ -267,7 +272,6 @@ function webClient() {
     try {
       await request("/actions", { text, turn: current }, seat.token);
       sentTurn = current;
-      showAction(current, seat.playerId, "Vos", text);
       textInput.value = "";
       if (turn === current) status.textContent = "Acción recibida.";
     } catch (cause) {
