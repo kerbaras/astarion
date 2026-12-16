@@ -1638,6 +1638,19 @@ test("shared status reports don't hide an opening charge the brain omitted", asy
   assert.match(narration, /El enfrentamiento estalla/u);
 });
 
+test("a read-only status turn also delivers the brain's guarded location answer", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const [{ mp, maxMp }] = d20Canon(log.project(), events, context.sessionId, d20Campaign).party;
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["mp"] }), say("estás en [[southern_dungeon]].")]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná me queda y dónde estoy?" });
+  assert.equal(narration, `Tenés ${mp} de ${maxMp} puntos de maná. Estás en Puerta del Musgo.`);
+  assert.deepEqual(log.read(), events);
+  assert.equal(narrator.prompts.length, 0);
+});
+
 test("a paraphrased status question and a declared attack deliver both the grounded answer and the action", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo");
   const [{ mp, maxMp }] = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party;
