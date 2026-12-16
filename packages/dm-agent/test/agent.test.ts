@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { replay, rngDice } from "@astarion/engine";
@@ -549,6 +550,43 @@ function disposableD20Log(path = ":memory:") {
   const log = Object.assign(new SqliteCanonLog(path, d20Ruleset), { [Symbol.dispose]() { log.close(); } });
   return log;
 }
+
+function setCanonWriteFault(path: string, eventType: string | null) {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("DROP TRIGGER IF EXISTS inject_write_failure");
+    if (eventType) {
+      db.exec(`CREATE TRIGGER inject_write_failure BEFORE INSERT ON canon_events
+        WHEN json_extract(NEW.event_json, '$.type') = '${eventType}'
+        BEGIN SELECT RAISE(ABORT, 'injected canon write failure'); END`);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+test("a short rest rolls back if the healed sheet cannot be saved", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-rest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "canon.sqlite");
+  const rest = () => new Script([call("rest", { playerId: "ana", restKind: "corto" }), say("descansás.")]);
+  const turn = { ...player, text: "Tomo un descanso corto." };
+  {
+    using log = disposableD20Log(path);
+    const { agent } = startTextSession(log, rest(), 42);
+    const sheet = characterSheetSchema.parse(log.project().party.get(player.playerId)?.sheet);
+    log.record({ type: "set_sheet", playerId: player.playerId, sheet: { ...sheet, hp: 1 } }, agent.context);
+    setCanonWriteFault(path, "sheet_set");
+    await agent.turn(turn, (_call, result) => assert.match(JSON.stringify(result), /injected canon write failure/));
+  }
+  using reopened = disposableD20Log(path);
+  assert.equal(resolvedRule(reopened, "rest"), undefined);
+  assert.equal(characterSheetSchema.parse(reopened.project().party.get(player.playerId)?.sheet).hp, 1);
+  setCanonWriteFault(path, null);
+  const { agent } = startTextSession(reopened, rest(), 42);
+  await agent.turn(turn, (_call, result) => assert.equal(result.ok, true));
+  assert.ok(characterSheetSchema.parse(reopened.project().party.get(player.playerId)?.sheet).hp > 1);
+});
 
 test("a shared round does not start pending combat after reaching a terminal scene", async () => {
   using log = disposableD20Log();

@@ -100,6 +100,7 @@ const d20Tools = describeTools({ ...catalog, ...combatTools })
 export interface CanonStore {
   read(): readonly CanonEvent[];
   record(command: Command, context: EventContext, ruleset?: Ruleset): CanonEvent;
+  transaction?<T>(operation: (record: CanonStore["record"]) => T): T;
 }
 
 export type AddressedTurn = {
@@ -252,6 +253,12 @@ export class DmAgent {
     readonly ruleset?: Ruleset,
   ) {}
 
+  #transaction<T>(operation: (record: CanonStore["record"]) => T): T {
+    return this.canon.transaction
+      ? this.canon.transaction(operation)
+      : operation(this.canon.record.bind(this.canon));
+  }
+
   #narrationEntities() {
     const latest = this.canon.read();
     const projected = replay(latest);
@@ -350,10 +357,11 @@ export class DmAgent {
             }
           }
         }
-        return this.#d20Result(resolveD20Tool(
-          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append, opening,
-          { manual: this.#rollers },
+        const resolve = (record: CanonStore["record"]) => this.#d20Result(resolveD20Tool(
+          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId,
+          (command) => record(command, this.context, this.ruleset), opening, { manual: this.#rollers },
         ));
+        return call.name === "rest" ? this.#transaction(resolve) : resolve(this.canon.record.bind(this.canon));
       }
       if (!Object.hasOwn(catalog, call.name) || (d20 && call.name === "apply_damage")) {
         throw new Error("Herramienta desconocida");
