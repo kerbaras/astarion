@@ -3,10 +3,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { rngDice } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
-import { HostedApi, HostedSource, hostedGameId } from "../src/sources/hosted";
+import { HostedApi, HostedSource, hostedEvents, hostedGameId } from "../src/sources/hosted";
 import type { HostedState } from "../src/sources/hosted";
 import type { HostedRoll, TableEvent } from "../src/protocol/table";
 import { applyTableEvent, emptyTable } from "../src/state/table";
+import { Feed } from "../src/ui/Feed";
 import { HostedRollTray, HostedTurnBar, makeRollAnswer, rollCommand } from "../src/ui/HostedControls";
 
 const game = "game_" + "a".repeat(32);
@@ -117,8 +118,7 @@ describe("Hosted Mesa", () => {
     expect(markup({ ...roll, dice: { ...dice, keep: "highest", count: 2 } })).toContain("Ingresá los 2 dados por separado (de 1 a 20).");
   });
 
-  it("polls independent cursors, shows combat lock and replaces the deadline and pending roll from canon", async () => {
-    vi.useFakeTimers();
+  function hostedState(): HostedState {
     const created = d20Ruleset.resolve({
       kind: "create_character", id: seat.playerId, name: seat.name, job: "mago",
       stats: { INT: 3, AGI: 2, PER: 1, VIT: 0, FUE: -1 },
@@ -126,7 +126,7 @@ describe("Hosted Mesa", () => {
     }, rngDice(() => { throw new Error("Character creation does not roll"); }));
     if (created.kind !== "character_created") throw new Error("Expected a d20 character");
     const hero = created.character;
-    const first: HostedState = {
+    return {
       gameId: game, size: 2, phase: "waiting", turn: 4, deadline, eligible: ["hero_2"], submitted: [],
       readiness: [{ playerId: seat.playerId, ready: false, present: true }], cursor: 1, actionCursor: 1, rollCursor: 10,
       narration: [{ cursor: 1, seq: 8, kind: "dm", turn: 4, text: "Una figura llega." }],
@@ -140,6 +140,33 @@ describe("Hosted Mesa", () => {
         scene: { name: "Puerta", frame: "Silencio.", clues: [], options: [] },
       },
     };
+  }
+
+  it.each(["", "Luz, tirá "])("renders the public roll request as a system note on both seats (prefix %j)", (prefix) => {
+    const first = hostedState();
+    const formula = "1d20 + 3 (FUE) + 1 (rango)";
+    first.narration.push({
+      cursor: 2, seq: 11, kind: "dm", turn: 4, playerId: "hero_2",
+      text: `${prefix}ataque: roll(${formula}). Respondé /tirar con el total, incluido el modificador (entre 5 y 24), o /tirar solo para que tire la mesa.`,
+    });
+    const pendingRoll = { ...roll, playerId: "hero_2", label: "ataque", roll: formula };
+    for (const { id } of first.party) {
+      const pendingRolls = id === pendingRoll.playerId ? [pendingRoll] : [];
+      const state = hostedEvents({ ...first, pendingRolls }, { cursor: 0, rollCursor: 0, actionCursor: 0 }, id)
+        .reduce(applyTableEvent, emptyTable);
+      const html = renderToStaticMarkup(createElement(Feed, {
+        feed: state.feed, seats: state.seats, isMine: () => false, onOpen: () => {}, empty: null,
+      }));
+      expect(html).toContain(`<p class="table-note" data-entry="true">Luz tira ataque · ${formula}</p>`);
+      expect(html).toContain('<p>Una figura llega.</p>');
+      expect(html).not.toContain("/tirar");
+      expect(state.hosted?.roll).toEqual(pendingRolls[0] ?? null);
+    }
+  });
+
+  it("polls independent cursors, shows combat lock and replaces the deadline and pending roll from canon", async () => {
+    vi.useFakeTimers();
+    const first = hostedState();
     const second: HostedState = { ...first, turn: 5, deadline: null, narration: [], rollResults: [], actions: [], eligible: [seat.playerId],
       turnOrder: { ...turnOrder, current: { id: seat.playerId, name: seat.name } }, pendingRolls: [roll] };
     const fetcher = vi.fn<typeof fetch>()
