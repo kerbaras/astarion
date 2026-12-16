@@ -32,6 +32,7 @@ Supply an optional commandId (1–128 URL-safe characters) to safely retry the s
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
+actions lists accepted player lines; pass the last actionCursor as afterAction (initially 0).
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
 Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
 When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
@@ -211,7 +212,10 @@ export function createGameServer(model: DmModel, options: {
           const afterRoll = url.searchParams.get("afterRoll") ?? "0";
           const rollCursor = Number(afterRoll);
           if (!/^\d+$/.test(afterRoll) || !Number.isSafeInteger(rollCursor)) throw new GameError(400, "Invalid afterRoll cursor.");
-          return send(response, 200, game.state(cursor, rollCursor));
+          const afterAction = url.searchParams.get("afterAction") ?? "0";
+          const actionCursor = Number(afterAction);
+          if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
+          return send(response, 200, game.state(cursor, rollCursor, actionCursor));
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);

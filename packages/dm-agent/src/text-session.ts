@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { replay } from "@astarion/engine";
+import { CURRENT_RUNTIME_VERSION, replay, resolvePinnedCampaign } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
@@ -10,6 +10,7 @@ import { DmAgent } from "./index.js";
 import type { DmModel } from "./index.js";
 
 const campaignFile = new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url);
+const legacyCampaignFile = new URL("../../../../campaigns/canon-demo/legacy-runtime-1.json", import.meta.url);
 const context = { sessionId: "texto", actor: "dm" };
 const starter = {
   id: "ana", name: "Ana", job: "guerrero", gender: "femenino", startingWeapon: "mandoble",
@@ -25,15 +26,27 @@ export function loadDemoCampaign() {
   });
 }
 
-export function startTextSession(log: SqliteCanonLog, model: DmModel, seed: number) {
-  const campaign = loadDemoCampaign();
-  const setup = { ...context, actor: "arranque" };
-  const events = log.read();
-  const state = projectTextLog(events.length ? events : log.initialize(campaign, seed, setup));
-  if (state.run.campaignId !== campaign.id) throw new Error("El archivo no corresponde a canon-demo");
-  if (!usesD20(state.run.ruleset)) {
+export function restoreDemoCampaign(events: readonly CanonEvent[]) {
+  const header = events[0];
+  if (header?.type !== "run_started" || header.payload.campaignId !== "canon_demo") {
+    throw new Error("El archivo no corresponde a canon-demo");
+  }
+  if (!usesD20(header.payload.ruleset) || (header.payload.runtimeVersion ?? 1) !== CURRENT_RUNTIME_VERSION) {
     throw new Error("El archivo no usa esta versión de d20. Usá replay para leerlo o elegí un archivo nuevo para jugar.");
   }
+  const campaign = resolvePinnedCampaign(header)
+    ?? parseCampaignPackage(JSON.parse(readFileSync(legacyCampaignFile, "utf8")));
+  if (campaign.id !== header.payload.campaignId || !usesD20(campaign.ruleset)) {
+    throw new Error("El paquete de campaña no corresponde a la partida guardada.");
+  }
+  return campaign;
+}
+
+export function startTextSession(log: SqliteCanonLog, model: DmModel, seed: number) {
+  const setup = { ...context, actor: "arranque" };
+  const events = log.read();
+  const campaign = events.length ? restoreDemoCampaign(events) : loadDemoCampaign();
+  const state = projectTextLog(events.length ? events : log.initialize(campaign, seed, setup));
   if (events.length && events[0].sessionId !== context.sessionId) {
     throw new Error("El archivo no pertenece a una partida de texto. Usá un archivo nuevo para jugar.");
   }
@@ -50,8 +63,7 @@ export function startTextSession(log: SqliteCanonLog, model: DmModel, seed: numb
 }
 
 function projectTextLog(events: readonly CanonEvent[]) {
-  const first = events[0];
-  return replay(events, first?.type === "run_started" && usesD20(first.payload.ruleset) ? d20Ruleset : undefined);
+  return replay(events, "pinned");
 }
 
 export function textSnapshot(log: SqliteCanonLog): string {

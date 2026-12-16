@@ -44,6 +44,32 @@ test("SQLite records a command once, returns its original event after reopen, an
   assert.equal(reopened.read().at(-1)?.seq, original.seq);
 });
 
+test("new runs pin the full campaign by content and explicitly identify the engine runtime", () => {
+  const original = campaign as Record<string, unknown>;
+  const state = replay(startRun(original, 42, first));
+  const same = replay(startRun(Object.fromEntries(Object.entries(original).reverse()), 19, second));
+  const changed = replay(startRun({ ...original, title: "Una campaña distinta" }, 42, first));
+  assert.equal(state.run.runtimeVersion, 1);
+  assert.match(state.run.packageHash!, /^[a-f0-9]{64}$/);
+  assert.equal(state.run.packageHash, same.run.packageHash);
+  assert.notEqual(state.run.packageHash, changed.run.packageHash);
+});
+
+test("replay rejects a pinned package whose content does not match its hash", () => {
+  const [header, ...events] = startRun(campaign, 42, first);
+  assert.equal(header.type, "run_started");
+  assert.throws(() => replay([
+    { ...header, payload: { ...header.payload, campaignPackage: { title: "Otro paquete" } } }, ...events,
+  ]), /Campaign package hash mismatch/);
+});
+
+test("replay rejects an unknown runtime instead of falling back to the current reducer", () => {
+  const [header, ...events] = startRun(campaign, 42, first);
+  assert.throws(() => replay([
+    { ...header, payload: { ...header.payload, runtimeVersion: 999 } }, ...events,
+  ]), /Unsupported engine runtime version: 999/);
+});
+
 test("the dungeon in the south stays put after visits, later draws and a restart", (t) => {
   const path = pathFor(t);
   const writer = new SqliteCanonLog(path);

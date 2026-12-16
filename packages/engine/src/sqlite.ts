@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { propose, replay, startRun } from "./index.js";
-import { commandSchema, eventSchema } from "./events.js";
+import { commandSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext } from "./events.js";
+import { reducerFor } from "./replay.js";
 import type { Ruleset } from "./ruleset.js";
 
 export type CommandIdentity = {
@@ -22,9 +23,10 @@ export class SqliteCanonLog {
   readonly #db: DatabaseSync;
   readonly #ruleset?: Ruleset;
 
-  constructor(path: string, ruleset?: Ruleset) {
+  constructor(path: string, ruleset?: Ruleset, { readOnly = false } = {}) {
     this.#ruleset = ruleset;
-    this.#db = new DatabaseSync(path);
+    this.#db = new DatabaseSync(path, { readOnly });
+    if (readOnly) return;
     try {
       this.#db.exec(`
         PRAGMA busy_timeout = 5000;
@@ -59,8 +61,11 @@ export class SqliteCanonLog {
 
   read(): CanonEvent[] {
     const rows = this.#db.prepare("SELECT seq, event_json FROM canon_events ORDER BY seq").all();
-    return rows.map(({ seq, event_json }) => {
-      const event = eventSchema.parse(JSON.parse(String(event_json)));
+    if (!rows.length) return [];
+    const header: unknown = JSON.parse(String(rows[0].event_json));
+    const reducer = reducerFor(header);
+    return rows.map(({ seq, event_json }, index) => {
+      const event = reducer.parse(index === 0 ? header : JSON.parse(String(event_json)));
       if (event.seq !== seq) throw new Error(`Canon event sequence does not match storage: ${seq}`);
       return event;
     });
@@ -94,12 +99,14 @@ export class SqliteCanonLog {
       command: input, actor: context.actor, step: identity.step,
     })).digest("hex");
     const prior = this.#db.prepare(`
-      SELECT input_digest, event_json FROM command_receipts JOIN canon_events ON seq = event_seq
+      SELECT input_digest, event_seq FROM command_receipts
       WHERE session_id = ? AND command_id = ?
     `).get(context.sessionId, identity.id);
     if (prior) {
       if (prior.input_digest !== digest) throw new Error(`Command ID collision: ${identity.id}`);
-      return eventSchema.parse(JSON.parse(String(prior.event_json)));
+      const event = this.read().find(({ seq }) => seq === prior.event_seq);
+      if (!event) throw new Error(`Missing canon event for command ${identity.id}`);
+      return event;
     }
     const [event] = this.#append((log) => {
       if (identity.expectedSeq !== undefined && (log.at(-1)?.seq ?? 0) !== identity.expectedSeq) {

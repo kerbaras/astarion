@@ -11,7 +11,7 @@ import type { DmModel, DmTurn } from "./index.js";
 import { rollInstructions } from "./roll-input.js";
 import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
-import { loadDemoCampaign } from "./text-session.js";
+import { loadDemoCampaign, restoreDemoCampaign } from "./text-session.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
 const starters: Record<JobId, Starter> = {
@@ -33,6 +33,7 @@ export class GameError extends Error {
 
 export type Audit = (event: Record<string, unknown>) => void;
 type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string };
+type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean };
 type Checkpoint = {
   settings: Settings;
@@ -40,6 +41,7 @@ type Checkpoint = {
   turn: number;
   phase: "lobby" | "waiting" | "resolving" | "finished";
   entries: Entry[];
+  actions?: ActionEntry[];
   pending: [string, string][];
   resolutionStartSeq?: number;
   deadline: number | null;
@@ -65,6 +67,7 @@ export class MultiplayerGame {
   readonly #settings: Settings;
   readonly #tokenKey: string;
   readonly #entries: Entry[];
+  readonly #actions: ActionEntry[];
   readonly #pending: Map<string, string>;
   readonly #dm: DmAgent;
   #turn = 1;
@@ -81,7 +84,6 @@ export class MultiplayerGame {
     model: DmModel, readonly id: string, path: string, readonly audit: Audit,
     create?: Settings & { seed: number },
   ) {
-    const campaign = loadDemoCampaign();
     const context = { sessionId: this.id, actor: "dm" };
     this.#store = new SqliteCanonLog(path, d20Ruleset);
     let db: DatabaseSync | undefined;
@@ -109,6 +111,7 @@ export class MultiplayerGame {
       const saved = row && JSON.parse(String(row.checkpoint)) as Checkpoint;
       const settings = saved?.settings ?? create;
       if (!settings) throw new Error("Missing hosted game checkpoint");
+      const campaign = create ? loadDemoCampaign() : restoreDemoCampaign(this.#store.read());
       this.#settings = settings;
       this.#tokenKey = saved?.tokenKey ?? randomBytes(32).toString("hex");
       this.#turn = saved?.turn ?? 1;
@@ -116,13 +119,22 @@ export class MultiplayerGame {
       this.#entries = saved?.entries ?? [];
       this.#pending = new Map(saved?.pending);
       this.#legacyResolutionStartSeq = saved?.resolutionStartSeq;
-      this.#deadline = saved?.deadline ?? null;
-      this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
       const journal = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(this.#turn);
       if (journal) {
         const savedJournal = JSON.parse(String(journal.journal)) as Journal;
         if (savedJournal.stage !== "narrated") this.#journal = savedJournal;
       }
+      this.#actions = saved?.actions ?? [];
+      if (saved?.actions === undefined && this.#pending.size) {
+        const afterRoll = this.#phase === "resolving"
+          ? this.#legacyResolutionStartSeq ?? this.#journal?.startSeq ?? this.#entries.at(-1)?.seq ?? 0
+          : this.#store.read().at(-1)?.seq ?? 0;
+        for (const [playerId, text] of this.#pending) {
+          this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
+        }
+      }
+      this.#deadline = saved?.deadline ?? null;
+      this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
       this.#dm = new DmAgent(model, this.#store, campaign, context, d20Ruleset);
       if (create) {
         const setup = { ...context, actor: "setup" };
@@ -166,7 +178,8 @@ export class MultiplayerGame {
   #save(receipt?: { playerId: string; id: string; turn: number; digest: string }) {
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
-      entries: this.#entries, pending: [...this.#pending], deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
+      entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
+      deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
     };
     this.#db.exec("BEGIN IMMEDIATE");
     try {
@@ -250,14 +263,15 @@ export class MultiplayerGame {
     }
   }
 
-  state(cursor: number, afterRoll: number) {
+  state(cursor: number, afterRoll: number, afterAction: number) {
     const events = this.#store.read();
     const state = replay(events);
     const view = this.#view(events, state);
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
-      eligible: this.#phase === "waiting" ? this.#eligible(view) : [],
+      eligible: this.#phase === "waiting" ? this.#journal?.eligible ?? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
+      actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       ...view, cursor: this.#entries.length, narration: this.#entries.slice(cursor),
       exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
         : explorationText(explorationContext(this.#dm.campaign, state, this.id, true)),
@@ -271,7 +285,8 @@ export class MultiplayerGame {
   }
 
   submit(token: string | undefined, turn: number, text: string, commandId?: string) {
-    const view = this.#view();
+    const events = this.#store.read();
+    const view = this.#view(events);
     const player = view.party.find(({ id }) => this.#playerToken(id) === token);
     if (!player) throw new GameError(401, "Supply your player token as a Bearer credential.");
     const digest = createHash("sha256").update(text).digest("hex");
@@ -291,6 +306,7 @@ export class MultiplayerGame {
     if (this.#pending.has(player.id)) throw new GameError(409, "Your action is already recorded.");
     const priorDeadline = this.#deadline;
     this.#pending.set(player.id, text);
+    this.#actions.push({ playerId: player.id, text, afterNarration: this.#entries.length, afterRoll: events.at(-1)?.seq ?? 0 });
     const ready = eligible.every((id) => this.#pending.has(id));
     if (!ready) this.#deadline ??= Date.now() + this.#settings.timeoutMs;
     const previousJournal = this.#journal;
@@ -302,6 +318,7 @@ export class MultiplayerGame {
       this.#save(commandId ? { playerId: player.id, id: commandId, turn, digest } : undefined);
     } catch (error) {
       this.#pending.delete(player.id);
+      this.#actions.pop();
       this.#journal = previousJournal;
       journal.inputs = inputs;
       journal.deadline = deadline;

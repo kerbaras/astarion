@@ -56,9 +56,15 @@ export function describeCombatOutcome(
       const { id, zone } = outcome.actor.sheet;
       if (outcome.action === "stand_up") return `${verb(id, "Te levantás", "se levanta")}.`;
       if (outcome.deferredEngagement) {
+        if (outcome.actor.actorKind === "monster" && outcome.engageTargetId) {
+          return `${nameOf(id)} se acerca a ${nameOf(outcome.engageTargetId)}, pero aún no queda a su alcance.`;
+        }
         return `${verb(id, "Te acercás, pero todavía no llegás a trabarte", "se acerca, pero todavía no llega a trabarse")} en combate.`;
       }
-      if (outcome.engageTargetId) return `${verb(id, "Te acercás a", "se acerca a")} ${nameOf(outcome.engageTargetId)}.`;
+      if (outcome.engageTargetId) {
+        const approach = outcome.actor.actorKind === "monster" ? "se traba en combate con" : "se acerca a";
+        return `${verb(id, "Te acercás a", approach)} ${nameOf(outcome.engageTargetId)}.`;
+      }
       if (zone === "cuerpo_a_cuerpo") return `${verb(id, "Entrás", "entra")} en combate cuerpo a cuerpo.`;
       const { actor } = moveProposalSchema.parse({ kind: "move", ...args });
       return `${zone === "lejos" || actor.sheet.zone !== "lejos"
