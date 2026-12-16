@@ -238,7 +238,7 @@ export function createGameServer(model: DmModel, options: {
 
 export async function serve(
   model: DmModel, path: string, dataDir: string, port: number, seed: number, timeoutMs: number, manualRolls: boolean,
-  web?: { publicOrigin?: string; password?: string },
+  web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0" },
 ) {
   const configuredToken = process.env.ASTARION_HOST_TOKEN;
   if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
@@ -255,7 +255,7 @@ export async function serve(
   try {
     await new Promise<void>((resolve, reject) => {
       game.server.once("error", reject);
-      game.server.listen(port, "127.0.0.1", () => {
+      game.server.listen(port, web?.bind ?? "127.0.0.1", () => {
         game.server.off("error", reject);
         resolve();
       });

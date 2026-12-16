@@ -1,29 +1,39 @@
-version: '3.8'
+include:
+  - config/langfuse.compose.yml
 
 services:
-  qdrant:
-    image: qdrant/qdrant:latest
-    restart: unless-stopped
+  game:
+    build: .
+    init: true
+    depends_on:
+      web: { condition: service_healthy }
     ports:
-      - "6333:6333"
-      - "6334:6334"  # gRPC port
+      - "127.0.0.1:8787:8787"
     volumes:
-      - qdrant:/qdrant/storage
+      - game-data:/data
     environment:
-      - QDRANT__SERVICE__HTTP_PORT=6333
-      - QDRANT__SERVICE__GRPC_PORT=6334
-      - QDRANT__LOG_LEVEL=INFO
-      
-  redis:
-    image: valkey/valkey:latest
-    restart: unless-stopped
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis:/data
-    command: valkey-server --appendonly yes
-    
-# Define volumes
+      ASTARION_GAME_PASSWORD: ${ASTARION_GAME_PASSWORD:?set ASTARION_GAME_PASSWORD}
+      ASTARION_PROVIDER: ${ASTARION_PROVIDER:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LANGFUSE_HOST: http://web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:?set LANGFUSE_INIT_PROJECT_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:?set LANGFUSE_INIT_PROJECT_SECRET_KEY}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        set -- host --log /data/demo.jsonl --bind 0.0.0.0
+        if [ -n "$${ASTARION_PROVIDER}" ]; then
+          set -- "$$@" --provider "$${ASTARION_PROVIDER}"
+        fi
+        exec node packages/dm-agent/dist/src/cli.js "$$@"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/app.js').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
 volumes:
-  qdrant:
-  redis: 
+  game-data:
