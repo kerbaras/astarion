@@ -41,7 +41,7 @@ export type SceneOutcome = {
   invitation: { question: string; choices: string[]; addressedTo?: string } | null;
   invitationKey?: string;
   guidanceKeys?: string[];
-  invitationGuidanceKeys?: string[];
+  invitationGuidance?: { choice: string; key: string }[];
 };
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[] };
 
@@ -850,9 +850,9 @@ export function buildSceneOutcome(params: {
   const invitation = !baseInvitation ? null : invitationKey && deliveredKeys.has(invitationKey)
     ? (beats.length ? null : { question: "¿Qué quieren hacer ahora?", choices: [] })
     : { ...baseInvitation, choices: choices ?? [], ...(invitedId && { addressedTo: nameOf(invitedId) }) };
-  const invitationGuidanceKeys = !departure && invitation && [...scene?.features.values() ?? []].flatMap((feature) =>
+  const invitationGuidance = !departure && invitation && [...scene?.features.values() ?? []].flatMap((feature) =>
     (feature.transitions ?? []).filter(({ from, action }) => from === feature.state && invitation.choices.includes(action))
-      .map(({ id }) => guidanceKey(feature, id)));
+      .map(({ id, action }) => ({ choice: action, key: guidanceKey(feature, id) })));
   return {
     scene: scene ? { name: scene.name, question: scene.question, ...(scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
     party: sheets.map(({ name }) => name),
@@ -864,7 +864,7 @@ export function buildSceneOutcome(params: {
     invitation,
     ...(invitationKey && { invitationKey }),
     ...(guidance.size && { guidanceKeys: [...guidance.keys()] }),
-    ...(invitationGuidanceKeys && invitationGuidanceKeys.length && { invitationGuidanceKeys }),
+    ...(invitationGuidance && invitationGuidance.length && { invitationGuidance }),
   };
 }
 
@@ -904,7 +904,8 @@ export function renderSceneOutcome(outcome: SceneOutcome): string {
 
 export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
   return [...outcome.motifs.slice(0, 1).map(({ id }) => id), ...(outcome.guidanceKeys ?? []),
-    ...(outcome.invitation && outcome.invitationKey ? [outcome.invitationKey] : []), ...(outcome.invitationGuidanceKeys ?? [])];
+    ...(outcome.invitation && outcome.invitationKey ? [outcome.invitationKey] : []),
+    ...(outcome.invitationGuidance ?? []).map(({ key }) => key)];
 }
 
 /** Resume recap from visible canon: where the party is, the latest relevant choices and the open question. */
@@ -1037,6 +1038,12 @@ function draftFrom(reply: Reply): unknown {
 const assemble = ({ ambience, beats, callback, invitation }: NarrationDraft) =>
   [ambience?.text, ...beats.map(({ text }) => text), callback?.text, invitation].filter(Boolean).map((text) => sentence(text!)).join(" ");
 
+function mentionsPhrase(text: string, phrase: string): boolean {
+  const words = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const expected = words(phrase);
+  return Boolean(expected && ` ${words(text)} `.includes(` ${expected} `));
+}
+
 /** Tool-less JSON draft plus one repair against the same outcome, then the deterministic recap. Never reruns mechanics. */
 export async function narrateSceneOutcome(model: DmModel, outcome: SceneOutcome, withheld: readonly string[]): Promise<Narration> {
   const narrator = model.narrator ?? model;
@@ -1048,8 +1055,10 @@ export async function narrateSceneOutcome(model: DmModel, outcome: SceneOutcome,
       const problems = checkNarration(outcome, raw, withheld);
       if (!problems.length) {
         const draft = narrationSchema.parse(raw);
+        const spoken = (choice: string) => Boolean(draft.invitation && mentionsPhrase(draft.invitation, choice));
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.guidanceKeys ?? []),
-          draft.invitation ? outcome.invitationKey : undefined, ...(draft.invitation ? outcome.invitationGuidanceKeys ?? [] : [])]
+          outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken) ? outcome.invitationKey : undefined,
+          ...(outcome.invitationGuidance ?? []).filter(({ choice }) => spoken(choice)).map(({ key }) => key)]
           .filter((id) => id !== undefined);
         return { text: assemble(draft), motifIds, fallback: false };
       }

@@ -210,6 +210,26 @@ test("SceneOutcome holds committed gameplay and canonical dialogue in order, wit
   assert.match(fallback, /Opciones: .*Sala de cadenas/);
 });
 
+test("a narrator's generic invitation does not mark an unspoken feature option delivered", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "watch", kind: "support", actor: "ana", span: "Vigilo", supportAction: "watch" },
+  ]);
+  assert.ok(outcome.invitation?.choices.includes("Encender el farol"));
+  const generic = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.equal(generic.fallback, false);
+  assert.match(generic.text, /¿Qué hacen ahora\?/u);
+  const namedDraft = { ...goodDraft(outcome), invitation: "¿Quieren encender el farol?" };
+  const named = await narrateSceneOutcome(narratorReturning(namedDraft).model, outcome, []);
+  assert.equal(named.fallback, false);
+
+  const inspect = (delivered: string[]) => play(store, ctx, 2, [
+    { id: "look", kind: "move_local", actor: "ana", span: "Reviso el farol", targetId: "lantern" },
+  ], delivered).outcome;
+  assert.ok(inspect(generic.motifIds).beats.some(({ fact }) => fact.includes("Ahora pueden: Encender el farol")));
+  assert.ok(!inspect(named.motifIds).beats.some(({ fact }) => fact.includes("Ahora pueden: Encender el farol")));
+});
+
 test("outcome check rejects missing, reordered, invented-number, invented-dialogue and hidden-name drafts", (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, firstTurn);
