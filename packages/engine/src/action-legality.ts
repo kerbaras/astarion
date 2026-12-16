@@ -49,7 +49,7 @@ export function usesActionPolicy(rule: RuleRequest): boolean {
   return isSourcedAction(rule) || (rule.action === "start_turn" && Object.hasOwn(rule.args, "actorId"));
 }
 
-export function validateActionCommand(state: Projection, command: Command) {
+export function validateActionCommand(state: Projection, command: Command, sessionId: string) {
   if (!state.sceneWorld) return;
   if (command.type === "resolve_rule") {
     if (Object.hasOwn(command.args, "kind")) throw new Error("Rule args cannot override the requested action");
@@ -58,6 +58,12 @@ export function validateActionCommand(state: Projection, command: Command) {
       throw new Error("Adventure kits require canonical act, stunt or move_local commands");
     }
     if (command.action === "start_turn") startTurnArgs.parse(command.args);
+  }
+  if (command.type === "next_turn") {
+    const combat = state.sessions.get(sessionId)?.combat;
+    if (combat?.order.some(({ id, active }) => active && id === combat.actor) && !localActions(state, sessionId).started) {
+      throw new Error("Resolve turn start before advancing");
+    }
   }
   if (command.type === "move_party") throw new Error("Adventure kits require explicit travel");
   if (command.type === "enter_scene" && command.routeId && state.party.size > 0
@@ -90,10 +96,10 @@ function ready(state: Projection, sessionId: string, id: string, use: "action" |
       throw new Error(`It is not ${id}'s combat turn`);
     }
     const local = localActions(state, sessionId);
+    if (!local.started) throw new Error("Resolve turn start before acting or moving");
     if (use === "move" && local.moved) throw new Error("Already moved this turn");
     const max = actor.actorKind === "monster" ? actor.sheet.actionsPerRound : 1;
-    const stun = actor.sheet.conditions.some(({ kind }) => kind === "aturdido") ? 1 : 0;
-    if (use === "action" && local.actions + stun >= max) throw new Error("No combat actions remaining");
+    if (use === "action" && local.actions >= max) throw new Error("No combat actions remaining");
   } else if (actor.actorKind === "monster") throw new Error("Monster actions require active combat");
   return actor;
 }

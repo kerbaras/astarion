@@ -99,7 +99,7 @@ export function propose(
   }
   const reducer = reducerFor(log[0]);
   const command = commandSchema.parse(input);
-  validateActionCommand(state, command);
+  validateActionCommand(state, command, context.sessionId);
   const { type, ...payload } = command;
   const envelope = { ...context, seq: state.seq + 1, rng: [] };
   const resolve = (rule: RuleRequest) => {

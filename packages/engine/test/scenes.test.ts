@@ -222,6 +222,7 @@ test("redesign action authorization uses canonical ownership, cost and range bef
   try {
     record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] });
     record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
     const before = log.project();
     const request = (action: string, args: object) => record({ type: "resolve_rule", action, args, manual: ["ana"] });
     assert.throws(() => request("stunt", { actorId: "ana", targetId: "guard", source: { kind: "skill", id: hero.jobSkills[0] } }), /Not enough MP/);
@@ -250,12 +251,33 @@ test("monster attacks use recorded stat-block range, not a proposed exemption", 
     try {
       record({ type: "start_combat", order: [{ id: "guard", initiative: 12 }, { id: "ana", initiative: 10 }] });
       record({ type: "next_turn" });
+      record({ type: "resolve_rule", action: "start_turn", args: { actorId: "guard" } });
       const attack = () => record({ type: "resolve_rule", action: "stunt",
         args: { actorId: "guard", targetId: "ana", source: { kind: "monster", id: "guard" } } });
       if (attackRange) assert.equal(attack().type, "rule_resolved");
       else assert.throws(attack, /out of range/);
     } finally { log.close(); }
   }
+});
+
+test("a combat turn must resolve its start effects before actions, movement or advancing", () => {
+  const { log, record, hero } = legalityFixture();
+  try {
+    record({ type: "set_sheet", playerId: "ana", sheet: { ...hero,
+      conditions: [{ kind: "envenenado", sourceId: "guard" }, { kind: "aturdido", sourceId: "guard" }] } });
+    record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] });
+    record({ type: "next_turn" });
+    const before = log.project();
+    const action = { type: "resolve_rule", action: "act", args: { actorId: "ana", presetId: "pocion_mana", targetId: "ana" } };
+    const move = { type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "lejos" };
+    for (const command of [action, move, { type: "next_turn" }]) assert.throws(() => record(command), /Resolve turn start/);
+    assert.equal(log.project().seq, before.seq);
+    const started = record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
+    assert.equal(started.rng.length, 1);
+    assert.throws(() => record(action), /No combat actions remaining/);
+    record(move);
+    record({ type: "next_turn" });
+  } finally { log.close(); }
 });
 
 test("movement is local to one actor or explicit route travel, and Feature stunts use reachable authored transitions", () => {

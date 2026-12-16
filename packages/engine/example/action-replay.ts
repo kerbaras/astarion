@@ -62,7 +62,11 @@ try {
   assert.equal(initiative.kind, "initiative_rolled");
   record({ type: "start_combat", order: initiative.entries.map(({ id, total }) => ({ id, initiative: total })) });
   record({ type: "next_turn" });
-  if (initiative.order[0] !== hero.id) record({ type: "next_turn" });
+  if (initiative.order[0] !== hero.id) {
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: initiative.order[0] } });
+    record({ type: "next_turn" });
+  }
+  record({ type: "resolve_rule", action: "start_turn", args: { actorId: hero.id } });
 
   const before = log.project();
   console.log(`Runtime ${before.run.runtimeVersion}; scene ${before.sessions.get(context.sessionId)?.sceneId}`);
