@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { openAction, projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
+import { openAction, projectDirector, projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
@@ -497,6 +497,85 @@ test("movement is local to one actor or explicit route travel, and Feature stunt
     record({ ...travel, actorIds: ["ana", "bea"] });
     assert.equal(projectScene(replay(log.read(), "pinned"), context.sessionId)?.id, "yard");
   } finally { log.close(); }
+});
+
+function directorFixture() {
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes[0].pressureMoves = [
+    { id: "footsteps", kind: "advance_clock", clockId: "alarm" },
+    { id: "approach", kind: "advance_clock", clockId: "alarm" },
+  ];
+  const log = new SqliteCanonLog(":memory:");
+  const record = (command: Command) => log.record(command, context);
+  return {
+    log,
+    start: () => {
+      log.initialize(campaign, 12, context);
+      record({ type: "enter_scene", sceneId: "yard", cause });
+    },
+    record,
+    scene: () => projectScene(log.project(), context.sessionId)!,
+    turn: (turn: number, actedIds = ["ana"], passedIds: string[] = []) => {
+      const result = record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+        seatIds: ["ana", "bea", "caro"], actedIds, passedIds });
+      assert.equal(result.type, "exploration_turn_completed");
+      return result;
+    },
+  };
+}
+
+test("Director draws once after two engaged turns, fills the seeded clock, and never repeats a move", (t) => {
+  const { log, start, scene, turn } = directorFixture();
+  t.after(() => log.close());
+  start();
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  assert.deepEqual(turn(1).rng, []);
+  t.mock.timers.tick(90_000);
+  assert.equal(scene().clocks.get("alarm")?.progress, 0);
+  assert.deepEqual(turn(2, [], ["bea"]).rng, []);
+  const first = turn(3);
+  assert.deepEqual(first.rng, [{ index: 0, bound: 2, value: 2 }]);
+  assert.equal(first.payload.pressureMoveId, "approach");
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  const beforeRetry = log.read();
+  assert.throws(() => turn(3), /already completed/);
+  assert.deepEqual(log.read(), beforeRetry);
+  assert.deepEqual(turn(4).rng, []);
+  const second = turn(5);
+  assert.deepEqual(second.rng, [{ index: 1, bound: 1, value: 1 }]);
+  assert.equal(second.payload.pressureMoveId, "footsteps");
+  assert.equal(scene().clocks.get("alarm")?.progress, 2);
+  assert.equal(scene().clocks.get("alarm")?.filledBy?.seq, second.seq);
+  assert.deepEqual(scene().consequences.map(({ cue }) => cue), ["A bell rings"]);
+  assert.deepEqual(turn(6).rng, []);
+  assert.deepEqual(turn(7).rng, []);
+  assert.equal(scene().consequences.length, 1);
+  assert.throws(() => replay([...beforeRetry.slice(0, -1),
+    { ...first, rng: [{ index: 0, bound: 2, value: 1 }] }]), /RNG/);
+});
+
+test("Director pause, real progress and spotlight decline survive replay without consuming a turn", (t) => {
+  const { log, start, record, scene, turn } = directorFixture();
+  t.after(() => log.close());
+  start();
+  const first = turn(1);
+  assert.equal(first.payload.invitedId, "bea");
+  record({ type: "decline_spotlight", sceneId: "yard", playerId: "bea" });
+  record({ type: "set_pressure_paused", paused: true });
+  assert.equal(projectDirector(log.project(), context.sessionId)?.paused, true);
+  assert.equal(turn(2).payload.invitedId, "caro");
+  assert.deepEqual(turn(3).rng, []);
+  record({ type: "set_pressure_paused", paused: false });
+  record({ type: "reveal_clue", sceneId: "yard", cause, clueId: "latch",
+    sourceId: "door", method: "inspect", recipients: ["ana"] });
+  assert.deepEqual(turn(4).rng, []);
+  record({ type: "reveal_clue", sceneId: "yard", cause, clueId: "latch",
+    sourceId: "door", method: "inspect", recipients: ["ana"] });
+  assert.deepEqual(turn(5).rng, []);
+  assert.equal(turn(6).rng.length, 1);
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(log.read()))), log.project());
+  assert.equal(log.project().sessions.get(context.sessionId)?.combat, undefined);
 });
 
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {

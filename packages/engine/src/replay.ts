@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { applyActionEvent, usesActionPolicy } from "./action-legality.js";
+import { applyDirectorEvent, projectDirector } from "./director.js";
 import { eventSchemaV1, eventSchemaV2, eventSchemaV3 } from "./events.js";
 import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
 import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
@@ -33,6 +35,19 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
     case "npc_utterance":
     case "clock_advanced":
       return applySceneEvent(state, event);
+    case "exploration_turn_completed":
+    case "pressure_pause_set":
+    case "spotlight_declined":
+      return applyDirectorEvent(state, event);
+    case "quest_set": {
+      const sceneId = state.sessions.get(event.sessionId)?.sceneId;
+      const scene = sceneId ? state.sceneWorld?.scenes.get(sceneId) : undefined;
+      const previous = state.world.quests.get(event.payload.questId);
+      applyEventV1(state, event, ruleset);
+      applyEscapeCombat(state, event);
+      if (scene && !isDeepStrictEqual(previous, event.payload.flag)) scene.progressSeq = event.seq;
+      return;
+    }
     case "check_help_declared":
       return declareCheckHelp(state, event);
     case "roll_requested":
@@ -61,6 +76,10 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
   applyEventV1(state, event, ruleset ?? (event.type === "rule_resolved" && usesActionPolicy(event.payload) ? d20Ruleset : undefined));
   applyEscapeCombat(state, event);
   applyActionEvent(state, event);
+  if (event.type === "combat_started") {
+    const director = projectDirector(state, event.sessionId);
+    if (director) delete director.invitation;
+  }
 }
 
 export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number, CanonReducer>([

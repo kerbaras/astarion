@@ -2,6 +2,7 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { applyLocalMove, authorizeFeatureStunt } from "./action-legality.js";
 import type { ActionState } from "./action-legality.js";
+import type { SessionDirector } from "./director.js";
 import type { SceneEvent, EventV2, NpcDialogueCommand } from "./events.js";
 import { initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
@@ -29,6 +30,8 @@ type SceneState = {
   features: Map<string, FeatureState>;
   clocks: Map<string, ClockState>;
   consequences: Consequence[];
+  pressureCues: { moveId: string; cue: string; triggeredBy: Provenance }[];
+  progressSeq: number;
 };
 
 export type SceneWorld = {
@@ -40,6 +43,7 @@ export type SceneWorld = {
   visits: Map<string, Visit[]>;
   checkHelp: Map<number, Extract<EventV2, { type: "check_help_declared" }> & { visitSeq: number; targetState: string }>;
   actions: Map<string, ActionState>;
+  director: Map<string, SessionDirector>;
 };
 
 export function initialStateV2(event: KitRun): Projection {
@@ -62,6 +66,8 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
       features: new Map(scene.features.map((feature) => [feature.id, { ...feature, state: feature.initialState }])),
       clocks: new Map((scene.clocks ?? []).map((clock) => [clock.id, { ...clock, progress: 0 }])),
       consequences: [],
+      pressureCues: [],
+      progressSeq: 0,
     }])),
     npcs: new Map(kit.npcs.map((npc) => [npc.id, { ...npc, disposition: "neutral", utterances: [] }])),
     clues: new Map(kit.clues.map((clue) => [clue.id, { definition: clue, discoveries: [] }])),
@@ -69,6 +75,7 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
     visits: new Map(),
     checkHelp: new Map(),
     actions: new Map(),
+    director: new Map(),
   };
 }
 
@@ -91,6 +98,7 @@ export function projectScene(state: Projection, sessionId: string) {
     features: scene.features,
     clocks: scene.clocks,
     consequences: scene.consequences,
+    pressureCues: scene.pressureCues,
     npcs: new Map(scene.definition.npcIds.map((id) => {
       const npc = world.npcs.get(id)!;
       return [id, { ...npc, utterances: npc.utterances.filter((entry) =>
@@ -160,6 +168,26 @@ export function resolveNpcDialogue(
   return { gist: gate.refusal, disclosures: [] };
 }
 
+function recordDiscovery(records: Discovery[], discovery: Discovery, scene: SceneState) {
+  const revealed = new Set(records.filter(({ sceneId }) => sceneId === discovery.sceneId)
+    .flatMap(({ recipients }) => recipients));
+  if (discovery.recipients.some((id) => !revealed.has(id))) scene.progressSeq = discovery.seq;
+  records.push(discovery);
+}
+
+export function advanceSceneClock(world: SceneWorld, scene: SceneState, clockId: string, amount: number, provenance: Provenance) {
+  const clock = scene.clocks.get(clockId);
+  if (!clock) throw new Error(`Unknown clock ${clockId} in scene ${scene.definition.id}`);
+  if (amount > clock.segments - clock.progress) throw new Error(`Clock ${clockId} has fewer than ${amount} segments remaining`);
+  clock.progress += amount;
+  clock.advancedBy = provenance;
+  if (clock.progress === clock.segments) {
+    clock.filledBy = provenance;
+    scene.consequences.push({ ...world.complications.get(clock.onFillComplicationId)!, clockId, triggeredBy: provenance });
+  }
+  return clock;
+}
+
 export function applySceneEvent(state: Projection, event: SceneEvent) {
   const world = state.sceneWorld!;
   const { seq, sessionId, actor, payload: { sceneId, cause } } = event;
@@ -173,6 +201,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
   const session = state.sessions.get(sessionId) ?? { sceneId: null, initiative: [] };
   const visits = world.visits.get(sessionId) ?? [];
   const last = visits.at(-1);
+  const director = world.director.get(sessionId);
   if (event.type !== "scene_entered" && session.sceneId !== sceneId) {
     throw new Error(`Scene ${sceneId} is not the active scene for session ${sessionId}`);
   }
@@ -199,6 +228,10 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         if (!reachableExits(world, visits, last.sceneId).some((route) => route.id === routeId && route.to === destinationId)) {
           throw new Error(`Route ${routeId} is not a reachable exit from ${last.sceneId} to ${destinationId}`);
         }
+        if (!visits.some((visit) => visit.routeId === routeId)) {
+          world.scenes.get(last.sceneId)!.progressSeq = seq;
+          scene.progressSeq = seq;
+        }
       } else if (last.sceneId !== sceneId || !last.exited) {
         throw new Error("Scene entry requires a reachable exit or re-entry into the last exited scene");
       }
@@ -207,6 +240,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       world.visits.set(sessionId, visits);
       if (last?.sceneId !== destinationId) world.actions.delete(sessionId);
       session.sceneId = destinationId;
+      if (director) delete director.invitation;
       break;
     }
     case "local_moved":
@@ -215,6 +249,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
     case "scene_exited":
       last!.exited = provenance;
       session.sceneId = null;
+      if (director) delete director.invitation;
       break;
     case "feature_transitioned": {
       const { featureId, transitionId, actorId } = event.payload;
@@ -225,6 +260,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         throw new Error(`Cannot apply transition ${transitionId} from Feature state ${feature.state}`);
       }
       if (actorId !== undefined) authorizeFeatureStunt(state, sessionId, actorId, feature.zone);
+      if (feature.state !== transition.to) scene.progressSeq = seq;
       feature.state = transition.to;
       feature.changedBy = provenance;
       break;
@@ -232,7 +268,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
     case "clue_revealed": {
       const { clueId, method, sourceId, recipients } = event.payload;
       const discovery = { ...provenance, sceneId, method, sourceId, recipients };
-      discoveryFor(world, scene, clueId, discovery).push(discovery);
+      recordDiscovery(discoveryFor(world, scene, clueId, discovery), discovery, scene);
       break;
     }
     case "npc_disposition_changed":
@@ -241,6 +277,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       const npc = scene.definition.npcIds.includes(npcId) ? world.npcs.get(npcId) : undefined;
       if (!npc) throw new Error(`NPC ${npcId} is not present in scene ${sceneId}`);
       if (event.type === "npc_disposition_changed") {
+        if (npc.disposition !== event.payload.disposition) scene.progressSeq = seq;
         npc.disposition = event.payload.disposition;
         npc.changedBy = provenance;
       } else {
@@ -254,22 +291,14 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         }
         const discovery = { ...provenance, sceneId, method: "ask" as const, sourceId: npcId, recipients };
         const records = disclosures.map((clueId) => discoveryFor(world, scene, clueId, discovery));
-        for (const discoveries of records) discoveries.push(discovery);
+        for (const discoveries of records) recordDiscovery(discoveries, discovery, scene);
         npc.utterances.push({ ...provenance, sceneId, gist, disclosures, recipients, ...(response && { response }) });
       }
       break;
     }
     case "clock_advanced": {
       const { clockId, amount } = event.payload;
-      const clock = scene.clocks.get(clockId);
-      if (!clock) throw new Error(`Unknown clock ${clockId} in scene ${sceneId}`);
-      if (amount > clock.segments - clock.progress) throw new Error(`Clock ${clockId} has fewer than ${amount} segments remaining`);
-      clock.progress += amount;
-      clock.advancedBy = provenance;
-      if (clock.progress === clock.segments) {
-        clock.filledBy = provenance;
-        scene.consequences.push({ ...world.complications.get(clock.onFillComplicationId)!, clockId, triggeredBy: provenance });
-      }
+      advanceSceneClock(world, scene, clockId, amount, provenance);
       break;
     }
   }

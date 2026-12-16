@@ -40,6 +40,10 @@ const sceneSchema = z.strictObject({
   })).optional(),
   pressureAfterTurns: z.int().positive().optional(),
   checks: z.array(stakesCheck).optional(),
+  pressureMoves: z.array(z.discriminatedUnion("kind", [
+    z.strictObject({ ...identified, kind: z.literal("cue"), cue: text }),
+    z.strictObject({ ...identified, kind: z.literal("advance_clock"), clockId: idSchema, cue: text.optional() }),
+  ])).optional(),
 });
 const route = { ...identified, from: idSchema, to: idSchema, requires: ids };
 const routeSchema = z.discriminatedUnion("method", [
