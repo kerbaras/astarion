@@ -1,6 +1,7 @@
 type TravelLocation = { id: string; name: string };
 
 export type RecordedTravel = { record: number; from: string | null; to: string };
+export type RecordedArrival = { npcId: string; path: readonly string[] };
 
 const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -24,6 +25,7 @@ const placementBoundary = /,|\s+(?:y|e|o|u|pero|aunque|mientras|sino)\s+/u;
 
 export function checkTravelNarration(
   draft: string, locations: readonly TravelLocation[], travel: readonly RecordedTravel[], startLocationId: string | null = null,
+  npcArrival?: RecordedArrival,
 ) {
   const aliases = locations.flatMap(({ id, name }) => [`[[${id}]]`, id, name].map((alias) => ({
     id, match: new RegExp(`^${escape(normalize(alias))}(?![\\p{L}\\p{N}_-])`, "u"),
@@ -35,6 +37,7 @@ export function checkTravelNarration(
   const covered = new Set<number>();
   let departed = false;
   const narration = normalize(draft).replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
+  const npcSubject = npcArrival && new RegExp(`\\[\\[${escape(normalize(npcArrival.npcId))}\\]\\]\\s*$`, "u");
   for (const clause of narration.split(/[.!?;\n]/u)) {
     for (const [pattern, kind] of [[departure, "from"], [routeDeparture, "route"], [arrival, "to"], [insideDestination, "to"]] as const) {
       for (const match of clause.matchAll(pattern)) {
@@ -53,6 +56,11 @@ export function checkTravelNarration(
         }
         const targetText = kind === "to" ? following.replace(arrivalComplement, "") : following;
         const location = locationAt(targetText);
+        if (npcArrival && npcSubject?.test(lead) && pattern !== insideDestination) {
+          const expected = kind === "from" ? npcArrival.path[0] : npcArrival.path.at(-1);
+          if (location && location !== expected) return { valid: false } as const;
+          if (location) continue;
+        }
         if (!location) {
           if (kind === "to" && travel.length === 1 && genericDestination.test(targetText)
             && (pattern === insideDestination || partyArrivalSubject.test(lead)

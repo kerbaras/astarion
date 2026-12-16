@@ -9,6 +9,19 @@ const locations = [
 ];
 const travel = [{ record: 3, from: "river", to: "ruin" }];
 
+test("a canon-confirmed NPC arrival is not party travel", () => {
+  const arrival = { npcId: "queen", path: ["ruin", "river"] };
+  assert.deepEqual(checkTravelNarration(
+    "[[queen]] sale de [[ruin]] y llega a [[river]].", locations, [], "river", arrival,
+  ), { valid: true, covered: new Set() });
+  assert.deepEqual(checkTravelNarration(
+    "[[queen]] sale de [[ruin]] y el grupo llega a [[dock]].", locations, [], "river", arrival,
+  ), { valid: false });
+  assert.deepEqual(checkTravelNarration(
+    "[[queen]] sale de [[dock]] y llega a [[river]].", locations, [], "river", arrival,
+  ), { valid: false });
+});
+
 test("travel claims must use the recorded origin and destination", () => {
   for (const draft of [
     "el grupo abandona el [[river]] y se interna por el sendero.",

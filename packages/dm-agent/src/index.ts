@@ -19,7 +19,7 @@ import { observeTool, withModelRole } from "./observability.js";
 import { parseRollAnswer, rollInstructions } from "./roll-input.js";
 import { completedEnding, conditionsMet, explorationLead, explorationPacing, findBeat, leadHashes } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
-import type { RecordedTravel } from "./travel-guard.js";
+import type { RecordedArrival, RecordedTravel } from "./travel-guard.js";
 
 export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
@@ -595,11 +595,13 @@ export class DmAgent {
     const turnStartLines: string[] = [];
     const records: CombatNarrationContext["records"][number][] = [];
     const committedTravel: RecordedTravel[] = [];
+    let committedArrival: RecordedArrival | undefined;
     const travelNarration = { rejected: false };
     const mapLocations = [...world.locations.values()];
     const startLocationId = world.partyLocationId;
     let partyLocation = startLocationId;
-    const checkTravel = (draft: string) => checkTravelNarration(draft, mapLocations, committedTravel, startLocationId);
+    const checkTravel = (draft: string) =>
+      checkTravelNarration(draft, mapLocations, committedTravel, startLocationId, committedArrival);
     const narratesCombat = () => ongoingCombat || opening || records.some(({ outcome }) => outcome.kind === "initiative_rolled");
     const nameOf = (id: string) => narrationEntities().get(id)?.name ?? "el combatiente";
     const addressedHeroId = managedMonster ? undefined : addressed?.playerId;
@@ -740,6 +742,7 @@ export class DmAgent {
       let direction: string;
       if (stage === "arrival" && arrival) {
         const event = this.canon.record({ type: "bring_npc_to_party", ...arrival }, this.context, this.ruleset);
+        committedArrival = arrival;
         const here = arrival.path.at(-1)!;
         turnContext.canon.npcs = turnContext.canon.npcs.map((npc) =>
           npc.id === arrival.npcId ? { ...npc, locationId: here, appeared: true } : npc);
