@@ -1,0 +1,178 @@
+import { projectScene } from "@astarion/engine";
+import type { CanonEvent, Command, Projection } from "@astarion/engine";
+import { combatDistance, createMonster } from "@astarion/engine/rulesets/d20";
+import type { MonsterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
+import { parseAdventurePackage } from "@astarion/package-schema";
+import { projectCharacterSheets } from "./turn-plan.js";
+
+/** Records one engine command; `key` is stable for the canon head it was decided at, so a retry never applies it twice. */
+export type CombatRecorder = (command: Command, key: string) => CanonEvent;
+
+/** Disposition the engine records for a kit NPC the party beat in a fight. */
+export const DEFEATED = "defeated";
+
+const REACH: Record<ZoneId, number> = { cuerpo_a_cuerpo: 0, cerca: 1, lejos: 2 };
+const cause = { sourceId: "combat" };
+
+function kitBosses(state: Projection): ReadonlySet<string> {
+  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
+  return new Set(campaign?.schemaVersion === 2 ? campaign.kit.bosses.map(({ npcId }) => npcId) : []);
+}
+
+/** The NPCs present in the active scene that can still be fought. */
+export function hostileTargets(state: Projection, sessionId: string): Map<string, string> {
+  const scene = projectScene(state, sessionId);
+  return new Map([...scene?.npcs.values() ?? []].filter(({ disposition }) => disposition !== DEFEATED)
+    .map(({ id, name }) => [id, name]));
+}
+
+/** Kit NPCs fight with the same rank-E stat blocks the legacy demo used; authored bosses get the boss template. */
+function encounterMonster(state: Projection, id: string, name: string): MonsterSheet {
+  return createMonster("E", { id, name, isBoss: kitBosses(state).has(id), zone: "cuerpo_a_cuerpo" });
+}
+
+/** Rolls initiative for the standing party against present scene NPCs and starts the engine's turn order. */
+export function openEncounter(read: () => Projection, sessionId: string, npcIds: readonly string[], record: CombatRecorder) {
+  const state = read();
+  if (state.sessions.get(sessionId)?.combat) throw new Error("Ya hay un combate en curso");
+  const present = hostileTargets(state, sessionId);
+  const monsters = npcIds.map((id) => {
+    const name = present.get(id);
+    if (!name) throw new Error(`Ese PNJ no está presente para pelear: ${id}`);
+    return encounterMonster(state, id, name);
+  });
+  const heroes = [...projectCharacterSheets(state).values()].filter(({ hp, caido }) => hp > 0 && !caido);
+  if (!monsters.length || !heroes.length) throw new Error("El combate requiere al menos un héroe en pie y un adversario");
+  const key = `open-${state.seq}`;
+  const rolled = record({
+    type: "resolve_rule",
+    action: "roll_initiative",
+    args: {
+      combatants: [
+        ...heroes.map(({ id, stats }) => ({ id, isPlayer: true, agi: stats.AGI })),
+        ...monsters.map((monster) => ({ id: monster.id, isPlayer: false, agi: monster.agi, monster })),
+      ],
+    },
+  }, key);
+  const outcome = rolled.type === "rule_resolved" ? rolled.payload.outcome as { kind?: string; entries?: { id: string; total: number }[] } : {};
+  if (outcome.kind !== "initiative_rolled" || !outcome.entries) throw new Error("Se esperaba la iniciativa");
+  const started = record({ type: "start_combat", order: outcome.entries.map(({ id, total }) => ({ id, initiative: total })) }, `${key}-order`);
+  return [rolled, started];
+}
+
+/**
+ * Runs the engine's turn order until a standing hero can act or the fight ends: resolves turn starts,
+ * plays monster turns, takes out the dead, and on victory grants XP and marks beaten NPCs.
+ */
+export function advanceCombat(read: () => Projection, sessionId: string, record: CombatRecorder): CanonEvent[] {
+  const events: CanonEvent[] = [];
+  const apply = (command: Command, suffix = "") => {
+    const event = record(command, `c${read().seq}${suffix}`);
+    events.push(event);
+    return event;
+  };
+  for (let step = 0; step < 200; step++) {
+    const state = read();
+    const combat = state.sessions.get(sessionId)?.combat;
+    const local = state.sceneWorld?.actions.get(sessionId);
+    if (!combat || !local) return events;
+    const heroes = projectCharacterSheets(state);
+    const active = combat.order.filter(({ active }) => active).map(({ id }) => id);
+    const foes = combat.order.map(({ id }) => id).filter((id) => local.monsters.has(id));
+    const party = active.filter((id) => heroes.has(id));
+    if (foes.every((id) => local.monsters.get(id)!.hp <= 0)) {
+      finish(state, sessionId, foes, party, apply);
+      return events;
+    }
+    if (party.every((id) => heroes.get(id)!.hp <= 0)) {
+      apply({ type: "end_combat", reason: "party_defeated" });
+      return events;
+    }
+    const actor = combat.actor;
+    if (!actor || !active.includes(actor)) {
+      apply({ type: "next_turn" });
+      continue;
+    }
+    const monster = local.monsters.get(actor);
+    const hero = heroes.get(actor);
+    if (!local.started) {
+      if ((monster && monster.hp <= 0) || hero?.deathSaves.dead) apply({ type: "leave_combat", id: actor, reason: "dead" });
+      else apply({ type: "resolve_rule", action: "start_turn", args: { actorId: actor } });
+      continue;
+    }
+    if (monster) {
+      playMonster(read, sessionId, actor, apply);
+      apply({ type: "next_turn" });
+      continue;
+    }
+    const spent = (local.actions.get(actor)?.used ?? 0) > 0 || local.deferredStuns.has(actor);
+    if (hero && hero.hp > 0 && !hero.caido && !spent) return events;
+    apply({ type: "next_turn" });
+  }
+  throw new Error("El combate no avanzó a un turno jugable");
+}
+
+function finish(
+  state: Projection, sessionId: string, foes: readonly string[], party: readonly string[],
+  apply: (command: Command) => CanonEvent,
+) {
+  const local = state.sceneWorld!.actions.get(sessionId)!;
+  const xp = foes.reduce((sum, id) => sum + local.monsters.get(id)!.xp, 0);
+  if (xp > 0) for (const playerId of party) apply({ type: "grant_xp", playerId, amount: xp });
+  const scene = projectScene(state, sessionId);
+  for (const npcId of foes) {
+    if (scene?.npcs.has(npcId)) {
+      apply({ type: "change_npc_disposition", sceneId: scene.id, npcId, disposition: DEFEATED, cause });
+    }
+  }
+  apply({ type: "end_combat", reason: "party_won" });
+}
+
+/** A monster closes on the nearest standing hero it can reach and strikes with each of its actions, preferring fresh targets. */
+function playMonster(read: () => Projection, sessionId: string, id: string, apply: (command: Command) => CanonEvent) {
+  const attacked = new Set<string>();
+  let moved = false;
+  for (;;) {
+    const state = read();
+    const local = state.sceneWorld!.actions.get(sessionId)!;
+    const monster = local.monsters.get(id)!;
+    if (monster.hp <= 0 || (local.actions.get(id)?.used ?? 0) >= monster.actionsPerRound) return;
+    const combat = state.sessions.get(sessionId)!.combat!;
+    const scene = projectScene(state, sessionId)!;
+    const heroes = projectCharacterSheets(state);
+    const zone = local.positions.get(id) ?? monster.zone;
+    const targets = combat.order.flatMap(({ id: heroId, active }) => {
+      const hero = heroes.get(heroId);
+      if (!active || !hero || hero.hp <= 0 || hero.caido) return [];
+      const engaged = local.engagements.get(id) === heroId || local.engagements.get(heroId) === id;
+      const heroZone = scene.positions.get(heroId) ?? hero.zone;
+      return [{ id: heroId, zone: heroZone, engaged, inReach: combatDistance(zone, heroZone, engaged) <= REACH[monster.attackRange ?? "cuerpo_a_cuerpo"] }];
+    });
+    if (!targets.length) return;
+    const inReach = targets.filter(({ inReach }) => inReach);
+    if (!inReach.length) {
+      if (moved || local.moved) return;
+      moved = true;
+      const target = targets.find(({ zone: z }) => z !== "lejos");
+      const derribado = monster.conditions.some(({ kind }) => kind === "derribado");
+      try {
+        apply(derribado
+          ? { type: "move_local", sceneId: scene.id, actorId: id, action: "stand_up", cause }
+          : target
+            ? { type: "move_local", sceneId: scene.id, actorId: id, action: "step", targetZone: "cuerpo_a_cuerpo", targetId: target.id, cause }
+            : { type: "move_local", sceneId: scene.id, actorId: id, action: "step", targetZone: "cerca", cause });
+      } catch {
+        return;
+      }
+      continue;
+    }
+    const target = inReach.find(({ engaged, id: heroId }) => engaged && !attacked.has(heroId))
+      ?? inReach.find(({ id: heroId }) => !attacked.has(heroId)) ?? inReach[0];
+    attacked.add(target.id);
+    try {
+      apply({ type: "resolve_rule", action: "act", args: { actorId: id, targetId: target.id, presetId: "atacar" } });
+    } catch {
+      return;
+    }
+  }
+}

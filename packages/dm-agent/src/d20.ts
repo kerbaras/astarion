@@ -275,7 +275,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       order = turns.order.map(({ id }) => id);
       continue;
     }
-    if (event.type === "combat_ended") {
+    if (event.type === "combat_ended" || event.type === "combat_fled") {
       turns = null;
       order = [];
       continue;

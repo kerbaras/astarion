@@ -6,6 +6,8 @@ import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { advanceCombat } from "./combat-driver.js";
+import type { CombatRecorder } from "./combat-driver.js";
 import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
@@ -958,9 +960,19 @@ export class MultiplayerGame {
         if (this.#idleCombatTurns >= this.#settings.size) return "done";
         const open = openRoll(state, id);
         if (open) this.#store.record({ type: "cancel_roll", rollId: open[0] }, this.#context);
-        const combat = state.sessions.get(this.id)?.combat;
-        if (combat && combat.order.length > 0) {
-          this.#store.record({ type: "next_turn" }, this.#context);
+        const record: CombatRecorder = (command, key) => this.#store.record(command, this.#context, d20Ruleset, {
+          id: JSON.stringify(["turn", this.#turn, "combat", key]),
+          expectedSeq: this.#store.read().at(-1)?.seq ?? 0,
+          step: { turn: this.#turn, id: "combat" },
+        });
+        const read = () => replay(this.#store.read());
+        record({ type: "next_turn" }, `pass-${read().seq}`);
+        const combatSeqs = advanceCombat(read, this.id, record).map(({ seq }) => seq);
+        if (combatSeqs.length) {
+          await this.#narrateOutcome({
+            plan: { runId: this.id, turn: this.#turn, sequence: read().seq, inputs: [], intents: [] },
+            results: [], committedSeqs: combatSeqs, combatSeqs,
+          });
         }
         return "done";
       }
