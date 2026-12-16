@@ -346,3 +346,30 @@ test("a returning enemy uses its new initiative sheet for Huir in the same scene
   assert.equal(result.check?.dc, 23);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(game.log)), "pinned"), game.project());
 });
+
+test("retreating and re-engaging keeps the enemy's live wounds, conditions, and position", () => {
+  const guard = enemy("guard", 2, 15, { hp: 100, maxHp: 100, zone: "cerca" });
+  const game = fight({ engaged: [guard], stunEnemy: guard.id });
+  game.record({ type: "leave_combat", id: "bea", reason: "removed" });
+  const ask = game.flee("ana", "gate", undefined, true);
+  assert.equal(ask.type, "roll_requested");
+  assert.equal(game.answer(ask.payload.rollId, [20]).type, "combat_fled");
+  const before = game.project().sceneWorld!.actions.get(ctx.sessionId)!;
+  const wounded = before.monsters.get(guard.id)!;
+  assert.ok(wounded.hp < guard.hp);
+  assert.ok(wounded.conditions.some(({ kind }) => kind === "aturdido"));
+  assert.equal(before.positions.get(guard.id), "cuerpo_a_cuerpo");
+  assert.equal(before.engagements.size, 0);
+
+  game.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: guard.id, agi: guard.agi, isPlayer: false, monster: guard },
+    { id: "ana", agi: game.ana.stats.AGI, isPlayer: true },
+  ] } });
+  game.record({ type: "start_combat", order: [{ id: "guard", initiative: 20 }, { id: "ana", initiative: 12 }] });
+  const after = game.project();
+  const local = after.sceneWorld!.actions.get(ctx.sessionId)!;
+  assert.equal(local.monsters.get(guard.id)?.hp, wounded.hp);
+  assert.deepEqual(local.monsters.get(guard.id)?.conditions, wounded.conditions);
+  assert.equal(local.positions.get(guard.id), "cuerpo_a_cuerpo");
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(game.log)), "pinned"), after);
+});
