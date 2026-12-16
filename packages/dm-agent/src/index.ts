@@ -13,7 +13,7 @@ import type { CombatToolName } from "./d20.js";
 import { guardNarration, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
-import type { DmModel, Message, ToolCall } from "./model.js";
+import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
@@ -912,9 +912,24 @@ export class DmAgent {
       return matches;
     };
     const intentMismatch = "La maniobra o su objetivo no coincide con lo que el jugador declaró.";
-    const narrate = (prompt: string, context: readonly Message[]) => this.model.narrator
-      ? this.model.narrator.generate(prompt, narrationContext(context), [])
-      : this.model.generate(prompt, context, []);
+    let narrator = this.model.narrator;
+    const narratorDrafts = new Set<Reply>();
+    const narrate = async (prompt: string, context: readonly Message[], fallback?: Reply) => {
+      if (narrator) {
+        try {
+          const draft = await narrator.generate(prompt, narrationContext(context), []);
+          narratorDrafts.add(draft);
+          return draft;
+        } catch {
+          narrator = undefined;
+        }
+      }
+      const brainContext = narratorDrafts.size ? context.map((message): Message =>
+        message.role === "assistant" && narratorDrafts.has(message.reply)
+          ? { role: "user", text: `Borrador de narración: ${message.reply.text ?? ""}` }
+          : message) : context;
+      return fallback ?? this.model.generate(prompt, brainContext, []);
+    };
     for (let round = 0; round <= toolRounds; round++) {
       if (round === toolRounds) {
         await prepareMissingOpeningManeuvers();
@@ -1015,12 +1030,13 @@ export class DmAgent {
         }
       }
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
-      if (!narrationOnly && this.model.narrator) {
-        reply = await narrate(system, [...messages, {
+      if (!narrationOnly && narrator) {
+        const narrated = await narrate(system, [...messages, {
           role: "user", text: "Narrá el resultado confirmado; no propongas acciones ni des por hecho el borrador.",
-        }]);
-        if (reply.calls?.length) break;
-        messages.push({ role: "assistant", reply });
+        }], reply);
+        if (narrated.calls?.length) break;
+        if (narrated !== reply) messages.push({ role: "assistant", reply: narrated });
+        reply = narrated;
       }
       const checked = checkNarration(reply.text ?? "");
       if (checked.text !== undefined || checked.removed) return completeTurn(checked.text ?? "", false, checked);

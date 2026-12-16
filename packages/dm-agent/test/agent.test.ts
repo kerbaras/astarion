@@ -199,6 +199,27 @@ test("a separate narrator gets confirmed tool results without provider history o
   assert.match(JSON.stringify(narrator.prompts[1].messages), /Reescribí la narración/);
 });
 
+test("when the narrator fails during repair, the brain can rewrite without foreign provider history", async () => {
+  using log = disposableLog();
+  const brain = new Script([
+    { ...call("move_party", { locationId: "southern_dungeon" }), providerData: { brain: true } },
+    say("llegás a [[southern_dungeon]]."),
+    say("llegás a [[southern_dungeon]]."),
+  ]);
+  let attempts = 0;
+  const narrator = { async generate() {
+    if (attempts++) throw new Error("Narrator unavailable");
+    return { text: "llegás a [[never_recorded]].", providerData: { foreign: true } };
+  } };
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, campaign, context);
+  const name = log.project().world.locations.get("southern_dungeon")?.name;
+  assert.equal(await dm.turn({ ...player, text: "Voy al sur." }), `Llegás a ${name}.`);
+  const retry = JSON.stringify(brain.prompts[2].messages);
+  assert.match(retry, /"brain":true/);
+  assert.match(retry, /never_recorded/);
+  assert.doesNotMatch(retry, /"foreign":true/);
+});
+
 test("the prompt includes projected player state even after XP awards leave recent history", async () => {
   using log = disposableLog();
   log.record({ type: "set_sheet", playerId: "ana", sheet: { name: "Ana" } }, context);

@@ -158,6 +158,43 @@ test("another process cannot restore hosted games while their server owns the da
   await second();
 });
 
+for (const exhaustToolRounds of [false, true]) {
+  test(`hosted play keeps committed canon when the narrator fails ${exhaustToolRounds ? "at the tool limit" : "after the brain drafts prose"}`, async (t) => {
+    let brainCalls = 0;
+    let narratorCalls = 0;
+    const { create, audit } = await setup(t, {
+      async generate() {
+        brainCalls++;
+        if (exhaustToolRounds && brainCalls < 6) {
+          return { calls: [{ id: `look-${brainCalls}`, name: "look_up", args: { id: "crossroads" } }] };
+        }
+        if (brainCalls === (exhaustToolRounds ? 6 : 1)) {
+          return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+        }
+        return { text: "[[hero_1]] guía a [[hero_2]] hasta [[southern_dungeon]]." };
+      },
+      narrator: { async generate() {
+        narratorCalls++;
+        throw new Error("Narrator unavailable");
+      } },
+    });
+    const game = await create(2);
+    const first = await game.join("Irma", "guerrero");
+    const second = await game.join("Amira", "mago");
+    await game.act(1, "Voy al calabozo.", first.token);
+    await game.act(1, "Voy con Irma.", second.token);
+    const state = await poll(() => game.state(), ({ phase, turn }) => phase === "finished" || turn === 2);
+    assert.equal(state.locationId, "southern_dungeon");
+    assert.equal(state.phase, "waiting");
+    assert.equal(state.turn, 2);
+    assert.match(state.narration.at(-1).text, /Irma guía a Amira hasta/);
+    assert.equal(narratorCalls, 1);
+    assert.equal(brainCalls, exhaustToolRounds ? 7 : 2);
+    assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "move_party" && ok).length, 1);
+    assert.ok(!audit.some(({ event }) => event === "turn_error"));
+  });
+}
+
 test("three seats share actions and incremental narration without sharing player credentials", async (t) => {
   const rounds: unknown[] = [];
   const { request, create, audit } = await setup(t, {
