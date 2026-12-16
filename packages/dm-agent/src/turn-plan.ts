@@ -791,7 +791,7 @@ function uncoveredInputText(text: string, seatIntents: readonly TurnPlanIntent[]
     const escaped = intent.span.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     remaining = remaining.replace(new RegExp(escaped, "iu"), " ");
   }
-  return remaining.replace(/¿[^?]*\?/gu, " ").trim();
+  return remaining.trim();
 }
 
 function droppedIndependentInspection(
