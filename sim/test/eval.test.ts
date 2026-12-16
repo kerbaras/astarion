@@ -108,6 +108,28 @@ test("offline fixtures play a real round, segment the transcript at the canon mo
   assert.equal(invalid.issues[0]?.phase, "review");
 });
 
+test("the evaluation transcript shows the public dice result once, between the action and recap", async (t) => {
+  let check = false;
+  const models = fixtureModels();
+  models.player.generate = async () => ({ text: "Busco huellas en el camino." });
+  models.dm = { async generate(_system, messages, tools) {
+    if (messages.length === 1 && tools.length) {
+      if (check) return { text: "[[hero_1]] y [[hero_2]] miran hacia los árboles." };
+      check = true;
+      return { calls: [{ id: "check", name: "request_check", args: { playerId: "hero_1", stat: "PER", dc: 12, reason: "huellas" } }] };
+    }
+    return { text: "[[hero_1]] y [[hero_2]] observan el camino." };
+  } };
+  const config = options(t);
+  const table = await playTable(models, new EvalBudget(1), { ...config, turns: 2, personas: ["cautious", "social"] });
+  assert.deepEqual(table.issues, []);
+  assert.deepEqual(table.transcript.filter(({ turn }) => turn === 1).map(({ kind }) => kind),
+    ["dm", "player", "player", "roll", "dm"]);
+  assert.deepEqual(table.transcript.filter(({ kind }) => kind === "roll"), [{
+    ref: "L4", seq: 8, turn: 1, kind: "roll", speaker: "Dados", text: "Kael · Prueba de PER: 1d20: 8 = 8 vs CD 12 → fallo",
+  }]);
+});
+
 for (const kind of ["dead_end", "exception"] as const) {
   test(`a player ${kind} leaves a reportable partial transcript`, async (t) => {
     const models = fixtureModels();

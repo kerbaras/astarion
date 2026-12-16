@@ -18,7 +18,7 @@ export const personaStyles = {
 };
 export type Persona = keyof typeof personaStyles;
 export type Issue = { kind: StopKind; turn: number; phase: "play" | "review"; message: string };
-export type Line = { ref: string; turn: number; seq: number; kind: "player" | "dm" | "table"; speaker: string; text: string };
+export type Line = { ref: string; turn: number; seq: number; kind: "player" | "dm" | "table" | "roll"; speaker: string; text: string };
 type Timing = { turn: number; tableWaitMs: number; processingMs: number; firstRecapMs: number | null; fullTurnMs: number };
 type TableState = ReturnType<MultiplayerGame["state"]>;
 
@@ -62,22 +62,41 @@ export async function playTable(
   const add = (line: Omit<Line, "ref">) => transcript.push({ ...line, ref: `L${transcript.length + 1}` });
   let state: TableState | undefined;
   let previousRollCursor = 0;
+  let narrationCursor = 0;
+  let rollCursor = 0;
+  const capture = (view: TableState) => {
+    let nextRoll = 0;
+    const appendRolls = (through: number) => {
+      while (nextRoll < view.rollResults.length && view.rollResults[nextRoll].seq <= through) {
+        const { seq, text } = view.rollResults[nextRoll++];
+        add({ kind: "roll", text, seq, turn, speaker: "Dados" });
+      }
+    };
+    for (const { kind, text, turn: entryTurn, seq = 0 } of view.narration) {
+      appendRolls(seq);
+      add({ kind, text, seq, turn: entryTurn, speaker: kind === "dm" ? "DM" : "Mesa" });
+    }
+    appendRolls(Infinity);
+    narrationCursor = view.cursor;
+    rollCursor = view.rollCursor;
+    return view;
+  };
   try {
     game = new MultiplayerGame(models.dm, sessionId, options.path, (entry) => {
       if (entry.event === "turn_error") {
         issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
-      } else if (entry.event === "narration") {
-        const n = entry as { kind: "dm" | "table"; text: string; turn: number; seq: number };
-        add({ kind: n.kind, text: n.text, turn: n.turn, seq: n.seq, speaker: n.kind === "dm" ? "DM" : "Mesa" });
-        if (n.kind === "dm" && !/^¿Qué hacés,/u.test(n.text) && !firstRecaps.has(n.turn)) firstRecaps.set(n.turn, now());
+      } else if (entry.event === "narration" && entry.kind === "dm" && typeof entry.text === "string"
+        && typeof entry.turn === "number" && !/^¿Qué hacés,/u.test(entry.text) && !firstRecaps.has(entry.turn)) {
+        firstRecaps.set(entry.turn, now());
       }
     }, { seed: options.seed, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false });
     for (const [i, persona] of options.personas.entries()) {
       const { name, job, gender } = players[i];
       seats.push({ name, persona, ...game.join(name, job, gender) });
     }
+    capture(game.state(narrationCursor, rollCursor, 0));
     for (let round = 0; round < options.turns; round++) {
-      const before = game.state(0, previousRollCursor, state?.actionCursor ?? 0);
+      const before = game.state(narrationCursor, previousRollCursor, state?.actionCursor ?? 0);
       previousRollCursor = before.rollCursor;
       turn = before.turn;
       if (before.phase !== "waiting" || !before.eligible.length) {
@@ -114,11 +133,11 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         add({ kind: "player", speaker: seat.name, turn, seq: before.rollCursor, text: action });
         game.submit(seat.token, turn, action);
       }
-      state = game.state(before.cursor, before.rollCursor, before.actionCursor);
+      state = capture(game.state(narrationCursor, rollCursor, before.actionCursor));
       while (state.phase === "resolving") {
         await wait(10);
+        state = capture(game.state(narrationCursor, rollCursor, before.actionCursor));
         budget.check();
-        state = game.state(before.cursor, before.rollCursor, before.actionCursor);
       }
       const end = now();
       const recap = firstRecaps.get(turn);
@@ -144,7 +163,13 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
     outcome = "interrupted";
   } finally {
     try {
-      await game?.close();
+      if (game) {
+        try {
+          capture(game.state(narrationCursor, rollCursor, state?.actionCursor ?? 0));
+        } finally {
+          await game.close();
+        }
+      }
     } catch (error) {
       issues.push(evalIssue(error, turn, "play"));
       outcome = "interrupted";
