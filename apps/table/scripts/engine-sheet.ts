@@ -1,6 +1,6 @@
 // Thin read-only adapter from the engine's d20 character sheet to the table
 // protocol. It reads rule tables; it never resolves rules.
-import { ARMORS, CONSUMABLES, calcDefense, JOBS, JOB_SKILLS, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { ARMORS, CONSUMABLES, calcDefense, JOBS, JOB_SKILLS, rangoForLevel, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import type { Sheet } from "../src/protocol/table.ts";
 
@@ -22,6 +22,7 @@ export function tableSheet(hero: CharacterSheet): Sheet {
     mp: hero.mp,
     maxMp: hero.maxMp,
     defense: calcDefense(hero.stats.AGI, hero.armor),
+    rank: rangoForLevel(hero.level),
     stats: hero.stats,
     skills: hero.trainedSkills.map((id) => ({ id, label: SKILL_LABELS[id] })),
     abilities: abilityIds.flatMap((id) => {
@@ -33,7 +34,10 @@ export function tableSheet(hero: CharacterSheet): Sheet {
     inventory: {
       weapons: hero.inventory.weapons.map((id) => {
         const weapon = WEAPONS[id];
-        return { id, name: weapon.name, detail: `${dice(weapon.damage)} · ${weapon.stats.join("/")}`, equipped: hero.weapon === id };
+        return {
+          id, name: weapon.name, detail: `${dice(weapon.damage)} · ${weapon.stats.join("/")}`, equipped: hero.weapon === id,
+          damage: dice(weapon.damage), stats: [...weapon.stats],
+        };
       }),
       armor: hero.inventory.armors.map((id) => ({
         id, name: ARMORS[id].name, detail: `+${ARMORS[id].defBonus} DEF`, equipped: hero.armor === id,

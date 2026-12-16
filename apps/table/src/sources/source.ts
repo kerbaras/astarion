@@ -1,6 +1,7 @@
 import type { PlayerIntent, TableEvent } from "../protocol/table";
 
-export type ConnectionStatus = "connecting" | "live" | "replay" | "ended" | "error";
+/** `reconnecting` means the room was live and is trying to come back. */
+export type ConnectionStatus = "connecting" | "live" | "reconnecting" | "replay" | "ended" | "error";
 
 export type SourceListener = {
   event: (event: TableEvent) => void;
@@ -12,6 +13,10 @@ export interface VoiceChannel {
   setMicrophone(enabled: boolean): Promise<void>;
   /** Fires with the identities currently speaking, including the local player. */
   onSpeakers(listener: (speakers: string[]) => void): () => void;
+  /** Fires with whether the browser lets the DM's voice play; iOS needs a tap first. */
+  onPlayback(listener: (allowed: boolean) => void): () => void;
+  startAudio(): Promise<void>;
+  setDmMuted(muted: boolean): void;
 }
 
 /**

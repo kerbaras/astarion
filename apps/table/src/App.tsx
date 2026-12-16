@@ -7,7 +7,19 @@ import { Gate } from "./ui/Gate";
 import type { SourceKind } from "./ui/Gate";
 import { Table } from "./ui/Table";
 
-type Session = { seat: Seat; source: TableSource };
+type Session = { seat: Seat; kind: SourceKind; recording: Recording; source: TableSource; attempt: number };
+export type SavedSeat = { seatId: string; kind: SourceKind };
+
+// A reload or a trip to another app should land back at the same seat.
+const SEAT_KEY = "astarion.seat";
+
+function savedSeat(): SavedSeat | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? "null") as SavedSeat | null;
+  } catch {
+    return null;
+  }
+}
 
 async function createSource(kind: SourceKind, seat: Seat, recording: Recording): Promise<TableSource> {
   if (kind === "replay") return new ReplaySource(recording);
@@ -19,20 +31,29 @@ async function createSource(kind: SourceKind, seat: Seat, recording: Recording):
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
 
-  if (!session) {
-    return (
-      <Gate
-        onSit={async (seat, kind, recording) => setSession({ seat, source: await createSource(kind, seat, recording) })}
-      />
-    );
-  }
+  const sit = async (seat: Seat, kind: SourceKind, recording: Recording, attempt = 0) => {
+    const source = await createSource(kind, seat, recording);
+    sessionStorage.setItem(SEAT_KEY, JSON.stringify({ seatId: seat.id, kind } satisfies SavedSeat));
+    setSession({ seat, kind, recording, source, attempt });
+  };
+
+  if (!session) return <Gate saved={savedSeat()} onSit={sit} />;
+
+  const { seat, kind, recording, source, attempt } = session;
   return (
     <Table
-      key={session.seat.id}
-      seat={session.seat}
-      source={session.source}
+      key={`${seat.id}-${attempt}`}
+      seat={seat}
+      source={source}
+      recorded={kind === "replay"}
+      onRestart={() => {
+        source.disconnect();
+        void sit(seat, kind, recording, attempt + 1);
+      }}
       onLeave={() => {
-        session.source.disconnect();
+        source.disconnect();
+        sessionStorage.removeItem(SEAT_KEY);
+        if (history.state?.table) history.back();
         setSession(null);
       }}
     />

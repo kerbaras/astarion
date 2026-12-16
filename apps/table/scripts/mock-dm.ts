@@ -10,7 +10,8 @@ import { Room, RoomEvent } from "@livekit/rtc-node";
 import type { RemoteParticipant } from "@livekit/rtc-node";
 import { AccessToken } from "livekit-server-sdk";
 import { INTENT_TOPIC, TABLE_TOPIC } from "../src/protocol/table.ts";
-import type { PlayerIntent, TableEvent } from "../src/protocol/table.ts";
+import type { PlayerIntent, Sheet, TableEvent } from "../src/protocol/table.ts";
+import { PracticeDm } from "../src/sources/practice-dm.ts";
 import type { Recording } from "../src/sources/recording.ts";
 
 const url = process.env.LIVEKIT_URL ?? "ws://localhost:7880";
@@ -29,8 +30,8 @@ const room = new Room();
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const sent: TableEvent[] = [];
+const sheets = new Map<string, Sheet>();
 let turn = 0;
-let counter = 0;
 // One outbox keeps packets in order, so a late joiner's history never interleaves with live events.
 let outbox = Promise.resolve();
 
@@ -38,6 +39,7 @@ function publish(event: TableEvent, to?: string[]) {
   if (!to) {
     sent.push(event);
     if (event.kind === "turn") turn = event.turn;
+    if (event.kind === "sheet") sheets.set(event.sheet.id, event.sheet);
   }
   const delivery = outbox.then(() =>
     room.localParticipant!.publishData(encoder.encode(JSON.stringify(event)), {
@@ -54,26 +56,7 @@ function catchUp(participant: RemoteParticipant) {
   return Promise.all(sent.map((event) => publish(event, [participant.identity])));
 }
 
-async function answer(intent: PlayerIntent) {
-  const id = `mock-${++counter}`;
-  if (intent.kind === "action") {
-    await publish({ kind: "action", id, turn, playerId: intent.playerId, text: intent.text });
-    await wait(900);
-    await publish({
-      kind: "roll_request",
-      request: { id: `${id}-roll`, playerId: intent.playerId, label: "Percibir · PER", sides: 20, modifier: 1, dc: 12 },
-    });
-  } else if (intent.kind === "roll") {
-    const total = intent.rolls.reduce((sum, value) => sum + value, intent.modifier);
-    const dc = intent.requestId ? 12 : undefined;
-    await publish({
-      kind: "roll", id: intent.requestId ?? id, turn, playerId: intent.playerId,
-      label: intent.requestId ? "Percibir · PER" : `d${intent.sides}`, sides: intent.sides,
-      rolls: intent.rolls, modifier: intent.modifier, total,
-      ...(dc === undefined ? {} : { dc, success: total >= dc }),
-    });
-  }
-}
+const dm = new PracticeDm({ emit: (event) => publish(event), sheet: (id) => sheets.get(id), turn: () => turn, wait });
 
 room
   .on(RoomEvent.ParticipantConnected, (participant) => {
@@ -86,7 +69,7 @@ room
     try {
       const intent = JSON.parse(decoder.decode(payload)) as PlayerIntent;
       // The LiveKit sender is the player; the identity a packet claims is not trusted.
-      answer({ ...intent, playerId: participant.identity }).catch(reject);
+      dm.answer({ ...intent, playerId: participant.identity }).catch(reject);
     } catch (error) {
       reject(error);
     }

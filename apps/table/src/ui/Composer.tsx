@@ -1,58 +1,107 @@
-import { Mic, MicOff, SendHorizontal } from "lucide-react";
-import { useState } from "react";
-import type { FormEvent } from "react";
-import type { useVoice } from "../hooks/useVoice";
+import { Mic, SendHorizontal } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
+import type { Voice } from "../hooks/useVoice";
 
 type Props = {
   name: string;
   text: string;
   onText: (text: string) => void;
-  voice: ReturnType<typeof useVoice>;
-  disabled: boolean;
+  voice: Voice;
+  /** Why the composer is closed, shown in place of the prompt; null when open. */
+  closed: string | null;
+  /** Changes when something else filled the draft and wants the player to keep typing. */
+  focusToken: number;
+  onFocus: (focused: boolean) => void;
   onSend: (text: string) => Promise<void>;
 };
 
-export function Composer({ name, text, onText, voice, disabled, onSend }: Props) {
-  const [sending, setSending] = useState(false);
+const MAX_HEIGHT_PX = 120;
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+export function Composer({ name, text, onText, voice, closed, focusToken, onFocus, onSend }: Props) {
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const element = field.current!;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT_PX)}px`;
+  }, [text]);
+
+  useEffect(() => {
+    if (!focusToken) return;
+    const element = field.current!;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
+  }, [focusToken]);
+
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
     const action = text.trim();
-    if (!action || sending) return;
+    if (!action || sending || closed) return;
     setSending(true);
+    setFailed(false);
     try {
       await onSend(action);
       onText("");
+    } catch {
+      setFailed(true);
     } finally {
       setSending(false);
     }
   };
 
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) void submit(event);
+  };
+
+  const notice = voice.error ?? (failed ? "No se pudo enviar. Revisá la conexión y probá de nuevo." : null);
+
   return (
     <form className="composer" onSubmit={submit}>
-      <button
-        type="button"
-        className={`mic${voice.micOn ? " on" : ""}`}
-        onClick={voice.toggle}
-        disabled={!voice.available || disabled}
-        aria-pressed={voice.micOn}
-        aria-label={voice.available ? (voice.micOn ? "Silenciar micrófono" : "Hablar") : "La voz llega con la sala LiveKit"}
-        title={voice.error ?? undefined}
-      >
-        {voice.micOn ? <Mic size={20} /> : <MicOff size={20} />}
-      </button>
-      <input
-        value={text}
-        onChange={(event) => onText(event.target.value)}
-        placeholder={`¿Qué hace ${name}?`}
-        aria-label="Tu acción"
-        maxLength={1000}
-        enterKeyHint="send"
-        disabled={disabled}
-      />
-      <button type="submit" className="send" disabled={disabled || sending || !text.trim()} aria-label="Enviar acción">
-        <SendHorizontal size={19} />
-      </button>
+      {notice && (
+        <p className="composer-notice" role="alert" onClick={() => (voice.error ? voice.clearError() : setFailed(false))}>
+          {notice}
+        </p>
+      )}
+      <div className="composer-row">
+        {voice.available && (
+          <button
+            type="button"
+            className={`mic${voice.talking ? " on" : ""}`}
+            disabled={Boolean(closed)}
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              voice.press();
+            }}
+            onPointerUp={voice.release}
+            onPointerCancel={voice.release}
+            onContextMenu={(event) => event.preventDefault()}
+            aria-pressed={voice.talking}
+            aria-label="Mantené apretado para hablarle al DM"
+          >
+            <Mic size={20} />
+          </button>
+        )}
+        <textarea
+          ref={field}
+          rows={1}
+          value={text}
+          onChange={(event) => onText(event.target.value)}
+          onKeyDown={onKeyDown}
+          onFocus={() => onFocus(true)}
+          onBlur={() => onFocus(false)}
+          placeholder={closed ?? (voice.talking ? "Te escucha el DM…" : `Contá qué hace ${name}`)}
+          aria-label="Tu acción"
+          maxLength={1000}
+          enterKeyHint="send"
+          disabled={Boolean(closed)}
+        />
+        <button type="submit" className="send" disabled={Boolean(closed) || sending || !text.trim()} aria-label="Enviar acción">
+          <SendHorizontal size={19} />
+        </button>
+      </div>
     </form>
   );
 }

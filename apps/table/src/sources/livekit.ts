@@ -1,10 +1,17 @@
-import { Room, RoomEvent, Track } from "livekit-client";
+import { ConnectionQuality, DisconnectReason, Room, RoomEvent, Track } from "livekit-client";
 import type { Participant, RemoteTrack } from "livekit-client";
 import { INTENT_TOPIC, DM_IDENTITY, TABLE_TOPIC, isTableEvent } from "../protocol/table";
 import type { PlayerIntent } from "../protocol/table";
 import type { SourceListener, TableSource, VoiceChannel } from "./source";
 
 export type LiveKitGrant = { url: string; token: string; room: string; identity: string };
+
+const ENDED: Partial<Record<DisconnectReason, string>> = {
+  [DisconnectReason.DUPLICATE_IDENTITY]: "Alguien se sentó como este personaje en otro dispositivo.",
+  [DisconnectReason.PARTICIPANT_REMOVED]: "El DM te sacó de la sala.",
+  [DisconnectReason.ROOM_DELETED]: "La sala se cerró.",
+  [DisconnectReason.SERVER_SHUTDOWN]: "La sala se cerró.",
+};
 
 /**
  * Joins a LiveKit room. Table events arrive on the `astarion.table` data topic
@@ -13,13 +20,15 @@ export type LiveKitGrant = { url: string; token: string; room: string; identity:
  * are published, and the microphone is ready for voice play.
  */
 export class LiveKitSource implements TableSource, VoiceChannel {
-  readonly label = "Sala LiveKit";
+  readonly label = "Sala en vivo";
   readonly voice: VoiceChannel = this;
   readonly #grant: () => Promise<LiveKitGrant>;
   readonly #room = new Room({ adaptiveStream: true, dynacast: true });
   readonly #decoder = new TextDecoder();
   readonly #encoder = new TextEncoder();
   readonly #audio = new Map<string, HTMLMediaElement>();
+  #dmMuted = false;
+  #offline: (() => void) | null = null;
 
   constructor(grant: () => Promise<LiveKitGrant>) {
     this.#grant = grant;
@@ -28,6 +37,8 @@ export class LiveKitSource implements TableSource, VoiceChannel {
   async connect(listener: SourceListener) {
     listener.status("connecting");
     const room = this.#room;
+    const live = () => listener.status("live", room.name);
+    const unstable = () => listener.status("reconnecting");
     room
       .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
         if (topic !== TABLE_TOPIC || participant?.identity !== DM_IDENTITY) return;
@@ -42,26 +53,45 @@ export class LiveKitSource implements TableSource, VoiceChannel {
         if (track.kind !== Track.Kind.Audio) return;
         const element = track.attach();
         element.hidden = true;
+        element.muted = this.#dmMuted;
         document.body.append(element);
         this.#audio.set(track.sid ?? crypto.randomUUID(), element);
       })
       .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
         track.detach().forEach((element) => element.remove());
       })
-      .on(RoomEvent.Disconnected, () => listener.status("ended"))
-      .on(RoomEvent.Reconnecting, () => listener.status("connecting"))
-      .on(RoomEvent.Reconnected, () => listener.status("live"));
+      .on(RoomEvent.Disconnected, (reason) => {
+        if (reason === DisconnectReason.CLIENT_INITIATED) return;
+        listener.status("ended", (reason !== undefined && ENDED[reason]) || "Se cortó la conexión con la sala.");
+      })
+      .on(RoomEvent.Reconnecting, unstable)
+      .on(RoomEvent.Reconnected, live)
+      .on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+        if (participant !== room.localParticipant) return;
+        if (quality === ConnectionQuality.Lost) unstable();
+        else if (room.state === "connected") live();
+      });
+    // LiveKit notices a dead link only after its ping timeout; the browser knows sooner.
+    const onOffline = () => unstable();
+    const onOnline = () => room.state === "connected" && live();
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    this.#offline = () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
     try {
       const { url, token } = await this.#grant();
       await room.connect(url, token);
-      listener.status("live", room.name);
+      live();
     } catch (error) {
-      listener.status("error", error instanceof Error ? error.message : String(error));
+      listener.status("error", error instanceof GrantError ? error.message : "No encontramos la sala. Revisá que el DM esté conectado en esta red.");
       throw error;
     }
   }
 
   async send(intent: PlayerIntent) {
+    if (this.#room.state !== "connected") throw new Error("La sala no está conectada");
     await this.#room.localParticipant.publishData(this.#encoder.encode(JSON.stringify(intent)), {
       reliable: true,
       topic: INTENT_TOPIC,
@@ -69,7 +99,7 @@ export class LiveKitSource implements TableSource, VoiceChannel {
   }
 
   async setMicrophone(enabled: boolean) {
-    await this.#room.startAudio();
+    if (enabled) await this.#room.startAudio();
     await this.#room.localParticipant.setMicrophoneEnabled(enabled);
   }
 
@@ -79,19 +109,39 @@ export class LiveKitSource implements TableSource, VoiceChannel {
     return () => void this.#room.off(RoomEvent.ActiveSpeakersChanged, handler);
   }
 
+  onPlayback(listener: (allowed: boolean) => void) {
+    const handler = () => listener(this.#room.canPlaybackAudio);
+    this.#room.on(RoomEvent.AudioPlaybackStatusChanged, handler);
+    handler();
+    return () => void this.#room.off(RoomEvent.AudioPlaybackStatusChanged, handler);
+  }
+
+  startAudio() {
+    return this.#room.startAudio();
+  }
+
+  setDmMuted(muted: boolean) {
+    this.#dmMuted = muted;
+    this.#audio.forEach((element) => (element.muted = muted));
+  }
+
   disconnect() {
+    this.#offline?.();
     this.#audio.forEach((element) => element.remove());
     this.#audio.clear();
     void this.#room.disconnect();
   }
 }
 
+/** A token request the table server refused; its message is safe to show players. */
+class GrantError extends Error {}
+
 export async function fetchGrant(identity: string, name: string): Promise<LiveKitGrant> {
   const response = await fetch("/api/livekit/token", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ identity, name }),
-  });
-  if (!response.ok) throw new Error(`No se pudo obtener acceso a la sala (${response.status})`);
+  }).catch(() => null);
+  if (!response?.ok) throw new GrantError("La mesa no responde. Revisá que el servidor de la mesa esté encendido.");
   return (await response.json()) as LiveKitGrant;
 }

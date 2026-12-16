@@ -5,7 +5,7 @@
   "file": "game.sqlite",
   "model": "OpenAI gpt-6.2-sol (DM) / gpt-6.1-terra (narrador, jugadores)"
  },
- "liveFrom": 13,
+ "liveFrom": 8,
  "events": [
   {
    "at": 0,
@@ -66,6 +66,7 @@
      "mp": 2,
      "maxMp": 2,
      "defense": 13,
+     "rank": 1,
      "stats": {
       "FUE": 3,
       "AGI": 1,
@@ -175,7 +176,11 @@
         "id": "mandoble",
         "name": "Mandoble",
         "detail": "1d10 · FUE",
-        "equipped": true
+        "equipped": true,
+        "damage": "1d10",
+        "stats": [
+         "FUE"
+        ]
        }
       ],
       "armor": [
@@ -223,6 +228,7 @@
      "mp": 2,
      "maxMp": 2,
      "defense": 14,
+     "rank": 1,
      "stats": {
       "FUE": 0,
       "AGI": 3,
@@ -332,13 +338,21 @@
         "id": "daga",
         "name": "Daga",
         "detail": "1d4 · AGI",
-        "equipped": true
+        "equipped": true,
+        "damage": "1d4",
+        "stats": [
+         "AGI"
+        ]
        },
        {
         "id": "daga",
         "name": "Daga",
         "detail": "1d4 · AGI",
-        "equipped": true
+        "equipped": true,
+        "damage": "1d4",
+        "stats": [
+         "AGI"
+        ]
        }
       ],
       "armor": [
@@ -386,6 +400,7 @@
      "mp": 10,
      "maxMp": 10,
      "defense": 12,
+     "rank": 1,
      "stats": {
       "FUE": -1,
       "AGI": 2,
@@ -495,7 +510,12 @@
         "id": "baston",
         "name": "Bastón",
         "detail": "1d6 · FUE/INT",
-        "equipped": true
+        "equipped": true,
+        "damage": "1d6",
+        "stats": [
+         "FUE",
+         "INT"
+        ]
        }
       ],
       "armor": [],

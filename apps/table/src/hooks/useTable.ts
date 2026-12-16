@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { PlayerIntent } from "../protocol/table";
 import type { ConnectionStatus, TableSource } from "../sources/source";
 import { applyTableEvent, emptyTable } from "../state/table";
+import type { FeedEntry } from "../state/table";
 
 export type Connection = { status: ConnectionStatus; detail?: string };
+
+type Submission = PlayerIntent extends infer Intent ? (Intent extends PlayerIntent ? Omit<Intent, "inputId" | "turn"> : never) : never;
 
 export function useTable(source: TableSource) {
   const [state, dispatch] = useReducer(applyTableEvent, emptyTable);
   const [connection, setConnection] = useState<Connection>({ status: "connecting" });
+  // Inputs this device sent; the DM echoes their ids, so only these read as "Vos".
+  const sent = useRef(new Set<string>());
+  const turn = useRef(0);
+  turn.current = state.turn;
 
   useEffect(() => {
     let active = true;
@@ -23,6 +30,19 @@ export function useTable(source: TableSource) {
     };
   }, [source]);
 
-  const send = useCallback((intent: PlayerIntent) => source.send(intent), [source]);
-  return { state, connection, send };
+  const send = useCallback(
+    (submission: Submission) => {
+      const inputId = crypto.randomUUID();
+      sent.current.add(inputId);
+      return source.send({ ...submission, inputId, turn: Math.max(1, turn.current) } as PlayerIntent);
+    },
+    [source],
+  );
+
+  const isMine = useCallback(
+    (entry: FeedEntry) => (entry.kind === "action" || entry.kind === "roll") && entry.inputId !== undefined && sent.current.has(entry.inputId),
+    [],
+  );
+
+  return { state, connection, send, isMine };
 }

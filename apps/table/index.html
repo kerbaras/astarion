@@ -2,7 +2,7 @@
 <html lang="es-AR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#0d0b09" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -10,9 +10,15 @@
     <link rel="apple-touch-icon" href="/icon-180.png" />
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <title>Astarion · Mesa</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0d0b09; }
+      .splash { height: 100%; display: grid; place-content: center; gap: 14px; text-align: center; color: #ece1c8; font: 600 40px/1 Georgia, serif; letter-spacing: 0.08em; }
+      .splash span { justify-self: center; width: 120px; height: 2px; background: linear-gradient(90deg, transparent, #d8b26a, transparent); animation: splash 1.4s ease-in-out infinite; }
+      @keyframes splash { 50% { opacity: 0.25; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="splash" role="status" aria-label="Cargando la mesa">Astarion<span></span></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
