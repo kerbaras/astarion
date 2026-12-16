@@ -19,7 +19,7 @@ import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from ".
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
 import { planTurn } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
-import { sessionRecap } from "./scene-outcome.js";
+import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 
@@ -791,9 +791,11 @@ export class MultiplayerGame {
     narrateOutcomes = false): Pick<Entry, "kind" | "text"> | undefined {
     if (!party.some(({ hp }) => hp > 0)) return { kind: "table", text: "El grupo quedó fuera de combate." };
     if (this.#runtimeVersion === 2) {
-      const scene = projectScene(replay(this.#store.read()), this.id);
+      const state = replay(this.#store.read());
+      const scene = projectScene(state, this.id);
       if (scene?.terminal) {
-        return { kind: "dm", text: scene.sensoryFrame || "El grupo llegó al final de la aventura." };
+        const closing = scene.sensoryFrame || "El grupo llegó al final de la aventura.";
+        return { kind: "dm", text: [closing, ...adventureEnding(state, this.id) ?? []].join("\n\n") };
       }
       if (this.#idleCombatTurns >= this.#settings.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
       return undefined;
