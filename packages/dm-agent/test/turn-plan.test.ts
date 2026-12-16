@@ -388,7 +388,7 @@ test("after a missed check, rejections and the planner never offer it to the her
     ],
   };
   const context = buildPlanContext(replay(store.read(), d20Ruleset), store.read(), ctx.sessionId, plan.inputs);
-  assert.deepEqual(context.scene?.checks[0].unavailableFor, [{ heroId: "ana", reason: "Cannot retry the same unchanged check" }]);
+  assert.deepEqual(context.scene?.checks[0].unavailableFor, [{ heroId: "ana", reason: "Cannot retry the same unchanged check without new Ayuda" }]);
 
   const [retry, other] = executeTurnPlan(plan, store, ctx, { manualRolls: true }).results;
   assert.equal(retry.status, "rejected");

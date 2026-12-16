@@ -221,7 +221,9 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
     // Another hero, newly declared Ayuda or progress since the miss (a clue, a feature, an NPC) changes the attempt.
     if (previous.playerId === playerId && previous.targetState === binding.targetState && !progressSince(seq)
       && (helpSeq === undefined || previous.helpSeq !== undefined)) {
-      throw new Error("Cannot retry the same unchanged check");
+      throw new Error(previous.helpSeq === undefined
+        ? "Cannot retry the same unchanged check without new Ayuda"
+        : "Cannot retry the same unchanged check");
     }
   }
   for (const [id, roll] of state.rolls) {
