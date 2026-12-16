@@ -360,6 +360,19 @@ test("potion and named retractions leave the choice of remaining actions to the 
   }
 });
 
+test("a separate no does not negate a subsequent skill declaration", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const params = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events };
+  for (const text of ["No. Uso Curar.", "No; uso Curar.", "No, uso Curar.", "No\nUso Curar."]) {
+    await assert.rejects(planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] };
+      },
+    }, { ...params, inputs: [{ seat: "ana", text }] }), /ana declaró.*curar/iu);
+  }
+});
+
 for (const [cue, text, intents] of [
   ["inline", "Uso Curar sobre Bea, no, cancelo", []],
   ["after an apology", "Uso Curar. Perdón, cancelo", []],

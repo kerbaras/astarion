@@ -918,7 +918,7 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
   const declarations: ExplicitAction[] = [];
   for (const span of text.split(declarationSeparator)) {
     if (/[¿?]/u.test(span)) continue;
-    const words = declarationWords(span).replace(/^(?:intento|quiero|voy a) /u, "");
+    const words = declarationWords(span.replace(/^\s*no\s*,\s*/iu, "")).replace(/^(?:intento|quiero|voy a) /u, "");
     const resource = /^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (.+)$/u.exec(words)?.[1];
     if (resource) {
       const skill = namedSkill(resource);
@@ -945,8 +945,9 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
 }
 
 function hasRetractionCue(text: string, scene: PlanContext["scene"]): boolean {
-  if (/\b(?:cancelo|cancelamos|mejor no|olvida(?:lo|la)|olviden(?:lo|la)|me arrepiento|no (?:uso|usar|lanzo|lanzar|conjuro|conjurar))\b/u
-    .test(declarationWords(text))) return true;
+  if (text.split(/[\p{P}\n]+/u).some((clause) =>
+    /\b(?:cancelo|cancelamos|mejor no|olvida(?:lo|la)|olviden(?:lo|la)|me arrepiento|no (?:uso|usar|lanzo|lanzar|conjuro|conjurar))\b/u
+      .test(declarationWords(clause)))) return true;
   for (const { index } of text.matchAll(/\bno\s*,/giu)) {
     const prior = text.slice(0, index).trim().split(declarationSeparator).filter((span) => span.trim()).at(-1);
     if (prior && explicitDeclarations(prior, scene).length) return true;
