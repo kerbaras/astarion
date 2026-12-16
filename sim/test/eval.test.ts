@@ -131,6 +131,9 @@ test("the evaluation transcript shows the public dice result once, between the a
 });
 
 test("a hosted turn error is reported without counting the round or scoring its speed", async (t) => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
   const models = fixtureModels();
   models.dm = { async generate() { throw new Error("Fixture host failure"); } };
   const config = options(t);
