@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { replay, rngDice } from "@astarion/engine";
 import type { CanonEvent, Command } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
-import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
+import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { guardNarration } from "../src/guard.js";
@@ -2384,6 +2384,26 @@ test("a registered ability is listed for the party and used with act", async () 
   assert.equal((acted.payload.outcome as { kind: string }).kind, "acted");
   const { party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
   assert.ok(party[0].abilities.some(({ id }) => id === "antorcha"));
+});
+
+test("registration prices a generic ability using the player's potion declaration", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const model = new Script([
+    call("register_ability", { id: "auxilio", name: "Auxilio rápido", target: "self", roll: "none", healing: "leve" }),
+    call("act", { actorId: "ana", abilityId: "auxilio" }),
+    say("el viento agita las hojas."),
+  ]);
+  const errors: string[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", manualRolls: true, text: "Bebo mi poción de vida para recuperarme.",
+  }, (tool, result) => { if (!result.ok) errors.push(`${tool.name}: ${result.error}`); });
+  const event = resolvedRule(log, "register_preset");
+  assert.equal(event?.type, "rule_resolved");
+  const outcome = event.payload.outcome as D20Outcome;
+  assert.equal(outcome?.kind, "preset_registered");
+  assert.deepEqual(outcome.preset.cost, [{ stat: "item:pocion_vida", amount: 1 }]);
+  assert.match(errors.join("\n"), /act: .*no 'pocion_vida' left/);
+  assert.ok(!log.read().some(({ type }) => type === "roll_requested"));
 });
 
 test("a registered ability aimed at an enemy opens combat in a shared round", async () => {

@@ -1113,6 +1113,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         if (narrationOnly) break;
         for (const proposed of reply.calls) {
           const call = d20 ? routeAct(proposed) : proposed;
+          const registrationDeclaration = call.name === "register_ability"
+            ? addressed?.text ?? (actions?.length === 1 ? actions[0].text : undefined) : undefined;
           const combatMove = requestedZone && call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
           if (combatMove?.action === "step" && combatMove.actorId === playerSheet?.id && combatMove.targetZone !== requestedZone) {
             const error = `El paso debe respetar la zona solicitada por el jugador: ${requestedZone}.`;
@@ -1167,12 +1169,14 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
                 result = prepareOpeningAction(call, actorId, enemy);
               } else if (actorId && (move || dodge || openingTargets.size)) result = prepareOpeningAction(call, actorId);
               else {
-                result = this.#execute(call, confirmedDeath, actingPlayers, false, actorId && declarationFor(actorId));
+                result = this.#execute(call, confirmedDeath, actingPlayers, false,
+                  actorId ? declarationFor(actorId) : registrationDeclaration);
                 if (result.ok && actorId && !move) resolvedSharedActions.add(actorId);
               }
             } else {
               const actorId = call.name === "improvise" ? combatTools.improvise.schema.safeParse(call.args).data?.actorId : undefined;
-              result = this.#execute(call, confirmedDeath, actingPlayers, false, actorId && declarationFor(actorId));
+              result = this.#execute(call, confirmedDeath, actingPlayers, false,
+                actorId ? declarationFor(actorId) : registrationDeclaration);
             }
             if (!result.ok || preparedManeuvers.at(-1)?.call !== call) reportResult(call, result);
             if (result.ok && result.event?.type === "roll_requested") return this.#rollPrompt(result.event.payload);

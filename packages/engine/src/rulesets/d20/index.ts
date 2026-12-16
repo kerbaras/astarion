@@ -69,7 +69,7 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
   id: D20_RULESET_ID,
   version: D20_RULESET_VERSION,
   revisionFor: (action) => action === "improvise" || action === "register_preset" ? improvisationRevision : undefined,
-  resolve(input: D20Proposal | D20RuleEnvelope | JsonValue, dice: Dice, recordedRevision = improvisationRevision): D20Outcome {
+  resolve(input: D20Proposal | D20RuleEnvelope | JsonValue, dice: Dice, recordedRevision: number = improvisationRevision): D20Outcome {
     const proposal = d20ProposalSchema.parse(unwrapProposal(input));
     switch (proposal.kind) {
       case "create_character":

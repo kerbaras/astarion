@@ -39,6 +39,7 @@ export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer
 
 function toImprovisation(
   { roll, stat, difficulty, damage, healing, healSelf, condition, ...preset }: z.infer<typeof improvisedActionSchema>,
+  declaration?: string,
 ): Improvisation {
   const checkError = improvisationCheckError({ roll, stat, difficulty });
   if (checkError) throw new Error(checkError);
@@ -48,8 +49,14 @@ function toImprovisation(
     ...(condition ? [{ kind: "condition" as const, condition }] : []),
   ];
   if (!effects.length) throw new Error("Elegí al menos un efecto: damage, healing o condition");
+  const { items, skills } = improvisationReferences(declaration ?? "", {
+    genericPotion: !preset.itemId && ![preset.id, preset.name].some((text) =>
+      improvisationReferences(text, { genericPotion: false }).items.length),
+  });
   return improvisationSchema.parse({
     ...preset,
+    ...(items.length && { requiredItems: items }),
+    ...(skills.length && { requiredSkills: skills }),
     ...(roll === "attack" && { roll: { kind: "attack", stat: stat ?? "weapon" } }),
     ...(roll === "check" && { roll: { kind: "check", stat, difficulty } }),
     effects,
@@ -718,17 +725,12 @@ export function resolveD20Tool(
       }
       case "improvise": {
         const { actorId, targetId, ...improvised } = combatTools.improvise.schema.parse(input);
-        const improvisation = toImprovisation(improvised);
-        if (declaration) {
-          const { items, skills } = improvisationReferences(declaration);
-          if (items.length) improvisation.requiredItems = items;
-          if (skills.length) improvisation.requiredSkills = skills;
-        }
+        const improvisation = toImprovisation(improvised, declaration);
         event = resolve({ kind: "improvise", ...actOn(actorId, targetId, improvisation.roll?.kind === "attack"), improvisation });
         break;
       }
       case "register_ability": {
-        const improvisation = toImprovisation(combatTools.register_ability.schema.parse(input));
+        const improvisation = toImprovisation(combatTools.register_ability.schema.parse(input), declaration);
         if (registeredPresets(log).has(improvisation.id)) throw new Error(`Ya hay una habilidad con ID ${improvisation.id}`);
         event = resolve({ kind: "register_preset", improvisation });
         break;
