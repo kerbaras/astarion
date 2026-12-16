@@ -268,6 +268,13 @@ export function lintAdventureKit(kit: Kit): string[] {
     if (!localObjectives.length) issues.push(`${owner} has no objectives`);
     for (const objective of localObjectives) {
       const objectiveOwner = `Objective ${objective.id}`;
+      for (const req of objective.requires ?? []) {
+        if (req.type === "clue" && reference(clues, req.clueId, objectiveOwner, "required clue")) {
+          if (!clues.get(req.clueId)!.discoveries.some(({ topologyId, sceneId }) => topologyId === id && reachedScenes.has(sceneId))) {
+            issues.push(`${objectiveOwner} requires clue ${req.clueId} with no reachable discovery in topology ${id}`);
+          }
+        }
+      }
       const paths = objective.routeIds.flatMap((routeId) =>
         reference(routes, routeId, objectiveOwner, `route in topology ${id}:`) ? [routes.get(routeId)!] : []);
       const alternatives = new Set(objective.routeIds);

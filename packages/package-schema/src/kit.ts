@@ -72,8 +72,12 @@ const clueSchema = z.strictObject({
     }),
   ])).min(1),
 });
+const objectiveRequirementSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("clue"), clueId: idSchema }),
+]);
 const objectiveSchema = z.strictObject({
   ...identified, topologyId: idSchema, goal: text, routeIds: ids,
+  requires: z.array(objectiveRequirementSchema).optional(),
 });
 
 export const campaignPackageV2Schema = z.strictObject({

@@ -116,3 +116,46 @@ test("an escorted NPC follows two routes, then stays where the party leaves them
     assert.equal(run.scene()?.npcs.get("mensajero")?.escorting, true);
   } finally { run.log.close(); }
 });
+
+test("an objective requiring a promised handoff stays unachieved until that payoff is committed", () => {
+  const withoutHandoff = canonDemoRun(1);
+  try {
+    assert.equal(withoutHandoff.log.project().sceneWorld?.topology.id, "compuerta_inundada");
+    withoutHandoff.record({
+      type: "npc_dialogue", sceneId: "crossroads", npcId: "mensajero", recipients: ["ana"],
+      response: { kind: "deal", offerId: "paso_del_mensajero", escort: true }, cause,
+    });
+    withoutHandoff.travel("crossroads", "escoltar_mensajero");
+    withoutHandoff.transition("boveda_de_raices", "reja_boveda", "forzar_reja");
+    withoutHandoff.transition("boveda_de_raices", "reja_boveda", "abrir_reja");
+    withoutHandoff.travel("boveda_de_raices", "colarse_por_reja");
+    withoutHandoff.deal("camara_del_portal", "queen", "alianza_de_contencion");
+    withoutHandoff.travel("camara_del_portal", "aliarse_con_reina");
+    const outcome = objectiveOutcome(withoutHandoff.log.project(), context.sessionId);
+    assert.equal(outcome?.objective?.id, "extraer_al_mensajero");
+    assert.equal(outcome?.route.id, "aliarse_con_reina");
+    assert.equal(outcome?.achieved, false, "promising to open the letter is not delivering the proof");
+  } finally { withoutHandoff.log.close(); }
+
+  const withHandoff = canonDemoRun(1);
+  try {
+    withHandoff.record({
+      type: "npc_dialogue", sceneId: "crossroads", npcId: "mensajero", recipients: ["ana"],
+      response: { kind: "deal", offerId: "paso_del_mensajero", escort: true }, cause,
+    });
+    withHandoff.travel("crossroads", "escoltar_mensajero");
+    withHandoff.record({
+      type: "npc_dialogue", sceneId: "boveda_de_raices", npcId: "mensajero", recipients: ["ana"],
+      response: { kind: "answer", clueId: "carta_de_contencion" }, cause,
+    });
+    withHandoff.transition("boveda_de_raices", "reja_boveda", "forzar_reja");
+    withHandoff.transition("boveda_de_raices", "reja_boveda", "abrir_reja");
+    withHandoff.travel("boveda_de_raices", "colarse_por_reja");
+    withHandoff.deal("camara_del_portal", "queen", "alianza_de_contencion");
+    withHandoff.travel("camara_del_portal", "aliarse_con_reina");
+    const outcome = objectiveOutcome(withHandoff.log.project(), context.sessionId);
+    assert.equal(outcome?.objective?.id, "extraer_al_mensajero");
+    assert.equal(outcome?.achieved, true);
+    assert.deepEqual(objectiveOutcome(replay(withHandoff.log.read()), context.sessionId), outcome);
+  } finally { withHandoff.log.close(); }
+});

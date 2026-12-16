@@ -127,6 +127,11 @@ export function dealStruck(npc: NpcState | undefined, sessionId: string, offerId
     entry.sessionId === sessionId && entry.response?.kind === "deal" && entry.response.offerId === offerId && heard(entry.seq)) ?? false;
 }
 
+function objectiveRequirementsMet(world: SceneWorld, sessionId: string, objective: NonNullable<SceneWorld["objective"]>) {
+  return (objective.requires ?? []).every((req) =>
+    world.clues.get(req.clueId)?.discoveries.some((entry) => entry.sessionId === sessionId) ?? false);
+}
+
 /** The authored route that brought this session into a terminal scene and whether it fulfils the run's objective. */
 export function objectiveOutcome(state: Projection, sessionId: string) {
   const world = state.sceneWorld;
@@ -136,7 +141,10 @@ export function objectiveOutcome(state: Projection, sessionId: string) {
   const route = world.topology.routes.find(({ id }) => id === visit.routeId);
   if (!route) return;
   const { objective } = world;
-  return { route, ...(objective && { objective, achieved: objective.routeIds.includes(route.id) }) };
+  const achieved = objective
+    ? objective.routeIds.includes(route.id) && objectiveRequirementsMet(world, sessionId, objective)
+    : false;
+  return { route, ...(objective && { objective, achieved }) };
 }
 
 function npcLocation(npc: NpcState, sessionId: string, throughSeq = Infinity) {
@@ -189,11 +197,17 @@ export function projectScene(state: Projection, sessionId: string) {
 
 function discoveryRoutes(
   world: SceneWorld, clueId: string, { sceneId, method, sourceId }: Pick<Discovery, "sceneId" | "method" | "sourceId">,
+  sessionId?: string,
 ) {
   const clue = world.clues.get(clueId);
-  const routes = clue?.definition.discoveries.filter((route) => route.topologyId === world.topology.id
-    && route.sceneId === sceneId && route.method === method
-    && (route.method === "ask" ? route.npcId : route.featureId) === sourceId);
+  const matching = (route: NonNullable<typeof clue>["definition"]["discoveries"][number]) => route.topologyId === world.topology.id
+    && route.method === method && (route.method === "ask" ? route.npcId : route.featureId) === sourceId;
+  const local = clue?.definition.discoveries.filter((route) => matching(route) && route.sceneId === sceneId);
+  const npc = method === "ask" && sessionId ? npcInScene(world, sessionId, sceneId, sourceId) : undefined;
+  const carried = !local?.length && npc && npcLocation(npc, sessionId!)
+    ? clue?.definition.discoveries.filter((route) => matching(route) && route.method === "ask" && !route.gate)
+    : undefined;
+  const routes = local?.length ? local : carried;
   if (!clue || !routes?.length) {
     throw new Error(`No authored discovery for clue ${clueId} from ${sourceId} in ${sceneId}`);
   }
@@ -205,7 +219,7 @@ function gateOpen(scene: SceneState, { gate }: AskRoute) {
 }
 
 function discoveryFor(world: SceneWorld, scene: SceneState, clueId: string, discovery: Discovery) {
-  const { clue, routes } = discoveryRoutes(world, clueId, discovery);
+  const { clue, routes } = discoveryRoutes(world, clueId, discovery, discovery.sessionId);
   if (!routes.some((route) => route.method !== "ask" || gateOpen(scene, route))) {
     throw new Error(`NPC reveal gate is closed for clue ${clueId}`);
   }
@@ -262,7 +276,7 @@ export function resolveNpcDialogue(
     return { gist: offer.terms, disclosures: [] };
   }
   const { clueId } = response;
-  const { clue, routes } = discoveryRoutes(world, clueId, { method: "ask", sceneId, sourceId: npcId });
+  const { clue, routes } = discoveryRoutes(world, clueId, { method: "ask", sceneId, sourceId: npcId }, sessionId);
   const askRoutes = routes.filter((route) => route.method === "ask");
   const available = askRoutes.find((route) => gateOpen(scene, route));
   if (response.kind === "answer") {

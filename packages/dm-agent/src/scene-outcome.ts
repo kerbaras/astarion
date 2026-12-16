@@ -159,9 +159,15 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!target) return undefined;
       const escorts = mode === "live" && world ? escortedNpcs(world, sessionId, event.seq).map(({ name }) => name) : [];
       const together = escorts.length ? `junto a ${listed(escorts)}` : undefined;
-      const arrival = `El grupo llega a ${target.name}${together ? ` ${together}` : ""}`;
-      const extra = together ? { requiredText: together } : {};
-      if (target.terminal) return beat([sentence(arrival), ...adventureEnding(state, sessionId) ?? []].join(" "), extra);
+      const carry = mode === "live" ? partyCarry(state, sessionId) : undefined;
+      const arrival = carry
+        ? carry.arrival(target.name, together)
+        : `El grupo llega a ${target.name}${together ? ` ${together}` : ""}`;
+      const requiredText = carry
+        ? `${carry.clause}${together ? ` ${together}` : ""}`
+        : together;
+      const extra = requiredText ? { requiredText } : {};
+      if (target.terminal) return beat([sentence(arrival), ...adventureEnding(state, sessionId, false) ?? []].join(" "), extra);
       return beat(arrival, { ...extra, ...(target.sensoryFrame && { frame: target.sensoryFrame }) });
     }
     case "local_moved":
@@ -280,8 +286,29 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
   ];
 }
 
+function partyCarry(state: Projection, sessionId: string) {
+  const nameOf = names(state, sessionId);
+  const standing: string[] = [];
+  const downed: string[] = [];
+  for (const [id, entry] of state.party) {
+    const sheet = entry.sheet as { hp?: number; caido?: boolean } | undefined;
+    const isDown = (typeof sheet?.hp === "number" && sheet.hp <= 0) || Boolean(sheet?.caido);
+    (isDown ? downed : standing).push(nameOf(id));
+  }
+  if (!standing.length || !downed.length) return undefined;
+  const carrier = listed(standing);
+  const carried = listed(downed);
+  const clause = `cargando a ${carried}, ${downed.length > 1 ? "inconscientes" : "inconsciente"}`;
+  return {
+    clause,
+    arrival: (targetName: string, together?: string) =>
+      `${carrier} ${standing.length > 1 ? "llegan" : "llega"} a ${targetName} ${clause}${together ? ` ${together}` : ""}`,
+    crossing: `${carrier} ${standing.length > 1 ? "cruzan" : "cruza"} ${clause}`,
+  };
+}
+
 /** How the party reached the terminal scene and whether that settles the run's objective, from committed canon only. */
-export function adventureEnding(state: Projection, sessionId: string): string[] | undefined {
+export function adventureEnding(state: Projection, sessionId: string, includeCarry = true): string[] | undefined {
   const outcome = objectiveOutcome(state, sessionId);
   const world = state.sceneWorld;
   if (!outcome || !world) return undefined;
@@ -292,8 +319,9 @@ export function adventureEnding(state: Projection, sessionId: string): string[] 
       : route.method === "investigation" ? `Usaron lo que descubrieron: ${world.clues.get(route.clueId)?.definition.fact ?? route.clueId}`
         : route.method === "stealth" ? `Pasaron por ${world.scenes.get(route.from)?.features.get(route.featureId)?.name ?? route.featureId}`
           : undefined;
+  const carry = includeCarry ? partyCarry(state, sessionId)?.crossing : undefined;
   const verdict = outcome.objective && `${outcome.achieved ? "Objetivo cumplido" : "Objetivo sin cumplir"}: ${outcome.objective.goal}`;
-  return [how, verdict].flatMap((line) => line ? [sentence(line)] : []);
+  return [how, carry, verdict].flatMap((line) => line ? [sentence(line)] : []);
 }
 
 type ActedOutcome = {
