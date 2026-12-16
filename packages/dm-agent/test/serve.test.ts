@@ -564,7 +564,7 @@ test("an idle player cannot block an exploration round", async (t) => {
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
   assert.deepEqual(resolved.narration, [
-    { cursor: 2, turn: 1, kind: "table", text: "Se agotó el tiempo de exploración. Sin respuesta: Irma.", seq: resolved.rollCursor },
+    { cursor: 2, turn: 1, kind: "table", text: "Se agotó el tiempo de exploración. Sin respuesta: Irma.", seq: resolved.actions[0].afterRoll },
     { cursor: 3, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor },
   ]);
   assert.deepEqual(resolved.actions, [{ playerId: active.playerId, text: "Busco huellas.", afterNarration: 1, afterRoll: 7 }]);
