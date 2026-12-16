@@ -337,7 +337,7 @@ export class MultiplayerGame {
       const id = next.currentActor;
       const monster = next.monsters.find((entry) => entry.id === id);
       const hero = heroes.find((entry) => entry.id === id);
-      if (!id || (!monster && !hero?.caido && next.actionsRemaining > 0)) break;
+      if (!id || (!monster && !hero?.caido && (next.actionsRemaining > 0 || next.actionSpentHelping))) break;
       if (step >= next.initiative.length) throw new Error("No player can act");
       await this.#narrate({
         playerId: id, mode: "combate", autoAdvanceCombat: true,
