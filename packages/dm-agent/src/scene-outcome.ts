@@ -27,6 +27,7 @@ export type OutcomeBeat = {
   requiredText?: string;
   confirmedResult?: string;
   complicationCue?: true;
+  notMoved?: string[];
 };
 export type PrivatePayoff = { text: string; recipients: readonly string[] };
 /** The sealed, audience-safe result of one turn: the only thing the narrator may render. */
@@ -196,21 +197,29 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const escorts = mode === "live" && world ? escortedNpcs(world, sessionId, event.seq).map(({ name }) => name) : [];
       const together = escorts.length ? `junto a ${listed(escorts)}` : undefined;
       const travelers = event.type === "scene_traveled" ? event.payload.actorIds : undefined;
+      const travelerSet = travelers ? new Set(travelers) : undefined;
+      const unmoved = travelerSet ? [...state.party.keys()].filter((id) => !travelerSet.has(id)) : [];
       const then = mode === "live" ? stateAt(state, events, event.seq) : undefined;
       const carry = then && partyCarry(then, sessionId, travelers);
+      const movers = travelers && unmoved.length ? travelers.map(nameOf) : undefined;
       const reached = carry
         ? carry.arrival(target.name, together)
-        : `El grupo llega a ${target.name}${together ? ` ${together}` : ""}`;
+        : movers?.length
+          ? `${listed(movers)} ${movers.length > 1 ? "llegan" : "llega"} a ${target.name}${together ? ` ${together}` : ""}`
+          : `El grupo llega a ${target.name}${together ? ` ${together}` : ""}`;
       const traveled = then && event.type === "scene_traveled";
       const behind = traveled ? leftBehind(then, sessionId, event.payload.sceneId, "queda", "quedan") : undefined;
       const found = traveled && route
         ? leftBehind(stateAt(state, events, event.seq - 1), sessionId, route.to, "sigue", "siguen")
         : undefined;
       const arrival = [reached, behind, found].filter(Boolean).map((part) => sentence(part!)).join(" ");
-      const requiredText = carry
-        ? `${carry.clause}${together ? ` ${together}` : ""}`
-        : together;
-      const extra = requiredText ? { requiredText } : {};
+      const requiredText = unmoved.length
+        ? arrival
+        : carry
+          ? `${carry.clause}${together ? ` ${together}` : ""}`
+          : together;
+      const notMoved = mode === "live" && unmoved.length ? unmoved.map(nameOf) : undefined;
+      const extra = { ...(requiredText && { requiredText }), ...(notMoved && { notMoved }) };
       if (target.terminal && mode === "live") {
         const confirmedResult = [sentence(arrival), target.sensoryFrame, ...adventureEnding(state, sessionId, false) ?? []]
           .filter(Boolean).join(" ");
@@ -411,7 +420,9 @@ export function adventureEnding(
         : route.method === "stealth" ? `Pasaron por ${world.scenes.get(route.from)?.features.get(route.featureId)?.name ?? route.featureId}`
           : undefined;
   const visitSeq = world.visits.get(sessionId)?.at(-1)?.entered.seq;
-  const carry = includeCarry ? partyCarry(stateAt(state, events, visitSeq), sessionId)?.crossing : undefined;
+  const visitEvent = visitSeq !== undefined ? events?.find(({ seq }) => seq === visitSeq) : undefined;
+  const travelers = visitEvent?.type === "scene_traveled" ? visitEvent.payload.actorIds : undefined;
+  const carry = includeCarry ? partyCarry(stateAt(state, events, visitSeq), sessionId, travelers)?.crossing : undefined;
   const verdict = outcome.objective && `${outcome.achieved ? "Objetivo cumplido" : "Objetivo sin cumplir"}: ${outcome.objective.goal}`;
   return [how, carry, verdict].flatMap((line) => line ? [sentence(line)] : []);
 }
@@ -1132,6 +1143,29 @@ const narrationSchema = z.strictObject({
 });
 type NarrationDraft = z.infer<typeof narrationSchema>;
 
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const ARRIVAL_VERB = "(?:llega(?:n|ron|r)?|lleg[oó]|vuelve(?:n)?|volvi[oó]|volvieron|volver|regresa(?:n|ron|r)?|regres[oó]|entra(?:n|ron|r)?|entr[oó]|cruza(?:n|ron|r)?|cruz[oó]|avanza(?:n|ron|r)?|avanz[oó]|baja(?:n|ron|r)?|baj[oó]|sube(?:n)?|subi[oó]|subieron|subir|irrumpe(?:n)?|irrumpi[oó]|irrumpieron|irrumpir|se\\s+(?:acerca|acercan|adentra|adentran|dirige|dirigen))";
+const GROUP_ARRIVAL = new RegExp(`\\b(?:el\\s+grupo|todos|todas)\\b(?:\\s+(?:entero|completo))?\\s+${ARRIVAL_VERB}\\b`, "iu");
+const CLAUSE_SPLIT = /[.!?;\n]+|\b(?:cuando|donde|mientras|pero|aunque|porque)\b/iu;
+
+function creditsUnmovedHero(text: string, name: string): boolean {
+  const nameRe = `(?<![\\p{L}\\p{N}])${escapeRegex(name)}(?![\\p{L}\\p{N}])`;
+  const subjectMoves = new RegExp(
+    `${nameRe}(?:(?:,\\s*|\\s+[ye]\\s+)[\\p{L}\\p{N}]+){0,3}\\s+(?:(?:tambi[eé]n|junto\\s+a\\s+[\\p{L}\\p{N}]+|de\\s+nuevo|otra\\s+vez|ya|todav[ií]a|a[uú]n)\\s+)*${ARRIVAL_VERB}\\b`,
+    "iu",
+  );
+  const accompaniedMoves = new RegExp(
+    `\\b${ARRIVAL_VERB}\\b[^.!?;]*\\b(?:con|junto\\s+a|acompañad[oa]s?\\s+(?:de|por))\\s+(?:[\\p{L}\\p{N}]+(?:,\\s*|\\s+[ye]\\s+)){0,3}${nameRe}`,
+    "iu",
+  );
+  const seenReturning = new RegExp(
+    `\\b(?:ve|ven|mira|miran|observa|observan)\\s+(?:llegar|volver|regresar|entrar|cruzar|avanzar|bajar|subir)\\s+a\\s+(?:[\\p{L}\\p{N}]+(?:,\\s*|\\s+[ye]\\s+)){0,3}${nameRe}`,
+    "iu",
+  );
+  return text.split(CLAUSE_SPLIT).some((clause) =>
+    subjectMoves.test(clause) || accompaniedMoves.test(clause) || seenReturning.test(clause));
+}
+
 /** Outcome check: coverage, order, supported numbers, dialogue only from canon, offered motifs/callbacks, visibility. */
 export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: readonly string[] = []): string[] {
   const parsed = narrationSchema.safeParse(raw);
@@ -1168,6 +1202,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       && !/\bel cuerpo\b[^.!?]{0,25}\bno (?:le )?responde\b/iu.test(beat.fact)) {
       problems.push(`${ref}: no describas parálisis ni «el cuerpo no responde» para un rechazo de turno o acción`);
     }
+    if (beat.notMoved?.length && GROUP_ARRIVAL.test(text)) {
+      problems.push(`${ref}: no uses «el grupo» ni «todos» al llegar cuando ${listed(beat.notMoved)} ${beat.notMoved.length > 1 ? "no se movieron" : "no se movió"}`);
+    }
   }
   if (draft.ambience && !outcome.motifs.some(({ id }) => id === draft.ambience!.motifId)) problems.push(`Motivo no ofrecido: ${draft.ambience.motifId}`);
   const callback = draft.callback && outcome.callbacks.find(({ ref }) => ref === draft.callback!.ref);
@@ -1195,6 +1232,12 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
   for (const text of allTexts) {
     if (/\bya est[aá] acordado\b/iu.test(text)) problems.push("Evitá la muletilla «Ya está acordado»");
     if (/\bla (?:escena|atenci[oó]n) se vuelve hacia\b/iu.test(text)) problems.push("Evitá la muletilla mecánica «La atención/escena se vuelve hacia…»");
+  }
+  const notMoved = [...new Set(outcome.beats.flatMap((beat) => beat.notMoved ?? []))];
+  for (const name of notMoved) {
+    if (allTexts.some((text) => creditsUnmovedHero(text, name))) {
+      problems.push(`${name} no se movió en esta escena: no lo acredites al llegar o viajar`);
+    }
   }
   if (outcome.partyGenders) {
     const feminine = Object.entries(outcome.partyGenders).filter(([, g]) => g === "femenino").map(([name]) => name);
@@ -1230,6 +1273,7 @@ Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregue
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Empezá por la acción o respuesta del beat; no lo precedas con ambiente. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
 - Si un beat trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas) dentro de la acción o consecuencia, no como diálogo. No lo reemplaces por una alusión vaga.
+- Si un beat trae notMoved, esas personas no viajaron: nombrá solo a quienes sí llegaron y nunca acredites movimiento ni llegada a quienes figuran en notMoved (ni uses «el grupo» como si hubieran llegado todos).
 - Si un beat trae confirmedResult, usá exactamente ese texto como beat completo.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
