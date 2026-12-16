@@ -574,7 +574,10 @@ test("the planner repairs a clarification that prefixes its question with engine
       calls++;
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [], clarification: {
         seat: "ana", question: calls === 1 ? `Destrabar el desagüe no figura como requisito de ninguna salida. ${question}` : question,
-        readings: ["Despejar el desagüe", "Buscar otro paso"],
+        options: [
+          { label: "Despejar el desagüe", intent: { id: "o1", kind: "interact", actor: "ana", span: "Despejar el desagüe", featureId: "lantern", transitionId: "light" } },
+          { label: "Buscar otro paso", intent: { id: "o2", kind: "travel", actor: "ana", span: "Buscar otro paso", routeId: "walk" } },
+        ],
       } } }] };
     },
   };
@@ -780,7 +783,13 @@ test("hosted runtime 2 narrates a seat's clarification and the other seats' acti
       if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
       return { calls: [{
         id: "plan", name: "submit_turn_plan", args: {
-          clarification: { seat: "hero_1", question, readings: ["Al Sereno", "A Ilse"] },
+          clarification: {
+            seat: "hero_1", question,
+            options: [
+              { label: "Al Sereno", intent: { id: "o1", kind: "talk", actor: "hero_1", span: "Al Sereno", npcId: "guard", dialogueKind: "agenda" } },
+              { label: "A Ilse", intent: { id: "o2", kind: "talk", actor: "hero_1", span: "A Ilse", npcId: "herbalist", dialogueKind: "agenda" } },
+            ],
+          },
           intents: [
             { id: "open", kind: "check", actor: "hero_2", span: "Reviso la puerta", checkId: "mirar" },
             { id: "talk", kind: "talk", actor: "hero_3", span: "Le pregunto al Sereno qué hace acá", npcId: "guard", dialogueKind: "agenda" },
@@ -821,6 +830,10 @@ test("a numbered clarification reply uses that player's previous options after a
   const originalText = "Le pregunto cómo abrir la reja";
   const question = "¿A quién le preguntás?";
   const readings = ["A Ilse", "Al Sereno"];
+  const options = [
+    { label: readings[0], intent: { id: "o1", kind: "talk" as const, actor: "hero_1", span: originalText, npcId: "herbalist", dialogueKind: "answer" as const, clueId: "latch" } },
+    { label: readings[1], intent: { id: "o2", kind: "talk" as const, actor: "hero_1", span: originalText, npcId: "guard", dialogueKind: "agenda" as const } },
+  ];
   type Input = { seat: string; text: string; clarification?: Record<string, unknown> };
   const contexts: Input[][] = [];
   const model: DmModel = {
@@ -829,7 +842,7 @@ test("a numbered clarification reply uses that player's previous options after a
       const inputs = JSON.parse((messages[0] as { text: string }).text).inputs as Input[];
       contexts.push(inputs);
       const args = contexts.length === 1
-        ? { intents: [], clarification: { seat: "hero_1", question, readings } }
+        ? { intents: [], clarification: { seat: "hero_1", question, options } }
         : { intents: inputs.flatMap(({ seat, clarification }) => clarification?.selectedReading === "A Ilse" ? [
           { id: "ask", kind: "talk", actor: seat, span: originalText, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
         ] : []) };
@@ -856,7 +869,7 @@ test("a numbered clarification reply uses that player's previous options after a
   game.submit(bea.token, 2, "1");
   await untilTurn(3);
   assert.deepEqual(contexts[1], [
-    { seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse" } },
+    { seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse", selectedIntent: options[0].intent } },
     { seat: "hero_2", text: "1" },
   ]);
   const narration = game.playerState(0, 0, 0, ana.token).narration;
@@ -956,4 +969,156 @@ test("terminal arrival and ending account for downed heroes carried through the 
   const postHealState = replay(allEvents, d20Ruleset);
   const postHealEnding = adventureEnding(postHealState, ctx.sessionId, true, allEvents) ?? [];
   assert.ok(postHealEnding.some((line) => /Ana cruza cargando a Bea y Caio, inconscientes/i.test(line)), postHealEnding.join("\n"));
+});
+
+test("planTurn rejects clarification options that cannot execute now (locked transition, absent NPC, closed route, or active travel)", async (t) => {
+  const twoStepKit = () => {
+    const campaign = kit();
+    campaign.kit.topologies[0].scenes[0].features.push({
+      id: "gate", name: "Compuerta de Servicio", initialState: "trabada", states: ["trabada", "destrabada", "abierta"],
+      transitions: [
+        { id: "latch", from: "trabada", to: "destrabada", action: "Calzar el pasador de bronce" },
+        { id: "lift", from: "destrabada", to: "abierta", action: "Levantar la compuerta" },
+      ],
+    });
+    return campaign;
+  };
+  const validTalkA: TurnPlanIntent = { id: "t1", kind: "talk", actor: "ana", span: "Hablo con Sereno", npcId: "guard", dialogueKind: "agenda" };
+  const validTalkB: TurnPlanIntent = { id: "t2", kind: "talk", actor: "ana", span: "Hablo con Ilse", npcId: "herbalist", dialogueKind: "agenda" };
+
+  for (const [name, badDraft, pattern] of [
+    ["locked transition", {
+      intents: [],
+      clarification: {
+        seat: "ana", question: "¿Levantás la compuerta o calzás el pasador?",
+        options: [
+          { label: "La levanto", intent: { id: "o1", kind: "interact", actor: "ana", span: "La levanto", featureId: "gate", transitionId: "lift" } },
+          { label: "Calzo el pasador", intent: { id: "o2", kind: "interact", actor: "ana", span: "Calzo", featureId: "gate", transitionId: "latch" } },
+        ],
+      },
+    }, /trabada|destrabada/i],
+    ["absent NPC", {
+      intents: [],
+      clarification: {
+        seat: "ana", question: "¿A quién llamás?",
+        options: [
+          { label: "Al Sereno", intent: validTalkA },
+          { label: "A quien esté detrás del muro", intent: { id: "o2", kind: "talk", actor: "ana", span: "Llamo", npcId: "queen", dialogueKind: "banter" } },
+        ],
+      },
+    }, /PNJ|presente/i],
+    ["closed route", {
+      intents: [],
+      clarification: {
+        seat: "ana", question: "¿Por dónde cruzás?",
+        options: [
+          { label: "Por el sendero", intent: { id: "o1", kind: "travel", actor: "ana", span: "Voy", routeId: "walk" } },
+          { label: "Por el trato", intent: { id: "o2", kind: "travel", actor: "ana", span: "Voy", routeId: "bargain" } },
+        ],
+      },
+    }, /abierto|cerrad/i],
+    ["clarification alongside travel for the same seat", {
+      intents: [{ id: "go", kind: "travel", actor: "ana", span: "Voy adentro", routeId: "walk" }],
+      clarification: {
+        seat: "ana", question: "¿A quién le hablás antes?",
+        options: [
+          { label: "Al Sereno", intent: validTalkA },
+          { label: "A Ilse", intent: validTalkB },
+        ],
+      },
+    }, /viaja/i],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const { store, ctx } = setup(t, twoStepKit());
+      const events = store.read();
+      const state = replay(events, d20Ruleset);
+      const model: DmModel = {
+        async generate() {
+          return { calls: [{ id: "plan", name: "submit_turn_plan", args: badDraft }] };
+        },
+      };
+      await assert.rejects(
+        planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events, inputs: [{ seat: "ana", text: "Pruebo" }] }),
+        pattern,
+      );
+    });
+  }
+});
+
+test("move_local approaching a scene feature outside combat succeeds and describes what the hero sees", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "look_lantern", kind: "move_local", actor: "ana", span: "Me agacho a mirar el farol", targetId: "lantern" },
+    { id: "look_door", kind: "move_local", actor: "bea", span: "Miro a través de la puerta", targetId: "door" },
+  ]);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /Farol del patio/i);
+  assert.match(text, /encender el farol/i);
+  assert.match(text, /Puerta trabada/i);
+  assert.doesNotMatch(text, /alcance/i);
+});
+
+test("planTurn repairs a clarification turn that drops another seat's independent feature inspection", async (t) => {
+  const { store, ctx } = setup(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  let calls = 0;
+  const options = [
+    { label: "Al Sereno", intent: { id: "o1", kind: "talk" as const, actor: "ana", span: "¿qué hay?", npcId: "guard", dialogueKind: "agenda" as const } },
+    { label: "A Ilse", intent: { id: "o2", kind: "talk" as const, actor: "ana", span: "¿qué hay?", npcId: "herbalist", dialogueKind: "agenda" as const } },
+  ];
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: calls === 1 ? [] : [
+          { id: "inspect", kind: "move_local", actor: "bea", span: "Me agacho a mirar el farol del patio", targetId: "lantern" },
+        ],
+        clarification: { seat: "ana", question: "¿A quién le preguntás?", options },
+      } }] };
+    },
+  };
+  const planned = await planTurn(model, {
+    runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events,
+    inputs: [
+      { seat: "ana", text: "Che, vos, ¿qué hay abajo?" },
+      { seat: "bea", text: "Me agacho a mirar el farol del patio. ¿Qué lo traba?" },
+    ],
+  });
+  assert.equal(calls, 2);
+  assert.equal(planned.intents.length, 1);
+  assert.equal(planned.intents[0].actor, "bea");
+  assert.equal(planned.intents[0].targetId, "lantern");
+  assert.deepEqual(planned.clarification?.readings, ["Al Sereno", "A Ilse"]);
+});
+
+test("a clarification reply with trailing text selects the matching reading and validated intent", async (t) => {
+  const { store, ctx } = setup(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const firstIntent: TurnPlanIntent = { id: "o1", kind: "talk", actor: "ana", span: "Hablo con Ilse", npcId: "herbalist", dialogueKind: "answer", clueId: "latch" };
+  const secondIntent: TurnPlanIntent = { id: "o2", kind: "talk", actor: "ana", span: "Hablo con Sereno", npcId: "guard", dialogueKind: "agenda" };
+  let seenInput: Record<string, unknown> | undefined;
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const payload = JSON.parse((messages[0] as { text: string }).text) as { inputs: Record<string, unknown>[] };
+      seenInput = payload.inputs[0];
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [firstIntent] } }] };
+    },
+  };
+  await planTurn(model, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state, events,
+    inputs: [{ seat: "ana", text: "1) A Ilse, por el pestillo." }],
+    clarification: {
+      seat: "ana", question: "¿A quién le preguntás?",
+      readings: ["A Ilse", "Al Sereno"],
+      optionIntents: [firstIntent, secondIntent],
+      originalText: "Le pregunto cómo abrir la reja",
+      plannedSpans: [],
+    },
+  });
+  const clar = seenInput?.clarification as Record<string, unknown>;
+  assert.equal(clar?.selectedReading, "A Ilse");
+  assert.deepEqual(clar?.selectedIntent, firstIntent);
 });

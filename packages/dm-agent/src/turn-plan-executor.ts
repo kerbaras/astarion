@@ -730,6 +730,28 @@ function adjudicateIntent(
               },
             };
           }
+          const approachedFeature = !inCombat && intent.targetId && !target
+            ? scene.features.get(intent.targetId) : undefined;
+          if (approachedFeature) {
+            const available = (approachedFeature.transitions ?? [])
+              .filter(({ from }) => from === approachedFeature.state)
+              .map(({ action: text }) => text.charAt(0).toLowerCase() + text.slice(1));
+            const heroName = hero?.name ?? intent.actor;
+            const summary = available.length > 0
+              ? `${heroName} revisa ${approachedFeature.name}; puede ${available.join(" o ")}.`
+              : `${heroName} se acerca a ${approachedFeature.name} y observa el lugar desde ahí.`;
+            return {
+              result: {
+                intentId: intent.id,
+                kind: intent.kind,
+                actor: intent.actor,
+                status: "applied",
+                eventSeqs: [],
+                summary,
+                spentAction: false,
+              },
+            };
+          }
           if (intent.targetId && !target) {
             return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId) };
           }
