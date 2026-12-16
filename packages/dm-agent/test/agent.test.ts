@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { replay, rngDice } from "@astarion/engine";
 import type { CanonEvent, Command } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
-import type { AttackOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
+import type { AttackOutcome, Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { resolveD20Tool } from "../src/d20.js";
@@ -1857,6 +1857,318 @@ test("a combat lookup keeps the brain's guarded answer without handing the trans
   assert.match(narration, /Los Druidas mantienen una actitud neutral hacia el grupo\./u);
   assert.match(JSON.stringify(brain.prompts[1].messages.at(-1)), /"attitude":"neutral"/u);
   assert.equal(narrator.prompts.length, 0);
+});
+
+test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar, potions, atacar and registered abilities", async () => {
+  using log = queenAtRange();
+  const brain = new Script([
+    call("register_ability", {
+      id: "salto_arriesgado",
+      name: "Salto arriesgado",
+      target: "enemy",
+      range: "cerca",
+      roll: "check",
+      stat: "AGI",
+      difficulty: "dificil",
+      condition: "derribado",
+    }),
+    {
+      calls: [
+        { id: "1", name: "look_up", args: { id: "curar" } },
+        { id: "2", name: "look_up", args: { id: "reanimar" } },
+        { id: "3", name: "look_up", args: { id: "atacar" } },
+        { id: "4", name: "look_up", args: { id: "pocion_vida" } },
+        { id: "5", name: "look_up", args: { id: "punalada_letal" } },
+        { id: "6", name: "look_up", args: { id: "salto_arriesgado" } },
+      ],
+    },
+    say("curar cuesta 1 punto de maná y llega a corta distancia; reanimar exige una prueba de medicina con dificultad media sobre un aliado caído."),
+    say("curar cuesta 1 punto de maná y llega a corta distancia; reanimar exige una prueba de medicina con dificultad media sobre un aliado caído."),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const results = new Map<string, { ok: boolean; value?: Record<string, unknown>; error?: string }>();
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná cuesta Curar y cómo funciona Reanimar?" }, (toolCall, result) => {
+      if (toolCall.name === "look_up") {
+        const id = (toolCall.args as { id: string }).id;
+        results.set(id, result as { ok: boolean; value?: Record<string, unknown>; error?: string });
+      }
+    });
+
+  const curar = results.get("curar");
+  assert.equal(curar?.ok, true, curar?.error);
+  assert.deepEqual(curar?.value?.cost, [{ stat: "mp", amount: 1 }]);
+  assert.equal(curar?.value?.range, "cerca");
+  assert.equal(curar?.value?.target, "ally");
+  assert.equal(curar?.value?.job, "sanador");
+  assert.deepEqual(curar?.value?.effects, [{ when: "always", to: "target", stat: "hp", op: "add", value: "2d6 + @INT" }]);
+  assert.deepEqual(curar?.value?.downedTargetEffect, { when: "always", to: "target", stat: "hp", op: "set", value: 1 });
+  assert.equal(curar?.value?.summary, undefined);
+
+  const reanimar = results.get("reanimar");
+  assert.equal(reanimar?.ok, true, reanimar?.error);
+  assert.equal(reanimar?.value?.range, "lejos");
+  assert.equal(reanimar?.value?.target, "ally");
+  assert.deepEqual(reanimar?.value?.requires, { target: "downed" });
+  assert.deepEqual(reanimar?.value?.roll, { kind: "check", stat: "INT", skill: "medicina", difficulty: "media", dc: 12 });
+  assert.deepEqual(reanimar?.value?.effects, [{ when: "success", to: "target", stat: "hp", op: "set", value: 1 }]);
+
+  const atacar = results.get("atacar");
+  assert.equal(atacar?.ok, true, atacar?.error);
+  assert.equal(atacar?.value?.kind, "weapon");
+  assert.equal(atacar?.value?.range, "weapon");
+
+  const potion = results.get("pocion_vida");
+  assert.equal(potion?.ok, true, potion?.error);
+  assert.deepEqual(potion?.value?.cost, [{ stat: "item:pocion_vida", amount: 1 }]);
+  assert.deepEqual(potion?.value?.downedTargetEffect, { when: "always", to: "target", stat: "hp", op: "set", value: 1 });
+
+  const backstab = results.get("punalada_letal");
+  assert.equal(backstab?.ok, true, backstab?.error);
+  assert.equal(backstab?.value?.requires, undefined);
+  assert.equal(backstab?.value?.summary, undefined);
+
+  const custom = results.get("salto_arriesgado");
+  assert.equal(custom?.ok, true, custom?.error);
+  assert.deepEqual(custom?.value?.roll, { kind: "check", stat: "AGI", difficulty: "dificil", dc: 16 });
+
+  assert.match(narration, /Curar cuesta 1 punto de maná/u);
+  assert.equal(narrator.prompts.length, 0);
+});
+
+test("Mili's repeated status question gives recorded Queen HP and own mana without ending her combat turn", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, 17, "mago", undefined, "Mili");
+  const sheet = characterSheetSchema.parse(log.project().party.get("ana")!.sheet);
+  log.record({ type: "set_sheet", playerId: sheet.id, sheet: { ...sheet, mp: 3 } }, context);
+  const events = log.read();
+  const brain = new Script(Array.from({ length: 3 }, () => [
+    call("report_status", { heroId: "ana", fields: ["mp"], target: { id: "queen", detail: "hp" } }), say(""),
+  ]).flat());
+  const narrator = new Script([say("las ramas crujen.")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  for (let i = 0; i < 3; i++) {
+    const narration = await dm.turn({
+      ...player, mode: "combate", autoAdvanceCombat: true,
+      text: "¿Cuánta vida le queda a la Reina y cuánto maná me queda a mí?",
+    });
+    assert.match(narration, /Reina Druida[^.]*17.*puntos de vida/u);
+    assert.match(narration, /Tenés 3 de \d+ puntos de maná/u);
+    assert.deepEqual(log.read(), events);
+  }
+  assert.ok(brain.prompts[0].tools.some(({ name }) => name === "report_status"));
+  assert.equal(brain.prompts.length, 6);
+  assert.equal(narrator.prompts.length, 0);
+});
+
+test("Vero's question about interrupting a telegraphed blow answers from the current threat without spending an action", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, undefined, false, undefined, "Vero");
+  const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  const queen = combat.monsters[0];
+  const startTurn = (actor: Combatant) => {
+    log.record({ type: "next_turn" }, context);
+    log.record({ type: "resolve_rule", action: "start_turn", args: { actor } }, context);
+  };
+  const recordedQueen = createMonster("E", { id: queen.id, name: queen.name, isBoss: true });
+  startTurn({ actorKind: "monster", sheet: recordedQueen });
+  startTurn({ actorKind: "character", sheet: characterSheetSchema.parse(log.project().party.get("ana")!.sheet) });
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.monsters[0].specialReady, true);
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", target: { id: "queen", detail: "interrupt" } }), say("")]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Se puede interrumpir el golpe devastador?",
+  });
+  assert.match(narration, /Reina Druida tiene preparado «Golpe devastador telegrafiado»/u);
+  assert.match(narration, /Si queda fuera de combate antes de atacar, no lo ejecuta/u);
+  assert.match(narration, /Aturdir al enemigo le quita una acción, pero no cancela el especial/u);
+  assert.deepEqual(log.read(), events);
+  assert.ok(brain.prompts[0].tools.some(({ name }) => name === "report_status"));
+});
+
+test("a healer asking about Curar gets its recorded mana cost without spending an action", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, undefined, true);
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["spells"] }), say("")]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná cuesta Curar?" });
+  assert.match(narration, /Curar \(1 punto de maná\)/u);
+  assert.deepEqual(log.read(), events);
+});
+
+test("Luli gets her recorded spell list immediately in a shared exploration round", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, undefined, "mago", undefined, "Luli");
+  log.record({ type: "end_combat", reason: "ended" }, context);
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["spells"] }), say("")]);
+  const narrator = new Script([say("[[ana]] observa su entorno.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ actions: [{ playerId: "ana", text: "¿Qué hechizos tengo?" }] });
+  assert.match(narration, /Luli, conocés estas habilidades: Proyectil arcano \(1 punto de maná\)/u);
+  assert.doesNotMatch(narration, /Tormenta arcana/u);
+  assert.deepEqual(log.read(), events);
+  assert.ok(brain.prompts[0].tools.some(({ name }) => name === "report_status"));
+  assert.equal(narrator.prompts.length, 0);
+});
+
+test("shared status reports don't hide an opening charge the brain omitted", async () => {
+  using log = guerrerosAtTheQueen();
+  const brain = new Script([
+    { calls: [
+      { id: "tomas-status", name: "report_status", args: { heroId: "tomas", fields: ["hp"] } },
+      { id: "beto-status", name: "report_status", args: { heroId: "beto", fields: ["hp"] } },
+    ] },
+    say(""),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ actions: [
+      { playerId: "tomas", text: "Cargo contra la Reina Druida. Decime cuánta vida tengo." },
+      { playerId: "beto", text: "Decime cuánta vida tengo." },
+    ] });
+  assert.match(narration, /Tomás, tenés \d+ de \d+ puntos de vida/u);
+  assert.match(narration, /Beto, tenés \d+ de \d+ puntos de vida/u);
+  assert.ok(resolvedRule(log, "attack"));
+  assert.match(narration, /El enfrentamiento estalla/u);
+});
+
+test("a read-only status turn also delivers the brain's guarded location answer", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const [{ mp, maxMp }] = d20Canon(log.project(), events, context.sessionId, d20Campaign).party;
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["mp"] }), say("estás en [[southern_dungeon]].")]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná me queda y dónde estoy?" });
+  assert.equal(narration, `Tenés ${mp} de ${maxMp} puntos de maná. Estás en Puerta del Musgo.`);
+  assert.deepEqual(log.read(), events);
+  assert.equal(narrator.prompts.length, 0);
+});
+
+test("the brain receives the exact grounded status line and can answer a related rules question", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, 17, true);
+  const events = log.read();
+  const [{ mp, maxMp }] = d20Canon(log.project(), events, context.sessionId, d20Campaign).party;
+  const brain = new Script([
+    call("report_status", { heroId: "ana", fields: ["mp", "spells"], target: { id: "queen", detail: "hp" } }),
+    say("curar consume una acción. si te quedás sin maná, no podés usar habilidades que lo requieran."),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true,
+      text: "¿Cuánto maná tengo, qué cuesta Curar y cuánta vida le queda a la Reina? ¿Curar gasta una acción y qué pasa si me quedo sin maná?" });
+  const grounded = `Tenés ${mp} de ${maxMp} puntos de maná. Conocés estas habilidades: Curar (1 punto de maná). Reina Druida tiene 17 de 60 puntos de vida.`;
+  const result = brain.prompts[1].messages.find((message) => message.role === "tool" && message.call.name === "report_status");
+  assert.equal(result?.role, "tool");
+  assert.deepEqual(result.result, { ok: true, value: grounded });
+  assert.equal(narration, `${grounded} Curar consume una acción. Si te quedás sin maná, no podés usar habilidades que lo requieran.`);
+  assert.deepEqual(log.read(), events);
+});
+
+test("a mana report preserves a separate numeric answer about advantage", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const brain = new Script([
+    call("report_status", { heroId: "ana", fields: ["mp"] }),
+    say("con ventaja tirás 2 dados."),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná tengo y cuántos dados tiro con ventaja?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná\. Con ventaja tirás 2 dados\./u);
+  assert.deepEqual(log.read(), events);
+});
+
+test("a status question accompanying a refused flight keeps the refusal and the turn", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["mp"] }), say("")]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Huyo y ¿cuánto maná me queda?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná\. No podés huir de la escena/u);
+  assert.deepEqual(log.read(), events);
+});
+
+test("a flight declaration followed immediately by an opening question mark still gets a status answer", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["mp"] }), say("")]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Huyo y¿cuánto maná me queda?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná\. No podés huir de la escena/u);
+  assert.deepEqual(log.read(), events);
+});
+
+test("a status report leaves room to retry a declared step proposed to the wrong zone", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const brain = new Script([
+    { calls: [
+      { id: "status", name: "report_status", args: { heroId: "ana", fields: ["mp"] } },
+      { id: "wrong-step", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+    ] },
+    say(""),
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" }),
+    say("las ramas crujen."),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Doy un paso a cuerpo a cuerpo. ¿Cuánto maná me queda?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná/u);
+  assert.ok(brain.prompts[2].messages.some((message) => message.role === "user" && message.text.includes("Todavía quedan acciones")));
+  assert.ok(resolvedRule(log, "move"));
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].zone, "cuerpo_a_cuerpo");
+});
+
+test("a status report explains a rejected step if the brain never corrects it", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const brain = new Script([
+    { calls: [
+      { id: "status", name: "report_status", args: { heroId: "ana", fields: ["mp"] } },
+      { id: "wrong-step", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+    ] },
+    say(""),
+    say(""),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Doy un paso a cuerpo a cuerpo. ¿Cuánto maná me queda?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná\. No diste el paso que pediste/u);
+  assert.deepEqual(log.read(), events);
+});
+
+test("a status report in the same batch reads health at its position relative to a rest", async () => {
+  for (const restFirst of [true, false]) {
+    using log = guerrerosAtTheQueen(5);
+    const before = characterSheetSchema.parse(log.project().party.get("beto")?.sheet);
+    const rest = { id: "rest", name: "rest", args: { playerId: "beto", restKind: "corto" } };
+    const status = { id: "status", name: "report_status", args: { heroId: "beto", fields: ["hp"] } };
+    const model = new Script([{ calls: restFirst ? [rest, status] : [status, rest] }, say("descansás.")]);
+    const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+      ...player, playerId: "beto", text: restFirst
+        ? "Hago un descanso corto y después decime cuánta vida tengo."
+        : "Decime cuánta vida tengo y después hago un descanso corto.",
+    });
+    const after = characterSheetSchema.parse(log.project().party.get("beto")?.sheet);
+    assert.ok(after.hp > before.hp);
+    assert.ok(resolvedRule(log, "rest"));
+    assert.match(narration, new RegExp(`^Tenés ${restFirst ? after.hp : before.hp} de ${before.maxHp} puntos de vida\\.`, "u"));
+  }
+});
+
+test("a paraphrased status question and a declared attack deliver both the grounded answer and the action", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo");
+  const [{ mp, maxMp }] = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party;
+  const brain = new Script([
+    { calls: [
+      { id: "status", name: "report_status", args: { heroId: "ana", fields: ["mp"] } },
+      { id: "attack", name: "act", args: { actorId: "ana", abilityId: "atacar", targetId: "queen" } },
+    ] },
+    say(""),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Me queda maná? Ataco a la Reina Druida con mi mandoble." });
+  assert.match(narration, new RegExp(`Tenés ${mp} de ${maxMp} puntos de maná\\.`, "u"));
+  assert.match(narration, /atacás a Reina Druida/iu);
+  assert.ok(resolvedRule(log, "attack"));
+  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "queen");
 });
 
 test("a combat lookup does not skip the attack declared alongside the question", async () => {

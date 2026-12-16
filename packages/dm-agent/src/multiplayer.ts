@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { formatRoll, openRoll, replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
@@ -8,9 +8,11 @@ import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
-import { rollInstructions } from "./roll-input.js";
+import { playerScene, playerSheet } from "./player-panels.js";
+import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
 import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
+import type { Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, restoreDemoCampaign } from "./text-session.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
@@ -27,25 +29,38 @@ function formatCharacterName(name: string): string {
     : name;
 }
 
+const nameKey = (name: string) => name.normalize("NFC").toLowerCase().normalize("NFC");
+const recoveryDigest = (code: string) => createHash("sha256").update(code).digest("hex");
+const recoveryLifetime = 5 * 60_000;
+const presenceLifetime = 5_000;
+
 export class GameError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: "invalid_password" | "invalid_seat") { super(message); }
 }
 
 export type Audit = (event: Record<string, unknown>) => void;
 type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
+type TableView = ReturnType<typeof d20Canon>;
+type Recovery = { digest: string; expires: number };
+type HostedCommandReceipt = { playerId: string; id: string; turn: number; digest: string };
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean };
 type Checkpoint = {
   settings: Settings;
   tokenKey: string;
   turn: number;
-  phase: "lobby" | "waiting" | "resolving" | "finished";
+  phase: "lobby" | "waiting" | "resolving" | "retryable" | "finished";
   entries: Entry[];
   actions?: ActionEntry[];
   pending: [string, string][];
   resolutionStartSeq?: number;
   deadline: number | null;
   idleCombatTurns: number;
+  retryFromCanon?: boolean;
+  passed?: string[];
+  receipts?: [string, Submission][];
+  recovery?: [string, Recovery][];
+  revisions?: [string, number][];
 };
 type Journal = {
   turn: number;
@@ -69,6 +84,11 @@ export class MultiplayerGame {
   readonly #entries: Entry[];
   readonly #actions: ActionEntry[];
   readonly #pending: Map<string, string>;
+  readonly #passed: Set<string>;
+  readonly #receipts: Map<string, Submission>;
+  readonly #recovery: Map<string, Recovery>;
+  readonly #revisions: Map<string, number>;
+  readonly #seen = new Map<string, number>();
   readonly #dm: DmAgent;
   #turn = 1;
   #phase: Checkpoint["phase"] = "lobby";
@@ -77,16 +97,18 @@ export class MultiplayerGame {
   #deadline: number | null = null;
   #work?: Promise<void>;
   #closing = false;
+  #released = false;
   #idleCombatTurns = 0;
+  #retryFromCanon = false;
   #journal?: Journal;
 
   constructor(
-    model: DmModel, readonly id: string, path: string, readonly audit: Audit,
+    model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
     create?: Settings & { seed: number },
   ) {
     const context = { sessionId: this.id, actor: "dm" };
-    this.#store = new SqliteCanonLog(path, d20Ruleset);
     let db: DatabaseSync | undefined;
+    let store: SqliteCanonLog | undefined;
     try {
       this.#db = db = new DatabaseSync(path);
       if (create) {
@@ -111,11 +133,12 @@ export class MultiplayerGame {
       const saved = row && JSON.parse(String(row.checkpoint)) as Checkpoint;
       const settings = saved?.settings ?? create;
       if (!settings) throw new Error("Missing hosted game checkpoint");
-      const campaign = create ? loadDemoCampaign() : restoreDemoCampaign(this.#store.read());
       this.#settings = settings;
       this.#tokenKey = saved?.tokenKey ?? randomBytes(32).toString("hex");
       this.#turn = saved?.turn ?? 1;
       this.#phase = saved?.phase ?? "lobby";
+      this.#store = store = new SqliteCanonLog(path, d20Ruleset, { readOnly: this.finished });
+      const campaign = create ? loadDemoCampaign() : restoreDemoCampaign(this.#store.read());
       this.#entries = saved?.entries ?? [];
       this.#pending = new Map(saved?.pending);
       this.#legacyResolutionStartSeq = saved?.resolutionStartSeq;
@@ -124,9 +147,13 @@ export class MultiplayerGame {
         const savedJournal = JSON.parse(String(journal.journal)) as Journal;
         if (savedJournal.stage !== "narrated") this.#journal = savedJournal;
       }
+      this.#passed = new Set(saved?.passed);
+      this.#receipts = new Map(saved?.receipts);
+      this.#recovery = new Map(saved?.recovery);
+      this.#revisions = new Map(saved?.revisions);
       this.#actions = saved?.actions ?? [];
       if (saved?.actions === undefined && this.#pending.size) {
-        const afterRoll = this.#phase === "resolving"
+        const afterRoll = this.#phase === "resolving" || this.#phase === "retryable"
           ? this.#legacyResolutionStartSeq ?? this.#journal?.startSeq ?? this.#entries.at(-1)?.seq ?? 0
           : this.#store.read().at(-1)?.seq ?? 0;
         for (const [playerId, text] of this.#pending) {
@@ -135,6 +162,7 @@ export class MultiplayerGame {
       }
       this.#deadline = saved?.deadline ?? null;
       this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
+      this.#retryFromCanon = saved?.retryFromCanon ?? false;
       this.#dm = new DmAgent(model, this.#store, campaign, context, d20Ruleset);
       if (create) {
         const setup = { ...context, actor: "setup" };
@@ -142,9 +170,10 @@ export class MultiplayerGame {
         this.#store.record({ type: "move_party", locationId: "crossroads" }, setup);
         this.#save();
       }
+      if (this.finished) this.#release();
     } catch (error) {
       db?.close();
-      this.#store.close();
+      store?.close();
       throw error;
     }
   }
@@ -153,6 +182,10 @@ export class MultiplayerGame {
     if (this.#phase === "resolving") {
       if (this.#journal?.stage === "committed") {
         this.#closeTurn();
+        return;
+      }
+      if (this.#retryFromCanon) {
+        this.#resolve("retryFromCanon");
         return;
       }
       // Older checkpoints can only prove there were no new writes if their last narration is at the canon head.
@@ -165,21 +198,24 @@ export class MultiplayerGame {
           || Boolean(this.#db.prepare("SELECT 1 FROM command_receipts WHERE session_id = ? AND turn = ? LIMIT 1")
             .get(this.id, this.#turn))
         : false;
-      this.#resolve(interrupted);
-    } else if (this.#phase === "waiting" && this.#journal && this.#journal.eligible.every((id) => this.#pending.has(id))) {
-      this.#resolve();
-    } else if (this.#phase === "waiting" && this.#deadline !== null) {
-      this.#arm(this.#deadline);
+      this.#resolve(interrupted ? "interrupted" : "play");
+    } else if (this.#phase === "waiting" && (this.#journal || this.#deadline !== null)) {
+      const eligible = this.#journal?.eligible ?? this.#eligible(this.#view());
+      if (eligible.every((id) => this.#ready(id))) this.#resolve();
+      else if (this.#deadline !== null) this.#arm(this.#deadline);
     } else if (this.#phase === "lobby") {
       this.#openLobby(this.#view().party.length);
     }
   }
 
-  #save(receipt?: { playerId: string; id: string; turn: number; digest: string }) {
+  #save(receipt?: HostedCommandReceipt) {
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
       entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
       deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
+      ...(this.#retryFromCanon && { retryFromCanon: true }),
+      passed: [...this.#passed], receipts: [...this.#receipts],
+      recovery: [...this.#recovery], revisions: [...this.#revisions],
     };
     this.#db.exec("BEGIN IMMEDIATE");
     try {
@@ -210,7 +246,16 @@ export class MultiplayerGame {
   }
 
   #playerToken(playerId: string) {
-    return createHmac("sha256", this.#tokenKey).update(playerId).digest("hex");
+    const revision = this.#revisions.get(playerId);
+    return createHmac("sha256", this.#tokenKey).update(revision ? `${playerId}:${revision}` : playerId).digest("hex");
+  }
+
+  #seat(token: string | undefined, party: ReturnType<typeof d20Canon>["party"]) {
+    const seat = token && /^[a-f0-9]{64}$/.test(token) && party.find(({ id }) =>
+      timingSafeEqual(Buffer.from(token, "hex"), Buffer.from(this.#playerToken(id), "hex")));
+    if (!seat) throw new GameError(401, "Supply your player token as a Bearer credential.", "invalid_seat");
+    this.#seen.set(seat.id, Date.now());
+    return seat;
   }
 
   #view(events = this.#store.read(), state = replay(events)) {
@@ -230,9 +275,9 @@ export class MultiplayerGame {
 
   join(name: string, job: JobId, gender?: Gender) {
     if (this.#phase !== "lobby") throw new GameError(409, "The party is already full.");
-    const displayName = formatCharacterName(name);
+    const displayName = formatCharacterName(name.normalize("NFC"));
     const { party } = this.#view();
-    if (party.some((hero) => hero.name.toLowerCase() === displayName.toLowerCase())) {
+    if (party.some((hero) => nameKey(hero.name) === nameKey(displayName))) {
       throw new GameError(409, "That character name is taken.");
     }
     const playerId = `hero_${party.length + 1}`;
@@ -249,6 +294,7 @@ export class MultiplayerGame {
     if (outcome.kind !== "character_created") throw new Error("Expected d20 character");
     this.#store.record({ type: "set_sheet", playerId, sheet: outcome.character }, setup);
     this.audit({ event: "join", gameId: this.id, playerId, name: displayName, job, ...(gender && { gender }) });
+    this.#seen.set(playerId, Date.now());
     this.#openLobby(party.length + 1);
     return { playerId, token: this.#playerToken(playerId) };
   }
@@ -263,21 +309,68 @@ export class MultiplayerGame {
     }
   }
 
-  state(cursor: number, afterRoll: number, afterAction: number) {
-    const events = this.#store.read();
-    const state = replay(events);
-    const view = this.#view(events, state);
+  lobby() {
+    return { phase: this.#phase };
+  }
+
+  #pollState(cursor: number, afterRoll: number, afterAction: number, state: ReturnType<typeof replay>,
+    view: TableView, events: ReturnType<SqliteCanonLog["read"]>) {
+    const now = Date.now();
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
       eligible: this.#phase === "waiting" ? this.#journal?.eligible ?? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
+      readiness: view.party.map(({ id }) => ({
+        playerId: id,
+        present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
+        ready: this.#ready(id),
+      })),
+      cursor: this.#entries.length, narration: this.#entries.slice(cursor),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
-      ...view, cursor: this.#entries.length, narration: this.#entries.slice(cursor),
-      exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
-        : explorationText(explorationContext(this.#dm.campaign, state, this.id, true)),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
     };
+  }
+
+  state(cursor: number, afterRoll: number, afterAction: number, _host: null) {
+    const events = this.#events();
+    const state = replay(events);
+    const view = this.#view(events, state);
+    return {
+      ...this.#pollState(cursor, afterRoll, afterAction, state, view, events), ...view,
+      exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
+        : explorationText(explorationContext(this.#dm.campaign, state, this.id, true)),
+    };
+  }
+
+  playerState(cursor: number, afterRoll: number, afterAction: number, token: string | undefined) {
+    const events = this.#events();
+    const state = replay(events);
+    const view = this.#view(events, state);
+    const player = this.#seat(token, view.party);
+    const { active, currentActor, monsters, initiative } = view.combat;
+    const poll = this.#pollState(cursor, afterRoll, afterAction, state, view, events);
+    const scene = poll.phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm.campaign);
+    const canAct = poll.eligible.includes(player.id) && !this.#ready(player.id)
+      && (poll.deadline === null || poll.deadline > Date.now());
+    return {
+      ...poll,
+      party: view.party.map(({ id, name }) => ({ id, name })),
+      combat: { currentActor, monsters: active
+        ? monsters.filter(({ id }) => initiative.includes(id)).map(({ id, name }) => ({ id, name })) : [] },
+      pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
+      panels: {
+        scene: scene && { ...scene, options: canAct ? scene.options : [] },
+        sheet: playerSheet(player),
+      },
+    };
+  }
+
+  #events() {
+    if (!this.#released) return this.#store.read();
+    const reader = new SqliteCanonLog(this.path, d20Ruleset, { readOnly: true });
+    try { return reader.read(); }
+    finally { reader.close(); }
   }
 
   get finished() {
@@ -285,49 +378,159 @@ export class MultiplayerGame {
   }
 
   submit(token: string | undefined, turn: number, text: string, commandId?: string) {
-    const events = this.#store.read();
+    const events = this.#events();
     const view = this.#view(events);
-    const player = view.party.find(({ id }) => this.#playerToken(id) === token);
-    if (!player) throw new GameError(401, "Supply your player token as a Bearer credential.");
+    const player = this.#seat(token, view.party);
     const digest = createHash("sha256").update(text).digest("hex");
     if (commandId) {
-      const prior = this.#db.prepare("SELECT turn, input_digest FROM hosted_command_receipts WHERE player_id = ? AND command_id = ?")
-        .get(player.id, commandId);
+      const prior = this.#commandReceipt(player.id, commandId);
       if (prior) {
         if (prior.turn !== turn || prior.input_digest !== digest) throw new GameError(409, "Command ID collision.");
         return;
       }
     }
+    this.#accept(view, player.id, turn, text, events.at(-1)?.seq ?? 0, undefined,
+      commandId ? { playerId: player.id, id: commandId, turn, digest } : undefined);
+  }
+
+  #commandReceipt(playerId: string, commandId: string) {
+    const read = (db: DatabaseSync) => db.prepare(
+      "SELECT turn, input_digest FROM hosted_command_receipts WHERE player_id = ? AND command_id = ?",
+    ).get(playerId, commandId);
+    if (!this.#released) return read(this.#db);
+    const db = new DatabaseSync(this.path, { readOnly: true });
+    try { return read(db); }
+    finally { db.close(); }
+  }
+
+  message(token: string | undefined, input: TableMessage): SubmissionReceipt {
+    const events = this.#events();
+    const state = replay(events);
+    const view = this.#view(events, state);
+    const player = this.#seat(token, view.party);
+    if (input.kind === "query") throw new GameError(501, "Las consultas de mesa todavía no están disponibles.");
+    const { kind, turn, inputId } = input;
+    const key = `${player.id}:${inputId}`;
+    const previous = this.#receipts.get(key);
+    if (previous) {
+      if (JSON.stringify(previous) !== JSON.stringify(input)) throw new GameError(409, "That input ID is already in use.");
+    } else {
+      let text: string | undefined;
+      if (kind === "roll") {
+        const pending = openRoll(state, player.id);
+        if (!pending || pending[0] !== input.rollId) throw new GameError(409, "That roll is not pending for your seat.");
+        const { request } = pending[1];
+        const parsed = input.answer ? parseRollAnswer(request, input.answer) : undefined;
+        if (parsed && "problem" in parsed) {
+          const fix = parsed.fix ? `${parsed.fix[0].toUpperCase()}${parsed.fix.slice(1)}, ${tableRolls}` : rollInstructions(request);
+          throw new GameError(400, `Esa tirada no vale para roll(${formatRoll(request)}): ${parsed.problem} ${fix}`);
+        }
+        text = input.answer ? `/tirar ${input.answer}` : "/tirar";
+      } else {
+        if (openRoll(state, player.id)) throw new GameError(409, "Respondé la tirada pendiente primero.");
+        if (kind === "action") {
+          if (/^\/tirar(?:\s|$)/i.test(input.text)) throw new GameError(400, "Use a roll message for a pending roll.");
+          text = input.text;
+        }
+      }
+      this.#accept(view, player.id, turn, text, events.at(-1)?.seq ?? 0, { key, input });
+    }
+    return { accepted: true, kind, turn, inputId };
+  }
+
+  #ready(playerId: string) {
+    return this.#pending.has(playerId) || this.#passed.has(playerId);
+  }
+
+  #accept(view: ReturnType<typeof d20Canon>, playerId: string, turn: number, text: string | undefined, afterRoll: number,
+    receipt?: { key: string; input: Submission }, commandReceipt?: HostedCommandReceipt) {
     if (turn !== this.#turn || this.#phase !== "waiting") {
       throw new GameError(409, "That turn is not accepting actions. Poll state for the current turn.");
     }
     const eligible = this.#journal?.eligible ?? this.#eligible(view);
-    if (!eligible.includes(player.id)) throw new GameError(409, "It is not your character's turn.");
-    if (this.#pending.has(player.id)) throw new GameError(409, "Your action is already recorded.");
-    const priorDeadline = this.#deadline;
-    this.#pending.set(player.id, text);
-    this.#actions.push({ playerId: player.id, text, afterNarration: this.#entries.length, afterRoll: events.at(-1)?.seq ?? 0 });
-    const ready = eligible.every((id) => this.#pending.has(id));
-    if (!ready) this.#deadline ??= Date.now() + this.#settings.timeoutMs;
+    if (!eligible.includes(playerId)) throw new GameError(409, "It is not your character's turn.");
+    if (this.#ready(playerId)) throw new GameError(409, "Your action is already recorded.");
+    if (this.#deadline !== null && this.#deadline <= Date.now()) {
+      this.#resolve("play", true);
+      throw new GameError(409, "That turn's deadline has passed.");
+    }
+    if (text === undefined) this.#passed.add(playerId);
+    else {
+      this.#pending.set(playerId, text);
+      this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
+    }
+    if (receipt) this.#receipts.set(receipt.key, receipt.input);
+    const oldDeadline = this.#deadline;
+    this.#deadline ??= Date.now() + this.#settings.timeoutMs;
     const previousJournal = this.#journal;
     const journal = this.#collect(eligible);
     const { inputs, deadline } = journal;
     journal.inputs = [...this.#pending];
     journal.deadline = this.#deadline;
     try {
-      this.#save(commandId ? { playerId: player.id, id: commandId, turn, digest } : undefined);
+      this.#save(commandReceipt);
     } catch (error) {
-      this.#pending.delete(player.id);
-      this.#actions.pop();
+      this.#deadline = oldDeadline;
       this.#journal = previousJournal;
       journal.inputs = inputs;
       journal.deadline = deadline;
-      this.#deadline = priorDeadline;
+      if (receipt) this.#receipts.delete(receipt.key);
+      this.#passed.delete(playerId);
+      if (this.#pending.delete(playerId)) this.#actions.pop();
       throw error;
     }
-    this.audit({ event: "action", gameId: this.id, turn, playerId: player.id, text });
-    if (ready) this.#resolve();
-    else this.#arm(this.#deadline!);
+    this.audit({ event: text === undefined ? "ready" : "action", gameId: this.id, turn, playerId, text });
+    if (eligible.every((id) => this.#ready(id))) this.#resolve();
+    else this.#arm(this.#deadline);
+  }
+
+  recoveryLink(token: string | undefined) {
+    const player = this.#seat(token, this.#view(this.#events()).party);
+    if (this.finished) throw new GameError(409, "The table has already closed.");
+    const code = randomBytes(32).toString("base64url");
+    const expires = Date.now() + recoveryLifetime;
+    this.#recovery.set(player.id, { digest: recoveryDigest(code), expires });
+    this.#save();
+    return { code, expires };
+  }
+
+  recover(code: string) {
+    const hash = recoveryDigest(code);
+    const now = Date.now();
+    const record = [...this.#recovery].find(([, { digest, expires }]) => expires > now &&
+      timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(digest, "hex")));
+    if (this.finished || !record) throw new GameError(401, "El enlace de recuperación no es válido o venció.");
+    const [playerId, recovery] = record;
+    const player = this.#view().party.find(({ id }) => id === playerId);
+    if (!player) throw new GameError(401, "El enlace de recuperación no es válido o venció.");
+    const revision = this.#revisions.get(playerId) ?? 0;
+    this.#recovery.delete(playerId);
+    this.#revisions.set(playerId, revision + 1);
+    try { this.#save(); }
+    catch (error) {
+      this.#recovery.set(playerId, recovery);
+      this.#revisions.set(playerId, revision);
+      throw error;
+    }
+    this.#seen.set(playerId, now);
+    return { playerId, name: player.name, token: this.#playerToken(playerId) };
+  }
+
+  closeLobby() {
+    if (this.#phase !== "lobby") throw new GameError(409, "Only an abandoned lobby can be closed.");
+    this.#phase = "finished";
+    this.#say("table", "El anfitrión cerró la mesa.");
+    this.#save();
+    this.#release();
+    return { phase: this.#phase };
+  }
+
+  retry(token: string | undefined, turn: number) {
+    this.#seat(token, this.#view(this.#events()).party);
+    if (turn !== this.#turn || this.#phase !== "retryable") {
+      throw new GameError(409, "That turn is not waiting to be retried. Poll state for the current turn.");
+    }
+    this.#resolve(this.#retryFromCanon ? "retryFromCanon" : "play");
   }
 
   async close() {
@@ -336,9 +539,15 @@ export class MultiplayerGame {
     try {
       await this.#work;
     } finally {
-      this.#db.close();
-      this.#store.close();
+      this.#release();
     }
+  }
+
+  #release() {
+    if (this.#released) return;
+    this.#released = true;
+    try { this.#db.close(); }
+    finally { this.#store.close(); }
   }
 
   #eligible({ combat, party }: ReturnType<typeof d20Canon>) {
@@ -362,7 +571,7 @@ export class MultiplayerGame {
     if (this.#timer) return;
     this.#deadline = deadline;
     if (this.#closing) return;
-    this.#timer = setTimeout(() => this.#resolve(), Math.max(0, deadline - Date.now()));
+    this.#timer = setTimeout(() => this.#resolve("play", true), Math.max(0, deadline - Date.now()));
     this.#timer.unref();
   }
 
@@ -372,29 +581,43 @@ export class MultiplayerGame {
     this.#deadline = null;
   }
 
-  #resolve(interrupted = false) {
+  #resolve(mode: "play" | "interrupted" | "retryFromCanon" = "play", timedOut = false) {
     const journal = this.#collect(this.#eligible(this.#view()));
     this.#clearTimer();
+    if (timedOut) {
+      const view = this.#view();
+      if (!view.combat.active) {
+        const absent = view.party.filter(({ id }) => journal.eligible.includes(id) && !this.#ready(id));
+        if (absent.length) this.#say("table", `Se agotó el tiempo de exploración. Sin respuesta: ${absent.map(({ name }) => name).join(", ")}.`);
+      }
+    }
+    const startSeq = this.#store.read().at(-1)?.seq;
+    const startCursor = this.#entries.length;
     this.#phase = "resolving";
     journal.stage = "planned";
     this.#save();
-    this.#work = (interrupted ? this.#advanceCombat() : this.#play(journal)).then(() => {
+    this.#work = (mode === "play" ? this.#play(journal) : this.#advanceCombat(mode === "retryFromCanon")).then(() => {
       journal.stage = "committed";
       journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
       this.#save();
       this.audit({ event: "turn_stage", gameId: this.id, turn: this.#turn, stage: journal.stage });
-    }).catch(() => {
+      this.#closeTurn();
+    }, () => {
       this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
-      return "No se pudo completar el turno. Consultá el último estado registrado.";
-    }).then((error) => {
-      this.#closeTurn(error || undefined);
+      this.#phase = "retryable";
+      // Never rerun player actions if the failed attempt already recorded any results.
+      this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq || this.#entries.length !== startCursor;
+      this.#say("table", this.#retryFromCanon
+        ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
+        : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
+      this.#save();
     });
   }
 
-  #closeTurn(error?: string) {
+  #closeTurn() {
     const journal = this.#journal!;
     const view = this.#view();
-    const ending = error ? { text: error, kind: "table" as const } : this.#ending(view, true);
+    const ending = this.#ending(view, true);
     if (ending) {
       this.#say(ending.kind, ending.text);
       this.#phase = "finished";
@@ -409,11 +632,14 @@ export class MultiplayerGame {
     }
     this.#entries.push(...journal.entries);
     this.#pending.clear();
+    this.#passed.clear();
+    this.#retryFromCanon = false;
     journal.stage = "narrated";
     journal.recapCursor = this.#entries.length;
     this.#save();
     this.#journal = undefined;
     for (const entry of journal.entries) this.audit({ event: "narration", gameId: this.id, ...entry });
+    if (this.finished) this.#release();
   }
 
   #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">, narrateOutcomes = false):
@@ -459,10 +685,11 @@ export class MultiplayerGame {
     if (combat.active && combat.currentActor) {
       const id = combat.currentActor;
       const text = journal.inputs.find(([playerId]) => playerId === id)?.[1];
-      this.#idleCombatTurns = text ? 0 : this.#idleCombatTurns + 1;
+      const passed = this.#passed.has(id);
+      this.#idleCombatTurns = text || passed ? 0 : this.#idleCombatTurns + 1;
       if (text) await this.#narrate({ playerId: id, text, mode: "combate", autoAdvanceCombat: true, manualRolls: this.#settings.manualRolls }, "players");
       else {
-        this.#say("table", "Se agotó el tiempo de este turno.", id);
+        this.#say("table", passed ? "El jugador pasó su turno." : "Se agotó el tiempo de este turno.", id);
         if (this.#idleCombatTurns >= this.#settings.size) return;
         const open = openRoll(replay(this.#store.read()), id);
         this.#store.transaction((record) => {
@@ -489,7 +716,28 @@ export class MultiplayerGame {
     await this.#advanceCombat();
   }
 
-  async #advanceCombat() {
+  async #advanceCombat(retryOpening = false) {
+    if (retryOpening) {
+      const events = this.#store.read();
+      const state = replay(events);
+      const view = this.#view(events, state);
+      if (!this.#ending(view) && view.combat.active && view.combat.currentActor === null) {
+        const expectedSeq = events.at(-1)?.seq ?? 0;
+        this.#store.transaction((record) => {
+          let index = 0;
+          let previousSeq = expectedSeq;
+          resolveD20Tool("next_turn", {}, events, state, this.#dm.campaign, this.id, (command) => {
+            const event = record(command, this.#dm.context, undefined, {
+              id: JSON.stringify(["turn", this.#turn, "retry-opening", index++]),
+              expectedSeq: previousSeq,
+              step: { turn: this.#turn, id: "retry-opening" },
+            });
+            previousSeq = event.seq;
+            return event;
+          });
+        });
+      }
+    }
     for (let step = 0; ; step++) {
       const view = this.#view();
       if (this.#ending(view)) return;

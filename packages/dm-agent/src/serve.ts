@@ -8,6 +8,7 @@ import { z } from "zod";
 import { GameError, MultiplayerGame } from "./multiplayer.js";
 import type { Audit } from "./multiplayer.js";
 import type { DmModel } from "./index.js";
+import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
 
 const help = `Astarion multiplayer playtest
@@ -18,40 +19,50 @@ Players set BASE to this URL and GAME to the gameId supplied by your host.
 
   curl -s "$BASE/games/$GAME/join" -H 'Content-Type: application/json' \\
     -d '{"name":"Mira","job":"sanador","gender":"femenino"}'
-  curl -s "$BASE/games/$GAME?after=0&afterRoll=0"
+  curl -s "$BASE/games/$GAME?after=0&afterRoll=0&afterAction=0" -H "Authorization: Bearer $TOKEN"
   curl -s "$BASE/games/$GAME/actions" -H "Authorization: Bearer $TOKEN" \\
     -H 'Content-Type: application/json' -d '{"turn":1,"text":"Busco huellas en el sendero."}'
 
 Choose guerrero, asesino, mago or sanador (optional gender: femenino, masculino or neutro). Keep your token private; it lets you act as your playerId.
 Poll every 2–5 seconds with after set to the last cursor you received (initially 0).
+Seat polls include panels.scene and panels.sheet with visible scene information and your own sheet.
 turnOrder.text shows who acts now, who's next, and the initiative order.
 rollResults contains recorded rolls and outcomes; pass the last rollCursor as afterRoll (initially 0).
+Use actionCursor as afterAction to receive only new confirmed submissions.
+POST /games/$GAME/messages accepts action, roll, query and ready envelopes with your seat token.
+Send {"kind":"action","turn":1,"inputId":"your-unique-id","text":"Escucho."}; use ready to pass,
+or roll with the pending rollId and optional answer (omit it for a table roll). Queries are reserved.
+POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /recover with {"code":"..."}.
+Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
 Supply an optional commandId (1–128 URL-safe characters) to safely retry the same action.
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
-actions lists accepted player lines; pass the last actionCursor as afterAction (initially 0).
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
+If phase is retryable, a joined player can POST /games/$GAME/retry with {"turn":1}
+(use the current turn) and their Bearer token. Do not resubmit the stored actions.
 Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
 When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
-Submit "/tirar" alone to let the table roll; pendingRolls lists the open rolls. A missed turn cancels its roll.
+Submit "/tirar" alone to let the table roll; pendingRolls lists your open rolls. A missed turn cancels its roll.
 deadline is Unix time in milliseconds or null. Stop when phase is finished.
 Games resume from SQLite after a restart; the host keeps a separate transcript log. Narration is in Spanish.
 `;
 
 const createInput = z.strictObject({ size: z.int().min(2).max(3).default(3) });
 const joinInput = z.strictObject({
-  name: z.string().trim().min(1).max(32).regex(/^[\p{L}][\p{L}\p{M}\p{N} '-]*$/u),
+  name: z.string().trim().normalize("NFC").min(1).max(32).regex(/^[\p{L}][\p{L}\p{M}\p{N} '-]*$/u),
   job: z.enum(["guerrero", "asesino", "mago", "sanador"]),
   gender: z.enum(["femenino", "masculino", "neutro"]).optional(),
 });
 const actionInput = z.strictObject({
-  turn: z.int().positive(), text: z.string().trim().min(1).max(1000),
+  turn: tableTurn, text: actionText,
   commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
 });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions))?$/;
+const retryInput = z.strictObject({ turn: tableTurn });
+const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|retry|lobby|messages|recovery|recover|close))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
@@ -121,6 +132,7 @@ export function createGameServer(model: DmModel, options: {
 }) {
   const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
   const hostDigest = digest(options.hostToken);
+  const isHost = (token: string | undefined) => token !== undefined && timingSafeEqual(hostDigest, digest(token));
   const games = new Map<string, MultiplayerGame>();
   let auditWarning = false;
   const audit: Audit = (event) => {
@@ -180,7 +192,7 @@ export function createGameServer(model: DmModel, options: {
       if (url.pathname === "/games") {
         route = "create";
         if (method === "POST") {
-          if (!timingSafeEqual(hostDigest, digest(bearer(request) ?? ""))) {
+          if (!isHost(bearer(request))) {
             throw new GameError(401, "Supply the host token as a Bearer credential.");
           }
           const { size } = await body(request, createInput);
@@ -194,17 +206,23 @@ export function createGameServer(model: DmModel, options: {
       }
       const match = gamePath.exec(url.pathname);
       if (match) {
-        if (passwordDigest) {
+        route = match[2] ?? "state";
+        const token = bearer(request);
+        const host = isHost(token);
+        if (route === "close" && method === "POST" && !host) {
+          throw new GameError(401, "Supply the host token as a Bearer credential.");
+        }
+        if (passwordDigest && !(route === "close" && method === "POST" && host)) {
           const password = request.headers["x-astarion-password"];
           if (typeof password !== "string" || !timingSafeEqual(passwordDigest, digest(password))) {
-            throw new GameError(401, "Contraseña de la mesa incorrecta.");
+            throw new GameError(401, "Contraseña de la mesa incorrecta.", "invalid_password");
           }
-          auditRequest = true;
         }
+        auditRequest = true;
         gameId = match[1];
-        route = match[2] ?? "state";
         const game = games.get(gameId);
         if (!game) throw new GameError(404, "Game not found.");
+        if (route === "lobby" && method === "GET") return send(response, 200, game.lobby());
         if (route === "state" && method === "GET") {
           const after = url.searchParams.get("after") ?? "0";
           const cursor = Number(after);
@@ -215,7 +233,8 @@ export function createGameServer(model: DmModel, options: {
           const afterAction = url.searchParams.get("afterAction") ?? "0";
           const actionCursor = Number(afterAction);
           if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
-          return send(response, 200, game.state(cursor, rollCursor, actionCursor));
+          return send(response, 200, host ? game.state(cursor, rollCursor, actionCursor, null)
+            : game.playerState(cursor, rollCursor, actionCursor, token));
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);
@@ -223,13 +242,27 @@ export function createGameServer(model: DmModel, options: {
         }
         if (route === "actions" && method === "POST") {
           const { turn, text, commandId } = await body(request, actionInput);
-          game.submit(bearer(request), turn, text, commandId);
+          game.submit(token, turn, text, commandId);
           return send(response, 202, { accepted: true, turn });
         }
+        if (route === "retry" && method === "POST") {
+          const { turn } = await body(request, retryInput);
+          game.retry(token, turn);
+          return send(response, 202, { accepted: true, turn });
+        }
+        if (route === "messages" && method === "POST") {
+          return send(response, 202, game.message(token, await body(request, tableMessage)));
+        }
+        if (route === "recovery" && method === "POST") return send(response, 201, game.recoveryLink(token));
+        if (route === "recover" && method === "POST") {
+          const { code } = await body(request, recoveryInput);
+          return send(response, 200, game.recover(code));
+        }
+        if (route === "close" && method === "POST") return send(response, 200, game.closeLobby());
       }
       throw new GameError(route === "unknown" ? 404 : 405, "See GET / for available endpoints.");
     } catch (error) {
-      if (error instanceof GameError) send(response, error.status, { error: error.message });
+      if (error instanceof GameError) send(response, error.status, { error: error.message, code: error.code });
       else send(response, 500, { error: "The server could not process the request." });
     } finally {
       request.resume();
@@ -287,7 +320,8 @@ export async function serve(
     console.log(`Invitación: ${web?.publicOrigin ?? localOrigin}${invitePath}`);
     if (!web?.publicOrigin) console.log(`Para compartir vía ngrok, agregá ${invitePath} a la URL HTTPS del túnel.`);
     if (web?.password === undefined) console.log(`Contraseña de la mesa (compartila por separado): ${password}`);
-  } else if (!configuredToken) {
+  }
+  if (!configuredToken) {
     console.log(`Host token (keep private): ${hostToken}`);
   }
   const stop = () => { void game.close().catch(() => { process.exitCode = 1; }); };

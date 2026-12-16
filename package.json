@@ -12,6 +12,7 @@
     "balance:sweep": "pnpm build && node packages/engine/dist/example/balance-sweep.js",
     "dm": "pnpm build && node packages/dm-agent/dist/src/cli.js",
     "sim": "pnpm build && node sim/dist/src/run.js",
+    "sim:eval": "pnpm build && node sim/dist/src/eval.js",
     "sim:replay": "pnpm build && node sim/dist/src/replay.js"
   },
   "devDependencies": {

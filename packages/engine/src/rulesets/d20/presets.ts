@@ -78,16 +78,34 @@ const REANIMAR: Preset = {
   effects: [{ when: "success", to: "target", stat: "hp", op: "set", value: 1 }],
 };
 
+const ATACAR: Preset = {
+  id: "atacar",
+  name: "Atacar",
+  kind: "weapon",
+  range: "weapon",
+  target: "enemy",
+  roll: { kind: "attack", stat: "weapon" },
+  effects: [{ when: "hit", to: "target", stat: "hp", op: "sub", value: "@weapon + @stat" }],
+};
+
+const POTION_BY_ID = new Map(POTIONS.map((preset) => [preset.id, preset]));
+
+/** Returns the actor-independent definition of a built-in preset by ID, if it exists. */
+export function builtinPreset(id: string): Preset | undefined {
+  if (id === ATACAR.id) return ATACAR;
+  if (id === REANIMAR.id) return REANIMAR;
+  const potion = POTION_BY_ID.get(id);
+  if (potion) return potion;
+  if (Object.hasOwn(SKILL_EFFECTS, id)) return skillPreset(id, SKILL_EFFECTS[id]);
+  return undefined;
+}
+
 /** The presets an actor can use without any campaign data: its weapon, known job skills, potions and Reanimar. */
 export function builtinPresets(actor: Combatant): Preset[] {
   const strike = (name: string): Preset => ({
-    id: "atacar",
+    ...ATACAR,
     name,
-    kind: "weapon",
     range: actor.actorKind === "character" ? "weapon" : "cuerpo_a_cuerpo",
-    target: "enemy",
-    roll: { kind: "attack", stat: "weapon" },
-    effects: [{ when: "hit", to: "target", stat: "hp", op: "sub", value: "@weapon + @stat" }],
   });
   if (actor.actorKind === "monster") return [strike("Golpe")];
   const skills = actor.sheet.jobSkills.flatMap((id) => SKILL_EFFECTS[id] ? [skillPreset(id, SKILL_EFFECTS[id])] : []);

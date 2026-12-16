@@ -184,8 +184,9 @@ async function main() {
       console.log(`Langfuse: ${model.observability ? new URL(langfuseEnv.LANGFUSE_HOST!).origin : "desactivado"}`);
     }
     const log = values.log ?? newHostLog();
+    const password = process.env.ASTARION_GAME_PASSWORD;
     await serve(model, log, values["data-dir"] ?? `${log}.games`, port, seed, timeout * 1000, manualRolls,
-      action === "host" ? { publicOrigin: publicUrl?.origin, password: process.env.ASTARION_GAME_PASSWORD, bind } : undefined);
+      action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind } : undefined);
     return;
   }
   const log = new SqliteCanonLog(values.log!);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
@@ -8,31 +9,47 @@ function element() {
   const listeners = new Map<string, (event: { preventDefault(): void }) => Promise<void>>();
   const button = { disabled: false };
   return {
-    hidden: true, textContent: "", className: "", value: "", scrollTop: 0, scrollHeight: 0,
+    hidden: true, disabled: false, textContent: "", className: "", value: "", scrollTop: 0, scrollHeight: 0,
     children: [] as { className: string; textContent: string }[],
     querySelector: () => button,
     addEventListener: (type: string, listener: (event: { preventDefault(): void }) => Promise<void>) => listeners.set(type, listener),
     submit: () => listeners.get("submit")!({ preventDefault() {} }),
+    click: () => listeners.get("click")!({ preventDefault() {} }),
     append(child: { className: string; textContent: string }) { this.children.push(child); },
   };
 }
 
 async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1", now = () => Date.now()) {
-  const ids = ["unlock", "join", "action", "game", "log", "turn-order", "exploration", "turn-progress", "readiness", "countdown",
-    "status", "error", "seat", "password", "name", "job", "text"];
+  const ids = ["unlock", "join", "action", "retry", "game", "log", "turn-order", "turn-progress", "readiness", "countdown",
+    "status", "error", "seat", "password", "name", "job", "text", "recovery", "recovery-link", "ready",
+    "panels", "scene-panel", "scene-name", "scene-frame", "scene-clues", "scene-options", "sheet-name", "sheet-vitals",
+    "sheet-stats", "sheet-skills", "sheet-inventory"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
+  const storage = new Map([["/games/example", JSON.stringify({ playerId, name: "Tomás", token: "test" })]]);
+  const requests: { path: string; headers: Record<string, string> }[] = [];
+  const submissions: Record<string, unknown>[] = [];
+  const posts: { path: string; body: string; authorization: string }[] = [];
   runInNewContext(gameScript, {
     document: { querySelector: (id: string) => elements.get(id), createElement: element },
     location: { pathname: "/play/example" },
-    sessionStorage: { getItem: () => JSON.stringify({ playerId, name: "Tomás", token: "test" }) },
+    sessionStorage: { getItem: (key: string) => storage.get(key), removeItem: (key: string) => storage.delete(key) },
     window: { setTimeout: (poll: () => void) => scheduled.push(poll) },
     AbortSignal,
     Date: { now },
-    async fetch(url: string) {
+    URLSearchParams,
+    crypto: { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) },
+    async fetch(url: string, { headers, body }: { headers: Record<string, string>; body?: string }) {
       const path = url.slice("/games/example".length);
-      const state = states.get(path.replace(/&afterAction=0$/, ""));
-      return { ok: !!state, json: async () => state ?? { error: "Unexpected state request: " + url } };
+      requests.push({ path, headers: { ...headers } });
+      if (body) posts.push({ path, body, authorization: headers.Authorization });
+      if (path === "/messages" && body) {
+        submissions.push(JSON.parse(body));
+        return { ok: true, json: async () => ({ accepted: true }) };
+      }
+      const state = states.get(path) ?? states.get(path === "/lobby" ? "?after=0" : path.replace(/&afterAction=0$/, ""));
+      return { ok: !!state && !("error" in state), status: state && "error" in state ? 401 : 200,
+        json: async () => state ?? { error: "Unexpected state request: " + url } };
     },
   });
   const turnOrder = elements.get("#turn-order")!;
@@ -47,14 +64,124 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
   await elements.get("#unlock")!.submit();
   await setImmediate();
   assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
-  return { turnOrder, exploration: elements.get("#exploration")!, log, status, poll, elements };
+  return {
+    turnOrder, readiness: elements.get("#readiness")!, log, status, poll, elements,
+    storage, requests, submissions,
+    posts, retry: elements.get("#retry")!, text: elements.get("#text")!,
+  };
 }
 
 const idle = {
   phase: "waiting", turn: 1, eligible: ["hero_1"], submitted: [], actions: [], actionCursor: 0, pendingRolls: [], deadline: null,
   party: [{ id: "hero_1", name: "Tomás" }], combat: { monsters: [], currentActor: null },
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
+  readiness: [{ playerId: "hero_1", ready: false, present: true }],
 };
+
+test("the browser retries the stored turn without asking for another action", async () => {
+  const failed = { ...idle, phase: "retryable", eligible: [], submitted: ["hero_1"] };
+  const next = { ...idle, turn: 2 };
+  const { posts, poll, retry, status, text } = await openGame(new Map<string, object>([
+    ["?after=0", failed], ["?after=0&afterRoll=0", failed], ["/retry", { accepted: true, turn: 1 }],
+    ["?after=0&afterRoll=4", next],
+  ]));
+  assert.equal(retry.hidden, false);
+  assert.equal(text.disabled, true);
+  assert.match(status.textContent, /Podés reintentar/);
+  await retry.click();
+  assert.deepEqual(posts, [{ path: "/retry", body: '{"turn":1}', authorization: "Bearer test" }]);
+  assert.equal(retry.hidden, true);
+  await poll();
+  assert.equal(retry.hidden, true);
+  assert.equal(text.disabled, false);
+  assert.match(status.textContent, /Turno 2 · Escribí tu acción/);
+});
+
+test("read-only panels render server text and clear old clues and options on the next poll", async () => {
+  const sheet = { name: "Tomás", job: "Mago", level: 1, xp: 0, hp: 8, maxHp: 10, mp: 5, maxMp: 6,
+    stats: ["INT +3"], skills: ["Investigar"], inventory: ["Bastón"] };
+  const initial = { ...idle, panels: { sheet, scene: { name: "Umbral", frame: "La entrada está a oscuras.",
+    clues: ["<b>Un pasador</b>"], options: ["Volver al patio"] } } };
+  const next = { ...idle, panels: { sheet: { ...sheet, hp: 7 }, scene: { name: "Patio", clues: [], options: [] } } };
+  const page = await openGame(new Map([["?after=0", idle], ["?after=0&afterRoll=0", initial], ["?after=0&afterRoll=4", next]]));
+  const get = (id: string) => page.elements.get("#" + id)!;
+  assert.equal(get("panels").hidden, false);
+  assert.equal(get("scene-name").textContent, "Umbral");
+  assert.match(get("scene-clues").textContent, /<b>Un pasador<\/b>/);
+  assert.match(get("scene-options").textContent, /Volver al patio/);
+  assert.match(get("sheet-name").textContent, /Tomás/);
+  assert.match(get("sheet-vitals").textContent, /8\/10 PV/);
+  await page.poll();
+  assert.equal(get("scene-name").textContent, "Patio");
+  assert.equal(get("scene-frame").textContent, "");
+  assert.doesNotMatch(get("scene-clues").textContent, /pasador/);
+  assert.doesNotMatch(get("scene-options").textContent, /patio/);
+  assert.match(get("sheet-vitals").textContent, /7\/10 PV/);
+  assert.deepEqual(page.submissions, []);
+});
+
+test("the browser submits actions and passes without secure-context crypto APIs", async () => {
+  const page = await openGame(new Map([["?after=0", idle], ["?after=0&afterRoll=0", idle], ["?after=0&afterRoll=4", idle]]));
+  page.elements.get("#text")!.value = "Escucho.";
+  await page.elements.get("#action")!.submit();
+  await page.poll();
+  await page.elements.get("#ready")!.click();
+
+  assert.deepEqual(page.submissions.map(({ inputId, ...input }) => {
+    assert.match(String(inputId), /^[A-Za-z0-9_-]{1,64}$/);
+    return input;
+  }), [{ kind: "action", turn: 1, text: "Escucho." }, { kind: "ready", turn: 1 }]);
+  assert.notEqual(page.submissions[0].inputId, page.submissions[1].inputId);
+});
+
+test("the browser asks for a rotated password without discarding its saved seat", async () => {
+  const next = "?after=0&afterRoll=4&afterAction=0";
+  const states = new Map<string, object>([["?after=0", idle], ["?after=0&afterRoll=0", idle]]);
+  const { elements, poll, requests, status, storage } = await openGame(states);
+  const original = storage.get("/games/example");
+  states.set(next, { code: "invalid_password", error: "Contraseña de la mesa incorrecta." });
+  await poll();
+  assert.equal(elements.get("#unlock")!.hidden, false);
+  assert.equal(elements.get("#game")!.hidden, true);
+  assert.match(elements.get("#error")!.textContent, /Contraseña de la mesa incorrecta/);
+  assert.equal(storage.get("/games/example"), original);
+
+  states.set(next, idle);
+  elements.get("#password")!.value = "new-password";
+  await elements.get("#unlock")!.submit();
+  await setImmediate();
+  assert.equal(elements.get("#unlock")!.hidden, true);
+  assert.equal(elements.get("#game")!.hidden, false);
+  assert.deepEqual(requests.at(-1), { path: next, headers: {
+    Authorization: "Bearer test", "X-Astarion-Password": "new-password", "ngrok-skip-browser-warning": "1",
+  } });
+  assert.match(status.textContent, /Escribí tu acción/);
+
+  states.set(next, { code: "invalid_seat", error: "Supply your player token as a Bearer credential." });
+  await poll();
+  assert.equal(storage.has("/games/example"), false);
+  assert.match(status.textContent, /ya no tiene acceso al asiento/);
+});
+
+test("typed table: a returning seat renders server-confirmed readiness, actions and deadline without duplicates", async () => {
+  const state = {
+    ...idle,
+    party: [...idle.party, { id: "hero_2", name: "Luz" }],
+    eligible: ["hero_1", "hero_2"], submitted: ["hero_1"],
+    readiness: [{ playerId: "hero_1", ready: true, present: true }, { playerId: "hero_2", ready: false, present: false }],
+    deadline: Date.now() + 30_000,
+    actions: [{ playerId: "hero_1", text: "Escucho.", afterNarration: 0, afterRoll: 4 }], actionCursor: 1,
+  };
+  const { readiness, log, poll, elements } = await openGame(new Map([
+    ["?after=0", state], ["?after=0&afterRoll=0", state],
+    ["?after=0&afterRoll=0&afterAction=0", state], ["?after=0&afterRoll=4&afterAction=1", { ...state, actions: [] }],
+  ]));
+  assert.match(readiness.textContent, /Tomás.*Luz/);
+  assert.match(elements.get("#countdown")!.textContent, /0:\d\d/);
+  assert.match(readiness.textContent, /sin conexión/i);
+  await poll();
+  assert.equal(log.children.filter(({ textContent }) => textContent.includes("Escucho.")).length, 1);
+});
 
 test("the browser shows the instructions for a pending roll", async () => {
   const instructions = "Respondé /tirar con el total, incluido el modificador (entre 4 y 9), o /tirar solo para que tire la mesa.";
@@ -69,10 +196,12 @@ test("both seats see Nerea's accepted line, who is still needed, and the turn de
   const opening = {
     ...idle, eligible: ["hero_1", "hero_2"],
     party: [{ id: "hero_1", name: "Nerea" }, { id: "hero_2", name: "Facu" }],
+    readiness: [...idle.readiness, { playerId: "hero_2", ready: false, present: true }],
     deadline: null,
   };
   const waiting = {
     ...opening, deadline: now + 90_000, submitted: ["hero_1"],
+    readiness: [{ playerId: "hero_1", ready: true, present: true }, opening.readiness[1]],
     actionCursor: 1, actions: [{ playerId: "hero_1", text, afterNarration: 0, afterRoll: 4 }],
   };
   const states = new Map<string, object>([["?after=0", opening], ["?after=0&afterRoll=0", opening]]);
@@ -107,7 +236,9 @@ test("the browser keeps turn order current and appends every roll line only once
   const secondRoll = "Iniciativa · Tomás: 1d20: 8 + 1 = 9";
   const states = new Map<string, object>([
     ["?after=0", idle],
-    ["?after=0&afterRoll=0", { ...idle, exploration: "Ubicación: Encrucijada. Salidas: Puerta del Musgo." }],
+    ["?after=0&afterRoll=0", { ...idle, panels: { scene: { name: "Encrucijada", clues: [],
+      options: ["Ir a Puerta del Musgo"] }, sheet: { name: "Tomás", job: "Mago", stats: [], skills: [],
+      inventory: [], hp: 8, maxHp: 10, mp: 5, maxMp: 6, level: 1, xp: 0 } } }],
     ["?after=0&afterRoll=4", {
       ...idle, cursor: 1, rollCursor: 8, narration: [{ cursor: 1, kind: "dm", text: "Empieza el combate." }],
       turnOrder: { text: order }, rollResults: [{ seq: 8, text: firstRoll }, { seq: 8, text: secondRoll }],
@@ -115,14 +246,14 @@ test("the browser keeps turn order current and appends every roll line only once
     ["?after=1&afterRoll=8", { ...idle, cursor: 1, rollCursor: 9, turnOrder: { text: nextOrder } }],
     ["?after=1&afterRoll=9", { ...idle, phase: "finished", cursor: 1, rollCursor: 10 }],
   ]);
-  const { turnOrder, exploration, log, status, poll } = await openGame(states);
+  const { turnOrder, log, status, poll, elements } = await openGame(states);
   assert.equal(turnOrder.hidden, true);
-  assert.equal(exploration.hidden, false);
-  assert.match(exploration.textContent, /Salidas: Puerta del Musgo/);
+  assert.equal(elements.get("#scene-panel")!.hidden, false);
+  assert.match(elements.get("#scene-options")!.textContent, /Puerta del Musgo/);
 
   await poll();
   assert.equal(turnOrder.hidden, false);
-  assert.equal(exploration.hidden, true);
+  assert.equal(elements.get("#scene-panel")!.hidden, true);
   assert.equal(turnOrder.textContent, order);
   assert.deepEqual(log.children.map(({ className, textContent }) => [className, textContent]), [
     ["dm", "DM › Empieza el combate."], ["roll", "Dados › " + firstRoll], ["roll", "Dados › " + secondRoll],

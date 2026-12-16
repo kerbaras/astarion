@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { D20_SKILLS, D20_STATS } from "./d20-checks.js";
 import { idSchema, rulesetRefSchema, text } from "./primitives.js";
 
 const identified = { id: idSchema };
@@ -10,6 +11,26 @@ const featureSchema = z.strictObject({
     ...identified, from: idSchema, to: idSchema, action: text,
   })).optional(),
 });
+const featureTarget = z.strictObject({ type: z.literal("feature"), featureId: idSchema });
+const clueTarget = z.strictObject({ type: z.literal("clue"), clueId: idSchema });
+const npcTarget = z.strictObject({ type: z.literal("npc"), npcId: idSchema });
+const clockTarget = z.strictObject({ type: z.literal("clock"), clockId: idSchema });
+const checkEdge = z.discriminatedUnion("type", [
+  featureTarget.extend({ transitionId: idSchema }),
+  clueTarget.extend({ method: z.enum(["inspect", "trigger", "ask"]), sourceId: idSchema }),
+  npcTarget.extend({ from: idSchema, disposition: idSchema }),
+  clockTarget.extend({ amount: z.int().positive() }),
+]);
+const checkEdges = z.array(checkEdge).min(1);
+const stakesCheck = z.strictObject({
+  ...identified,
+  target: z.discriminatedUnion("type", [featureTarget, clueTarget, npcTarget, clockTarget]),
+  stat: z.enum(D20_STATS), skill: z.enum(D20_SKILLS).optional(), dc: z.int().min(1).max(40), reason: text,
+  help: text.optional(),
+  success: checkEdges, failure: checkEdges, natural20: checkEdges, natural1: checkEdges,
+});
+export type StakesCheckDefinition = z.infer<typeof stakesCheck>;
+
 const sceneSchema = z.strictObject({
   ...named, regionId: idSchema, x: z.number(), y: z.number(), question: text, sensoryFrame: text.optional(),
   terminal: z.boolean().optional(), npcIds: ids, features: z.array(featureSchema),
@@ -17,6 +38,7 @@ const sceneSchema = z.strictObject({
     ...named, segments: z.int().positive(), signal: text, onFillComplicationId: idSchema,
   })).optional(),
   pressureAfterTurns: z.int().positive().optional(),
+  checks: z.array(stakesCheck).optional(),
 });
 const route = { ...identified, from: idSchema, to: idSchema, requires: ids };
 const routeSchema = z.discriminatedUnion("method", [
@@ -27,7 +49,7 @@ const routeSchema = z.discriminatedUnion("method", [
   z.strictObject({ ...route, method: z.literal("investigation"), clueId: idSchema }),
   z.strictObject({ ...route, method: z.literal("stealth"), featureId: idSchema }),
 ]);
-const topologySchema = z.strictObject({
+export const kitTopologySchema = z.strictObject({
   ...identified, entrySceneId: idSchema, scenes: z.array(sceneSchema).min(1), routes: z.array(routeSchema),
 });
 const npcSchema = z.strictObject({
@@ -51,7 +73,7 @@ export const campaignPackageV2Schema = z.strictObject({
   language: text, toneNotes: z.array(text), contentToAvoid: z.array(text),
   kit: z.strictObject({
     regions: z.array(z.strictObject(named)).min(1),
-    topologies: z.array(topologySchema).min(1),
+    topologies: z.array(kitTopologySchema).min(1),
     npcs: z.array(npcSchema),
     clues: z.array(clueSchema),
     objectives: z.array(objectiveSchema).min(1),

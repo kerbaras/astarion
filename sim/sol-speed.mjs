@@ -140,9 +140,9 @@ async function run([id, provider, version, effort, tier, budget], out) {
     });
     const root = `http://127.0.0.1:${game.server.address().port}`;
     async function http(path, body, token) {
-      const response = await nativeFetch(root + path, body === undefined ? {} : {
-        method: "POST",
-        headers: { "content-type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
+      const response = await nativeFetch(root + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { ...(body !== undefined && { "content-type": "application/json" }), ...(token && { Authorization: `Bearer ${token}` }) },
         body: JSON.stringify(body),
       });
       const data = await response.json();
@@ -158,7 +158,7 @@ async function run([id, provider, version, effort, tier, budget], out) {
       profiles.set(playerId, { ...player, token });
       inputs[player.name] = playerId;
     }
-    let state = await http(path);
+    let state = await http(path, undefined, hostToken);
     for (let i = 1; i <= fixture.turnCap && state.phase === "waiting"; i++) {
       const actions = state.eligible.map((actorId) => {
         const player = profiles.get(actorId);
@@ -190,7 +190,7 @@ async function run([id, provider, version, effort, tier, budget], out) {
         await delay(40);
         // Client polling reads the database inside the same process; exclude it from measured canon work.
         nesting++;
-        const got = await http(`${path}?after=${state.cursor}`).finally(() => nesting--);
+        const got = await http(`${path}?after=${state.cursor}`, undefined, hostToken).finally(() => nesting--);
         if (got.phase !== "resolving") {
           active.narration = got.narration;
           state = got;

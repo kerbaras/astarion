@@ -71,10 +71,10 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
       console.log(`HTTP ${status} ${JSON.stringify(visibleData)}`);
       return data;
     }
-    const response = await fetch(base + path, input && {
-      method: "POST",
-      body: JSON.stringify(input),
-      headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) },
+    const response = await fetch(base + path, {
+      method: input ? "POST" : "GET",
+      body: input && JSON.stringify(input),
+      headers: { ...(input && { "content-type": "application/json" }), ...(token && { authorization: `Bearer ${token}` }) },
     });
     assert.equal(response.status, status, path);
     return path === "/" ? response.text() : response.json();
@@ -86,7 +86,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
       gameId,
       join: (name: string, job: string, status = 201, gender?: string) =>
         request(path + "/join", status, { name, job, ...(gender && { gender }) }),
-      state: (after = 0, afterRoll = 0) => request(path + `?after=${after}&afterRoll=${afterRoll}`, 200),
+      state: (after = 0, afterRoll = 0) => request(path + `?after=${after}&afterRoll=${afterRoll}`, 200, undefined, hostToken),
       act: (turn: number, text: string, token?: string, status = 202) =>
         request(path + "/actions", status, { turn, text }, token),
     };
@@ -103,6 +103,124 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   } while (Date.now() < deadline);
   throw new Error("Game state did not advance");
 }
+
+test("typed table: NFC names and authenticated, single-use seat recovery survive a host restart", async (t) => {
+  const model: DmModel = { async generate() { throw new Error("A lobby must not call the model"); } };
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const initial = await setup(t, model, 10_000, undefined, false, dataDir);
+  const game = await initial.create(3);
+  const seated = await game.join("Jose\u0301", "mago");
+  await game.join("JOSÉ", "sanador", 409);
+  assert.equal((await game.state()).party[0].name, "José");
+  const path = `/games/${game.gameId}`;
+  assert.equal((await fetch(initial.base + path)).status, 401);
+  assert.deepEqual(await initial.request(path + "/lobby", 200), { phase: "lobby" });
+  await initial.request(path + "/recovery", 401, {}, "José");
+  const expired = await initial.request(path + "/recovery", 201, {}, seated.token);
+  await initial.stop();
+  const db = new DatabaseSync(join(dataDir, `${game.gameId}.sqlite`));
+  db.exec("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.recovery[0][1].expires', 1)");
+  db.close();
+  const second = await setup(t, model, 10_000, undefined, false, dataDir);
+  await second.request(path + "/recover", 401, { code: expired.code });
+  const { code } = await second.request(path + "/recovery", 201, {}, seated.token);
+  await second.stop();
+  const resumed = await setup(t, model, 10_000, undefined, false, dataDir);
+  const restored = await resumed.request(path + "/recover", 200, { code });
+  assert.equal(restored.playerId, seated.playerId);
+  assert.equal(restored.name, "José");
+  assert.notEqual(restored.token, seated.token);
+  await resumed.request(path + "/recover", 401, { code });
+  assert.equal((await fetch(resumed.base + path, { headers: { authorization: `Bearer ${seated.token}` } })).status, 401);
+  assert.equal((await fetch(resumed.base + path, { headers: { authorization: `Bearer ${restored.token}` } })).status, 200);
+  assert.doesNotMatch(JSON.stringify([...initial.audit, ...resumed.audit]), new RegExp(`${code}|${seated.token}|${restored.token}`));
+});
+
+test("typed table: accepted input is confirmed once, readiness can pass, and queries don't take a seat's action", async (t) => {
+  const rounds: unknown[] = [];
+  const { base, create, request } = await setup(t, {
+    async generate(_system, messages) {
+      rounds.push(JSON.parse((messages[0] as { text: string }).text).actions);
+      return { text: "[[hero_1]] escucha en silencio." };
+    },
+  }, 10_000);
+  const game = await create(2);
+  const first = await game.join("Mira", "mago");
+  const second = await game.join("Luz", "sanador");
+  const path = `/games/${game.gameId}`;
+  const post = (input: object, status: number, token = first.token) => request(path + "/messages", status, input, token);
+  const state = async (token: string) => {
+    const response = await fetch(base + path, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  await state(second.token);
+  const input = { kind: "action", turn: 1, inputId: "mira-1", text: "Escucho." };
+  await post({ ...input, playerId: second.playerId }, 400);
+  await post(input, 401, "not-a-token");
+  await post({ kind: "query", turn: 1, text: "¿Cuántos PV tengo?" }, 501, second.token);
+  assert.deepEqual((await state(second.token)).submitted, []);
+  const receipt = await post(input, 202);
+  const waiting = await state(first.token);
+  assert.equal(waiting.deadline > Date.now(), true);
+  assert.deepEqual(waiting.submitted, [first.playerId]);
+  assert.deepEqual(waiting.readiness, [
+    { playerId: first.playerId, present: true, ready: true },
+    { playerId: second.playerId, present: true, ready: false },
+  ]);
+  assert.deepEqual(waiting.actions.map(({ playerId, text }: { playerId: string; text: string }) => ({ playerId, text })),
+    [{ playerId: first.playerId, text: input.text }]);
+  assert.deepEqual(await post(input, 202), receipt);
+  assert.equal((await state(second.token)).deadline, waiting.deadline);
+  await post({ ...input, text: "Cambio mi acción." }, 409);
+  await post({ kind: "roll", turn: 1, inputId: "luz-roll", rollId: "old-roll", answer: "8" }, 409, second.token);
+  await post({ kind: "ready", turn: 1, inputId: "luz-1" }, 202, second.token);
+  const resolved = await poll(() => state(first.token), ({ turn }) => turn === 2);
+  assert.deepEqual(resolved.actions, waiting.actions);
+  assert.deepEqual(await post(input, 202), receipt);
+  assert.deepEqual(rounds, [[{ playerId: first.playerId, text: input.text }]]);
+});
+
+test("typed table: closing an abandoned lobby requires the host and preserves private replay", async (t) => {
+  const model: DmModel = { async generate() { throw new Error("A closed lobby must not call the model"); } };
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const first = await setup(t, model, 10_000, undefined, false, dataDir);
+  const game = await first.create(2);
+  const player = await game.join("Mira", "mago");
+  const path = `/games/${game.gameId}`;
+  await first.request(path + "/close", 401, {}, player.token);
+  await first.request(path + "/close", 200, {}, hostToken);
+  await game.join("Luz", "sanador", 409);
+  const ended = await game.state();
+  assert.equal(ended.phase, "finished");
+  assert.match(ended.narration.at(-1).text, /cerró la mesa/);
+  assert.deepEqual(ended.party.map(({ id }: { id: string }) => id), [player.playerId]);
+  const playerView = await first.request(path, 200, undefined, player.token);
+  assert.deepEqual(playerView.panels.scene?.options ?? [], []);
+  await game.act(playerView.turn, "Voy al sur.", player.token, 409);
+  await first.stop();
+  const resumed = await setup(t, model, 10_000, undefined, false, dataDir);
+  const replay = await fetch(resumed.base + path, { headers: { authorization: `Bearer ${player.token}` } });
+  assert.equal(replay.status, 200);
+  assert.deepEqual((await replay.json()).narration, ended.narration);
+});
+
+test("typed table: an exploration timeout replays one notice naming only the absent seats", async (t) => {
+  const { create } = await setup(t, { async generate() { return { text: "Mira escucha." }; } }, 100);
+  const game = await create(2);
+  const player = await game.join("Mira", "mago");
+  await game.join("Luz", "sanador");
+  await game.act(1, "Escucho.", player.token);
+  const state = await poll(() => game.state(), ({ turn }) => turn === 2);
+  const notices = state.narration.filter(({ kind }: { kind: string }) => kind === "table");
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].text, /tiempo.*Luz/i);
+  assert.doesNotMatch(notices[0].text, /Mira/);
+  assert.deepEqual((await game.state(notices[0].cursor - 1)).narration[0], notices[0]);
+  assert.ok((await game.state(notices[0].cursor)).narration.every(({ cursor }: { cursor: number }) => cursor > notices[0].cursor));
+});
 
 test("the invite page reveals no game data and every browser game endpoint requires the password", async (t) => {
   const password = "test-password-47";
@@ -134,24 +252,29 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.equal((await player("", undefined)).status, 401);
   assert.equal((await player("", hostToken)).status, 401);
   assert.equal((await player("/join", undefined, { name: "Mira", job: "mago" })).status, 401);
-  assert.equal((await player("/join", "wrong-password", { name: "Mira", job: "mago" })).status, 401);
+  const wrongPassword = await player("/join", "wrong-password", { name: "Mira", job: "mago" });
+  assert.equal(wrongPassword.status, 401);
+  assert.equal((await wrongPassword.json()).code, "invalid_password");
   assert.equal((await fetch(base + "/games/game_" + "0".repeat(32))).status, 401);
   assert.equal((await fetch(base + "/games/game_" + "0".repeat(32), { headers: { "x-astarion-password": password } })).status, 404);
   const joined = await player("/join", password, { name: "Mira", job: "mago" });
   assert.equal(joined.status, 201);
   const { token } = await joined.json();
   assert.equal((await player("/join", password, { name: "Luz", job: "sanador" })).status, 201);
-  const state = await player("?after=0", password);
+  const missingSeat = await player("?after=0", password);
+  assert.equal(missingSeat.status, 401);
+  assert.equal((await missingSeat.json()).code, "invalid_seat");
+  const state = await player("?after=0", password, undefined, token);
   assert.equal(state.status, 200);
   assert.deepEqual((await state.json()).party.map(({ name }: { name: string }) => name), ["Mira", "Luz"]);
   assert.equal((await player("/actions", undefined, { turn: 1, text: "Escucho." }, token)).status, 401);
   assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." })).status, 401);
   assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." }, token)).status, 202);
   assert.deepEqual(audit.filter(({ event }) => event === "request").map(({ route, status }) => [route, status]), [
-    ["state", 404], ["join", 201], ["join", 201], ["state", 200], ["actions", 401], ["actions", 202],
+    ["state", 404], ["join", 201], ["join", 201], ["state", 401], ["state", 200], ["actions", 401], ["actions", 202],
   ]);
   assert.doesNotMatch(JSON.stringify(audit), new RegExp(`${password}|${hostToken}|${token}`));
-  const waiting = await player("?after=1", password);
+  const waiting = await player("?after=1", password, undefined, token);
   assert.equal(waiting.status, 200);
   const view = await waiting.json();
   assert.equal(view.phase, "waiting");
@@ -160,7 +283,33 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.ok(view.deadline > Date.now());
   assert.equal(view.actionCursor, 1);
   assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor }]);
-  assert.deepEqual((await (await player("?afterAction=1", password)).json()).actions, []);
+  assert.deepEqual((await (await player("?afterAction=1", password, undefined, token)).json()).actions, []);
+});
+
+test("player polls expose local scene options and only the authenticated character sheet", async (t) => {
+  const { create, request } = await setup(t, { async generate() { throw new Error("Polling must not call the model"); } });
+  const game = await create(2);
+  const ana = await game.join("Ana", "mago");
+  const luz = await game.join("Luz", "sanador");
+  const path = `/games/${game.gameId}`;
+  const a = await request(path, 200, undefined, ana.token);
+  const b = await request(path, 200, undefined, luz.token);
+  assert.equal(a.panels?.scene.name, "Encrucijada");
+  assert.ok(a.panels.scene.options.length > 0);
+  assert.deepEqual(a.panels.scene.clues, []);
+  assert.deepEqual(b.panels.scene, a.panels.scene);
+  assert.equal(a.panels.sheet.name, "Ana");
+  assert.equal(b.panels.sheet.name, "Luz");
+  assert.deepEqual(a.party, [{ id: ana.playerId, name: "Ana" }, { id: luz.playerId, name: "Luz" }]);
+  assert.deepEqual(Object.keys(a.combat).sort(), ["currentActor", "monsters"]);
+  for (const view of [a, b]) {
+    for (const key of ["npcs", "factions", "travel", "locations", "encounterMonsters"]) assert.ok(!(key in view), key);
+    for (const token of [hostToken, ana.token, luz.token]) assert.ok(!JSON.stringify(view).includes(token));
+  }
+  assert.equal((await game.state()).turn, a.turn);
+  await game.act(a.turn, "Escucho.", ana.token);
+  assert.deepEqual((await request(path, 200, undefined, ana.token)).panels.scene.options, []);
+  assert.ok((await request(path, 200, undefined, luz.token)).panels.scene.options.length > 0);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
@@ -195,12 +344,198 @@ test("hosted canon replays from SQLite and the same players can continue after r
 
   const restarted = await setup(t, model, 15_000, undefined, false, dataDir);
   const path = `/games/${game.gameId}`;
-  assert.deepEqual(await restarted.request(path, 200), before);
+  assert.deepEqual(await restarted.request(path, 200, undefined, hostToken), {
+    ...before,
+    readiness: before.readiness.map((seat: object) => ({ ...seat, present: false })),
+  });
   await restarted.request(path + "/actions", 409, { turn: 2, text: "Repito." }, first.token);
   await restarted.request(path + "/actions", 202, { turn: 2, text: "Espero." }, second.token);
-  const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 3);
+  const after = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 3);
   assert.equal(after.phase, "waiting");
   await restarted.stop();
+});
+
+test("a hosted provider failure keeps both accepted actions retryable after restart", async (t) => {
+  const received: unknown[] = [];
+  const model = (available: boolean): DmModel => ({
+    async generate(_system, messages) {
+      received.push(JSON.parse((messages[0] as { text: string }).text).actions);
+      if (!available) throw new Error("OpenAI HTTP 401");
+      return { text: "[[hero_1]] mira el sendero y [[hero_2]] lo acompaña." };
+    },
+  });
+  const firstServer = await setup(t, model(false));
+  const game = await firstServer.create(2);
+  const mora = await game.join("Mora", "asesino");
+  const ciro = await game.join("Ciro", "mago");
+  const initial = await game.state();
+  const actions = [
+    { playerId: mora.playerId, text: "Miro el sendero antes de avanzar." },
+    { playerId: ciro.playerId, text: "Acompaño a Mora." },
+  ];
+  await game.act(1, actions[0].text, mora.token);
+  await game.act(1, actions[1].text, ciro.token);
+  const failed = await poll(() => game.state(), () => firstServer.audit.some(({ event }) => event === "turn_error"));
+  assert.equal(failed.phase, "retryable");
+  assert.equal(failed.turn, 1);
+  assert.deepEqual(failed.submitted, actions.map(({ playerId }) => playerId));
+  assert.equal(failed.deadline, null);
+  assert.equal(failed.rollCursor, initial.rollCursor);
+  assert.deepEqual(received, [actions]);
+  await game.act(1, "No reemplaces mi acción.", mora.token, 409);
+  await firstServer.stop();
+
+  const restarted = await setup(t, model(true), 2_000, undefined, false, firstServer.dataDir);
+  const path = `/games/${game.gameId}`;
+  assert.deepEqual(await restarted.request(path, 200, undefined, hostToken), {
+    ...failed,
+    readiness: actions.map(({ playerId }) => ({ playerId, ready: true, present: false })),
+  });
+  await restarted.request(path + "/retry", 401, { turn: 1 });
+  await restarted.request(path + "/retry", 409, { turn: 2 }, mora.token);
+  await restarted.request(path + "/retry", 202, { turn: 1 }, mora.token);
+  const resolved = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
+  assert.equal(resolved.phase, "waiting");
+  assert.deepEqual(resolved.submitted, []);
+  assert.deepEqual(received, [actions, actions]);
+  assert.match(resolved.narration.at(-1).text, /Mora mira el sendero y Ciro/);
+  await restarted.request(path + "/retry", 409, { turn: 1 }, ciro.token);
+  await restarted.stop();
+});
+
+test("an exploration timeout notice does not prevent retrying a typed action after a provider failure", async (t) => {
+  const received: unknown[] = [];
+  const { create, request } = await setup(t, { async generate(_system, messages) {
+    received.push(JSON.parse((messages[0] as { text: string }).text).actions);
+    if (received.length === 1) throw new Error("OpenAI HTTP 503");
+    return { text: "[[hero_1]] escucha." };
+  } }, 100);
+  const game = await create(2);
+  const first = await game.join("Mira", "mago");
+  await game.join("Luz", "sanador");
+  const path = `/games/${game.gameId}`;
+  const input = { kind: "action", turn: 1, text: "Escucho.", inputId: "listen" };
+  const receipt = await request(path + "/messages", 202, input, first.token);
+  const failed = await poll(() => game.state(), ({ phase }) => phase === "retryable");
+  assert.deepEqual(failed.submitted, [first.playerId]);
+  assert.deepEqual(await request(path + "/messages", 202, input, first.token), receipt);
+  const { code } = await request(path + "/recovery", 201, {}, first.token);
+  const { token } = await request(path + "/recover", 200, { code });
+  await request(path + "/retry", 401, { turn: 1 }, first.token);
+  await request(path + "/retry", 202, { turn: 1 }, token);
+  const resolved = await poll(() => game.state(), ({ turn }) => turn === 2);
+  const action = [{ playerId: first.playerId, text: input.text }];
+  assert.deepEqual(received, [action, action]);
+  assert.equal(resolved.narration.filter(({ text }: { text: string }) => /Se agotó el tiempo de exploración/.test(text)).length, 1);
+});
+
+test("retry after a mid-turn provider failure does not repeat committed actions", async (t) => {
+  let calls = 0;
+  const firstServer = await setup(t, {
+    async generate() {
+      if (++calls === 1) {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      throw new Error("OpenAI HTTP 503");
+    },
+  });
+  const game = await firstServer.create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  await game.act(1, "Voy al calabozo.", first.token);
+  await game.act(1, "Voy con Irma.", second.token);
+  const failed = await poll(() => game.state(), () => firstServer.audit.some(({ event }) => event === "turn_error"));
+  assert.equal(failed.phase, "retryable");
+  assert.equal(failed.locationId, "southern_dungeon");
+  assert.deepEqual(failed.submitted, [first.playerId, second.playerId]);
+  await firstServer.stop();
+
+  const crashDir = tempGameDir();
+  t.after(() => rmSync(crashDir, { recursive: true, force: true }));
+  const file = `${game.gameId}.sqlite`;
+  const source = new DatabaseSync(join(firstServer.dataDir, file), { readOnly: true });
+  const snapshot = join(crashDir, file);
+  try {
+    await backup(source, snapshot);
+  } finally {
+    source.close();
+  }
+
+  const restarted = await setup(t, { async generate() {
+    calls++;
+    throw new Error("These actions must not be run twice");
+  } }, 2_000, undefined, false, firstServer.dataDir);
+  const path = `/games/${game.gameId}`;
+  await restarted.request(path + "/retry", 202, { turn: 1 }, second.token);
+  const resolved = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
+  assert.equal(resolved.locationId, failed.locationId);
+  assert.equal(resolved.rollCursor, failed.rollCursor);
+  assert.deepEqual(resolved.submitted, []);
+  assert.equal(calls, 2);
+
+  await t.test("a crash during a canon-only retry never repeats earlier committed actions", async (t) => {
+    const checkpoint = new DatabaseSync(snapshot);
+    try {
+      // Simulate the checkpoint at the start of /retry, before it can write anything else to canon.
+      checkpoint.prepare(`
+        UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'resolving', '$.resolutionStartSeq', ?)
+      `).run(failed.rollCursor);
+    } finally {
+      checkpoint.close();
+    }
+    const afterCrash = await setup(t, { async generate() {
+      calls++;
+      throw new Error("These actions must not be run twice");
+    } }, 2_000, undefined, false, crashDir);
+    const after = await poll(() => afterCrash.request(path, 200, undefined, hostToken), ({ phase }) => phase !== "resolving");
+    assert.equal(after.phase, "waiting");
+    assert.equal(after.turn, 2);
+    assert.equal(after.rollCursor, failed.rollCursor);
+    assert.deepEqual(after.submitted, []);
+    assert.equal(calls, 2);
+  });
+});
+
+test("retry starts the first initiative turn when the provider fails after the opening actions", async (t) => {
+  let sharedCalls = 0;
+  const { create, request, audit, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (!actions) return { text: "El combate continúa." };
+      if (++sharedCalls === 2) return { text: "[[hero_1]] carga y [[hero_2]] lanza un proyectil." };
+      if (sharedCalls > 2) throw new Error("OpenAI HTTP 503");
+      return { calls: [
+        { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "approach", name: "combat_move", args: { actorId: "hero_1", action: "step", targetZone: "cuerpo_a_cuerpo" } },
+        { id: "charge", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
+        { id: "spell", name: "use_skill", args: { actorId: "hero_2", skillId: "proyectil_arcano", targetId: "queen" } },
+      ] };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Voy al sur y cargo contra la reina con mi mandoble.", first.token);
+  await game.act(1, "Le lanzo proyectil arcano a la reina.", second.token);
+  const failed = await poll(() => game.state(), ({ phase }) => phase === "retryable");
+  assert.equal(failed.combat.active, true);
+  assert.equal(failed.combat.currentActor, null);
+  assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "attack" && ok).length, 1);
+
+  await request(`/games/${game.gameId}/retry`, 202, { turn: 1 }, first.token);
+  const resumed = await poll(() => game.state(), ({ turn }) => turn === 2);
+  const firstHero = failed.combat.initiative.find((id: string) => id === first.playerId || id === second.playerId);
+  assert.equal(resumed.combat.currentActor, firstHero);
+  assert.deepEqual(resumed.eligible, [firstHero]);
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const firstTurn = log.read().find(({ type }) => type === "turn_started");
+    assert.equal(firstTurn?.type, "turn_started");
+    assert.equal(firstTurn.payload.actor, failed.combat.initiative[0]);
+  } finally {
+    log.close();
+  }
+  assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "attack" && ok).length, 1);
 });
 
 test("hosted turns persist stages and step receipts and replay a command ID after a crash", async (t) => {
@@ -244,13 +579,16 @@ test("hosted turns persist stages and step receipts and replay a command ID afte
   const restarted = await setup(t, { async generate() { replayCalls++; return { text: "No se debe narrar otra vez." }; } },
     15_000, undefined, false, crashDir);
   const path = `/games/${game.gameId}`;
-  const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 2);
+  const after = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
   assert.equal(after.rollCursor, canonHead);
   assert.equal(replayCalls, 0);
   assert.equal(after.locationId, "southern_dungeon");
   assert.deepEqual(await restarted.request(actionPath, 202, input, first.token), { accepted: true, turn: 1 });
   await restarted.request(actionPath, 409, { ...input, text: "Espero." }, first.token);
-  assert.deepEqual(await restarted.request(path, 200), after);
+  assert.deepEqual(await restarted.request(path, 200, undefined, hostToken), {
+    ...after, readiness: after.readiness.map((seat: { playerId: string; present: boolean }) =>
+      seat.playerId === first.playerId ? { ...seat, present: true } : seat),
+  });
   const recovered = new DatabaseSync(snapshot, { readOnly: true });
   t.after(() => recovered.close());
   assert.equal(stage(recovered), "narrated");
@@ -292,11 +630,12 @@ test("restart publishes a committed recap at the same cursor without calling the
   const restored = await setup(t, { async generate() { calls++; return { text: "No se debe repetir." }; } },
     15_000, undefined, false, crashDir);
   const path = `/games/${game.gameId}?after=${before.cursor}`;
-  assert.deepEqual(await restored.request(path, 200), original);
+  const expected = { ...original, readiness: original.readiness.map((seat: { present: boolean }) => ({ ...seat, present: false })) };
+  assert.deepEqual(await restored.request(path, 200, undefined, hostToken), expected);
   await restored.stop();
   const replayed = await setup(t, { async generate() { calls++; return { text: "No se debe repetir." }; } },
     15_000, undefined, false, crashDir);
-  assert.deepEqual(await replayed.request(path, 200), original);
+  assert.deepEqual(await replayed.request(path, 200, undefined, hostToken), expected);
   assert.equal(calls, 0);
 });
 
@@ -376,7 +715,7 @@ for (const [scenario, committed, legacy, withoutTranscript] of [
       return { text: "[[hero_1]] y [[hero_2]] llegan al calabozo." };
     } }, 15_000, undefined, false, crashDir);
     const path = `/games/${game.gameId}?after=${before.cursor}`;
-    const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 2);
+    const after = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
     assert.deepEqual(resumedActions, committed ? [] : [actions, actions]);
     assert.equal(after.phase, "waiting");
     assert.equal(after.rollCursor, before.rollCursor + 1);
@@ -390,7 +729,7 @@ for (const [scenario, committed, legacy, withoutTranscript] of [
     if (withoutTranscript) {
       const reopened = await setup(t, { async generate() { throw new Error("Unexpected model call"); } },
         15_000, undefined, false, crashDir);
-      assert.deepEqual((await reopened.request(path, 200)).actions, transcript);
+      assert.deepEqual((await reopened.request(path, 200, undefined, hostToken)).actions, transcript);
       await reopened.stop();
     }
   });
@@ -470,7 +809,7 @@ test("a second restart keeps recovering a legacy monster turn before any new rec
     return { text: "La reina alza los puños." };
   } }, 15_000, undefined, false, legacyDir);
   try {
-    const stalled = await poll(() => upgraded.request(path, 200), () => upgradedActors.length > 0);
+    const stalled = await poll(() => upgraded.request(path, 200, undefined, hostToken), () => upgradedActors.length > 0);
     assert.equal(stalled.combat.currentActor, "queen");
     assert.deepEqual(upgradedActors, ["queen"]);
     await snapshot(legacyDir, crashDir);
@@ -491,7 +830,7 @@ test("a second restart keeps recovering a legacy monster turn before any new rec
     recoveredActors.push(JSON.parse((messages[0] as { text: string }).text).player.id);
     return { text: "La reina alza los puños." };
   } }, 15_000, undefined, false, crashDir);
-  const after = await poll(() => recovered.request(path, 200), ({ turn }) => turn === 4);
+  const after = await poll(() => recovered.request(path, 200, undefined, hostToken), ({ turn }) => turn === 4);
   assert.ok(recoveredActors.includes("queen"), "The second restart skipped the queen's turn");
   assert.ok(!after.narration.some(({ kind, playerId }: { kind: string; playerId?: string }) =>
     kind === "table" && playerId === "queen"));
@@ -506,14 +845,15 @@ test("host startup prints a fresh invite even after restoring eight unfinished l
 
   const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
     import { serve } from ${JSON.stringify(new URL("../src/serve.js", import.meta.url).href)};
-    process.env.ASTARION_HOST_TOKEN = "test-host-token";
+    delete process.env.ASTARION_HOST_TOKEN;
     await serve({}, process.argv[2], process.argv[1], 0, 42, 2000, false, {
       publicOrigin: "https://demo.example", password: "test-password-47",
     });
     process.kill(process.pid, "SIGTERM");
   `, first.dataDir, join(first.dataDir, "demo.jsonl")], { timeout: 5000 });
   const invite = stdout.match(/^Invitación: https:\/\/demo\.example\/play\/(game_[a-f0-9]{32})$/m);
-  assert.ok(invite, stdout);
+  assert.ok(invite, "Expected an invite on startup");
+  assert.ok(/^Host token \(keep private\): [a-f0-9]{64}$/m.test(stdout), "Expected a generated host token on startup");
   assert.ok(!restoredIds.includes(invite[1]));
   assert.deepEqual(readdirSync(first.dataDir).filter((file) => file.endsWith(".sqlite")).sort(),
     [...restoredIds, invite[1]].map((id) => `${id}.sqlite`).sort());
@@ -640,7 +980,10 @@ test("an idle player cannot block an exploration round", async (t) => {
   const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
-  assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor }]);
+  assert.deepEqual(resolved.narration, [
+    { cursor: 2, turn: 1, kind: "table", text: "Se agotó el tiempo de exploración. Sin respuesta: Irma.", seq: resolved.rollCursor },
+    { cursor: 3, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor },
+  ]);
   assert.deepEqual(resolved.actions, [{ playerId: active.playerId, text: "Busco huellas.", afterNarration: 1, afterRoll: 7 }]);
 });
 
@@ -1514,6 +1857,67 @@ test("combat narration leaves monster decisions to the DM and addresses the next
   });
 });
 
+test("the hosted table delivers recorded status and lets the same hero take their action afterward", async (t) => {
+  const { create, audit } = await setup(t, {
+    async verifyActionIntent() { return false; },
+    async generate(_system, messages) {
+      const { actions, player, playerInput } = JSON.parse((messages[0] as { text: string }).text);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "spells", name: "report_status", args: { heroId: "hero_2", fields: ["spells"] } },
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+      ] };
+      if (playerInput?.includes("cómo vengo de vida")) return messages.length === 1 ? { calls: [
+        { id: "hp", name: "report_status", args: { heroId: player.id, fields: ["hp", "items"] } },
+        { id: "pass", name: "next_turn", args: {} },
+      ] } : { text: "Podés actuar y moverte; consultar cómo viene la pelea no gastó tu acción." };
+      if (playerInput?.includes("cuánto maná")) return messages.length === 1 ? { calls: [
+        { id: "mp", name: "report_status", args: { heroId: player.id, fields: ["mp"] } },
+        { id: "attack", name: "attack", args: { attackerId: player.id, targetId: "queen" } },
+      ] } : { text: "Tu consulta no gastó una acción." };
+      if (playerInput?.includes("Esquivo") && messages.length === 1) return { calls: [
+        { id: "items", name: "report_status", args: { heroId: player.id, fields: ["items"] } },
+        { id: "dodge", name: "dodge", args: { actorId: player.id } },
+      ] };
+      return { text: "[[hero_1]] encara a la reina y [[hero_2]] se prepara." };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Vero", "guerrero");
+  const second = await game.join("Luli", "mago");
+  await game.act(1, "Llego al calabozo y desafío a la reina.", first.token);
+  await game.act(1, "¿Qué hechizos tengo? Me preparo.", second.token);
+  const opened = await poll(() => game.state(), ({ turn }) => turn === 2);
+  assert.ok(opened.narration.some(({ text }: { text: string }) =>
+    /Luli, conocés estas habilidades: Proyectil arcano/u.test(text)));
+  const active = opened.combat.currentActor === first.playerId ? first : second;
+  const { hp, maxHp } = opened.party.find(({ id }: { id: string }) => id === active.playerId);
+  await game.act(2, "cómo vengo de vida y cuántas pociones me quedan", active.token);
+  const checked = await poll(() => game.state(opened.cursor, opened.rollCursor), ({ turn }) => turn === 3);
+  assert.equal(checked.combat.currentActor, active.playerId);
+  assert.equal(checked.combat.actionsRemaining, opened.combat.actionsRemaining);
+  assert.equal(checked.rollCursor, opened.rollCursor);
+  assert.deepEqual(checked.eligible, [active.playerId]);
+  const answer = checked.narration.find(({ playerId, text }: { playerId?: string; text: string }) =>
+    playerId === active.playerId && text.startsWith("Tenés"));
+  assert.match(answer?.text ?? "", new RegExp(`^Tenés ${hp} de ${maxHp} puntos de vida\\. En tu inventario: .*Poción de vida × 1.*Poción de maná × 0`, "u"));
+  assert.ok(audit.some(({ event, name, ok, playerId }) =>
+    event === "tool" && name === "next_turn" && !ok && playerId === active.playerId));
+  await game.act(3, "¿Y cuánto maná me queda?", active.token);
+  const rechecked = await poll(() => game.state(checked.cursor, checked.rollCursor), ({ turn }) => turn === 4);
+  assert.equal(rechecked.combat.currentActor, active.playerId);
+  assert.equal(rechecked.combat.actionsRemaining, opened.combat.actionsRemaining);
+  assert.deepEqual(rechecked.eligible, [active.playerId]);
+  assert.ok(audit.some(({ event, name, ok, playerId }) =>
+    event === "tool" && name === "attack" && !ok && playerId === active.playerId));
+  await game.act(4, "¿Qué tengo en mi inventario? Esquivo.", active.token);
+  const acted = await poll(() => game.state(rechecked.cursor), ({ turn }) => turn === 5);
+  assert.ok(acted.narration.some(({ text }: { text: string }) => /En tu inventario: .*Poción de vida × 1/u.test(text)));
+  assert.ok(audit.some(({ event, name, ok, playerId }) =>
+    event === "tool" && name === "dodge" && ok && playerId === active.playerId));
+  assert.notEqual(acted.combat.currentActor, active.playerId);
+});
+
 test("seed 44: the hosted table hands off to Mira once even when the narrator addresses her", async (t) => {
   const drafts = [
     ["las sombras tiemblan. [[hero_3]], es tu turno.", "Las sombras tiemblan."],
@@ -1991,7 +2395,7 @@ test("the hosted seed-44 victory tells the T18 rewards and faction consequence",
   db.close();
 
   const { request } = await setup(t, model, 2_000, undefined, false, dataDir, 44);
-  const state = await poll(() => request(`/games/${game.gameId}`, 200), ({ phase }) => phase === "finished");
+  const state = await poll(() => request(`/games/${game.gameId}`, 200, undefined, hostToken), ({ phase }) => phase === "finished");
   assert.equal(state.turn, 18);
   assert.equal(state.sceneId, "gate");
   assert.deepEqual(state.party.map(({ xp, inventory }: { xp: number; inventory: { coins: number } }) =>
@@ -2047,7 +2451,7 @@ test("Push seed 43 T8: a coordinated three-hero door push rolls with Ayuda", asy
 });
 
 test("a hosted hero with manual rolls answers the DM's roll request with /tirar", async (t) => {
-  const { create, audit } = await setup(t, {
+  const { create, audit, request } = await setup(t, {
     async generate(_system, messages) {
       const { canon, actions, player, playerInput } = JSON.parse((messages[0] as { text: string }).text);
       const toolCount = messages.filter(({ role }) => role === "tool").length;
@@ -2079,6 +2483,12 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.match(asked.narration.at(-1).text, /tirá .*roll\(1d20.*\/tirar/);
   assert.match(asked.pendingRolls[0].instructions, /Respondé \/tirar con el total/);
   assert.ok(!asked.narration.some(({ turn, text }: { turn: number; text: string }) => turn === 3 && /¿Qué hacés/.test(text)));
+  const rollId = asked.pendingRolls[0].rollId;
+  const rollPath = `/games/${game.gameId}/messages`;
+  const rejected = await request(rollPath, 400, { kind: "roll", turn: 3, inputId: "bad-roll", rollId, answer: "25" }, current.token);
+  assert.match(rejected.error, /Esa tirada no vale/);
+  assert.match(rejected.error, /25 supera el máximo posible/);
+  assert.equal((await game.state()).pendingRolls[0].rollId, rollId);
   await game.act(3, "/tirar 25", current.token);
   const corrected = await poll(() => game.state(), ({ turn }) => turn === 4);
   assert.equal(corrected.phase, "waiting");
@@ -2086,12 +2496,14 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.equal(corrected.pendingRolls.length, 1);
   assert.match(corrected.narration.at(-1).text, /Esa tirada no vale/);
   const modifier = asked.party.find(({ id }: { id: string }) => id === current.playerId).stats.FUE;
-  await game.act(4, `/tirar ${12 + modifier}`, current.token);
+  const input = { kind: "roll", turn: 4, inputId: "accepted-roll", rollId, answer: String(12 + modifier) };
+  const receipt = await request(rollPath, 202, input, current.token);
   const answered = await poll(() => game.state(0, corrected.rollCursor), ({ turn }) => turn === 5);
   assert.deepEqual(answered.pendingRolls, []);
   assert.equal(answered.rollResults.length, 1);
   assert.match(answered.rollResults[0].text, / · Prueba de FUE: 1d20: 12.* vs CD 12 → éxito$/);
   assert.ok(answered.rollResults[0].seq > asked.rollCursor);
+  assert.deepEqual(await request(rollPath, 202, input, current.token), receipt);
   assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),
     JSON.stringify(audit.filter(({ event }) => event === "tool")));
 });

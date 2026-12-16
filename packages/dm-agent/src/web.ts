@@ -1,4 +1,5 @@
 import type { MultiplayerGame } from "./multiplayer.js";
+import type { Submission } from "./table-protocol.js";
 
 export const gamePage = `<!doctype html>
 <html lang="es">
@@ -14,7 +15,17 @@ export const gamePage = `<!doctype html>
   label { display: block; margin-top: .5rem; }
   input, select, button { font: inherit; padding: .45rem .7rem; margin: .25rem 0; max-width: 100%; }
   input { width: 26rem; box-sizing: border-box; }
-  #turn-order, #exploration { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .2rem solid #d7dea1; background: #202631; color: #d7dea1; overflow-wrap: anywhere; }
+  #turn-order { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .2rem solid #d7dea1; background: #202631; color: #d7dea1; overflow-wrap: anywhere; }
+  main:has(#game:not([hidden])) { max-width: 76rem; }
+  .table-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 22rem); gap: 1rem; align-items: start; }
+  #panels { display: grid; gap: .75rem; }
+  #panels[hidden] { display: none; }
+  .panel { background: #202631; border: 1px solid #4d5563; border-radius: .5rem; padding: .7rem 1rem; overflow-wrap: anywhere; }
+  .panel h2 { margin: 0; color: #d7dea1; font-size: .85rem; }
+  .panel h3 { margin: .25rem 0; font-size: 1.1rem; }
+  .panel p { margin: .35rem 0; font-size: .9rem; white-space: pre-line; }
+  #sheet-vitals { color: #a9e1ce; }
+  @media (max-width: 48rem) { .table-layout { grid-template-columns: minmax(0, 1fr); } }
   #log { height: min(45vh, 26rem); overflow: auto; overflow-wrap: anywhere; }
   #log p { white-space: pre-wrap; }
   .dm { color: #b7deff; }
@@ -25,6 +36,7 @@ export const gamePage = `<!doctype html>
   #readiness { display: block; }
   #countdown { color: #f2c998; font-variant-numeric: tabular-nums; }
   #error { color: #ffb8b8; }
+  #recovery-link { overflow-wrap: anywhere; }
 </style>
 <script src="/app.js" defer></script>
 <main>
@@ -49,36 +61,67 @@ export const gamePage = `<!doctype html>
   <section id="game" hidden>
     <p id="seat"></p>
     <p id="turn-order" role="status" hidden></p>
-    <p id="exploration" role="status" hidden></p>
+    <div class="table-layout">
+    <div>
     <div id="log" role="log" aria-label="Narración, acciones y tiradas de la mesa" tabindex="0"></div>
     <div id="turn-progress" hidden>
       <strong id="readiness" role="status"></strong>
       <span id="countdown" role="timer"></span>
     </div>
     <p id="status" role="status"></p>
+    <button id="retry" type="button" hidden>Reintentar turno</button>
     <form id="action">
       <label for="text">Tu acción</label>
       <input id="text" required maxlength="1000" autocomplete="off" disabled>
       <button disabled>Enviar</button>
+      <button id="ready" type="button" disabled>Pasar</button>
     </form>
+    <button id="recovery" type="button">Recuperar en otra pestaña</button>
+    <a id="recovery-link" hidden rel="noreferrer">Abrir enlace de un solo uso (5 minutos)</a>
+    </div>
+    <aside id="panels" aria-label="Escena y ficha" hidden>
+      <section class="panel" id="scene-panel" aria-labelledby="scene-heading" hidden>
+        <h2 id="scene-heading">Escena</h2>
+        <h3 id="scene-name"></h3>
+        <p id="scene-frame" hidden></p>
+        <p id="scene-clues"></p>
+        <p id="scene-options"></p>
+      </section>
+      <section class="panel" aria-labelledby="sheet-heading">
+        <h2 id="sheet-heading">Tu ficha</h2>
+        <h3 id="sheet-name"></h3>
+        <p id="sheet-vitals"></p>
+        <p id="sheet-stats"></p>
+        <p id="sheet-skills"></p>
+        <p id="sheet-inventory"></p>
+      </section>
+    </aside>
+    </div>
   </section>
 </main>
 </html>`;
 
 function webClient() {
-  type State = ReturnType<MultiplayerGame["state"]>;
+  type State = ReturnType<MultiplayerGame["playerState"]>;
   type Seat = ReturnType<MultiplayerGame["join"]> & { name: string };
   const api = "/games/" + location.pathname.split("/").at(-1);
+  let recoveryCode = new URLSearchParams(location.hash?.slice(1)).get("recovery");
+  if (recoveryCode) history.replaceState(null, "", location.pathname);
   const unlock = document.querySelector<HTMLFormElement>("#unlock")!;
   const join = document.querySelector<HTMLFormElement>("#join")!;
   const action = document.querySelector<HTMLFormElement>("#action")!;
+  const retry = document.querySelector<HTMLButtonElement>("#retry")!;
   const game = document.querySelector<HTMLElement>("#game")!;
   const log = document.querySelector<HTMLElement>("#log")!;
   const turnOrder = document.querySelector<HTMLElement>("#turn-order")!;
-  const exploration = document.querySelector<HTMLElement>("#exploration")!;
+  const panels = document.querySelector<HTMLElement>("#panels")!;
+  const scenePanel = document.querySelector<HTMLElement>("#scene-panel")!;
   const progress = document.querySelector<HTMLElement>("#turn-progress")!;
   const readiness = document.querySelector<HTMLElement>("#readiness")!;
   const countdown = document.querySelector<HTMLElement>("#countdown")!;
+  const ready = document.querySelector<HTMLButtonElement>("#ready")!;
+  const recovery = document.querySelector<HTMLButtonElement>("#recovery")!;
+  const recoveryLink = document.querySelector<HTMLAnchorElement>("#recovery-link")!;
   const status = document.querySelector<HTMLElement>("#status")!;
   const error = document.querySelector<HTMLElement>("#error")!;
   const seatLabel = document.querySelector<HTMLElement>("#seat")!;
@@ -92,8 +135,14 @@ function webClient() {
   let rollCursor = 0;
   let actionCursor = 0;
   let turn: number | undefined;
-  let sentTurn: number | undefined;
+  let retryTurn: number | undefined;
+  let pendingRollId: string | undefined;
+  let lastInput: Submission | undefined;
   let sending = false;
+
+  class RequestError extends Error {
+    constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
+  }
 
   function showError(cause: unknown) {
     error.textContent = cause instanceof Error ? cause.message : "No se pudo conectar con la mesa.";
@@ -108,7 +157,7 @@ function webClient() {
       redirect: "error", signal: AbortSignal.timeout(10_000),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? "No se pudo conectar con la mesa.");
+    if (!response.ok) throw new RequestError(response.status, data.error ?? "No se pudo conectar con la mesa.", data.code);
     return data as T;
   }
 
@@ -120,13 +169,34 @@ function webClient() {
     log.scrollTop = log.scrollHeight;
   }
 
+  function updatePanels(data?: State["panels"]) {
+    const { scene, sheet } = data ?? {};
+    panels.hidden = !sheet;
+    scenePanel.hidden = !scene;
+    const setText = (id: string, text: string) => {
+      const element = document.querySelector<HTMLElement>("#" + id)!;
+      element.hidden = !text;
+      if (element.textContent !== text) element.textContent = text;
+    };
+    setText("scene-name", scene?.name ?? "");
+    setText("scene-frame", scene?.frame ?? "");
+    setText("scene-clues", scene ? "Pistas: " + (scene.clues.join("; ") || "ninguna descubierta acá.") : "");
+    setText("scene-options", scene ? "Opciones: " + (scene.options.join("; ") || "ninguna indicada.") : "");
+    setText("sheet-name", sheet ? sheet.name + " · " + sheet.job : "");
+    setText("sheet-vitals", sheet ? `${sheet.hp}/${sheet.maxHp} PV · ${sheet.mp}/${sheet.maxMp} PM\nNivel ${sheet.level} · ${sheet.xp} XP` : "");
+    setText("sheet-stats", sheet?.stats.join(" · ") ?? "");
+    setText("sheet-skills", sheet ? "Habilidades: " + (sheet.skills.join(", ") || "ninguna") : "");
+    setText("sheet-inventory", sheet ? "Inventario: " + (sheet.inventory.join(", ") || "vacío") : "");
+  }
+
   function updateProgress(state: State) {
     progress.hidden = state.phase !== "waiting";
     if (progress.hidden) return;
-    const ready = state.party.filter(({ id }) => state.submitted.includes(id));
-    const waiting = state.party.filter(({ id }) => state.eligible.includes(id) && !state.submitted.includes(id));
-    const names = (players: State["party"]) => players.map(({ name }) => name).join(", ");
-    const summary = [ready.length + "/" + (ready.length + waiting.length) + " con acción",
+    const ready = state.readiness.filter((seat) => seat.ready);
+    const waiting = state.readiness.filter((seat) => state.eligible.includes(seat.playerId) && !seat.ready);
+    const names = (seats: State["readiness"]) => seats.map(({ playerId, present }) =>
+      (state.party.find(({ id }) => id === playerId)?.name ?? playerId) + (present ? "" : " (sin conexión)")).join(", ");
+    const summary = [state.submitted.length + "/" + (ready.length + waiting.length) + " con acción",
       ...(ready.length ? ["Listo: " + names(ready)] : []),
       ...(waiting.length ? ["Falta: " + names(waiting)] : []),
     ].join(" · ");
@@ -141,9 +211,12 @@ function webClient() {
   }
 
   function updateAction() {
-    const disabled = turn === undefined || turn === sentTurn || sending;
+    const disabled = turn === undefined || sending;
     action.querySelector("button")!.disabled = disabled;
     textInput.disabled = disabled;
+    ready.disabled = disabled || pendingRollId !== undefined;
+    retry.hidden = retryTurn === undefined;
+    retry.disabled = sending;
   }
 
   function appendTranscript({ actions, narration, rollResults, party }: State, playerId: string) {
@@ -171,9 +244,11 @@ function webClient() {
     appendRolls(Infinity);
   }
 
-  async function poll(playerId: string) {
+  async function poll(player: Seat) {
+    const playerId = player.playerId;
     try {
-      const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor + "&afterAction=" + actionCursor);
+      const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor + "&afterAction=" + actionCursor,
+        undefined, player.token);
       appendTranscript(state, playerId);
       cursor = state.cursor;
       rollCursor = state.rollCursor;
@@ -181,33 +256,55 @@ function webClient() {
       const orderText = state.turnOrder?.text ?? "";
       turnOrder.hidden = !orderText;
       if (turnOrder.textContent !== orderText) turnOrder.textContent = orderText;
-      const explorationText = state.exploration ?? "";
-      exploration.hidden = !explorationText;
-      if (exploration.textContent !== explorationText) exploration.textContent = explorationText;
+      updatePanels(state.panels);
       updateProgress(state);
-      turn = state.eligible.includes(playerId) && !state.submitted.includes(playerId) ? state.turn : undefined;
-      updateAction();
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
+      const confirmed = state.readiness.find((item) => item.playerId === playerId)?.ready;
+      turn = state.eligible.includes(playerId) && !confirmed ? state.turn : undefined;
+      pendingRollId = roll?.rollId;
+      retryTurn = state.phase === "retryable" ? state.turn : undefined;
+      updateAction();
       const actor = [...state.party, ...state.combat.monsters].find(({ id }) => id === state.combat.currentActor);
       if (state.phase === "finished") {
+        recovery.disabled = true;
+        recoveryLink.hidden = true;
         status.textContent = "La partida terminó.";
         return;
       }
       status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
         : state.phase === "resolving" ? "El DM está resolviendo las acciones…"
-          : turn !== undefined && turn !== sentTurn ? "Turno " + turn + " · " + (roll
-            ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
-            : "Escribí tu acción.")
-            : "Turno " + state.turn + " · " + (state.submitted.includes(playerId)
-              ? "Acción recibida."
-              : "Esperando a " + (actor?.name ?? "la mesa") + "…");
-    } catch {
+          : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
+            : turn !== undefined ? "Turno " + turn + " · " + (roll
+              ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
+              : "Escribí tu acción.")
+              : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
+                : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
+    } catch (cause) {
       turn = undefined;
+      retryTurn = undefined;
       updateAction();
       progress.hidden = true;
+      if (cause instanceof RequestError && cause.status === 401) {
+        updatePanels();
+        if (cause.code === "invalid_password") {
+          password = "";
+          game.hidden = true;
+          unlock.hidden = false;
+          showError(cause);
+          return;
+        }
+        if (cause.code === "invalid_seat") {
+          seat = undefined;
+          try { sessionStorage.removeItem(api); } catch { /* Session storage may be unavailable. */ }
+          status.textContent = "Esta pestaña ya no tiene acceso al asiento. Usá un enlace de recuperación o recargá la página.";
+          recovery.disabled = true;
+          recoveryLink.hidden = true;
+          return;
+        }
+      }
       status.textContent = "Se perdió la conexión. Reintentando…";
     }
-    window.setTimeout(() => void poll(playerId), 1000);
+    window.setTimeout(() => void poll(player), 1000);
   }
 
   function showGame(player: Seat) {
@@ -215,7 +312,13 @@ function webClient() {
     join.hidden = true;
     game.hidden = false;
     seatLabel.textContent = "Jugás como " + player.name + ".";
-    void poll(player.playerId);
+    void poll(player);
+  }
+
+  function remember(player: Seat) {
+    seat = player;
+    try { sessionStorage.setItem(api, JSON.stringify(player)); } catch { /* Session storage may be unavailable. */ }
+    showGame(player);
   }
 
   unlock.addEventListener("submit", async (event) => {
@@ -225,21 +328,26 @@ function webClient() {
     error.textContent = "";
     password = passwordInput.value;
     try {
-      const state = await request<State>("?after=0");
-      passwordInput.value = "";
-      try {
-        const saved = sessionStorage.getItem(api);
-        if (saved) seat = JSON.parse(saved) as Seat;
-      } catch { /* Session storage may be unavailable. */ }
-      if (seat && state.party.some(({ id }) => id === seat?.playerId)) showGame(seat);
-      else if (state.phase !== "lobby") {
-        unlock.hidden = true;
-        showError(new Error("Esta mesa ya está completa."));
+      if (recoveryCode) {
+        const player = await request<Seat>("/recover", { code: recoveryCode });
+        recoveryCode = null;
+        remember(player);
       } else {
-        unlock.hidden = true;
-        join.hidden = false;
-        nameInput.focus();
+        const state = await request<Pick<State, "phase">>("/lobby");
+        try {
+          const saved = sessionStorage.getItem(api);
+          if (saved) seat = JSON.parse(saved) as Seat;
+        } catch { /* Session storage may be unavailable. */ }
+        if (seat) showGame(seat);
+        else if (state.phase !== "lobby") {
+          throw new Error("Esta mesa ya está completa. Usá un enlace para recuperar tu asiento.");
+        } else {
+          unlock.hidden = true;
+          join.hidden = false;
+          nameInput.focus();
+        }
       }
+      passwordInput.value = "";
     } catch (cause) {
       password = "";
       showError(cause);
@@ -256,9 +364,7 @@ function webClient() {
     try {
       const name = nameInput.value.trim();
       const { playerId, token } = await request<Omit<Seat, "name">>("/join", { name, job: jobInput.value });
-      seat = { playerId, token, name };
-      try { sessionStorage.setItem(api, JSON.stringify(seat)); } catch { /* Session storage may be unavailable. */ }
-      showGame(seat);
+      remember({ playerId, token, name });
     } catch (cause) {
       showError(cause);
     } finally {
@@ -266,19 +372,70 @@ function webClient() {
     }
   });
 
-  action.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const text = textInput.value.trim();
-    const current = turn;
-    if (!seat || !text || current === undefined || current === sentTurn || sending) return;
+  async function sendInput(candidate: Submission) {
+    if (!seat || sending) return;
+    if (lastInput && JSON.stringify({ ...lastInput, inputId: candidate.inputId }) === JSON.stringify(candidate)) {
+      candidate = lastInput;
+    }
+    lastInput = candidate;
     sending = true;
     updateAction();
     error.textContent = "";
     try {
-      await request("/actions", { text, turn: current }, seat.token);
-      sentTurn = current;
-      textInput.value = "";
-      if (turn === current) status.textContent = "Acción recibida.";
+      await request("/messages", candidate, seat.token);
+      if (candidate.kind !== "ready") textInput.value = "";
+      if (turn === candidate.turn) {
+        turn = undefined;
+        status.textContent = candidate.kind === "ready" ? "Confirmado: pasaste." : "Acción recibida.";
+      }
+    } catch (cause) {
+      showError(cause);
+    } finally {
+      sending = false;
+      updateAction();
+    }
+  }
+
+  function nextInputId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  action.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = textInput.value.trim();
+    if (!text || turn === undefined) return;
+    const inputId = nextInputId();
+    const answer = /^\/tirar(?:\s+([\s\S]+))?$/i.exec(text);
+    await sendInput(pendingRollId && answer
+      ? { kind: "roll", turn, inputId, rollId: pendingRollId, ...(answer[1] && { answer: answer[1] }) }
+      : { kind: "action", turn, inputId, text });
+  });
+
+  ready.addEventListener("click", async () => {
+    if (turn !== undefined) await sendInput({ kind: "ready", turn, inputId: nextInputId() });
+  });
+
+  recovery.addEventListener("click", async () => {
+    if (!seat) return;
+    try {
+      const { code } = await request<{ code: string }>("/recovery", {}, seat.token);
+      recoveryLink.href = location.pathname + "#recovery=" + code;
+      recoveryLink.target = "_blank";
+      recoveryLink.hidden = false;
+    } catch (cause) {
+      showError(cause);
+    }
+  });
+
+  retry.addEventListener("click", async () => {
+    if (!seat || retryTurn === undefined || sending) return;
+    sending = true;
+    updateAction();
+    error.textContent = "";
+    try {
+      await request("/retry", { turn: retryTurn }, seat.token);
+      retryTurn = undefined;
+      status.textContent = "El DM está resolviendo las acciones…";
     } catch (cause) {
       showError(cause);
     } finally {
