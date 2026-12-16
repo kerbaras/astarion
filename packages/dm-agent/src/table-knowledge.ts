@@ -59,8 +59,7 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const unnamed = [...npcs].filter(([id]) => !known.has(id)).map(([, npc]) => npc);
   const heroNames = new Set([...state.party.values()].map(({ sheet }) => String(sheet.name).toLowerCase()));
   const isHeroName = (name: string) => heroNames.has(name.toLowerCase());
-  const unnamedForms = unnamed.flatMap((npc) => nameForms(npc.name)
-    .filter((name) => !isHeroName(name)).map((name) => [name, npcRole(npc)] as const));
+  const unnamedForms = unnamed.flatMap((npc) => nameForms(npc.name).map((name) => [name, npcRole(npc)] as const));
   const hiddenTerms = new Set<string>();
   for (const [sceneId, scene] of world?.scenes ?? []) {
     const undisclosed = (feature: { id: string; state: string }) =>
@@ -81,15 +80,18 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     ...[...hiddenTerms].map((term) => [term, "ese detalle"] as const),
   ];
   const byTerm = new Map(replacements.map(([from, to]) => [from.toLowerCase(), to]));
-  for (const name of heroNames) byTerm.delete(name);
-  const terms = [...byTerm.keys(), ...heroNames];
-  const pattern = tableTermPattern(terms);
-  const visibleText = (text: string) => terms.length ? text.replace(pattern, (match, offset: number) => {
+  const authoredTerms = [...byTerm.keys()];
+  const authoredPattern = tableTermPattern(authoredTerms);
+  const attributedPattern = tableTermPattern([...authoredTerms, ...heroNames]);
+  const redact = (text: string, pattern: RegExp, preserveHeroes: boolean) => authoredTerms.length ? text.replace(pattern, (match, offset: number) => {
+    if (preserveHeroes && isHeroName(match)) return match;
     const replacement = byTerm.get(match.toLowerCase());
     if (!replacement) return match;
     return offset === 0 && /^[\p{Lu}]/u.test(match)
       ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
   }) : text;
+  const authoredText = (text: string) => redact(text, authoredPattern, false);
+  const visibleText = (text: string) => redact(text, attributedPattern, true);
   return {
     knowsName: (id: string) => known.has(id),
     mentionsName: (id: string, text: string) => {
@@ -107,7 +109,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     withheldNames: unnamedForms.map(([name]) => name),
     hiddenTerms: [...hiddenTerms],
     publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))
-      ? "examinar el lugar" : visibleText(label),
+      ? "examinar el lugar" : authoredText(label),
+    authoredText,
     visibleText,
   };
 }

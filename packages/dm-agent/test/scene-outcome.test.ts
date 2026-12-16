@@ -1394,6 +1394,44 @@ test("the Vault clock's committed cue uses the unmet Queen's role without allowi
   assert.match(checkNarration(outcome, draft, withheld).join(), /no conoce: Reina Druida/);
 });
 
+for (const pinned of [false, true]) test(`the ${pinned ? "previously pinned" : "current"} flooded Portal cue does not name the tracker when a hero is also named Tomás`, (t) => {
+  const campaign = loadDemoKitCampaign();
+  const flooded = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  const sceneId = "camara_del_portal";
+  flooded.entrySceneId = sceneId;
+  if (pinned) {
+    const portal = flooded.scenes.find(({ id }) => id === sceneId)!;
+    portal.pressureMoves!.find(({ id }) => id === "temblor_pilar")!.cue =
+      "El pilar caído donde se afirma Tomás cruje bajo el tirón de la brecha.";
+    portal.sensoryFrame = "Tomás observa desde un pilar caído.";
+  }
+  const { store, ctx } = setup(t, campaign, flooded);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Tomás") }, ctx);
+  for (let turn = 1; turn <= 12; turn++) {
+    const event = store.record({ type: "complete_exploration_turn", sceneId, turn,
+      seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [] }, ctx);
+    const events = store.read();
+    const state = replay(events, d20Ruleset);
+    if (!state.sceneWorld?.scenes.get(sceneId)?.pressureCues.some(({ moveId, triggeredBy }) =>
+      moveId === "temblor_pilar" && triggeredBy.seq === event.seq)) continue;
+    const execution = { plan: plan(store, turn, []), results: [], committedSeqs: [], directorSeqs: [event.seq] };
+    const outcome = buildSceneOutcome({ events, state, sessionId: ctx.sessionId, execution, delivered: [] });
+    const text = renderSceneOutcome(outcome);
+    assert.match(text, /El pilar caído donde se afirma el rastreador cruje/iu);
+    assert.doesNotMatch(text, /Tomás/iu);
+    if (pinned) {
+      assert.match(playerScene(state, ctx.sessionId, "ana")!.frame!, /^El rastreador observa/iu);
+      const draft = goodDraft(outcome);
+      const cue = outcome.beats.find(({ fact }) => /El pilar caído/iu.test(fact));
+      assert.ok(cue);
+      draft.beats.find(({ ref }) => ref === cue.ref)!.text = cue.fact.replace("el rastreador", "Tomás");
+      assert.match(checkNarration(outcome, draft, withheldNames(state, ctx.sessionId)).join(), /no conoce: Tomás/iu);
+    }
+    return;
+  }
+  assert.fail("the Director never triggered the pillar pressure cue");
+});
+
 test("committed payoff: a check's clue fact is narrated that turn to the seats who learned it only", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-payoff-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

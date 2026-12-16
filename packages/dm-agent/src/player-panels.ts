@@ -10,12 +10,12 @@ import { routeNeed } from "./turn-plan.js";
 export function playerScene(state: Projection, sessionId: string, playerId: string, campaign?: CampaignPackage) {
   const scene = projectScene(state, sessionId);
   if (scene) {
-    const { visibleText } = tableKnowledge(state, sessionId, [playerId]);
+    const { authoredText } = tableKnowledge(state, sessionId, [playerId]);
     return {
       name: scene.name,
-      frame: scene.sensoryFrame === undefined ? undefined : visibleText(scene.sensoryFrame),
+      frame: scene.sensoryFrame === undefined ? undefined : authoredText(scene.sensoryFrame),
       clues: [...scene.clues.values()].filter(({ discoveries }) =>
-        discoveries.some(({ recipients }) => recipients.includes(playerId))).map(({ fact }) => visibleText(fact)),
+        discoveries.some(({ recipients }) => recipients.includes(playerId))).map(({ fact }) => authoredText(fact)),
       options: [...new Set(scene.reachableExits.flatMap((route) => {
         const destination = !routeNeed(state, sessionId, route) && state.sceneWorld?.scenes.get(route.to);
         return destination ? [`Ir a ${destination.definition.name}`] : [];

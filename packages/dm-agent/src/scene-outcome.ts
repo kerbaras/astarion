@@ -113,14 +113,17 @@ function cluePayoff(state: Projection, event: CanonEvent, clueId: string, privat
 function complicationBeats(state: Projection, event: CanonEvent, sceneId: string) {
   return (state.sceneWorld?.scenes.get(sceneId)?.consequences ?? [])
     .filter(({ triggeredBy }) => triggeredBy.seq === event.seq && triggeredBy.sessionId === event.sessionId)
-    .map(({ cue }) => eventBeat(cue, { requiredText: cue, complicationCue: true }));
+    .map(({ cue }) => {
+      const text = tableKnowledge(state, event.sessionId).authoredText(cue);
+      return eventBeat(text, { requiredText: text, complicationCue: true });
+    });
 }
 
-function clockBeat(state: Projection, sceneId: string, clockId: string) {
+function clockBeat(state: Projection, sceneId: string, clockId: string, authoredText: (text: string) => string) {
   const clock = state.sceneWorld?.scenes.get(sceneId)?.clocks.get(clockId);
   if (!clock) return undefined;
-  const requiredText = `${clock.name}: ${clock.progress} de ${clock.segments} segmentos`;
-  return eventBeat(`${requiredText}. ${clock.signal}`, { requiredText });
+  const requiredText = `${authoredText(clock.name)}: ${clock.progress} de ${clock.segments} segmentos`;
+  return eventBeat(`${requiredText}. ${authoredText(clock.signal)}`, { requiredText });
 }
 
 /** Renders one committed canon event as a fact the table may hear, or nothing when it is not material. */
@@ -128,6 +131,8 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
   privatePayoffs?: PrivatePayoff[], events?: readonly CanonEvent[]): Omit<OutcomeBeat, "ref"> | undefined {
   const world = state.sceneWorld;
   const nameOf = names(state, sessionId);
+  let knowledge: ReturnType<typeof tableKnowledge> | undefined;
+  const authoredText = (text: string) => (knowledge ??= tableKnowledge(state, sessionId)).authoredText(text);
   const party = [...state.party.keys()];
   const heardByAll = (recipients: readonly string[]) => party.every((id) => recipients.includes(id));
   const sceneDef = (id: string) => world?.scenes.get(id)?.definition;
@@ -150,7 +155,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const clue = world?.clues.get(response.clueId);
         const handoffs = clue?.handoffs?.filter((entry) => entry.sessionId === sessionId);
         if (clue && handoffs?.some(({ fromId }) => fromId === npc.id) && handoffs.at(-1)?.toId !== npc.id) {
-          const quote = clue.definition.fact;
+          const quote = authoredText(clue.definition.fact);
           const fact = `${label}: «${quote}»`;
           return {
             kind: "utterance", fact, numbers: numbersIn(fact), quote, confirmedResult: fact,
@@ -163,7 +168,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const offer = npc.offers.find(({ id }) => id === response.offerId);
         const joined = npc.relocations?.some(({ seq, sessionId: id, location }) =>
           seq === event.seq && id === sessionId && location.kind === "party");
-        const quote = (response.kind === "deal"
+        const quote = authoredText(response.kind === "deal"
           ? offer?.seal ?? "Trato hecho."
           : "Seguimos como quedamos.") + (joined ? " Voy con ustedes." : "");
         const fact = `${label}: «${quote}»`;
@@ -174,11 +179,13 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         };
       }
       const speaker = response?.kind === "offer" ? `${label} propone un trato` : label;
-      const price = response?.kind === "offer" ? npc.offers.find(({ id }) => id === response.offerId)?.cost : undefined;
+      const cost = response?.kind === "offer" ? npc.offers.find(({ id }) => id === response.offerId)?.cost : undefined;
+      const price = cost && authoredText(cost);
+      const quote = authoredText(gist.trim());
       return {
-        kind: "utterance", fact: `${speaker}: «${gist.trim()}»${price ? ` A cambio de: ${price}` : ""}`,
+        kind: "utterance", fact: `${speaker}: «${quote}»${price ? ` A cambio de: ${price}` : ""}`,
         numbers: numbersIn(`${gist} ${price ?? ""}`),
-        npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice }, quote: gist.trim(),
+        npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice }, quote,
         ...(price && { price }),
         ...(facts.length && { disclosures: facts }),
       };
@@ -245,7 +252,8 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const notMoved = mode === "live" && unmoved.length ? unmoved.map(nameOf) : undefined;
       const extra = { ...(requiredText && { requiredText }), ...(notMoved && { notMoved }) };
       if (target.terminal && mode === "live") {
-        const confirmedResult = [sentence(arrival), target.sensoryFrame, ...adventureEnding(state, sessionId, false) ?? []]
+        const confirmedResult = [sentence(arrival), target.sensoryFrame && authoredText(target.sensoryFrame),
+          ...adventureEnding(state, sessionId, false) ?? []]
           .filter(Boolean).join(" ");
         return beat(confirmedResult, { ...extra, confirmedResult });
       }
@@ -255,9 +263,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       return beat(`${nameOf(event.payload.actorId)} ${event.payload.action === "stand_up" ? "se pone de pie" : "se mueve por el lugar"}`);
     case "clock_advanced": {
       const { sceneId, clockId } = event.payload;
-      if (mode === "live") return clockBeat(stateAt(state, events, event.seq), sceneId, clockId);
+      if (mode === "live") return clockBeat(stateAt(state, events, event.seq), sceneId, clockId, authoredText);
       const clock = sceneDef(sceneId)?.clocks?.find(({ id }) => id === clockId);
-      return clock && beat(`${clock.name} avanza: ${clock.signal}`);
+      return clock && beat(authoredText(`${clock.name} avanza: ${clock.signal}`));
     }
     case "npc_disposition_changed": {
       const npc = world?.npcs.get(event.payload.npcId);
@@ -297,7 +305,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const result = effect.kind === "advance_clock"
         ? `Avanza ${sceneDef(sceneId)?.clocks?.find(({ id }) => id === effect.clockId)?.name ?? effect.clockId}`
         : consequence[effect.kind](effect.targetId);
-      return beat(`${nameOf(actorId)}: ${sentence(cue)} ${sentence(tactic)} ${result}`, { requiredText: result });
+      return beat(`${nameOf(actorId)}: ${sentence(authoredText(cue))} ${sentence(authoredText(tactic))} ${result}`, { requiredText: result });
     }
     case "xp_granted":
       return beat(`${nameOf(event.payload.playerId)} gana ${event.payload.amount} XP`);
@@ -311,7 +319,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "exploration_turn_completed": {
       const { sceneId } = event.payload;
       const cue = world?.scenes.get(sceneId)?.pressureCues.find(({ triggeredBy }) => triggeredBy.seq === event.seq)?.cue;
-      return cue ? beat(sentence(cue)) : undefined;
+      return cue ? beat(sentence(authoredText(cue))) : undefined;
     }
     case "rule_resolved": {
       const outcome = event.payload.outcome as Record<string, unknown>;
@@ -348,6 +356,7 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
   const world = state.sceneWorld;
   const nameOf = names(state, sessionId);
   const actor = nameOf(outcome.actorId);
+  const knowledge = tableKnowledge(state, sessionId);
   const { sceneId } = event.payload.args as { sceneId: string };
   const atCheck = outcome.effects.some(({ type }) => type === "clock") ? stateAt(state, events, event.seq) : state;
   const signalled = new Set<string>();
@@ -366,9 +375,9 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
         signalled.add(edge.clockId);
         if (!events) {
           const clock = world?.scenes.get(sceneId)?.clocks.get(edge.clockId);
-          return clock ? [eventBeat(`${clock.name} avanza: ${clock.signal}`)] : [];
+          return clock ? [eventBeat(knowledge.authoredText(`${clock.name} avanza: ${clock.signal}`))] : [];
         }
-        const payoff = clockBeat(atCheck, sceneId, edge.clockId);
+        const payoff = clockBeat(atCheck, sceneId, edge.clockId, knowledge.authoredText);
         return payoff ? [payoff] : [];
       }
       case "npc": {
@@ -379,7 +388,7 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
   });
   const inspired = event.payload.inspiration ? ", con Ventaja por Inspiración" : "";
   const critical = outcome.criticalSuccess ? ", con un 20 natural" : "";
-  const reason = tableKnowledge(state, sessionId).publicRollLabel(outcome.reason);
+  const reason = knowledge.publicRollLabel(outcome.reason);
   const roll = `${actor} ${outcome.success ? "logra" : "no logra"}: ${reason} (${outcome.total} contra CD ${outcome.dc}${inspired}${critical})`;
   return [
     eventBeat(roll, { numbers: [...new Set([...numbersIn(roll), ...engineNumbers(event.payload.outcome)])] }),
@@ -617,7 +626,10 @@ function tell(
     beats = beat ? [beat] : [];
     if (beat && event.type === "scene_traveled") {
       const crossing = state.sceneWorld?.topology.routes.find(({ id }) => id === event.payload.routeId)?.crossing;
-      if (crossing) beats.unshift(eventBeat(crossing, { confirmedResult: sentence(crossing) }));
+      if (crossing) {
+        const text = tableKnowledge(state, sessionId).authoredText(crossing);
+        beats.unshift(eventBeat(text, { confirmedResult: sentence(text) }));
+      }
       const scene = projectScene(stateAt(state, events, event.seq), sessionId);
       if (scene) for (const { id, disposition } of scene.npcs.values()) {
         if (disposition === DEFEATED || !withoutTruce(state, events, sessionId, scene.id, id, event.seq)) continue;
@@ -971,7 +983,7 @@ export function buildSceneOutcome(params: {
           const reaction = distrustBeat(state, sessionId, npcId, false);
           if (reaction) beats.push({ ref: `${ref}:reaction`, ...reaction });
         }
-        const fact = sentence(`${nameOf(previous.payload.npcId)} confirma: ${previous.payload.gist}`);
+        const fact = sentence(`${nameOf(previous.payload.npcId)} confirma: ${knowledge.authoredText(previous.payload.gist)}`);
         beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
         continue;
       }
@@ -1125,32 +1137,32 @@ export function buildSceneOutcome(params: {
     ...(invitationKey && { invitationKey }),
     ...(guidance.size && { guidanceKeys: [...guidance.keys()] }),
     ...(invitationGuidance.length && { invitationGuidance }),
-  }, knowledge.visibleText);
+  }, knowledge);
 }
 
-function visibleOutcome(outcome: SceneOutcome, text: (value: string) => string): SceneOutcome {
-  const safe = (value: string | undefined) => value === undefined ? undefined : text(value);
+function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText }: ReturnType<typeof tableKnowledge>): SceneOutcome {
   return {
     ...outcome,
-    scene: outcome.scene && { ...outcome.scene, name: text(outcome.scene.name), frame: safe(outcome.scene.frame) },
+    scene: outcome.scene && { ...outcome.scene, name: authoredText(outcome.scene.name),
+      frame: outcome.scene.frame === undefined ? undefined : authoredText(outcome.scene.frame) },
     beats: outcome.beats.map((beat) => ({
       ...beat,
       fact: text(beat.fact),
-      ...(beat.npc && { npc: { ...beat.npc, name: text(beat.npc.name), voice: text(beat.npc.voice) } }),
+      ...(beat.npc && { npc: { ...beat.npc, name: text(beat.npc.name), voice: authoredText(beat.npc.voice) } }),
       ...(beat.unansweredBy && { unansweredBy: text(beat.unansweredBy) }),
       ...(beat.quote && { quote: text(beat.quote) }),
       ...(beat.price && { price: text(beat.price) }),
-      ...(beat.disclosures && { disclosures: beat.disclosures.map(text) }),
+      ...(beat.disclosures && { disclosures: beat.disclosures.map(authoredText) }),
       ...(beat.alternatives && { alternatives: beat.alternatives.map(text) }),
-      ...(beat.frame && { frame: text(beat.frame) }),
+      ...(beat.frame && { frame: authoredText(beat.frame) }),
       ...(beat.requiredText && { requiredText: text(beat.requiredText) }),
       ...(beat.confirmedResult && { confirmedResult: text(beat.confirmedResult) }),
       ...(beat.featureResult && { featureResult: { ...beat.featureResult, feature: text(beat.featureResult.feature),
         action: text(beat.featureResult.action) } }),
     })),
     callbacks: outcome.callbacks.map((callback) => ({ ...callback, fact: text(callback.fact) })),
-    motifs: outcome.motifs.map((motif) => ({ ...motif, text: text(motif.text) })),
-    recentImagery: outcome.recentImagery.map(text),
+    motifs: outcome.motifs.map((motif) => ({ ...motif, text: authoredText(motif.text) })),
+    recentImagery: outcome.recentImagery.map(authoredText),
     invitation: outcome.invitation && { ...outcome.invitation, question: text(outcome.invitation.question),
       choices: outcome.invitation.choices.map(text) },
   };
@@ -1209,11 +1221,11 @@ export function sessionRecap(events: readonly CanonEvent[], state: Projection, s
   if (!scene || scene.terminal || isPartyDefeated(state)) return undefined;
   const choices = callbackCandidates(events, state, sessionId, new Set()).slice(0, 2).sort((a, b) => a.seq - b.seq);
   const thread = [...scene.clocks.values()].find(({ progress, segments }) => progress > 0 && progress < segments);
-  const { visibleText } = tableKnowledge(state, sessionId);
+  const { visibleText, authoredText } = tableKnowledge(state, sessionId);
   return [
-    `Hasta acá: están en ${scene.name}.`,
+    `Hasta acá: están en ${authoredText(scene.name)}.`,
     ...choices.map(({ fact }) => fact),
-    ...(thread ? [sentence(`${thread.name}: ${thread.signal}`)] : []),
+    ...(thread ? [sentence(authoredText(`${thread.name}: ${thread.signal}`))] : []),
     openQuestion,
   ].map(visibleText).join(" ");
 }
@@ -1358,11 +1370,21 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       }
     }
   }
-  const prose = allTexts.join(" ");
-  const heroNames = new Set(outcome.party.map((name) => name.toLowerCase()));
-  const terms = [...withheld, ...hidden, ...outcome.party];
-  const mentioned = new Set(terms.length ? [...prose.matchAll(tableTermPattern(terms))]
-    .map(([term]) => term.toLowerCase()).filter((term) => !heroNames.has(term)) : []);
+  const mentioned = new Set<string>();
+  if (withheld.length || hidden.length) {
+    const checkTerms = (text: string | undefined | null, fact = "") => {
+      if (!text) return;
+      const heroes = outcome.party.filter((name) => mentionsTableTerm(fact, name));
+      const allowed = new Set(heroes.map((name) => name.toLowerCase()));
+      for (const [term] of text.matchAll(tableTermPattern([...withheld, ...hidden, ...heroes]))) {
+        if (!allowed.has(term.toLowerCase())) mentioned.add(term.toLowerCase());
+      }
+    };
+    checkTerms(draft.ambience?.text);
+    for (const { ref, text } of draft.beats) checkTerms(text, outcome.beats.find((beat) => beat.ref === ref)?.fact);
+    checkTerms(draft.callback?.text, callback ? callback.fact : undefined);
+    checkTerms(draft.invitation, [outcome.invitation?.addressedTo, outcome.invitation?.question].filter(Boolean).join(" "));
+  }
   for (const name of withheld) if (mentioned.has(name.toLowerCase())) problems.push(`Menciona a alguien que la mesa no conoce: ${name}`);
   if (hidden.some((term) => mentioned.has(term.toLowerCase()))) problems.push("No menciones detalles que el grupo todavía no descubrió");
   return problems;

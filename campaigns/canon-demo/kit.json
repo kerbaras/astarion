@@ -239,8 +239,8 @@
             "regionId": "southern_dungeon",
             "x": 0,
             "y": -12,
-            "question": "¿Enfrentan a la Reina Druida, negocian una tregua o invierten el sello del portal?",
-            "sensoryFrame": "En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida. La Reina Druida vigila las runas del suelo mientras la brecha tironea del aire frío.",
+            "question": "¿Qué hacen ante el arco de raíces?",
+            "sensoryFrame": "En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida. Una druida vigila las runas del suelo mientras la brecha tironea del aire frío.",
             "npcIds": ["queen", "herbalista"],
             "features": [
               {
@@ -267,7 +267,7 @@
             "pressureMoves": [
               { "id": "chispa_runa", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "La runa partida chisporrotea y levanta una ráfaga helada que apaga las chispas." },
               { "id": "pulso_arco", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El arco de raíces late más rápido y agrieta la piedra húmeda del borde." },
-              { "id": "escarcha_suelo", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "Una capa de escarcha trepa por las botas mientras la Reina exige una respuesta ya." }
+              { "id": "escarcha_suelo", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "Una capa de escarcha trepa por las botas mientras la druida exige una respuesta ya." }
             ],
             "checks": [
               {
@@ -501,7 +501,7 @@
             "pressureAfterTurns": 2,
             "pressureMoves": [
               { "id": "vapor_helado", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El agua que toca las runas hierve en vapor helado y oscurece el círculo." },
-              { "id": "temblor_pilar", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El pilar caído donde se afirma Tomás cruje bajo el tirón de la brecha." },
+              { "id": "temblor_pilar", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El pilar caído donde se afirma el rastreador cruje bajo el tirón de la brecha." },
               { "id": "zumbido_brecha", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El zumbido del portal tapa las voces y obliga a decidir antes de que ceda el sello." }
             ],
             "checks": [
@@ -746,12 +746,12 @@
       }
     ],
     "complications": [
-      { "id": "patrulla_al_umbral", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "Suena la campana del sendero: Mireya cierra la cadena y exige explicaciones antes de dejar pasar." },
-      { "id": "reina_en_el_umbral", "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "cue": "La voz grave de la Reina Druida resuena desde el fondo del arco exigiendo quién forzó la Bóveda." },
+      { "id": "patrulla_al_umbral", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "Suena la campana del sendero: la vigía cierra la cadena y exige explicaciones antes de dejar pasar." },
+      { "id": "reina_en_el_umbral", "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "cue": "La voz grave de la soberana del calabozo del sur resuena desde el fondo del arco exigiendo quién forzó la Bóveda." },
       { "id": "oleada_del_portal", "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "cue": "Una ráfaga helada brota del Portal del Sur y agita las raíces alrededor de las runas." },
       { "id": "niebla_de_esporas", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "Esporas pálidas bajan de los troncos y acortan la vista hasta la cadena." },
       { "id": "cadena_tensa", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "La cadena de hierro vibra con un tirón seco: alguien bajó hacia la Bóveda hace minutos." },
-      { "id": "paso_cortado_por_agua", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "El agua tapa el sendero bajo; solo quedan la pasarela alta o convencer a Lucho de mostrar su atajo." },
+      { "id": "paso_cortado_por_agua", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "El agua tapa el sendero bajo; solo quedan la pasarela alta o convencer al mensajero de mostrar su atajo." },
       { "id": "reina_en_boveda_inundada", "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "cue": "Dos exploradores druidas asoman tras la reja con lanzas bajas, todavía dispuestos a hablar si nadie ataca." },
       { "id": "colapso_de_la_brecha", "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "cue": "El arco chispea y parte una losa del borde; el cierre de la brecha ya no admite demoras." },
       { "id": "tronco_atravesado", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "Un tronco caído atasca el desagüe lateral y empuja el agua hacia los escalones." },

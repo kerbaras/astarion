@@ -466,7 +466,7 @@ export class MultiplayerGame {
         const state = replay(this.#store.read());
         const scene = projectScene(state, this.id);
         const opening = scene
-          ? `${scene.name}. ${tableKnowledge(state, this.id).visibleText(scene.sensoryFrame ?? "")} ¿Qué hacen ahora?`
+          ? `${scene.name}. ${tableKnowledge(state, this.id).authoredText(scene.sensoryFrame ?? "")} ¿Qué hacen ahora?`
           : "La aventura comienza. ¿Qué hacen?";
         this.#say("dm", opening);
       } else {
@@ -515,7 +515,7 @@ export class MultiplayerGame {
       ...(this.#runtimeVersion === 2 && { runtime: 2 as const, settling: this.#journal?.readyAt !== undefined }),
       exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
         : this.#runtimeVersion === 2
-          ? (scene ? `${scene.name}: ${tableKnowledge(state, this.id).visibleText(scene.sensoryFrame ?? "")}` : null)
+          ? (scene ? `${scene.name}: ${tableKnowledge(state, this.id).authoredText(scene.sensoryFrame ?? "")}` : null)
           : explorationText(explorationContext(this.#dm!.campaign, state, this.id, true)),
     };
   }
