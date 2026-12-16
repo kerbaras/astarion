@@ -978,7 +978,7 @@ export function declarationContains(text: string, span: string): boolean {
   return Boolean(words) && ` ${declarationWords(text)} `.includes(` ${words} `);
 }
 
-type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string };
+type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string; featurePrefixOnly?: boolean };
 const declarationSeparator = /[.!;…\n]+/u;
 
 function declarationObject(object: string): string {
@@ -1014,9 +1014,10 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
     if (matches.length === 1) {
       const { feature, transition } = matches[0];
       const object = declarationObject(target);
+      const featurePrefixOnly = target !== declarationWords(transition.action).split(" ").slice(1).join(" ");
       declarations.push(transition.requiresCheck
-        ? { span, object, kind: "check", id: transition.requiresCheck }
-        : { span, object, kind: "interact", id: transition.id, featureId: feature.id });
+        ? { span, object, kind: "check", id: transition.requiresCheck, featurePrefixOnly }
+        : { span, object, kind: "interact", id: transition.id, featureId: feature.id, featurePrefixOnly });
     }
   }
   return declarations;
@@ -1073,10 +1074,11 @@ function declaredActionProblem(
   for (const { seat, actions, carriedOver } of declarations) {
     if (retracting.has(seat) || (carriedOver && freshActors.has(seat))) continue;
     for (const action of actions) {
-      const matches = (intent: TurnPlanIntent) => intent.actor === seat && intent.kind === action.kind && (
-        intent.kind === "skill" ? intent.abilityId === action.id
+      const matches = (intent: TurnPlanIntent) => intent.actor === seat && (
+        (action.featurePrefixOnly && intent.kind === "improvise" && declarationWords(intent.span) === declarationWords(action.span))
+        || (intent.kind === action.kind && (intent.kind === "skill" ? intent.abilityId === action.id
           : intent.kind === "check" ? intent.checkId === action.id
-            : intent.featureId === action.featureId && intent.transitionId === action.id);
+            : intent.featureId === action.featureId && intent.transitionId === action.id)));
       if (!intents.some(matches) && !(clarification?.seat === seat && clarification.options.some(({ intent }) => matches(intent)))) {
         return `${seat} declaró «${action.span.trim()}». Incluí su intent ${action.kind} (${action.id}), sin sustituirlo por otro paso.`;
       }

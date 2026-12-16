@@ -594,6 +594,39 @@ test("runtime 2 resolves an improvised rope throw and hiding without changing au
   assert.match(facts, /Esconderse.*fallo/iu);
 });
 
+test("a feature action prefix does not override a literal rope throw, but securing the walkway still uses the transition", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.npcs.find(({ id }) => id === "guard")!.name = "Lucho";
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "walkway", name: "Pasarela", initialState: "loose", states: ["loose", "secured"],
+    transitions: [{ id: "atar_cuerda", from: "loose", to: "secured", action: "Atar la soga" }],
+  });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const draft = (turn: number, text: string, intent: Omit<TurnPlanIntent, "id" | "actor" | "span">) => {
+    const events = store.read();
+    return planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+          intents: [{ id: "rope", actor: "ana", span: text, ...intent }],
+        } }] };
+      },
+    }, { runId: ctx.sessionId, turn, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
+  };
+  const improvisation = { kind: "improvise", targetId: "guard", improvisation: {
+    id: "tirar_soga", name: "Atar la soga y tirársela a Lucho", target: "any", roll: "check", stat: "AGI", difficulty: "media",
+  } } as const;
+  const throwPlan = await draft(1, "Ato la soga y se la tiro a Lucho", improvisation);
+  assert.equal(executeTurnPlan(throwPlan, store, ctx, { manualRolls: false }).results[0].status, "applied");
+  const walkway = () => projectScene(replay(store.read(), "pinned"), ctx.sessionId)?.features.get("walkway")?.state;
+  assert.equal(walkway(), "loose");
+  await assert.rejects(draft(2, "Ato la soga", improvisation), /ana declaró.*atar_cuerda/u);
+  const securePlan = await draft(2, "aseguro una soga en la pasarela", {
+    kind: "interact", featureId: "walkway", transitionId: "atar_cuerda",
+  });
+  assert.equal(executeTurnPlan(securePlan, store, ctx).results[0].status, "applied");
+  assert.equal(walkway(), "secured");
+});
+
 test("an improvised action without stakes can address a present NPC without rolling or opening combat", (t) => {
   const { store, ctx } = setupStore(t);
   const span = "Le tiro la soga al sereno";
