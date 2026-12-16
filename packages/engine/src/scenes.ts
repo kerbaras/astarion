@@ -32,6 +32,7 @@ type SceneState = {
   consequences: Consequence[];
   pressureCues: { moveId: string; cue: string; triggeredBy: Provenance }[];
   progressSeq: number;
+  sessionProgress: Map<string, number>;
 };
 
 export type SceneWorld = {
@@ -68,6 +69,7 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
       consequences: [],
       pressureCues: [],
       progressSeq: 0,
+      sessionProgress: new Map(),
     }])),
     npcs: new Map(kit.npcs.map((npc) => [npc.id, { ...npc, disposition: "neutral", utterances: [] }])),
     clues: new Map(kit.clues.map((clue) => [clue.id, { definition: clue, discoveries: [] }])),
@@ -169,9 +171,12 @@ export function resolveNpcDialogue(
 }
 
 function recordDiscovery(records: Discovery[], discovery: Discovery, scene: SceneState) {
-  const revealed = new Set(records.filter(({ sceneId }) => sceneId === discovery.sceneId)
+  const revealed = new Set(records.filter(({ sceneId, sessionId }) =>
+    sceneId === discovery.sceneId && sessionId === discovery.sessionId)
     .flatMap(({ recipients }) => recipients));
-  if (discovery.recipients.some((id) => !revealed.has(id))) scene.progressSeq = discovery.seq;
+  if (discovery.recipients.some((id) => !revealed.has(id))) {
+    scene.sessionProgress.set(discovery.sessionId, discovery.seq);
+  }
   records.push(discovery);
 }
 

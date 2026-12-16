@@ -506,7 +506,7 @@ function directorFixture() {
     { id: "approach", kind: "advance_clock", clockId: "alarm" },
   ];
   const log = new SqliteCanonLog(":memory:");
-  const record = (command: Command) => log.record(command, context);
+  const record = (command: Command, eventContext = context) => log.record(command, eventContext);
   return {
     log,
     start: () => {
@@ -576,6 +576,26 @@ test("Director pause, real progress and spotlight decline survive replay without
   assert.equal(scene().clocks.get("alarm")?.progress, 1);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(log.read()))), log.project());
   assert.equal(log.project().sessions.get(context.sessionId)?.combat, undefined);
+});
+
+test("Director counts first clue disclosure per session, even for the same seat", (t) => {
+  const { log, start, record } = directorFixture();
+  t.after(() => log.close());
+  start();
+  const second = { ...context, sessionId: "second" };
+  const reveal: Command = { type: "reveal_clue", sceneId: "yard", cause, clueId: "latch",
+    sourceId: "door", method: "inspect", recipients: ["ana"] };
+  const turn = (id: number) => record({ type: "complete_exploration_turn", sceneId: "yard", turn: id,
+    seatIds: ["ana"], actedIds: ["ana"], passedIds: [] }, second);
+  record(reveal);
+  record({ type: "enter_scene", sceneId: "yard", cause }, second);
+  assert.equal(projectScene(log.project(), second.sessionId)?.clues.size, 0);
+  assert.equal(turn(1).rng.length, 0);
+  record(reveal, second);
+  assert.equal(projectScene(log.project(), second.sessionId)?.clues.size, 1);
+  assert.equal(turn(2).rng.length, 0);
+  assert.equal(turn(3).rng.length, 0);
+  assert.equal(turn(4).rng.length, 1);
 });
 
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {

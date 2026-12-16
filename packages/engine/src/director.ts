@@ -39,7 +39,7 @@ function planTurn(state: Projection, sessionId: string, turn: Omit<Turn, "type">
   }
 
   const prior = director.scenes.get(sceneId);
-  const progress = scene.progressSeq > (prior?.lastTurnSeq ?? 0);
+  const progress = Math.max(scene.progressSeq, scene.sessionProgress.get(sessionId) ?? 0) > (prior?.lastTurnSeq ?? 0);
   const engaged = actedIds.length > 0;
   const tick = !director.paused && engaged;
   const stalled = progress ? 0 : (prior?.stalled ?? 0) + Number(tick);
