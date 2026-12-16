@@ -1898,6 +1898,23 @@ test("a status report keeps the grounded mana and the location but not contradic
   assert.deepEqual(log.read(), events);
 });
 
+test("status reports omit resource restatements and spell costs regardless of number placement", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, 17, true);
+  const events = log.read();
+  const [{ mp, maxMp }] = d20Canon(log.project(), events, context.sessionId, d20Campaign).party;
+  const brain = new Script([
+    call("report_status", { heroId: "ana", fields: ["mp", "spells"], target: { id: "queen", detail: "hp" } }),
+    say("tu maná actual es 99. la vida de [[queen]] es 99. curar cuesta nueve. con ventaja tirás 2 dados."),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná tengo, cuánto cuesta Curar, cuánta vida le queda a la Reina y cómo se tira con ventaja?" });
+  assert.match(narration, new RegExp(`Tenés ${mp} de ${maxMp} puntos de maná\\.`, "u"));
+  assert.match(narration, /Curar \(1 punto de maná\)/u);
+  assert.match(narration, /Reina Druida tiene 17 de \d+ puntos de vida\. Con ventaja tirás 2 dados\./u);
+  assert.doesNotMatch(narration, /99|cuesta nueve/u);
+  assert.deepEqual(log.read(), events);
+});
+
 test("a mana report preserves a separate numeric answer about advantage", async () => {
   using log = queenAtRange();
   const events = log.read();

@@ -683,6 +683,7 @@ export class DmAgent {
     let lookedUpCanon = false;
     let proposedAction = false;
     const reportedResources = new Map<string, Set<"hp" | "mp">>();
+    const reportedSpells = new Set<string>();
     const recordReportedResource = (id: string, field: "hp" | "mp") => {
       const fields = reportedResources.get(id) ?? new Set();
       fields.add(field);
@@ -710,6 +711,7 @@ export class DmAgent {
       if (rendered.hp) recordReportedResource(heroId, "hp");
       if (rendered.mp) recordReportedResource(heroId, "mp");
       if (rendered.enemyHpId) recordReportedResource(rendered.enemyHpId, "hp");
+      for (const spell of rendered.spells) reportedSpells.add(spell);
       reports.set(heroId, answers);
       return { ok: true, value: "La mesa ya entrega la respuesta registrada. No la narres. Si también hay una acción declarada, resolvela." };
     });
@@ -895,7 +897,7 @@ export class DmAgent {
       ? new Set([...sharedActors].filter((id) => !openingRefusals.has(id) || hasOtherOutcome(id))) : sharedActors;
     const rejections = new Map<string, string>();
     const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
-      if (reportedResources.size) text = filterReportedValues(text, reportedResources, addressedHeroId);
+      if (reportedResources.size || reportedSpells.size) text = filterReportedValues(text, reportedResources, reportedSpells, addressedHeroId);
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
       if (d20 && (!narratesCombat() || opening) && announcesCombatOpening(draft)) {
         return { error: opening

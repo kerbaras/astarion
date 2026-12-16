@@ -71,36 +71,43 @@ function describeEnemy({ hero, combat }: StatusView, target: NonNullable<z.infer
 
 export function renderStatus(view: StatusView, { fields, target }: z.infer<typeof statusReportSchema>, shared: boolean) {
   const { hero } = view;
+  const known = fields?.includes("spells") ? hero.jobSkills.map((id) => JOB_SKILLS[id]).filter(Boolean) : [];
   const answers = [...new Set(fields)].map((field) => {
     switch (field) {
       case "hp": return `Tenés ${maxPoints(hero.hp, hero.maxHp, "vida")}.`;
       case "mp": return `Tenés ${maxPoints(hero.mp, hero.maxMp, "maná")}.`;
       case "items": return describeInventory(view);
-      case "spells": {
-        const known = hero.jobSkills.map((id) => JOB_SKILLS[id]).filter(Boolean);
-        return known.length ? `Conocés estas habilidades: ${list.format(known.map(({ name, mpCost }) =>
+      case "spells": return known.length ? `Conocés estas habilidades: ${list.format(known.map(({ name, mpCost }) =>
           `${name} (${mpCost} ${mpCost === 1 ? "punto" : "puntos"} de maná)`))}.` : "No tenés habilidades de profesión anotadas.";
-      }
     }
   });
   const enemy = target && describeEnemy(view, target);
   if (enemy) answers.push(enemy.text);
   if (shared && answers.length) answers[0] = `${hero.name}, ${answers[0][0].toLowerCase()}${answers[0].slice(1)}`;
-  return { text: answers.join(" "), hp: fields?.includes("hp"), mp: fields?.includes("mp"), enemyHpId: enemy?.enemyHpId };
+  return { text: answers.join(" "), hp: fields?.includes("hp"), mp: fields?.includes("mp"),
+    enemyHpId: enemy?.enemyHpId, spells: known.map(({ name }) => name) };
 }
 
-const resourceValue = /(?<!\p{L})(?:\p{N}+|cero|un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)(?:\s*(?:de|\/)\s*\p{N}+)?\s*(?:puntos?\s+de\s+)?(man[aá]|mp|pm|vida|salud|hp|pv)(?!\p{L})/giu;
+const resource = /\b(mana|mp|pm|vida|salud|hp|pv)\b/gu;
+const spellCost = /\b(?:mana|mp|pm|cuest\p{L}*|cost\p{L}*|gast\p{L}*|consum\p{L}*|precio)\b/u;
+const fold = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 
-export function filterReportedValues(text: string, reported: ReadonlyMap<string, ReadonlySet<"hp" | "mp">>, addressedId?: string) {
+export function filterReportedValues(
+  text: string, reported: ReadonlyMap<string, ReadonlySet<"hp" | "mp">>, spells: ReadonlySet<string>, addressedId?: string,
+) {
+  const spellNames = [...spells].map((name) => new RegExp(`\\b${fold(name).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}\\b`, "u"));
   const sentences = text.split(/(?<=[.!?…])\s+|\n+/u);
   const kept = sentences.filter((sentence) => {
-    const refs = [...sentence.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].reverse();
-    const claims = sentence.replace(/\[\[[a-z][a-z0-9_-]*\]\]/gu, (ref) => " ".repeat(ref.length)).matchAll(resourceValue);
-    return ![...claims].some((claim) => {
-      const prefix = sentence.slice(0, claim.index);
-      if (/\b(?:cuest[aá]n?|gast[aá](?:s|n|ste)?|consum[ei](?:s|n|ste)?|recuper[aá](?:s|n|ste)?)\s*$/iu.test(prefix)) return false;
-      const field = /^(?:man[aá]|mp|pm)$/iu.test(claim[1]) ? "mp" : "hp";
-      const subject = refs.find(({ index }) => index < claim.index)?.[1] ?? addressedId;
+    const line = fold(sentence);
+    if (spellCost.test(line) && spellNames.some((name) => name.test(line))) return false;
+    const refs = [...line.matchAll(/\[\[([a-z][a-z0-9_-]*)\]\]/gu)].reverse();
+    const prose = line.replace(/\[\[[a-z][a-z0-9_-]*\]\]/gu, (ref) => " ".repeat(ref.length));
+    return ![...prose.matchAll(resource)].some((claim) => {
+      const before = line.slice(0, claim.index);
+      const after = line.slice(claim.index + claim[0].length);
+      const owner = /^\s+de\s+(?:(?:la|el)\s+)?\[\[([a-z][a-z0-9_-]*)\]\]/u.exec(after)?.[1];
+      const subject = owner ?? (/\btu\s+$/u.test(before) ? addressedId : refs.find(({ index }) => index < claim.index)?.[1] ?? addressedId);
+      const field = /^(?:mana|mp|pm)$/u.test(claim[1]) ? "mp" : "hp";
       return Boolean(subject && reported.get(subject)?.has(field));
     });
   });
