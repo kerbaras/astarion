@@ -158,7 +158,7 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
     ambience: outcome.motifs[0] ? { motifId: outcome.motifs[0].id, text: `${outcome.motifs[0].text}, lenta.` } : null,
     beats: outcome.beats.map((beat) => ({
       ref: beat.ref,
-      text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : "La escena responde sin apuro.",
+      text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.requiredText ?? "La escena responde sin apuro.",
     })),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
     invitation: outcome.invitation ? "¿Qué hacen ahora?" : null,
@@ -222,6 +222,7 @@ test("outcome check rejects missing, reordered, invented-number, invented-dialog
   assert.ok(broken((d) => { d.beats.reverse(); }).length, "wrong order");
   assert.ok(broken((d) => { d.beats.push({ ...d.beats[0] }); }).length, "duplicate outcome");
   assert.ok(broken((d) => { d.beats[0].text = "Bea enciende el farol y gana 7 de vida."; }).length, "invented number");
+  assert.match(broken((d) => { d.beats[0].text = "La escena responde sin apuro."; }).join(), /falta el resultado confirmado: Encender el farol/);
   assert.ok(broken((d) => { d.beats[0].text = "El farol prende. «Pasen», dice alguien."; }).length, "dialogue outside an utterance");
   assert.ok(broken((d) => { d.beats[1].text = "Ilse asiente en silencio."; }).length, "utterance without voice");
   assert.ok(broken((d) => { d.beats[3].text = "La Reina Ceniza bloquea el paso."; }).length, "hidden NPC");
@@ -404,6 +405,113 @@ test("a stakes check calls its roll aloud and tells every committed clock tick, 
   assert.match(rolls[0], /^Ana · Prueba de PER: 1d20: \d+.* = \d+ vs CD 40 → fallo · gana Inspiración$/);
   assert.match(rolls[1], /^Bea · Prueba de PER: 1d20: \d+.* = \d+ vs CD 1 → éxito$/);
   assert.match(rolls[2], /^Ana · Prueba de PER: 2d20: \d+, \d+ \(ventaja; queda \d+\).* = \d+ vs CD 1 → éxito · Ventaja por Inspiración$/);
+});
+
+test("committed payoff: a repeatable check tells its Feature result, not just the attempt", async (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  const { execution } = play(store, ctx, 1, [
+    { id: "t1", kind: "check", actor: "ana", span: "Trepar hasta el farol", checkId: "trepar" },
+  ]);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  assert.equal(state.sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  const { model } = narratorReturning(new Error("provider down"));
+  const narration = await narrateTurnOutcome(model, { events, state, sessionId: ctx.sessionId, execution });
+  assert.match(narration.text, /Encender el farol.*Farol del patio/);
+});
+
+test("committed payoff: the natural 20 tells both Feature transitions, including disarming the tile", async (t) => {
+  const campaign = checkKit();
+  const yard = campaign.kit.topologies[0].scenes[0];
+  yard.features.push({
+    id: "baldosa", name: "Baldosa del Umbral", initialState: "oculta", states: ["oculta", "encontrada", "desactivada"],
+    transitions: [
+      { id: "encontrar", from: "oculta", to: "encontrada", action: "Ubicar el pasador bajo la baldosa" },
+      { id: "desactivar", from: "encontrada", to: "desactivada", action: "Calzar el pasador para dejar muda la campana" },
+    ],
+  });
+  yard.checks!.push({
+    ...yard.checks![2], id: "buscar_baldosa", target: { type: "feature", featureId: "baldosa" },
+    reason: "Revisar el umbral", success: [{ type: "feature", featureId: "baldosa", transitionId: "encontrar" }],
+    natural20: [{ type: "feature", featureId: "baldosa", transitionId: "desactivar" }],
+  });
+  const { store, ctx } = setup(t, campaign);
+  const turn = plan(store, 1, [{ id: "b1", kind: "check", actor: "ana", span: "Reviso el umbral", checkId: "buscar_baldosa" }]);
+  const first = executeTurnPlan(turn, store, ctx, { manualRolls: true });
+  assert.ok(first.pendingRoll);
+  const execution = executeTurnPlan(turn, store, ctx, {
+    manualRolls: true, existingResults: first.results,
+    resumedRoll: { rollId: first.pendingRoll.rollId, answer: { faces: [20] } },
+  });
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  assert.equal(state.sceneWorld?.scenes.get("yard")?.features.get("baldosa")?.state, "desactivada");
+  const { model } = narratorReturning(new Error("provider down"));
+  const narration = await narrateTurnOutcome(model, { events, state, sessionId: ctx.sessionId, execution });
+  assert.match(narration.text, /Ubicar el pasador bajo la baldosa.*Calzar el pasador para dejar muda la campana/);
+});
+
+test("committed payoff: a Director clock fill tells its complication once, on the filling turn", async (t) => {
+  const campaign = checkKit();
+  const yard = campaign.kit.topologies[0].scenes[0];
+  yard.pressureAfterTurns = 1;
+  yard.pressureMoves = [
+    { id: "ronda", kind: "advance_clock", clockId: "crecida", cue: "El oleaje golpea la reja" },
+    { id: "luz", kind: "advance_clock", clockId: "crecida", cue: "El farol tiembla" },
+  ];
+  const { store, ctx } = setup(t, campaign);
+  const narrate = async (turn: number) => {
+    const director = store.record({
+      type: "complete_exploration_turn", sceneId: "yard", turn, seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [],
+    }, ctx);
+    const events = store.read();
+    const state = replay(events, d20Ruleset);
+    const execution = { plan: plan(store, turn, []), results: [], committedSeqs: [], directorSeqs: [director.seq] };
+    const { model } = narratorReturning(new Error("provider down"));
+    const { text } = await narrateTurnOutcome(model, { events, state, sessionId: ctx.sessionId, execution });
+    return { text, filledOnTurn: state.sceneWorld?.scenes.get("yard")?.clocks.get("crecida")?.filledBy?.seq === director.seq };
+  };
+  const before = await narrate(1);
+  const filled = await narrate(2);
+  const after = await narrate(3);
+  assert.deepEqual([before.filledOnTurn, filled.filledOnTurn, after.filledOnTurn], [false, true, false]);
+  assert.doesNotMatch(before.text, /El agua desborda el patio/);
+  assert.equal(filled.text.match(/El agua desborda el patio/g)?.length, 1, filled.text);
+  assert.doesNotMatch(after.text, /El agua desborda el patio/);
+});
+
+test("committed payoff: a check's clue fact is narrated that turn to the seats who learned it only", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-payoff-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const model: DmModel = {
+    async generate(_system, _messages, tools): Promise<Reply> {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
+      return { calls: [{
+        id: "plan", name: "submit_turn_plan",
+        args: { intents: [{ id: "m1", kind: "check", actor: "hero_1", span: "Reviso la puerta", checkId: "mirar" }] },
+      }] };
+    },
+  };
+  const audit: Record<string, unknown>[] = [];
+  const game = new MultiplayerGame(model, "payoff", join(dir, "game.sqlite"), (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: checkKit(),
+  });
+  t.after(() => game.close());
+  const ana = game.join("Ana", "guerrero", "femenino");
+  const bea = game.join("Bea", "sanador", "femenino");
+  game.submit(ana.token, 1, "Reviso la puerta");
+  game.submit(bea.token, 1, "Espero");
+  for (let i = 0; i < 200 && game.state(0, 0, 0, null).turn < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  const finder = game.playerState(0, 0, 0, ana.token);
+  const other = game.playerState(0, 0, 0, bea.token);
+  assert.equal(finder.turn, 2);
+  const fact = "Una carta sellada explica cómo contener la crecida";
+  assert.ok(finder.panels.scene?.clues.includes(fact));
+  assert.ok(!other.panels.scene?.clues.includes(fact));
+  assert.ok(finder.narration.some(({ turn, kind, text }) => turn === 1 && kind === "dm" && text.includes(fact)));
+  assert.ok(!other.narration.some(({ text }) => text.includes(fact)));
+  assert.doesNotMatch(JSON.stringify(audit), /Una carta sellada/);
+  assert.equal(other.cursor, finder.cursor, "private narration does not desynchronize polling cursors");
 });
 
 test("refusals are told once per cause, in the fiction, after what changed", (t) => {

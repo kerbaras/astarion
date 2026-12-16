@@ -23,7 +23,9 @@ export type OutcomeBeat = {
   disclosures?: string[];
   alternatives?: string[];
   frame?: string;
+  requiredText?: string;
 };
+export type PrivatePayoff = { text: string; recipients: readonly string[] };
 /** The sealed, audience-safe result of one turn: the only thing the narrator may render. */
 export type SceneOutcome = {
   scene: { name: string; question: string; frame?: string } | null;
@@ -34,13 +36,17 @@ export type SceneOutcome = {
   callbacks: Pick<OutcomeBeat, "ref" | "fact" | "settled">[];
   invitation: { question: string; choices: string[] } | null;
 };
-export type Narration = { text: string; motifIds: string[]; fallback: boolean };
+export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[] };
 
 const OFFERED_MOTIFS = 3;
 const OFFERED_CALLBACKS = 3;
 const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 const numbersIn = (text: string) => [...text.matchAll(/\d+/gu)].map(([n]) => Number(n));
 const sentence = (text: string) => /[.!?»]$/u.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+const listed = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} y ${items.at(-1)}` : items[0] ?? "";
+const eventBeat = (fact: string, extra: Partial<OutcomeBeat> = {}) => ({
+  kind: "event" as const, fact: sentence(fact), numbers: numbersIn(fact), ...extra,
+});
 
 function names(state: Projection, sessionId: string) {
   const sheets = projectCharacterSheets(state);
@@ -60,15 +66,46 @@ function engineNumbers(value: unknown, out: number[] = []): number[] {
   return out;
 }
 
+function featurePayoff(state: Projection, sceneId: string, featureId: string, transitionId: string, actor: string) {
+  const feature = state.sceneWorld?.scenes.get(sceneId)?.definition.features.find(({ id }) => id === featureId);
+  const transition = feature?.transitions?.find(({ id }) => id === transitionId);
+  return feature && transition && eventBeat(`${actor} concreta la maniobra: ${transition.action} (${feature.name})`, {
+    requiredText: transition.action,
+  });
+}
+
+function cluePayoff(state: Projection, event: CanonEvent, clueId: string, privatePayoffs?: PrivatePayoff[]) {
+  const clue = state.sceneWorld?.clues.get(clueId);
+  if (!clue) return undefined;
+  const discoveries = clue.discoveries.filter(({ seq, sessionId }) => seq <= event.seq && sessionId === event.sessionId);
+  const recipients = [...new Set(discoveries.filter(({ seq }) => seq === event.seq).flatMap((entry) => entry.recipients))];
+  if (!recipients.length) return undefined;
+  const known = new Set(discoveries.flatMap((entry) => entry.recipients));
+  const { fact } = clue.definition;
+  if ([...state.party.keys()].every((id) => known.has(id))) {
+    return eventBeat(`Descubren: ${fact}`, { requiredText: fact });
+  }
+  privatePayoffs?.push({ text: sentence(`Descubrís: ${fact}`), recipients });
+  const finders = listed(recipients.map(names(state, event.sessionId)));
+  return eventBeat(`${finders} ${recipients.length > 1 ? "se guardan" : "se guarda"} una pista`);
+}
+
+function complicationBeats(state: Projection, event: CanonEvent, sceneId: string) {
+  return (state.sceneWorld?.scenes.get(sceneId)?.consequences ?? [])
+    .filter(({ triggeredBy }) => triggeredBy.seq === event.seq && triggeredBy.sessionId === event.sessionId)
+    .map(({ cue }) => eventBeat(cue, { requiredText: cue }));
+}
+
 /** Renders one committed canon event as a fact the table may hear, or nothing when it is not material. */
-function describe(event: CanonEvent, state: Projection, sessionId: string, mode: "live" | "recall" = "live"): Omit<OutcomeBeat, "ref"> | undefined {
+function describe(event: CanonEvent, state: Projection, sessionId: string, mode: "live" | "recall",
+  privatePayoffs?: PrivatePayoff[]): Omit<OutcomeBeat, "ref"> | undefined {
   const world = state.sceneWorld;
   const nameOf = names(state, sessionId);
   const party = [...state.party.keys()];
   const heardByAll = (recipients: readonly string[]) => party.every((id) => recipients.includes(id));
   const sceneDef = (id: string) => world?.scenes.get(id)?.definition;
   const clueFact = (id: string) => world?.clues.get(id)?.definition.fact;
-  const beat = (fact: string, extra: Partial<OutcomeBeat> = {}) => ({ kind: "event" as const, fact: sentence(fact), numbers: numbersIn(fact), ...extra });
+  const beat = eventBeat;
   switch (event.type) {
     case "npc_utterance": {
       const npc = world?.npcs.get(event.payload.npcId);
@@ -101,15 +138,11 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       };
     }
     case "clue_revealed": {
-      const fact = clueFact(event.payload.clueId);
-      if (!fact || !heardByAll(event.payload.recipients)) return undefined;
-      return beat(`Descubren: ${fact}`);
+      return cluePayoff(state, event, event.payload.clueId, privatePayoffs);
     }
     case "feature_transitioned": {
-      const feature = sceneDef(event.payload.sceneId)?.features.find(({ id }) => id === event.payload.featureId);
-      const transition = feature?.transitions?.find(({ id }) => id === event.payload.transitionId);
-      if (!feature || !transition) return undefined;
-      return beat(`${nameOf(event.payload.actorId ?? event.payload.cause.sourceId)}: ${transition.action} (${feature.name})`);
+      const { sceneId, featureId, transitionId, actorId, cause } = event.payload;
+      return featurePayoff(state, sceneId, featureId, transitionId, nameOf(actorId ?? cause.sourceId));
     }
     case "scene_traveled":
     case "scene_entered": {
@@ -150,7 +183,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const outcome = event.payload.outcome as Record<string, unknown>;
       let fact: string | undefined;
       if (outcome.kind === "stakes_check_resolved") {
-        fact = stakesCheckFacts(event, state, sessionId).join(" ");
+        fact = stakesCheckBeats(event, state, sessionId).map(({ fact }) => fact).join(" ");
       } else if (outcome.kind === "initiative_rolled") {
         const entries = outcome.entries as { id: string; total: number }[];
         fact = `Comienza el combate. Iniciativa: ${entries.map(({ id, total }) => `${nameOf(id)} ${total}`).join(", ")}`;
@@ -168,32 +201,44 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
   }
 }
 
-const listed = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} y ${items.at(-1)}` : items[0] ?? "";
-
 /** An authored check called aloud, then every consequence the engine committed with it, one fact per change. */
-function stakesCheckFacts(event: Extract<CanonEvent, { type: "rule_resolved" }>, state: Projection, sessionId: string): string[] {
+function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>, state: Projection, sessionId: string,
+  privatePayoffs?: PrivatePayoff[]): Omit<OutcomeBeat, "ref">[] {
   const outcome = event.payload.outcome as unknown as StakesCheckOutcome;
   const world = state.sceneWorld;
   const nameOf = names(state, sessionId);
   const actor = nameOf(outcome.actorId);
   const { sceneId } = event.payload.args as { sceneId: string };
   const clocks = world?.scenes.get(sceneId)?.definition.clocks ?? [];
-  const heardByAll = [...state.party.keys()].every((id) => outcome.participants.includes(id));
-  const finders = listed(outcome.participants.map(nameOf));
-  const consequences = (outcome.effects as { type: string; clockId?: string; clueId?: string }[]).flatMap((edge) => {
-    const clock = edge.type === "clock" ? clocks.find(({ id }) => id === edge.clockId) : undefined;
-    const clue = edge.type === "clue" && edge.clueId ? world?.clues.get(edge.clueId)?.definition.fact : undefined;
-    if (clock) return [`${clock.name} avanza: ${clock.signal}`];
-    if (!clue) return [];
-    return [heardByAll ? `Descubren: ${clue}` : `${finders} ${outcome.participants.length > 1 ? "se guardan" : "se guarda"} una pista`];
+  const effects = outcome.effects.flatMap((edge) => {
+    switch (edge.type) {
+      case "feature": {
+        const payoff = featurePayoff(state, sceneId, edge.featureId, edge.transitionId, actor);
+        return payoff ? [payoff] : [];
+      }
+      case "clue": {
+        const payoff = cluePayoff(state, event, edge.clueId, privatePayoffs);
+        return payoff ? [payoff] : [];
+      }
+      case "clock": {
+        const clock = clocks.find(({ id }) => id === edge.clockId);
+        return clock ? [eventBeat(`${clock.name} avanza: ${clock.signal}`)] : [];
+      }
+      case "npc": {
+        const npc = world?.npcs.get(edge.npcId);
+        return npc ? [eventBeat(`${npc.name} queda ${edge.disposition === DEFEATED ? "fuera de combate" : `en actitud ${edge.disposition}`}`)] : [];
+      }
+    }
   });
   const inspired = event.payload.inspiration ? ", con Ventaja por Inspiración" : "";
+  const critical = outcome.criticalSuccess ? ", con un 20 natural" : "";
+  const roll = `${actor} ${outcome.success ? "logra" : "no logra"}: ${outcome.reason} (${outcome.total} contra CD ${outcome.dc}${inspired}${critical})`;
   return [
-    `${actor} ${outcome.success ? "logra" : "no logra"}: ${outcome.reason} (${outcome.total} contra CD ${outcome.dc}${inspired})`,
-    ...consequences,
-    ...outcome.complicationIds.flatMap((id) => world?.complications.get(id)?.cue ?? []),
-    ...outcome.inspirationGranted ? [`${actor} gana Inspiración`] : [],
-  ].map(sentence);
+    eventBeat(roll, { numbers: [...new Set([...numbersIn(roll), ...engineNumbers(event.payload.outcome)])] }),
+    ...effects,
+    ...complicationBeats(state, event, sceneId),
+    ...outcome.inspirationGranted ? [eventBeat(`${actor} gana Inspiración`)] : [],
+  ];
 }
 
 /** How the party reached the terminal scene and whether that settles the run's objective, from committed canon only. */
@@ -302,15 +347,18 @@ function callbackCandidates(events: readonly CanonEvent[], state: Projection, se
 }
 
 /** The beats one committed event owes the table: an authored check is called aloud, then each consequence gets its own beat. */
-function tell(event: CanonEvent, state: Projection, sessionId: string): OutcomeBeat[] {
+function tell(event: CanonEvent, state: Projection, sessionId: string, privatePayoffs?: PrivatePayoff[]): OutcomeBeat[] {
+  let beats: Omit<OutcomeBeat, "ref">[];
   if (event.type === "rule_resolved" && (event.payload.outcome as { kind?: string }).kind === "stakes_check_resolved") {
-    return stakesCheckFacts(event, state, sessionId).map((fact, index) => ({
-      ref: index ? `e${event.seq}.${index}` : `e${event.seq}`, kind: "event", fact,
-      numbers: index ? numbersIn(fact) : [...new Set([...numbersIn(fact), ...engineNumbers(event.payload.outcome)])],
-    }));
+    beats = stakesCheckBeats(event, state, sessionId, privatePayoffs);
+  } else {
+    const beat = describe(event, state, sessionId, "live", privatePayoffs);
+    beats = beat ? [beat] : [];
+    if (event.type === "clock_advanced" || event.type === "exploration_turn_completed") {
+      beats.push(...complicationBeats(state, event, event.payload.sceneId));
+    }
   }
-  const beat = describe(event, state, sessionId);
-  return beat ? [{ ref: `e${event.seq}`, ...beat }] : [];
+  return beats.map((beat, index) => ({ ...beat, ref: index ? `e${event.seq}.${index}` : `e${event.seq}` }));
 }
 
 const REFUSALS: Record<IntentRejection["code"], string> = {
@@ -349,8 +397,9 @@ export function buildSceneOutcome(params: {
   sessionId: string;
   execution: PlanExecutionResult;
   delivered: readonly string[];
+  privatePayoffs?: PrivatePayoff[];
 }): SceneOutcome {
-  const { events, state, sessionId, execution, delivered } = params;
+  const { events, state, sessionId, execution, delivered, privatePayoffs } = params;
   const bySeq = new Map(events.map((event) => [event.seq, event]));
   const nameOf = names(state, sessionId);
   const beats: OutcomeBeat[] = [];
@@ -386,7 +435,7 @@ export function buildSceneOutcome(params: {
     const before = beats.length;
     for (const seq of result.eventSeqs) {
       const event = bySeq.get(seq);
-      if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId));
+      if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs));
       told.add(seq);
     }
     if (beats.length === before && result.summary) {
@@ -395,7 +444,7 @@ export function buildSceneOutcome(params: {
   }
   for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? []]) {
     const event = bySeq.get(seq);
-    if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId));
+    if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs));
     told.add(seq);
   }
   for (const [cause, { ref, actors, alternatives }] of refusals) {
@@ -497,6 +546,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (!beat) continue;
     const invented = unsupported(text, beat.numbers);
     if (invented.length) problems.push(`${ref}: números no confirmados (${invented.join(", ")})`);
+    if (beat.requiredText && !text.toLowerCase().includes(beat.requiredText.toLowerCase())) {
+      problems.push(`${ref}: falta el resultado confirmado: ${beat.requiredText}`);
+    }
     if (beat.kind === "utterance" && !dialogueMark.test(text)) problems.push(`${ref}: falta la réplica de ${beat.npc?.name} entre «»`);
     checkSettledText(beat, text);
     if (beat.kind !== "utterance" && dialogueMark.test(text)) problems.push(`${ref}: diálogo que no figura en el outcome`);
@@ -524,6 +576,7 @@ Narrá como una gran mesa de actual play: presente, cinematográfica, sensorial,
 Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregues tiradas, daño, curación, pistas, promesas, PNJ ni cambios de estado, y no repitas mecánica que no esté en el outcome.
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
+- Si un beat trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas) dentro de la acción o consecuencia, no como diálogo. No lo reemplaces por una alusión vaga.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
 - Tiradas: si el fact trae «total contra CD», cantala como en una mesa en vivo: decí el número, si alcanza, y después qué cambió.

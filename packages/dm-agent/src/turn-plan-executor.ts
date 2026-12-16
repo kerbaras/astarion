@@ -12,7 +12,7 @@ import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, narrateSceneOutcome, withheldNames } from "./scene-outcome.js";
-import type { Narration } from "./scene-outcome.js";
+import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
   Clarification, IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
@@ -1404,7 +1404,8 @@ export async function narrateTurnOutcome(
     && execution.results.every((r) => r.kind === "query")) {
     return plain(queryParts.join(" "));
   }
-  const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [] });
+  const privatePayoffs: PrivatePayoff[] = [];
+  const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
   const narration = await narrateSceneOutcome(model, outcome, withheldNames(state, sessionId));
-  return { ...narration, text: [...queryParts, narration.text].join("\n\n") };
+  return { ...narration, text: [...queryParts, narration.text].join("\n\n"), ...(privatePayoffs.length && { privatePayoffs }) };
 }

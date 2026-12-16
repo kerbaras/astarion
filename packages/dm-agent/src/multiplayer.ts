@@ -50,7 +50,10 @@ export class GameError extends Error {
 
 export type Audit = (event: Record<string, unknown>) => void;
 /** `motifs` records delivered palette, callback and recap ids so restarts do not repeat imagery; it stays server-side. */
-type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[] };
+type Entry = {
+  cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[];
+  recipients?: readonly string[];
+};
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type TableView = ReturnType<typeof d20Canon>;
 type Recovery = { digest: string; expires: number };
@@ -424,7 +427,7 @@ export class MultiplayerGame {
   }
 
   #pollState(cursor: number, afterRoll: number, afterAction: number, state: ReturnType<typeof replay>,
-    view: TableView, events: ReturnType<SqliteCanonLog["read"]>) {
+    view: TableView, events: ReturnType<SqliteCanonLog["read"]>, playerId?: string) {
     const now = Date.now();
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
@@ -435,7 +438,8 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      cursor: this.#entries.length, narration: this.#entries.slice(cursor).map(({ motifs: _, ...entry }) => entry),
+      cursor: this.#entries.length, narration: this.#entries.slice(cursor).flatMap(({ motifs: _, recipients, ...entry }) =>
+        playerId && recipients && !recipients.includes(playerId) ? [] : [entry]),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
@@ -464,7 +468,7 @@ export class MultiplayerGame {
     const player = this.#seat(token, view.party);
     const { abilities: _abilities, ...character } = player;
     const { active, currentActor, monsters, initiative } = view.combat;
-    const poll = this.#pollState(cursor, afterRoll, afterAction, state, view, events);
+    const poll = this.#pollState(cursor, afterRoll, afterAction, state, view, events, player.id);
     const scene = poll.phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm?.campaign);
     const canAct = poll.eligible.includes(player.id) && !this.#ready(player.id)
       && (poll.deadline === null || poll.deadline > Date.now());
@@ -678,8 +682,9 @@ export class MultiplayerGame {
       : party.filter(({ hp }) => hp > 0).map(({ id }) => id);
   }
 
-  #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = []) {
-    const delivered = motifs.length ? { motifs } : {};
+  #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = [],
+    recipients?: readonly string[]) {
+    const delivered = { ...(motifs.length && { motifs }), ...(recipients && { recipients }) };
     if (this.#journal && this.#phase === "resolving") {
       const entries = this.#journal.entries;
       entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered });
@@ -687,7 +692,11 @@ export class MultiplayerGame {
     }
     const entry = { cursor: this.#entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered };
     this.#entries.push(entry);
-    this.audit({ event: "narration", gameId: this.id, ...entry });
+    this.#auditNarration(entry);
+  }
+
+  #auditNarration({ recipients, ...entry }: Entry) {
+    if (!recipients) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
   #arm(deadline = Date.now() + this.#settings.timeoutMs) {
@@ -794,7 +803,7 @@ export class MultiplayerGame {
     this.#entries.push(...entries);
     journal.recapCursor = this.#entries.length;
     this.#save();
-    for (const entry of entries) this.audit({ event: "narration", gameId: this.id, ...entry });
+    for (const entry of entries) this.#auditNarration(entry);
   }
 
   #ending({ party, sceneId, locationId, locations, npcs }:
@@ -881,6 +890,7 @@ export class MultiplayerGame {
     });
     if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn });
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds);
+    for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
     journal.outcomeNarrated = true;
   }
 
