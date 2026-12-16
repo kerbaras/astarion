@@ -1696,6 +1696,9 @@ function adjudicateAct(
     const combat = current.sessions.get(sessionId)?.combat;
     if (combat && combat.actor !== hero.id) {
       if (combat.round === 1 && turnIndex(combat, hero.id) > turnIndex(combat, combat.actor)) {
+        if (hostile && (!targetId || !current.sceneWorld?.actions.get(sessionId)?.monsters.has(targetId))) {
+          return { result: reject(intent, "invalid_target", "Ese objetivo no está en la pelea.", current, sessionId) };
+        }
         return holdForTurn(intent, hero.name, preset, [], "");
       }
       return { result: reject(intent, "invalid_timing", `No es el turno de ${hero.name}.`, current, sessionId) };

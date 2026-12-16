@@ -1816,6 +1816,22 @@ test("a held opening attack takes its hero's primary action for the rest of the 
   assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
 });
 
+test("an attack declared in the opening plan at a foe outside the fight is rejected, not held", (t) => {
+  const { store, ctx, rules } = combatTable(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Lo ataco" }, { seat: "bea", text: "Ataco al fantasma, si no, al guardia" }],
+    intents: [
+      { id: "i1", actor: "ana", span: "Lo ataco", kind: "attack", targetId: "guard" },
+      { id: "i2", actor: "bea", span: "Ataco al fantasma", kind: "attack", targetId: "ghost" },
+      { id: "i3", actor: "bea", span: "al guardia", kind: "attack", targetId: "guard" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[1].rejection?.code, "invalid_target");
+  assert.equal(execution.results[2].status, "applied", JSON.stringify(execution.results[2].rejection));
+  assert.equal(rules("act").find(({ payload }) => payload.args.actorId === "bea")?.payload.args.targetId, "guard");
+});
+
 test("a held attack that no longer fits still tells the turns that led to it", (t) => {
   const { store, ctx, play } = combatTable(t);
   const opening = play("bea", { kind: "attack", targetId: "guard" });
