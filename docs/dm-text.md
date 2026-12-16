@@ -14,7 +14,9 @@ sin herramientas. Ambos usan la API oficial de OpenAI con `OPENAI_API_KEY`;
 Sol usa Responses en el nivel estándar.
 Al elegir OpenRouter explícitamente (por ejemplo, `--provider openrouter --model openai/gpt-6.2-sol`),
 podés fijar una ruta sin fallback con `--openrouter-provider <ruta>` (por ejemplo,
-`openai/ultrafast`) o `ASTARION_OPENROUTER_PROVIDER`.
+`openai/ultrafast`) o `ASTARION_OPENROUTER_PROVIDER`. La variable solo se lee si
+el director o el narrador usa OpenRouter; el flag requiere que uno de los dos
+use OpenRouter.
 Para jugar con Gemini 3.1 Flash-Lite en ambos roles, usá `--provider gemini`
 y `GEMINI_API_KEY`. Si indicás `--provider` o `--model`, el narrador usa el
 mismo modelo que el director salvo que indiques `--narrator-model` o

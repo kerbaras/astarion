@@ -48,12 +48,12 @@ async function main() {
   const [action = "play"] = positionals;
   const hosted = action === "serve" || action === "host";
   const narratorName = values["narrator-model"] ?? process.env.ASTARION_NARRATOR_MODEL;
-  const openrouterProvider = values["openrouter-provider"] ?? process.env.ASTARION_OPENROUTER_PROVIDER;
+  const openrouterProviderFlag = values["openrouter-provider"];
   if (!values.log || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
     || (values["public-url"] !== undefined && action !== "host")
     || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !narratorName)
-    || openrouterProvider === ""
+    || openrouterProviderFlag === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm [serve|host] --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
@@ -77,9 +77,12 @@ async function main() {
   const customBrain = values.provider !== undefined || values.model !== undefined;
   const provider = values.provider ?? (customBrain ? "gemini" : defaultBrain.provider);
   const narratorProvider = narratorName ? (values["narrator-provider"] ?? provider) : undefined;
-  if (openrouterProvider !== undefined && provider !== "openrouter" && narratorProvider !== "openrouter") {
+  const usesOpenRouter = provider === "openrouter" || narratorProvider === "openrouter";
+  if (openrouterProviderFlag !== undefined && !usesOpenRouter) {
     throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
   }
+  const openrouterProvider = usesOpenRouter ? openrouterProviderFlag ?? process.env.ASTARION_OPENROUTER_PROVIDER : undefined;
+  if (openrouterProvider === "") throw new Error("ASTARION_OPENROUTER_PROVIDER no puede estar vacía");
   const brain = configuredModel(provider, values.model ?? (customBrain ? undefined : defaultBrain.name),
     values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort),
     provider === "openrouter" ? openrouterProvider : undefined);
