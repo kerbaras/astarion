@@ -475,12 +475,15 @@ test("one message's two informational questions share a talk action but a separa
   assert.equal(separate.results[1].rejection?.code, "action_budget_exhausted");
 
   const followUpTable = setup(t);
+  const thirdQuestion = "¿Cómo podemos ayudar?";
+  const anotherQuestion: TurnPlanIntent = { id: "answer", kind: "talk", actor: "bea", span: thirdQuestion,
+    npcId: "guard", dialogueKind: "refusal_unknown" };
   const followUp = executeTurnPlan({
-    ...plan(followUpTable.store, 1, intents.slice(0, 2)),
-    inputs: [{ seat: "bea", text: first }, { seat: "bea", text: `${first} ${second}` }],
+    ...plan(followUpTable.store, 1, [...intents.slice(0, 2), anotherQuestion]),
+    inputs: [{ seat: "bea", text: `${first} ${second}` }, { seat: "bea", text: `${first} ${thirdQuestion}` }],
   }, followUpTable.store, followUpTable.ctx, { manualRolls: false });
-  assert.deepEqual(followUp.results.map(({ status, spentAction }) => [status, spentAction]), [
-    ["applied", true], ["applied", false],
+  assert.deepEqual(followUp.results.map(({ status, spentAction, rejection }) => [status, spentAction, rejection?.code]), [
+    ["applied", true, undefined], ["applied", false, undefined], ["rejected", false, "action_budget_exhausted"],
   ]);
 });
 
