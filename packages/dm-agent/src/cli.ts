@@ -42,7 +42,7 @@ async function main() {
       "openrouter-provider": { type: "string" },
       "narrator-model": { type: "string" }, "narrator-provider": { type: "string" }, "narrator-reasoning-effort": { type: "string" },
       port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
-      "data-dir": { type: "string" }, "public-url": { type: "string" },
+      "data-dir": { type: "string" }, "public-url": { type: "string" }, bind: { type: "string" },
     },
   });
   const [action = "play"] = positionals;
@@ -51,13 +51,13 @@ async function main() {
   const openrouterProvider = values["openrouter-provider"] ?? process.env.ASTARION_OPENROUTER_PROVIDER;
   if (!values.log || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
-    || (values["public-url"] !== undefined && action !== "host")
+    || ((values["public-url"] !== undefined || values.bind !== undefined) && action !== "host")
     || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !narratorName)
     || openrouterProvider === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm [serve|host] --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
-      + "     host: [--public-url https://tu-túnel] [ASTARION_GAME_PASSWORD en el entorno]\n"
+      + "     host: [--public-url https://tu-túnel] [--bind 127.0.0.1] [ASTARION_GAME_PASSWORD en el entorno]\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, low; requieren OPENAI_API_KEY).\n"
@@ -97,6 +97,8 @@ async function main() {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Puerto inválido");
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Semilla inválida");
+    const bind = values.bind ?? "127.0.0.1";
+    if (bind !== "127.0.0.1" && bind !== "0.0.0.0") throw new Error("--bind debe ser 127.0.0.1 o 0.0.0.0.");
     const publicUrl = values["public-url"] !== undefined ? URL.parse(values["public-url"]) : undefined;
     if (publicUrl !== undefined && (!publicUrl || publicUrl.protocol !== "https:" || publicUrl.username
       || publicUrl.password || publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash)) {
@@ -104,7 +106,7 @@ async function main() {
     }
     console.log(`Director: ${brain.label}; narrador: ${narrator.label}`);
     await serve(model, values.log, values["data-dir"] ?? `${values.log}.games`, port, seed, timeout * 1000, manualRolls,
-      action === "host" ? { publicOrigin: publicUrl?.origin, password: process.env.ASTARION_GAME_PASSWORD } : undefined);
+      action === "host" ? { publicOrigin: publicUrl?.origin, password: process.env.ASTARION_GAME_PASSWORD, bind } : undefined);
     return;
   }
   const log = new SqliteCanonLog(values.log);

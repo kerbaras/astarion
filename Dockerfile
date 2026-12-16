@@ -1,0 +1,14 @@
+FROM node:22.24.0-bookworm-slim AS build
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.base.json ./
+COPY packages ./packages
+COPY sim ./sim
+RUN corepack pnpm install --frozen-lockfile && corepack pnpm build
+COPY campaigns ./campaigns
+
+FROM node:22.24.0-bookworm-slim
+WORKDIR /app
+COPY --from=build /app /app
+RUN install -d -m 0700 -o node -g node /data
+USER node
+CMD ["node", "packages/dm-agent/dist/src/cli.js", "host", "--log", "/data/demo.jsonl"]
