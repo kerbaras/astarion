@@ -357,7 +357,8 @@ test("a stakes check calls its roll aloud and tells every committed clock tick, 
   assert.ok(first.includes("La crecida avanza: El agua sube por la reja."), first.join("\n"));
   assert.ok(first.includes("El agua desborda el patio."), first.join("\n"));
   assert.ok(first.includes("Ana gana Inspiración."), first.join("\n"));
-  assert.ok(first.includes("Bea descubre: Una carta sellada explica cómo contener la crecida."), first.join("\n"));
+  assert.ok(first.includes("Bea se guarda una pista."), first.join("\n"));
+  assert.ok(!first.some((fact) => fact.includes("Una carta sellada")), "a clue only some seats found stays off the shared narration");
 
   const second = play(store, ctx, 2, [
     { id: "t2", kind: "check", actor: "ana", span: "Gasto mi Inspiración y trepo", checkId: "trepar", inspiration: true },

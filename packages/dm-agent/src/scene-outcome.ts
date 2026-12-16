@@ -150,14 +150,16 @@ function stakesCheckFacts(event: Extract<CanonEvent, { type: "rule_resolved" }>,
   const world = state.sceneWorld;
   const nameOf = names(state, sessionId);
   const actor = nameOf(outcome.actorId);
-  const clocks = [...world?.scenes.values() ?? []].flatMap(({ definition }) => definition.clocks ?? []);
+  const { sceneId } = event.payload.args as { sceneId: string };
+  const clocks = world?.scenes.get(sceneId)?.definition.clocks ?? [];
   const heardByAll = [...state.party.keys()].every((id) => outcome.participants.includes(id));
-  const finders = heardByAll ? "Descubren"
-    : `${listed(outcome.participants.map(nameOf))} ${outcome.participants.length > 1 ? "descubren" : "descubre"}`;
+  const finders = listed(outcome.participants.map(nameOf));
   const consequences = (outcome.effects as { type: string; clockId?: string; clueId?: string }[]).flatMap((edge) => {
     const clock = edge.type === "clock" ? clocks.find(({ id }) => id === edge.clockId) : undefined;
     const clue = edge.type === "clue" && edge.clueId ? world?.clues.get(edge.clueId)?.definition.fact : undefined;
-    return clock ? [`${clock.name} avanza: ${clock.signal}`] : clue ? [`${finders}: ${clue}`] : [];
+    if (clock) return [`${clock.name} avanza: ${clock.signal}`];
+    if (!clue) return [];
+    return [heardByAll ? `Descubren: ${clue}` : `${finders} ${outcome.participants.length > 1 ? "se guardan" : "se guarda"} una pista`];
   });
   const inspired = event.payload.inspiration ? ", con Ventaja por Inspiración" : "";
   return [
@@ -264,7 +266,7 @@ function callbackCandidates(events: readonly CanonEvent[], state: Projection, se
     const ref = `callback:e${event.seq}`;
     if (event.sessionId !== sessionId || exclude.has(ref) || exclude.has(`e${event.seq}`)) return [];
     const told = describe(event, state, sessionId);
-    if (!told || (event.type === "rule_resolved" && !/descubren?:/i.test(told.fact))) return [];
+    if (!told || (event.type === "rule_resolved" && !told.fact.includes("Descubren"))) return [];
     const payload = event.payload as { sceneId?: string; npcId?: string };
     const relevance = Number(payload.npcId !== undefined && present.has(payload.npcId)) + Number(payload.sceneId === scene?.id);
     return [{ ref, fact: told.fact, seq: event.seq, relevance }];
@@ -302,9 +304,11 @@ const REFUSALS: Record<IntentRejection["code"], string> = {
   rule_rejected: "la escena no lo permite",
 };
 
+const ROUTE_NEED = /^Ese camino todavía no se abre: falta /u;
+
 /** One refusal as the table hears it: the obstacle in the fiction, never the engine's or the planner's wording. */
 function refusalLine(kind: IntentResult["kind"], { code, message }: IntentRejection) {
-  if (kind === "travel" && code === "already_resolved") return message.replace(/\.$/u, "");
+  if (kind === "travel" && (code === "already_resolved" || ROUTE_NEED.test(message))) return message.replace(/\.$/u, "");
   return code === "rule_rejected" && /inspiraci[oó]n/i.test(message) ? "no queda Inspiración para gastar" : REFUSALS[code];
 }
 
