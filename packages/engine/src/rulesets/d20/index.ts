@@ -1,3 +1,4 @@
+import { improvisationRevision } from "./presets.js";
 import type { z } from "zod";
 import type { Ruleset } from "../../ruleset.js";
 import type { Dice } from "./dice.js";
@@ -67,8 +68,8 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
 } = {
   id: D20_RULESET_ID,
   version: D20_RULESET_VERSION,
-  revisionFor: (action) => action === "improvise" || action === "register_preset" ? 1 : undefined,
-  resolve(input: D20Proposal | D20RuleEnvelope | JsonValue, dice: Dice, recordedRevision = 1): D20Outcome {
+  revisionFor: (action) => action === "improvise" || action === "register_preset" ? improvisationRevision : undefined,
+  resolve(input: D20Proposal | D20RuleEnvelope | JsonValue, dice: Dice, recordedRevision = improvisationRevision): D20Outcome {
     const proposal = d20ProposalSchema.parse(unwrapProposal(input));
     switch (proposal.kind) {
       case "create_character":
@@ -102,9 +103,9 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
       case "act":
         return resolveAct(proposal, dice);
       case "improvise":
-        return resolveImprovise(proposal, dice, recordedRevision === 0);
+        return resolveImprovise(proposal, dice, recordedRevision);
       case "register_preset":
-        return resolveRegisterPreset(proposal, recordedRevision === 0);
+        return resolveRegisterPreset(proposal, recordedRevision);
     }
   },
 };

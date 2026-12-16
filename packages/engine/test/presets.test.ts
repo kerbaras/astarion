@@ -292,6 +292,18 @@ test("seed 44: improvising with a health potion checks stock before rolling and 
   assert.equal(result.target.sheet.hp, 1);
 });
 
+test("a generic potion name does not add a health potion to a specific mana potion cost", () => {
+  const potion = improvised({ id: "beber_pocion", name: "beber poción" });
+  const mana = "pocion_mana";
+  const cost = [{ stat: "item:pocion_mana", amount: 1 }];
+  assert.deepEqual(priceImprovisation({ ...potion, itemId: mana }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, requiredItems: [mana] }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, id: "beber_pocion_mana" }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, name: "Beber poción de maná" }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, itemId: mana }, undefined, 1).cost,
+    [{ stat: "item:pocion_vida", amount: 1 }, ...cost]);
+});
+
 test("improvisation enforces other declared item costs and priced MP costs", () => {
   const jaz = makeCharacter("jaz", "mago", { mp: 0 });
   const actor = asCharacter({ ...jaz, inventory: { ...jaz.inventory, consumables: { pocion_vida: 1, pocion_mana: 0 } } });

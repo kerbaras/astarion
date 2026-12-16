@@ -101,6 +101,7 @@ export const BUILTIN_PRESET_IDS: ReadonlySet<string> = new Set([
 const DAMAGE = { leve: "1d4", media: "@weapon + @stat", grave: "@weapon + 1d6 + @stat" } as const;
 const HEALING = { leve: "1d4", media: "1d6 + @stat", grave: "2d6 + @stat" } as const;
 const GRAVE_MP = 2;
+export const improvisationRevision = 2;
 
 const actionWords = (text: string) => text.normalize("NFD").toLowerCase().replace(/\p{M}/gu, "")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -109,14 +110,14 @@ function mentions(words: string, label: string) {
   return ` ${words} `.includes(` ${actionWords(label)} `);
 }
 
-export function improvisationReferences(text: string): { items: ConsumableId[]; skills: string[] } {
+export function improvisationReferences(text: string, { genericPotion = true } = {}): { items: ConsumableId[]; skills: string[] } {
   const words = actionWords(text);
   const items = CONSUMABLE_IDS.filter((id) => {
     const { name, resource } = CONSUMABLES[id];
     const english = resource === "hp" ? "health" : "mana";
     return [id, name, `${english} potion`, `potion ${english}`].some((label) => mentions(words, label));
   });
-  if (!items.length && (mentions(words, "poción") || mentions(words, "potion"))) items.push("pocion_vida");
+  if (genericPotion && !items.length && (mentions(words, "poción") || mentions(words, "potion"))) items.push("pocion_vida");
   const skills = Object.values(JOB_SKILLS).filter(({ id, name }) => {
     if (id === "curar") return !items.length && (words === id || /\b(?:uso|usar|lanzo|lanzar|conjuro|conjurar|habilidad) (?:la |de )?curar\b/u.test(words));
     return mentions(words, id) || mentions(words, name);
@@ -124,13 +125,14 @@ export function improvisationReferences(text: string): { items: ConsumableId[]; 
   return { items, skills };
 }
 
-function improvisationCosts(input: Improvisation, actor?: Combatant) {
-  const name = improvisationReferences(input.name);
-  const id = improvisationReferences(input.id);
+function improvisationCosts(input: Improvisation, actor: Combatant | undefined, revision: number) {
+  const explicitItems = [...(input.itemId ? [input.itemId] : []), ...(input.requiredItems ?? [])];
+  const specificItems = [input.name, input.id].flatMap((text) => improvisationReferences(text, { genericPotion: false }).items);
+  const options = { genericPotion: revision === 1 || !(explicitItems.length || specificItems.length) };
+  const name = improvisationReferences(input.name, options);
+  const id = improvisationReferences(input.id, options);
   const skills = [...new Set([...name.skills, ...id.skills, ...(input.requiredSkills ?? [])])];
-  const items = [...new Set([
-    ...name.items, ...id.items, ...(input.itemId ? [input.itemId] : []), ...(input.requiredItems ?? []),
-  ])];
+  const items = [...new Set([...name.items, ...id.items, ...explicitItems])];
   const conditions = input.effects.filter((effect) => effect.kind === "condition");
   const damage = input.effects.some((effect) => effect.kind === "damage");
   const control = conditions.some(({ condition }) => condition === "aturdido");
@@ -146,14 +148,14 @@ function improvisationCosts(input: Improvisation, actor?: Combatant) {
  * successful roll, and at most one effect deals damage. A hard check can replace
  * the flat grave-tier surcharge, but not a consumable or class-skill cost.
  */
-export function priceImprovisation(input: Improvisation, actor?: Combatant, legacy = false): Preset {
+export function priceImprovisation(input: Improvisation, actor?: Combatant, revision = improvisationRevision): Preset {
   const { roll } = input;
   if (input.target === "self" && roll?.kind === "attack") throw new Error("An improvised attack needs another target");
   const onSuccess = roll?.kind === "attack" ? "hit" as const : "success" as const;
   const damaging = input.effects.filter(({ kind }) => kind === "damage").length;
   if (damaging > 1) throw new Error("An improvised action deals damage at most once");
   const hardCheck = roll?.kind === "check" && DIFFICULTIES[roll.difficulty] >= DIFFICULTIES.dificil;
-  const dependencies = legacy ? { skills: [], items: [], mp: 0 } : improvisationCosts(input, actor);
+  const dependencies = revision === 0 ? { skills: [], items: [], mp: 0 } : improvisationCosts(input, actor, revision);
   let mp = dependencies.mp;
   const effects = input.effects.map((effect): PresetEffect => {
     if (effect.kind === "healing") {
