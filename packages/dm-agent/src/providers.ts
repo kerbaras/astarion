@@ -190,7 +190,9 @@ function chatCompletions(
       });
       const usage = data.usage;
       const reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens;
-      const costUsd = usage?.cost;
+      const costUsd = provider === "OpenRouter" && usage?.is_byok === true && Number.isFinite(usage.cost)
+        ? usage.cost + (usage.cost_details?.upstream_inference_cost ?? 0)
+        : usage?.cost;
       const reasoningSummary = reply.reasoning_details?.flatMap((part) =>
         part.type === "reasoning.summary" && part.summary ? [part.summary] : []) ?? [];
       return {

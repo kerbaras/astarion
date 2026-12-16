@@ -100,3 +100,18 @@ test("OpenRouter pins a specific provider route without fallbacks when requested
   const body = JSON.parse(String(init?.body));
   assert.deepEqual(body.provider, { only: ["openai/ultrafast"], allow_fallbacks: false });
 });
+
+test("OpenRouter includes upstream inference cost only for BYOK calls", async (t) => {
+  const usages = [
+    { cost: 0.002, is_byok: true, cost_details: { upstream_inference_cost: 0.008 } },
+    { cost: 0.002, is_byok: true },
+    { cost: 0.002, is_byok: false, cost_details: { upstream_inference_cost: 0.008 } },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    choices: [{ message: { content: "hola" } }], usage: usages.shift(),
+  }));
+  const model = openrouter("test", "openai/gpt-6.1-sol", "medium");
+  for (const costUsd of [0.01, 0.002, 0.002]) {
+    assert.equal((await model.generate("", [], [])).usage?.costUsd, costUsd);
+  }
+});
