@@ -66,6 +66,9 @@ function stakesFixture(t: TestContext, dc = 30) {
   const door = { type: "feature", featureId: "door" };
   const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
   const authored = kit();
+  authored.kit.topologies[0].scenes[0].features[0].transitions!.push({
+    id: "unlatch", from: "locked", to: "open", action: "Release the latch",
+  });
   Object.assign(authored.kit.topologies[0].scenes[0], {
     checks: [{
       id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
@@ -106,6 +109,21 @@ function stakesFixture(t: TestContext, dc = 30) {
   };
   return { log, record, check, help, reply, scene: () => projectScene(log.project(), context.sessionId)! };
 }
+
+test("a check-gated Feature transition cannot be committed directly", (t) => {
+  const { log, record, check, reply, scene } = stakesFixture(t);
+  record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" });
+  const scope = { sceneId: "yard", transitionId: "force", cause };
+  const before = log.read();
+  assert.throws(() => record({ ...scope, type: "stunt", actorId: "ana", source: { kind: "feature", id: "door" } }),
+    /requires authored check force_door/);
+  assert.throws(() => record({ ...scope, type: "transition_feature", featureId: "door" }),
+    /requires authored check force_door/);
+  assert.deepEqual(log.read(), before);
+  assert.equal(scene().features.get("door")?.state, "locked");
+  reply(check(), [20]);
+  assert.equal(scene().features.get("door")?.state, "forced");
+});
 
 test("stakes check commits a failed consequence and disallows an unchanged retry", (t) => {
   const { log, check, reply, scene } = stakesFixture(t);
@@ -157,7 +175,7 @@ test("unbound or impossible checks are rejected without offering dice", (t) => {
   const { log, record, check } = stakesFixture(t);
   assert.throws(() => check({ checkId: "tie_moss" }), /authored check/);
   assert.throws(() => record({ type: "resolve_rule", action: "check", args: {} }), /authored check/);
-  record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "force", cause });
+  record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "unlatch", cause });
   const before = log.read();
   assert.throws(() => check(), /Cannot apply transition/);
   assert.deepEqual(log.read(), before);
