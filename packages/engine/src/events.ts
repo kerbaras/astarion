@@ -51,6 +51,10 @@ const generatedSnapshotSchema = kitSnapshotSchema.extend({
 
 const moveParty = z.strictObject({ locationId: idSchema });
 const killNpc = z.strictObject({ npcId: idSchema });
+const npcArrival = z.strictObject({ npcId: idSchema, path: z.array(idSchema).min(1) });
+const stalledExploration = z.strictObject({
+  leadHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/u)).max(32).optional(),
+});
 const rollDice = z.strictObject({ count: z.int().min(1).max(1000), sides: z.int().min(2).max(Math.floor(Number.MAX_SAFE_INTEGER / 1000)) });
 const rollTable = z.strictObject({ tableId: idSchema });
 const declareFact = z.strictObject({
@@ -134,6 +138,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   resolveStakesCheck.extend({ type: z.literal("resolve_stakes_check") }),
   moveParty.extend({ type: z.literal("move_party") }),
   killNpc.extend({ type: z.literal("kill_npc") }),
+  npcArrival.extend({ type: z.literal("bring_npc_to_party") }),
+  stalledExploration.extend({ type: z.literal("record_stalled_exploration") }),
   rollDice.extend({ type: z.literal("roll_dice") }),
   rollTable.extend({ type: z.literal("roll_table") }),
   setSheet.extend({ type: z.literal("set_sheet") }),
@@ -158,6 +164,8 @@ const commonEvents = [
   }),
   z.strictObject({ ...envelope, type: z.literal("party_moved"), payload: moveParty }),
   z.strictObject({ ...envelope, type: z.literal("npc_killed"), payload: killNpc }),
+  z.strictObject({ ...envelope, type: z.literal("npc_arrived"), payload: npcArrival }),
+  z.strictObject({ ...envelope, type: z.literal("exploration_stalled"), payload: stalledExploration }),
   z.strictObject({ ...envelope, type: z.literal("dice_rolled"), payload: rollDice }),
   z.strictObject({
     ...envelope, type: z.literal("table_rolled"),

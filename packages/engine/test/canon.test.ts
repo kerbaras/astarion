@@ -125,6 +125,29 @@ test("druids stay hostile after the queen dies, including in later sessions", (t
   }
 });
 
+test("a threat can arrive along a legal route or appear at its current location, but not twice", () => {
+  const initial = startRun(campaign, 42, first);
+  const atCrossroads = [...initial, propose(initial, { type: "move_party", locationId: "crossroads" }, first)];
+  assert.throws(() => propose(atCrossroads, {
+    type: "bring_npc_to_party", npcId: "queen", path: ["crossroads"],
+  }, first), /Invalid arrival route/);
+  const arrival = propose(atCrossroads, {
+    type: "bring_npc_to_party", npcId: "queen", path: ["southern_dungeon", "crossroads"],
+  }, first);
+  assert.equal(arrival.type, "npc_arrived");
+  const state = replay([...atCrossroads, arrival]);
+  assert.equal(state.world.npcs.get("queen")?.locationId, state.world.partyLocationId);
+  assert.equal(state.world.npcs.get("queen")?.appeared, true);
+  assert.deepEqual(state.sessions.get(first.sessionId)?.initiative, []);
+
+  const atDungeon = [...initial, propose(initial, { type: "move_party", locationId: "southern_dungeon" }, first)];
+  const reveal = { type: "bring_npc_to_party", npcId: "queen", path: ["southern_dungeon"] } as const;
+  const command = { ...reveal, path: [...reveal.path] };
+  const revealed = [...atDungeon, propose(atDungeon, command, first)];
+  assert.equal(replay(revealed).world.npcs.get("queen")?.appeared, true);
+  assert.throws(() => propose(revealed, command, first), /Invalid arrival route/);
+});
+
 test("replay preserves the package's ruleset identity without loading a module", () => {
   const log = startRun(campaign, 42, first);
   assert.deepEqual(replay(log).run.ruleset, { id: "undecided", version: "0" });

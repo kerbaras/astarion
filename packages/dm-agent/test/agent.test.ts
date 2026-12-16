@@ -269,6 +269,111 @@ function disposableLog() {
 
 const d20Campaign = { ...campaign, ruleset: { id: d20Ruleset.id, version: d20Ruleset.version } };
 
+test("shared persuasion stalls escalate in fiction and bring the threat into canon after a DM restart", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-stall-"));
+  const path = join(dir, "canon.sqlite");
+  let log = new SqliteCanonLog(path);
+  t.after(() => {
+    log.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const brain = new Script([]);
+  const narrated = new Script([]);
+  const model = Object.assign(brain, { narrator: narrated });
+  let { agent, playerId } = startTextSession(log, model, 42);
+  const actions = [{ playerId, text: "Intento negociar sin amenazar. ¿Alguien nos responde?" }];
+  const dungeon = log.project(d20Ruleset).world.locations.get("southern_dungeon")!;
+  const queen = campaign.npcs.find(({ id }) => id === "queen")!;
+  const persuade = async (opening: string, lead = "", repeatedLead?: string) => {
+    const draft = `[[${playerId}]] ${opening}, y su tono sereno rebaja la tensión en el grupo.`;
+    brain.replies.push(
+      call("request_check", { playerId, skill: "persuadir", dc: 1, reason: "Pedir una tregua" }),
+      say(draft),
+    );
+    if (repeatedLead) narrated.replies.push(say(`${draft} ${repeatedLead}`));
+    narrated.replies.push(say(`${draft}${lead && ` ${lead}`}`));
+    const prose = await agent.turn({ actions });
+    assert.equal(narrated.replies.length, 0);
+    return prose;
+  };
+  assert.ok(!(await persuade("ofrece una tregua")).includes(dungeon.name));
+  assert.ok(!(await persuade("baja su arma")).includes(dungeon.name));
+  const hookLine = `un ruido de ramas se oye desde el sendero a [[${dungeon.id}]].`;
+  const hook = await persuade("pide permiso para hablar", hookLine);
+  assert.match(JSON.stringify(narrated.prompts.at(-1)?.messages), /gancho/iu);
+  assert.ok(hook.includes(dungeon.name), hook);
+  assert.ok(!(await persuade("guarda su arma")).includes(dungeon.name));
+  assert.ok(!(await persuade("levanta las manos vacías")).includes(dungeon.name));
+  log.close();
+  log = new SqliteCanonLog(path);
+  ({ agent } = startTextSession(log, model, 42));
+  const next = await persuade("ofrece conversar", `el sendero a [[${dungeon.id}]] está despejado; pueden seguirlo.`, hookLine);
+  assert.match(JSON.stringify(narrated.prompts.at(-1)?.messages), /próximo paso/iu);
+  assert.match(JSON.stringify(narrated.prompts.at(-1)?.messages), /repite una frase del último avance/iu);
+  assert.ok(next.includes(dungeon.name), next);
+  assert.doesNotMatch(next, /ruido de ramas/iu);
+  assert.equal(log.project(d20Ruleset).world.npcs.get(queen.id)?.locationId, dungeon.id);
+  await persuade("se queda a la espera");
+  await persuade("se hace a un lado");
+  const arrival = await persuade("retrocede despacio", `en [[crossroads]], [[${queen.id}]] se planta ante el grupo.`);
+  const narrationInput = narrated.prompts.at(-1)?.messages[0];
+  assert.equal(narrationInput?.role, "user");
+  const narratorContext = JSON.parse(narrationInput.text) as { input?: string }[];
+  const arrivalCanon = JSON.parse(narratorContext[0].input!);
+  assert.equal(arrivalCanon.canon.npcs.find(({ id }: { id: string }) => id === queen.id).locationId, "crossroads");
+  assert.deepEqual(arrivalCanon.canon.exploration.encounterTargets, [{ id: queen.id, name: queen.name }]);
+  assert.ok(narratorContext.some(({ input }) => input?.includes("npc_arrived")));
+  assert.ok(arrival.includes(queen.name), arrival);
+  assert.doesNotMatch(arrival, /sendero.*está despejado|ruido de ramas/iu);
+  const projection = log.project(d20Ruleset);
+  const checks = projection.ruleResults.flatMap(({ result }) => result.action === "check" ? [result.outcome] : []);
+  assert.equal(checks.length, 9);
+  assert.ok(checks.slice(0, 6).every((check) => (check as { success: boolean }).success));
+  assert.equal(projection.world.partyLocationId, "crossroads");
+  assert.equal(projection.world.npcs.get(queen.id)?.locationId, projection.world.partyLocationId);
+  assert.equal(d20Canon(projection, log.read(), agent.context.sessionId, agent.campaign).combat.active, false);
+});
+
+test("successive pacing rounds can both require the same origin correction", async () => {
+  using log = Object.assign(new SqliteCanonLog(":memory:"), { [Symbol.dispose]() { log.close(); } });
+  const brain = new Script([]);
+  const narrator = new Script([]);
+  const { agent, playerId } = startTextSession(log, Object.assign(brain, { narrator }), 42);
+  const actions = [{ playerId, text: "Me quedo donde estoy." }];
+  const context = agent.context;
+  const playPacedRound = async (reaction: string, freshLead: string) => {
+    for (let index = 0; index < 2; index++) log.record({ type: "record_stalled_exploration" }, context);
+    const invalid = say(`[[${playerId}]] llega a [[southern_dungeon]].`);
+    brain.replies.push(invalid);
+    const correction = `el grupo sigue en [[crossroads]]. [[${playerId}]] ${reaction}. ${freshLead}`;
+    narrator.replies.push(invalid, say(correction), say(correction), say(correction));
+    const result = await agent.turn({ actions });
+    narrator.replies.length = 0;
+    return result;
+  };
+  assert.match(await playPacedRound("escucha", "un crujido se oye sobre el camino a [[southern_dungeon]]."),
+    /^El grupo sigue en Encrucijada\..*un crujido/iu);
+  assert.match(await playPacedRound("aguarda", "el sendero hacia [[southern_dungeon]] queda al sur."),
+    /^El grupo sigue en Encrucijada\..*sendero.*queda al sur/iu);
+});
+
+test("successive origin corrections cannot repeat the same narration body", async () => {
+  using log = Object.assign(new SqliteCanonLog(":memory:"), { [Symbol.dispose]() { log.close(); } });
+  const brain = new Script([]);
+  const narrator = new Script([]);
+  const { agent, playerId } = startTextSession(log, Object.assign(brain, { narrator }), 42);
+  const actions = [{ playerId, text: "Me quedo donde estoy." }];
+  const invalid = say(`[[${playerId}]] llega a [[southern_dungeon]].`);
+  const correction = "el grupo sigue en [[crossroads]].";
+  const repeated = say(`${correction} [[${playerId}]] escucha el viento entre las ramas. las hojas secas rozan las piedras.`);
+  const fresh = say(`${correction} [[${playerId}]] observa motas de polvo girando sobre el sendero.`);
+  brain.replies.push(invalid, invalid);
+  narrator.replies.push(invalid, repeated);
+  assert.match(await agent.turn({ actions }), /escucha el viento/iu);
+  narrator.replies.push(invalid, repeated, fresh);
+  assert.match(await agent.turn({ actions }), /^El grupo sigue en Encrucijada\..*motas de polvo/iu);
+});
+
 test("text play provisions a solo d20 hero who can check, fight and replay the run", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-text-"));
   const path = join(dir, "play.sqlite");
