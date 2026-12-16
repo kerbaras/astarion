@@ -683,7 +683,9 @@ test("an improvised action without stakes can address a present NPC without roll
   assert.equal(state.nextDrawIndex, 0);
   assert.equal(state.sessions.get(ctx.sessionId)?.combat, undefined);
   const outcome = buildSceneOutcome({ state, events, sessionId: ctx.sessionId, execution: done, delivered: [] });
-  assert.ok(outcome.beats.some(({ fact }) => /Tirar la soga.*Sereno.*maniobra realizada/i.test(fact)));
+  const facts = outcome.beats.map(({ fact }) => fact).join("\n");
+  assert.match(facts, /Tirar la soga.*Centinela.*maniobra realizada/i);
+  assert.doesNotMatch(facts, /\bSereno\b/i);
 });
 
 test("showing a potion requires stock but does not consume it; spending it does", (t) => {
