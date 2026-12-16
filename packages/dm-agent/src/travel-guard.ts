@@ -8,10 +8,14 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const departure = /\b(?:abandon(?:a|an|o|aron)|dej(?:a|an|o|aron) atras|(?:sale|salen|salio|salieron|parte|parten|partio|partieron) del?)\s+/gu;
 const routeDeparture = /\b(?:(?:se intern|se adentr|se encamina|se desplaz)(?:a|an|o|aron)|emprend(?:e|en|io|ieron) la marcha)\b/gu;
 const arrival = /\b(?:(?:han? |habian? )llegado|lleg(?:a|an|o|aron)|alcanz(?:a|an|o|aron)|(?:entr|ingres)(?:a|an|o|aron)|avanz(?:a|an|o|aron) hasta|cruz(?:a|an|o|aron) el umbral|hasta (?:llegar|alcanzar))\s+/gu;
-const insideDestination = /(?:^\s*(ya\s+)|\b(?:el grupo|la partida|los heroes|la compania)\s+(?:ya\s+)?(?:estan?|se encuentran?)\s+)(?:dentro de|en el interior de)\s+/gu;
+const insideDestination = /(?:^\s*(ya\s+)|\b(?:el grupo|la partida|los heroes|la compania)\s+(?:ya\s+)?(?:estan?|se encuentran?)\s+)(?:dentro del?|en el interior del?)\s+/gu;
 const viaRoute = /^\s*(?:(?:por|en|hacia|al|a)\s+(?:(?:el|la|un|una)\s+)?(?:sendero|senda|camino|sur|norte|este|oeste)\b|\s*[.!?]|$)/u;
-const arrivalComplement = /^(?:(?:al?|en|hasta|ante|de|frente a|delante de)\s+)?(?:(?:el |la |los |las )?(?:entrada|umbral|puertas?|ruinas?|muros?)\s+d(?:e|el)\s+)?/u;
+const arrivalComplement = /^(?:(?:finalmente|por fin|al fin|pronto|rapidamente|directamente|juntos|juntas|sanos y salvos|sin contratiempos|sin problemas|sin demora|con cautela|al cabo)\s+)*(?:(?:al?|en|hasta|ante|del?|frente a|delante de)\s+)?(?:(?:el |la |los |las )?(?:entrada|umbral|puertas?|ruinas?|muros?)\s+d(?:e|el)\s+)?/u;
 const article = /^(?:el|la|los|las)\s+/u;
+const genericDestination = /^(?:(?:el|la|los|las|su)\s+)?(?:calabozo|mazmorra|destino|lugar|entrada|umbral|portal|cueva|gruta|cripta|templo|ruinas|fortaleza|torre|santuario|boveda|campamento|aldea|pueblo|ciudad|posada|taberna|camara|sala|recinto)(?![\p{L}\p{N}_-])/u;
+const partyArrivalSubject = /(?:\[\[[^\]]+\]\]|\b(?:el grupo|la partida|los heroes|las heroinas|la compania|el equipo)\b)/u;
+const pluralArrivalVerb = /\b(?:han llegado|habian llegado|(?:lleg|alcanz|entr|ingres|avanz|cruz)(?:an|aron))\b/u;
+const proDropLead = /(?:^|,|\b(?:y|e|pero|luego|entonces|despues|al fin|finalmente|pronto))\s*$/u;
 const nonActual = /\b(?:si|no|casi)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const temporal = /\b(?:cuando|cuando por fin|apenas|antes de que|despues de que)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const pastTravel = /\b(?:(?:abandon|dej|intern|adentr|encamin|desplaz|lleg|alcanz|entr|ingres|avanz|cruz)(?:o|aron)|(?:sal|part|emprend)(?:io|ieron)|(?:han?|habian?) llegado)\b/u;
@@ -47,8 +51,16 @@ export function checkTravelNarration(
           departed ||= Boolean(destination) || viaRoute.test(following);
           continue;
         }
-        const location = locationAt(kind === "to" ? following.replace(arrivalComplement, "") : following);
-        if (!location) continue;
+        const targetText = kind === "to" ? following.replace(arrivalComplement, "") : following;
+        const location = locationAt(targetText);
+        if (!location) {
+          if (kind === "to" && travel.length === 1 && genericDestination.test(targetText)
+            && (pattern === insideDestination || partyArrivalSubject.test(lead)
+              || (pluralArrivalVerb.test(match[0]) && proDropLead.test(lead)))) {
+            covered.add(travel[0].record);
+          }
+          continue;
+        }
         const committed = travel.find((move) => move[kind] === location);
         if (!committed) {
           if (kind === "to" && !travel.length && location === startLocationId) continue;

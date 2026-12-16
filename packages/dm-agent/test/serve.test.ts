@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,14 +19,23 @@ function traceStep(label: string) {
   if (trace) console.log(`\n=== ${label} ===`);
 }
 
-async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false) {
+function tempGameDir() {
+  return mkdtempSync(join(tmpdir(), "astarion-hosted-"));
+}
+
+async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false,
+  existingDir?: string) {
+  const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { seed: 42, timeoutMs, hostToken, manualRolls, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed: 42, timeoutMs, hostToken, manualRolls, audit: (event) => {
     audit.push(event);
     auditWrite?.();
   } });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(close);
+  let closing: Promise<void> | undefined;
+  const stop = () => closing ??= close();
+  t.after(stop);
+  if (!existingDir) t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const aliases = new Map([[hostToken, "HOST_TOKEN"]]);
   const request = async (path: string, status: number, input?: object, token?: string) => {
@@ -67,6 +79,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
     const { gameId } = await request("/games", 201, { size }, hostToken);
     const path = `/games/${gameId}`;
     return {
+      gameId,
       join: (name: string, job: string, status = 201, gender?: string) =>
         request(path + "/join", status, { name, job, ...(gender && { gender }) }),
       state: (after = 0) => request(path + `?after=${after}`, 200),
@@ -74,7 +87,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
         request(path + "/actions", status, { turn, text }, token),
     };
   };
-  return { request, create, audit };
+  return { request, create, audit, stop, dataDir };
 }
 
 async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
@@ -86,6 +99,64 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   } while (Date.now() < deadline);
   throw new Error("Game state did not advance");
 }
+
+test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
+  let moved = false;
+  const model: DmModel = { async generate() {
+    if (!moved) {
+      moved = true;
+      return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+    }
+    return { text: "[[hero_1]] escucha." };
+  } };
+  const firstServer = await setup(t, model, 15_000);
+  const { dataDir } = firstServer;
+  const game = await firstServer.create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  await game.act(1, "Voy al calabozo.", first.token);
+  await game.act(1, "Voy con Irma.", second.token);
+  const resolved = await poll(() => game.state(), ({ turn }) => turn === 2);
+  assert.equal(resolved.locationId, "southern_dungeon");
+  await game.act(2, "Escucho.", first.token);
+  const before = await game.state();
+  await firstServer.stop();
+
+  assert.deepEqual(readdirSync(dataDir).filter((name) => name !== ".host.lock"), [`${game.gameId}.sqlite`]);
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    new URL("../src/cli.js", import.meta.url).pathname, "replay", "--log", join(dataDir, `${game.gameId}.sqlite`),
+  ]);
+  const replayed = JSON.parse(stdout.trim().slice("[estado] ".length));
+  assert.deepEqual(replayed.party.map(([id]: [string, unknown]) => id), [first.playerId, second.playerId]);
+  assert.equal(replayed.world.partyLocationId, before.locationId);
+
+  const restarted = await setup(t, model, 15_000, undefined, false, dataDir);
+  const path = `/games/${game.gameId}`;
+  assert.deepEqual(await restarted.request(path, 200), before);
+  await restarted.request(path + "/actions", 409, { turn: 2, text: "Repito." }, first.token);
+  await restarted.request(path + "/actions", 202, { turn: 2, text: "Espero." }, second.token);
+  const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 3);
+  assert.equal(after.phase, "waiting");
+  await restarted.stop();
+});
+
+test("another process cannot restore hosted games while their server owns the data directory", async (t) => {
+  const model: DmModel = { async generate() { throw new Error("Unexpected model call"); } };
+  const first = await setup(t, model);
+  const game = await first.create(2);
+  const second = () => promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+    import { createGameServer } from ${JSON.stringify(new URL("../src/serve.js", import.meta.url).href)};
+    const host = createGameServer({}, {
+      dataDir: process.argv[1], seed: 42, timeoutMs: 2000, hostToken: "test", audit() {},
+    });
+    await new Promise((resolve) => host.server.listen(0, "127.0.0.1", resolve));
+    await host.close();
+  `, first.dataDir]);
+  await assert.rejects(second(), /Hosted data directory is already in use/);
+  assert.equal((await game.state()).phase, "lobby");
+  await first.stop();
+  await second();
+});
 
 test("three seats share actions and incremental narration without sharing player credentials", async (t) => {
   const rounds: unknown[] = [];
@@ -196,6 +267,13 @@ for (const scenario of [
     expected: /^El grupo abandona la Encrucijada y se interna por el sendero del sur\. Ya dentro de Puerta del Musgo, Tomás examina la piedra, Lena observa las raíces y Mira escucha\.$/,
   },
   {
+    name: "a generic destination arrival does not prepend a duplicate arrival line",
+    move: true,
+    draft: "tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua. [[hero_1]] cubre el umbral, [[hero_2]] despeja la bruma y [[hero_3]] vigila el perímetro.",
+    expected: /^Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua\. Tomás cubre el umbral, Lena despeja la bruma y Mira vigila el perímetro\.$/,
+    forbidden: /El grupo llega a Puerta del Musgo/,
+  },
+  {
     name: "direction and intent without a move",
     move: false,
     draft: "[[hero_1]] señala el camino a [[southern_dungeon]]. [[hero_2]] y [[hero_3]] quieren ir al sur.",
@@ -230,6 +308,57 @@ for (const scenario of [
   const narration = resolved.narration[0].text;
   assert.match(narration, scenario.expected);
   if (scenario.forbidden) assert.doesNotMatch(narration, scenario.forbidden);
+});
+
+test("shared travel narration rejects repeated previous paragraphs, leaked headings and duplicate arrival", async (t) => {
+  const repeatedOpening = "[[hero_1]] se coloca al frente, con el mandoble desenvainado y el cuerpo tenso, mientras [[hero_2]] golpea el suelo con su bastón, invocando una ráfaga de aire que comienza a arremolinarse, dispersando los vapores más densos de la niebla. [[hero_3]] se mantiene atenta, flanqueando a sus compañeros y vigilando que ninguna otra trampa de enredaderas los sorprenda mientras el grupo se abre paso.";
+  const t2Draft = `${repeatedOpening}\n\ncon la visibilidad recuperada gracias al esfuerzo conjunto, el camino hacia el sur queda libre.\n\n¿desean avanzar hacia la [[southern_dungeon]]?`;
+  const t3BadDraft = `${repeatedOpening}\n\ntras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua casi devorada por la vegetación.\n\nresultado de las acciones:\n\n[[hero_1]] se planta firme frente al umbral.\n\n[[hero_2]] despeja por completo la entrada.\n\n[[hero_3]] recorre con la mirada el perímetro inmediato.`;
+  const t3RepeatedOnlyDraft = `${repeatedOpening}\n\ntras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua casi devorada por la vegetación.\n\n[[hero_1]] se planta firme frente al umbral, [[hero_2]] despeja la entrada y [[hero_3]] recorre el perímetro.`;
+  const t3CleanDraft = "tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua casi devorada por la vegetación. [[hero_1]] se planta firme frente al umbral, [[hero_2]] despeja la entrada y [[hero_3]] recorre el perímetro.";
+  let turn1Calls = 0;
+  let turn2Drafts = 0;
+  const { create } = await setup(t, {
+    async generate(_system, messages, tools) {
+      const first = messages[0].role === "user" && messages[0].text.startsWith("{")
+        ? JSON.parse(messages[0].text) as { canon: { here: string }; previousNarration?: string }
+        : undefined;
+      if (first && !first.previousNarration) {
+        turn1Calls++;
+        return { text: t2Draft };
+      }
+      if (messages.length === 1 && tools.length) {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      turn2Drafts++;
+      if (turn2Drafts === 1) return { text: t3BadDraft };
+      if (turn2Drafts === 2) return { text: t3RepeatedOnlyDraft };
+      return { text: t3CleanDraft };
+    },
+  });
+  const game = await create(3);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  const mira = await game.join("Mira", "sanador");
+  await game.act(1, "Avanzo entre la niebla hacia el sur.", tomas.token);
+  await game.act(1, "Despejo la niebla con el bastón.", lena.token);
+  await game.act(1, "Vigilo las trampas.", mira.token);
+  const afterT2 = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(turn1Calls, 1);
+  assert.equal(afterT2.locationId, "crossroads");
+
+  const cursor = afterT2.narration.at(-1)!.cursor;
+  await game.act(2, "Avanzo hacia el sur para entrar en el calabozo.", tomas.token);
+  await game.act(2, "Vamos directo hacia la Puerta del Musgo.", lena.token);
+  await game.act(2, "Avanzo con paso firme hacia el calabozo.", mira.token);
+  const afterT3 = await poll(() => game.state(cursor), ({ turn }) => turn === 3);
+  assert.equal(afterT3.locationId, "southern_dungeon");
+  const narration = afterT3.narration[0].text;
+  assert.equal(turn2Drafts, 3);
+  assert.doesNotMatch(narration, /El grupo llega a Puerta del Musgo/);
+  assert.doesNotMatch(narration, /dispersando los vapores más densos de la niebla/);
+  assert.doesNotMatch(narration, /Resultado de las acciones:/i);
+  assert.match(narration, /^Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo/);
 });
 
 test("shared narration keeps hypothetical combat openings about named characters", async (t) => {

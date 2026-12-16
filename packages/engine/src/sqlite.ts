@@ -47,28 +47,39 @@ export class SqliteCanonLog {
   }
 
   initialize(campaign: unknown, seed: number, context: EventContext): CanonEvent[] {
-    return this.#append((log) => {
+    return this.#transaction(() => this.#append((log) => {
       if (log.length) throw new Error("Canon log is already initialized");
       return startRun(campaign, seed, context);
-    });
+    }));
   }
 
   record(command: Command, context: EventContext, ruleset: Ruleset | undefined = this.#ruleset): CanonEvent {
-    return this.#append((log) => [propose(log, command, context, ruleset)])[0];
+    return this.transaction((record) => record(command, context, ruleset));
   }
 
-  #append(plan: (log: readonly CanonEvent[]) => CanonEvent[]): CanonEvent[] {
+  /** Use the provided recorder for synchronous writes that must commit together. */
+  transaction<T>(operation: (record: SqliteCanonLog["record"]) => T): T {
+    return this.#transaction(() => operation((command, context, ruleset = this.#ruleset) =>
+      this.#append((log) => [propose(log, command, context, ruleset)])[0]));
+  }
+
+  #transaction<T>(operation: () => T): T {
     this.#db.exec("BEGIN IMMEDIATE");
     try {
-      const events = plan(this.read());
-      const insert = this.#db.prepare("INSERT INTO canon_events (seq, event_json) VALUES (?, ?)");
-      for (const event of events) insert.run(event.seq, JSON.stringify(event));
+      const result = operation();
       this.#db.exec("COMMIT");
-      return events;
+      return result;
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  #append(plan: (log: readonly CanonEvent[]) => CanonEvent[]): CanonEvent[] {
+    const events = plan(this.read());
+    const insert = this.#db.prepare("INSERT INTO canon_events (seq, event_json) VALUES (?, ?)");
+    for (const event of events) insert.run(event.seq, JSON.stringify(event));
+    return events;
   }
 
   close(): void {

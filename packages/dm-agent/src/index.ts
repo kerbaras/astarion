@@ -10,7 +10,7 @@ import { explicitRetreat, proposedManeuver } from "./combat-intent.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
-import { guardNarration } from "./guard.js";
+import { guardNarration, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import type { DmModel, Message, ToolCall } from "./model.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
@@ -34,7 +34,7 @@ Cada nombre propio (incluyendo héroes, lugares, PNJ, facciones y detalles) se e
 No escribas los nombres propios literalmente, no inventes IDs y no menciones entidades muertas por nombre.
 Respetá el género gramatical de cada personaje (usá su campo gender si está presente; si no, inferilo del nombre). Los valores de job (guerrero, asesino, mago, sanador) son códigos internos: al narrar, flexionalos según el género del personaje (por ejemplo, guerrera, asesina, maga, sanadora) o nombralo con [[id]].
 Escribí TODO en minúsculas incluso al empezar cada oración: la interfaz se ocupa de capitalizar. Sin encabezados.
-Devolvé solo la narración final, breve, y una pregunta para el jugador.
+Devolvé solo la narración final, breve, y una pregunta para el jugador. No repitas párrafos ni oraciones de previousNarration; narrá solo lo nuevo de este turno.
 Ante un rechazo, contá el obstáculo en la ficción y ofrecé una maniobra que todavía pueda intentar. No copies diagnósticos ni vendas un intento fallido como un resultado. No repitas una acción ya registrada.`;
 
 const combatInstructions = `En combate respetá currentActor, actionsRemaining y movementUsed; nunca elijas por otro héroe.
@@ -57,7 +57,7 @@ Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; us�
 
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
 Narrá una sola escena en tercera persona, desde tu rol de DM. Nunca hables ni hagas preguntas en primera persona como un personaje jugador; no imites ni cites sus frases.
-Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usando su ID real. Si no se puede resolver, contá una sola vez en la escena qué la impide, sin copiar el diagnóstico. No decidas por nadie ni inventes acciones de quienes no enviaron una.
+Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usando su ID real, en prosa corrida sin títulos ni encabezados. Si no se puede resolver, contá una sola vez en la escena qué la impide, sin copiar el diagnóstico. No decidas por nadie ni inventes acciones de quienes no enviaron una.
 Combiná los intentos sobre un mismo objeto sin resolver dos veces el mismo cambio. Conservá los hechos previos; registrá detalles persistentes con declare_fact. Si una acción debe ocurrir antes de viajar, resolvela en origen antes de move_party; las acciones en destino van después.
 Sin un move_party confirmado, el grupo sigue en canon.here: no narres que partió, dejó atrás ese lugar ni llegó a otro. Indicar un rumbo o prepararse para viajar no equivale a partir.
 Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
@@ -100,6 +100,7 @@ const d20Tools = describeTools({ ...catalog, ...combatTools })
 export interface CanonStore {
   read(): readonly CanonEvent[];
   record(command: Command, context: EventContext, ruleset?: Ruleset): CanonEvent;
+  transaction?<T>(operation: (record: CanonStore["record"]) => T): T;
 }
 
 export type AddressedTurn = {
@@ -264,6 +265,12 @@ export class DmAgent {
     readonly ruleset?: Ruleset,
   ) {}
 
+  #transaction<T>(operation: (record: CanonStore["record"]) => T): T {
+    return this.canon.transaction
+      ? this.canon.transaction(operation)
+      : operation(this.canon.record.bind(this.canon));
+  }
+
   #narrationEntities() {
     const latest = this.canon.read();
     const projected = replay(latest);
@@ -320,20 +327,22 @@ export class DmAgent {
       return `Respondé /tirar con los números de roll(${formatRoll(request)}).`;
     }
     const answer = !dice ? undefined : dice.length === 1 && request.count > 1 ? { total: dice[0] } : { faces: dice };
+    const call = { id: rollId, name: pending.action, args: pending.args };
     try {
-      this.canon.record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+      const result = this.#transaction((record) => {
+        try {
+          record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
+        } catch (error) {
+          return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
+        }
+        const log = this.canon.read();
+        return this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
+          this.context.sessionId, (next) => record(next, this.context, this.ruleset)));
+      });
+      return typeof result === "string" ? result : { call, result };
     } catch (error) {
-      return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
+      return { call, result: { ok: false, error: error instanceof Error ? error.message : "Error desconocido" } };
     }
-    const log = this.canon.read();
-    let result: ToolResult;
-    try {
-      result = this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
-        this.context.sessionId, (next) => this.canon.record(next, this.context, this.ruleset)));
-    } catch (error) {
-      result = { ok: false, error: error instanceof Error ? error.message : "Error desconocido" };
-    }
-    return { call: { id: rollId, name: pending.action, args: pending.args }, result };
   }
 
   #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {
@@ -362,10 +371,11 @@ export class DmAgent {
             }
           }
         }
-        return this.#d20Result(resolveD20Tool(
-          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId, append, opening,
-          { manual: this.#rollers },
+        const resolve = (record: CanonStore["record"]) => this.#d20Result(resolveD20Tool(
+          call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId,
+          (command) => record(command, this.context, this.ruleset), opening, { manual: this.#rollers },
         ));
+        return call.name === "rest" ? this.#transaction(resolve) : resolve(this.canon.record.bind(this.canon));
       }
       if (!Object.hasOwn(catalog, call.name) || (d20 && call.name === "apply_damage")) {
         throw new Error("Herramienta desconocida");
@@ -749,6 +759,9 @@ export class DmAgent {
         return { error: `El grupo está${location}. Narrá solo viajes confirmados por move_party; distinguí las intenciones de los hechos.` };
       }
       const guarded = guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
+      if (guarded.text !== undefined && repeatsPreviousNarration(guarded.text, this.#previousNarration)) {
+        return { error: "No repitas párrafos ni oraciones de la narración anterior; narrá solo lo nuevo de este turno." };
+      }
       if (!travel || guarded.text === undefined) return guarded;
       const survivingTravel = guarded.removed ? checkTravel(guarded.text) : travel;
       return {
@@ -1014,9 +1027,12 @@ export class DmAgent {
         const required = [...declared, ...(sharedActors ?? [])].map((id) => `[[${id}]]`).join(", ");
         let problem = checked.error;
         for (let attempt = 0; attempt < 2; attempt++) {
+          const priorContext = this.#previousNarration && problem?.includes("narración anterior")
+            ? `\nNarración anterior (no la repitas): ${this.#previousNarration}`
+            : "";
           const clean = await this.model.generate(repairSystem, [{
             role: "user",
-            text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}`,
+            text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}${priorContext}`,
           }], []);
           if (clean.calls?.length) continue;
           const checkedClean = checkNarration(clean.text?.toLowerCase() ?? "");

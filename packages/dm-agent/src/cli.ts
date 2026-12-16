@@ -14,13 +14,15 @@ async function main() {
       log: { type: "string" }, seed: { type: "string" }, provider: { type: "string" },
       model: { type: "string" }, trace: { type: "boolean" },
       port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
+      "data-dir": { type: "string" },
     },
   });
   const [action = "play"] = positionals;
   if (!values.log || positionals.length > 1 || !["play", "replay", "serve"].includes(action)
+    || (values["data-dir"] !== undefined && (action !== "serve" || !values["data-dir"]))
     || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--provider gemini|openai] [--model nombre] [--seed n] [--dados manual|auto] [--trace]\n"
-      + "     pnpm dm serve --log <archivo.jsonl> [--port 8787] [--turn-timeout 90] [--provider gemini|openai] [--model nombre] [--seed n] [--dados manual|auto]");
+      + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--provider gemini|openai] [--model nombre] [--seed n] [--dados manual|auto]");
   }
   if (action === "replay") {
     const log = new SqliteCanonLog(values.log);
@@ -46,7 +48,7 @@ async function main() {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Puerto inválido");
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Semilla inválida");
-    await serve(model, values.log, port, seed, timeout * 1000, manualRolls);
+    await serve(model, values.log, values["data-dir"] ?? `${values.log}.games`, port, seed, timeout * 1000, manualRolls);
     return;
   }
   const log = new SqliteCanonLog(values.log);

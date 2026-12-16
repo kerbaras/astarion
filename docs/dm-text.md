@@ -75,9 +75,21 @@ tiempo. La partida termina en un
 hito terminal, cuando el grupo queda fuera de combate o si se agotan tantos
 turnos de jugador consecutivos en combate como integrantes tiene la mesa.
 
-El estado vive en memoria y se pierde al reiniciar el proceso. El archivo JSONL
-conserva solicitudes, acciones y narraciones para observar la partida; no
-registra cabeceras de autenticación ni permite reanudarla.
+Cada mesa guarda su canon en un archivo `<gameId>.sqlite`. Por defecto se
+guardan en el directorio `<archivo-jsonl>.games` (en el ejemplo,
+`playtest.jsonl.games/`); podés elegir otro con `--data-dir`. Mantené ese
+directorio privado: también guarda los datos para reanudar las mesas. Al
+reiniciar con el mismo directorio, siguen funcionando los IDs y tokens de
+jugadores. Si se interrumpe una resolución, se conserva el canon ya escrito
+sin volver a ejecutar las acciones de ese turno.
+Solo un servidor puede usar el directorio a la vez.
+
+```sh
+pnpm dm replay --log "playtest.jsonl.games/${GAME}.sqlite"
+```
+
+El JSONL sigue siendo un registro separado de solicitudes, acciones y
+narraciones; no registra cabeceras de autenticación.
 
 Para reproducir por HTTP el combate, las recompensas, el descanso y el final
 con la reina sin una clave de modelo:
