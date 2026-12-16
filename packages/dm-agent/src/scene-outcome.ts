@@ -115,7 +115,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!npc) return undefined;
       const { gist, disclosures, recipients, response } = event.payload;
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
-      if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part")) return undefined;
+      if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell")) return undefined;
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
       if (response?.kind === "deal" || response?.kind === "acknowledge") {
         const terms = sentence(gist);
@@ -520,7 +520,13 @@ export function buildSceneOutcome(params: {
     const before = beats.length;
     for (const seq of result.eventSeqs) {
       const event = bySeq.get(seq);
-      if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs, events));
+      if (event && !told.has(seq)) {
+        if (result.kind === "move_local" && event.type === "local_moved" && result.summary) {
+          beats.push({ ref: `e${seq}`, ...eventBeat(result.summary) });
+        } else {
+          beats.push(...tell(event, state, sessionId, privatePayoffs, events));
+        }
+      }
       told.add(seq);
     }
     if (result.deferredAttack) beats.push({ ref, ...eventBeat(result.deferredAttack, { requiredText: result.deferredAttack }) });

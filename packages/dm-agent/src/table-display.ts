@@ -1,5 +1,5 @@
 import { nextTurn } from "@astarion/engine";
-import type { CanonEvent, Projection, StakesCheckOutcome } from "@astarion/engine";
+import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { CONSUMABLES, DEATH_SAVE_DC, initiativeProposalSchema, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS } from "@astarion/engine/rulesets/d20";
 import type { AttackOutcome, CheckOutcome, D20Outcome, D20RollResult, DiceRollResult } from "@astarion/engine/rulesets/d20";
 import type { d20Canon } from "./d20.js";
@@ -139,27 +139,41 @@ function outcomeLines(outcome: D20Outcome, name: (id: string) => string): string
 
 /** An authored stakes check as the table sees it: dice, modifiers, CD, result, help and Inspiración spent or earned. */
 function stakesCheckLine(check: StakesCheckOutcome, name: (id: string) => string, inspired: boolean) {
+  const helpers = check.participants.filter((id) => id !== check.actorId).map(name);
+  const joined = helpers.length > 1 ? `${helpers.slice(0, -1).join(", ")} y ${helpers.at(-1)}` : helpers[0];
   const notes = [
-    check.helpedBy && `ayuda de ${name(check.helpedBy)}`,
+    joined && `ayuda de ${joined}`,
     inspired && "Ventaja por Inspiración",
     check.inspirationGranted && "gana Inspiración",
   ].filter(Boolean);
   return [checkResult(check, `${name(check.actorId)} · Prueba de ${check.skill ? SKILL_LABELS[check.skill] : check.stat}`), ...notes].join(" · ");
 }
 
+function fleeLines({ check, retaliation, actorId, carryId }: FleeOutcome, name: (id: string) => string) {
+  const lines = [];
+  if (check) {
+    const help = check.helpedBy ? ` · ayuda de ${name(check.helpedBy)}` : "";
+    lines.push(checkResult(check, `${name(actorId)} · Huir${carryId ? ` con ${name(carryId)}` : ""}`) + help);
+  }
+  if (retaliation) lines.push(attackResult(retaliation, `${name(retaliation.attackerId)} · Contraataque contra ${name(actorId)}`));
+  return lines;
+}
+
 export function tableRollResults(events: readonly CanonEvent[], after: number, sessionId: string, { party, combat }: Table) {
   const names = new Map([...party, ...combat.monsters].map(({ id, name }) => [id, name]));
   return events.flatMap((event) => {
-    if (event.seq <= after || event.sessionId !== sessionId || event.type !== "rule_resolved") return [];
-    const outcome = event.payload.outcome as D20Outcome | StakesCheckOutcome;
-    const encounterNames = outcome.kind === "initiative_rolled" ? new Map(
-      initiativeProposalSchema.parse({ kind: "roll_initiative", ...event.payload.args }).combatants
-        .flatMap(({ id, monster }) => monster ? [[id, monster.name] as const] : []),
-    ) : undefined;
-    const nameOf = (id: string) => encounterNames?.get(id) ?? names.get(id) ?? id;
+    if (event.sessionId !== sessionId || (event.type !== "rule_resolved" && event.type !== "combat_fled")) return [];
+    const outcome = event.payload.outcome as D20Outcome | StakesCheckOutcome | FleeOutcome;
+    if (outcome.kind === "initiative_rolled") {
+      for (const { id, monster } of initiativeProposalSchema.parse({ kind: "roll_initiative", ...event.payload.args }).combatants) {
+        if (monster) names.set(id, monster.name);
+      }
+    }
+    if (event.seq <= after) return [];
+    const nameOf = (id: string) => names.get(id) ?? id;
     const lines = outcome.kind === "stakes_check_resolved"
       ? [stakesCheckLine(outcome, nameOf, Boolean(event.payload.inspiration))]
-      : outcomeLines(outcome, nameOf);
+      : outcome.kind === "flee_resolved" ? fleeLines(outcome, nameOf) : outcomeLines(outcome, nameOf);
     return lines.map((text) => ({ seq: event.seq, text }));
   });
 }

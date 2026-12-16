@@ -1055,7 +1055,9 @@ export class MultiplayerGame {
   #executePlan(journal: Journal, plan: TurnPlan, resumedRoll?: { rollId: string; answer?: RollAnswer }): PlanExecutionResult {
     let execution!: PlanExecutionResult;
     this.#save(undefined, (record) => {
-      execution = executeTurnPlan(plan, { read: () => this.#store.read(), record }, this.#context, {
+      execution = executeTurnPlan(plan, { read: () => this.#store.read(), record,
+        committedCommand: (sessionId, id) => this.#store.committedCommand(sessionId, id),
+      }, this.#context, {
         manualRolls: this.#settings.manualRolls,
         stepId: "plan",
         existingResults: structuredClone(journal.planResults ?? []),
