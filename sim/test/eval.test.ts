@@ -126,6 +126,21 @@ test("eval seeds select different hosted worlds and repeat the same world on rep
   assert.deepEqual(await run(43, "repeat.sqlite"), dry);
 });
 
+test("the runtime 2 canon report counts the hosted fallback after two rejected drafts", async (t) => {
+  const config = options(t);
+  const models = fixtureModels(2);
+  let drafts = 0;
+  models.dm.narrator = { async generate() {
+    drafts++;
+    return { text: "{}" };
+  } };
+  const table = await playTable(models, new EvalBudget(1), { ...config, seed: 43, personas: [...config.personas] });
+  assert.deepEqual(table.issues, []);
+  assert.equal(drafts, 2);
+  assert.match(table.transcript.at(-1)?.text ?? "", /El grupo llega a Bóveda de Raíces/);
+  assert.deepEqual(table.canon?.contradictions, ["1 fallbacks del guard de narración"]);
+});
+
 test("sim:eval reports runtime 2 by default and accepts --runtime 1", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-eval-cli-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

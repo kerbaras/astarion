@@ -30,13 +30,14 @@ export function verifyReplay(path: string, recorded?: Projection): Projection {
 
 type Narration = { narration: string; lastSeq: number };
 
-export function verifyCanon(log: readonly CanonEvent[], narrations: readonly Narration[], sessionId: string) {
+export function verifyCanon(log: readonly CanonEvent[], narrations: readonly Narration[], sessionId: string, auditedFallbacks = 0) {
   const contradictions: string[] = [];
   const incomplete: string[] = [];
-  const fallbacks = narrations.filter(({ narration }) => narration.startsWith("No tengo una narración válida")).length;
+  const state = replay(log);
+  const fallbacks = state.sceneWorld ? auditedFallbacks
+    : narrations.filter(({ narration }) => narration.startsWith("No tengo una narración válida")).length;
   if (fallbacks) contradictions.push(`${fallbacks} fallbacks del guard de narración`);
 
-  const state = replay(log);
   const combatActions = log.filter((event) => event.type === "rule_resolved"
     && ["attack", "use_skill"].includes(event.payload.action)).length;
   const combats = log.filter((event) => event.type === "combat_ended"

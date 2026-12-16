@@ -55,6 +55,7 @@ export async function playTable(
   const issues: Issue[] = [];
   const firstRecaps = new Map<number, number>();
   let turn = 0;
+  let narrationFallbacks = 0;
   let outcome: "turn_limit" | "finished" | "interrupted" = "turn_limit";
   const seats: { name: string; persona: Persona; playerId: string; token: string }[] = [];
   const sessionId = "eval";
@@ -86,6 +87,8 @@ export async function playTable(
     const tableGame = game = new MultiplayerGame(models.dm, sessionId, options.path, (entry) => {
       if (entry.event === "turn_error") {
         issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
+      } else if (entry.event === "narration_fallback") {
+        narrationFallbacks++;
       } else if (entry.event === "narration" && entry.kind === "dm" && typeof entry.text === "string"
         && typeof entry.turn === "number" && !/^¿Qué hacés,/u.test(entry.text) && !firstRecaps.has(entry.turn)) {
         firstRecaps.set(entry.turn, now());
@@ -197,7 +200,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
       verifyReplay(options.path);
       const narrations = transcript.filter(({ kind }) => kind === "dm")
         .map(({ text: narration, seq: lastSeq }) => ({ narration, lastSeq }));
-      canon = { events: events.length, contradictions: verifyCanon(events, narrations, sessionId).contradictions };
+      canon = { events: events.length, contradictions: verifyCanon(events, narrations, sessionId, narrationFallbacks).contradictions };
     } catch (error) {
       issues.push(evalIssue(error, turn, "play"));
       outcome = "interrupted";
