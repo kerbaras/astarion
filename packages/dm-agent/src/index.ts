@@ -112,9 +112,9 @@ export type AddressedTurn = {
   manualRolls?: boolean;
 };
 
-export type DmTurn = AddressedTurn | {
+export type DmTurn = (AddressedTurn | {
   actions: readonly { playerId: string; text: string }[];
-};
+}) & { deferClosingNarration?: boolean };
 
 type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
 type Trace = (call: ToolCall, result: ToolResult) => void;
@@ -850,6 +850,7 @@ export class DmAgent {
         prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) resolveOpening();
       }
+      if (turn.deferClosingNarration && this.#beat(replay(this.canon.read()))?.terminal) return completeTurn("");
       const narrationOnly = openingResultsReady || round === toolRounds;
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
