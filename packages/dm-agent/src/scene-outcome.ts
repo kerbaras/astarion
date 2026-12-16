@@ -24,6 +24,7 @@ export type OutcomeBeat = {
   alternatives?: string[];
   frame?: string;
   requiredText?: string;
+  confirmedResult?: string;
 };
 export type PrivatePayoff = { text: string; recipients: readonly string[] };
 /** The sealed, audience-safe result of one turn: the only thing the narrator may render. */
@@ -69,9 +70,9 @@ function engineNumbers(value: unknown, out: number[] = []): number[] {
 function featurePayoff(state: Projection, sceneId: string, featureId: string, transitionId: string, actor: string) {
   const feature = state.sceneWorld?.scenes.get(sceneId)?.definition.features.find(({ id }) => id === featureId);
   const transition = feature?.transitions?.find(({ id }) => id === transitionId);
-  return feature && transition && eventBeat(`${actor} concreta la maniobra: ${transition.action} (${feature.name})`, {
-    requiredText: transition.action,
-  });
+  if (!feature || !transition) return undefined;
+  const confirmedResult = sentence(`${actor} logra completar la maniobra: ${transition.action} (${feature.name})`);
+  return eventBeat(confirmedResult, { confirmedResult });
 }
 
 function cluePayoff(state: Projection, event: CanonEvent, clueId: string, privatePayoffs?: PrivatePayoff[]) {
@@ -549,6 +550,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (beat.requiredText && !text.toLowerCase().includes(beat.requiredText.toLowerCase())) {
       problems.push(`${ref}: falta el resultado confirmado: ${beat.requiredText}`);
     }
+    if (beat.confirmedResult && text.toLowerCase() !== beat.confirmedResult.toLowerCase()) {
+      problems.push(`${ref}: falta el resultado confirmado: ${beat.confirmedResult}`);
+    }
     if (beat.kind === "utterance" && !dialogueMark.test(text)) problems.push(`${ref}: falta la réplica de ${beat.npc?.name} entre «»`);
     checkSettledText(beat, text);
     if (beat.kind !== "utterance" && dialogueMark.test(text)) problems.push(`${ref}: diálogo que no figura en el outcome`);
@@ -577,6 +581,7 @@ Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregue
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
 - Si un beat trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas) dentro de la acción o consecuencia, no como diálogo. No lo reemplaces por una alusión vaga.
+- Si un beat trae confirmedResult, usá exactamente esa oración como texto completo del beat: es una maniobra consumada, no un intento.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
 - Tiradas: si el fact trae «total contra CD», cantala como en una mesa en vivo: decí el número, si alcanza, y después qué cambió.

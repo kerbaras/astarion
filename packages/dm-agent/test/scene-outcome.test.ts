@@ -158,7 +158,7 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
     ambience: outcome.motifs[0] ? { motifId: outcome.motifs[0].id, text: `${outcome.motifs[0].text}, lenta.` } : null,
     beats: outcome.beats.map((beat) => ({
       ref: beat.ref,
-      text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.requiredText ?? "La escena responde sin apuro.",
+      text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.confirmedResult ?? beat.requiredText ?? "La escena responde sin apuro.",
     })),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
     invitation: outcome.invitation ? "¿Qué hacen ahora?" : null,
@@ -222,7 +222,7 @@ test("outcome check rejects missing, reordered, invented-number, invented-dialog
   assert.ok(broken((d) => { d.beats.reverse(); }).length, "wrong order");
   assert.ok(broken((d) => { d.beats.push({ ...d.beats[0] }); }).length, "duplicate outcome");
   assert.ok(broken((d) => { d.beats[0].text = "Bea enciende el farol y gana 7 de vida."; }).length, "invented number");
-  assert.match(broken((d) => { d.beats[0].text = "La escena responde sin apuro."; }).join(), /falta el resultado confirmado: Encender el farol/);
+  assert.match(broken((d) => { d.beats[0].text = "La escena responde sin apuro."; }).join(), /falta el resultado confirmado: .*Encender el farol/);
   assert.ok(broken((d) => { d.beats[0].text = "El farol prende. «Pasen», dice alguien."; }).length, "dialogue outside an utterance");
   assert.ok(broken((d) => { d.beats[1].text = "Ilse asiente en silencio."; }).length, "utterance without voice");
   assert.ok(broken((d) => { d.beats[3].text = "La Reina Ceniza bloquea el paso."; }).length, "hidden NPC");
@@ -446,6 +446,13 @@ test("committed payoff: the natural 20 tells both Feature transitions, including
   const events = store.read();
   const state = replay(events, d20Ruleset);
   assert.equal(state.sceneWorld?.scenes.get("yard")?.features.get("baldosa")?.state, "desactivada");
+  const outcome = buildSceneOutcome({ events, state, sessionId: ctx.sessionId, execution, delivered: [] });
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const disarm = draft.beats.find(({ text }) => /Calzar el pasador para dejar muda la campana/i.test(text));
+  assert.ok(disarm);
+  disarm.text = "Ana solo intenta calzar el pasador para dejar muda la campana; la baldosa sigue activa.";
+  assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/);
   const { model } = narratorReturning(new Error("provider down"));
   const narration = await narrateTurnOutcome(model, { events, state, sessionId: ctx.sessionId, execution });
   assert.match(narration.text, /Ubicar el pasador bajo la baldosa.*Calzar el pasador para dejar muda la campana/);
