@@ -1466,6 +1466,54 @@ test("a matching named preset still resolves normally", async () => {
   assert.match(narration, /Curar/u);
 });
 
+for (const [scenario, declaration, verifyCalls] of [
+  ["there is no declaration", "", 0],
+  ["the provider throws", "Ataco con mi mandoble.", 1],
+  ["the verifier gives no definite answer", "Ataco con mi mandoble.", 1],
+] as const) {
+  test(`the intent check fails open when ${scenario}`, async () => {
+    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+    let verifications = 0;
+    const verifier = withActionIntentCheck({
+      async generate() {
+        verifications++;
+        if (scenario === "the provider throws") throw new Error("Gemini: HTTP 503");
+        return say("No estoy seguro.");
+      },
+    });
+    const script = new Script([call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }), say("golpeás.")]);
+    const model = Object.assign(script, { verifyActionIntent: verifier.verifyActionIntent?.bind(verifier) });
+    await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+      ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+    });
+    assert.ok(resolvedRule(log, "attack"));
+    assert.equal(verifications, verifyCalls);
+  });
+}
+
+test("an overlong improvisation name returns actionable feedback for retrying the same maneuver", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44);
+  const declaration = "Agito mi capa a la distancia como una silueta fantasmal para asustar a la Reina Druida.";
+  const args = {
+    actorId: "ana", targetId: "queen", id: "asustar_reina", target: "enemy", range: "cerca",
+    condition: "asustado", roll: "check", stat: "INT",
+  };
+  const model = Object.assign(new Script([
+    call("improvise", { ...args, name: "agitar la capa como una silueta fantasmal para asustar a la reina druida" }),
+    call("improvise", { ...args, name: "Agitar la capa para asustar", difficulty: "media" }),
+    say("agitás la capa."),
+  ]), { async verifyActionIntent() { return true; } });
+  const rejections: string[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+  }, (_, result) => { if (!result.ok) rejections.push(result.error); });
+  assert.match(rejections[0], /expected string to have <=60 characters/u);
+  const feedback = model.prompts[1].messages.at(-1);
+  assert.equal(feedback?.role, "tool");
+  assert.match(JSON.stringify(feedback.result), /name.*60.*stat.*difficulty/u);
+  assert.ok(resolvedRule(log, "improvise"));
+});
+
 test("the model acts through act and improvise instead of per-kind action tools", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const model = new Script([call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }), say("golpeás.")]);

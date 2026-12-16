@@ -19,7 +19,7 @@ const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schem
 /** The model writes an improvisation flat: providers follow plain enums more reliably than nested tagged unions. */
 const improvisedActionSchema = z.strictObject({
   id: presetIdSchema.describe("ID nuevo en snake_case."),
-  name: z.string().trim().min(1).max(60).describe("Nombre que identifica la maniobra y su medio; por ejemplo, arrojar ceniza para cegar."),
+  name: z.string().trim().min(1).max(60).describe("Nombre breve de la maniobra (máximo 60 caracteres); por ejemplo, cegar con ceniza."),
   target: z.enum(["self", "ally", "enemy", "any"]),
   range: zoneIdSchema.optional(),
   roll: z.enum(["attack", "check", "none"])

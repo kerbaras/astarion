@@ -39,7 +39,7 @@ export function withActionIntentCheck(model: Pick<DmModel, "generate">): DmModel
         [{ role: "user", text: JSON.stringify(intent) }],
         [],
       );
-      return !reply.calls?.length && /^s[ií]$/iu.test(reply.text?.trim() ?? "");
+      return Boolean(reply.calls?.length) || !/^no$/iu.test(reply.text?.trim() ?? "");
     },
   };
 }

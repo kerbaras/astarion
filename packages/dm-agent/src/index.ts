@@ -233,6 +233,17 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
   return advice("No encontrás una oportunidad para esa maniobra.", "Podés intentar otra táctica.");
 }
 
+function improviseRetry(args: unknown, error: string) {
+  const parsed = combatTools.improvise.schema.safeParse(args);
+  if (!parsed.success) {
+    const fields = parsed.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ");
+    return `Corregí los campos de la misma maniobra: ${fields}. Si roll es check, incluí stat y difficulty.`;
+  }
+  if (error === "Una prueba necesita stat y difficulty") {
+    return `${error}. Volvé a proponer la misma maniobra con ambos campos.`;
+  }
+}
+
 function entities(state: Projection, monsters: NarrationEntity[] = []): Map<string, NarrationEntity> {
   return new Map<string, NarrationEntity>([
     ...monsters.map((monster) => [monster.id, monster] as const),
@@ -853,17 +864,22 @@ export class DmAgent {
       const { actorId, abilityId, targetId, name } = action;
       const declaration = addressed?.playerId === actorId ? addressed.text
         : actions?.find(({ playerId }) => playerId === actorId)?.text;
-      if (!declaration || answered) return false;
+      if (!declaration?.trim() || answered) return true;
       const key = JSON.stringify(action);
       const cached = intentDecisions.get(key);
       if (cached !== undefined) return cached;
       const actor = combatNow().party.find(({ id }) => id === actorId);
       const maneuver = name ? { id: abilityId, name } : actor?.abilities.find(({ id }) => id === abilityId);
       if (!actor || !maneuver) return true;
-      const matches = await this.model.verifyActionIntent({
-        declaration, actor: { id: actor.id, name: actor.name }, maneuver,
-        ...(targetId && { target: { id: targetId, name: nameOf(targetId) } }),
-      });
+      const target = targetId ? { id: targetId, name: nameOf(targetId) } : undefined;
+      let matches: boolean;
+      try {
+        matches = (await this.model.verifyActionIntent({
+          declaration, actor: { id: actor.id, name: actor.name }, maneuver, target,
+        })) !== false;
+      } catch {
+        matches = true;
+      }
       intentDecisions.set(key, matches);
       return matches;
     };
@@ -941,8 +957,7 @@ export class DmAgent {
             if (result.error !== intentMismatch && Object.hasOwn(combatTools, call.name)) unresolvedManeuvers.set(call.name, obstacle);
             const retry = result.error === intentMismatch
               ? `${intentMismatch} Conservá la maniobra y el objetivo declarados; si no hay una habilidad que encaje, usá improvise.`
-              : call.name === "improvise" && result.error === "Una prueba necesita stat y difficulty"
-                ? `${result.error}. Volvé a proponer la misma maniobra con ambos campos.` : obstacle;
+              : call.name === "improvise" ? improviseRetry(call.args, result.error) ?? obstacle : obstacle;
             messages.push({ role: "tool", call: proposed, result: { ok: false, error: retry } });
           }
         }
