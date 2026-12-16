@@ -118,9 +118,9 @@ export function routeBlocker(world: SceneWorld, sessionId: string, route: Route)
   }
 }
 
-function dealStruck(npc: NpcState | undefined, sessionId: string, offerId: string) {
+export function dealStruck(npc: NpcState | undefined, sessionId: string, offerId: string, heard = (_seq: number) => true) {
   return npc?.utterances.some((entry) =>
-    entry.sessionId === sessionId && entry.response?.kind === "deal" && entry.response.offerId === offerId) ?? false;
+    entry.sessionId === sessionId && entry.response?.kind === "deal" && entry.response.offerId === offerId && heard(entry.seq)) ?? false;
 }
 
 /** The authored route that brought this session into a terminal scene and whether it fulfils the run's objective. */
@@ -205,12 +205,22 @@ export function resolveNpcDialogue(
   if (response.kind === "refusal" && response.reason === "boundary") {
     return { gist: npc.boundary, disclosures: [] };
   }
+  if (response.kind === "refusal" && response.reason === "unknown") {
+    return { gist: "No sé lo suficiente de eso para contestarte.", disclosures: [] };
+  }
   if (response.kind === "agenda") {
     return { gist: npc.want, disclosures: [] };
   }
-  if (response.kind === "deal" || response.kind === "offer") {
+  if (response.kind === "fear") {
+    return { gist: npc.fear, disclosures: [] };
+  }
+  if (response.kind === "deal" || response.kind === "offer" || response.kind === "acknowledge") {
     const offer = npc.offers.find(({ id }) => id === response.offerId);
     if (!offer) throw new Error(`NPC ${npcId} has no offer ${response.offerId}`);
+    if (response.kind === "acknowledge") {
+      if (!dealStruck(npc, sessionId, offer.id)) throw new Error(`Deal ${offer.id} has not been struck`);
+      return { gist: offer.terms, disclosures: [] };
+    }
     if (dealStruck(npc, sessionId, offer.id)) throw new Error(`Deal ${offer.id} is already struck`);
     return { gist: offer.terms, disclosures: [] };
   }

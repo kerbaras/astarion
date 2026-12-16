@@ -20,7 +20,7 @@ import {
   turnPlanIntentSchema,
 } from "../src/turn-plan.js";
 import type { TurnPlan } from "../src/turn-plan.js";
-import { buildSceneOutcome } from "../src/scene-outcome.js";
+import { buildSceneOutcome, checkNarration } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import type { TurnPlanIntent } from "../src/turn-plan.js";
@@ -1103,11 +1103,11 @@ function combatTable(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   const state = () => replay(store.read(), d20Ruleset);
   const executions: PlanExecutionResult[] = [];
   let turn = 1;
-  const play = (actor: string, intent: Omit<TurnPlanIntent, "id" | "actor" | "span">) => {
+  const play = (actor: string, intent: Omit<TurnPlanIntent, "id" | "actor" | "span">, text = `${actor} actúa`) => {
     const execution = executeTurnPlan({
       runId: "run_1", turn, sequence: store.read().at(-1)!.seq,
-      inputs: [{ seat: actor, text: `${actor} actúa` }],
-      intents: [{ id: `i${turn}`, actor, span: `${actor} actúa`, ...intent } as TurnPlanIntent],
+      inputs: [{ seat: actor, text }],
+      intents: [{ id: `i${turn}`, actor, span: text, ...intent } as TurnPlanIntent],
     }, store, ctx, { manualRolls: false });
     turn++;
     executions.push(execution);
@@ -1404,28 +1404,78 @@ function socialKit() {
 const utterances = (store: SqliteCanonLog) => store.read()
   .filter((event): event is Extract<CanonEvent, { type: "npc_utterance" }> => event.type === "npc_utterance");
 
-test("a present NPC asked without a clue answers in canon: offer with its price, gated refusal, agenda, then a callback", (t) => {
+test("an unmatched NPC question gets a spoken refusal, not an unrelated offer", (t) => {
+  const { store, state, ctx, play } = combatTable(t);
+  const execution = play("ana", { kind: "talk", npcId: "guard" }, "Sereno, ¿quién construyó este dique?");
+  const [reply] = utterances(store);
+  assert.deepEqual(reply.payload.response, { kind: "refusal", reason: "unknown" });
+  assert.deepEqual(reply.payload.disclosures, []);
+  const [beat] = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] }).beats;
+  assert.equal(beat.npc?.voice, "Seco");
+  assert.match(beat.quote ?? "", /no sé/i);
+  assert.equal(beat.price, undefined);
+
+  play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" }, "Sereno, ¿qué te preocupa?");
+  assert.equal(utterances(store).at(-1)?.payload.gist, "Inundación");
+});
+
+test("NPCs acknowledge a commitment and honor it after a scene change instead of reopening the offer", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes.find(({ id }) => id === "inside")!.npcIds = ["guard"];
+  const { store, state, ctx, play } = combatTable(t, 12, kit);
+  const outcome = (execution: PlanExecutionResult) => buildSceneOutcome({
+    events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [],
+  });
+  play("ana", { kind: "talk", npcId: "guard", dialogueKind: "offer", offerId: "proof" });
+  const [offer] = utterances(store);
+  const acceptance = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
+    "Aceptamos: demostramos que el dique está firme y esperamos la inspección.");
+  assert.deepEqual(executeTurnPlan(acceptance.plan, store, ctx, { manualRolls: false }).results, acceptance.results);
+  const sealed = outcome(acceptance);
+  assert.match(sealed.beats[0].quote ?? "", /trato hecho/i);
+  assert.match(sealed.beats[0].fact, /Esperar inspección/);
+  assert.ok(!sealed.callbacks.some(({ ref }) => ref === `callback:e${offer.seq}`));
+  const draft = (text: string) => ({
+    ambience: null, beats: [{ ref: sealed.beats[0].ref, text }], callback: null, invitation: null,
+  });
+  assert.deepEqual(checkNarration(sealed, draft(sealed.beats[0].fact)), []);
+  assert.match(checkNarration(sealed, draft("Sereno: «Todavía no hay trato.»")).join(" "), /trato sellado/);
+
+  assert.equal(play("bea", { kind: "travel", routeId: "talk" }).results[0].status, "applied");
+  const context = buildPlanContext(state(), store.read(), ctx.sessionId, []);
+  assert.equal(context.scene?.npcs[0]?.offers[0]?.status, "struck");
+  const followUp = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "offer", offerId: "proof" },
+    "Sereno, ¿sigue en pie el trato que cerramos?");
+  assert.equal(followUp.results[0].status, "applied");
+  assert.deepEqual(utterances(store).map(({ payload }) => payload.response), [
+    { kind: "offer", offerId: "proof" }, { kind: "deal", offerId: "proof" }, { kind: "acknowledge", offerId: "proof" },
+  ]);
+  assert.match(outcome(followUp).beats[0].quote ?? "", /ya está acordado/i);
+  assert.match(outcome(followUp).beats[0].fact, /Esperar inspección/);
+});
+
+test("a present NPC can offer terms, refuse a gated question, state their agenda and recall a prior offer", (t) => {
   const { store, ctx, state, play, executions } = combatTable(t);
   const outcome = () => buildSceneOutcome({
     events: store.read(), state: state(), sessionId: ctx.sessionId, execution: executions.at(-1)!, delivered: [],
   });
 
-  const offer = play("ana", { kind: "talk", npcId: "guard" });
+  const offer = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "offer", offerId: "proof" });
   assert.equal(offer.results[0].status, "applied");
   assert.deepEqual(utterances(store).map(({ payload }) => payload.response), [{ kind: "offer", offerId: "proof" }]);
   const offerBeat = outcome().beats.find(({ kind }) => kind === "utterance");
   assert.equal(offerBeat?.fact, "Sereno propone un trato: «Demostrar que el dique está firme» A cambio de: Esperar inspección");
   assert.equal(offerBeat?.price, "Esperar inspección");
 
-  play("bea", { kind: "talk", npcId: "guard", dialogueKind: "banter" });
-  play("ana", { kind: "talk", npcId: "guard" });
+  play("bea", { kind: "talk", npcId: "guard", dialogueKind: "refusal_gated", clueId: "latch" });
+  play("ana", { kind: "talk", npcId: "guard", dialogueKind: "banter" });
   assert.deepEqual(utterances(store).slice(1).map(({ payload }) => [payload.response, payload.gist]), [
     [{ kind: "refusal", reason: "gated", clueId: "latch" }, "Primero aseguren la puerta."],
     [{ kind: "agenda" }, "Mantener el dique seguro"],
   ]);
   assert.deepEqual(utterances(store).map(({ payload }) => [...payload.recipients].sort()), Array(3).fill(["ana", "bea"]));
 
-  const repeat = play("bea", { kind: "talk", npcId: "guard" });
+  const repeat = play("bea", { kind: "talk", npcId: "guard", dialogueKind: "offer", offerId: "proof" });
   assert.equal(utterances(store).length, 3, "nothing new is re-read into canon");
   assert.deepEqual(repeat.results[0].eventSeqs, []);
   assert.equal(repeat.results[0].repeatOf, utterances(store)[0].seq);
