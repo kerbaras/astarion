@@ -625,7 +625,7 @@
         "fact": "La compuerta lateral tiene un pasador de bronce que evita el umbral vigilado de la Encrucijada.",
         "discoveries": [
           { "topologyId": "compuerta_seca", "sceneId": "crossroads", "method": "inspect", "featureId": "compuerta_lateral", "stakes": "Un golpe en falso hace sonar la cadena." },
-          { "topologyId": "compuerta_seca", "sceneId": "crossroads", "method": "ask", "npcId": "vigia", "stakes": "Mireya solo lo suelta si confía en la palabra del grupo." }
+          { "topologyId": "compuerta_seca", "sceneId": "crossroads", "method": "ask", "npcId": "vigia", "stakes": "Mireya solo lo suelta si confía en la palabra del grupo.", "answer": "—Si me traés de vuelta a Tomás, te digo la verdad: la compuerta lateral tiene un pasador de bronce abajo del musgo. Por ahí pasás sin tocar la cadena." }
         ]
       },
       {
@@ -634,17 +634,17 @@
         "discoveries": [
           { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "inspect", "featureId": "baldosa_umbral", "stakes": "Fallar afloja gravilla y avisa hacia adentro." },
           { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "trigger", "featureId": "baldosa_umbral", "stakes": "Pisar la losa revela el mecanismo a costa de sonar la campana." },
-          { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya exige una garantía antes de señalar el borde seguro." },
+          { "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya exige una garantía antes de señalar el borde seguro.", "answer": "—No pises la losa floja frente a la reja. Calzá el pasador izquierdo con hierro o piedra y la campana no suena." },
           { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "inspect", "featureId": "baldosa_umbral", "stakes": "El agua turbia oculta la junta; un tropiezo avisa a la guardia." },
-          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya pide ver el tubo sellado antes de confiar." }
+          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "vigia", "stakes": "Mireya pide ver el tubo sellado antes de confiar.", "answer": "—El agua tapa la baldosa del umbral, pero el pasador sigue a la izquierda. Trabalo antes de empujar la reja." }
         ]
       },
       {
         "id": "carta_de_contencion",
         "fact": "El tubo sellado prueba que la Reina Druida intenta contener la brecha, no invadir la Encrucijada.",
         "discoveries": [
-          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "mensajero", "stakes": "Presionar a Lucho de más lo hace retroceder hacia el agua." },
-          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "herbalista", "stakes": "Nerea confirma la firma druida si nadie amenazó al bosque." },
+          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "mensajero", "stakes": "Presionar a Lucho de más lo hace retroceder hacia el agua.", "answer": "—Mirá el sello de corteza, che: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },
+          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "herbalista", "stakes": "Nerea confirma la firma druida si nadie amenazó al bosque.", "answer": "—Es su marca, sí. Inundó la compuerta para enfriar el pulso del portal, no para cazar viajeros." },
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "inspect", "featureId": "pasarela_alta", "stakes": "Las marcas de cera en las raíces coinciden con el sello real." }
         ]
       },
@@ -653,9 +653,9 @@
         "fact": "Una runa partida al pie del arco permite invertir el pulso del portal sin derramar sangre; matar a la Reina vuelve hostiles a todos los Druidas.",
         "discoveries": [
           { "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "method": "inspect", "featureId": "sello_de_raices", "stakes": "Un error al leer el glifo acelera la brecha." },
-          { "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "method": "ask", "npcId": "herbalista", "stakes": "Nerea revela la grieta si el grupo busca cerrar sin masacre." },
+          { "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "method": "ask", "npcId": "herbalista", "stakes": "Nerea revela la grieta si el grupo busca cerrar sin masacre.", "answer": "—Al pie del arco hay una runa partida. Si la cierran sin matar a la Reina, el bosque los deja ir; si la matan, los Druidas no los van a perdonar nunca." },
           { "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "method": "inspect", "featureId": "sello_de_raices", "stakes": "El agua helada sobre las runas exige pulso firme." },
-          { "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "method": "ask", "npcId": "rastreador", "stakes": "Tomás vio qué runa chisporroteó primero cuando cayó el pilar." }
+          { "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "method": "ask", "npcId": "rastreador", "stakes": "Tomás vio qué runa chisporroteó primero cuando cayó el pilar.", "answer": "—Vi chispear la runa partida del borde izquierdo. Si la cierran a tiempo no hace falta pelear; si cae la Reina, nos comemos a todos los Druidas encima." }
         ]
       }
     ],
