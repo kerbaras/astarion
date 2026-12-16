@@ -1,16 +1,17 @@
 import { DatabaseSync } from "node:sqlite";
 import { propose, replay, startRun } from "./index.js";
-import { eventSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext } from "./events.js";
+import { reducerFor } from "./replay.js";
 import type { Ruleset } from "./ruleset.js";
 
 export class SqliteCanonLog {
   readonly #db: DatabaseSync;
   readonly #ruleset?: Ruleset;
 
-  constructor(path: string, ruleset?: Ruleset) {
+  constructor(path: string, ruleset?: Ruleset, { readOnly = false } = {}) {
     this.#ruleset = ruleset;
-    this.#db = new DatabaseSync(path);
+    this.#db = new DatabaseSync(path, { readOnly });
+    if (readOnly) return;
     try {
       this.#db.exec(`
         PRAGMA busy_timeout = 5000;
@@ -35,8 +36,11 @@ export class SqliteCanonLog {
 
   read(): CanonEvent[] {
     const rows = this.#db.prepare("SELECT seq, event_json FROM canon_events ORDER BY seq").all();
-    return rows.map(({ seq, event_json }) => {
-      const event = eventSchema.parse(JSON.parse(String(event_json)));
+    if (!rows.length) return [];
+    const header: unknown = JSON.parse(String(rows[0].event_json));
+    const reducer = reducerFor(header);
+    return rows.map(({ seq, event_json }, index) => {
+      const event = reducer.parse(index === 0 ? header : JSON.parse(String(event_json)));
       if (event.seq !== seq) throw new Error(`Canon event sequence does not match storage: ${seq}`);
       return event;
     });

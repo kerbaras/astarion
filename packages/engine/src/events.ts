@@ -18,6 +18,9 @@ const envelope = {
 const snapshotSchema = z.strictObject({
   eventVersion: z.literal(1),
   rngAlgorithm: z.literal("splitmix64-indexed-v1"),
+  runtimeVersion: z.literal(1).optional(),
+  packageHash: z.hash("sha256").optional(),
+  campaignPackage: z.json().optional(),
   seed: seedSchema,
   campaignId: idSchema,
   ruleset: rulesetRefSchema,
@@ -28,7 +31,10 @@ const snapshotSchema = z.strictObject({
   factions: z.array(factionSchema),
   npcs: z.array(npcSchema),
   consequences: z.array(consequenceSchema),
-});
+}).refine(({ runtimeVersion, packageHash, campaignPackage }) =>
+  runtimeVersion === undefined ? packageHash === undefined && campaignPackage === undefined
+    : packageHash !== undefined && campaignPackage !== undefined,
+{ message: "A runtime version and campaign package pin must be recorded together" });
 
 const moveParty = z.strictObject({ locationId: idSchema });
 const killNpc = z.strictObject({ npcId: idSchema });
@@ -91,7 +97,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   cancelRoll.extend({ type: z.literal("cancel_roll") }),
 ]);
 
-export const eventSchema = z.discriminatedUnion("type", [
+export const eventSchemaV1 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: snapshotSchema }),
   z.strictObject({
     ...envelope, type: z.literal("location_instantiated"), payload: locationSchema,
@@ -131,7 +137,7 @@ export const eventSchema = z.discriminatedUnion("type", [
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
-export type CanonEvent = z.infer<typeof eventSchema>;
+export type CanonEvent = z.infer<typeof eventSchemaV1>;
 export type RunStarted = Extract<CanonEvent, { type: "run_started" }>;
 export type RuleRequest = z.infer<typeof resolveRule>;
 export type EventContext = Pick<CanonEvent, "sessionId" | "actor">;
