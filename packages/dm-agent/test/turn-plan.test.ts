@@ -1739,7 +1739,7 @@ test("an out-of-order feature transition names its authored prerequisite", (t) =
   }
 });
 
-test("an NPC's repeated instructions are acknowledged without giving the speech again", (t) => {
+test("an NPC's repeated known answer confirms the canonical fact directly without re-quoting the speech", (t) => {
   const kit = sluiceKit();
   Object.assign(kit.kit.npcs[0], { answers: [{ id: "mechanism", topic: "Cómo abrir la compuerta",
     line: "Primero giren la manija de bronce." }] });
@@ -1751,10 +1751,11 @@ test("an NPC's repeated instructions are acknowledged without giving the speech 
     { events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered });
   return (async () => {
     const first = await narrate(ask());
-    assert.match(first.text, /manija de bronce/);
+    assert.match(first.text, /«Primero giren la manija de bronce\.»/);
     const repeated = await narrate(ask(), first.motifIds);
-    assert.match(repeated.text, /indicaciones anteriores/);
-    assert.doesNotMatch(repeated.text, /manija de bronce/);
+    assert.match(repeated.text, /Sereno confirma: Primero giren la manija de bronce\./);
+    assert.doesNotMatch(repeated.text, /indicaciones anteriores/);
+    assert.doesNotMatch(repeated.text, /«/);
   })();
 });
 

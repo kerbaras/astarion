@@ -247,6 +247,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       }
       return undefined;
     case "boss_tactic_used": {
+      if (mode === "recall") return undefined;
       const { actorId, sceneId, cue, tactic, effect } = event.payload;
       const sheets = projectCharacterSheets(state);
       const consequence = {
@@ -470,7 +471,12 @@ function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySe
         checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
     ...[...scene.npcs.values()].filter(({ disposition }) => disposition !== DEFEATED).map(({ name }) => `Hablar con ${name}`),
   ];
-  return { question: currentFeatures.length === features.length ? scene.question : "¿Qué hacen ahora?", choices: choices.slice(0, 4) };
+  const settledDilemma = [...state.sceneWorld?.clues.values() ?? []].some(({ handoffs }) =>
+    handoffs?.some(({ toId }) => scene.npcs.has(toId)));
+  return {
+    question: settledDilemma || currentFeatures.length !== features.length ? "¿Qué hacen ahora?" : scene.question,
+    choices: choices.slice(0, 4),
+  };
 }
 
 function pinnedKit(state: Projection) {
@@ -652,6 +658,68 @@ function scopedRefusal(beat: OutcomeBeat, question: string): OutcomeBeat {
   return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
 }
 
+const QUESTION_STOPWORDS = new Set([
+  "para", "como", "esta", "este", "esto", "algo", "todo", "sobre", "hacia", "desde", "entre", "queda", "quedo", "falta", "pasar", "abrir", "cerrar", "puede", "pueden", "todavia", "ahora",
+]);
+
+function contentWords(value: string): string[] {
+  return value.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/u)
+    .filter((word) => word.length >= 4 && !QUESTION_STOPWORDS.has(word));
+}
+
+function matchSceneFeature(
+  scene: {
+    features: ReadonlyMap<string, { id: string; name: string; state: string; transitions?: readonly { id: string; from: string; to: string; action: string }[] }>;
+  } | undefined,
+  asked: ReadonlySet<string>,
+) {
+  if (!scene) return undefined;
+  return [...scene.features.values()]
+    .map((feature) => {
+      const nameWords = contentWords(feature.name);
+      const idWords = contentWords(feature.id.replace(/_/g, " "));
+      const heads = new Set([nameWords[0], idWords[0]].filter((word): word is string => Boolean(word)));
+      if (![...heads].some((head) => asked.has(head))) return { feature, score: 0 };
+      const tokens = [...new Set([...nameWords, ...idWords])].filter((token) => asked.has(token));
+      const score = tokens.reduce((sum, token) => sum + (heads.has(token) ? 2 : 1), 0);
+      return { feature, score };
+    })
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)[0];
+}
+
+function sceneQuestionAnswer(state: Projection, sessionId: string, question: string, departureSceneId?: string): string | undefined {
+  const currentId = projectScene(state, sessionId)?.id;
+  if (!currentId) return undefined;
+  const asked = new Set(contentWords(question));
+  if (!asked.size) return undefined;
+  const scenes = state.sceneWorld?.scenes;
+  const currentScene = scenes?.get(currentId);
+  const departureScene = departureSceneId && departureSceneId !== currentId ? scenes?.get(departureSceneId) : undefined;
+  const currentMatch = matchSceneFeature(currentScene, asked);
+  const departureMatch = matchSceneFeature(departureScene, asked);
+  const found = currentMatch && (!departureMatch || currentMatch.score >= departureMatch.score)
+    ? { scene: currentScene!, feature: currentMatch.feature }
+    : departureMatch ? { scene: departureScene!, feature: departureMatch.feature } : undefined;
+  if (!found) return undefined;
+  const { scene, feature: matched } = found;
+  const stateLabel = matched.state.replace(/_/g, " ");
+  const outgoing = (matched.transitions ?? []).filter(({ from }) => from === matched.state);
+  if (!outgoing.length) return `${matched.name} ya está ${stateLabel}; no falta nada más para usarla`;
+  const checks = scene.definition.checks ?? [];
+  const next = outgoing.flatMap((edge) => {
+    const check = checks.find((entry) => isCheckSuccessTransition(entry, matched.id, edge.id));
+    if (check && scene === currentScene && !presentHeroes(state, sessionId).some((actor) =>
+      !stakesCheckBlocker(state, { sessionId, actor }, actor, check.id))) return [];
+    return [check?.reason ?? edge.action];
+  });
+  if (!next.length) return `${matched.name} está ${stateLabel}`;
+  return next.length === 1
+    ? `${matched.name} está ${stateLabel}; para avanzar hace falta: ${next[0]}`
+    : `${matched.name} está ${stateLabel}; para avanzar se puede: ${next.slice(0, -1).join(", ")} o ${next.at(-1)}`;
+}
+
 function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanIntent, code: IntentRejection["code"]) {
   if (!["invalid_timing", "dependency_not_met", "gate_closed"].includes(code)) return;
   const source = intent.kind === "stunt" && intent.stuntSource?.kind === "feature" ? intent.stuntSource : undefined;
@@ -772,7 +840,13 @@ export function buildSceneOutcome(params: {
       const key = questionKey(question);
       if (questions.has(key)) continue;
       questions.add(key);
-      const fact = `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta: ${question}`;
+      const visitEvent = !sameScene ? bySeq.get(sceneVisit) : undefined;
+      const crossedFrom = visitEvent && (visitEvent.type === "scene_traveled" || visitEvent.type === "scene_entered")
+        && visitEvent.payload.routeId
+        ? state.sceneWorld?.topology.routes.find(({ id }) => id === visitEvent.payload.routeId)?.from
+        : undefined;
+      const direct = sceneQuestionAnswer(state, sessionId, question, crossedFrom);
+      const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta: ${question}`;
       beats.push({ ref, ...eventBeat(sentence(fact), { confirmedResult: sentence(fact) }) });
       continue;
     }
@@ -832,7 +906,7 @@ export function buildSceneOutcome(params: {
           const reaction = distrustBeat(state, npcId, false);
           if (reaction) beats.push({ ref: `${ref}:reaction`, ...reaction });
         }
-        const fact = sentence(`${nameOf(previous.payload.npcId)} remite a sus indicaciones anteriores`);
+        const fact = sentence(`${nameOf(previous.payload.npcId)} confirma: ${previous.payload.gist}`);
         beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
         continue;
       }
@@ -945,22 +1019,27 @@ export function buildSceneOutcome(params: {
   const departure = departureInvitation(execution, state, nameOf);
   const baseInvitation = ending || execution.pendingRoll ? null : departure
     ?? (execution.plan.clarification ? null : invitationFor(state, sessionId, blocked));
+  const sceneChecks = scene ? state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [] : [];
   const featureChoices = !departure && baseInvitation ? [...scene?.features.values() ?? []].flatMap((feature) =>
-    (feature.transitions ?? []).filter(({ from, action }) => from === feature.state && baseInvitation.choices.includes(action))
-      .map(({ id, action }) => ({ choice: action, key: guidanceKey(feature, id) }))) : [];
+    (feature.transitions ?? []).filter(({ from }) => from === feature.state).flatMap((transition) => {
+      const label = sceneChecks.find((check) => isCheckSuccessTransition(check, feature.id, transition.id))?.reason ?? transition.action;
+      return baseInvitation.choices.includes(label) ? [{ choice: label, key: guidanceKey(feature, transition.id) }] : [];
+    })) : [];
   const heardChoices = new Set([...guidance.values(), ...featureChoices.filter(({ key }) => deliveredKeys.has(key)).map(({ choice }) => choice)]);
   const choices = baseInvitation?.choices.filter((choice) => !heardChoices.has(choice));
   const invitationKey = baseInvitation && !departure && scene && [...scene.features.values()].some(({ state, transitions }) =>
     transitions?.some(({ from }) => from === state))
     ? `invitation:${JSON.stringify([sceneVisit, baseInvitation.question, baseInvitation.choices])}`
     : undefined;
-  const addressedTo = invitedId && nameOf(invitedId);
+  const addressedTo = departure ? departure.addressedTo : (invitedId && nameOf(invitedId));
   const invitation = !baseInvitation ? null : invitationKey && deliveredKeys.has(invitationKey)
     ? addressedTo ? { question: "¿Qué hacés ahora?", choices: [], addressedTo }
       : beats.length ? null : { question: "¿Qué quieren hacer ahora?", choices: [] }
     : { ...baseInvitation, choices: choices ?? [], ...(addressedTo && { addressedTo }) };
   const invitationGuidance = featureChoices.filter(({ choice }) => invitation?.choices.includes(choice));
   const refusalOnly = beats.length > 0 && beats.every(({ kind }) => kind === "rejected");
+  const priorCallbacks = events.filter((event) =>
+    event.seq < first && !(event.type === "npc_utterance" && event.seq >= sceneVisit));
   return {
     scene: scene ? { name: scene.name, question: mootFeatures.size ? "¿Qué hacen ahora?" : scene.question,
       ...(!sameScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
@@ -968,7 +1047,7 @@ export function buildSceneOutcome(params: {
     ...(Object.keys(partyGenders).length && { partyGenders }),
     beats,
     ...offerMotifs(state, ending || sameScene || execution.pendingRoll ? undefined : scene?.regionId, delivered),
-    callbacks: ending || refusalOnly ? [] : callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
+    callbacks: ending || refusalOnly ? [] : callbackCandidates(priorCallbacks, state, sessionId, exclude)
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
     invitation,
     ...(invitationKey && { invitationKey }),
@@ -985,7 +1064,18 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
   if (!held?.rejection || !destination) return undefined;
   const name = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
   const question = held.rejection.alternatives.length > 1 ? `¿Por dónde van hacia ${name}?` : `¿Van con ${nameOf(held.actor)} hacia ${name}?`;
-  return { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] };
+  const sheets = projectCharacterSheets(state);
+  const declarers = new Set(execution.plan.inputs.map(({ seat }) => seat));
+  const seats = declarers.size > 0 ? declarers : new Set(execution.plan.intents.map(({ actor }) => actor));
+  const undecided = [...seats].filter((seat) => {
+    const hero = sheets.get(seat);
+    return seat !== held.actor && hero && hero.hp > 0 && !hero.caido
+      && !execution.plan.intents.some((other) => other.actor === seat && other.kind === "travel"
+        && travelDestination(state, other) === destination
+        && (!travel?.routeId || !other.routeId || other.routeId === travel.routeId));
+  });
+  const addressedTo = held.rejection.alternatives.length === 1 && undecided.length ? listed(undecided.map(nameOf)) : undefined;
+  return { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"], ...(addressedTo && { addressedTo }) };
 }
 
 /** Names of kit NPCs the table has not met in this session. */
@@ -1087,12 +1177,17 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
   }
   if (draft.invitation && !outcome.invitation) problems.push("No invites a actuar: no hay decisión abierta");
   const addressedTo = outcome.invitation?.addressedTo;
-  if (addressedTo && (!draft.invitation || !mentionsPhrase(draft.invitation, addressedTo))) {
+  const addressedNames = addressedTo
+    ? addressedTo.split(/,\s*|\s+[ye]\s+/u).map((part) => part.trim()).filter(Boolean)
+    : [];
+  if (addressedTo && (!draft.invitation || !addressedNames.every((name) => mentionsPhrase(draft.invitation!, name)))) {
     problems.push(`Dirigí la invitación a ${addressedTo} por su nombre`);
+  } else if (addressedNames.length > 1 && draft.invitation && /^\s*[\p{L}\p{N}]+,\s*¿?\s*(?:vos|tú)\b/iu.test(draft.invitation)) {
+    problems.push(`Dirigí la invitación a ${addressedTo} en conjunto, sin pedirle a una persona que responda por otra`);
   }
   for (const [label, text] of [["ambience", draft.ambience?.text], ["callback", draft.callback?.text], ["invitation", draft.invitation]] as const) {
-    const prose = label === "invitation" && addressedTo
-      ? text?.toLowerCase().replace(addressedTo.toLowerCase(), "") : text;
+    const prose = label === "invitation" && addressedNames.length
+      ? addressedNames.reduce((acc, name) => acc.replace(name.toLowerCase(), ""), text?.toLowerCase() ?? "") : text;
     if (prose && !(label === "callback" && callback?.settled) && numbersIn(prose).length) problems.push(`${label}: sin cifras fuera de los resultados`);
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
   }
@@ -1143,7 +1238,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Género gramatical: respetá outcome.partyGenders para concordar adjetivos y participios de cada personaje (femenino: «lista», «enredada»; masculino: «listo», «enredado»; neutro: formulaciones sin marca de género).
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
 - callback: recordá uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null. El fact de un callback settled ya está contado como recuerdo, no como diálogo actual. Para los demás, usá una sola oración.
-- invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices (si trae addressedTo, dirigila naturalmente a esa persona sin usar fórmulas mecánicas como «La atención se vuelve hacia…» ni «La escena se vuelve hacia…»). No ofrezcas como disponible el camino que un beat acaba de bloquear. Si es null, null, sin preguntas al grupo ni invitaciones a actuar en otros campos.
+- invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices (si trae addressedTo, dirigila naturalmente a quien(es) nombra sin usar fórmulas mecánicas como «La atención se vuelve hacia…» ni «La escena se vuelve hacia…»; si nombra a más de una persona, dirigite a todas juntas sin pedirle a una que responda por otra). No ofrezcas como disponible el camino que un beat acaba de bloquear. Si es null, null, sin preguntas al grupo ni invitaciones a actuar en otros campos.
 Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 
 function draftFrom(reply: Reply): unknown {
@@ -1160,6 +1255,19 @@ function mentionsPhrase(text: string, phrase: string): boolean {
   return Boolean(expected && ` ${words(text)} `.includes(` ${expected} `));
 }
 
+function stem(word: string): string {
+  return word.length >= 6 ? word.slice(0, 5) : word;
+}
+
+function mentionsChoice(text: string, choice: string): boolean {
+  if (mentionsPhrase(text, choice)) return true;
+  const words = [...new Set(contentWords(choice).map(stem))];
+  if (!words.length) return false;
+  const present = new Set(contentWords(text).map(stem));
+  const hits = words.filter((word) => present.has(word)).length;
+  return hits >= Math.min(2, words.length);
+}
+
 /** Tool-less JSON draft plus one repair against the same outcome, then the deterministic recap. Never reruns mechanics. */
 export async function narrateSceneOutcome(model: DmModel, outcome: SceneOutcome, withheld: readonly string[]): Promise<Narration> {
   const narrator = model.narrator ?? model;
@@ -1171,7 +1279,7 @@ export async function narrateSceneOutcome(model: DmModel, outcome: SceneOutcome,
       const problems = checkNarration(outcome, raw, withheld);
       if (!problems.length) {
         const draft = narrationSchema.parse(raw);
-        const spoken = (choice: string) => Boolean(draft.invitation && mentionsPhrase(draft.invitation, choice));
+        const spoken = (choice: string) => Boolean(draft.invitation && mentionsChoice(draft.invitation, choice));
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.guidanceKeys ?? []),
           outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken) ? outcome.invitationKey : undefined,
           ...(outcome.invitationGuidance ?? []).filter(({ choice }) => spoken(choice)).map(({ key }) => key)]
