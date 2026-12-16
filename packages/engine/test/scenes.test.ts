@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
+import { openAction, projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
@@ -332,6 +332,43 @@ test("redesign action authorization uses canonical ownership, cost and range bef
     record({ type: "resolve_rule", action: "act", args: roll.payload.pending.args, manual: ["ana"], rolls: [roll.payload.rollId] });
     assert.throws(() => request("stunt", { actorId: "ana", targetId: "guard", source: { kind: "weapon", id: "baston" } }), /No combat actions/);
     assert.equal(replay(log.read(), "pinned").rolls.get(roll.payload.rollId)?.status, "consumed");
+  } finally { log.close(); }
+});
+
+test("retry reuses canonical movement without sealing the submission or spending its attack", () => {
+  const { log, record } = legalityFixture();
+  try {
+    const actionId = "attack_guard";
+    record({ type: "accept_action", actionId, turn: 1, playerId: "ana", input: "a".repeat(64) });
+    record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] });
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
+    const move = { type: "move_local", sceneId: "yard", cause, actorId: "ana",
+      action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "guard" } as const;
+    const moved = log.record(move, context, d20Ruleset, {
+      id: "first_move", step: { turn: 1, id: "first_attempt" },
+    });
+    const afterMove = log.project();
+    assert.equal(openAction(afterMove, "ana")?.actionId, actionId);
+    assert.deepEqual(log.record(move, context, d20Ruleset, {
+      id: "retry_move", expectedSeq: afterMove.seq, step: { turn: 1, id: "retry" },
+      resumes: { steps: ["first_attempt"], after: 0 },
+    }), moved);
+    assert.deepEqual(log.project(), afterMove);
+    assert.throws(() => record({ ...move, targetZone: "cerca", targetId: undefined }), /Already moved/);
+
+    const attack = { type: "resolve_rule", action: "act",
+      args: { actorId: "ana", targetId: "guard", presetId: "atacar" } } as const;
+    log.transaction((append) => {
+      assert.equal(append(attack, context).type, "rule_resolved");
+      assert.equal(append({ type: "resolve_action", actionId }, context).type, "action_resolved");
+    });
+    assert.throws(() => record(attack), /No combat actions remaining/);
+    assert.throws(() => record({ type: "resolve_action", actionId }), /not open/);
+    const after = replay(log.read(), "pinned");
+    assert.equal(after.actions.get(actionId)?.status, "resolved");
+    assert.equal(projectScene(after, context.sessionId)?.id, "yard");
+    assert.equal(log.read().filter(({ type }) => type === "local_moved").length, 1);
   } finally { log.close(); }
 });
 
