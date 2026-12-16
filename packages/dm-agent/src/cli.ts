@@ -12,21 +12,24 @@ import { startTextSession, textSnapshot } from "./text-session.js";
 const defaultBrain = { provider: "openrouter", name: "openai/gpt-6.1-sol", effort: "medium" };
 const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "low" };
 
-function configuredModel(provider: string, name?: string, effort?: string) {
+function configuredModel(provider: string, name?: string, effort?: string, openrouterProvider?: string) {
   if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
     throw new Error(`Proveedor desconocido: ${provider}`);
   }
   const reasoning = (["none", "minimal", "low", "medium", "high", "xhigh"] as const).find((level) => level === effort);
   if (effort !== undefined && (!reasoning || provider === "gemini")) throw new Error(`Esfuerzo inválido para ${provider}: ${effort}`);
+  if (openrouterProvider !== undefined && provider !== "openrouter") {
+    throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
+  }
   const keyEnv = `${provider.toUpperCase()}_API_KEY`;
   const key = process.env[keyEnv];
   if (!key) throw new Error(`Falta la variable ${keyEnv}`);
   const modelName = name ?? (provider === "gemini" ? defaultGeminiModel : provider === "openai" ? defaultOpenAiModel : "");
   if (!modelName) throw new Error(`Falta el nombre del modelo de ${provider}`);
   return {
-    label: `${provider}/${modelName}${reasoning ? ` (${reasoning})` : ""}`,
+    label: `${provider}/${modelName}${openrouterProvider ? ` [${openrouterProvider}]` : ""}${reasoning ? ` (${reasoning})` : ""}`,
     model: provider === "gemini" ? gemini(key, modelName)
-      : provider === "openai" ? openai(key, modelName, reasoning) : openrouter(key, modelName, reasoning),
+      : provider === "openai" ? openai(key, modelName, reasoning) : openrouter(key, modelName, reasoning, openrouterProvider),
   };
 }
 
@@ -36,6 +39,7 @@ async function main() {
     options: {
       log: { type: "string" }, seed: { type: "string" }, provider: { type: "string" },
       model: { type: "string" }, trace: { type: "boolean" }, "reasoning-effort": { type: "string" },
+      "openrouter-provider": { type: "string" },
       "narrator-model": { type: "string" }, "narrator-provider": { type: "string" }, "narrator-reasoning-effort": { type: "string" },
       port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
       "data-dir": { type: "string" }, "public-url": { type: "string" },
@@ -44,15 +48,17 @@ async function main() {
   const [action = "play"] = positionals;
   const hosted = action === "serve" || action === "host";
   const narratorName = values["narrator-model"] ?? process.env.ASTARION_NARRATOR_MODEL;
+  const openrouterProvider = values["openrouter-provider"] ?? process.env.ASTARION_OPENROUTER_PROVIDER;
   if (!values.log || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
     || (values["public-url"] !== undefined && action !== "host")
     || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !narratorName)
+    || openrouterProvider === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm [serve|host] --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
       + "     host: [--public-url https://tu-túnel] [ASTARION_GAME_PASSWORD en el entorno]\n"
-      + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel]\n"
+      + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: openai/gpt-6.1-sol (OpenRouter, medium) y gpt-6.1-terra (OpenAI, low).\n"
       + "     Con --provider o --model, el narrador usa el modelo del director salvo que se indique --narrator-model o ASTARION_NARRATOR_MODEL.\n"
@@ -70,10 +76,16 @@ async function main() {
   const manualRolls = values.dados !== "auto";
   const customBrain = values.provider !== undefined || values.model !== undefined;
   const provider = values.provider ?? (customBrain ? "gemini" : defaultBrain.provider);
+  const narratorProvider = narratorName ? (values["narrator-provider"] ?? provider) : undefined;
+  if (openrouterProvider !== undefined && provider !== "openrouter" && narratorProvider !== "openrouter") {
+    throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
+  }
   const brain = configuredModel(provider, values.model ?? (customBrain ? undefined : defaultBrain.name),
-    values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort));
+    values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort),
+    provider === "openrouter" ? openrouterProvider : undefined);
   const narrator = narratorName
-    ? configuredModel(values["narrator-provider"] ?? provider, narratorName, values["narrator-reasoning-effort"])
+    ? configuredModel(narratorProvider!, narratorName, values["narrator-reasoning-effort"],
+      narratorProvider === "openrouter" ? openrouterProvider : undefined)
     : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort);
   const { model } = brain;
   model.narrator = { generate: narrator.model.generate.bind(narrator.model) };

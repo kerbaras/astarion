@@ -80,14 +80,34 @@ export function openai(key: string, model = defaultOpenAiModel, reasoningEffort?
   return chatCompletions("OpenAI", "https://api.openai.com/v1/chat/completions", key, model, reasoningEffort);
 }
 
-export function openrouter(key: string, model: string, reasoningEffort?: ReasoningEffort): DmModel {
-  return chatCompletions("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", key, model, reasoningEffort);
+export function openrouter(
+  key: string,
+  model: string,
+  reasoningEffort?: ReasoningEffort,
+  routeProvider?: string,
+): DmModel {
+  return chatCompletions(
+    "OpenRouter",
+    "https://openrouter.ai/api/v1/chat/completions",
+    key,
+    model,
+    reasoningEffort,
+    routeProvider ? { provider: { only: [routeProvider], allow_fallbacks: false } } : undefined,
+  );
 }
 
-function chatCompletions(provider: string, url: string, key: string, model: string, reasoningEffort?: ReasoningEffort): DmModel {
+function chatCompletions(
+  provider: string,
+  url: string,
+  key: string,
+  model: string,
+  reasoningEffort?: ReasoningEffort,
+  extra?: Record<string, unknown>,
+): DmModel {
   const parameters = {
     max_completion_tokens: reasoningEffort ? 4096 : 800,
     ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
+    ...extra,
   };
   return withActionIntentCheck({
     generate: observeGeneration(provider, model, parameters, async (system, messages, tools) => {
