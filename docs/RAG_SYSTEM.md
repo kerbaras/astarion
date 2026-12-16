@@ -41,9 +41,11 @@ The Astarion RAG (Retrieval-Augmented Generation) system is designed to process,
 
 ### Starting Qdrant
 
+Run from the repository root. No game or Langfuse environment variables are needed.
+
 ```bash
 # Start Qdrant vector database
-docker-compose up -d qdrant
+docker compose -f config/rag.compose.yml up -d qdrant
 
 # Verify it's running
 curl http://localhost:6333/dashboard
@@ -169,10 +171,10 @@ EmbeddingConfig(
 1. **Qdrant Connection Failed**
    ```bash
    # Check if Qdrant is running
-   docker ps | grep qdrant
+   docker compose -f config/rag.compose.yml ps qdrant
    
    # Check logs
-   docker logs astarion_qdrant_1
+   docker compose -f config/rag.compose.yml logs qdrant
    ```
 
 2. **PDF Extraction Issues**
