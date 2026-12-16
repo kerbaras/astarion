@@ -128,13 +128,14 @@ export function dealStruck(npc: NpcState | undefined, sessionId: string, offerId
     entry.sessionId === sessionId && entry.response?.kind === "deal" && entry.response.offerId === offerId && heard(entry.seq)) ?? false;
 }
 
-function objectiveRequirementsMet(world: SceneWorld, sessionId: string, objective: NonNullable<SceneWorld["objective"]>) {
+function objectiveRequirementsMet(world: SceneWorld, sessionId: string, sceneId: string, objective: NonNullable<SceneWorld["objective"]>) {
   return (objective.requires ?? []).every((req) => {
     const clue = world.clues.get(req.clueId);
     if (!clue) return false;
     return clue.discoveries.some((entry) => entry.sessionId === sessionId && (!req.sourceId || entry.sourceId === req.sourceId))
-      || (req.handoffToNpcId !== undefined && (clue.handoffs?.some((entry) =>
-        entry.sessionId === sessionId && entry.fromId === req.sourceId && entry.toId === req.handoffToNpcId) ?? false));
+      || (req.handoffToNpcId !== undefined && Boolean(npcInScene(world, sessionId, sceneId, req.handoffToNpcId))
+        && (clue.handoffs?.some((entry) =>
+          entry.sessionId === sessionId && entry.fromId === req.sourceId && entry.toId === req.handoffToNpcId) ?? false));
   });
 }
 
@@ -148,7 +149,7 @@ export function objectiveOutcome(state: Projection, sessionId: string) {
   if (!route) return;
   const { objective } = world;
   const achieved = objective
-    ? objective.routeIds.includes(route.id) && objectiveRequirementsMet(world, sessionId, objective)
+    ? objective.routeIds.includes(route.id) && objectiveRequirementsMet(world, sessionId, visit.sceneId, objective)
     : false;
   return { route, ...(objective && { objective, achieved }) };
 }
