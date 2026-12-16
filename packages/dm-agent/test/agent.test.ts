@@ -1602,6 +1602,16 @@ test("Vero's question about interrupting a telegraphed blow answers from the cur
   assert.ok(brain.prompts[0].tools.some(({ name }) => name === "report_status"));
 });
 
+test("a healer asking about Curar gets its recorded mana cost without spending an action", async () => {
+  using log = queenAtRange("cerca", "cerca", 42, undefined, true);
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["spells"] }), say("")]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná cuesta Curar?" });
+  assert.match(narration, /Curar \(1 punto de maná\)/u);
+  assert.deepEqual(log.read(), events);
+});
+
 test("Luli gets her recorded spell list immediately in a shared exploration round", async () => {
   using log = queenAtRange("cerca", "cerca", 42, undefined, "mago", undefined, "Luli");
   log.record({ type: "end_combat", reason: "ended" }, context);
