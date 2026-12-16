@@ -64,10 +64,13 @@ export function openEncounter(read: () => Projection, sessionId: string, npcIds:
  * Runs the engine's turn order until a standing hero can act or the fight ends: resolves turn starts,
  * plays monster turns, takes out the dead, and on victory grants XP and marks beaten NPCs.
  */
-export function advanceCombat(read: () => Projection, sessionId: string, record: CombatRecorder): CanonEvent[] {
+export function advanceCombat(
+  read: () => Projection, sessionId: string, record: CombatRecorder, { handOff }: { handOff?: string } = {},
+): CanonEvent[] {
   const events: CanonEvent[] = [];
-  const apply = (command: Command, suffix = "") => {
-    const event = record(command, `c${read().seq}${suffix}`);
+  const apply = (command: Command, key = `c${read().seq}`) => {
+    if (command.type === "next_turn") handOff = undefined;
+    const event = record(command, key);
     events.push(event);
     return event;
   };
@@ -85,7 +88,7 @@ export function advanceCombat(read: () => Projection, sessionId: string, record:
       return events;
     }
     if (party.every((id) => heroes.get(id)!.hp <= 0)) {
-      apply({ type: "end_combat", reason: "party_defeated" });
+      apply({ type: "end_combat", reason: "party_defeated" }, "loss-end");
       return events;
     }
     const actor = combat.actor;
@@ -101,11 +104,11 @@ export function advanceCombat(read: () => Projection, sessionId: string, record:
       continue;
     }
     if (monster) {
-      playMonster(read, sessionId, actor, apply);
+      playMonster(read, sessionId, actor, (command) => apply(command));
       apply({ type: "next_turn" });
       continue;
     }
-    const spent = (local.actions.get(actor)?.used ?? 0) > 0 || local.deferredStuns.has(actor);
+    const spent = actor === handOff || (local.actions.get(actor)?.used ?? 0) > 0 || local.deferredStuns.has(actor);
     if (hero && hero.hp > 0 && !hero.caido && !spent) return events;
     apply({ type: "next_turn" });
   }
@@ -114,18 +117,19 @@ export function advanceCombat(read: () => Projection, sessionId: string, record:
 
 function finish(
   state: Projection, sessionId: string, foes: readonly string[], party: readonly string[],
-  apply: (command: Command) => CanonEvent,
+  apply: (command: Command, key: string) => CanonEvent,
 ) {
   const local = state.sceneWorld!.actions.get(sessionId)!;
   const xp = foes.reduce((sum, id) => sum + local.monsters.get(id)!.xp, 0);
-  if (xp > 0) for (const playerId of party) apply({ type: "grant_xp", playerId, amount: xp });
+  // Fixed keys: these grants change nothing the next decision reads, so a retried victory must find its receipts.
+  if (xp > 0) for (const playerId of party) apply({ type: "grant_xp", playerId, amount: xp }, `win-xp-${playerId}`);
   const scene = projectScene(state, sessionId);
   for (const npcId of foes) {
     if (scene?.npcs.has(npcId)) {
-      apply({ type: "change_npc_disposition", sceneId: scene.id, npcId, disposition: DEFEATED, cause });
+      apply({ type: "change_npc_disposition", sceneId: scene.id, npcId, disposition: DEFEATED, cause }, `win-npc-${npcId}`);
     }
   }
-  apply({ type: "end_combat", reason: "party_won" });
+  apply({ type: "end_combat", reason: "party_won" }, "win-end");
 }
 
 /** A monster closes on the nearest standing hero it can reach and strikes with each of its actions, preferring fresh targets. */
