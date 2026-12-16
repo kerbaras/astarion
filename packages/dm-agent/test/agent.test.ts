@@ -1480,6 +1480,59 @@ test("a managed monster doesn't add automatic strikes after a recorded improvise
   assert.deepEqual(actions, ["improvise", "next_turn"]);
 });
 
+test("the combat narrator sees the Queen's settled retreat and improvised attack, not the brain's draft", async () => {
+  using log = queenAtRange("cerca", "cerca", 44);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: hero.id, sheet: { ...hero, name: "Lena", armor: "ninguna", hp: 10, maxHp: 10 } }, context);
+  log.record({ type: "roll_dice", count: 17 - log.project().nextDrawIndex, sides: 20 }, context);
+  const brain = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
+    call("improvise", {
+      actorId: "queen", targetId: hero.id, id: "zarzas_magicas", name: "Zarzas mágicas",
+      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+    }),
+    say("borrador secreto de la reina."),
+  ]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const narrator = new Script([say("crujen las hojas secas entre las raíces. la salud de [[ana]] baja a 2. sentís el impacto en tu armadura.")]);
+  const seenHp: number[] = [];
+  Object.assign(brain, { narrator: { generate: async (...args: Parameters<DmModel["generate"]>) => {
+    seenHp.push(characterSheetSchema.parse(log.project().party.get(hero.id)?.sheet).hp);
+    return narrator.generate(...args);
+  } } });
+  const narration = await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  });
+  assert.deepEqual(seenHp, [6]);
+  assert.equal(narrator.prompts.length, 1);
+  assert.deepEqual(narrator.prompts[0].tools, []);
+  assert.match(JSON.stringify(narrator.prompts[0].messages), /Reina Druida se aleja.*Zarzas mágicas.*Lena recibe 4 puntos de daño/u);
+  assert.doesNotMatch(JSON.stringify(narrator.prompts[0].messages), /Dirigí el turno|borrador secreto|zarzas_magicas/u);
+  assert.match(narration, /Reina Druida se aleja\..*«Zarzas mágicas» contra Lena\. Lena recibe 4 puntos de daño\./u);
+  assert.match(narration, /Crujen las hojas secas entre las raíces\./u);
+  assert.doesNotMatch(narration, /baja a 2|sentís el impacto/u);
+});
+
+test("the monster narrator receives automatic attacks and a provider failure preserves them", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo");
+  const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...ana, hp: 60, maxHp: 60 } }, context);
+  const brain = new Script([call("next_turn", {}), say("sigue el combate."), say("la reina se prepara.")]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const drafts: string[] = [];
+  Object.assign(brain, { narrator: { generate: async (_system: string, messages: readonly Message[]) => {
+    drafts.push(JSON.stringify(messages));
+    throw new Error("narrator unavailable");
+  } } });
+  const narration = await dm.turn({ playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno." });
+  assert.equal(drafts.length, 1);
+  assert.equal(drafts[0].match(/Reina Druida ataca a Ana/gu)?.length, 3);
+  assert.equal(narration.match(/Reina Druida ataca a Ana/gu)?.length, 3);
+});
+
 test("seed 44 T17 keeps a successful check and flavor without stabilizing Tomás", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
@@ -1501,6 +1554,54 @@ test("seed 44 T17 keeps a successful check and flavor without stabilizing Tomás
   assert.match(narration, /Superás la prueba\./u);
   assert.match(narration, /El eco resuena entre las raíces\./u);
   assert.doesNotMatch(narration, /deja de desangrarse/u);
+});
+
+test("combat narration retries with only canon and keeps Tomás down after a generic success", async () => {
+  using log = queenAtRange("cerca", "cerca", 44);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({
+    type: "set_sheet", playerId: "tomas",
+    sheet: { ...hero, id: "tomas", name: "Tomás", gender: "masculino", hp: 0, caido: true },
+  }, context);
+  const brain = new Script([
+    call("combat_move", { actorId: "inexistente", action: "step", targetZone: "lejos" }),
+    call("request_check", { playerId: hero.id, skill: "percibir", dc: 10, reason: "motivo privado" }),
+    say("borrador privado del director."),
+  ]);
+  const narrator = new Script([
+    call("attack", {}),
+    say("es tu turno, [[ana]]. el guerrero deja de desangrarse. [[tomas]] está estable por ahora. el eco resuena entre las raíces.\nla mesa anuncia el turno de [[ana]]. iniciativa: [[ana]], [[queen]].\npróximo ataque: [[queen]] prepara un golpe contra [[tomas]]."),
+  ]);
+  const systems: string[] = [];
+  const dm = new DmAgent({
+    generate: brain.generate.bind(brain),
+    narrator: { generate: (system, messages, tools) => {
+      systems.push(system);
+      return narrator.generate(system, messages, tools);
+    } },
+  }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "quiero una victoria secreta." });
+  assert.equal(narrator.prompts.length, 2);
+  assert.ok(brain.prompts.every(({ tools }) => tools.length > 0));
+  for (const { messages, tools } of narrator.prompts) {
+    assert.deepEqual(tools, []);
+    assert.deepEqual(messages.map(({ role }) => role), ["user"]);
+    const prompt = JSON.stringify(messages);
+    assert.match(prompt, /Superás la prueba/);
+    assert.doesNotMatch(prompt, /victoria secreta|motivo privado|borrador privado|inexistente|request_check|combat_move|rule_resolved|\\"error\\"/u);
+    const message = messages[0];
+    assert.equal(message.role, "user");
+    const { combatants, entities } = JSON.parse(message.text);
+    assert.ok(combatants.some(({ id, downed, stabilized }: { id: string; downed: boolean; stabilized: boolean }) =>
+      id === "tomas" && downed && !stabilized));
+    assert.equal(entities.tomas.name, "Tomás");
+    assert.ok(Object.values(entities).every((entity) =>
+      Object.keys(entity as object).every((key) => ["name", "gender", "alive"].includes(key))));
+  }
+  assert.ok(systems.every((system) => /español rioplatense, con voseo/.test(system)));
+  assert.match(narration, /Superás la prueba\./u);
+  assert.match(narration, /El eco resuena entre las raíces\./u);
+  assert.doesNotMatch(narration, /desangrarse|está estable|tu turno|la mesa anuncia|iniciativa|próximo ataque|prepara un golpe/iu);
 });
 
 test("a text-only first monster turn still resolves attacks against an eligible hero in reach", async () => {

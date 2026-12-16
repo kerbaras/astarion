@@ -37,14 +37,16 @@ async function main() {
     },
   });
   const [action = "play"] = positionals;
+  const narratorName = values["narrator-model"] ?? process.env.ASTARION_NARRATOR_MODEL;
   if (!values.log || positionals.length > 1 || !["play", "replay", "serve"].includes(action)
     || (values["data-dir"] !== undefined && (action !== "serve" || !values["data-dir"]))
-    || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !values["narrator-model"])
-    || values["narrator-model"] === "" || !["manual", "auto", undefined].includes(values.dados)) {
+    || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !narratorName)
+    || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
       + "Modelos (play y serve): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel]\n"
-      + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]");
+      + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
+      + "     Sin --narrator-model ni ASTARION_NARRATOR_MODEL, el narrador usa el mismo modelo que el director.");
   }
   if (action === "replay") {
     const log = new SqliteCanonLog(values.log);
@@ -58,9 +60,9 @@ async function main() {
   const manualRolls = values.dados !== "auto";
   const provider = values.provider ?? "gemini";
   const { model, modelName } = configuredModel(provider, values.model, values["reasoning-effort"]);
-  if (values["narrator-model"]) {
-    model.narrator = configuredModel(values["narrator-provider"] ?? provider, values["narrator-model"], values["narrator-reasoning-effort"]).model;
-  }
+  model.narrator = narratorName
+    ? configuredModel(values["narrator-provider"] ?? provider, narratorName, values["narrator-reasoning-effort"]).model
+    : { generate: model.generate.bind(model) };
   if (action === "serve") {
     const port = Number(values.port ?? "8787");
     const timeout = Number(values["turn-timeout"] ?? "90");
