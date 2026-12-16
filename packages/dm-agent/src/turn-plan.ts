@@ -467,8 +467,19 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
 }
 
 function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: ReturnType<typeof projectScene>) {
-  const claims = new Map<string, TurnPlanIntent>();
+  type Branch = { applied: Set<string>; rejected: Set<string> };
+  const branches = new Map<string, Branch>();
+  const claims = new Map<string, TurnPlanIntent[]>();
   for (const intent of intents) {
+    const applied = new Set([intent.id]);
+    const rejected = new Set(intent.fallbackFor ? [intent.fallbackFor.intentId] : []);
+    for (const id of intent.dependsOn ?? []) {
+      const dependency = branches.get(id)!;
+      for (const required of dependency.applied) applied.add(required);
+      for (const required of dependency.rejected) rejected.add(required);
+    }
+    branches.set(intent.id, { applied, rejected });
+
     const source = intent.kind === "stunt" && intent.stuntSource?.kind === "feature" ? intent.stuntSource : undefined;
     const featureId = intent.kind === "interact" ? intent.featureId : source?.id;
     const feature = featureId ? scene?.features.get(featureId) : undefined;
@@ -478,8 +489,12 @@ function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: Retur
     const transitionId = explicitId ?? (available?.length === 1 ? available[0].id : undefined);
     if (!transitionId) continue;
     const key = JSON.stringify([feature.id, transitionId]);
-    const prior = claims.get(key);
-    if (prior && prior.actor !== intent.actor && intent.fallbackFor?.intentId !== prior.id) {
+    const matching = claims.get(key) ?? [];
+    for (const prior of matching) {
+      if (prior.actor === intent.actor) continue;
+      const priorBranch = branches.get(prior.id)!;
+      if ([...rejected].some((id) => priorBranch.applied.has(id))
+        || [...priorBranch.rejected].some((id) => applied.has(id))) continue;
       if (!explicitId && available?.length === 1) {
         const next = feature.transitions?.filter(({ from }) => from === available[0].to);
         if (next?.length === 1 && next[0].id !== transitionId) continue;
@@ -487,7 +502,8 @@ function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: Retur
       return `Una misma maniobra de ${feature.name} figura para ${prior.actor} («${prior.span}») y ${intent.actor} («${intent.span}»). `
         + "Asignala solo al héroe que dijo hacer el cambio, no al que lo apoya. Si no queda claro quién la hace, preguntá.";
     }
-    if (!prior) claims.set(key, intent);
+    matching.push(intent);
+    claims.set(key, matching);
   }
 }
 

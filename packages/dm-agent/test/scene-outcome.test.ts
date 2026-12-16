@@ -435,6 +435,36 @@ test("sequential implicit gate actions resolve against the state left by the fir
     ? [[event.payload.transitionId, event.payload.cause.sourceId]] : []), [["unlatch", "ana"], ["open", "bea"]]);
 });
 
+test("opposite branches can assign the same feature transition to different heroes", async (t) => {
+  for (const succeeds of [true, false]) {
+    await t.test(succeeds ? "primary applies" : "primary is rejected", async (t) => {
+      const { store, ctx } = setup(t);
+      const intents: TurnPlanIntent[] = [
+        { id: "ask", kind: "talk", actor: "cai", span: "Pregunto por el pestillo", dialogueKind: "answer",
+          npcId: succeeds ? "herbalist" : "missing", clueId: "latch" },
+        { id: "on_success", kind: "interact", actor: "ana", span: "Si Ilse contesta, enciendo el farol",
+          featureId: "lantern", transitionId: "light", dependsOn: ["ask"] },
+        { id: "on_rejection", kind: "interact", actor: "bea", span: "Si no podemos preguntarle, enciendo el farol",
+          featureId: "lantern", transitionId: "light", fallbackFor: { intentId: "ask", onRejection: ["invalid_target"] } },
+      ];
+      const { inputs } = plan(store, 1, intents);
+      const events = store.read();
+      const model: DmModel = {
+        async generate() {
+          return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+        },
+      };
+      const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+      const { results } = executeTurnPlan(planned, store, ctx);
+      assert.deepEqual(results.map(({ intentId, status }) => [intentId, status]), succeeds
+        ? [["ask", "applied"], ["on_success", "applied"], ["on_rejection", "not_chosen"]]
+        : [["ask", "rejected"], ["on_success", "rejected"], ["on_rejection", "applied"]]);
+      assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
+        ? [event.payload.cause.sourceId] : []), [succeeds ? "ana" : "bea"]);
+    });
+  }
+});
+
 test("a natural-one failure with two ticks of the same clock tells the horn once and keeps the fill consequence", (t) => {
   const campaign = checkKit();
   const yard = campaign.kit.topologies[0].scenes[0];
