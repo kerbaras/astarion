@@ -143,7 +143,7 @@ function webClient() {
       status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
         : state.phase === "resolving" ? "El DM está resolviendo las acciones…"
           : turn !== undefined && turn !== sentTurn ? "Turno " + turn + " · " + (roll
-            ? "Tirada pendiente: " + roll.roll + ". Respondé /tirar <resultado de los dados> o /tirar."
+            ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
             : "Escribí tu acción.")
             : "Turno " + state.turn + " · Esperando a " + (actor?.name ?? "la mesa") + "…";
     } catch {

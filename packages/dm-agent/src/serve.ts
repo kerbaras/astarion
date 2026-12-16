@@ -32,8 +32,9 @@ In exploration, the first action starts the deadline; the DM resolves all submit
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
-When the DM asks for roll(1d20 + 3 (FUE)), roll the dice and submit "/tirar 14" with the dice only,
-or "/tirar" to let the table roll; pendingRolls in state lists the open rolls. A missed turn cancels its roll.
+Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
+When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
+Submit "/tirar" alone to let the table roll; pendingRolls lists the open rolls. A missed turn cancels its roll.
 deadline is Unix time in milliseconds or null. Stop when phase is finished.
 Games resume from SQLite after a restart; the host keeps a separate transcript log. Narration is in Spanish.
 `;

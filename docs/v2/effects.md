@@ -161,11 +161,11 @@ Manual flow, for Valen attacking a goblin:
 
 1. `resolve_rule { action, args, manual: ["valen"] }`. The engine runs the resolution. The first of Valen's rolls it reaches has no answer, so it records `roll_requested { rollId, request, pending }` and stops. Nothing else changes.
 2. The client shows `Valen: ataque — roll(1d20 + 3 (FUE) + 1 (rango))`, and the DM narrates the moment and asks for the roll.
-3. The player answers `rolled(15)`: `/tirar 15` in the CLI, a number field on the web. `answer_roll { rollId, answer: { faces } | { total } }` records `roll_answered { by: "player" }`. The engine validates the answer against the request: each face in `1..sides`, a total in `count..count×sides`, and faces required for a keep-highest/lowest roll. With no `answer` (`/tirar` alone), the engine rolls the dice itself and records `roll_answered { by: "engine" }` with its RNG draws.
+3. The player rolls a 15 and submits `/tirar 19` in the CLI or web chat. The DM agent subtracts the modifiers before submitting `answer_roll { rollId, answer: { faces: [15] } }`, which records `roll_answered { by: "player" }`. The engine validates each face in `1..sides` or an unmodified sum in `count..count×sides`. With no `answer` (`/tirar` alone), the engine rolls the dice itself and records `roll_answered { by: "engine" }` with its RNG draws.
 4. `resumeRule(rollId)` re-runs the pending resolution with the answered rolls. A later roll (damage, on a hit) repeats steps 1–3 and lists the earlier answers in `pending.rolls`. When nothing is missing, the engine records the usual `rule_resolved`, now with `rolls: [rollId, …]`.
 5. The DM narrates the outcome with the math visible: `15 + 4 = 19 contra DEF 11: acierta. Daño 1d8 + 3 → 8.`
 
-The number the player reports is the dice, not the total. The engine adds the bonuses, so the player can't miscount one, and the screen shows the sum.
+A single number in the modified range is the final total. A single number outside it is accepted only if it is a valid unmodified result. A list of dice is always unmodified and is required for a keep-highest/lowest roll. The engine adds bonuses to the recorded dice as before.
 
 Replay recomputes each `roll_requested` and `rule_resolved` from the answered rolls and the seed. It rejects any difference: an edited answer, a reused roll, a request that no longer matches, or engine faces that don't match the RNG. A player has at most one open roll. `cancel_roll` abandons the whole action: its pending roll and every roll already answered for it, whoever rolled them. That frees everyone involved for a new action.
 
