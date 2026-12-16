@@ -15,7 +15,9 @@ export type ActionState = {
   positions: Map<string, ZoneId>;
   engagements: Map<string, string>;
   deferredEngagementTarget?: string;
-  actions: number;
+  actions: Map<string, { used: number; helped: boolean }>;
+  deferredStuns: Set<string>;
+  round: number;
   moved: boolean;
   started: boolean;
 };
@@ -24,7 +26,8 @@ export function localActions(state: Projection, sessionId: string): ActionState 
   const world = state.sceneWorld!;
   let actions = world.actions.get(sessionId);
   if (!actions) {
-    actions = { monsters: new Map(), positions: new Map(), engagements: new Map(), actions: 0, moved: false, started: false };
+    actions = { monsters: new Map(), positions: new Map(), engagements: new Map(),
+      actions: new Map(), deferredStuns: new Set(), round: 1, moved: false, started: false };
     world.actions.set(sessionId, actions);
   }
   return actions;
@@ -101,6 +104,18 @@ function combatant(state: Projection, sessionId: string, id: string): Combatant 
   return actor;
 }
 
+export function spendAction(local: ActionState, id: string, helped = false) {
+  const prior = local.actions.get(id);
+  local.actions.set(id, { used: (prior?.used ?? 0) + 1, helped: helped || Boolean(prior?.helped) });
+}
+
+export function applyTurnStun(local: ActionState, id: string, losesAction: boolean) {
+  const helped = local.actions.get(id)?.helped;
+  const deferred = local.deferredStuns.delete(id);
+  if ((losesAction && helped) || (deferred && (helped || losesAction))) local.deferredStuns.add(id);
+  if ((losesAction || deferred) && !helped) spendAction(local, id);
+}
+
 function ready(state: Projection, sessionId: string, id: string, use: "action" | "move"): Combatant {
   const session = state.sessions.get(sessionId);
   if (!session?.sceneId) throw new Error("No active scene");
@@ -115,7 +130,7 @@ function ready(state: Projection, sessionId: string, id: string, use: "action" |
     if (!local.started) throw new Error("Resolve turn start before acting or moving");
     if (use === "move" && local.moved) throw new Error("Already moved this turn");
     const max = actor.actorKind === "monster" ? actor.sheet.actionsPerRound : 1;
-    if (use === "action" && local.actions >= max) throw new Error("No combat actions remaining");
+    if (use === "action" && (local.actions.get(id)?.used ?? 0) >= max) throw new Error("No combat actions remaining");
   } else if (actor.actorKind === "monster") throw new Error("Monster actions require active combat");
   return actor;
 }
@@ -225,7 +240,7 @@ export function authorizeFeatureStunt(
 ) {
   const actor = ready(state, sessionId, actorId, "action");
   if (actor.sheet.zone !== featureZone) throw new Error("Feature is out of range");
-  if (state.sessions.get(sessionId)?.combat) localActions(state, sessionId).actions++;
+  if (state.sessions.get(sessionId)?.combat) spendAction(localActions(state, sessionId), actorId);
 }
 
 export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, { type: "run_started" }>) {
@@ -237,7 +252,7 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
         const { actor, target } = acted.parse(rule.outcome);
         saveCombatant(state, sessionId, actor);
         saveCombatant(state, sessionId, target);
-        if (state.sessions.get(sessionId)?.combat) localActions(state, sessionId).actions++;
+        if (state.sessions.get(sessionId)?.combat) spendAction(localActions(state, sessionId), actor.sheet.id);
       } else if (rule.action === "roll_initiative") {
         const result = rosterArgs.safeParse(rule.args);
         if (!result.success) return;
@@ -251,7 +266,7 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
           saveCombatant(state, sessionId, outcome.actor);
           const local = localActions(state, sessionId);
           local.started = true;
-          if (outcome.losesAction) local.actions++;
+          applyTurnStun(local, outcome.actor.sheet.id, outcome.losesAction);
         }
       }
       break;
@@ -266,7 +281,10 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
     case "turn_started": {
       const local = localActions(state, sessionId);
       delete local.deferredEngagementTarget;
-      local.actions = 0;
+      const round = state.sessions.get(sessionId)!.combat!.round;
+      if (event.type === "combat_started" || local.round !== round) local.actions.clear();
+      if (event.type === "combat_started") local.deferredStuns.clear();
+      local.round = round;
       local.moved = false;
       local.started = false;
       break;

@@ -145,6 +145,11 @@ function outcome(event: CanonEvent): FleeResult {
   return event.payload.outcome as FleeResult;
 }
 
+function attack(actorId: string, targetId: string): Command {
+  return { type: "resolve_rule", action: "act", args: { actorId, targetId, presetId: "atacar" },
+    manual: [actorId] };
+}
+
 test("rejects a zone, disconnected exit or blocked route without spending an action or drawing", () => {
   const game = fight();
   const before = game.project();
@@ -242,8 +247,9 @@ test("assisted escape uses AGI and selected enemy DEF, and consumes the helper's
   assert.equal(result.escaped, true);
   assert.deepEqual([result.check?.dc, result.check?.helpedBy], [15, "bea"]);
   assert.deepEqual([...game.project().sceneWorld!.actions.get(ctx.sessionId)!.engagements], []);
-  game.record({ type: "next_turn" });
+  game.next();
   assert.throws(() => game.flee("bea"), /acci[oó]n/i);
+  assert.throws(() => game.record(attack("bea", "guard")), /No combat actions remaining/);
 });
 
 test("a stun costs the escape helper a separate action on their next available turn", () => {
@@ -269,6 +275,7 @@ test("a stun costs the escape helper a separate action on their next available t
   game.next(); // Guard's turn.
   assert.equal(startHelperTurn().losesAction, false);
   assert.throws(() => game.flee("bea"), /acci[oó]n/i);
+  assert.throws(() => game.record(attack("bea", "guard")), /No combat actions remaining/);
   game.next(); // Guard's next turn.
   startHelperTurn();
   assert.equal(game.flee("bea").type, "combat_fled");
@@ -317,4 +324,5 @@ test("failure cannot hand retaliation to a different enemy when the selected ene
   assert.equal(result.escaped, false);
   assert.equal(result.retaliation, null);
   assert.deepEqual(resolved.rng, []);
+  assert.throws(() => game.record(attack("ana", "fast")), /No combat actions remaining/);
 });
