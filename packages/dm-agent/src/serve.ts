@@ -11,7 +11,7 @@ import type { Audit } from "./multiplayer.js";
 import type { DmModel } from "./index.js";
 import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
-import { mesaAssets } from "./mesa-assets.js";
+import { mesaAssets, playerPage } from "./mesa-assets.js";
 
 const help = `Astarion multiplayer playtest
 
@@ -72,7 +72,6 @@ const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|retry|lobby|messages|recovery|recover|close))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
-const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -198,7 +197,7 @@ export function createGameServer(model: DmModel, options: {
       const url = new URL(request.url ?? "/", "http://localhost");
       if (passwordDigest && method === "GET") {
         const play = playerPage.test(url.pathname);
-        if (mesa?.(url.pathname, play, response)) return;
+        if (mesa?.(url.pathname, response)) return;
         if (play) return sendWeb(response, "text/html", gamePage);
         if (url.pathname === "/app.js") return sendWeb(response, "text/javascript", gameScript);
       }

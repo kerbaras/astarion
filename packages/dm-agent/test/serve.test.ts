@@ -291,7 +291,8 @@ test("the existing invite and seat link serve Mesa assets on the authenticated A
   const mesa = tempGameDir();
   t.after(() => rmSync(mesa, { recursive: true, force: true }));
   mkdirSync(join(mesa, "assets"));
-  writeFileSync(join(mesa, "index.html"), '<script type="module" src="/assets/mesa.js"></script>');
+  writeFileSync(join(mesa, "index.html"), '<link rel="manifest" href="/manifest.webmanifest"><script type="module" src="/assets/mesa.js"></script>');
+  writeFileSync(join(mesa, "manifest.webmanifest"), '{"start_url":"/","display":"standalone"}');
   writeFileSync(join(mesa, "assets", "mesa.js"), "/* Mesa client */");
   writeFileSync(join(mesa, "private.json"), '{"private":true}');
   const password = "table-auth-test";
@@ -303,7 +304,17 @@ test("the existing invite and seat link serve Mesa assets on the authenticated A
   assert.equal(play.headers.get("referrer-policy"), "no-referrer");
   assert.equal(play.headers.get("cache-control"), "no-store");
   assert.match(play.headers.get("content-security-policy") ?? "", /connect-src 'self'/);
-  assert.match(await play.text(), /assets\/mesa.js/);
+  const page = await play.text();
+  assert.match(page, /assets\/mesa.js/);
+  const launch = `/play/${gameId}`;
+  const manifestPath = `${launch}/manifest.webmanifest`;
+  assert.ok(page.includes(`href="${manifestPath}"`));
+  const manifestResponse = await fetch(base + manifestPath);
+  assert.equal(manifestResponse.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await manifestResponse.json(), { start_url: launch, scope: launch, display: "standalone" });
+  assert.equal((await fetch(base + launch)).status, 200);
+  assert.equal((await fetch(base + "/")).status, 404);
+  assert.deepEqual(await (await fetch(base + "/manifest.webmanifest")).json(), { start_url: "/", display: "standalone" });
   const script = await fetch(base + "/assets/mesa.js");
   assert.equal(await script.text(), "/* Mesa client */");
   assert.equal((await fetch(base + "/private.json")).status, 404);

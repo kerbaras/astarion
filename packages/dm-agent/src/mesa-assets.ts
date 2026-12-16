@@ -16,16 +16,24 @@ const types: Record<string, string> = {
 };
 
 const publicFile = /^\/(?:assets\/[\w.-]+|(?:recordings|handouts)\/[\w.-]+|icon(?:-\d+)?\.(?:png|svg)|manifest\.webmanifest)$/;
+export const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
+const manifestPath = "/manifest.webmanifest";
 
 export function mesaAssets(directory: string) {
   const root = resolve(directory);
-  const index = readFileSync(join(root, "index.html"));
-  return (pathname: string, playerPage: boolean, response: ServerResponse) => {
-    if (!playerPage && !publicFile.test(pathname)) return false;
-    const file = playerPage ? "index.html" : pathname;
+  const index = readFileSync(join(root, "index.html"), "utf8");
+  return (pathname: string, response: ServerResponse) => {
+    const play = playerPage.test(pathname);
+    const launchPath = pathname.endsWith(manifestPath) ? pathname.slice(0, -manifestPath.length) : "";
+    const hostedManifest = playerPage.test(launchPath);
+    if (!play && !hostedManifest && !publicFile.test(pathname)) return false;
+    const file = play ? "index.html" : hostedManifest ? manifestPath : pathname;
     const type = types[extname(file)];
     const path = join(root, file);
-    if (!type || (!playerPage && !statSync(path, { throwIfNoEntry: false })?.isFile())) return false;
+    if (!type || (!play && !statSync(path, { throwIfNoEntry: false })?.isFile())) return false;
+    const content = play ? index.replace(`href="${manifestPath}"`, `href="${pathname}${manifestPath}"`)
+      : hostedManifest ? JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), start_url: launchPath, scope: launchPath })
+        : readFileSync(path);
     response.writeHead(200, {
       "content-type": type,
       "cache-control": pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-store",
@@ -33,7 +41,7 @@ export function mesaAssets(directory: string) {
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
     });
-    response.end(playerPage ? index : readFileSync(path));
+    response.end(content);
     return true;
   };
 }
