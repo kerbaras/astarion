@@ -159,7 +159,7 @@ function weaponAttack(item: Item, sheet: Sheet) {
   return { stat, hit: bonus + sheet.rank, damage: `${item.damage}${bonus === 0 ? "" : ` ${bonus > 0 ? "+" : "−"} ${Math.abs(bonus)}`}` };
 }
 
-export function PackPanel({ sheet, onInfo, onRoll, onUse }: { sheet: Sheet } & Actions) {
+export function PackPanel({ sheet, onInfo, onUse }: { sheet: Sheet } & Actions) {
   const { weapons, armor, consumables, coins } = sheet.inventory;
   const grouped = weapons.reduce<Item[][]>((groups, item) => {
     const group = groups.find(([first]) => first.id === item.id);
