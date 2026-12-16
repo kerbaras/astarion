@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { CanonEvent, Command, RuleRequest, SceneEvent } from "./events.js";
 import type { Projection } from "./projections.js";
 import type { JsonValue } from "./ruleset.js";
-import { isActorIncapacitated, resolveMove } from "./rulesets/d20/combat.js";
+import { CombatRangeError, combatDistance, isActorIncapacitated, resolveMove } from "./rulesets/d20/combat.js";
 import { builtinPresets } from "./rulesets/d20/presets.js";
 import { characterSheetSchema, combatantSchema, initiativeEntryInputSchema, statIdSchema } from "./rulesets/d20/schemas.js";
 import type { Combatant, MonsterSheet } from "./rulesets/d20/schemas.js";
@@ -237,7 +237,9 @@ export function applyLocalMove(state: Projection, event: Extract<SceneEvent, { t
   if (target && (!combat || target.actorKind === actor.actorKind || isActorIncapacitated(target))) {
     throw new Error("Engagement requires an active enemy in combat");
   }
-  if (target?.sheet.zone === "lejos") throw new Error("Enemy is too far away to engage");
+  if (target?.sheet.zone === "lejos") {
+    throw new CombatRangeError("Enemy is too far away to engage", combatDistance(actor.sheet.zone, target.sheet.zone, false));
+  }
   const disengaging = payload.action === "step" && payload.targetZone === "cerca" && !target
     && (local.engagements.has(payload.actorId) || [...local.engagements.values()].includes(payload.actorId));
   if (payload.action === "step" && actor.sheet.zone === payload.targetZone && !disengaging

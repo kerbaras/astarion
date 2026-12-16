@@ -117,7 +117,7 @@ export { BUILTIN_PRESET_IDS, builtinPreset, builtinPresets, improvisationReferen
 export type { ActOutcome, AppliedEffect, PresetRegisteredOutcome } from "./actions.js";
 export * from "./schemas.js";
 export { calcInventorySlots, createMonster } from "./character.js";
-export { combatDistance, isHostileJobSkill, SKILL_EFFECTS } from "./combat.js";
+export { CombatRangeError, combatDistance, isHostileJobSkill, SKILL_EFFECTS } from "./combat.js";
 export type { CreateCharacterOutcome, LevelUpOutcome, RestOutcome } from "./character.js";
 export type { CheckOutcome, MedicinaReviveOutcome } from "./checks.js";
 export type {

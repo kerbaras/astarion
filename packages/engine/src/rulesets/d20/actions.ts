@@ -6,6 +6,7 @@ import {
   addConditionToList,
   applyDamage,
   applyHealingToCharacter,
+  CombatRangeError,
   combatDistance,
   isActorIncapacitated,
   pickWeaponStat,
@@ -221,8 +222,9 @@ export function resolvePreset(
   if (self && preset.roll?.kind === "attack") throw new Error(`'${preset.name}' needs another target`);
   checkRequirements(preset, initialTarget, options);
   const range = self ? null : maxRange(initialActor, preset);
-  if (range && combatDistance(initialActor.sheet.zone, initialTarget.sheet.zone, options.engaged) > ZONE_ORDER[range]) {
-    throw new Error(`Target is out of range for '${preset.name}' (max ${range})`);
+  const distance = combatDistance(initialActor.sheet.zone, initialTarget.sheet.zone, options.engaged);
+  if (range && distance > ZONE_ORDER[range]) {
+    throw new CombatRangeError(`Target is out of range for '${preset.name}' (max ${range})`, distance);
   }
   const { actor: paid, mpSpent, itemsSpent } = payCost(initialActor, preset);
   let actor = paid;

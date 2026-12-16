@@ -23,6 +23,7 @@ export const TURN_PLAN_KINDS = [
   "interact",
   "query",
   "defend",
+  "pass_turn",
   "rest",
   "support",
   "stay",
@@ -236,6 +237,7 @@ Reglas estrictas:
 - Catálogo cerrado de intents (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
 - Conservá el orden declarado por cada jugador. En combate, el movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
+- En combate, si el jugador activo declara que cede la iniciativa ("Paso turno", "Termino mi turno"), usá kind:"pass_turn", con esa declaración literal en span, aunque venga después de charla o ya haya usado el movimiento. No es Esquivar ni consume una acción. No lo uses para preguntas, sugerencias a otro jugador ni charla que no declare ceder el turno.
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
@@ -801,6 +803,8 @@ function clarificationIntentProblem(
     }
     case "defend":
       return combat.active ? undefined : `La opción «${label}» solo se puede usar durante un combate.`;
+    case "pass_turn":
+      return `Pasar turno requiere una declaración explícita, no una opción de aclaración («${label}»).`;
     case "rest":
       return !combat.active ? undefined : `La opción «${label}» no se puede usar durante un combate.`;
     case "query":
@@ -957,6 +961,9 @@ export async function planTurn(
         problem = (clarification
           ? validateClarification(clarification, intents, beatInputs, context, params.state, params.sessionId)
           : undefined)
+          ?? (intents.some(({ kind, actor, span }) => kind === "pass_turn"
+            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+            ? 'Para pass_turn, copiá en span la declaración textual del propio jugador.' : undefined)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(intents, context.scene, beatInputs);
       }

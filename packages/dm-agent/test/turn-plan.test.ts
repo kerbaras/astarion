@@ -261,7 +261,7 @@ test("the Brain can advance with an empty selection only when it must advance", 
 test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "move_local", "travel",
-    "check", "check_condition", "talk", "handoff", "help", "flee", "interact", "query", "defend", "rest", "support", "stay",
+    "check", "check_condition", "talk", "handoff", "help", "flee", "interact", "query", "defend", "pass_turn", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",
@@ -1538,6 +1538,53 @@ test("an out-of-range carry names Mara and points to the movement that would hel
   const text = JSON.stringify(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] }).beats);
   assert.doesNotMatch(text, /cargarlo|esquivar/i);
   assert.match(text, /Acercarse a Mara/);
+});
+
+test("a two-zone combat move names the distance and one-zone movement limit in narration", (t) => {
+  const { store, ctx, state, play, position } = positionedCombat(t, {
+    zone: "lejos", allyZone: "cuerpo_a_cuerpo", engaged: false,
+  });
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Mara"), zone: "cuerpo_a_cuerpo", hp: 0, caido: true,
+  } }, ctx);
+  const execution = play("ana", { kind: "move_local", targetId: "bea", zone: "cuerpo_a_cuerpo" },
+    "Me acerco a Mara, hacia la zona de cuerpo a cuerpo.");
+  assert.equal(execution.results[0].rejection?.code, "out_of_range");
+  assert.equal(position("ana"), "lejos");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const obstacle = outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "";
+  assert.match(obstacle, /Mara está a 2 zonas.*solo .*1 zona/u);
+  const attack = play("ana", { kind: "attack", targetId: "guard" }, "Ataco al Sereno.");
+  assert.equal(attack.results[0].rejection?.code, "out_of_range");
+  assert.match(attack.results[0].rejection?.obstacle ?? "", /Sereno está a 2 zonas/u);
+});
+
+test("a planned Paso turno hands off after movement without spending a primary action", async (t) => {
+  const { store, ctx, state, play, combat, fight } = positionedCombat(t, { engaged: false });
+  const moved = play("ana", { kind: "move_local", zone: "lejos" }, "Retrocedo a lejos");
+  assert.equal(moved.results[0].status, "applied");
+  assert.equal(fight().moved, true);
+  assert.equal(combat()?.actor, "ana");
+  const model: DmModel = {
+    async generate() {
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan",
+        args: { intents: [{ id: "pass", actor: "ana", kind: "pass_turn", span: "Paso turno" }] },
+      }] };
+    },
+  };
+  const plan = await planTurn(model, {
+    runId: ctx.sessionId, sessionId: ctx.sessionId, turn: 2, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: "Mara, aguantá. Paso turno." }], mustAdvance: true,
+  });
+  const execution = executeTurnPlan(plan, store, ctx);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[0].spentAction, false);
+  assert.equal(combat()?.actor, "bea");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(outcome.beats[0].confirmedResult ?? "", /Ana.*cede.*iniciativa/u);
+  const outOfTurn = executeTurnPlan({ ...plan, turn: 3, sequence: state().seq }, store, ctx);
+  assert.equal(outOfTurn.results[0].rejection?.code, "invalid_timing");
+  assert.equal(combat()?.actor, "bea");
 });
 
 test("checking Mara's breathing reports her condition without suggesting dodge or spending an action", (t) => {
