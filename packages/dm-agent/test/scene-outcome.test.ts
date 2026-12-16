@@ -123,13 +123,13 @@ function checkKit(): CampaignPackageV2 {
   return campaign;
 }
 
-function setup(t: TestContext, campaign = kit()) {
+function setup(t: TestContext, campaign = kit(), topology = campaign.kit.topologies[0]) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
   const ctx = { sessionId: "run_1", actor: "dm" };
   const init = { ...ctx, actor: "setup" };
-  store.initialize(campaign, 7, init, { topologyId: campaign.kit.topologies[0].id });
-  store.record({ type: "enter_scene", sceneId: campaign.kit.topologies[0].entrySceneId, cause: { sourceId: "setup" } }, init);
+  store.initialize(campaign, 7, init, { topologyId: topology.id });
+  store.record({ type: "enter_scene", sceneId: topology.entrySceneId, cause: { sourceId: "setup" } }, init);
   store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Ana") }, init);
   store.record({ type: "set_sheet", playerId: "bea", sheet: sheet("bea", "Bea") }, init);
   store.record({ type: "set_sheet", playerId: "cai", sheet: sheet("cai", "Caio") }, init);
@@ -2330,4 +2330,105 @@ test("Lucho updates his agenda after handing off the sealed tube to Mireya and d
   assert.doesNotMatch(after.outcome.beats[0].fact, /Entregar el tubo/iu);
   assert.match(after.outcome.beats[0].fact, /salir vivo|Mireya ya tiene/iu);
   assert.ok(!after.outcome.callbacks.some(({ fact }) => /Entregar el tubo/iu.test(fact)));
+});
+
+test("a committed escort crossing is staged before arrival without repeated acknowledgments", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const { store, ctx } = setup(t, campaign, campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!);
+  play(store, ctx, 1, [
+    { id: "deal", kind: "talk", actor: "ana", span: "Lucho, te cubrimos hasta la Bóveda", npcId: "mensajero", dialogueKind: "deal", offerId: "paso_del_mensajero", escort: true },
+  ]);
+  const { outcome } = play(store, ctx, 2, ["ana", "bea", "cai"].flatMap((actor): TurnPlanIntent[] => [
+    { id: `ack_${actor}`, kind: "talk", actor, span: "Vamos como quedamos, Lucho", npcId: "mensajero", dialogueKind: "acknowledge", offerId: "paso_del_mensajero" },
+    { id: `go_${actor}`, kind: "travel", actor, span: "Voy a la Bóveda", routeId: "escoltar_mensajero" },
+  ]));
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /pasarela alta.*grupo llega a Bóveda de Raíces junto a Lucho/isu);
+  assert.doesNotMatch(text, /Seguimos como quedamos/u);
+});
+
+test("a blocked gate names the current maneuver and does not offer the just-blocked destination", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const travel = ["ana", "bea", "cai"].map((actor): TurnPlanIntent =>
+    ({ id: `go_${actor}`, kind: "travel", actor, span: "Voy a la Bóveda por el canal", routeId: "deslizarse_compuerta" }));
+  const before = play(store, ctx, 1, travel);
+  assert.match(before.outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /calzar el pasador de bronce/iu);
+  assert.ok(!before.outcome.invitation?.choices.some((choice) => /^Ir hacia .*Bóveda/u.test(choice)));
+  const after = play(store, ctx, 2, [
+    { id: "pin", kind: "interact", actor: "bea", span: "Calzo el pasador", featureId: "compuerta_lateral", transitionId: "aflojar_pasador" },
+    ...travel,
+  ]);
+  assert.match(renderSceneOutcome(after.outcome), /Bea logra completar la maniobra: Calzar el pasador.*falta levantar la compuerta/isu);
+  assert.match(after.outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /levantar la compuerta sin hacer sonar la cadena/iu);
+});
+
+test("a budget refusal anchors what the hero actually did", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "cover", kind: "support", actor: "bea", span: "Cubro a Ana", supportAction: "cover", targetId: "ana" },
+    { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  ]);
+  assert.equal(execution.results[1].rejection?.code, "action_budget_exhausted");
+  assert.equal(outcome.beats[0].confirmedResult, "Bea se queda cubriendo a Ana.");
+  const dialogue = play(store, ctx, 2, [
+    { id: "greet", kind: "talk", actor: "bea", span: "Sereno, ¿qué querés hacer?", npcId: "guard", dialogueKind: "agenda" },
+    { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  ]);
+  assert.equal(dialogue.execution.results[1].rejection?.code, "action_budget_exhausted");
+  assert.equal(dialogue.outcome.beats[0].confirmedResult, "Bea habla con Sereno.");
+  assert.equal(dialogue.outcome.beats[1].npc?.name, "Sereno");
+});
+
+test("a refused gate maneuver does not hide another hero's conditional crossing", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "lift", kind: "interact", actor: "ana", span: "Levanto la compuerta de servicio",
+      featureId: "compuerta_lateral", transitionId: "abrir_compuerta" },
+    { id: "cross", kind: "travel", actor: "bea", span: "Si Ana la levanta, cruzo por la compuerta hacia la Bóveda",
+      routeId: "deslizarse_compuerta", dependsOn: ["lift"] },
+  ]);
+  assert.equal(execution.results[0].status, "rejected");
+  assert.equal(execution.results[1].rejection?.code, "dependency_not_met");
+  assert.equal(outcome.scene?.name, "Encrucijada");
+  assert.equal(outcome.beats.find(({ ref }) => ref === "r:lift")?.kind, "rejected");
+  const crossing = outcome.beats.find(({ ref }) => ref === "r:cross");
+  assert.match(crossing?.fact ?? "", /Bea.*cruce hacia Bóveda de Raíces no se concreta/iu);
+  assert.match(crossing?.requiredText ?? "", /falta calzar el pasador de bronce/iu);
+  assert.ok(!outcome.invitation?.choices.some((choice) => /^Ir hacia .*Bóveda/u.test(choice)));
+});
+
+test("a handed-off prop does not hide the still-unsealed passage behind a generic dependency", (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "cover", kind: "support", actor: "ana", span: "Cubro a Bea", supportAction: "cover", targetId: "bea" },
+    { id: "handoff", kind: "handoff", actor: "bea", span: "Ilse, entregale el estuche al Sereno", clueId: "latch", fromId: "herbalist", targetId: "guard" },
+    { id: "deal", kind: "talk", actor: "ana", span: "Sereno, danos salvoconducto", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
+    ...["bea", "cai"].map((actor): TurnPlanIntent => (
+      { id: `go_${actor}`, kind: "travel", actor, span: "Voy si nos da paso", routeId: "bargain", dependsOn: ["deal"] }
+    )),
+  ]);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /Ilse le entrega el estuche de hierro a Sereno.*falta.*salvoconducto.*Sereno.*Sala de cadenas/isu);
+  assert.doesNotMatch(text, /queda en el aire/u);
+});
+
+test("a party wipe closes the outcome even though the scene has open exits", (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "start_combat", order: ["ana", "bea", "cai"].map((id) => ({ id, initiative: 10 })) }, ctx);
+  for (const id of ["ana", "bea", "cai"]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...sheet(id, id), hp: 0, caido: true } }, ctx);
+  }
+  const ending = store.record({ type: "end_combat", reason: "party_defeated" }, ctx);
+  const events = store.read();
+  const outcome = buildSceneOutcome({
+    events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+    execution: { plan: plan(store, 1, []), results: [], committedSeqs: [ending.seq], combatSeqs: [ending.seq] },
+    delivered: [],
+  });
+  assert.equal(outcome.invitation, null);
+  assert.equal(outcome.callbacks.length, 0);
+  assert.match(renderSceneOutcome(outcome), /el grupo cae\.$/u);
+  assert.notDeepEqual(checkNarration(outcome, { ...goodDraft(outcome), invitation: "¿A dónde van ahora?" }), []);
 });

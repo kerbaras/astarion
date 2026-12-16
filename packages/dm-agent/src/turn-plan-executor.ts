@@ -12,7 +12,7 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
-import { buildSceneOutcome, narrateSceneOutcome, renderSceneOutcome, withheldNames } from "./scene-outcome.js";
+import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderSceneOutcome, withheldNames } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
@@ -957,7 +957,9 @@ function adjudicateIntent(
           intent.routeId ? exit.id === intent.routeId : exit.to === intent.destinationId);
         const route = candidates.find((exit) => !routeNeed(state, sessionId, exit));
         if (!route) {
-          const need = candidates[0] && routeNeed(state, sessionId, candidates[0]);
+          const candidate = candidates[0];
+          const need = candidate && routeNeed(state, sessionId, candidate);
+          const feature = candidate?.method === "stealth" && scene.features.get(candidate.featureId);
           return {
             result: reject(
               intent,
@@ -965,6 +967,7 @@ function adjudicateIntent(
               need ? `Ese camino todavía no se abre: falta ${need}.` : "Esa ruta no está disponible desde la escena actual.",
               state,
               sessionId,
+              feature && need ? `para pasar por ${feature.name} todavía falta ${need}` : undefined,
             ),
           };
         }
@@ -1623,8 +1626,9 @@ export async function narrateTurnOutcome(
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
+  const defeated = isPartyDefeated(state);
   const plain = (text: string): Narration => ({ text, motifIds: [], fallback: false });
-  const clarification = execution.plan.clarification;
+  const clarification = !defeated && execution.plan.clarification;
   const name = clarification && projectCharacterSheets(state).get(clarification.seat)?.name;
   const followUp = clarification && [
     name ? `${name}, ${clarification.question}` : clarification.question,
@@ -1640,7 +1644,7 @@ export async function narrateTurnOutcome(
   const privatePayoffs: PrivatePayoff[] = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
   if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
-  const narration = params.plannerFallback ? {
+  const narration = params.plannerFallback && !defeated ? {
     text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
     motifIds: outcome.motifs.slice(0, 1).map(({ id }) => id),
     fallback: false,
