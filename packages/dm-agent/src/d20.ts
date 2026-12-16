@@ -19,13 +19,13 @@ const tool = <T extends z.ZodObject>(schema: T, description: string) => ({ schem
 /** The model writes an improvisation flat: providers follow plain enums more reliably than nested tagged unions. */
 const improvisedActionSchema = z.strictObject({
   id: presetIdSchema.describe("ID nuevo en snake_case."),
-  name: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(60).describe("Nombre que identifica la maniobra y su medio; por ejemplo, arrojar ceniza para cegar."),
   target: z.enum(["self", "ally", "enemy", "any"]),
   range: zoneIdSchema.optional(),
   roll: z.enum(["attack", "check", "none"])
     .describe("attack: ataque contra la defensa del objetivo; check: prueba de atributo; none: sin tirada."),
-  stat: statIdSchema.optional().describe("Atributo de la tirada. En un ataque, omití para usar el del arma."),
-  difficulty: difficultyIdSchema.optional().describe("Dificultad de la prueba (check)."),
+  stat: statIdSchema.optional().describe("Obligatorio para check. En attack, omití para usar el atributo del arma."),
+  difficulty: difficultyIdSchema.optional().describe("Obligatorio para check: elegí la dificultad de la prueba."),
   damage: improvisationTierSchema.optional(),
   healing: improvisationTierSchema.optional(),
   healSelf: z.boolean().optional().describe("La curación es para el actor en lugar del objetivo."),
@@ -54,11 +54,11 @@ export const combatTools = {
   act: tool(z.strictObject({
     actorId: id, abilityId: presetIdSchema, targetId: id.optional(),
     stat: statIdSchema.optional().describe("Solo para atacar: omití para que el motor elija el mejor atributo del arma."),
-  }), "El actor usa una de sus abilities: atacar con su arma o ataque de monstruo, una habilidad de profesión, una poción, "
-    + "reanimar o una habilidad registrada. El motor valida alcance, costo y objetivo, y tira los dados."),
+  }), "Ejecutá una de las abilities del actor solo cuando coincida con la maniobra y el objetivo declarados. "
+    + "No sustituyas una maniobra por otra habilidad; para eso no se usa act. El motor valida alcance, costo y objetivo."),
   improvise: tool(z.strictObject({ actorId: id, targetId: id.optional(), ...improvisedActionSchema.shape }),
-    "Una acción que no está en las abilities del actor. Elegí su tirada (ataque, o prueba con atributo y CD) y sus efectos "
-    + "por nivel (leve, media, grave); el motor fija los dados y el costo de energía mágica."),
+    "Resolvé la maniobra declarada cuando ninguna ability coincide. Conservá su medio y objetivo, y elegí los efectos "
+    + "disponibles más fieles. Para daño o condiciones, elegí una tirada (attack o check). El motor fija dados y costos."),
   register_ability: tool(improvisedActionSchema,
     "Registrá una acción improvisada que se va a repetir como habilidad de la campaña; después usala con act y su id."),
   request_check: tool(z.strictObject({

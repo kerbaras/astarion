@@ -14,6 +14,8 @@ import { parseCampaignPackage } from "@astarion/package-schema";
 import { guardNarration } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
+import { withActionIntentCheck } from "../src/model.js";
+import type { ActionIntent } from "../src/model.js";
 import { startTextSession, textSnapshot } from "../src/text-session.js";
 
 const campaign = parseCampaignPackage(JSON.parse(readFileSync(
@@ -846,17 +848,19 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
 
 function queenAtRange(
   heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42, queenHp?: number,
+  healer = false,
 ) {
   const log = disposableD20Log();
   log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   const created = d20Ruleset.resolve({
-    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
-    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
-    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+    kind: "create_character", id: "ana", name: healer ? "Mira" : "Ana", job: healer ? "sanador" : "guerrero",
+    stats: healer ? { FUE: -1, AGI: 0, PER: 2, INT: 3, VIT: 1 } : { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: healer ? ["medicina", "persuadir", "percibir"] : ["atletismo", "percibir", "supervivencia"],
+    startingWeapon: healer ? "maza" : "mandoble",
   }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
-  const hero = { ...created.character, zone: heroZone };
+  const hero = { ...created.character, zone: heroZone, hp: created.character.hp - (healer ? 5 : 0) };
   const queen = {
     ...createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone }),
     ...(queenHp && { hp: queenHp }),
@@ -1393,6 +1397,74 @@ const torch = {
 };
 const resolvedRule = (log: { read(): readonly CanonEvent[] }, action: string) =>
   log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === action);
+
+for (const [abilityId, targetId, routedName] of [["curar", "ana", "use_skill"], ["atacar", "queen", "attack"]] as const) {
+  test(`the sacred-ash declaration rejects ${abilityId} before committing, then resolves the improvised action`, async () => {
+    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, 20, true);
+    const declaration = "Le arrojo un puñado de ceniza sagrada a los ojos de la Reina Druida para cegarla y dejarla vulnerable.";
+    const checked: ActionIntent[] = [];
+    const script = new Script([
+      call("act", { actorId: "ana", abilityId, targetId }),
+      call("improvise", {
+        actorId: "ana", targetId, id: "otra_maniobra", name: "Golpe con maza", target: "enemy",
+        roll: "attack", damage: "leve",
+      }),
+      call("improvise", {
+        actorId: "ana", targetId: "queen", id: "ceniza_sagrada", name: "Ceniza sagrada", target: "enemy",
+        roll: "check", stat: "AGI", difficulty: "media", condition: "aturdido",
+      }),
+      say("la ceniza le nubla la vista a la [[queen]]."),
+    ]);
+    const verifier = withActionIntentCheck({
+      async generate(_system, messages, tools) {
+        assert.equal(tools.length, 0);
+        const input = messages[0];
+        assert.equal(input.role, "user");
+        checked.push(JSON.parse(input.text));
+        return say(checked.at(-1)?.maneuver.id === "ceniza_sagrada" ? "SÍ" : "NO");
+      },
+    });
+    const model = Object.assign(script, { verifyActionIntent: verifier.verifyActionIntent?.bind(verifier) });
+    const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+    const turn = { ...player, mode: "combate", autoAdvanceCombat: true, manualRolls: true } as const;
+    const prompt = await dm.turn({ ...turn, text: declaration });
+    const pending = log.read().find(({ type }) => type === "roll_requested");
+    assert.ok(pending?.type === "roll_requested", prompt);
+    assert.equal(pending.payload.pending.action, "improvise", prompt);
+    assert.equal((pending.payload.pending.args.improvisation as { id?: string })?.id, "ceniza_sagrada");
+    assert.equal(resolvedRule(log, routedName), undefined);
+    const narration = await dm.turn({ ...turn, text: "/tirar 18" });
+    const event = resolvedRule(log, "improvise");
+    assert.equal(event?.type, "rule_resolved");
+    assert.match(narration, /ceniza sagrada/i);
+    assert.equal(checked.length, 3);
+    assert.deepEqual([checked[0].declaration, checked[0].maneuver.id, checked[0].target?.id], [declaration, abilityId, targetId]);
+    const rejection = model.prompts[1].messages.at(-1);
+    assert.equal(rejection?.role, "tool");
+    assert.match(JSON.stringify(rejection.result), /improvise/u);
+  });
+}
+
+test("a matching named preset still resolves normally", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, 20, true);
+  const script = new Script([
+    call("act", { actorId: "ana", abilityId: "curar", targetId: "ana" }), say("la plegaria resuena."),
+  ]);
+  const verifier = withActionIntentCheck({
+    async generate(_system, messages) {
+      const input = messages[0];
+      assert.equal(input.role, "user");
+      const intent: ActionIntent = JSON.parse(input.text);
+      return say(intent.maneuver.id === "curar" && intent.target?.id === "ana" ? "SÍ" : "NO");
+    },
+  });
+  const model = Object.assign(script, { verifyActionIntent: verifier.verifyActionIntent?.bind(verifier) });
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Uso Curar sobre mí misma.",
+  });
+  assert.ok(resolvedRule(log, "use_skill"));
+  assert.match(narration, /Curar/u);
+});
 
 test("the model acts through act and improvise instead of per-kind action tools", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
