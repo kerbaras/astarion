@@ -4,7 +4,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
-import type { CharacterSheet, MonsterSheet } from "../src/rulesets/d20/index.js";
+import type { CharacterSheet, D20Outcome, MonsterSheet } from "../src/rulesets/d20/index.js";
 
 const ctx = { sessionId: "escape", actor: "table" };
 const kit: CampaignPackageV2 = {
@@ -204,6 +204,41 @@ test("assisted escape uses AGI and selected enemy DEF, and consumes the helper's
   assert.deepEqual(game.project().sessions.get(ctx.sessionId)?.escapeCombat?.engagements, []);
   game.record({ type: "next_turn" });
   assert.throws(() => game.flee("bea"), /acci[oó]n/i);
+});
+
+test("a stun costs the escape helper a separate action on their next available turn", () => {
+  const game = fight({ twoHeroes: true, engaged: [enemy("guard", 2, 15)] });
+  const ask = game.flee("ana", "gate", "bea", true);
+  assert.equal(ask.type, "roll_requested");
+  assert.equal(outcome(game.answer(ask.payload.rollId, [2, 15])).escaped, true);
+  const stun = game.record({ type: "resolve_rule", action: "apply_condition", args: {
+    target: { actorKind: "character", sheet: game.bea }, condition: { kind: "aturdido", sourceId: "guard" },
+  } });
+  assert.equal(stun.type, "rule_resolved");
+  const stunned = stun.payload.outcome as Extract<D20Outcome, { kind: "condition_updated" }>;
+  let helper = stunned.target;
+  game.record({ type: "set_sheet", playerId: "bea", sheet: helper.sheet });
+
+  const startHelperTurn = () => {
+    const turn = game.record({ type: "next_turn" });
+    assert.equal(turn.type, "turn_started");
+    assert.equal(turn.payload.actor, "bea");
+    const start = game.record({ type: "resolve_rule", action: "start_turn", args: { actor: helper } });
+    assert.equal(start.type, "rule_resolved");
+    const result = start.payload.outcome as Extract<D20Outcome, { kind: "turn_started" }>;
+    helper = result.actor;
+    game.record({ type: "set_sheet", playerId: "bea", sheet: helper.sheet });
+    return result;
+  };
+
+  assert.equal(startHelperTurn().losesAction, true);
+  assert.throws(() => game.flee("bea"), /acci[oó]n/i);
+  game.record({ type: "next_turn" }); // Guard's turn.
+  assert.equal(startHelperTurn().losesAction, false);
+  assert.throws(() => game.flee("bea"), /acci[oó]n/i);
+  game.record({ type: "next_turn" }); // Guard's next turn.
+  startHelperTurn();
+  assert.equal(game.flee("bea").type, "combat_fled");
 });
 
 test("Ayuda cancels the normal Asustado disadvantage instead of granting a second die", () => {
