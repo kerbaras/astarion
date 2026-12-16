@@ -324,6 +324,34 @@ test("a retraction cancels the preceding declaration only for the same seat", as
   ] }), /ana declaró.*proyectil_arcano/u);
 });
 
+test("a retraction preserves other declarations, even when the canceled action is not tracked", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const spell = "Uso Proyectil arcano";
+  const params = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events };
+  for (const text of [
+    `${spell}… y la poción no, mejor no.`,
+    `${spell}. Uso la poción. Cancelo.`,
+    `${spell}. Uso Curar. Cancelo Curar.`,
+    `${spell}. Uso Curar. Cancelo la habilidad.`,
+    `Uso Curar. ${spell}. Cancelo Curar.`,
+  ]) {
+    const inputs = [{ seat: "ana", text }];
+    await assert.rejects(planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] };
+      },
+    }, { ...params, inputs }), /ana declaró.*proyectil_arcano/u);
+    const intent = { id: "spell", actor: "ana", span: spell, kind: "skill", abilityId: "proyectil_arcano" };
+    const plan = await planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [intent] } }] };
+      },
+    }, { ...params, inputs });
+    assert.deepEqual(plan.intents, [intent]);
+  }
+});
+
 test("a valid target clarification covers the named skill, not another declaration from that seat", async (t) => {
   const { store, ctx } = setupStore(t);
   store.record({ type: "set_sheet", playerId: "ana", sheet: {
