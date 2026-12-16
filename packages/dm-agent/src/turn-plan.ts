@@ -467,16 +467,20 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
 }
 
 function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: PlanContext["scene"]) {
-  type Branch = { applied: Set<string>; rejected: Set<string> };
+  type Branch = { applied: Set<string>; rejected: Map<string, readonly RejectionCode[] | undefined> };
   const branches = new Map<string, Branch>();
   const claims = new Map<string, TurnPlanIntent[]>();
   for (const intent of intents) {
     const applied = new Set([intent.id]);
-    const rejected = new Set(intent.fallbackFor ? [intent.fallbackFor.intentId] : []);
+    const rejected: Branch["rejected"] = new Map();
+    if (intent.fallbackFor) rejected.set(intent.fallbackFor.intentId, intent.fallbackFor.onRejection);
     for (const id of intent.dependsOn ?? []) {
       const dependency = branches.get(id)!;
       for (const required of dependency.applied) applied.add(required);
-      for (const required of dependency.rejected) rejected.add(required);
+      for (const [id, codes] of dependency.rejected) {
+        const existing = rejected.get(id);
+        rejected.set(id, existing && codes ? existing.filter((code) => codes.includes(code)) : existing ?? codes);
+      }
     }
     branches.set(intent.id, { applied, rejected });
 
@@ -492,8 +496,12 @@ function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: PlanC
     for (const prior of matching) {
       if (prior.actor === intent.actor) continue;
       const priorBranch = branches.get(prior.id)!;
-      if ([...rejected].some((id) => priorBranch.applied.has(id))
-        || [...priorBranch.rejected].some((id) => applied.has(id))) continue;
+      if ([...priorBranch.rejected.keys()].some((id) => applied.has(id))
+        || [...rejected].some(([id, codes]) => {
+          if (priorBranch.applied.has(id)) return true;
+          const priorCodes = priorBranch.rejected.get(id);
+          return codes !== undefined && priorCodes !== undefined && !codes.some((code) => priorCodes.includes(code));
+        })) continue;
       return `Una misma maniobra de ${feature.name} figura para ${prior.actor} («${prior.span}») y ${intent.actor} («${intent.span}»). `
         + "Si son pasos distintos, indicá el transitionId de cada maniobra declarada. Si es una sola maniobra, asignala solo al héroe que dijo hacer el cambio, no al que lo apoya. Si no queda claro, preguntá.";
     }

@@ -499,6 +499,44 @@ test("opposite branches can assign the same feature transition to different hero
   }
 });
 
+test("fallbacks for distinct rejection codes can assign the same transition to different heroes", async (t) => {
+  for (const [name, featureId, overlapping] of [
+    ["target is missing", "missing", false],
+    ["transition is unavailable", "door", false],
+    ["overlapping rejection codes still conflict", "missing", true],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const { store, ctx } = setup(t);
+      const intents: TurnPlanIntent[] = [
+        { id: "try_door", kind: "interact", actor: "cai", span: "Abro la puerta", featureId },
+        { id: "on_target", kind: "interact", actor: "ana", span: "Si no encontramos la puerta, enciendo el farol",
+          featureId: "lantern", transitionId: "light", fallbackFor: { intentId: "try_door", onRejection: ["invalid_target"] } },
+        { id: "on_source", kind: "interact", actor: "bea", span: "Si no podemos abrir la puerta, enciendo el farol",
+          featureId: "lantern", transitionId: "light",
+          fallbackFor: { intentId: "try_door", onRejection: overlapping ? ["invalid_source", "invalid_target"] : ["invalid_source"] } },
+      ];
+      const { inputs } = plan(store, 1, intents);
+      const events = store.read();
+      const model: DmModel = {
+        async generate() {
+          return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+        },
+      };
+      const planned = planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+      if (overlapping) {
+        await assert.rejects(planned, /Una misma maniobra de Farol/);
+        return;
+      }
+      const { results } = executeTurnPlan(await planned, store, ctx);
+      const missing = featureId === "missing";
+      assert.equal(results[0].rejection?.code, missing ? "invalid_target" : "invalid_source");
+      assert.deepEqual(results.slice(1).map(({ status }) => status), missing ? ["applied", "not_chosen"] : ["not_chosen", "applied"]);
+      assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
+        ? [event.payload.cause.sourceId] : []), [missing ? "ana" : "bea"]);
+    });
+  }
+});
+
 test("a natural-one failure with two ticks of the same clock tells the horn once and keeps the fill consequence", (t) => {
   const campaign = checkKit();
   const yard = campaign.kit.topologies[0].scenes[0];
