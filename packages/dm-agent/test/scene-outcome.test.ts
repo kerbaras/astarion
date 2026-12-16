@@ -554,6 +554,25 @@ test("a contested feature transition goes back to the planner before the helper 
   assert.match(seen[1], /maniobra|transici[oó]n/iu);
 });
 
+test("an explicit interact cannot let a helper take another hero's declared transition", async (t) => {
+  const { store, ctx } = setup(t);
+  const inputs = [{ seat: "ana", text: "Te sostengo la luz mientras Bea enciende el farol" },
+    { seat: "bea", text: "Enciendo el farol" }];
+  const intents = inputs.map(({ seat, text }) => ({
+    id: seat, actor: seat, span: text, kind: "interact", featureId: "lantern", transitionId: "light",
+  }));
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: ++calls === 1 ? intents : intents.slice(1) } }] };
+    },
+  };
+  const events = store.read();
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  executeTurnPlan(planned, store, ctx);
+  assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned" ? [event.payload.cause.sourceId] : []), ["bea"]);
+});
+
 function gateKit() {
   const campaign = kit();
   campaign.kit.topologies[0].scenes[0].features.push({

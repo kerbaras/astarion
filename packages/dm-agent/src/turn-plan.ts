@@ -543,6 +543,18 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
   return JSON.parse(fenced);
 }
 
+function declaresOwnTransition(input: string, span: string, action: string): boolean {
+  const sentenceBreak = /[.!?;\n]/u;
+  const [start] = span.split(sentenceBreak, 1);
+  if (!input.includes(span) || !input.split(sentenceBreak).some((sentence) => sentence.trimStart().startsWith(start))) return false;
+  const infinitive = /^([\p{L}]+(?:ar|er|ir))\b/iu.exec(action)?.[1]?.toLowerCase();
+  if (!infinitive) return false;
+  const declaration = span.toLowerCase().replace(/^yo\s+/u, "");
+  const intended = /^(?:intento|quiero|voy a|trato de)\s+([\p{L}]+)/u.exec(declaration)?.[1];
+  if (intended) return intended === infinitive;
+  return /^[\p{L}]+/u.exec(declaration)?.[0] === `${infinitive.slice(0, -2)}o`;
+}
+
 function competingFeatureAction(
   intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], inputs: readonly TurnPlan["inputs"][number][],
 ) {
@@ -571,9 +583,9 @@ function competingFeatureAction(
     const explicitId = source?.transitionId ?? intent.transitionId;
     const transitionId = explicitId ?? (available.length === 1 ? available[0].id : undefined);
     if (!transitionId) continue;
-    const direct = intent.kind === "interact" && applied.size === 1 && rejected.size === 0 && explicitId !== undefined
-      && available.some(({ id, requiresCheck }) => id === explicitId && !requiresCheck)
-      && inputs.some(({ seat, text }) => seat === intent.actor && text.includes(intent.span));
+    const transition = available.find(({ id, requiresCheck }) => id === explicitId && !requiresCheck);
+    const direct = intent.kind === "interact" && applied.size === 1 && rejected.size === 0 && transition !== undefined
+      && inputs.some(({ seat, text }) => seat === intent.actor && declaresOwnTransition(text, intent.span, transition.action));
     const key = JSON.stringify([feature.id, transitionId]);
     const matching = claims.get(key) ?? [];
     for (const { intent: prior, direct: priorDirect } of matching) {
