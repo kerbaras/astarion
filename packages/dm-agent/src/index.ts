@@ -6,7 +6,7 @@ import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
-import { explicitRetreat, proposedManeuver } from "./combat-intent.js";
+import { explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
@@ -47,7 +47,8 @@ Si le toca a un monstruo, dirigí su turno con combat_move y act con atacar. Si 
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 Usá act solo si una habilidad de abilities ejecuta la maniobra declarada con el mismo medio y objetivo. Si no hay una que encaje, usá improvise: mantené la maniobra y su objetivo, elegí la tirada y los efectos disponibles más fieles, y dejá los números al motor. Por ejemplo, arrojar ceniza para cegar a una rival es una improvisación contra esa rival, no un ataque de arma ni una curación. Si la maniobra se va a repetir, registrala con register_ability.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
-Si pide retroceder o alejarse, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
+Si el jugador indica la zona en la que quiere quedar, esa zona tiene prioridad sobre un paso genérico de retirada. Si ya está en esa zona y no está trabado, no uses combat_move para dar un paso; resolvé el resto de su acción.
+Si pide retroceder o alejarse sin indicar una zona, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
 Si hay un deathSave en el turno actual, no vuelvas a tirar: la mesa anuncia el resultado.
 La mesa anuncia la recuperación de vida por habilidades y pociones; no la repitas.
 Podés atacar cuerpo a cuerpo si ambos están en cuerpo_a_cuerpo o si su par aparece en engagements, salvo el objetivo diferido en deferredEngagementTarget por haberte acercado a alguien que estaba lejos. Para acercarte a un adversario, pasá su targetId a combat_move. Un movimiento no gasta la acción.
@@ -530,11 +531,13 @@ export class DmAgent {
     const answeredEnd = answered?.result.ok && (answered.result.value as { ended?: unknown } | undefined)?.ended;
     const ongoingCombat = Boolean(canon20?.combat.active || answeredEnd);
     const willTelegraph = managedMonster && !managedMonster.specialReady && managedMonster.telegraphedSpecial;
-    const playerIntent = managedActor && playerSheet?.id === managedActor
+    const playerIntent = canon20?.combat.active && playerSheet?.id === canon20.combat.currentActor
       ? addressed!.text.toLowerCase().trim() : "";
-    const holdPosition = /^(?:sin moverme\b|(?:me quedo|mantengo mi posición)\s*(?:a distancia\b|en (?:mi |el )?lugar\b|[.,;]|$))/.test(playerIntent);
-    const dodgeInPlace = /^(?:esquivo|me defiendo|uso mi acción para (?:esquivar|defenderme))[.!\s]*$/.test(playerIntent)
-      || (holdPosition && /(?:^|\s)y\s+(?:esquivo|me defiendo|uso mi acción para (?:esquivar|defenderme))[.!\s]*$/.test(playerIntent));
+    const requestedZone = requestedCombatZone(playerIntent);
+    const managedIntent = managedActor ? playerIntent : "";
+    const holdPosition = /^(?:sin moverme\b|(?:me quedo|mantengo mi posición)\s*(?:a distancia\b|en (?:mi |el )?lugar\b|[.,;]|$))/.test(managedIntent);
+    const dodgeInPlace = /^(?:esquivo|me defiendo|uso mi acción para (?:esquivar|defenderme))[.!\s]*$/.test(managedIntent)
+      || (holdPosition && /(?:^|\s)y\s+(?:esquivo|me defiendo|uso mi acción para (?:esquivar|defenderme))[.!\s]*$/.test(managedIntent));
     const combatNow = () => {
       const latest = this.canon.read();
       return d20Canon(replay(latest), latest, this.context.sessionId, this.campaign);
@@ -867,7 +870,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const { reason } = answered.call.args as { reason?: string };
       messages.push({ role: "user", text: `La tirada del jugador ya resolvió su acción pendiente${reason ? ` (${reason})` : ""}: ${JSON.stringify(answered.result)}. Narrá ese resultado; no vuelvas a resolver la acción.` });
     }
-    if (managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
+    if (!requestedZone && managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
       if (playerSheet.zone === "lejos") {
         const engaged = canon20.combat.engagements.some((pair) => pair.includes(managedActor));
         return narrateCombatTurn(engaged
@@ -1065,6 +1068,15 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         if (narrationOnly) break;
         for (const proposed of reply.calls) {
           const call = d20 ? routeAct(proposed) : proposed;
+          const combatMove = requestedZone && call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
+          if (combatMove?.action === "step" && combatMove.actorId === playerSheet?.id && combatMove.targetZone !== requestedZone) {
+            const error = `El paso debe respetar la zona solicitada por el jugador: ${requestedZone}.`;
+            const result = { ok: false, error } as const;
+            rejections.set(error, describeRejection(error, canon20?.combat, managedHero));
+            trace?.(call, result);
+            messages.push({ role: "tool", call: proposed, result });
+            continue;
+          }
           let result: ToolResult;
           if (!(await checkIntent(call))) {
             result = { ok: false, error: intentMismatch };
