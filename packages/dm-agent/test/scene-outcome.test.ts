@@ -500,6 +500,37 @@ test("returning from a partial retreat and asking for help never sound like a fr
   assert.doesNotMatch(renderSceneOutcome(play(store, ctx, 7, [ask]).outcome), /sin tregua/u);
 });
 
+test("the Queen stays distrustful on return and during questions after the whole party escapes", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  topology.routes.push({ id: "regresar", from: "boveda_de_raices", to: "camara_del_portal", method: "travel", requires: [] });
+  const { store, ctx } = setup(t, campaign, topology);
+  const heroes = ["ana", "bea", "cai"];
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    ...heroes.map((id) => ({ id, isPlayer: true, agi: 1 })),
+    { id: "queen", isPlayer: false, agi: 1, monster: createMonster("E", { id: "queen", name: "Reina Druida" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [...heroes, "queen"].map((id, i) => ({ id, initiative: 20 - i })),
+    resume: { actor: "ana", round: 1 } }, ctx);
+  for (const [i, actor] of heroes.entries()) {
+    const { execution } = play(store, ctx, i + 1, [
+      { id: "flee", kind: "flee", actor, span: "Huyo a la Bóveda", exitId: "retroceder_boveda" },
+    ]);
+    assert.equal(execution.results[0].status, "applied", JSON.stringify(execution.results[0].rejection));
+  }
+  assert.ok(store.read().some(({ type }) => type === "combat_fled"));
+  assert.ok(!store.read().some(({ type }) => type === "combat_ended"));
+  const arrive = play(store, ctx, 4, heroes.map((actor) =>
+    ({ id: actor, kind: "travel", actor, span: "Vuelvo a la Cámara", routeId: "regresar" })));
+  assert.match(renderSceneOutcome(arrive.outcome), /Reina Druida.*los ve volver.*sin tregua/u);
+  const answer = play(store, ctx, 5, [
+    { id: "runas", kind: "talk", actor: "bea", span: "¿Cómo sostenemos las runas?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
+  ]);
+  assert.equal(answer.execution.results[0].status, "applied");
+  assert.match(renderSceneOutcome(answer.outcome), /^Reina Druida.*sin tregua/u);
+});
+
 test("a known way through the Vault removes redundant gate maneuvers but not other local actions", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;

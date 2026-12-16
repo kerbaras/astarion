@@ -522,6 +522,7 @@ function withoutTruce(state: Projection, events: readonly CanonEvent[], sessionI
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i];
     if (event.seq >= seq || event.sessionId !== sessionId) continue;
+    if (event.type === "combat_fled") retreated = true;
     if (event.type === "combat_ended") retreated = event.payload.reason === "partial_retreat" || event.payload.reason === "fled";
     if (event.type !== "combat_started") continue;
     if (event.payload.order.some(({ id }) => id === npcId)
