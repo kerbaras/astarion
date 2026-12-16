@@ -188,6 +188,17 @@ function applyEffects(
   };
 }
 
+/** Why `playerId` cannot attempt `checkId` right now, or undefined when the attempt is legal. */
+export function stakesCheckBlocker(state: Projection, context: EventContext, playerId: string, checkId: string) {
+  try {
+    stakesRuleset(state, bindStakesCheck(state, { type: "resolve_stakes_check", playerId, checkId }, context),
+      { ...context, seq: state.seq + 1 });
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope): Ruleset {
   const binding = bindingSchema.parse(rule.args);
   const { checkId, playerId, helpSeq } = binding;
@@ -198,13 +209,21 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   }
   if (rule.revision !== undefined || (rule.manual && !isDeepStrictEqual(rule.manual, [playerId]))
     || (rule.rolls && !rule.manual)) throw new Error("Invalid stakes check roll source");
-  for (const result of state.ruleResults) {
-    if (result.result.action !== STAKES_CHECK) continue;
-    const previous = bindingSchema.parse(result.result.args);
-    const outcome = result.result.outcome as StakesCheckOutcome;
-    if (previous.sessionId === binding.sessionId && previous.sceneId === sceneId && previous.checkId === checkId
-      && (previous.targetState === binding.targetState || outcome.targetStateAfter === binding.targetState)) {
-      throw new Error("Cannot retry the same unchanged check");
+  const progressSince = (seq: number) => Math.max(scene.progressSeq, scene.sessionProgress.get(binding.sessionId) ?? 0) > seq;
+  for (const { seq, result } of state.ruleResults) {
+    if (result.action !== STAKES_CHECK) continue;
+    const previous = bindingSchema.parse(result.args);
+    if (previous.sessionId !== binding.sessionId || previous.sceneId !== sceneId || previous.checkId !== checkId) continue;
+    const outcome = result.outcome as StakesCheckOutcome;
+    if (outcome.success && outcome.targetStateAfter === binding.targetState) {
+      throw new Error("Cannot retry a check that already succeeded");
+    }
+    // Another hero, newly declared Ayuda or progress since the miss (a clue, a feature, an NPC) changes the attempt.
+    if (previous.playerId === playerId && previous.targetState === binding.targetState && !progressSince(seq)
+      && (helpSeq === undefined || previous.helpSeq !== undefined)) {
+      throw new Error(previous.helpSeq === undefined
+        ? "Cannot retry the same unchanged check without new Ayuda"
+        : "Cannot retry the same unchanged check");
     }
   }
   for (const [id, roll] of state.rolls) {
@@ -212,7 +231,8 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
     const pending = bindingSchema.parse(roll.pending.args);
     if (pending.sessionId !== binding.sessionId) continue;
     const sameCheck = pending.sceneId === sceneId && pending.checkId === checkId;
-    if (roll.status === "cancelled" && roll.result && sameCheck && pending.targetState === binding.targetState) {
+    if (roll.status === "cancelled" && roll.result && sameCheck && pending.playerId === playerId
+      && pending.targetState === binding.targetState) {
       throw new Error("Cannot retry the same unchanged check after its dice were answered");
     }
     if ((roll.status === "pending" || roll.status === "answered") && (pending.playerId === playerId || sameCheck)) {

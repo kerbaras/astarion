@@ -120,6 +120,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
       return beat(`${nameOf(event.actor)} ayuda a ${nameOf(event.payload.playerId)}`);
     case "combat_fled":
       return beat("El grupo logra huir del combate");
+    case "exploration_turn_completed": {
+      const { sceneId, invitedId } = event.payload;
+      const cue = world?.scenes.get(sceneId)?.pressureCues.find(({ triggeredBy }) => triggeredBy.seq === event.seq)?.cue;
+      const facts = [...cue ? [cue] : [], ...invitedId ? [`La escena se vuelve hacia ${nameOf(invitedId)}`] : []];
+      return facts.length ? beat(facts.map(sentence).join(" ")) : undefined;
+    }
     case "rule_resolved": {
       const outcome = event.payload.outcome as Record<string, unknown>;
       let fact: string | undefined;
@@ -357,7 +363,7 @@ export function buildSceneOutcome(params: {
       beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
   }
-  for (const seq of execution.combatSeqs ?? []) {
+  for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? []]) {
     const event = bySeq.get(seq);
     if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId));
     told.add(seq);
