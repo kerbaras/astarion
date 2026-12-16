@@ -189,6 +189,28 @@ test("hosted canon replays from SQLite and the same players can continue after r
   await restarted.stop();
 });
 
+test("host startup prints a fresh invite even after restoring eight unfinished lobbies", async (t) => {
+  const first = await setup(t, { async generate() { throw new Error("Unexpected model call"); } });
+  const restoredIds: string[] = [];
+  for (let i = 0; i < 8; i++) restoredIds.push((await first.create(2)).gameId);
+  await first.request("/games", 503, { size: 2 }, hostToken);
+  await first.stop();
+
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+    import { serve } from ${JSON.stringify(new URL("../src/serve.js", import.meta.url).href)};
+    process.env.ASTARION_HOST_TOKEN = "test-host-token";
+    await serve({}, process.argv[2], process.argv[1], 0, 42, 2000, false, {
+      publicOrigin: "https://demo.example", password: "test-password-47",
+    });
+    process.kill(process.pid, "SIGTERM");
+  `, first.dataDir, join(first.dataDir, "demo.jsonl")], { timeout: 5000 });
+  const invite = stdout.match(/^Invitación: https:\/\/demo\.example\/play\/(game_[a-f0-9]{32})$/m);
+  assert.ok(invite, stdout);
+  assert.ok(!restoredIds.includes(invite[1]));
+  assert.deepEqual(readdirSync(first.dataDir).filter((file) => file.endsWith(".sqlite")).sort(),
+    [...restoredIds, invite[1]].map((id) => `${id}.sqlite`).sort());
+});
+
 test("another process cannot restore hosted games while their server owns the data directory", async (t) => {
   const model: DmModel = { async generate() { throw new Error("Unexpected model call"); } };
   const first = await setup(t, model);

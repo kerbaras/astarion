@@ -145,9 +145,6 @@ export function createGameServer(model: DmModel, options: {
     throw error;
   }
   function createLobby(size: number) {
-    if ([...games.values()].filter((game) => !game.finished).length >= 8) {
-      throw new GameError(503, "This playtest server has reached its game limit.");
-    }
     const gameId = `game_${randomBytes(16).toString("hex")}`;
     const path = join(options.dataDir, `${gameId}.sqlite`);
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
@@ -179,6 +176,9 @@ export function createGameServer(model: DmModel, options: {
             throw new GameError(401, "Supply the host token as a Bearer credential.");
           }
           const { size } = await body(request, createInput);
+          if ([...games.values()].filter((game) => !game.finished).length >= 8) {
+            throw new GameError(503, "This playtest server has reached its game limit.");
+          }
           const lobby = createLobby(size);
           gameId = lobby.gameId;
           return send(response, 201, lobby);
