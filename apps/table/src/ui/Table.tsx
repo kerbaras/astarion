@@ -222,7 +222,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
         {tab === "mapas" && <MapsPanel handouts={state.handouts} onOpen={open} />}
       </main>
 
-      {hosted && status === "live" && tab === "mesa" && !short && state.scene &&
+      {hosted && status === "live" && tab === "mesa" && state.scene &&
         Boolean(state.scene.clues?.length || state.scene.options?.length) && (
           <details className="hosted-scene">
             <summary>Pistas y opciones</summary>
