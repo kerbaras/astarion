@@ -6,7 +6,7 @@ import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
-import { explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
+import { explicitFlight, explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
 import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
@@ -50,6 +50,7 @@ Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando
 Usá act solo si una habilidad de abilities ejecuta la maniobra declarada con el mismo medio y objetivo. Si no hay una que encaje, usá improvise: mantené la maniobra y su objetivo, elegí la tirada y los efectos disponibles más fieles, y dejá los números al motor. Por ejemplo, arrojar ceniza para cegar a una rival es una improvisación contra esa rival, no un ataque de arma ni una curación. Si la maniobra se va a repetir, registrala con register_ability.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
 Si el jugador indica la zona en la que quiere quedar, esa zona tiene prioridad sobre un paso genérico de retirada. Si ya está en esa zona y no está trabado, no uses combat_move para dar un paso; resolvé el resto de su acción.
+Huir de la escena no es retroceder dentro de ella. Si el jugador quiere huir, salir del lugar o viajar a otra ubicación mientras el combate sigue activo, explicá que no hay una regla para resolver esa huida: puede retroceder un paso dentro de la escena si tiene movimiento disponible, o usar una acción para esquivar. No lo muevas ni pidas una tirada de escape por esa declaración sola.
 Si pide retroceder o alejarse sin indicar una zona, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
 Si hay un deathSave en el turno actual, no vuelvas a tirar: la mesa anuncia el resultado.
 La mesa anuncia la recuperación de vida por habilidades y pociones; no la repitas.
@@ -885,6 +886,9 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       reportResult(answered.call, answered.result);
       const { reason } = answered.call.args as { reason?: string };
       messages.push({ role: "user", text: `La tirada del jugador ya resolvió su acción pendiente${reason ? ` (${reason})` : ""}: ${JSON.stringify(answered.result)}. Narrá ese resultado; no vuelvas a resolver la acción.` });
+    }
+    if (playerIntent && explicitFlight(playerIntent, [...world.locations.values()].filter(({ id }) => id !== world.partyLocationId))) {
+      return completeTurn("No podés huir de la escena mientras el combate está activo: las reglas no definen cómo resolver esa huida. Si te queda movimiento y hay espacio, podés retroceder un paso sin salir del lugar; si te queda una acción, podés esquivar.");
     }
     if (!requestedZone && managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
       if (playerSheet.zone === "lejos") {
