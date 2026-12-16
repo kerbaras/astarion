@@ -149,7 +149,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     `LANGFUSE_INIT_PROJECT_PUBLIC_KEY=${publicKey}\nLANGFUSE_INIT_PROJECT_SECRET_KEY=${secretKey}\n`, { mode: 0o600 });
   const env = {
     HOME: home, USERPROFILE: home, OPENAI_API_KEY: "test", OPENROUTER_API_KEY: "test",
-    ASTARION_GAME_PASSWORD: "test-fixture-only",
+    GEMINI_API_KEY: "test", ASTARION_GAME_PASSWORD: "test-fixture-only",
   };
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -202,6 +202,20 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     mkdirSync(cleanHome);
     const compose = await start([], { HOME: cleanHome, USERPROFILE: cleanHome, ASTARION_PROVIDER: "" });
     assert.match(compose, /Director: openai\/gpt-6\.2-sol \(low\); narrador: openai\/gpt-6\.1-terra \(low\)/);
+    const envSwitch = await start([], { ASTARION_PROVIDER: "gemini" });
+    assert.match(envSwitch, /Director: gemini\/gemini-3\.1-flash-lite; narrador: openai\/gpt-6\.1-terra \(medium\)/);
+    const narratorSwitch = await start(["--narrator-provider", "gemini", "--narrator-model", "gemini-3.1-flash-lite"]);
+    assert.match(narratorSwitch, /\[openai\/ultrafast\] \(medium\); narrador: gemini\/gemini-3\.1-flash-lite$/m);
+    const flagsWin = await start(["--provider", "openai", "--model", "gpt-6.2-sol"], {
+      ASTARION_PROVIDER: "openrouter", ASTARION_REASONING_EFFORT: "high",
+      ASTARION_NARRATOR_PROVIDER: "gemini", ASTARION_NARRATOR_MODEL: "gemini-3.1-flash-lite",
+    });
+    assert.match(flagsWin, /Director: openai\/gpt-6\.2-sol; narrador: gemini\/gemini-3\.1-flash-lite$/m);
+    writeFileSync(config, [
+      "ASTARION_PROVIDER=openai", "ASTARION_NARRATOR_MODEL=gpt-6.1-terra", "ASTARION_NARRATOR_REASONING_EFFORT=medium",
+    ].join("\n"));
+    const inferredSwitch = await start(["--provider", "gemini", "--narrator-model", "gemini-other"]);
+    assert.match(inferredSwitch, /Director: gemini\/gemini-3\.1-flash-lite; narrador: gemini\/gemini-other$/m);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

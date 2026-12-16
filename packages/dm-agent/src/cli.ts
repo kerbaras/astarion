@@ -14,6 +14,28 @@ import { startTextSession, textSnapshot } from "./text-session.js";
 const defaultBrain = { provider: "openai", name: "gpt-6.2-sol", effort: "low" };
 const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "low" };
 
+type ModelSettings = { provider?: string; name?: string; effort?: string };
+
+function overrideModel(base: ModelSettings, higher: ModelSettings, changed: boolean): ModelSettings {
+  return {
+    provider: higher.provider ?? base.provider,
+    name: higher.name ?? (changed ? undefined : base.name),
+    effort: higher.effort ?? (changed ? undefined : base.effort),
+  };
+}
+
+function brainProvider(settings: ModelSettings) {
+  return settings.provider ?? (settings.name !== undefined ? "gemini" : defaultBrain.provider);
+}
+
+function brainEnvironment(env?: NodeJS.ProcessEnv): ModelSettings {
+  return { provider: env?.ASTARION_PROVIDER || undefined, name: env?.ASTARION_MODEL, effort: env?.ASTARION_REASONING_EFFORT };
+}
+
+function narratorEnvironment(env?: NodeJS.ProcessEnv): ModelSettings {
+  return { provider: env?.ASTARION_NARRATOR_PROVIDER, name: env?.ASTARION_NARRATOR_MODEL, effort: env?.ASTARION_NARRATOR_REASONING_EFFORT };
+}
+
 function configuredModel(provider: string, name?: string, effort?: string, openrouterProvider?: string) {
   if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
     throw new Error(`Proveedor desconocido: ${provider}`);
@@ -60,20 +82,34 @@ async function main() {
   }
   const hosted = action === "serve" || action === "host";
   const host = action === "host" ? hostDefaults() : undefined;
-  const env = host?.values ?? process.env;
-  const savedBrainProvider = host?.values.ASTARION_PROVIDER || undefined;
-  const replaceBrain = values.provider !== undefined && values.provider !== savedBrainProvider;
-  const brainName = values.model ?? (replaceBrain ? undefined : host?.values.ASTARION_MODEL);
-  const brainEffort = values["reasoning-effort"] ?? (replaceBrain ? undefined : host?.values.ASTARION_REASONING_EFFORT);
-  const narratorName = values["narrator-model"] ?? env.ASTARION_NARRATOR_MODEL;
-  const narratorProviderFlag = values["narrator-provider"] ?? host?.values.ASTARION_NARRATOR_PROVIDER;
-  const narratorEffort = values["narrator-reasoning-effort"] ?? host?.values.ASTARION_NARRATOR_REASONING_EFFORT;
+  const savedBrain = brainEnvironment(host?.values);
+  const brainEnv = host ? brainEnvironment(process.env) : {};
+  const envBrain = overrideModel(savedBrain, brainEnv,
+    brainEnv.provider !== undefined && brainEnv.provider !== brainProvider(savedBrain));
+  const brainFlags = {
+    provider: values.provider, name: values.model, effort: values["reasoning-effort"],
+  };
+  const brainSettings = overrideModel(envBrain, brainFlags,
+    brainFlags.provider !== undefined && brainFlags.provider !== brainProvider(envBrain));
+  const provider = brainProvider(brainSettings);
+  const savedNarrator = narratorEnvironment(host?.values);
+  const narratorEnv = host ? narratorEnvironment(process.env) : { name: process.env.ASTARION_NARRATOR_MODEL };
+  const envNarrator = overrideModel(savedNarrator, narratorEnv,
+    host !== undefined && (narratorEnv.provider ?? savedNarrator.provider ?? brainProvider(envBrain))
+      !== (savedNarrator.provider ?? brainProvider(savedBrain)));
+  const narratorFlags = {
+    provider: values["narrator-provider"], name: values["narrator-model"], effort: values["narrator-reasoning-effort"],
+  };
+  const narratorSettings = overrideModel(envNarrator, narratorFlags,
+    host !== undefined && (narratorFlags.provider ?? envNarrator.provider ?? provider)
+      !== (envNarrator.provider ?? brainProvider(envBrain)));
+  const { name: narratorName, provider: narratorProviderOverride, effort: narratorEffort } = narratorSettings;
   const openrouterProviderFlag = values["openrouter-provider"];
   if ((!values.log && !(host && values.log === undefined)) || values.sqlite !== undefined || values.game !== undefined
     || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
     || ((values["public-url"] !== undefined || values.bind !== undefined) && action !== "host")
-    || ((narratorProviderFlag !== undefined || narratorEffort !== undefined) && !narratorName)
+    || ((narratorProviderOverride !== undefined || narratorEffort !== undefined) && !narratorName)
     || openrouterProviderFlag === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
@@ -96,18 +132,18 @@ async function main() {
     return;
   }
   const manualRolls = values.dados !== "auto";
-  const providerOverride = values.provider ?? savedBrainProvider;
-  const customBrain = providerOverride !== undefined || brainName !== undefined;
-  const provider = providerOverride ?? (customBrain ? "gemini" : defaultBrain.provider);
-  const narratorProvider = narratorName ? (narratorProviderFlag ?? provider) : undefined;
+  const customBrain = brainSettings.provider !== undefined || brainSettings.name !== undefined;
+  const narratorProvider = narratorName ? (narratorProviderOverride ?? provider) : undefined;
   const usesOpenRouter = provider === "openrouter" || narratorProvider === "openrouter";
   if (openrouterProviderFlag !== undefined && !usesOpenRouter) {
     throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
   }
-  const openrouterProvider = usesOpenRouter ? openrouterProviderFlag ?? env.ASTARION_OPENROUTER_PROVIDER : undefined;
+  const openrouterProvider = usesOpenRouter
+    ? openrouterProviderFlag ?? process.env.ASTARION_OPENROUTER_PROVIDER ?? host?.values?.ASTARION_OPENROUTER_PROVIDER
+    : undefined;
   if (openrouterProvider === "") throw new Error("ASTARION_OPENROUTER_PROVIDER no puede estar vacía");
-  const brain = configuredModel(provider, brainName ?? (customBrain ? undefined : defaultBrain.name),
-    brainEffort ?? (customBrain ? undefined : defaultBrain.effort),
+  const brain = configuredModel(provider, brainSettings.name ?? (customBrain ? undefined : defaultBrain.name),
+    brainSettings.effort ?? (customBrain ? undefined : defaultBrain.effort),
     provider === "openrouter" ? openrouterProvider : undefined);
   const narrator = narratorName
     ? configuredModel(narratorProvider!, narratorName, narratorEffort,

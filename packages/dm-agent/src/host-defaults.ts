@@ -13,10 +13,10 @@ function savedEnv(path: string) {
   }
 }
 
-export function hostDefaults(env: NodeJS.ProcessEnv = process.env, home = homedir()) {
+export function hostDefaults(home = homedir()) {
   const path = join(home, ".astarion", "host.env");
   const values = savedEnv(path);
-  return { path: values ? path : undefined, values: { ...values, ...env } };
+  return { path: values ? path : undefined, values };
 }
 
 export function hostLangfuseEnv(env: NodeJS.ProcessEnv = process.env, home = homedir()): NodeJS.ProcessEnv {
