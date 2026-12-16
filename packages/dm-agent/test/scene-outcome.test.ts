@@ -564,6 +564,60 @@ test("committed payoff: a check's clue fact is narrated that turn to the seats w
   assert.equal(other.cursor, finder.cursor, "private narration does not desynchronize polling cursors");
 });
 
+test("hosted runtime 2 narrates a seat's clarification and the other seats' actions after a manual roll", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-mixed-plan-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const question = "¿A quién le preguntás por el paso?";
+  const model: DmModel = {
+    async generate(_system, _messages, tools): Promise<Reply> {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
+      return { calls: [{
+        id: "plan", name: "submit_turn_plan", args: {
+          clarification: { seat: "hero_1", question, readings: ["Al Sereno", "A Ilse"] },
+          intents: [
+            { id: "open", kind: "check", actor: "hero_2", span: "Reviso la puerta", checkId: "mirar" },
+            { id: "talk", kind: "talk", actor: "hero_3", span: "Le pregunto al Sereno qué hace acá", npcId: "guard", dialogueKind: "agenda" },
+          ],
+        },
+      }] };
+    },
+  };
+  const path = join(dir, "game.sqlite");
+  const game = new MultiplayerGame(model, "mixed", path, () => {}, {
+    size: 3, timeoutMs: 30_000, manualRolls: true, runtime: 2, seed: 7, kitCampaign: checkKit(),
+  });
+  t.after(() => game.close());
+  const ana = game.join("Ana", "guerrero", "femenino");
+  const bea = game.join("Bea", "sanador", "femenino");
+  const cai = game.join("Caio", "asesino", "masculino");
+  game.submit(ana.token, 1, "Le pregunto por el paso");
+  game.submit(bea.token, 1, "Reviso la puerta");
+  game.submit(cai.token, 1, "Le pregunto al Sereno qué hace acá");
+  const beaState = () => game.playerState(0, 0, 0, bea.token);
+  for (let i = 0; i < 200 && beaState().pendingRolls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(beaState().pendingRolls.length, 1);
+  const [{ rollId }] = beaState().pendingRolls;
+  game.message(bea.token, { kind: "roll", turn: 1, inputId: "roll", rollId, answer: "10" });
+  for (let i = 0; i < 200 && beaState().turn < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(beaState().turn, 2);
+  const narration = beaState().narration.filter(({ turn, kind }) => turn === 1 && kind === "dm").map(({ text }) => text).join("\n");
+  assert.match(narration, /carta sellada/i);
+  assert.match(narration, /cuidar el dique/i);
+  assert.ok(narration.includes(`Ana, ${question}`), narration);
+  assert.equal(narration.split(question).length, 2, narration);
+});
+
+test("a refused interaction names the obstacle in the fiction without exposing planner IDs", (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  const { outcome } = play(store, ctx, 1, [
+    { id: "pry", kind: "stunt", actor: "ana", span: "Hago palanca para abrir la puerta",
+      stuntSource: { kind: "feature", id: "door" } },
+  ]);
+  const rendered = renderSceneOutcome(outcome);
+  assert.match(rendered, /Puerta trabada no cede/i);
+  assert.doesNotMatch(rendered, /transición|autorizad|forzar\)|mirar\)|trepar\)/i);
+});
+
 test("refusals are told once per cause, in the fiction, after what changed", (t) => {
   const { store, ctx } = setup(t, checkKit());
   play(store, ctx, 1, [

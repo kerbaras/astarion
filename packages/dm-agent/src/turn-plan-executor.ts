@@ -15,7 +15,7 @@ import { buildSceneOutcome, narrateSceneOutcome, withheldNames } from "./scene-o
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
-  Clarification, IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
+  IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
 
 export type PlanExecutionResult = {
@@ -23,7 +23,6 @@ export type PlanExecutionResult = {
   results: IntentResult[];
   committedSeqs: number[];
   pendingRoll?: { rollId: string; playerId: string; label: string; roll: string; instructions: string; intentId: string };
-  clarification?: Clarification;
   /** Enemy turns and fight resolution the engine ran after the plan, in canon order. */
   combatSeqs?: number[];
   /** The Director's closing of this exploration turn: authored pressure and spotlight, in canon order. */
@@ -80,7 +79,7 @@ function legalAlternatives(state: Projection, sessionId: string, actorId: string
   const hero = sheets.get(actorId);
   if (combat) {
     if (hero && hero.hp > 0 && !hero.caido) {
-      options.push("Esquivar (defend)");
+      options.push("Esquivar");
       const weapon = WEAPONS[hero.inventory.weapons[0] ?? "daga"];
       options.push(`Atacar con ${weapon.name} (alcance ${weapon.maxRange})`);
       for (const skillId of hero.jobSkills) {
@@ -90,7 +89,8 @@ function legalAlternatives(state: Projection, sessionId: string, actorId: string
       if (hero.inventory.consumables.pocion_vida > 0) options.push("Usar Poción de vida");
       if (hero.inventory.consumables.pocion_mana > 0) options.push("Usar Poción de maná");
       for (const exit of scene?.reachableExits ?? []) {
-        if (exit.method === "travel") options.push(`Huir por ${exit.id}`);
+        const destination = state.sceneWorld?.scenes.get(exit.to)?.definition;
+        if (exit.method === "travel" && destination) options.push(`Huir hacia ${destination.name}`);
       }
     }
     return options.slice(0, 5);
@@ -98,7 +98,7 @@ function legalAlternatives(state: Projection, sessionId: string, actorId: string
   if (scene) {
     for (const check of state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? []) {
       if (!stakesCheckBlocker(state, { sessionId, actor: actorId }, actorId, check.id)) {
-        options.push(`Intentar ${check.reason} (${check.id})`);
+        options.push(check.reason);
       }
     }
     for (const npc of scene.npcs.values()) options.push(`Hablar con ${npc.name}`);
@@ -133,11 +133,13 @@ function reject(
   message: string,
   state: Projection,
   sessionId: string,
+  obstacle?: string,
 ): IntentResult {
   const rejection: IntentRejection = {
     code,
     message,
     alternatives: legalAlternatives(state, sessionId, intent.actor),
+    ...(obstacle && { obstacle }),
   };
   return {
     intentId: intent.id,
@@ -260,7 +262,7 @@ export function executeTurnPlan(
   const committedSeqs: number[] = [];
 
   if (plan.clarification && plan.intents.length === 0) {
-    return { plan, results: [], committedSeqs: [], clarification: plan.clarification };
+    return { plan, results, committedSeqs };
   }
 
   const recordIdempotent = (
@@ -1018,7 +1020,8 @@ function adjudicateIntent(
             : undefined;
         if (!transition) {
           return {
-            result: reject(intent, "invalid_source", "No hay una transición autorizada para ese elemento.", state, sessionId),
+            result: reject(intent, "invalid_source", "No hay una transición autorizada para ese elemento.", state, sessionId,
+              `${feature.name} no cede con ese intento`),
           };
         }
         if (feature.state === transition.to) {
@@ -1364,27 +1367,6 @@ function adjudicateAct(
   }
 }
 
-export function deterministicOutcomeFallback(execution: PlanExecutionResult): string {
-  if (execution.clarification) {
-    const readings = execution.clarification.readings.map((r, i) => `${i + 1}) ${r}`).join(" ");
-    return `${execution.clarification.question} ${readings}`;
-  }
-  const parts: string[] = [];
-  for (const r of execution.results) {
-    if (r.kind === "query" && r.queryAnswer) {
-      parts.push(r.queryAnswer);
-    } else if (r.status === "applied" && r.summary) {
-      parts.push(r.summary);
-    } else if (r.status === "awaiting_roll" && execution.pendingRoll?.intentId === r.intentId) {
-      parts.push(`Tirá ${execution.pendingRoll.roll} (${execution.pendingRoll.label}). ${execution.pendingRoll.instructions}`);
-    } else if (r.status === "rejected" && r.rejection) {
-      const alts = r.rejection.alternatives.length ? ` Opciones: ${r.rejection.alternatives.slice(0, 3).join("; ")}.` : "";
-      parts.push(`${r.rejection.message}${alts}`);
-    }
-  }
-  return parts.join(" ") || "El turno se resolvió sin cambios nuevos.";
-}
-
 export async function narrateTurnOutcome(
   model: DmModel,
   params: {
@@ -1397,18 +1379,23 @@ export async function narrateTurnOutcome(
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
   const plain = (text: string): Narration => ({ text, motifIds: [], fallback: false });
-  if (execution.clarification && execution.results.length === 0) {
-    return plain(deterministicOutcomeFallback(execution));
-  }
+  const clarification = execution.plan.clarification;
+  const name = clarification && projectCharacterSheets(state).get(clarification.seat)?.name;
+  const followUp = clarification && [
+    name ? `${name}, ${clarification.question}` : clarification.question,
+    clarification.readings.map((reading, i) => `${i + 1}) ${reading}`).join(" "),
+  ].join(" ");
   const queryParts = execution.results
     .filter((r) => r.kind === "query" && r.queryAnswer)
     .map((r) => r.queryAnswer!);
   if (queryParts.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
-    return plain(queryParts.join(" "));
+    return plain([...queryParts, followUp].filter(Boolean).join("\n\n"));
   }
   const privatePayoffs: PrivatePayoff[] = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
+  if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
   const narration = await narrateSceneOutcome(model, outcome, withheldNames(state, sessionId));
-  return { ...narration, text: [...queryParts, narration.text].join("\n\n"), ...(privatePayoffs.length && { privatePayoffs }) };
+  return { ...narration, text: [...queryParts, narration.text, followUp].filter(Boolean).join("\n\n"),
+    ...(privatePayoffs.length && { privatePayoffs }) };
 }

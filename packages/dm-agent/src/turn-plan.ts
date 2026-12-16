@@ -147,6 +147,7 @@ export type IntentRejection = {
   code: RejectionCode;
   message: string;
   alternatives: string[];
+  obstacle?: string;
 };
 
 export type IntentResult = {
@@ -211,7 +212,7 @@ Reglas estrictas:
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId cuando corresponda a una transición autorizada sin prueba (o kind:"stunt" con stuntSource si es una maniobra improvisada con fuente canónica).
-- Ambigüedad genuina: solo si una declaración es genuinamente ambigua y no puede mapearse sin adivinar, devolvé intents: [] y clarification con una pregunta breve y 2-4 lecturas concretas.`;
+- Ambigüedad genuina: si una declaración no puede mapearse sin adivinar, usá clarification con el seat de quien la hizo, una pregunta breve y 2-4 lecturas concretas. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones independientes y claras del turno, incluso otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.`;
 
 export function projectCharacterSheets(state: Projection): Map<string, CharacterSheet> {
   const result = new Map<string, CharacterSheet>();
