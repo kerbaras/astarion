@@ -12,7 +12,7 @@ import { resolveCheck } from "./rulesets/d20/checks.js";
 import type { CheckOutcome } from "./rulesets/d20/checks.js";
 import { D20_RULESET_ID, D20_RULESET_VERSION } from "./rulesets/d20/constants.js";
 import { characterSheetSchema, checkProposalSchema } from "./rulesets/d20/schemas.js";
-import { applySceneEvent } from "./scenes.js";
+import { applySceneEvent, npcInScene } from "./scenes.js";
 import type { SceneWorld } from "./scenes.js";
 
 export const STAKES_CHECK = "stakes_check";
@@ -61,6 +61,7 @@ function findSceneCheck(state: Projection, sessionId: string, checkId: string) {
   const definition = scene?.definition.checks?.find(({ id }) => id === checkId);
   if (!world || !definition || !sceneId || !visit) return;
   if (!scene) return;
+  if (definition.target.type === "npc" && !npcInScene(world, sessionId, sceneId, definition.target.npcId)) return;
   return { world, scene, definition, sceneId, visitSeq: visit.entered.seq, inCombat: Boolean(session?.combat) };
 }
 

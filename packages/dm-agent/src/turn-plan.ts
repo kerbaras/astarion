@@ -50,7 +50,7 @@ export type RejectionCode = (typeof REJECTION_CODES)[number];
 
 const zoneSchema = z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]);
 const statSchema = z.enum(["FUE", "AGI", "PER", "VIT", "INT"]);
-const dialogueKindSchema = z.enum(["answer", "agenda", "fear", "refusal_boundary", "refusal_gated", "refusal_unknown", "offer", "deal", "acknowledge", "threat", "plea", "banter"]);
+const dialogueKindSchema = z.enum(["answer", "agenda", "fear", "refusal_boundary", "refusal_gated", "refusal_unknown", "offer", "deal", "acknowledge", "escort", "part", "threat", "plea", "banter"]);
 
 export const stuntSourceSchema = z.strictObject({
   kind: z.enum(["skill", "item", "feature"]),
@@ -83,6 +83,7 @@ export const turnPlanIntentSchema = z.strictObject({
   dialogueKind: dialogueKindSchema.optional(),
   clueId: idSchema.optional(),
   offerId: idSchema.optional(),
+  escort: z.literal(true).optional(),
   routeId: idSchema.optional(),
   exitId: idSchema.optional(),
   destinationId: idSchema.optional(),
@@ -204,6 +205,7 @@ Reglas estrictas:
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
   - Preguntas: "answer" con clueId para una pista que responde la pregunta y tiene gate abierto; "refusal_gated" con clueId si esa pista tiene gate cerrado; "agenda" si pregunta por want, "fear" si pregunta por fear, "refusal_boundary" si lo pedido cruza boundary y "refusal_unknown" si no hay respuesta en canon. "banter" es charla sin una pregunta concreta. No inventes una pista ni uses otra pista o el boundary para esquivar la pregunta.
   - Negociación: "offer" con offerId solo si los términos responden a lo que el jugador plantea (pide ayuda, paso o algo que el PNJ controla, ofrece sus propios términos antes de pelear, o falta entregar algo que el trato exige en el acto). "deal" con offerId solo si acepta explícitamente y cumple lo que debe entregar o mostrar en el acto; para un compromiso futuro (p. ej. escoltar al PNJ) alcanza con comprometerse. Si offers[].status es "struck", ese trato sigue vigente: usá "acknowledge" con offerId si preguntan por el trato, por lo pactado o vuelven a aceptar; nunca lo vuelvas a ofrecer, sellar o condicionar. "proposed" significa que se propuso pero aún no se selló.
+  - Escolta: si un trato que se acaba de aceptar incluye que ese PNJ se suma al grupo para viajar juntos, agregá escort:true al mismo "deal". Si ya tiene escorting:true, sellá cualquier trato nuevo sin volver a sumarlo. Para un acuerdo explícito de viajar juntos sin sellar un trato nuevo, usá "escort"; no lo uses para una propuesta todavía abierta ni si contradice los límites del PNJ. Un PNJ con escorting:true sigue al grupo sin declaraciones nuevas, hasta que explícitamente acuerden separarse con "part" (p. ej. al dejarlo en un lugar seguro tras cumplir el trato). Nunca lo despidas solo porque cambió la escena.
   - "threat" para intimidar y "plea" para suplicar o persuadir al PNJ de ceder. El motor usa su prueba de intimidar o persuadir si existe, o su boundary si no.
   - Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ.
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
@@ -350,6 +352,7 @@ export function buildPlanContext(
         name: npc.name,
         archetype: npc.archetype,
         disposition: npc.disposition,
+        escorting: npc.escorting,
         want: npc.want,
         fear: npc.fear,
         boundary: npc.boundary,

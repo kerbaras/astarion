@@ -1457,6 +1457,54 @@ test("NPCs acknowledge a commitment and honor it after a scene change instead of
   assert.match(outcome(followUp).beats[0].fact, /Esperar inspección/);
 });
 
+test("an agreed escort is shown in arrival narration and remains available to the next planner and dialogue", (t) => {
+  const { store, state, ctx, play } = combatTable(t);
+  const outcome = (execution: PlanExecutionResult) => buildSceneOutcome({
+    events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [],
+  });
+  const agreement = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof", escort: true },
+    "Acepto el trato. Sereno, vení con nosotros.");
+  assert.equal(agreement.results[0].status, "applied", JSON.stringify(agreement.results[0].rejection));
+  assert.match(outcome(agreement).beats[0].quote ?? "", /voy con ustedes/i);
+  const journey = play("bea", { kind: "travel", routeId: "talk" });
+  const arrival = outcome(journey);
+  assert.match(arrival.beats[0].fact, /junto a Sereno/i);
+  const incomplete = {
+    ambience: null, beats: [{ ref: arrival.beats[0].ref, text: "El grupo llega a la sala de cadenas." }],
+    callback: null, invitation: null,
+  };
+  assert.match(checkNarration(arrival, incomplete).join(" "), /falta el resultado confirmado: junto a Sereno/);
+  const context = buildPlanContext(state(), store.read(), ctx.sessionId, []);
+  assert.ok(context.scene?.npcs.some(({ id, escorting }) => id === "guard" && escorting));
+  const reply = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" });
+  assert.equal(reply.results[0].status, "applied");
+});
+
+test("a second deal with an existing escort opens its route without relocating the NPC again", (t) => {
+  const kit = sluiceKit();
+  kit.kit.npcs[0].offers.push({ id: "company", terms: "Los acompaño hasta el valle", cost: "Traer una linterna" });
+  const { store, state, ctx, play } = combatTable(t, 12, kit);
+  const deal = (offerId: string) =>
+    play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId, escort: true });
+  assert.equal(deal("company").results[0].status, "applied");
+  const guard = () => state().sceneWorld?.npcs.get("guard");
+  const joined = guard()?.relocations;
+  assert.equal(joined?.length, 1);
+  assert.equal(play("bea", { kind: "travel", routeId: "talk" }).results[0].status, "rejected");
+
+  const second = deal("proof");
+  assert.equal(second.results[0].status, "applied", JSON.stringify(second.results[0].rejection));
+  assert.deepEqual(utterances(store).at(-1)?.payload.response, { kind: "deal", offerId: "proof", escort: true });
+  assert.deepEqual(guard()?.relocations, joined);
+  const [beat] = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: second, delivered: [] }).beats;
+  assert.doesNotMatch(beat.quote ?? "", /voy con ustedes/i);
+  assert.equal(play("bea", { kind: "travel", routeId: "talk" }).results[0].status, "applied");
+  const scene = projectScene(replay(store.read(), "pinned"), ctx.sessionId);
+  assert.equal(scene?.id, "inside");
+  assert.equal(scene?.npcs.get("guard")?.escorting, true);
+  assert.deepEqual(scene, projectScene(state(), ctx.sessionId));
+});
+
 test("a present NPC can offer terms, refuse a gated question, state their agenda and recall a prior offer", (t) => {
   const { store, ctx, state, play, executions } = combatTable(t);
   const outcome = () => buildSceneOutcome({

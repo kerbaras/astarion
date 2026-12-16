@@ -230,8 +230,10 @@ function npcReply(state: Projection, sessionId: string, npcId: string, intent: T
   const { dialogueKind: mode, clueId, offerId } = intent;
   if (offerId && (mode === "deal" || mode === "offer" || mode === "acknowledge")) {
     const npc = state.sceneWorld?.npcs.get(npcId);
-    return { kind: dealStruck(npc, sessionId, offerId, heard) ? "acknowledge" : mode, offerId };
+    if (dealStruck(npc, sessionId, offerId, heard)) return { kind: "acknowledge", offerId };
+    return mode === "deal" && intent.escort ? { kind: "deal", offerId, escort: true } : { kind: mode, offerId };
   }
+  if (mode === "escort" || mode === "part") return { kind: mode };
   if (mode === "refusal_boundary" || mode === "threat" || mode === "plea") return { kind: "refusal", reason: "boundary" };
   if (mode === "refusal_gated" && clueId) return { kind: "refusal", reason: "gated", clueId };
   if ((mode === "answer" || !mode) && clueId) return { kind: "answer", clueId };
@@ -864,7 +866,8 @@ function adjudicateIntent(
         }
         const recipients = [...new Set([intent.actor, ...sheets.keys()])];
         const response = npcReply(state, sessionId, npc.id, intent, heard);
-        const earlier = response.kind === "acknowledge" || (response.kind === "refusal" && response.reason === "unknown")
+        const earlier = response.kind === "acknowledge" || response.kind === "escort" || response.kind === "part"
+          || (response.kind === "refusal" && response.reason === "unknown")
           ? undefined
           : [...npc.utterances].reverse().find((entry) => entry.response && heard(entry.seq)
               && responseKey(entry.response) === responseKey(response)

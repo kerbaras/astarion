@@ -23,7 +23,10 @@ type FeatureState = Scene["features"][number] & { state: string; changedBy?: Pro
 type ClockState = NonNullable<Scene["clocks"]>[number] & {
   progress: number; advancedBy?: Provenance; filledBy?: Provenance;
 };
-type NpcState = Kit["npcs"][number] & { disposition: string; changedBy?: Provenance; utterances: Utterance[] };
+type NpcState = Kit["npcs"][number] & {
+  disposition: string; changedBy?: Provenance; utterances: Utterance[];
+  relocations?: (Provenance & { location: { kind: "party" } | { kind: "scene"; id: string } })[];
+};
 type Consequence = Kit["complications"][number] & { clockId: string; triggeredBy: Provenance };
 type SceneState = {
   definition: Scene;
@@ -135,6 +138,23 @@ export function objectiveOutcome(state: Projection, sessionId: string) {
   return { route, ...(objective && { objective, achieved: objective.routeIds.includes(route.id) }) };
 }
 
+function npcLocation(npc: NpcState, sessionId: string, throughSeq = Infinity) {
+  return npc.relocations?.filter((entry) => entry.sessionId === sessionId && entry.seq <= throughSeq).at(-1)?.location;
+}
+
+export function npcInScene(world: SceneWorld, sessionId: string, sceneId: string, npcId: string) {
+  const npc = world.npcs.get(npcId);
+  if (!npc) return;
+  const location = npcLocation(npc, sessionId);
+  const present = location?.kind === "party" || (location?.kind === "scene"
+    ? location.id === sceneId : world.scenes.get(sceneId)?.definition.npcIds.includes(npcId));
+  return present ? npc : undefined;
+}
+
+export function escortedNpcs(world: SceneWorld, sessionId: string, throughSeq = Infinity) {
+  return [...world.npcs.values()].filter((npc) => npcLocation(npc, sessionId, throughSeq)?.kind === "party");
+}
+
 /** Engine-side scene view. Audience filtering and adjudication of each exit's method belong to callers. */
 export function projectScene(state: Projection, sessionId: string) {
   const world = state.sceneWorld;
@@ -150,10 +170,12 @@ export function projectScene(state: Projection, sessionId: string) {
     clocks: scene.clocks,
     consequences: scene.consequences,
     pressureCues: scene.pressureCues,
-    npcs: new Map(scene.definition.npcIds.map((id) => {
-      const npc = world.npcs.get(id)!;
-      return [id, { ...npc, utterances: npc.utterances.filter((entry) =>
-        entry.sceneId === sceneId && entry.sessionId === sessionId) }];
+    npcs: new Map([...new Set([...scene.definition.npcIds, ...world.npcs.keys()])].flatMap((id) => {
+      const npc = npcInScene(world, sessionId, scene.definition.id, id);
+      if (!npc) return [];
+      const { relocations: _, ...visible } = npc;
+      return [[id, { ...visible, escorting: npcLocation(npc, sessionId)?.kind === "party",
+        utterances: npc.utterances.filter((entry) => entry.sceneId === sceneId && entry.sessionId === sessionId) }] as const];
     })),
     clues: new Map([...world.clues.values()].flatMap(({ definition, discoveries }) => {
       const local = discoveries.filter((entry) => entry.sceneId === sceneId && entry.sessionId === sessionId);
@@ -197,10 +219,24 @@ export function resolveNpcDialogue(
   if (!world || !scene || state.sessions.get(sessionId)?.sceneId !== sceneId) {
     throw new Error(`Scene ${sceneId} is not the active scene for session ${sessionId}`);
   }
-  const npc = scene.definition.npcIds.includes(npcId) ? world.npcs.get(npcId) : undefined;
+  const npc = npcInScene(world, sessionId, sceneId, npcId);
   if (!npc) throw new Error(`NPC ${npcId} is not present in scene ${sceneId}`);
   for (const recipient of recipients) {
     if (!state.party.has(recipient)) throw new Error(`Unknown dialogue recipient: ${recipient}`);
+  }
+  const escorting = npcLocation(npc, sessionId)?.kind === "party";
+  if (response.kind === "part" || response.kind === "escort"
+    || (response.kind === "deal" && response.escort && !escorting)) {
+    if (npc.disposition === DEFEATED_DISPOSITION) throw new Error(`NPC ${npcId} is defeated`);
+    if (recipients.length !== state.party.size) throw new Error("Escort changes must be addressed to the whole party");
+    if (response.kind === "part") {
+      if (!escorting) throw new Error(`NPC ${npcId} is not escorting the party`);
+      return { gist: "Nos separamos acá.", disclosures: [] };
+    }
+    if (response.kind === "escort") {
+      if (escorting) throw new Error(`NPC ${npcId} is already escorting the party`);
+      return { gist: "Voy con ustedes.", disclosures: [] };
+    }
   }
   if (response.kind === "refusal" && response.reason === "boundary") {
     return { gist: npc.boundary, disclosures: [] };
@@ -349,12 +385,15 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
     case "npc_disposition_changed":
     case "npc_utterance": {
       const { npcId } = event.payload;
-      const npc = scene.definition.npcIds.includes(npcId) ? world.npcs.get(npcId) : undefined;
+      const npc = npcInScene(world, sessionId, sceneId, npcId);
       if (!npc) throw new Error(`NPC ${npcId} is not present in scene ${sceneId}`);
       if (event.type === "npc_disposition_changed") {
         if (npc.disposition !== event.payload.disposition) scene.progressSeq = seq;
         npc.disposition = event.payload.disposition;
         npc.changedBy = provenance;
+        if (npc.disposition === DEFEATED_DISPOSITION && npcLocation(npc, sessionId)?.kind === "party") {
+          (npc.relocations ??= []).push({ ...provenance, location: { kind: "scene", id: sceneId } });
+        }
       } else {
         const { gist, disclosures, recipients, response } = event.payload;
         if (response) {
@@ -368,6 +407,12 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         const records = disclosures.map((clueId) => discoveryFor(world, scene, clueId, discovery));
         for (const discoveries of records) recordDiscovery(discoveries, discovery, scene);
         npc.utterances.push({ ...provenance, sceneId, gist, disclosures, recipients, ...(response && { response }) });
+        if (response?.kind === "escort"
+          || (response?.kind === "deal" && response.escort && npcLocation(npc, sessionId)?.kind !== "party")) {
+          (npc.relocations ??= []).push({ ...provenance, location: { kind: "party" } });
+        } else if (response?.kind === "part") {
+          (npc.relocations ??= []).push({ ...provenance, location: { kind: "scene", id: sceneId } });
+        }
       }
       break;
     }
