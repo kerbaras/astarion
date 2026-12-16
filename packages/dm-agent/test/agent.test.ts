@@ -1491,6 +1491,7 @@ test("leavesCheckUnresolved follows the hero across object references and unname
   assert.ok(leavesCheckUnresolved("[[jaz]] pisa [[baldosa]]. no está confirmado que haya cedido.", ["jaz"], []));
   assert.ok(!leavesCheckUnresolved("[[jaz]] la hunde. [[rolo]] empuja [[puerta]], sin confirmar si se abre.", ["jaz"], ["rolo"]));
   assert.ok(!leavesCheckUnresolved("la baldosa cede con un clic y la puerta se entreabre.", ["jaz"], []));
+  assert.ok(!leavesCheckUnresolved("todavía no se sabe quién dejó estas marcas. [[jaz]] presiona la baldosa y cede.", ["jaz"], []));
 });
 
 test("a failed check in the same round may stay uncertain", async () => {
