@@ -119,3 +119,54 @@ test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which 
   assert.equal(state.phase, "finished");
   assert.match(narration.at(-1)!, /Objetivo cumplido: Verificar la contención de la Reina Druida/);
 });
+
+test("hosted runtime 2 withholds the messenger objective until the promised handoff is committed and told", async (t) => {
+  const withoutHandoff = await playToEnding(t, 1, [
+    { say: "escoltamos a Lucho hasta la Bóveda", intents: [
+      { id: "d1", kind: "talk", actor: "hero_1", span: "escoltamos a Lucho", npcId: "mensajero", dialogueKind: "deal", offerId: "paso_del_mensajero", escort: true },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "vamos", routeId: "escoltar_mensajero", dependsOn: ["d1"] },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "vamos", routeId: "escoltar_mensajero", dependsOn: ["d1"] },
+    ] },
+    { say: "forzamos la reja y la abrimos", intents: [
+      { id: "i1", kind: "interact", actor: "hero_1", span: "forzamos", featureId: "reja_boveda", transitionId: "forzar_reja" },
+      { id: "i2", kind: "interact", actor: "hero_2", span: "abrimos", featureId: "reja_boveda", transitionId: "abrir_reja", dependsOn: ["i1"] },
+    ] },
+    { say: "pasamos por la reja", intents: [
+      { id: "t0", kind: "travel", actor: "hero_1", span: "pasamos", routeId: "colarse_por_reja" },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "pasamos", routeId: "colarse_por_reja" },
+    ] },
+    { say: "sostenemos las runas con la Reina y cruzamos", intents: [
+      { id: "d1", kind: "talk", actor: "hero_1", span: "sostenemos", npcId: "queen", dialogueKind: "deal", offerId: "alianza_de_contencion" },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "cruzamos", routeId: "aliarse_con_reina", dependsOn: ["d1"] },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "cruzamos", routeId: "aliarse_con_reina", dependsOn: ["d1"] },
+    ] },
+  ]);
+  assert.equal(withoutHandoff.state.phase, "finished");
+  assert.match(withoutHandoff.narration.at(-1)!, /Objetivo sin cumplir: Llevar la prueba del mensajero/);
+  assert.doesNotMatch(withoutHandoff.narration.at(-1)!, /Objetivo cumplido:/);
+
+  const withHandoff = await playToEnding(t, 1, [
+    { say: "escoltamos a Lucho hasta la Bóveda", intents: [
+      { id: "d1", kind: "talk", actor: "hero_1", span: "escoltamos a Lucho", npcId: "mensajero", dialogueKind: "deal", offerId: "paso_del_mensajero", escort: true },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "vamos", routeId: "escoltar_mensajero", dependsOn: ["d1"] },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "vamos", routeId: "escoltar_mensajero", dependsOn: ["d1"] },
+    ] },
+    { say: "Lucho, abrí la carta y forzamos la reja", intents: [
+      { id: "c1", kind: "talk", actor: "hero_1", span: "abrí la carta", npcId: "mensajero", dialogueKind: "answer", clueId: "carta_de_contencion" },
+      { id: "i1", kind: "interact", actor: "hero_2", span: "forzamos", featureId: "reja_boveda", transitionId: "forzar_reja" },
+    ] },
+    { say: "abrimos la reja y pasamos", intents: [
+      { id: "i2", kind: "interact", actor: "hero_1", span: "abrimos", featureId: "reja_boveda", transitionId: "abrir_reja" },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "pasamos", routeId: "colarse_por_reja", dependsOn: ["i2"] },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "pasamos", routeId: "colarse_por_reja", dependsOn: ["i2"] },
+    ] },
+    { say: "sostenemos las runas con la Reina y cruzamos", intents: [
+      { id: "d1", kind: "talk", actor: "hero_1", span: "sostenemos", npcId: "queen", dialogueKind: "deal", offerId: "alianza_de_contencion" },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "cruzamos", routeId: "aliarse_con_reina", dependsOn: ["d1"] },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "cruzamos", routeId: "aliarse_con_reina", dependsOn: ["d1"] },
+    ] },
+  ]);
+  assert.equal(withHandoff.state.phase, "finished");
+  assert.ok(withHandoff.narration.some((line) => line.includes("Lucho, el Mensajero:") && /aguantando la brecha/i.test(line)));
+  assert.match(withHandoff.narration.at(-1)!, /Objetivo cumplido: Llevar la prueba del mensajero/);
+});

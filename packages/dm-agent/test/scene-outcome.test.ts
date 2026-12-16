@@ -14,7 +14,7 @@ import { d20Canon } from "../src/d20.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { tableRollResults } from "../src/table-display.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
-import { buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
+import { adventureEnding, buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
@@ -708,4 +708,45 @@ test("an action's narration reports the HP that actually changed, not the dice",
   ] };
   const { beats } = buildSceneOutcome({ events: [...events, hit, heal], state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
   assert.deepEqual(beats.map(({ fact }) => fact), ["Ana usa Golpe contra Bea: 1 de daño a Bea.", "Ana usa Golpe contra Bea: Bea recupera 5 PV."]);
+});
+
+test("terminal arrival and ending account for downed heroes carried through the portal by the standing hero", (t) => {
+  const { store, ctx } = setup(t);
+  play(store, ctx, 1, [
+    { id: "w1", kind: "travel", actor: "ana", span: "entramos", routeId: "walk" },
+    { id: "w2", kind: "travel", actor: "bea", span: "entramos", routeId: "walk" },
+    { id: "w3", kind: "travel", actor: "cai", span: "entramos", routeId: "walk" },
+  ]);
+  const current = replay(store.read(), d20Ruleset);
+  for (const id of ["bea", "cai"]) {
+    const hero = current.party.get(id)!.sheet as Record<string, unknown>;
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: 0, caido: true } }, ctx);
+  }
+  const { outcome } = play(store, ctx, 2, [
+    { id: "t1", kind: "travel", actor: "ana", span: "cruzo la salida cargando a Bea y Caio", routeId: "finish" },
+  ]);
+  const state = replay(store.read(), d20Ruleset);
+  const arrival = outcome.beats.find(({ kind }) => kind === "event");
+  assert.ok(arrival);
+  assert.match(arrival.fact, /Ana llega a Salida del dique cargando a Bea y Caio, inconscientes/i);
+  const ending = adventureEnding(state, ctx.sessionId) ?? [];
+  assert.ok(ending.some((line) => /Ana cruza cargando a Bea y Caio, inconscientes/i.test(line)), ending.join("\n"));
+
+  const glossed = goodDraft(outcome);
+  glossed.beats[0].text = "Ana, Bea y Caio llegan a Salida del dique.";
+  assert.match(checkNarration(outcome, glossed).join(" "), /cargando a Bea y Caio, inconscientes/i);
+
+  const honest = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, honest), []);
+
+  // Healing after crossing in the same turn must not erase the carry at the crossing.
+  const healed = replay(store.read(), d20Ruleset);
+  for (const id of ["bea", "cai"]) {
+    const hero = healed.party.get(id)!.sheet as Record<string, unknown>;
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: 5, caido: false } }, ctx);
+  }
+  const allEvents = store.read();
+  const postHealState = replay(allEvents, d20Ruleset);
+  const postHealEnding = adventureEnding(postHealState, ctx.sessionId, true, allEvents) ?? [];
+  assert.ok(postHealEnding.some((line) => /Ana cruza cargando a Bea y Caio, inconscientes/i.test(line)), postHealEnding.join("\n"));
 });

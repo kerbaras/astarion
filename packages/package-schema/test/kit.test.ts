@@ -182,6 +182,16 @@ test("rejects a fail-forward edge whose prerequisite cannot be earned before it"
   assert.doesNotThrow(() => parseAdventurePackage(input));
 });
 
+test("rejects an objective whose required clue does not exist or cannot be discovered in its topology", () => {
+  const input = kit();
+  input.kit.objectives[0].requires = [{ type: "clue", clueId: "missing_clue" }];
+  assert.throws(() => parseAdventurePackage(input), /Objective entry references unknown required clue missing_clue/);
+  input.kit.objectives[0].requires = [{ type: "clue", clueId: "latch", sourceId: "unknown_source" }];
+  assert.throws(() => parseAdventurePackage(input), /Objective entry requires clue latch with no reachable discovery/);
+  input.kit.objectives[0].requires = [{ type: "clue", clueId: "latch", sourceId: "door" }];
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});
+
 test("lints the legacy campaign via the CLI", () => {
   const path = fileURLToPath(new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url));
   const cli = fileURLToPath(new URL("../src/lint-cli.js", import.meta.url));

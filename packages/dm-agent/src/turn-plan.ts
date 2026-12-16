@@ -206,7 +206,7 @@ Reglas estrictas:
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va. heldDepartures son los viajes que el turno anterior dejó esperando al grupo: si un jugador dice que va o sigue a ese líder ("voy con Ana", "vamos con ella"), usá la routeId de ese líder aunque haya varias salidas abiertas.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
-  - Preguntas: "answer" con clueId para una pista que responde la pregunta y tiene gate abierto; "refusal_gated" con clueId si esa pista tiene gate cerrado; "agenda" si pregunta por want, "fear" si pregunta por fear, "refusal_boundary" si lo pedido cruza boundary y "refusal_unknown" si no hay respuesta en canon. "banter" es charla sin una pregunta concreta. No inventes una pista ni uses otra pista o el boundary para esquivar la pregunta.
+  - Preguntas y entregas: "answer" con clueId para una pista que responde la pregunta o cumple una entrega/revelación prometida (p. ej. abrir una carta tras una escolta) y tiene gate abierto; "refusal_gated" con clueId si esa pista tiene gate cerrado; "agenda" si pregunta por want, "fear" si pregunta por fear, "refusal_boundary" si lo pedido cruza boundary y "refusal_unknown" si no hay respuesta en canon. "banter" es charla sin una pregunta concreta. No inventes una pista ni uses otra pista o el boundary para esquivar la pregunta.
   - Negociación: "offer" con offerId solo si los términos responden a lo que el jugador plantea (pide ayuda, paso o algo que el PNJ controla, ofrece sus propios términos antes de pelear, o falta entregar algo que el trato exige en el acto). "deal" con offerId solo si acepta explícitamente y cumple lo que debe entregar o mostrar en el acto; para un compromiso futuro (p. ej. escoltar al PNJ) alcanza con comprometerse. Si offers[].status es "struck", ese trato sigue vigente: usá "acknowledge" con offerId si preguntan por el trato, por lo pactado o vuelven a aceptar; nunca lo vuelvas a ofrecer, sellar o condicionar. "proposed" significa que se propuso pero aún no se selló.
   - Escolta: si un trato que se acaba de aceptar incluye que ese PNJ se suma al grupo para viajar juntos, agregá escort:true al mismo "deal". Si ya tiene escorting:true, sellá cualquier trato nuevo sin volver a sumarlo. Para un acuerdo explícito de viajar juntos sin sellar un trato nuevo, usá "escort"; no lo uses para una propuesta todavía abierta ni si contradice los límites del PNJ. Un PNJ con escorting:true sigue al grupo sin declaraciones nuevas, hasta que explícitamente acuerden separarse con "part" (p. ej. al dejarlo en un lugar seguro tras cumplir el trato). Nunca lo despidas solo porque cambió la escena.
   - "threat" para intimidar y "plea" para suplicar o persuadir al PNJ de ceder. El motor usa su prueba de intimidar o persuadir si existe, o su boundary si no.
@@ -356,13 +356,19 @@ export function buildPlanContext(
       }),
     })),
     npcs: [...scene.npcs.values()].map((npc) => {
-      const askClues = [...world.clues.values()].flatMap(({ definition }) =>
-        definition.discoveries
-          .filter((discovery) =>
+      const askClues = [...world.clues.values()].flatMap(({ definition }) => {
+        const local = definition.discoveries.filter((discovery) =>
+          discovery.topologyId === world.topology.id
+          && discovery.sceneId === scene.id
+          && discovery.method === "ask"
+          && discovery.npcId === npc.id);
+        const routes = local.length ? local
+          : npc.escorting ? definition.discoveries.filter((discovery) =>
             discovery.topologyId === world.topology.id
-            && discovery.sceneId === scene.id
             && discovery.method === "ask"
-            && discovery.npcId === npc.id)
+            && discovery.npcId === npc.id
+            && !discovery.gate).slice(0, 1) : [];
+        return routes
           .map((discovery) => {
             if (discovery.method !== "ask") return null;
             const gateOpen = !discovery.gate
@@ -374,7 +380,8 @@ export function buildPlanContext(
               ...(discovery.gate && { gateFeatureId: discovery.gate.featureId, gateRequiredState: discovery.gate.state }),
             };
           })
-          .filter((entry): entry is NonNullable<typeof entry> => entry !== null));
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      });
       return {
         id: npc.id,
         name: npc.name,
