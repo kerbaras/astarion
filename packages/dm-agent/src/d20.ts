@@ -205,6 +205,11 @@ function registeredPresets(log: readonly CanonEvent[]) {
   return presets;
 }
 
+export function consumesCombatAction(kind: string): boolean {
+  return ["attack_resolved", "skill_used", "item_used", "medicina_revive_resolved", "check_resolved", "dodged", "acted"]
+    .includes(kind);
+}
+
 function updatedCombatants(outcome: D20Outcome): Combatant[] {
   const character = (sheet: CharacterSheet): Combatant => ({ actorKind: "character", sheet });
   switch (outcome.kind) {
@@ -303,8 +308,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
             if (outcome.deferredEngagement) deferredEngagementTarget = outcome.engageTargetId;
           }
         }
-      } else if (["attack_resolved", "skill_used", "item_used", "medicina_revive_resolved", "check_resolved", "dodged", "acted"]
-        .includes(outcome.kind)) {
+      } else if (consumesCombatAction(outcome.kind)) {
         if (outcome.kind === "attack_resolved" || (outcome.kind === "acted" && outcome.attack)) {
           attackedThisTurn.add(outcome.target.sheet.id);
         }

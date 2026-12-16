@@ -2620,6 +2620,59 @@ test("seed 44: Jaz's spent potion cannot revive Rolo again through improvisation
   assert.ok(!party.find(({ id }) => id === jaz.id)?.abilities.some(({ id }) => id === "pocion_vida"));
 });
 
+for (const text of ["Uso mi última poción de vida en Rolo.", "Le doy la poción de vida a Rolo."]) {
+  test(`a skipped spent-potion request gets a plain refusal: ${text}`, async () => {
+    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, undefined, true);
+    const hero = characterSheetSchema.parse(log.project().party.get(player.playerId)?.sheet);
+    const rolo = { ...hero, id: "rolo", name: "Rolo", hp: 0, caido: true };
+    log.record({ type: "set_sheet", playerId: rolo.id, sheet: rolo }, context);
+    assert.equal(hero.inventory.consumables.pocion_vida, 0);
+    const brain = new Script([say("una luz verdosa baña la piedra."), say("una luz verdosa baña la piedra.")]);
+    const narrator = new Script([say("la piedra está fría.")]);
+    const narration = await new DmAgent(Object.assign(brain, { narrator }), log, d20Campaign, context, d20Ruleset).turn({
+      ...player, mode: "combate", autoAdvanceCombat: true, manualRolls: true, text,
+    });
+    assert.match(narration, /no te queda ninguna poción de vida/iu);
+    assert.ok(!log.read().some(({ type }) => type === "roll_requested"));
+    assert.equal(characterSheetSchema.parse(log.project().party.get(rolo.id)?.sheet).hp, 0);
+    assert.equal(characterSheetSchema.parse(log.project().party.get(hero.id)?.sheet).hp, hero.hp);
+  });
+}
+
+test("moving and registering an ability do not hide a skipped spent-potion refusal", async () => {
+  using log = queenAtRange("lejos", "cerca", 44, undefined, true);
+  const hero = characterSheetSchema.parse(log.project().party.get(player.playerId)?.sheet);
+  const rolo = { ...hero, id: "rolo", name: "Rolo", zone: "cerca" as const, hp: 0, caido: true };
+  log.record({ type: "set_sheet", playerId: rolo.id, sheet: rolo }, context);
+  assert.equal(hero.inventory.consumables.pocion_vida, 0);
+  const brain = new Script([
+    call("combat_move", { actorId: hero.id, action: "step", targetZone: "cerca" }),
+    call("register_ability", { id: "auxilio", name: "Auxilio", target: "ally", roll: "none", healing: "leve" }),
+    say("una luz verdosa baña la piedra."), say("una luz verdosa baña la piedra."),
+  ]);
+  const narrator = new Script([say("la piedra está fría.")]);
+  const narration = await new DmAgent(Object.assign(brain, { narrator }), log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, manualRolls: true,
+    text: "Me acerco a Rolo y le doy mi poción de vida.",
+  });
+  assert.ok(resolvedRule(log, "move"));
+  assert.ok(resolvedRule(log, "register_preset"));
+  assert.match(narration, /no te queda ninguna poción de vida/iu);
+  assert.ok(!log.read().some(({ type }) => type === "roll_requested"));
+  assert.equal(characterSheetSchema.parse(log.project().party.get(rolo.id)?.sheet).hp, 0);
+});
+
+test("an attack that explicitly saves a spent potion still asks for its attack roll", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, undefined, true);
+  const brain = new Script([call("act", { actorId: player.playerId, abilityId: "atacar", targetId: "queen" })]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, manualRolls: true,
+    text: "Sin usar la poción de vida, ataco a la Reina con la maza.",
+  });
+  assert.doesNotMatch(narration, /no te queda ninguna poción/iu);
+  assert.ok(log.read().some(({ type }) => type === "roll_requested"));
+});
+
 test("a refused Embestida cannot be retried as the same damage and knockdown with a different name", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const model = new Script([
