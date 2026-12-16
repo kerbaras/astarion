@@ -18,6 +18,10 @@ test("moving toward an exit for an in-room purpose is not flight", () => {
   assert.equal(explicitFlight("Corro hacia Encrucijada para bloquear el paso sin salir.", destinations), false);
 });
 
+test("a question about possible combat actions is not a flight declaration", () => {
+  assert.equal(explicitFlight("Huyo, me escondo o ataco?", []), false);
+});
+
 test("standalone Rioplatense retreat phrases are distinct from compound or attack actions", () => {
   const adversaries = [{ name: "Reina Druida" }];
   for (const text of [
