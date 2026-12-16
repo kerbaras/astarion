@@ -18,7 +18,7 @@ function element() {
 }
 
 async function openGame(states: ReadonlyMap<string, object>) {
-  const ids = ["unlock", "join", "action", "game", "log", "turn-order", "status", "error", "seat", "password", "name", "job", "text"];
+  const ids = ["unlock", "join", "action", "game", "log", "turn-order", "exploration", "status", "error", "seat", "password", "name", "job", "text"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
   runInNewContext(gameScript, {
@@ -44,7 +44,7 @@ async function openGame(states: ReadonlyMap<string, object>) {
   await elements.get("#unlock")!.submit();
   await setImmediate();
   assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
-  return { turnOrder, log, status, poll };
+  return { turnOrder, exploration: elements.get("#exploration")!, log, status, poll };
 }
 
 const idle = {
@@ -67,7 +67,7 @@ test("the browser keeps turn order current and appends every roll line only once
   const secondRoll = "Iniciativa · Tomás: 1d20: 8 + 1 = 9";
   const states = new Map<string, object>([
     ["?after=0", idle],
-    ["?after=0&afterRoll=0", idle],
+    ["?after=0&afterRoll=0", { ...idle, exploration: "Ubicación: Encrucijada. Salidas: Puerta del Musgo." }],
     ["?after=0&afterRoll=4", {
       ...idle, cursor: 1, rollCursor: 8, narration: [{ kind: "dm", text: "Empieza el combate." }],
       turnOrder: { text: order }, rollResults: [{ seq: 8, text: firstRoll }, { seq: 8, text: secondRoll }],
@@ -75,11 +75,14 @@ test("the browser keeps turn order current and appends every roll line only once
     ["?after=1&afterRoll=8", { ...idle, cursor: 1, rollCursor: 9, turnOrder: { text: nextOrder } }],
     ["?after=1&afterRoll=9", { ...idle, phase: "finished", cursor: 1, rollCursor: 10 }],
   ]);
-  const { turnOrder, log, status, poll } = await openGame(states);
+  const { turnOrder, exploration, log, status, poll } = await openGame(states);
   assert.equal(turnOrder.hidden, true);
+  assert.equal(exploration.hidden, false);
+  assert.match(exploration.textContent, /Salidas: Puerta del Musgo/);
 
   await poll();
   assert.equal(turnOrder.hidden, false);
+  assert.equal(exploration.hidden, true);
   assert.equal(turnOrder.textContent, order);
   assert.deepEqual(log.children.map(({ className, textContent }) => [className, textContent]), [
     ["dm", "DM › Empieza el combate."], ["roll", "Dados › " + firstRoll], ["roll", "Dados › " + secondRoll],

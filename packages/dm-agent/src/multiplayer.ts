@@ -5,6 +5,7 @@ import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
+import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { rollInstructions } from "./roll-input.js";
@@ -40,6 +41,7 @@ type Checkpoint = {
   phase: "lobby" | "waiting" | "resolving" | "finished";
   entries: Entry[];
   pending: [string, string][];
+  resolutionStartSeq?: number;
   deadline: number | null;
   idleCombatTurns: number;
 };
@@ -54,6 +56,7 @@ export class MultiplayerGame {
   readonly #dm: DmAgent;
   #turn = 1;
   #phase: Checkpoint["phase"] = "lobby";
+  #resolutionStartSeq?: number;
   #timer?: ReturnType<typeof setTimeout>;
   #deadline: number | null = null;
   #work?: Promise<void>;
@@ -83,6 +86,7 @@ export class MultiplayerGame {
       this.#phase = saved?.phase ?? "lobby";
       this.#entries = saved?.entries ?? [];
       this.#pending = new Map(saved?.pending);
+      this.#resolutionStartSeq = saved?.resolutionStartSeq;
       this.#deadline = saved?.deadline ?? null;
       this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
       this.#dm = new DmAgent(model, this.#store, campaign, context, d20Ruleset);
@@ -101,9 +105,11 @@ export class MultiplayerGame {
 
   resume() {
     if (this.#phase === "resolving") {
-      // Some tool calls may already be in canon. Continue without running the same actions twice.
-      this.#pending.clear();
-      this.#resolve(true);
+      // Older checkpoints can only prove there were no new writes if their last narration is at the canon head.
+      const startSeq = this.#resolutionStartSeq ?? this.#entries.at(-1)?.seq;
+      const interrupted = startSeq !== this.#store.read().at(-1)?.seq;
+      if (interrupted) this.#pending.clear();
+      this.#resolve(interrupted);
     } else if (this.#phase === "waiting" && this.#deadline !== null) {
       this.#arm(this.#deadline);
     } else if (this.#phase === "lobby") {
@@ -115,6 +121,7 @@ export class MultiplayerGame {
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
       entries: this.#entries, pending: [...this.#pending], deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
+      resolutionStartSeq: this.#resolutionStartSeq,
     };
     this.#db.prepare("INSERT OR REPLACE INTO hosted_game (id, checkpoint) VALUES (1, ?)").run(JSON.stringify(checkpoint));
   }
@@ -182,6 +189,8 @@ export class MultiplayerGame {
       eligible: this.#phase === "waiting" ? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
       ...view, cursor: this.#entries.length, narration: this.#entries.slice(cursor),
+      exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
+        : explorationText(explorationContext(this.#dm.campaign, state, this.id, true)),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
     };
@@ -250,6 +259,7 @@ export class MultiplayerGame {
   #resolve(interrupted = false) {
     this.#clearTimer();
     this.#phase = "resolving";
+    if (!interrupted) this.#resolutionStartSeq = this.#store.read().at(-1)?.seq;
     this.#save();
     this.#work = (interrupted ? this.#advanceCombat() : this.#play()).then(() => {
       const view = this.#view();
@@ -270,6 +280,7 @@ export class MultiplayerGame {
       this.#finish("No se pudo completar el turno. Consultá el último estado registrado.");
     }).finally(() => {
       this.#pending.clear();
+      this.#resolutionStartSeq = undefined;
       this.#save();
     });
   }
@@ -337,7 +348,7 @@ export class MultiplayerGame {
       const id = next.currentActor;
       const monster = next.monsters.find((entry) => entry.id === id);
       const hero = heroes.find((entry) => entry.id === id);
-      if (!id || (!monster && !hero?.caido && next.actionsRemaining > 0)) break;
+      if (!id || (!monster && !hero?.caido && (next.actionsRemaining > 0 || next.actionSpentHelping))) break;
       if (step >= next.initiative.length) throw new Error("No player can act");
       await this.#narrate({
         playerId: id, mode: "combate", autoAdvanceCombat: true,

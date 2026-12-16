@@ -32,10 +32,16 @@ export const tableSchema = z.strictObject({
   entries: z.array(z.strictObject({ weight: z.int().positive(), value: z.json() })).min(1),
 });
 
+const goalSchema = z.union([
+  text,
+  z.strictObject({ type: z.literal("visit_location"), locationId: idSchema, description: text }),
+  z.strictObject({ type: z.literal("defeat_npc"), npcId: idSchema }),
+]);
+
 const beatSchema = z.strictObject({
   ...named, entryConditions: z.array(z.union([
     text, z.strictObject({ type: z.literal("npc_killed"), npcId: idSchema }),
-  ])), goals: z.array(text),
+  ])), goals: z.array(goalSchema),
   exits: z.array(idSchema), failForward: z.array(idSchema), terminal: z.boolean().optional(),
   closingNarration: text.optional(),
 });
@@ -137,6 +143,15 @@ function lint(campaign: CampaignPackage): string[] {
   const factions = index(campaign.factions, "faction");
   const npcs = index(campaign.npcs, "NPC");
   for (const beat of beats.values()) {
+    for (const goal of beat.goals) {
+      if (typeof goal === "string") continue;
+      if (goal.type === "visit_location" && !locations.has(goal.locationId)) {
+        issues.push(`Unknown location in goal for beat ${beat.id}: ${goal.locationId}`);
+      }
+      if (goal.type === "defeat_npc" && !npcs.has(goal.npcId)) {
+        issues.push(`Unknown NPC in goal for beat ${beat.id}: ${goal.npcId}`);
+      }
+    }
     for (const condition of beat.entryConditions) {
       if (typeof condition !== "string" && !npcs.has(condition.npcId)) {
         issues.push(`Unknown NPC in entry condition for beat ${beat.id}: ${condition.npcId}`);

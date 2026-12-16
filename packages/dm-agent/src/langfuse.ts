@@ -3,6 +3,46 @@ import { isIP } from "node:net";
 import { DmTracer, redact } from "./observability.js";
 import type { TurnTrace } from "./observability.js";
 
+type Generation = Extract<TurnTrace["observations"][number], { kind: "generation" }>;
+type CostDetails = { input?: number; output?: number; total: number };
+
+// USD per million uncached input, cached input, and output tokens (including reasoning).
+// Sol/Terra: sim/sol-speed-cost.mjs. Flash-Lite: Google Gemini API standard text pricing.
+const standardRates = new Map([
+  ["OpenAI/gpt-6.2-sol", [2, 0.1, 10]],
+  ["OpenAI/gpt-6.1-sol", [2, 0.1, 10]],
+  ["OpenAI/gpt-6.1-terra", [1, 0.05, 5]],
+  ["OpenAI/gpt-4.1-mini", [0.4, 0.1, 1.6]],
+  ["Gemini/gemini-3.1-flash-lite", [0.25, 0.025, 1.5]],
+]);
+
+function generationCost(step: Generation): CostDetails | undefined {
+  const usage = step.usage;
+  if (!usage) return;
+  if (usage.costUsd !== undefined) return { total: usage.costUsd };
+  const model = step.model.replace(/-\d{4}-\d{2}-\d{2}$/u, "");
+  const rates = standardRates.get(`${step.provider}/${model}`);
+  if (!rates) return;
+  const [inputRate, cachedRate, outputRate] = step.parameters.service_tier === "priority" && /-sol$/u.test(model)
+    ? [4, 0.2, 20] : rates;
+  const cached = usage.cachedTokens ?? 0;
+  const input = (usage.inputTokens - cached) * inputRate + cached * cachedRate;
+  const output = usage.outputTokens * outputRate;
+  return { input: input / 1_000_000, output: output / 1_000_000, total: (input + output) / 1_000_000 };
+}
+
+function turnMetadata(generations: readonly Generation[], costs: ReadonlyMap<Generation, CostDetails>) {
+  if (!generations.length) return;
+  const brain = generations.find((step) => step.name === "brain") ?? generations[0];
+  const knownCostUsd = [...costs.values()].reduce((sum, cost) => sum + cost.total, 0);
+  return {
+    model: brain.model, provider: brain.provider,
+    llmRounds: generations.length, brainRounds: generations.filter((step) => step.name === "brain").length,
+    pricedCalls: costs.size,
+    ...(costs.size === generations.length ? { totalCostUsd: knownCostUsd } : costs.size ? { knownCostUsd } : {}),
+  };
+}
+
 function privateOrigin(value?: string): string | undefined {
   if (!value) return;
   try {
@@ -25,9 +65,17 @@ function ingestionBatch(turn: TurnTrace) {
   const observation = ({ name, start, end, input, output, failed }: TurnTrace["observations"][number] | TurnTrace) => ({
     traceId, name, startTime: time(start), endTime: time(end), input, output, ...(failed && { level: "ERROR" }),
   });
+  const generations = turn.observations.filter((step) => step.kind === "generation");
+  const costs = new Map<Generation, CostDetails>();
+  for (const step of generations) {
+    const cost = generationCost(step);
+    if (cost) costs.set(step, cost);
+  }
+  const metadata = turnMetadata(generations, costs);
   return [
     event("trace-create", {
       id: traceId, name: turn.name, sessionId: turn.sessionId, timestamp: time(turn.start), input: turn.input, output: turn.output,
+      ...(metadata && { metadata }),
     }),
     event("span-create", { ...observation(turn), id: rootId }),
     ...turn.observations.map((step, index) => {
@@ -38,13 +86,22 @@ function ingestionBatch(turn: TurnTrace) {
       }
       const usage = step.usage;
       const cached = usage?.cachedTokens;
+      const reasoning = usage?.reasoningTokens;
+      const costDetails = costs.get(step);
       return event("generation-create", {
         ...common, model: step.model, modelParameters: step.parameters,
-        metadata: { step: index + 1, provider: step.provider, tools: step.tools },
+        metadata: {
+          step: index + 1, provider: step.provider, tools: step.tools,
+          ...(step.reasoningSummary && { reasoningSummary: step.reasoningSummary }),
+          ...(costDetails && { costSource: usage?.costUsd === undefined ? "estimate" : "provider" }),
+        },
         ...(usage && { usageDetails: {
-          input: usage.inputTokens - (cached ?? 0), output: usage.outputTokens, total: usage.inputTokens + usage.outputTokens,
+          input: usage.inputTokens - (cached ?? 0), output: usage.outputTokens - (reasoning ?? 0),
+          total: usage.inputTokens + usage.outputTokens,
           ...(cached !== undefined && { input_cached: cached }),
+          ...(reasoning !== undefined && { output_reasoning: reasoning }),
         } }),
+        ...(costDetails && { costDetails }),
       });
     }),
   ];

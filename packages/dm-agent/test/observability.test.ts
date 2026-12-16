@@ -69,16 +69,31 @@ test("Langfuse exports the turn, model iterations and tool span without changing
       uploaded(JSON.parse(String(options.body)));
       return Response.json({ errors: [] }, { status: 207 });
     }
-    const toolCall = url.includes("openrouter.ai") && brainCalls++ % 2 === 0;
+    const payload = JSON.parse(String(options.body));
+    const openRouterCall = url.includes("openrouter.ai");
+    if (openRouterCall) {
+      assert.deepEqual(payload.provider, { only: ["openai/ultrafast"], allow_fallbacks: false });
+    }
+    if (payload.messages[0].content.startsWith("Comprobá si el grupo pidió viajar")) {
+      return Response.json({ choices: [{ message: { content: "SI" } }], usage: {
+        prompt_tokens: 42, completion_tokens: 6, cost: 0,
+      } });
+    }
+    const toolCall = openRouterCall && brainCalls++ % 2 === 0;
     const message = toolCall ? { content: null, tool_calls: [
       { id: "travel", type: "function", function: { name: "move_party", arguments: '{"locationId":"southern_dungeon"}' } },
-    ], reasoning_details: [{ data: "not-for-trace" }] } : { content: narration };
+    ], reasoning_details: [
+      { type: "reasoning.encrypted", data: "not-for-trace" },
+      { type: "reasoning.text", text: "raw-not-for-trace" },
+      { type: "reasoning.summary", summary: "Look up the destination." },
+    ] } : { content: narration };
     return Response.json({ choices: [{ message }], usage: {
       prompt_tokens: 42, completion_tokens: 6, prompt_tokens_details: { cached_tokens: 12 },
+      ...(url.includes("openrouter.ai") && { cost: toolCall ? 0.001 : 0, completion_tokens_details: { reasoning_tokens: 4 } }),
     } });
   });
   const makeModel = (observability?: DmTracer) => ({
-    ...openrouter(env.OPENROUTER_API_KEY, "openai/gpt-6.1-sol", "medium"),
+    ...openrouter(env.OPENROUTER_API_KEY, "openai/gpt-6.1-sol", "medium", "openai/ultrafast"),
     narrator: openai(env.OPENAI_API_KEY, "gpt-6.1-terra", "low"),
     observability,
   });
@@ -92,29 +107,42 @@ test("Langfuse exports the turn, model iterations and tool span without changing
   const { batch } = await exportComplete;
   assert.equal(ingestions, 1);
   assert.deepEqual(batch.map(({ type }) => type),
-    ["trace-create", "span-create", "generation-create", "span-create", "generation-create", "generation-create"]);
-  const [turn, root, brain, tool, iteration, terra] = batch.map(({ body }) => body);
+    ["trace-create", "span-create", "generation-create", "generation-create", "span-create", "generation-create", "generation-create"]);
+  const [turn, root, brain, verification, tool, iteration, terra] = batch.map(({ body }) => body);
   assert.equal(turn.name, "dm.turn");
   assert.equal(turn.output, baseline.narration);
+  assert.deepEqual(turn.metadata, {
+    provider: "OpenRouter", model: "openai/gpt-6.1-sol", llmRounds: 4, brainRounds: 2,
+    pricedCalls: 4, totalCostUsd: 0.0010606,
+  });
   assert.equal(root.traceId, turn.id);
-  for (const child of [brain, tool, iteration, terra]) {
+  for (const child of [brain, verification, tool, iteration, terra]) {
     assert.equal(child.parentObservationId, root.id);
     assert.ok(Date.parse(child.startTime) <= Date.parse(child.endTime));
   }
   assert.equal(brain.name, "brain");
   assert.equal(brain.model, "openai/gpt-6.1-sol");
   assert.equal(brain.modelParameters.reasoning_effort, "medium");
+  assert.equal(brain.modelParameters.provider, '{"only":["openai/ultrafast"],"allow_fallbacks":false}');
   assert.equal(brain.input[0].role, "system");
-  assert.deepEqual(brain.usageDetails, { input: 30, input_cached: 12, output: 6, total: 48 });
+  assert.deepEqual(brain.usageDetails, { input: 30, input_cached: 12, output: 2, output_reasoning: 4, total: 48 });
+  assert.deepEqual(brain.metadata.reasoningSummary, ["Look up the destination."]);
+  assert.equal(brain.metadata.costSource, "provider");
+  assert.deepEqual(brain.costDetails, { total: 0.001 });
   assert.equal(brain.output.tool_calls[0].id, "travel");
+  assert.equal(verification.name, "travel-intent");
+  assert.deepEqual(verification.metadata.tools, []);
   assert.equal(tool.name, "move_party");
   assert.equal(tool.metadata.callId, "travel");
   assert.equal(tool.output.event.type, "party_moved");
   assert.equal(iteration.input.at(-1).role, "tool");
+  assert.deepEqual(iteration.costDetails, { total: 0 });
   assert.equal(terra.name, "narrator");
   assert.equal(terra.model, "gpt-6.1-terra");
   assert.equal(terra.output.content, narration);
   assert.deepEqual(terra.metadata.tools, []);
+  assert.equal(terra.metadata.costSource, "estimate");
+  assert.deepEqual(terra.costDetails, { input: 0.0000306, output: 0.00003, total: 0.0000606 });
   const serialized = JSON.stringify(batch);
   for (const value of [...Object.values(env).slice(1), "not-for-trace"]) {
     assert.ok(!serialized.includes(value), "observability contains a credential or private provider data");
@@ -125,11 +153,14 @@ test("Langfuse exports the turn, model iterations and tool span without changing
 test("the default OpenAI Sol adapter traces Responses usage without private reasoning data", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json({
     status: "completed",
+    model: "gpt-6.2-sol-2026-12-01",
     output: [
-      { id: "rs_1", type: "reasoning", encrypted_content: "not-for-trace" },
+      { id: "rs_1", type: "reasoning", encrypted_content: "not-for-trace",
+        summary: [{ type: "summary_text", text: "Describe the scene." }] },
       { type: "message", content: [{ type: "output_text", text: "hola" }] },
     ],
-    usage: { input_tokens: 42, output_tokens: 6, input_tokens_details: { cached_tokens: 12 } },
+    usage: { input_tokens: 42, output_tokens: 6, input_tokens_details: { cached_tokens: 12 },
+      output_tokens_details: { reasoning_tokens: 3 } },
   }));
   const traces: TurnTrace[] = [];
   const tracer = new DmTracer((trace) => { traces.push(trace); });
@@ -139,9 +170,10 @@ test("the default OpenAI Sol adapter traces Responses usage without private reas
   const step = traces[0]?.observations[0];
   assert.ok(step?.kind === "generation");
   assert.equal(step.provider, "OpenAI");
-  assert.equal(step.model, "gpt-6.2-sol");
+  assert.equal(step.model, "gpt-6.2-sol-2026-12-01");
   assert.deepEqual(step.parameters, { service_tier: "default", max_output_tokens: 4096, reasoning_effort: "low" });
-  assert.deepEqual(step.usage, { inputTokens: 42, outputTokens: 6, cachedTokens: 12 });
+  assert.deepEqual(step.usage, { inputTokens: 42, outputTokens: 6, cachedTokens: 12, reasoningTokens: 3 });
+  assert.deepEqual(step.reasoningSummary, ["Describe the scene."]);
   assert.ok(!JSON.stringify(traces).includes("not-for-trace"));
 });
 

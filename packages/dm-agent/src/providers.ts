@@ -58,12 +58,16 @@ export function gemini(key: string, model = defaultGeminiModel): DmModel {
       const calls = content.parts.flatMap(({ functionCall: call }) =>
         call ? [{ id: call.id ?? "", name: call.name, args: call.args ?? {} }] : []);
       const usage = data.usageMetadata;
+      const reasoningSummary = content.parts.flatMap((part) => part.thought && part.text ? [part.text] : []);
       return {
         providerData: content, calls, text: content.parts.filter((part) => !part.thought).map((part) => part.text ?? "").join(""),
+        model: data.modelVersion,
+        ...(reasoningSummary.length && { reasoningSummary }),
         ...(usage && { usage: {
           inputTokens: usage.promptTokenCount ?? 0,
           outputTokens: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0),
           cachedTokens: usage.cachedContentTokenCount,
+          ...(usage.thoughtsTokenCount !== undefined && { reasoningTokens: usage.thoughtsTokenCount }),
         } }),
       };
     }),
@@ -72,7 +76,7 @@ export function gemini(key: string, model = defaultGeminiModel): DmModel {
 
 type OpenAiMessage = { content: string | null; refusal?: string; tool_calls?: {
   id: string; function: { name: string; arguments: string };
-}[] };
+}[]; reasoning_details?: { type: string; summary?: string }[] };
 
 type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
@@ -84,7 +88,7 @@ export function openai(key: string, model = defaultOpenAiModel, reasoningEffort?
 type ResponsesItem = { id?: string } & (
   | { type: "message"; content: ({ type: "output_text"; text: string } | { type: "refusal" })[] }
   | { type: "function_call"; call_id: string; name: string; arguments: string }
-  | { type: "reasoning"; encrypted_content?: string }
+  | { type: "reasoning"; encrypted_content?: string; summary?: { type: string; text?: string }[] }
 );
 
 export function openaiResponses(key: string, model: string, reasoningEffort?: ReasoningEffort,
@@ -117,7 +121,12 @@ export function openaiResponses(key: string, model: string, reasoningEffort?: Re
         return [{ id: item.call_id, name: item.name, args }];
       });
       const usage = data.usage;
+      const reasoningTokens = usage?.output_tokens_details?.reasoning_tokens;
+      const reasoningSummary = output.flatMap((item) => item.type === "reasoning"
+        ? item.summary?.flatMap((part) => part.type === "summary_text" && part.text ? [part.text] : []) ?? [] : []);
       return {
+        model: data.model,
+        ...(reasoningSummary.length && { reasoningSummary }),
         providerData: output.map(({ id, ...item }) => item.type === "reasoning" ? { id, ...item } : item),
         calls, text: output.flatMap((item) => item.type === "message"
           ? item.content.flatMap((part) => part.type === "output_text" ? [part.text] : []) : []).join(""),
@@ -125,6 +134,7 @@ export function openaiResponses(key: string, model: string, reasoningEffort?: Re
           inputTokens: usage.input_tokens ?? 0,
           outputTokens: usage.output_tokens ?? 0,
           cachedTokens: usage.input_tokens_details?.cached_tokens,
+          ...(reasoningTokens !== undefined && { reasoningTokens }),
         } }),
       };
     }),
@@ -143,7 +153,7 @@ export function openrouter(
     key,
     model,
     reasoningEffort,
-    routeProvider ? { provider: { only: [routeProvider], allow_fallbacks: false } } : undefined,
+    routeProvider,
   );
 }
 
@@ -153,17 +163,18 @@ function chatCompletions(
   key: string,
   model: string,
   reasoningEffort?: ReasoningEffort,
-  extra?: Record<string, unknown>,
+  routeProvider?: string,
 ): DmModel {
   const parameters = {
     max_completion_tokens: reasoningEffort ? 4096 : 800,
     ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
-    ...extra,
   };
+  const route = routeProvider ? { only: [routeProvider], allow_fallbacks: false } : undefined;
+  const traceParameters = { ...parameters, ...(route && { provider: JSON.stringify(route) }) };
   return withActionIntentCheck({
-    generate: observeGeneration(provider, model, parameters, async (system, messages, tools) => {
+    generate: observeGeneration(provider, model, traceParameters, async (system, messages, tools) => {
       const data = await request(url, { Authorization: `Bearer ${key}` }, {
-        model, ...parameters,
+        model, ...parameters, ...(route && { provider: route }),
         messages: [{ role: "system", content: system }, ...messages.map((message) => {
           if (message.role === "user") return { role: "user", content: message.text };
           if (message.role === "assistant") return { ...message.reply.providerData as OpenAiMessage, role: "assistant" };
@@ -179,12 +190,22 @@ function chatCompletions(
         return { id, name: call.name, args };
       });
       const usage = data.usage;
+      const reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens;
+      const costUsd = provider === "OpenRouter" && usage?.is_byok === true && Number.isFinite(usage.cost)
+        ? usage.cost + (usage.cost_details?.upstream_inference_cost ?? 0)
+        : usage?.cost;
+      const reasoningSummary = reply.reasoning_details?.flatMap((part) =>
+        part.type === "reasoning.summary" && part.summary ? [part.summary] : []) ?? [];
       return {
+        model: data.model,
+        ...(reasoningSummary.length && { reasoningSummary }),
         providerData: reply, calls, text: reply.content ?? "",
         ...(usage && { usage: {
           inputTokens: usage.prompt_tokens ?? 0,
           outputTokens: usage.completion_tokens ?? 0,
           cachedTokens: usage.prompt_tokens_details?.cached_tokens,
+          ...(reasoningTokens !== undefined && { reasoningTokens }),
+          ...(Number.isFinite(costUsd) && costUsd >= 0 && { costUsd }),
         } }),
       };
     }),

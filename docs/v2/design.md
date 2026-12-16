@@ -43,6 +43,8 @@ A versioned directory validated by a JSON Schema (Zod in code):
 
 ## 4. DM agent loop
 
+[redesign.md](redesign.md) supersedes this turn pipeline and the narration guard above for new runs.
+
 1. Turn manager delivers an *addressed turn*: speaker, transcript, current mode (exploration / social / combat).
 2. Context builder assembles a compact prompt: system rules of conduct, the current beat and its goals, a canon slice (current location, present NPCs, relevant faction attitudes, open quests, last ~20 events summarized), and the speaker's sheet. Stable parts first so prompt caching applies.
 3. The model calls tools; the engine answers. Tool set (v1): `look_up(entity)`, `move_party(to)`, `request_check(player, skill, dc, reason)`, `attack(...)`, `apply_damage`, `give_item`, `grant_xp`, `set_npc_attitude` (only via authored rules or a check), `declare_fact`, `advance_beat`, `start_combat` / `next_turn`, `offer_options(player, options[])`, `play_cue(name)`, `roll_table(table)`.
