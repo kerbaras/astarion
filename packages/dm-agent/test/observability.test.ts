@@ -69,7 +69,11 @@ test("Langfuse exports the turn, model iterations and tool span without changing
       uploaded(JSON.parse(String(options.body)));
       return Response.json({ errors: [] }, { status: 207 });
     }
-    const toolCall = url.includes("openrouter.ai") && brainCalls++ % 2 === 0;
+    const openRouterCall = url.includes("openrouter.ai");
+    if (openRouterCall) {
+      assert.deepEqual(JSON.parse(String(options.body)).provider, { only: ["openai/ultrafast"], allow_fallbacks: false });
+    }
+    const toolCall = openRouterCall && brainCalls++ % 2 === 0;
     const message = toolCall ? { content: null, tool_calls: [
       { id: "travel", type: "function", function: { name: "move_party", arguments: '{"locationId":"southern_dungeon"}' } },
     ], reasoning_details: [{ data: "not-for-trace" }] } : { content: narration };
@@ -78,7 +82,7 @@ test("Langfuse exports the turn, model iterations and tool span without changing
     } });
   });
   const makeModel = (observability?: DmTracer) => ({
-    ...openrouter(env.OPENROUTER_API_KEY, "openai/gpt-6.1-sol", "medium"),
+    ...openrouter(env.OPENROUTER_API_KEY, "openai/gpt-6.1-sol", "medium", "openai/ultrafast"),
     narrator: openai(env.OPENAI_API_KEY, "gpt-6.1-terra", "low"),
     observability,
   });
@@ -104,6 +108,7 @@ test("Langfuse exports the turn, model iterations and tool span without changing
   assert.equal(brain.name, "brain");
   assert.equal(brain.model, "openai/gpt-6.1-sol");
   assert.equal(brain.modelParameters.reasoning_effort, "medium");
+  assert.equal(brain.modelParameters.provider, '{"only":["openai/ultrafast"],"allow_fallbacks":false}');
   assert.equal(brain.input[0].role, "system");
   assert.deepEqual(brain.usageDetails, { input: 30, input_cached: 12, output: 6, total: 48 });
   assert.equal(brain.output.tool_calls[0].id, "travel");
