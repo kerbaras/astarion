@@ -941,6 +941,48 @@ test("hosted runtime 2 narrates a seat's clarification and the other seats' acti
   assert.equal(narration.split(question).length, 2, narration);
 });
 
+test("hosted runtime 2 narrates a committed handoff once when a later manual roll expires", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-handoff-timeout-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const campaign = checkKit();
+  campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const model: DmModel = {
+    async generate(_system, _messages, tools): Promise<Reply> {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "hand", kind: "handoff", actor: "hero_1", span: "Ilse, pasame la llave", clueId: "latch", fromId: "herbalist", targetId: "hero_1" },
+        { id: "roll", kind: "check", actor: "hero_2", span: "Reviso la puerta", checkId: "mirar" },
+      ] } }] };
+    },
+  };
+  const path = join(dir, "game.sqlite");
+  const game = new MultiplayerGame(model, "handoff_timeout", path, () => {}, {
+    size: 2, timeoutMs: 300, manualRolls: true, runtime: 2, seed: 7, kitCampaign: campaign,
+  });
+  t.after(() => game.close());
+  const ana = game.join("Ana", "guerrero", "femenino");
+  const bea = game.join("Bea", "sanador", "femenino");
+  game.submit(ana.token, 1, "Ilse, pasame la llave");
+  game.submit(bea.token, 1, "Reviso la puerta");
+  const view = () => game.playerState(0, 0, 0, bea.token);
+  for (let i = 0; i < 200 && view().turn < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  const state = view();
+  assert.equal(state.turn, 2);
+  assert.equal(state.pendingRolls.length, 0);
+  assert.ok(state.narration.some(({ text }) => /tiempo para responder la tirada pendiente/i.test(text)));
+  const canon = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+  try {
+    const [handoff] = canon.read().filter(({ type }) => type === "clue_handed_off");
+    assert.equal(handoff?.type, "clue_handed_off");
+    assert.equal(handoff.payload.toId, ana.playerId);
+  } finally {
+    canon.close();
+  }
+  const narration = state.narration.filter(({ turn, kind }) => turn === 1 && kind === "dm");
+  assert.equal(narration.filter(({ text }) => text.includes("Ilse le entrega la llave de hierro a Ana.")).length, 1);
+  assert.ok(narration.every(({ text }) => !text.includes("Una carta sellada explica cómo contener la crecida")));
+});
+
 test("a numbered clarification reply uses that player's previous options after a hosted restart, once", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-clarification-reply-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
