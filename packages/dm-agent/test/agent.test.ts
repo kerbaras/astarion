@@ -1285,6 +1285,48 @@ for (const zone of ["cuerpo_a_cuerpo", "lejos"] as const) {
   });
 }
 
+for (const [turn, declaration, proposal, recap] of [
+  ["T3", "¡Vámonos todos para Encrucijada de una, no se queden boludeando!",
+    call("move_party", { locationId: "crossroads" }), "el combate sigue abierto y el grupo todavía no puede volver a [[crossroads]]."],
+  ["T6", "¡Me mando a correr hacia Encrucijada, ni da quedarse a pelear contra eso!",
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "lejos" }), "te alejás. el aire húmedo te deja un aroma a tierra en la piel."],
+] as const) {
+  test(`seed 43 ${turn} explains why Rolo cannot flee to Encrucijada instead of repositioning`, async () => {
+    using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 43, undefined, false, undefined, "Rolo");
+    const baseline = new Script([proposal, say(recap), say(recap)]);
+    const model: DmModel = {
+      async generate(system, messages, tools) {
+        if (messages.some((message) => message.role === "user" && message.text.includes("No conviertas la huida en movimiento"))) return say("");
+        return baseline.generate(system, messages, tools);
+      },
+    };
+    const before = log.read().length;
+    const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+      ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+    });
+    const state = log.project();
+    const { combat, party } = d20Canon(state, log.read(), context.sessionId, d20Campaign);
+    assert.equal(state.world.partyLocationId, "southern_dungeon");
+    assert.equal(combat.active, true);
+    assert.equal(party[0].zone, "cerca");
+    assert.ok(!log.read().slice(before).some((event) => event.type === "rule_resolved" && event.payload.action === "move"));
+    assert.match(narration, /no podés huir de la escena/i);
+    assert.match(narration, /retroceder un paso sin salir del lugar/i);
+  });
+}
+
+test("a flight refusal leaves the declared fallback dodge available", async () => {
+  using log = queenAtRange();
+  const model = new Script([call("dodge", { actorId: "ana" }), say("te preparás para esquivar.")]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Huyo. Si no puedo, esquivo.",
+  });
+  assert.match(narration, /no podés huir de la escena/i);
+  assert.match(narration, /te preparás para esquivar/i);
+  assert.ok(model.prompts[0].messages.some((message) => message.role === "user" && message.text.includes("No podés huir de la escena")));
+  assert.ok(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.dodging.includes("ana"));
+});
+
 test("seed 44 T7 keeps Lena at cerca and dodges when the brain proposes a step to lejos", async () => {
   using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 44, undefined, false, undefined, "Lena");
   const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
