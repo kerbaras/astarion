@@ -94,9 +94,9 @@ export async function playTable(
       const { name, job, gender } = players[i];
       seats.push({ name, persona, ...game.join(name, job, gender) });
     }
-    capture(game.state(narrationCursor, rollCursor, 0));
+    capture(game.state(narrationCursor, rollCursor, 0, null));
     for (let round = 0; round < options.turns; round++) {
-      const before = game.state(narrationCursor, previousRollCursor, state?.actionCursor ?? 0);
+      const before = game.state(narrationCursor, previousRollCursor, state?.actionCursor ?? 0, null);
       previousRollCursor = before.rollCursor;
       turn = before.turn;
       if (before.phase !== "waiting" || !before.eligible.length) {
@@ -133,10 +133,10 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         add({ kind: "player", speaker: seat.name, turn, seq: before.rollCursor, text: action });
         game.submit(seat.token, turn, action);
       }
-      state = capture(game.state(narrationCursor, rollCursor, before.actionCursor));
+      state = capture(game.state(narrationCursor, rollCursor, before.actionCursor, null));
       while (state.phase === "resolving") {
         await wait(10);
-        state = capture(game.state(narrationCursor, rollCursor, before.actionCursor));
+        state = capture(game.state(narrationCursor, rollCursor, before.actionCursor, null));
         budget.check();
       }
       const end = now();
@@ -165,7 +165,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
     try {
       if (game) {
         try {
-          capture(game.state(narrationCursor, rollCursor, state?.actionCursor ?? 0));
+          capture(game.state(narrationCursor, rollCursor, state?.actionCursor ?? 0, null));
         } finally {
           await game.close();
         }
