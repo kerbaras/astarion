@@ -157,7 +157,9 @@ export const turnPlanDraftSchema = z.strictObject({
 
 export type TurnPlanDraft = z.infer<typeof turnPlanDraftSchema>;
 
-const planInputSchema = z.strictObject({ id: z.string().min(1).optional(), seat: idSchema, text: z.string().trim().min(1).max(1000) });
+const planInputSchema = z.strictObject({
+  id: z.string().min(1).optional(), seat: idSchema, text: z.string().trim().min(1).max(1000), carriedOver: z.boolean().optional(),
+});
 
 export const turnPlanSchema = z.strictObject({
   runId: z.string().min(1),
@@ -226,6 +228,7 @@ const planTools: readonly Tool[] = [buildPlanTool()];
 const plannerInstructions = `Sos el planificador (Brain) de Astarion v2. Tu único trabajo es traducir las declaraciones de los jugadores en un TurnPlan tipado llamando a ${PLAN_TOOL_NAME}.
 Reglas estrictas:
 - Los mensajes de mesa llegan en orden (id, seat, text). Un mismo jugador puede enviar varios y los jugadores pueden conversar entre sí. Agrupá las correcciones, ampliaciones y acciones coordinadas en un solo momento coherente; respondé decision:"advance" y listá sus IDs en consumedInputIds. Si al final hay mensajes de otro momento o charla aparte, no incluyas sus IDs: quedan para el próximo momento.
+- Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si contradice un mensaje nuevo, dale prioridad al nuevo.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - Catálogo cerrado de intents (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
