@@ -45,7 +45,8 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
       if (body) posts.push({ path, body, authorization: headers.Authorization });
       if (path === "/messages" && body) {
         submissions.push(JSON.parse(body));
-        return { ok: true, json: async () => ({ accepted: true }) };
+        const reply = states.get(path) ?? { accepted: true };
+        return { ok: !("error" in reply), json: async () => reply };
       }
       const state = states.get(path) ?? states.get(path === "/lobby" ? "?after=0" : path.replace(/&afterAction=0$/, ""));
       return { ok: !!state && !("error" in state), status: state && "error" in state ? 401 : 200,
@@ -168,6 +169,29 @@ test("the browser keeps the free-flow composer open after sending, when ready, a
   states.set(next, { ...waiting, freeFlow: false, phase: "resolving", eligible: [] });
   await poll();
   assert.equal(text.disabled, true);
+});
+
+test("the browser reuses an input ID on retry but not when identical text is sent again", async () => {
+  const opening = { ...idle, freeFlow: true };
+  const states = new Map<string, object>([["?after=0", opening], ["?after=0&afterRoll=0", opening]]);
+  const page = await openGame(states);
+  const action = page.elements.get("#action")!;
+  const message = "¿Me escuchan?";
+  page.text.value = message;
+  states.set("/messages", { error: "No llegó la confirmación." });
+  await action.submit();
+  assert.equal(page.text.value, message);
+
+  states.delete("/messages");
+  await action.submit();
+  assert.equal(page.text.value, "");
+  page.text.value = message;
+  await action.submit();
+
+  assert.deepEqual(page.submissions.map(({ text }) => text), [message, message, message]);
+  const [original, retry, repeat] = page.submissions.map(({ inputId }) => inputId);
+  assert.equal(retry, original);
+  assert.notEqual(repeat, original);
 });
 
 test("the browser asks for a rotated password without discarding its saved seat", async () => {

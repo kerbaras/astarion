@@ -388,6 +388,7 @@ function webClient() {
     error.textContent = "";
     try {
       await request("/messages", candidate, seat.token);
+      lastInput = undefined;
       if (candidate.kind !== "ready") textInput.value = "";
       if (turn === candidate.turn) {
         if (!freeFlow) turn = undefined;
