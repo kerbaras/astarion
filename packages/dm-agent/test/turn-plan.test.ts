@@ -1292,7 +1292,7 @@ test("a hosted runtime 2 roll timeout forfeits only that attempt and narrates th
     const outcome = game.playerState(suspended.cursor, 0, 0, token).narration
       .filter(({ kind }) => kind === "dm").map(({ text }) => text).join("\n");
     assert.match(outcome, /tirada de Lena .* quedó sin respuesta/i);
-    assert.match(outcome, /farol del patio/i);
+    assert.match(outcome, /Tomás (?:consigue|logra completar la maniobra:) encender el farol/i);
   }
 });
 
