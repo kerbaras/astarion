@@ -31,7 +31,9 @@ rollResults contains recorded rolls and outcomes; pass the last rollCursor as af
 Use actionCursor as afterAction to receive only new confirmed submissions.
 POST /games/$GAME/messages accepts action, roll, query and ready envelopes with your seat token.
 Send {"kind":"action","turn":1,"inputId":"your-unique-id","text":"Escucho."}; use ready to pass,
-or roll with the pending rollId and optional answer (omit it for a table roll). Queries are reserved.
+or roll with the pending rollId and optional answer (omit it for a table roll).
+Send {"kind":"query","turn":1,"text":"¿Cuántos PV tengo?"} for a private HTTP 200 reply
+with kind, current turn and answer. Queries work outside your turn and do not submit an action.
 POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /recover with {"code":"..."}.
 Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
@@ -251,7 +253,8 @@ export function createGameServer(model: DmModel, options: {
           return send(response, 202, { accepted: true, turn });
         }
         if (route === "messages" && method === "POST") {
-          return send(response, 202, game.message(token, await body(request, tableMessage)));
+          const result = game.message(token, await body(request, tableMessage));
+          return send(response, result.kind === "query" ? 200 : 202, result);
         }
         if (route === "recovery" && method === "POST") return send(response, 201, game.recoveryLink(token));
         if (route === "recover" && method === "POST") {
