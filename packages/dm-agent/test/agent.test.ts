@@ -2253,14 +2253,17 @@ test("a shared opening keeps both an NPC's social-check reply and one refusal", 
   await t.test("draft omits the hero whose maneuver was rejected", () => sharedOpeningWithSocialReply(""));
   await t.test("draft describes an unrelated obstacle", () =>
     sharedOpeningWithSocialReply("[[tomas]] no consigue oír la respuesta. "));
+  await t.test("the rejected hero also succeeds at Persuasion", () => sharedOpeningWithSocialReply("", "tomas"));
 });
 
-async function sharedOpeningWithSocialReply(openingDraft: string) {
+async function sharedOpeningWithSocialReply(openingDraft: string, speaker = "beto") {
   using log = guerrerosAtTheQueen(0, 43);
+  const answer = `[[queen]] le responde a [[${speaker}]]: «protejo a quienes viven en el bosque».`;
   const brain = new Script([
-    call("request_check", { playerId: "beto", skill: "persuadir", dc: 12, reason: "Que Reina Druida diga por qué pelea" }),
+    call("request_check", { playerId: speaker, skill: "persuadir", dc: 12, reason: "Que Reina Druida diga por qué pelea" }),
     refusedOpening, say(""),
-    say(`${openingDraft}[[queen]] le responde a [[beto]]: «protejo a quienes viven en el bosque».`),
+    ...(speaker === "tomas" ? [say("[[beto]] se mantiene alerta.")] : []),
+    say(`${openingDraft}${speaker === "tomas" ? "[[beto]] se mantiene alerta. " : ""}${answer}`),
   ]);
   const narrator = new Script([say("las ramas crujen.")]);
   const results: [string, boolean][] = [];
@@ -2269,12 +2272,14 @@ async function sharedOpeningWithSocialReply(openingDraft: string) {
     prompts.push(system);
     return brain.generate(system, messages, tools);
   };
+  const question = "Reina, intento persuadirte: ¿por qué estás peleando?";
   const narration = await new DmAgent({ generate, narrator }, log, d20Campaign, context, d20Ruleset).turn({
-    actions: [facingTheQueen.actions[0], { playerId: "beto", text: "Reina, intento persuadirte: ¿por qué estás peleando?" }],
+    actions: facingTheQueen.actions.map((action) => action.playerId === speaker
+      ? { ...action, text: `${question} ${action.text}` } : action),
   }, (tool, result) => results.push([tool.name, result.ok]));
   assert.deepEqual(results, [["request_check", true], ["start_combat", true], ["improvise", false], ["next_turn", true]]);
   assert.match(JSON.stringify(resolvedRule(log, "check")?.payload), /"success":true/u);
-  assert.match(narration, /Reina Druida le responde a Beto: «protejo a quienes viven en el bosque»/iu);
+  assert.ok(narration.includes(`Reina Druida le responde a ${speaker === "tomas" ? "Tomás" : "Beto"}: «protejo a quienes viven en el bosque»`), narration);
   assert.match(narration, /Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u);
   assert.equal(narration.match(/Tomás no logra llevar a cabo la maniobra\./gu)?.length, 1, narration);
   assert.match(prompts.at(-1) ?? "", /No narres las maniobras rechazadas en la apertura/);

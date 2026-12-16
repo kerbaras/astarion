@@ -779,8 +779,29 @@ export class DmAgent {
     };
     const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
+    const hasOtherOutcome = (id: string) => records.some(({ outcome }) => {
+      switch (outcome.kind) {
+        case "check_resolved":
+        case "dodged":
+          return outcome.actorId === id;
+        case "medicina_revive_resolved":
+          return outcome.check.actorId === id;
+        case "attack_resolved":
+          return outcome.attackerId === id;
+        case "acted":
+        case "moved":
+          return outcome.actor.sheet.id === id;
+        case "item_used":
+        case "skill_used":
+          return outcome.actor.id === id;
+        case "rested":
+          return outcome.character.id === id;
+        default:
+          return false;
+      }
+    });
     const requiredSharedActors = () => recapsOpeningRefusals() && sharedActors
-      ? new Set([...sharedActors].filter((id) => !openingRefusals.has(id))) : sharedActors;
+      ? new Set([...sharedActors].filter((id) => !openingRefusals.has(id) || hasOtherOutcome(id))) : sharedActors;
     const rejections = new Map<string, string>();
     const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
@@ -1074,7 +1095,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           ? { role: "user", text: `Borrador de narración: ${message.reply.text ?? ""}` }
           : message) : context;
       const brainPrompt = recapsOpeningRefusals()
-        ? `${prompt}\nNo narres las maniobras rechazadas en la apertura: la mesa ya anuncia esos rechazos. No hace falta mencionar a esos héroes si no hicieron nada más.`
+        ? `${prompt}\nNo narres las maniobras rechazadas en la apertura: la mesa ya anuncia esos rechazos. Omití a un héroe solo si su única acción fue la maniobra rechazada; narrá sus otros resultados, incluida la respuesta del PNJ tras una prueba social exitosa.`
         : prompt;
       return fallback ?? this.model.generate(brainPrompt, brainContext, []);
     };
