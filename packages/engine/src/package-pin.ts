@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { parseCampaignPackage } from "@astarion/package-schema";
+import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CanonEvent, RunStarted } from "./events.js";
 
-export const CURRENT_RUNTIME_VERSION = 1;
+export const LEGACY_RUNTIME_VERSION = 1;
+export const CURRENT_RUNTIME_VERSION = 2;
 
 export function hashCampaignPackage(campaign: unknown): string {
   const canonical = JSON.stringify(campaign, (_key, value: unknown) => {
@@ -22,5 +23,5 @@ export function verifyPackagePin(run: RunStarted["payload"]) {
 export function resolvePinnedCampaign(header: CanonEvent | undefined) {
   if (header?.type !== "run_started" || header.payload.packageHash === undefined) return;
   verifyPackagePin(header.payload);
-  return parseCampaignPackage(header.payload.campaignPackage);
+  return parseAdventurePackage(header.payload.campaignPackage);
 }

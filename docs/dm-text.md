@@ -236,19 +236,32 @@ Podés fijarlo con `ASTARION_HOST_TOKEN`; si no, el servidor genera uno y solo
 lo muestra en su consola al arrancar. Compartí el ID de la mesa, no ese token.
 Cada jugador guarda su propio token.
 
-Al consultar la mesa, `turnOrder.text` muestra el turno actual, quién sigue
+Para consultar la mesa, enviá el token del asiento como `Authorization: Bearer`.
+Con `ASTARION_GAME_PASSWORD`, `pnpm dm serve` también ofrece la página web en
+loopback y exige esa contraseña en las solicitudes de los jugadores. En el
+navegador, «Recuperar en otra pestaña» crea un enlace de un solo uso que vence
+en cinco minutos. Al usarlo con la contraseña, el enlace transfiere el asiento
+y la pestaña anterior pierde el acceso. No compartas el enlace.
+
+`turnOrder.text` muestra el turno actual, quién sigue
 y el orden de iniciativa, y `rollResults[].text` muestra las tiradas resueltas
 con sus resultados. En cada consulta usá el último `rollCursor` como
-`afterRoll` (inicialmente 0), además del cursor de narración `after`.
+`afterRoll` y `actionCursor` como `afterAction` (inicialmente 0), además del
+cursor de narración `after`. `actions` incluye solo envíos confirmados, y
+`readiness` distingue una conexión reciente de un asiento que ya está listo.
 
-En exploración cada jugador propone una acción. Cuando todos enviaron la suya o
-vence el plazo desde la primera acción, el DM resuelve las acciones recibidas
+En exploración cada jugador propone una acción o elige pasar. Cuando todos
+están listos o vence el plazo desde el primer envío, el DM resuelve las acciones recibidas
 en una sola escena compartida. Si empieza un combate, la escena de exploración
 se resuelve antes de fijar la iniciativa. En combate manda la iniciativa: el DM
 dirige los monstruos y cede los turnos de jugadores que no enviaron una acción a
 tiempo. La partida termina en un
 hito terminal, cuando el grupo queda fuera de combate o si se agotan tantos
 turnos de jugador consecutivos en combate como integrantes tiene la mesa.
+Al vencer el plazo de exploración, la mesa nombra los asientos que no respondieron.
+Para cerrar una sala que todavía no comenzó, el anfitrión puede enviar
+`POST /games/<id>/close` con su token. El cierre conserva el registro para
+consultas autenticadas.
 
 Cada mesa guarda su canon en un archivo `<gameId>.sqlite`. Por defecto se
 guardan en el directorio `<archivo-jsonl>.games` (en el ejemplo,
