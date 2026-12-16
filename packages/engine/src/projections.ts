@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
 import { locationTemplateSchema } from "@astarion/package-schema";
-import { eventSchema } from "./events.js";
 import type { CanonEvent, RunStarted } from "./events.js";
 import { acceptAnswer } from "./dice.js";
 import { draw } from "./rng.js";
@@ -46,7 +45,7 @@ export type Projection = {
   rolls: Map<string, RollRecord>;
 };
 
-function initialState(event: RunStarted): Projection {
+export function initialStateV1(event: RunStarted): Projection {
   const run = event.payload;
   return {
     run,
@@ -85,7 +84,7 @@ export function createLocation(run: Snapshot, slot: Snapshot["slots"][number], i
   return { rng, location: { ...coordinates, ...locationTemplateSchema.parse(value) } };
 }
 
-export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStarted>, ruleset?: Ruleset) {
+export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunStarted>, ruleset?: Ruleset) {
   const { run, world } = state;
   let expectedDraws: Draw[] = [];
   if (event.type !== "location_instantiated" && state.nextSlotIndex !== run.slots.length) {
@@ -298,23 +297,4 @@ export function applyEvent(state: Projection, event: Exclude<CanonEvent, RunStar
   state.nextDrawIndex += expectedDraws.length;
   state.seq = event.seq;
   state.sessions.set(event.sessionId, session);
-}
-
-export function replay(log: readonly unknown[], ruleset?: Ruleset): Projection {
-  const first = eventSchema.parse(log[0]);
-  if (first.type !== "run_started" || first.seq !== 1 || first.rng.length !== 0) {
-    throw new Error("Canon must start with an unrolled run_started event at sequence 1");
-  }
-  const state = initialState(first);
-  for (let i = 1; i < log.length; i++) {
-    const event = eventSchema.parse(log[i]);
-    if (event.type === "run_started" || event.seq !== state.seq + 1) {
-      throw new Error(`Unexpected event or sequence: ${event.type} at ${event.seq}`);
-    }
-    applyEvent(state, event, ruleset);
-  }
-  if (state.nextSlotIndex !== state.run.slots.length) {
-    throw new Error("Canon log is missing procedural locations");
-  }
-  return state;
 }

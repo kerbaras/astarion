@@ -151,6 +151,16 @@ test("the invite page reveals no game data and every browser game endpoint requi
     ["state", 404], ["join", 201], ["join", 201], ["state", 200], ["actions", 401], ["actions", 202],
   ]);
   assert.doesNotMatch(JSON.stringify(audit), new RegExp(`${password}|${hostToken}|${token}`));
+  const waiting = await player("?after=1", password);
+  assert.equal(waiting.status, 200);
+  const view = await waiting.json();
+  assert.equal(view.phase, "waiting");
+  assert.deepEqual(view.submitted, ["hero_1"]);
+  assert.deepEqual(view.eligible, ["hero_1", "hero_2"]);
+  assert.ok(view.deadline > Date.now());
+  assert.equal(view.actionCursor, 1);
+  assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor }]);
+  assert.deepEqual((await (await player("?afterAction=1", password)).json()).actions, []);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
@@ -193,10 +203,11 @@ test("hosted canon replays from SQLite and the same players can continue after r
   await restarted.stop();
 });
 
-for (const [scenario, committed, legacy] of [
+for (const [scenario, committed, legacy, withoutTranscript] of [
   ["resolves both accepted actions before the first canon write", false, false],
   ["does not replay actions after a canon write", true, false],
-  ["recovers a legacy checkpoint at the last narrated sequence", false, true],
+  ["recovers a legacy checkpoint at the last narrated sequence", false, true, true],
+  ["keeps accepted lines from a checkpoint without a transcript after a canon write", true, false, true],
 ] as const) {
   test(`host restart ${scenario}`, async (t) => {
     let unblock!: () => void;
@@ -217,6 +228,7 @@ for (const [scenario, committed, legacy] of [
       { playerId: second.playerId, text: "Voy con Irma." },
     ];
     const before = await game.state();
+    const transcript = actions.map((action) => ({ ...action, afterNarration: before.cursor, afterRoll: before.rollCursor }));
     const crashDir = tempGameDir();
     t.after(() => rmSync(crashDir, { recursive: true, force: true }));
     try {
@@ -228,6 +240,7 @@ for (const [scenario, committed, legacy] of [
       assert.equal(resolving.cursor, before.cursor);
       assert.equal(resolving.rollCursor, before.rollCursor + Number(committed));
       assert.deepEqual(resolving.submitted, actions.map(({ playerId }) => playerId));
+      assert.deepEqual(resolving.actions, transcript);
 
       // Copy the durable state of the stalled host, before graceful shutdown can finish the turn.
       const file = `${game.gameId}.sqlite`;
@@ -238,10 +251,11 @@ for (const [scenario, committed, legacy] of [
       } finally {
         db.close();
       }
-      if (legacy) {
+      if (legacy || withoutTranscript) {
         const older = new DatabaseSync(snapshot);
         try {
-          older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.resolutionStartSeq')");
+          if (legacy) older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.resolutionStartSeq')");
+          if (withoutTranscript) older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.actions')");
         } finally {
           older.close();
         }
@@ -268,9 +282,17 @@ for (const [scenario, committed, legacy] of [
     assert.equal(after.rollCursor, before.rollCursor + 1);
     assert.equal(after.locationId, "southern_dungeon");
     assert.deepEqual(after.submitted, []);
+    assert.equal(after.actionCursor, transcript.length);
+    assert.deepEqual(after.actions, transcript);
     assert.equal(after.narration.length, committed ? 0 : 1);
     if (!committed) assert.equal(after.narration[0].turn, 1);
     await restarted.stop();
+    if (withoutTranscript) {
+      const reopened = await setup(t, { async generate() { throw new Error("Unexpected model call"); } },
+        15_000, undefined, false, crashDir);
+      assert.deepEqual((await reopened.request(path, 200)).actions, transcript);
+      await reopened.stop();
+    }
   });
 }
 
@@ -418,6 +440,7 @@ test("an idle player cannot block an exploration round", async (t) => {
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
   assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor }]);
+  assert.deepEqual(resolved.actions, [{ playerId: active.playerId, text: "Busco huellas.", afterNarration: 1, afterRoll: 7 }]);
 });
 
 for (const scenario of [
@@ -553,6 +576,69 @@ test("shared travel narration rejects repeated previous paragraphs, leaked headi
   assert.doesNotMatch(narration, /dispersando los vapores más densos de la niebla/);
   assert.doesNotMatch(narration, /Resultado de las acciones:/i);
   assert.match(narration, /^Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo/);
+});
+
+test("seed 42: the southern dungeon is reached on arrival and gives the party a way forward", async (t) => {
+  const brainContext: string[] = [];
+  const narratorContext: string[] = [];
+  const { create, audit } = await setup(t, {
+    narrator: {
+      async generate(_system, messages) {
+        if (messages[0].role === "user") narratorContext.push(messages[0].text);
+        return { text: "[[hero_1]] y [[hero_2]] observan." };
+      },
+    },
+    async generate(_system, messages, tools) {
+      const first = messages[0];
+      const { actions } = JSON.parse(first.role === "user" ? first.text : "{}");
+      if (first.role === "user" && messages.length === 1) brainContext.push(first.text);
+      if (tools.length && messages.length === 1 && actions?.[0].text === "Empezamos a caminar hacia el calabozo") {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      if (tools.length && messages.length === 1 && actions?.[0].text === "Ahhhhhh, ok le tiro proyectil arcano a la reina") {
+        return { calls: [{ id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } }] };
+      }
+      return { text: actions ? "[[hero_1]] y [[hero_2]] observan." : "la pelea continúa." };
+    },
+  });
+  const game = await create(2);
+  const matii = await game.join("Matii", "mago");
+  const maskeman = await game.join("Maskeman", "sanador");
+  const initial = await game.state();
+  const round = async (turn: number, mage: string, healer: string) => {
+    await game.act(turn, mage, matii.token);
+    await game.act(turn, healer, maskeman.token);
+    return poll(() => game.state(), (state) => state.turn > turn);
+  };
+
+  const arrival = await round(1, "Empezamos a caminar hacia el calabozo", "Preparo mi cetro y lanzo un conjuro de clarividencia para inspeccionar el área");
+  assert.equal(arrival.locationId, "southern_dungeon");
+  assert.equal(arrival.sceneId, "crossroads");
+  assert.equal(arrival.combat.active, false);
+  assert.match(arrival.exploration ?? "", /Puerta del Musgo.*es el calabozo del sur/i);
+  assert.match(arrival.exploration, /Objetivo: Derrotar a Reina Druida/i);
+  assert.match(arrival.exploration, /Salidas: Encrucijada/i);
+  assert.match(arrival.exploration, /iniciar el combate.*atacar a Reina Druida/i);
+  assert.doesNotMatch(arrival.exploration, /encontrar el calabozo/i);
+  assert.match(initial.exploration, /Objetivo: Encontrar el calabozo del sur.*Salidas: Puerta del Musgo/i);
+  assert.doesNotMatch(initial.exploration, /iniciar el combate/i);
+  const arrivalUpdate = JSON.parse(narratorContext[0]).find(({ tool }: { tool?: string }) => tool === "move_party").result.exploration;
+  assert.equal(arrivalUpdate.location.id, "southern_dungeon");
+  assert.deepEqual(arrivalUpdate.goals.map(({ completed }: { completed: boolean }) => completed), [true, false]);
+
+  const entry = await round(2, "Entro al calabozo", "Hablame reina druida, dime algo");
+  const direction = await round(3, "¿Qué estoy haciendo acá? ¿Cuál es mi misión?", "-Matii, cuidado con el dragon!");
+  assert.equal(direction.locationId, arrival.locationId);
+  assert.equal(entry.exploration, arrival.exploration);
+  assert.equal(direction.exploration, arrival.exploration);
+  assert.equal(direction.combat.active, false);
+  assert.deepEqual(JSON.parse(brainContext[1]).canon.exploration, arrivalUpdate);
+  assert.equal(audit.filter(({ event, name }) => event === "tool" && name === "move_party").length, 1);
+
+  const opening = await round(4, "Ahhhhhh, ok le tiro proyectil arcano a la reina", "Derroto a la reina druida");
+  assert.equal(opening.combat.active, true);
+  assert.equal(opening.exploration, null);
+  assert.ok(audit.some(({ event, name, ok, seq }) => event === "tool" && name === "start_combat" && ok && seq));
 });
 
 test("shared narration keeps hypothetical combat openings about named characters", async (t) => {

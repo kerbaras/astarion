@@ -144,6 +144,11 @@ test("verification catches missing dungeon, fallback narration, and a non-d20 da
   try {
     log.initialize({
       ...campaign, ruleset: { id: "legacy", version: "1" },
+      spine: { ...campaign.spine, acts: campaign.spine.acts.map((act) => ({
+        ...act, chapters: act.chapters.map((chapter) => ({
+          ...chapter, beats: chapter.beats.map((beat) => ({ ...beat, goals: [] })),
+        })),
+      })) },
       world: { ...campaign.world, slots: [], travel: [] },
       npcs: campaign.npcs.map((npc) => ({ ...npc, locationId: "crossroads" })),
     }, 42, context);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import type { AttackOutcome, Combatant, D20Outcome } from "@astarion/engine/rule
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
 import { resolveD20Tool } from "../src/d20.js";
-import { guardNarration } from "../src/guard.js";
+import { guardNarration, leavesCheckUnresolved } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
 import { withActionIntentCheck } from "../src/model.js";
@@ -559,6 +560,42 @@ test("legacy text logs can be replayed but are not silently converted for d20 pl
   } finally {
     log.close();
   }
+});
+
+test("text restore uses the pinned package rather than today's package with the same campaign id", () => {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  try {
+    const pinned = { ...d20Campaign, title: "El Portal Original", toneNotes: ["Un tono antiguo"] };
+    log.initialize(pinned, 42, { sessionId: "texto", actor: "arranque" });
+    const { agent } = startTextSession(log, new Script([]), 42);
+    assert.deepEqual(agent.campaign, pinned);
+  } finally {
+    log.close();
+  }
+});
+
+test("the CLI replays canon-demo recorded before runtime pins without changing canon or its projection", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-legacy-replay-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "legacy.sqlite");
+  const log = new SqliteCanonLog(path);
+  log.close();
+  const db = new DatabaseSync(path);
+  try {
+    const fixture = readFileSync(new URL("../../test/legacy-canon-demo.jsonl", import.meta.url), "utf8");
+    const insert = db.prepare("INSERT INTO canon_events (seq, event_json) VALUES (?, ?)");
+    for (const [index, line] of fixture.trimEnd().split("\n").entries()) insert.run(index + 1, line);
+  } finally {
+    db.close();
+  }
+  const before = readFileSync(path);
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, "replay", "--log", path], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const state = result.stdout.replace(/^\[estado\] /, "");
+  assert.equal(createHash("sha256").update(state).digest("hex"),
+    "1a063537d707dc5263f15e2df00e2aa6b9f556dec76b23ae638952312a5033df");
+  assert.deepEqual(readFileSync(path), before);
 });
 
 test("text play refuses a d20 sim log without appending any text setup events", () => {
@@ -1688,6 +1725,53 @@ function guerrerosAtTheQueen(hpLost = 0, seed = 44) {
   }
   return log;
 }
+
+test("a successful check answers what it tested instead of leaving it unconfirmed", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const reason = "Presionar la baldosa del umbral para ver si cede o hace clic";
+  const model = new Script([
+    call("request_check", { playerId: "tomas", stat: "FUE", dc: 16, reason }),
+    say("[[tomas]] presiona la baldosa con el talón y presta atención. supera la prueba, pero todavía no está confirmado si cedió o hizo clic. la maniobra de [[beto]] queda pendiente de esa respuesta."),
+    say("la baldosa cede bajo el talón de [[tomas]] con un clic seco y la puerta se entreabre. [[beto]] apoya el hombro en la hoja."),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({ actions: [
+    { playerId: "tomas", text: "Presiono la baldosa con el talón a ver si cede o hace clic." },
+    { playerId: "beto", text: "Si la baldosa cede, empujo la puerta." },
+  ] });
+  const check = resolvedRule(log, "check");
+  assert.equal(check?.type, "rule_resolved");
+  assert.equal((check.payload.outcome as { success: boolean }).success, true);
+  assert.doesNotMatch(narration, /confirmad|pendiente/iu);
+  assert.match(narration, /La baldosa cede bajo el talón de Tomás con un clic seco/);
+  assert.match(JSON.stringify(model.prompts.at(-1)!.messages.at(-1)), new RegExp(reason));
+});
+
+test("leavesCheckUnresolved follows the hero across object references and unnamed address", () => {
+  assert.ok(leavesCheckUnresolved("Superás la prueba, pero todavía no está confirmado si cedió.", ["ana"], []));
+  assert.ok(leavesCheckUnresolved("[[jaz]] pisa [[baldosa]]. no está confirmado que haya cedido.", ["jaz"], []));
+  assert.ok(!leavesCheckUnresolved("[[jaz]] la hunde. [[rolo]] empuja [[puerta]], sin confirmar si se abre.", ["jaz"], ["rolo"]));
+  assert.ok(!leavesCheckUnresolved("la baldosa cede con un clic y la puerta se entreabre.", ["jaz"], []));
+  assert.ok(!leavesCheckUnresolved("todavía no se sabe quién dejó estas marcas. [[jaz]] presiona la baldosa y cede.", ["jaz"], []));
+});
+
+test("a failed check in the same round may stay uncertain", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const narration = "la baldosa cede bajo el talón de [[tomas]] con un clic seco. [[beto]] empuja la puerta, pero sin confirmar si el mecanismo la destrabó.";
+  const model = new Script([
+    call("request_check", { playerId: "tomas", stat: "FUE", dc: 16, reason: "Presionar la baldosa del umbral" }),
+    call("request_check", { playerId: "beto", stat: "FUE", dc: 30, reason: "Empujar la puerta" }),
+    say(narration),
+  ]);
+  const text = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({ actions: [
+    { playerId: "tomas", text: "Presiono la baldosa con el talón." },
+    { playerId: "beto", text: "Empujo la puerta." },
+  ] });
+  const checks = log.read().flatMap((event) => event.type === "rule_resolved" && event.payload.action === "check"
+    ? [(event.payload.outcome as { success: boolean }).success]
+    : []);
+  assert.deepEqual(checks, [true, false]);
+  assert.match(text, /Beto empuja la puerta, pero sin confirmar/);
+});
 
 test("a shared round announces a recorded heal before deferred initiative", async () => {
   using log = guerrerosAtTheQueen(5);
@@ -2867,6 +2951,59 @@ test("seed 44: Jaz's spent potion cannot revive Rolo again through improvisation
   assert.ok(!party.find(({ id }) => id === jaz.id)?.abilities.some(({ id }) => id === "pocion_vida"));
 });
 
+for (const text of ["Uso mi última poción de vida en Rolo.", "Le doy la poción de vida a Rolo."]) {
+  test(`a skipped spent-potion request gets a plain refusal: ${text}`, async () => {
+    using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, undefined, true);
+    const hero = characterSheetSchema.parse(log.project().party.get(player.playerId)?.sheet);
+    const rolo = { ...hero, id: "rolo", name: "Rolo", hp: 0, caido: true };
+    log.record({ type: "set_sheet", playerId: rolo.id, sheet: rolo }, context);
+    assert.equal(hero.inventory.consumables.pocion_vida, 0);
+    const brain = new Script([say("una luz verdosa baña la piedra."), say("una luz verdosa baña la piedra.")]);
+    const narrator = new Script([say("la piedra está fría.")]);
+    const narration = await new DmAgent(Object.assign(brain, { narrator }), log, d20Campaign, context, d20Ruleset).turn({
+      ...player, mode: "combate", autoAdvanceCombat: true, manualRolls: true, text,
+    });
+    assert.match(narration, /no te queda ninguna poción de vida/iu);
+    assert.ok(!log.read().some(({ type }) => type === "roll_requested"));
+    assert.equal(characterSheetSchema.parse(log.project().party.get(rolo.id)?.sheet).hp, 0);
+    assert.equal(characterSheetSchema.parse(log.project().party.get(hero.id)?.sheet).hp, hero.hp);
+  });
+}
+
+test("moving and registering an ability do not hide a skipped spent-potion refusal", async () => {
+  using log = queenAtRange("lejos", "cerca", 44, undefined, true);
+  const hero = characterSheetSchema.parse(log.project().party.get(player.playerId)?.sheet);
+  const rolo = { ...hero, id: "rolo", name: "Rolo", zone: "cerca" as const, hp: 0, caido: true };
+  log.record({ type: "set_sheet", playerId: rolo.id, sheet: rolo }, context);
+  assert.equal(hero.inventory.consumables.pocion_vida, 0);
+  const brain = new Script([
+    call("combat_move", { actorId: hero.id, action: "step", targetZone: "cerca" }),
+    call("register_ability", { id: "auxilio", name: "Auxilio", target: "ally", roll: "none", healing: "leve" }),
+    say("una luz verdosa baña la piedra."), say("una luz verdosa baña la piedra."),
+  ]);
+  const narrator = new Script([say("la piedra está fría.")]);
+  const narration = await new DmAgent(Object.assign(brain, { narrator }), log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, manualRolls: true,
+    text: "Me acerco a Rolo y le doy mi poción de vida.",
+  });
+  assert.ok(resolvedRule(log, "move"));
+  assert.ok(resolvedRule(log, "register_preset"));
+  assert.match(narration, /no te queda ninguna poción de vida/iu);
+  assert.ok(!log.read().some(({ type }) => type === "roll_requested"));
+  assert.equal(characterSheetSchema.parse(log.project().party.get(rolo.id)?.sheet).hp, 0);
+});
+
+test("an attack that explicitly saves a spent potion still asks for its attack roll", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, undefined, true);
+  const brain = new Script([call("act", { actorId: player.playerId, abilityId: "atacar", targetId: "queen" })]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, manualRolls: true,
+    text: "Sin usar la poción de vida, ataco a la Reina con la maza.",
+  });
+  assert.doesNotMatch(narration, /no te queda ninguna poción/iu);
+  assert.ok(log.read().some(({ type }) => type === "roll_requested"));
+});
+
 test("a refused Embestida cannot be retried as the same damage and knockdown with a different name", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const model = new Script([
@@ -3019,6 +3156,34 @@ test("seed 42: Matii's /tirar 9 answers the 1d6 + 3 (INT) staff damage roll", as
   const answered = log.read().find((event) => event.type === "roll_answered" && event.seq === (seq ?? 0) + 1);
   assert.ok(answered?.type === "roll_answered");
   assert.deepEqual(answered.payload.answer, { faces: [6] });
+  assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
+});
+
+test("combat-chaotic-vs-coward T7-10: Mili's roll replies are accepted or told why not", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 42, undefined, "mago", undefined, "Mili");
+  const dm = new DmAgent(new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen", stat: "INT" }),
+    say("tu bastón alcanza a la reina."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  assert.match(await turn("Golpeo a la reina con mi bastón."), /roll\(1d20 \+ 3 \(INT\) \+ 1 \(rango\)\)/);
+  const seq = log.read().at(-1)?.seq;
+  assert.equal(await turn("saqué 12 en el dado"),
+    "Para anotar tu tirada usá /tirar: si el dado marcó 12, respondé /tirar 16; "
+    + "si 12 ya incluye el modificador, respondé /tirar 12, o /tirar solo para que tire la mesa.");
+  assert.match(await turn("No sé qué hacer."), /^Tu tirada sigue pendiente\. Mili, tirá ataque: roll\(/);
+  assert.equal(await turn("/tirar 12 + 3"), "Esa tirada no vale para roll(1d20 + 3 (INT) + 1 (rango)): "
+    + "Sumaste +3, pero el modificador es +4. Si el dado marcó 12, respondé /tirar 16, o /tirar solo para que tire la mesa.");
+  assert.match(await turn("/tirar 30"), /: 30 supera el máximo posible \(24\)\. Respondé \/tirar con el total, incluido el modificador \(entre 5 y 24\)/);
+  assert.equal(log.read().at(-1)?.seq, seq);
+  assert.match(await turn("/tirar 12 + 4"), /^Mili, tirá daño: roll\(1d6 \+ 3 \(INT\)\)/);
+  const answered = log.read().find((event) => event.type === "roll_answered");
+  assert.ok(answered?.type === "roll_answered");
+  assert.deepEqual(answered.payload.answer, { faces: [12] });
+  await turn("9");
+  const attack = resolvedRule(log, "attack");
+  assert.equal(attack?.type, "rule_resolved");
+  assert.deepEqual((attack.payload.outcome as AttackOutcome).damageRolls?.faces, [6]);
   assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
 });
 
@@ -3189,4 +3354,100 @@ test("a stunned one-action monster tells players it lost its action instead of e
   });
   assert.equal(narration, "Lobo pierde su acción por el aturdimiento.");
   assert.equal(log.read().filter((event) => event.type === "rule_resolved" && event.payload.action === "attack").length, 0);
+});
+
+test("a multi-action turn with a retreat resolves the in-range spell instead of burning the turn on an out-of-range melee swing", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 42, 60, "mago", undefined, "Mili");
+  const initialMp = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0].mp;
+  const declaration = "Voy a intentar lanzarle un Proyectil Arcano mientras me muevo un poco para atrás y le tiro un bastonazo por las dudas";
+  const model = new Script([
+    { calls: [
+      { id: "move", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+      { id: "melee", name: "act", args: { actorId: "ana", abilityId: "atacar", targetId: "queen" } },
+    ] },
+    call("act", { actorId: "ana", abilityId: "proyectil_arcano", targetId: "queen" }),
+    say("te alejás y disparás el proyectil arcano."),
+  ]);
+  const narrator = new Script([say("el aire vibra con la chispa arcana.")]);
+  const dm = new DmAgent({ generate: model.generate.bind(model), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+  });
+
+  const initialPrompt = JSON.parse((model.prompts[0].messages[0] as { role: "user"; text: string }).text);
+  const abilities = initialPrompt.canon.party[0].abilities as { id: string; name: string; range?: string }[];
+  assert.equal(abilities.find(({ id }) => id === "atacar")?.range, "cuerpo_a_cuerpo");
+  assert.equal(abilities.find(({ id }) => id === "proyectil_arcano")?.range, "lejos");
+
+  const meleeRejection = model.prompts[1].messages.at(-1);
+  assert.equal(meleeRejection?.role, "tool");
+  assert.doesNotMatch(JSON.stringify(meleeRejection.result), /próximo turno/i);
+  assert.match(JSON.stringify(meleeRejection.result), /acción en este turno/i);
+
+  const skillEvent = resolvedRule(log, "use_skill");
+  assert.ok(skillEvent, narration);
+  const after = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party[0];
+  assert.equal(after.zone, "lejos");
+  assert.equal(after.mp, initialMp - 1);
+  assert.match(narration, /Proyectil arcano/i);
+  assert.doesNotMatch(narration, /El golpe no llega hasta ahí/i);
+  assert.doesNotMatch(narration, /próximo turno/i);
+});
+
+test("multi-action intent verification accepts one declared action and ignores a follow-up action-limit rejection", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 42, 60, "mago", undefined, "Mili");
+  const declaration = "Voy a intentar lanzarle un Proyectil Arcano mientras me muevo un poco para atrás y le tiro un bastonazo por las dudas";
+  const verifierSystems: string[] = [];
+  const verifier = withActionIntentCheck({
+    async generate(system, messages) {
+      verifierSystems.push(system);
+      const input = messages[0];
+      assert.equal(input.role, "user");
+      const intent: ActionIntent = JSON.parse(input.text);
+      return say(intent.maneuver.id === "proyectil_arcano" || intent.maneuver.id === "atacar" ? "SI" : "NO");
+    },
+  });
+  const script = new Script([
+    { calls: [
+      { id: "move", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+      { id: "spell", name: "act", args: { actorId: "ana", abilityId: "proyectil_arcano", targetId: "queen" } },
+      { id: "melee", name: "act", args: { actorId: "ana", abilityId: "atacar", targetId: "queen" } },
+    ] },
+    say("retrocedés y lanzás el proyectil."),
+  ]);
+  const narrator = new Script([say("el destello arcano cruza la bóveda.")]);
+  const model = Object.assign(script, {
+    narrator,
+    verifyActionIntent: verifier.verifyActionIntent?.bind(verifier),
+  });
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: declaration,
+  });
+
+  assert.ok(verifierSystems.length >= 1);
+  assert.match(verifierSystems[0], /más de una acción/i);
+  assert.ok(resolvedRule(log, "use_skill"));
+  assert.match(narration, /Proyectil arcano/i);
+  assert.doesNotMatch(narration, /No lográs llevar a cabo la maniobra/i);
+  assert.doesNotMatch(narration, /El golpe no llega hasta ahí/i);
+});
+
+test("register_ability does not erase an earlier failed combat action refusal", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 42, 60, "mago", undefined, "Mili");
+  const model = new Script([
+    { calls: [
+      { id: "move", name: "combat_move", args: { actorId: "ana", action: "step", targetZone: "lejos" } },
+      { id: "melee", name: "act", args: { actorId: "ana", abilityId: "atacar", targetId: "queen" } },
+    ] },
+    call("register_ability", torch),
+    say("te alejás sin atacar."),
+    say("no llega el golpe."),
+  ]);
+  const narrator = new Script([say("el aire queda quieto.")]);
+  const dm = new DmAgent({ generate: model.generate.bind(model), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Retrocedo y le tiro un bastonazo a la Reina Druida.",
+  });
+
+  assert.match(narration, /El golpe no llega hasta ahí/i);
 });
