@@ -9,7 +9,7 @@ import { useShake } from "../hooks/useShake";
 import { BottomSheet } from "./BottomSheet";
 import { DieGlyph } from "./Die";
 import { MODE_INFO } from "./glossary";
-import { rollFormula, rollMath } from "./rolls";
+import { modeNote, rollFormula, rollMath } from "./rolls";
 
 const TUMBLE_MS = 900;
 const FLICKER_MS = 70;
@@ -186,7 +186,10 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
             </span>
           </>
         ) : result ? (
-          <span className="tray-hint">Tocá el dado para tirar de nuevo</span>
+          <>
+            <span className="visually-hidden">Sacaste {natural}.</span>
+            <span className="tray-hint">{modeNote(result) ?? "Tocá el dado para tirar de nuevo"}</span>
+          </>
         ) : twoDice ? (
           <span className="tray-hint">{MODE_INFO[mode as "ventaja" | "desventaja"]}</span>
         ) : (
