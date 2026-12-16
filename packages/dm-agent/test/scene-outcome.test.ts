@@ -260,6 +260,11 @@ test("an already narrated choice list does not silence a new Director spotlight"
   const draft = goodDraft(outcome);
   assert.match(checkNarration(outcome, { ...draft, invitation: "¿Qué hacen ahora?" }).join(" "), /Dirigí la invitación a Bea/);
   assert.deepEqual(checkNarration(outcome, { ...draft, invitation: "Bea, ¿qué hacés?" }), []);
+
+  const namedWithDigit = { ...outcome, invitation: { ...outcome.invitation!, addressedTo: "Bea2" } };
+  assert.deepEqual(checkNarration(namedWithDigit, { ...draft, invitation: "bea2, ¿qué hacés?" }), []);
+  assert.match(checkNarration(namedWithDigit, { ...draft, invitation: "Bea2, ¿qué hacés con 5 llaves?" }).join(" "),
+    /invitation: sin cifras fuera de los resultados/);
 });
 
 test("outcome check rejects missing, reordered, invented-number, invented-dialogue and hidden-name drafts", (t) => {

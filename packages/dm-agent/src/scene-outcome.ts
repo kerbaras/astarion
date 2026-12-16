@@ -986,7 +986,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     problems.push(`Dirigí la invitación a ${addressedTo} por su nombre`);
   }
   for (const [label, text] of [["ambience", draft.ambience?.text], ["callback", draft.callback?.text], ["invitation", draft.invitation]] as const) {
-    if (text && !(label === "callback" && callback?.settled) && numbersIn(text).length) problems.push(`${label}: sin cifras fuera de los resultados`);
+    const prose = label === "invitation" && addressedTo
+      ? text?.toLowerCase().replace(addressedTo.toLowerCase(), "") : text;
+    if (prose && !(label === "callback" && callback?.settled) && numbersIn(prose).length) problems.push(`${label}: sin cifras fuera de los resultados`);
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
   }
   const allTexts = [draft.ambience?.text, ...draft.beats.map(({ text }) => text), draft.callback?.text, draft.invitation].filter((t): t is string => Boolean(t));
