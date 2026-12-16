@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
-import { DmTracer } from "./observability.js";
+import { DmTracer, redact } from "./observability.js";
 import type { TurnTrace } from "./observability.js";
 
 function privateOrigin(value?: string): string | undefined {
@@ -17,10 +17,11 @@ function privateOrigin(value?: string): string | undefined {
 }
 
 function ingestionBatch(turn: TurnTrace) {
-  const traceId = randomUUID();
-  const rootId = randomUUID();
+  const traceId = turn.id ?? randomUUID();
+  const rootId = turn.id ? `${traceId}-root` : randomUUID();
   const time = (millis: number) => new Date(millis).toISOString();
-  const event = (type: string, body: object) => ({ type, id: randomUUID(), timestamp: time(turn.end), body });
+  const timestamp = time(Date.now());
+  const event = (type: string, body: object) => ({ type, id: randomUUID(), timestamp, body });
   const observation = ({ name, start, end, input, output, failed }: TurnTrace["observations"][number] | TurnTrace) => ({
     traceId, name, startTime: time(start), endTime: time(end), input, output, ...(failed && { level: "ERROR" }),
   });
@@ -30,7 +31,8 @@ function ingestionBatch(turn: TurnTrace) {
     }),
     event("span-create", { ...observation(turn), id: rootId }),
     ...turn.observations.map((step, index) => {
-      const common = { ...observation(step), id: randomUUID(), parentObservationId: rootId };
+      const id = turn.id ? `${traceId}-step-${index + 1}` : randomUUID();
+      const common = { ...observation(step), id, parentObservationId: rootId };
       if (step.kind === "tool") {
         return event("span-create", { ...common, metadata: { step: index + 1, callId: step.callId } });
       }
@@ -48,38 +50,51 @@ function ingestionBatch(turn: TurnTrace) {
   ];
 }
 
-export function configureLangfuse(
-  env: NodeJS.ProcessEnv = process.env, warn: (message: string) => void = console.warn,
-): DmTracer | undefined {
+export function langfuseExporter(env: NodeJS.ProcessEnv = process.env) {
   const { LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY } = env;
   if (LANGFUSE_HOST === undefined && LANGFUSE_PUBLIC_KEY === undefined && LANGFUSE_SECRET_KEY === undefined) return;
   const origin = privateOrigin(LANGFUSE_HOST);
   if (!origin || !LANGFUSE_PUBLIC_KEY?.trim() || !LANGFUSE_SECRET_KEY?.trim()) {
-    warn("Langfuse disabled: set LANGFUSE_HOST to a loopback origin, Tailscale IPv4 origin, or private service name and set both project keys.");
-    return;
+    throw new Error("Set LANGFUSE_HOST to a loopback origin, Tailscale IPv4 origin, or private service name and set both project keys.");
   }
   const secrets = Object.entries(env)
     .flatMap(([name, value]) => /(?:_API_KEY|_SECRET_KEY|_PUBLIC_KEY|_TOKEN|_PASSWORD)$/.test(name) && value ? [value] : [])
     .sort((a, b) => b.length - a.length);
   const authorization = `Basic ${Buffer.from(`${LANGFUSE_PUBLIC_KEY}:${LANGFUSE_SECRET_KEY}`).toString("base64")}`;
+  return async (turn: TurnTrace) => {
+    const response = await fetch(`${origin}/api/public/ingestion`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(3000),
+      headers: { "content-type": "application/json", authorization },
+      body: JSON.stringify({ batch: ingestionBatch(redact(turn, secrets)) }),
+    });
+    if (response.status === 207) {
+      const { errors } = await response.json() as { errors?: unknown[] };
+      if (errors?.length) throw new Error("Langfuse rejected ingestion events.");
+    } else {
+      await response.body?.cancel();
+      if (!response.ok) throw new Error(`Langfuse ingestion failed (HTTP ${response.status}).`);
+    }
+  };
+}
+
+export function configureLangfuse(
+  env: NodeJS.ProcessEnv = process.env, warn: (message: string) => void = console.warn,
+): DmTracer | undefined {
+  let exportTurn;
+  try {
+    exportTurn = langfuseExporter(env);
+  } catch {
+    warn("Langfuse disabled: set LANGFUSE_HOST to a loopback origin, Tailscale IPv4 origin, or private service name and set both project keys.");
+    return;
+  }
+  if (!exportTurn) return;
   let warned = false;
   return new DmTracer(async (turn) => {
     try {
-      const response = await fetch(`${origin}/api/public/ingestion`, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(3000),
-        headers: { "content-type": "application/json", authorization },
-        body: JSON.stringify({ batch: ingestionBatch(turn) }),
-      });
-      if (response.status === 207) {
-        const { errors } = await response.json() as { errors?: unknown[] };
-        if (errors?.length) throw new Error("Ingestion rejected");
-      } else {
-        await response.body?.cancel();
-        if (!response.ok) throw new Error("Ingestion failed");
-      }
+      await exportTurn(turn);
     } catch {
       if (!warned) warn("Langfuse export failed; the game continues without this trace.");
       warned = true;
     }
-  }, secrets);
+  });
 }
