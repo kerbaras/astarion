@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { CURRENT_RUNTIME_VERSION, inspirationBalance, LEGACY_RUNTIME_VERSION, projectScene, replay, resumeRule } from "@astarion/engine";
 import type { CanonEvent, Command } from "@astarion/engine";
 import { createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
-import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { advanceCombat, openEncounter } from "../src/combat-driver.js";
@@ -1427,10 +1427,15 @@ test("same-band positioning beside an ally spends movement before an out-of-rang
   assert.equal(rules("act").length, 0);
 });
 
-function engagedAtCerca(t: TestContext) {
+function positionedCombat(t: TestContext, {
+  zone = "cerca", allyZone = "cerca", engaged = true,
+}: { zone?: ZoneId; allyZone?: ZoneId; engaged?: boolean } = {}) {
   const table = combatTable(t);
   const { store, ctx, state } = table;
   const record = (command: Command) => store.record(command, ctx);
+  for (const [id, name, band] of [["ana", "Ana", zone], ["bea", "Bea", allyZone]] as const) {
+    record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: band } });
+  }
   const guard = createMonster("E", { id: "guard", name: "Sereno", zone: "cuerpo_a_cuerpo" });
   record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
     { id: "ana", isPlayer: true, agi: 1 }, { id: "bea", isPlayer: true, agi: 1 },
@@ -1439,19 +1444,20 @@ function engagedAtCerca(t: TestContext) {
   record({ type: "start_combat", order: [{ id: "guard", initiative: 20 }, { id: "ana", initiative: 15 }, { id: "bea", initiative: 10 }] });
   record({ type: "next_turn" });
   record({ type: "resolve_rule", action: "start_turn", args: { actorId: "guard" } });
-  record({ type: "move_local", sceneId: "yard", actorId: "guard", action: "step",
+  if (engaged) record({ type: "move_local", sceneId: "yard", actorId: "guard", action: "step",
     targetZone: "cuerpo_a_cuerpo", targetId: "ana", cause: { sourceId: "guard" } });
   record({ type: "next_turn" });
   record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
   const fight = () => state().sceneWorld!.actions.get(ctx.sessionId)!;
-  assert.equal(fight().engagements.get("guard"), "ana");
-  assert.equal(fight().positions.get("ana") ?? state().party.get("ana")?.sheet.zone, "cerca");
-  assert.equal(fight().positions.get("bea") ?? state().party.get("bea")?.sheet.zone, "cerca");
-  return { ...table, fight };
+  const position = (id: string) => fight().positions.get(id) ?? state().party.get(id)?.sheet.zone;
+  assert.equal(fight().engagements.get("guard"), engaged ? "ana" : undefined);
+  assert.equal(position("ana"), zone);
+  assert.equal(position("bea"), allyZone);
+  return { ...table, fight, position };
 }
 
 test("retreating beside an ally at Cerca breaks an existing melee engagement without Huir", (t) => {
-  const { play, fight, combat } = engagedAtCerca(t);
+  const { play, fight, combat } = positionedCombat(t);
   const execution = play("ana", { kind: "move_local", moveAction: "disengage", targetId: "bea" }, "Retrocedo junto a Bea");
   assert.equal(execution.results[0].status, "applied");
   assert.equal(fight().engagements.has("guard"), false);
@@ -1461,7 +1467,7 @@ test("retreating beside an ally at Cerca breaks an existing melee engagement wit
 });
 
 test("stepping beside an ally at Cerca without retreating preserves an engaged melee attack", (t) => {
-  const { store, ctx, state, rules } = engagedAtCerca(t);
+  const { store, ctx, state, rules } = positionedCombat(t);
   const sequence = state().seq;
   const execution = executeTurnPlan({
     runId: ctx.sessionId, turn: 1, sequence,
@@ -1476,6 +1482,83 @@ test("stepping beside an ally at Cerca without retreating preserves an engaged m
   const heroMoves = store.read().filter((event) =>
     event.seq > sequence && event.type === "local_moved" && event.payload.actorId === "ana");
   assert.equal(heroMoves.length, 1);
+});
+
+test("destinationless retreat moves one band outward, breaks melee, and holds at Lejos", (t) => {
+  for (const [zone, engaged, expected] of [
+    ["cuerpo_a_cuerpo", true, "cerca"], ["cuerpo_a_cuerpo", false, "cerca"],
+    ["cerca", true, "lejos"], ["cerca", false, "lejos"], ["lejos", false, "lejos"],
+  ] as const) {
+    const { play, fight, position, combat } = positionedCombat(t, { zone, engaged });
+    const [result] = play("ana", { kind: "move_local", moveAction: "disengage" }, "Retrocedo").results;
+    assert.equal(result.status, "applied", JSON.stringify({ zone, engaged, result }));
+    assert.equal(position("ana"), expected, JSON.stringify({ zone, engaged }));
+    assert.equal(fight().engagements.size, 0);
+    assert.equal(fight().moved, zone !== expected);
+    assert.equal(result.eventSeqs.length, zone === expected ? 0 : 1);
+    assert.equal(combat()?.actor, "ana");
+  }
+});
+
+test("a retreat toward an ally cannot move inward, but can reposition beside an ally in the same band", (t) => {
+  const inward = positionedCombat(t, { zone: "lejos", engaged: false });
+  const [blocked] = inward.play("ana", { kind: "move_local", moveAction: "disengage", targetId: "bea" },
+    "Retrocedo junto a Bea").results;
+  assert.equal(blocked.status, "rejected");
+  assert.equal(inward.position("ana"), "lejos");
+  assert.equal(inward.fight().moved, false);
+
+  const lateral = positionedCombat(t, { engaged: false });
+  const [stepped] = lateral.play("ana", { kind: "move_local", moveAction: "disengage", targetId: "bea" },
+    "Retrocedo junto a Bea").results;
+  assert.equal(stepped.status, "applied");
+  assert.equal(lateral.position("ana"), "cerca");
+  assert.equal(lateral.fight().moved, true);
+
+  const outward = positionedCombat(t, { allyZone: "lejos" });
+  const [retreated] = outward.play("ana", { kind: "move_local", moveAction: "disengage", targetId: "bea" },
+    "Retrocedo junto a Bea").results;
+  assert.equal(retreated.status, "applied");
+  assert.equal(outward.position("ana"), "lejos");
+  assert.equal(outward.fight().engagements.size, 0);
+});
+
+test("holding at Lejos does not spend the plan's movement", (t) => {
+  const { store, ctx, state, fight, position } = positionedCombat(t, { zone: "lejos", engaged: false });
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: "ana", text: "Retrocedo; si ya no hay lugar, me acerco a Bea" }],
+    intents: [
+      { id: "retreat", actor: "ana", kind: "move_local", moveAction: "disengage", span: "Retrocedo" },
+      { id: "step", actor: "ana", kind: "move_local", targetId: "bea", span: "me acerco a Bea", dependsOn: ["retreat"] },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  assert.deepEqual(execution.results.map(({ eventSeqs }) => eventSeqs.length), [0, 1]);
+  assert.equal(position("ana"), "cerca");
+  assert.equal(fight().moved, true);
+});
+
+test("approach steps resolve relative to the anchor without engaging; explicit engage makes contact", (t) => {
+  for (const [zone, targetId, allyZone, expected] of [
+    ["lejos", "guard", "cerca", "cerca"],
+    ["cerca", "guard", "cerca", "cuerpo_a_cuerpo"],
+    ["cuerpo_a_cuerpo", "guard", "cerca", "cuerpo_a_cuerpo"],
+    ["cuerpo_a_cuerpo", "bea", "lejos", "cerca"],
+  ] as const) {
+    const { play, fight, position } = positionedCombat(t, { zone, allyZone, engaged: false });
+    const [result] = play("ana", { kind: "move_local", targetId }, "Me acerco").results;
+    assert.equal(result.status, "applied");
+    assert.equal(position("ana"), expected);
+    assert.equal(fight().engagements.size, 0);
+    assert.equal(fight().moved, true);
+  }
+  const explicit = positionedCombat(t, { engaged: false });
+  const [result] = explicit.play("ana", { kind: "move_local", moveAction: "engage", targetId: "guard" },
+    "Me trabo cuerpo a cuerpo con el Sereno").results;
+  assert.equal(result.status, "applied");
+  assert.equal(explicit.position("ana"), "cuerpo_a_cuerpo");
+  assert.equal(explicit.fight().engagements.get("ana"), "guard");
 });
 
 test("a step toward a distant enemy moves one band without engaging", (t) => {

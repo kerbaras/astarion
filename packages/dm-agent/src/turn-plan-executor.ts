@@ -371,6 +371,8 @@ export function executeTurnPlan(
   const initialState = replay(store.read(), d20Ruleset);
   const actionSpent = new Set<string>();
   const movementUsed = new Set<string>();
+  const spendsMovement = (result: IntentResult) => result.kind === "move_local" &&
+    (result.eventSeqs.length > 0 || plan.intents.find(({ id }) => id === result.intentId)?.moveAction !== "disengage");
   const helpSeqByTarget = new Map<string, number[]>();
   const combatHelperByTarget = new Map<string, string>();
   const answeredQueries = new Set<string>();
@@ -384,7 +386,7 @@ export function executeTurnPlan(
   }
   for (const r of results) {
     if (r.status === "applied" || r.status === "awaiting_roll") {
-      if (r.kind === "move_local") movementUsed.add(r.actor);
+      if (spendsMovement(r)) movementUsed.add(r.actor);
       if (r.spentAction) actionSpent.add(r.actor);
     }
     const help = r.kind === "help" && r.status === "applied" && r.eventSeqs.length
@@ -512,7 +514,7 @@ export function executeTurnPlan(
     resultsById.set(intent.id, outcome.result);
 
     if (outcome.result.status === "applied" || outcome.result.status === "awaiting_roll") {
-      if (intent.kind === "move_local") movementUsed.add(intent.actor);
+      if (spendsMovement(outcome.result)) movementUsed.add(intent.actor);
       if (outcome.result.spentAction) actionSpent.add(intent.actor);
     }
 
@@ -782,23 +784,33 @@ function adjudicateIntent(
             return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId) };
           }
           const currentZone = scene.positions.get(intent.actor) ?? actor.sheet.zone;
+          const currentRank = ZONE_ORDER[currentZone];
           const anchorZone = target && (scene.positions.get(target.sheet.id) ?? target.sheet.zone);
-          const nextBand = anchorZone === undefined ? (disengage ? "cerca" : currentZone)
-            : ZONES[ZONE_ORDER[currentZone] + Math.sign(ZONE_ORDER[anchorZone] - ZONE_ORDER[currentZone])];
+          const nextBand = anchorZone !== undefined ? ZONES[currentRank + Math.sign(ZONE_ORDER[anchorZone] - currentRank)]
+            : disengage ? ZONES[Math.min(currentRank + 1, ZONE_ORDER.lejos)] : currentZone;
           const committed = recordIdempotent.previous(intent.id, "move-local");
           const step = committed?.type === "local_moved" && committed.payload.action === "step" ? committed.payload : undefined;
           const targetZone = step?.targetZone ?? (engage ? "cuerpo_a_cuerpo" : intent.zone ?? nextBand);
-          const sameBand = !committed && action === "step" && targetZone === currentZone;
-          if (sameBand && target && actor.sheet.conditions.some(({ kind }) => kind === "derribado" || kind === "aturdido")) {
+          const sameBand = !committed && targetZone === currentZone;
+          const sameBandStep = sameBand && action === "step";
+          const sameBandRetreat = sameBand && disengage;
+          const engagements = sameBandRetreat ? state.sceneWorld?.actions.get(sessionId)?.engagements : undefined;
+          const engaged = engagements && (engagements.has(intent.actor) || [...engagements.values()].includes(intent.actor));
+          if (!committed && disengage && ZONE_ORDER[targetZone] < currentRank) {
+            return { result: reject(intent, "rule_rejected", "No podés retroceder hacia una zona más cercana.", state, sessionId) };
+          }
+          const holdingAtRange = sameBandRetreat && currentZone === "lejos" && !engaged;
+          const sameBandPositioning = (sameBandStep && target) || sameBandRetreat;
+          if (sameBandPositioning && actor.sheet.conditions.some(({ kind }) => kind === "derribado" || kind === "aturdido")) {
             return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
           }
-          if (sameBand && target && combat && combat.actor !== intent.actor) {
+          if (sameBandPositioning && combat && combat.actor !== intent.actor) {
             return { result: reject(intent, "invalid_timing", "No es su turno de moverse.", state, sessionId) };
           }
-          if (sameBand && inCombat && !target) {
+          if (sameBandStep && inCombat && !target) {
             return { result: reject(intent, "rule_rejected", "Elegí otra posición.", state, sessionId) };
           }
-          if (sameBand && !inCombat) {
+          if ((sameBandStep && !inCombat) || holdingAtRange) {
             return {
               result: {
                 intentId: intent.id,
@@ -806,14 +818,16 @@ function adjudicateIntent(
                 actor: intent.actor,
                 status: "applied",
                 eventSeqs: [],
-                summary: target ? `${actor.sheet.name} se coloca ${target.actorKind === actor.actorKind ? "junto a" : "en dirección a"} ${target.sheet.name}.`
+                summary: holdingAtRange ? `${actor.sheet.name} se mantiene a distancia.`
+                  : target ? `${actor.sheet.name} se coloca ${target.actorKind === actor.actorKind ? "junto a" : "en dirección a"} ${target.sheet.name}.`
                   : `${actor.sheet.name} se mueve por el lugar.`,
                 spentAction: false,
               },
             };
           }
           const engagementTarget = step ? step.targetId : engage ? target?.sheet.id : undefined;
-          const reposition = step ? step.reposition : sameBand && inCombat;
+          const reposition = step ? step.reposition
+            : inCombat && (sameBandStep || (sameBandRetreat && currentZone === "cerca" && target && !engaged));
           const command: Command = action === "stand_up"
             ? {
               type: "move_local",
@@ -840,10 +854,13 @@ function adjudicateIntent(
               actor: intent.actor,
               status: "applied",
               eventSeqs: [event.seq],
-              summary: action !== "stand_up" && target
-                ? `${actor.sheet.name} ${engagementTarget ? "se traba cuerpo a cuerpo con" : target.actorKind === actor.actorKind && targetZone === anchorZone
+              summary: disengage
+                ? `${actor.sheet.name} ${target?.actorKind === actor.actorKind && targetZone === anchorZone
+                  ? `retrocede junto a ${target.sheet.name}` : "retrocede un tramo"}.`
+                : action !== "stand_up" && target
+                  ? `${actor.sheet.name} ${engagementTarget ? "se traba cuerpo a cuerpo con" : target.actorKind === actor.actorKind && targetZone === anchorZone
                   ? "se coloca junto a" : reposition ? "se coloca en dirección a" : "avanza un tramo hacia"} ${target.sheet.name}.`
-                : undefined,
+                  : undefined,
               spentAction: false,
             },
           };
