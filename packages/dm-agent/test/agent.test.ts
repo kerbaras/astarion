@@ -414,6 +414,47 @@ test("a solo combat opening preserves the recorded arrival and exploration prose
   assert.equal(narration, "Llegás a Puerta del Musgo. Avanzás entre las raíces húmedas. La reina te observa en silencio.");
 });
 
+test("Social seed 43: circling Bóveda de Raíces doesn't send the party to Encrucijada and back", async () => {
+  using log = disposableD20Log();
+  const script = new Script([
+    call("move_party", { locationId: "crossroads" }),
+    say("[[ana]] se mantiene alerta."),
+    call("move_party", { locationId: "southern_dungeon" }),
+    say("[[ana]] observa la pared."),
+    call("move_party", { locationId: "crossroads" }),
+    say("[[ana]] guía al grupo de vuelta a [[crossroads]]."),
+  ]);
+  const checked: object[] = [];
+  const model = withActionIntentCheck({
+    generate(system, messages, tools) {
+      if (system.startsWith("Comprobá si el grupo pidió viajar")) {
+        const message = messages[0];
+        assert.equal(message.role, "user");
+        checked.push(JSON.parse(message.text));
+        return Promise.resolve(say(checked.length === 1 ? "NO" : "SI"));
+      }
+      return script.generate(system, messages, tools);
+    },
+  });
+  const { agent, playerId } = startTextSession(log, model, 43);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, agent.context);
+  assert.equal(log.project().world.locations.get("southern_dungeon")?.name, "Bóveda de Raíces");
+  const before = log.read().length;
+  const jaz = "Si nadie sale, yo me sumo a la idea de Inés de rodear la Bóveda de Raíces, capaz encontramos algo más accesible por el otro lado. ¿Les parece si vamos todos juntos hacia el norte para darle la vuelta?";
+  await agent.turn({ actions: [{ playerId, text: jaz }] });
+  await agent.turn({ actions: [{ playerId, text: "Vamos en silencio por el flanco norte de la bóveda." }] });
+  assert.deepEqual(log.read().slice(before).filter(({ type }) => type === "party_moved"), []);
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
+  await agent.turn({ actions: [{ playerId, text: "Volvamos todos a Encrucijada." }] });
+  assert.equal(log.project().world.partyLocationId, "crossroads");
+  assert.deepEqual(checked, [
+    { from: { id: "southern_dungeon", name: "Bóveda de Raíces", x: 0, y: -8 },
+      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, declarations: [jaz] },
+    { from: { id: "southern_dungeon", name: "Bóveda de Raíces", x: 0, y: -8 },
+      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, declarations: ["Volvamos todos a Encrucijada."] },
+  ]);
+});
+
 test("the DM cannot append canon after solo defeat, even within the same tool reply", async () => {
   using log = disposableD20Log();
   const model = new Script([]);

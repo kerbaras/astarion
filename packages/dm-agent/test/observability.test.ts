@@ -69,6 +69,12 @@ test("Langfuse exports the turn, model iterations and tool span without changing
       uploaded(JSON.parse(String(options.body)));
       return Response.json({ errors: [] }, { status: 207 });
     }
+    const payload = JSON.parse(String(options.body));
+    if (payload.messages[0].content.startsWith("Comprobá si el grupo pidió viajar")) {
+      return Response.json({ choices: [{ message: { content: "SI" } }], usage: {
+        prompt_tokens: 42, completion_tokens: 6, cost: 0,
+      } });
+    }
     const toolCall = url.includes("openrouter.ai") && brainCalls++ % 2 === 0;
     const message = toolCall ? { content: null, tool_calls: [
       { id: "travel", type: "function", function: { name: "move_party", arguments: '{"locationId":"southern_dungeon"}' } },
@@ -97,16 +103,16 @@ test("Langfuse exports the turn, model iterations and tool span without changing
   const { batch } = await exportComplete;
   assert.equal(ingestions, 1);
   assert.deepEqual(batch.map(({ type }) => type),
-    ["trace-create", "span-create", "generation-create", "span-create", "generation-create", "generation-create"]);
-  const [turn, root, brain, tool, iteration, terra] = batch.map(({ body }) => body);
+    ["trace-create", "span-create", "generation-create", "generation-create", "span-create", "generation-create", "generation-create"]);
+  const [turn, root, brain, verification, tool, iteration, terra] = batch.map(({ body }) => body);
   assert.equal(turn.name, "dm.turn");
   assert.equal(turn.output, baseline.narration);
   assert.deepEqual(turn.metadata, {
-    provider: "OpenRouter", model: "openai/gpt-6.1-sol", llmRounds: 3, brainRounds: 2,
-    pricedCalls: 3, totalCostUsd: 0.0010606,
+    provider: "OpenRouter", model: "openai/gpt-6.1-sol", llmRounds: 4, brainRounds: 2,
+    pricedCalls: 4, totalCostUsd: 0.0010606,
   });
   assert.equal(root.traceId, turn.id);
-  for (const child of [brain, tool, iteration, terra]) {
+  for (const child of [brain, verification, tool, iteration, terra]) {
     assert.equal(child.parentObservationId, root.id);
     assert.ok(Date.parse(child.startTime) <= Date.parse(child.endTime));
   }
@@ -119,6 +125,8 @@ test("Langfuse exports the turn, model iterations and tool span without changing
   assert.equal(brain.metadata.costSource, "provider");
   assert.deepEqual(brain.costDetails, { total: 0.001 });
   assert.equal(brain.output.tool_calls[0].id, "travel");
+  assert.equal(verification.name, "travel-intent");
+  assert.deepEqual(verification.metadata.tools, []);
   assert.equal(tool.name, "move_party");
   assert.equal(tool.metadata.callId, "travel");
   assert.equal(tool.output.event.type, "party_moved");
