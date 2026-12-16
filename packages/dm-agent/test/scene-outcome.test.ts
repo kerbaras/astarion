@@ -2072,6 +2072,30 @@ test("a clarification reply with trailing text selects the matching reading and 
   assert.deepEqual(clar?.selectedIntent, firstIntent);
 });
 
+test("a clarification reply by option label can resolve the original action", async (t) => {
+  const originalText = "Le pregunto cómo abrir la reja.";
+  const intent = { id: "ask", kind: "talk", actor: "hero_1", span: originalText, npcId: "herbalist",
+    dialogueKind: "answer", clueId: "latch" };
+  const table = hostedBeats(t, ({ inputs }) => ({
+    consumedInputIds: inputs.map(({ id }) => id),
+    ...(inputs[0].text === originalText ? { intents: [], clarification: {
+      seat: "hero_1", question: "¿A quién le preguntás?",
+      options: [{ label: "A Ilse", intent }, { label: "Al Sereno", intent: {
+        ...intent, id: "ask_guard", npcId: "guard", dialogueKind: "agenda", clueId: undefined,
+      } }],
+    } } : { intents: [intent] }),
+  }), 1);
+  const ana = table.join("Ana");
+  table.action(ana, "ask", originalText);
+  await table.until(({ turn }) => turn === 2);
+  table.action(ana, "choice", "A Ilse");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.seen.length, 2);
+  assert.equal(table.seen[1].inputs[0].clarification?.originalText, originalText);
+  assert.equal(table.seen[1].inputs[0].clarification?.selectedReading, undefined);
+  assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 2 && text.includes("Bajo el musgo hay un pestillo")));
+});
+
 test("check-gated feature transitions are rejected as direct clarification actions and omitted from move_local observation", async (t) => {
   const { store, ctx } = setup(t, checkKit());
   const events = store.read();

@@ -1039,14 +1039,11 @@ function intentSourceProblem(
     const actorInputs = inputs.filter(({ seat }) => seat === actor);
     const words = declarationWords(span);
     const cited = actorInputs.filter(({ text }) => words && ` ${declarationWords(text)} `.includes(` ${words} `));
-    const selected = clarification?.seat === actor && actorInputs.some(({ text }) => {
-      const choice = clarificationContext(clarification, text).selectedIntent;
-      return choice?.kind === kind && choice.span === span;
-    });
-    if (!cited.length && !selected) {
+    const replyingToClarification = clarification?.seat === actor && actorInputs.length > 0;
+    if (!cited.length && !replyingToClarification) {
       return `El intent de ${actor} («${span}») no cita su declaración en los mensajes consumidos de este beat.`;
     }
-    if (kind === "travel" && !selected && cited.every(({ text }) => isTravelCheer(text))) {
+    if (kind === "travel" && cited.length && cited.every(({ text }) => isTravelCheer(text))) {
       return `«${span}» no declara un viaje de ${actor}. Consumí el mensaje sin intent travel.`;
     }
   }
