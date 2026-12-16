@@ -876,7 +876,7 @@ export class MultiplayerGame {
     this.#passed.clear();
     if (journal.inboxInputs?.length) {
       const chosen = journal.plan?.consumedInputIds;
-      const consumed = new Set(journal.inboxInputs.map(({ id }) => id).filter((id) => !chosen?.length || chosen.includes(id)));
+      const consumed = new Set(journal.inboxInputs.map(({ id }) => id).filter((id) => chosen === undefined || chosen.includes(id)));
       this.#inbox = this.#inbox.filter(({ id }) => !consumed.has(id));
     }
     if (this.#phase === "waiting" && !view.combat.active && this.#inbox.length) {
@@ -1116,7 +1116,7 @@ export class MultiplayerGame {
         clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
       });
       if (plan.decision === "wait" && !mustAdvance && journal.inboxInputs?.length && !journal.inputs.length) return "held";
-      if (plan.consumedInputIds?.length && journal.inboxInputs?.length) {
+      if (plan.consumedInputIds !== undefined && journal.inboxInputs?.length) {
         const consumed = new Set(plan.consumedInputIds);
         plan.inputs = plan.inputs.filter(({ id }) => id === undefined || consumed.has(id));
       }

@@ -1142,6 +1142,34 @@ test("hosted runtime 2 groups multiple messages in order and leaves unchosen and
   assert.deepEqual(table.state().submitted, []);
 });
 
+test("an explicit empty selection applies no inputs and preserves every message for the next beat", async (t) => {
+  let decide = true;
+  const table = hostedBeats(t, () => {
+    if (!decide) return { intents: [] };
+    decide = false;
+    return { decision: "advance", consumedInputIds: [], intents: [
+      { id: "light", kind: "interact", actor: "hero_1", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+    ] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "a", "Enciendo el farol");
+  table.action(bea, "b", "Miro la reja");
+  await table.until(({ turn }) => turn === 2);
+  assert.deepEqual(table.state().submitted, ["hero_1", "hero_2"]);
+  const store = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.equal(store.read().some(({ type }) => type === "feature_transitioned" || type === "action_accepted"), false);
+  } finally {
+    store.close();
+  }
+  table.action(ana, "c", "Me acerco a la reja");
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.seen[1].inputs.slice(0, 2), table.seen[0].inputs);
+  assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m1", "m2", "m3"]);
+  assert.deepEqual(table.state().submitted, []);
+});
+
 test("a held beat stays silent and keeps its messages across restart until a follow-up", async (t) => {
   const table = hostedBeats(t, ({ inputs }) => ({ decision: inputs.length > 1 ? "advance" : "wait", intents: [] }), 1);
   const ana = table.join("Ana");
