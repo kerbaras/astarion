@@ -40,7 +40,7 @@ export function answerQuery(sheet: QuerySheet, question: string): string {
   else if (skillList) {
     answers.push(known.length ? `Conocés estas habilidades de profesión: ${list.format(known.map(({ name }) => name))}.`
       : "No tenés habilidades de profesión anotadas.");
-    if (wantsRange) answers.push(...known.map(skillDetail));
+    if (wantsRange || wantsCost) answers.push(...known.map(skillDetail));
     if (sheet.trainedSkills.length) {
       answers.push(`Tenés entrenamiento en ${list.format(sheet.trainedSkills.map((skill) => SKILL_LABELS[skill]))}.`);
     }

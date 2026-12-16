@@ -19,3 +19,10 @@ test("an ally's life question does not return the asker's life total", () => {
   assert.doesNotMatch(answer, /7 de 12/);
   assert.match(answerQuery(sheet, "¿Cuántos PV tengo?"), /7 de 12/);
 });
+
+test("a question about the cost of known skills includes their mana costs without a range request", () => {
+  const multiple = { ...sheet, jobSkills: [...sheet.jobSkills, "llama_sagrada"] };
+  const answer = answerQuery(multiple, "¿Cuánto cuestan mis habilidades?");
+  assert.match(answer, /Curar: 1 PM/);
+  assert.match(answer, /Llama sagrada: 2 PM/);
+});
