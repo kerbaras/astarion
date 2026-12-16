@@ -127,7 +127,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
           seq === event.seq && id === sessionId && location.kind === "party");
         const quote = (response.kind === "deal"
           ? offer?.seal ?? "Trato hecho."
-          : offer?.seal ?? "Seguimos como quedamos.") + (joined ? " Voy con ustedes." : "");
+          : "Seguimos como quedamos.") + (joined ? " Voy con ustedes." : "");
         const fact = `${npc.name}: «${quote}»`;
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote,
