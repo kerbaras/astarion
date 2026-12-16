@@ -150,6 +150,40 @@ test("rejects references outside their pool or scene", () => {
   ].every((pattern) => pattern.test(error.message)));
 });
 
+function kitWithPropRelease() {
+  const input = kit();
+  const { topologies, clues } = input.kit;
+  const other = structuredClone(topologies[0]);
+  other.id = "other";
+  topologies.push(other);
+  input.kit.objectives.push({ ...input.kit.objectives[0], id: "other_entry", topologyId: other.id });
+  clues.push({
+    id: "other_latch", fact: "There is a second latch",
+    discoveries: [{ topologyId: other.id, sceneId: "yard", featureId: "door", method: "inspect" }],
+  });
+  const route = other.routes.find((entry) => entry.method === "investigation")!;
+  route.clueId = "other_latch";
+  const release = { topologyId: other.id, sceneId: "inside" };
+  clues[0].prop = { name: "The latch", holderNpcId: "guard", releases: [release] };
+  return input;
+}
+
+test("rejects a prop release in a topology without a discovery of the clue", () => {
+  const input = kitWithPropRelease();
+  assert.throws(() => parseAdventurePackage(input), /Clue latch has no discovery in prop release topology other/);
+});
+
+test("rejects a prop release when its holder is absent from the topology", () => {
+  const input = kitWithPropRelease();
+  const { topologies, clues } = input.kit;
+  clues[0].discoveries.push({ topologyId: "other", sceneId: "yard", featureId: "door", method: "inspect" });
+  assert.doesNotThrow(() => parseAdventurePackage(input), "the holder can start in a different scene in the same topology");
+  input.kit.npcs.push({ ...input.kit.npcs[0], id: "courier" });
+  topologies[0].scenes[0].npcIds.push("courier");
+  clues[0].prop!.holderNpcId = "courier";
+  assert.throws(() => parseAdventurePackage(input), /Clue latch prop holder NPC courier is not present in topology other/);
+});
+
 test("rejects NPC reveal gates unreachable from the Feature's initial state", () => {
   const input = kit();
   const feature = input.kit.topologies[0].scenes[0].features[0];

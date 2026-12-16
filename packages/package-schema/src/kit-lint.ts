@@ -122,10 +122,18 @@ export function lintAdventureKit(kit: Kit): string[] {
   for (const clue of clues.values()) {
     const owner = `Clue ${clue.id}`;
     if (clue.prop) {
-      reference(npcs, clue.prop.holderNpcId, owner, "prop holder NPC");
-      for (const { topologyId, sceneId } of clue.prop.releases) {
+      const { holderNpcId, releases } = clue.prop;
+      const holderExists = reference(npcs, holderNpcId, owner, "prop holder NPC");
+      for (const { topologyId, sceneId } of releases) {
         if (reference(topologies, topologyId, owner, "topology")) {
-          reference(scenesByTopology.get(topologyId)!, sceneId, owner, "prop release scene");
+          const scenes = scenesByTopology.get(topologyId)!;
+          reference(scenes, sceneId, owner, "prop release scene");
+          if (!clue.discoveries.some((discovery) => discovery.topologyId === topologyId)) {
+            issues.push(`${owner} has no discovery in prop release topology ${topologyId}`);
+          }
+          if (holderExists && ![...scenes.values()].some((scene) => scene.npcIds.includes(holderNpcId))) {
+            issues.push(`${owner} prop holder NPC ${holderNpcId} is not present in topology ${topologyId}`);
+          }
         }
       }
     }
