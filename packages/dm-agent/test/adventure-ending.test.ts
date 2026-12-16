@@ -74,10 +74,12 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
     ] },
     { say: "aceptamos el salvoconducto de la herbalista y la seguimos", intents: [
       { id: "d1", kind: "talk", actor: "hero_1", span: "aceptamos", npcId: "herbalista", dialogueKind: "deal", offerId: "salvoconducto_raices" },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "la seguimos", routeId: "trato_herbalista", dependsOn: ["d1"] },
       { id: "t1", kind: "travel", actor: "hero_2", span: "la seguimos", routeId: "trato_herbalista", dependsOn: ["d1"] },
     ] },
     { say: "pactamos la tregua con la Reina y cruzamos", intents: [
       { id: "d1", kind: "talk", actor: "hero_1", span: "pactamos", npcId: "queen", dialogueKind: "deal", offerId: "tregua_del_sello" },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "cruzamos", routeId: "pacto_con_reina", dependsOn: ["d1"] },
       { id: "t1", kind: "travel", actor: "hero_2", span: "cruzamos", routeId: "pacto_con_reina", dependsOn: ["d1"] },
     ] },
   ]);
@@ -85,7 +87,8 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
   assert.deepEqual(options[0], ["Ir a Bóveda de Raíces"], "the open stealth route and the travel route share one destination");
   assert.equal(state.phase, "finished");
   assert.match(narration.at(-1)!, /Sellaron el trato con .+\.\n\nObjetivo cumplido: /);
-  assert.match(narration[2]!, /Bea: El grupo ya está en Bóveda de Raíces\./, "a second seat taking the party's route is already there");
+  assert.equal(narration[2]!.match(/El grupo llega a Bóveda de Raíces\./gu)?.length, 1, "both heroes going is one journey, told once");
+  assert.doesNotMatch(narration[2]!, /ya está en/u);
 });
 
 test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which has no travel exit", async (t) => {
@@ -95,6 +98,7 @@ test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which 
     ] },
     { say: "ato la cuerda a la pasarela y cruzamos", intents: [
       { id: "i1", kind: "interact", actor: "hero_1", span: "ato la cuerda", featureId: "pasarela_alta", transitionId: "atar_cuerda" },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "cruzamos", routeId: "cruzar_pasarela", dependsOn: ["i1"] },
       { id: "t1", kind: "travel", actor: "hero_2", span: "cruzamos", routeId: "cruzar_pasarela", dependsOn: ["i1"] },
     ] },
     { say: "forzamos la reja y la abrimos", intents: [
@@ -103,9 +107,11 @@ test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which 
     ] },
     { say: "nos colamos por la reja", intents: [
       { id: "t1", kind: "travel", actor: "hero_1", span: "nos colamos", routeId: "colarse_por_reja" },
+      { id: "t2", kind: "travel", actor: "hero_2", span: "nos colamos", routeId: "colarse_por_reja" },
     ] },
     { say: "sostenemos las runas con la Reina y salimos", intents: [
       { id: "d1", kind: "talk", actor: "hero_1", span: "sostenemos las runas", npcId: "queen", dialogueKind: "deal", offerId: "alianza_de_contencion" },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "salimos", routeId: "aliarse_con_reina", dependsOn: ["d1"] },
       { id: "t1", kind: "travel", actor: "hero_2", span: "salimos", routeId: "aliarse_con_reina", dependsOn: ["d1"] },
     ] },
   ]);

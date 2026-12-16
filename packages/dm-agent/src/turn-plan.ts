@@ -43,6 +43,7 @@ export const REJECTION_CODES = [
   "gate_closed",
   "roll_pending",
   "rule_rejected",
+  "party_split",
 ] as const;
 
 export type RejectionCode = (typeof REJECTION_CODES)[number];
@@ -165,7 +166,6 @@ export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
   "skill",
   "item",
   "stunt",
-  "travel",
   "check",
   "talk",
   "help",
@@ -197,7 +197,7 @@ Reglas estrictas:
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
 - Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo ("¿hay algo raro en el desagüe?", "¿el guardia parece nervioso?") es kind:"check" con la prueba de scene.checks que corresponda (o kind:"interact" si una transición lo resuelve). Una pregunta a los compañeros es charla de mesa y no lleva intent.
-- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel.
+- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits.
 - Diálogo (talk): para hablar con un PNJ presente, usá kind:"talk" con npcId y dialogueKind: "answer" (si la pista está disponible y su gate abierto), "refusal_gated" (si la pista tiene gate cerrado), "refusal_boundary" (si cruza el límite del PNJ), "deal" con offerId (solo si el grupo acepta explícitamente una de sus offers y ya tiene en la ficción lo que el trato pide entregar o mostrar en el acto, como un objeto que todavía no consiguió; prometer algo a futuro, como escoltar o cubrir al PNJ, se acepta al comprometerse; si falta lo que se entrega en el acto, es "banter"; sella el trato en canon), o "banter" (charla sin revelación ni cambio material).
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
@@ -215,6 +215,11 @@ export function projectCharacterSheets(state: Projection): Map<string, Character
 }
 
 type Route = NonNullable<Projection["sceneWorld"]>["topology"]["routes"][number];
+
+/** The scene a travel intent heads for, by its destination or its route. */
+export function travelDestination(state: Projection, { destinationId, routeId }: Pick<TurnPlanIntent, "destinationId" | "routeId">) {
+  return destinationId ?? state.sceneWorld?.topology.routes.find(({ id }) => id === routeId)?.to;
+}
 
 /** What the fiction still asks before the party can take an authored route, or undefined once the engine opens it. */
 export function routeNeed(state: Projection, sessionId: string, route: Route): string | undefined {

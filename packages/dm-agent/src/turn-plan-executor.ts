@@ -13,7 +13,7 @@ import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, narrateSceneOutcome, withheldNames } from "./scene-outcome.js";
 import type { Narration } from "./scene-outcome.js";
-import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed } from "./turn-plan.js";
+import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
   Clarification, IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -357,9 +357,9 @@ export function executeTurnPlan(
     if (help?.checkId && helpedPlayerId) helpSeqByTarget.set(`${help.checkId}:${helpedPlayerId}`, r.eventSeqs[0]);
   }
 
-  // 3. Execute remaining intents in declared order
+  // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
   const submittingSeats = new Set(plan.inputs.map(({ seat }) => seat));
-  for (const intent of plan.intents) {
+  for (const intent of departureLast(plan.intents)) {
     if (resultsById.has(intent.id)) continue;
 
     const events = store.read();
@@ -449,6 +449,15 @@ export function executeTurnPlan(
       continue;
     }
 
+    if (intent.kind === "travel" && !state.sessions.get(context.sessionId)?.combat) {
+      const departure = partyDeparture(intent, plan, results, state, context.sessionId, submittingSeats);
+      if (departure) {
+        results.push(departure);
+        resultsById.set(intent.id, departure);
+        continue;
+      }
+    }
+
     // Adjudicate by closed catalog kind
     const outcome = adjudicateIntent(
       intent,
@@ -491,6 +500,77 @@ export function executeTurnPlan(
   const enemyTurns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff });
   combatSeqs.push(...enemyTurns.map(({ seq }) => seq));
   return { plan, results, committedSeqs, combatSeqs };
+}
+
+/** Declared order, except that travel and whatever hangs on it run after every action taken in place. */
+function departureLast(intents: readonly TurnPlanIntent[]): TurnPlanIntent[] {
+  const leaving = new Set<string>();
+  for (const intent of intents) {
+    if (intent.kind === "travel" || intent.dependsOn?.some((id) => leaving.has(id))
+      || (intent.fallbackFor && leaving.has(intent.fallbackFor.intentId))) leaving.add(intent.id);
+  }
+  return [...intents.filter(({ id }) => !leaving.has(id)), ...intents.filter(({ id }) => leaving.has(id))];
+}
+
+const listNames = (names: readonly string[]) =>
+  names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names.at(-1)}` : names[0] ?? "";
+
+/**
+ * The engine moves the whole party, so one hero's travel waits until every conscious hero who spoke this turn has
+ * declared the same destination; silent seats follow. A closed route is left to the travel rules to refuse, and a hero
+ * joining a departure already taken shares its result.
+ */
+function partyDeparture(
+  intent: TurnPlanIntent,
+  plan: TurnPlan,
+  results: readonly IntentResult[],
+  state: Projection,
+  sessionId: string,
+  submittingSeats: ReadonlySet<string>,
+): IntentResult | undefined {
+  const destination = travelDestination(state, intent);
+  if (!destination) return undefined;
+  const headingThere = (other: TurnPlanIntent) =>
+    other.kind === "travel" && !other.fallbackFor && travelDestination(state, other) === destination;
+  const departed = results.find((result) => result.kind === "travel" && result.status === "applied"
+    && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
+  if (departed && projectScene(state, sessionId)?.id === destination) {
+    return {
+      intentId: intent.id,
+      kind: intent.kind,
+      actor: intent.actor,
+      status: "applied",
+      eventSeqs: [...departed.eventSeqs],
+      spentAction: false,
+    };
+  }
+  const open = projectScene(state, sessionId)?.reachableExits.some((exit) =>
+    (intent.routeId ? exit.id === intent.routeId : exit.to === destination) && !routeNeed(state, sessionId, exit));
+  if (!open) return undefined;
+  const sheets = projectCharacterSheets(state);
+  const declarers = submittingSeats.size > 0 ? submittingSeats : new Set(plan.intents.map(({ actor }) => actor));
+  const undecided = [...declarers].filter((seat) => {
+    const hero = sheets.get(seat);
+    return seat !== intent.actor && hero && hero.hp > 0 && !hero.caido
+      && !plan.intents.some((other) => other.actor === seat && headingThere(other));
+  });
+  if (!undecided.length) return undefined;
+  const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
+  const leader = sheets.get(intent.actor)?.name ?? intent.actor;
+  const plural = undecided.length > 1;
+  return {
+    intentId: intent.id,
+    kind: intent.kind,
+    actor: intent.actor,
+    status: "rejected",
+    eventSeqs: [],
+    rejection: {
+      code: "party_split",
+      message: `rumbo a ${sceneName}, falta saber si ${listNames(undecided.map((id) => sheets.get(id)!.name))} ${plural ? "van" : "va"} también`,
+      alternatives: [`Ir con ${leader} hacia ${sceneName}`],
+    },
+    spentAction: false,
+  };
 }
 
 function adjudicateIntent(
@@ -616,8 +696,7 @@ function adjudicateIntent(
         if (!scene) {
           return { result: reject(intent, "route_unavailable", "No hay una escena activa para viajar.", state, sessionId) };
         }
-        const target = intent.destinationId
-          ?? state.sceneWorld?.topology.routes.find(({ id }) => id === intent.routeId)?.to;
+        const target = travelDestination(state, intent);
         if (target === scene.id) {
           return {
             result: reject(intent, "already_resolved", `El grupo ya está en ${scene.name}.`, state, sessionId),
@@ -654,7 +733,7 @@ function adjudicateIntent(
             status: "applied",
             eventSeqs: [travelEvent.seq],
             summary: summarizeRuleOutcome(travelEvent),
-            spentAction: true,
+            spentAction: false,
           },
         };
       }
