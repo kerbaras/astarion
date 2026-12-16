@@ -629,6 +629,7 @@ export class DmAgent {
     const answersCombatQuestion = () => Boolean(this.model.narrator) && narratesCombat() && !managedMonster
       && (lookedUpCanon || resolvedSocialCheck()
         || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
+    const recapOpeningRefusals = () => openingRefusals.size > 0 && answersCombatQuestion();
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
       if (call.name === "look_up" && result.ok) lookedUpCanon = true;
@@ -743,7 +744,7 @@ export class DmAgent {
           if (combatNarration || travel || recoveryBeforeInitiative) lines[record] = text;
         }
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
-        const refusals = strictRecap || !keptDraft
+        const refusals = strictRecap || recapOpeningRefusals() || !keptDraft
           ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
         narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
@@ -1081,7 +1082,10 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const narrationOnly = openingResultsReady || round === toolRounds;
       if (narrationOnly && !managedMonster && this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (narrationOnly) {
-        messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
+        messages.push({
+          role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas."
+            + (recapOpeningRefusals() ? " La mesa anuncia las maniobras rechazadas en la apertura; no repitas esos rechazos." : ""),
+        });
       }
       let reply = narrationOnly && !managedMonster
         ? await narrate(system, messages)

@@ -1448,9 +1448,9 @@ test("a recorded combat heal is narrated once, even when the model restates it",
   assert.equal(narration, "Usás una poción de vida. Tomás recupera 5 de vida. El vidrio tintinea contra su armadura.");
 });
 
-function guerrerosAtTheQueen(hpLost = 0) {
+function guerrerosAtTheQueen(hpLost = 0, seed = 44) {
   const log = disposableD20Log();
-  log.initialize(d20Campaign, 44, context);
+  log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   for (const [id, name] of [["tomas", "Tomás"], ["beto", "Beto"]] as const) {
     const created = d20Ruleset.resolve({
@@ -2247,6 +2247,24 @@ test("an opening refusal is still reported when only atmosphere survives the rec
   assert.deepEqual(results, [["start_combat", true], ["improvise", false], ["next_turn", true]]);
   assert.match(narration, /^El aire huele a musgo\. Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u);
   assert.equal(narration.match(/no logra/gu)?.length, 1);
+});
+
+test("a shared opening keeps both an NPC's social-check reply and a rejected maneuver", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const brain = new Script([
+    call("request_check", { playerId: "beto", skill: "persuadir", dc: 12, reason: "Que Reina Druida diga por qué pelea" }),
+    refusedOpening, say(""),
+    say("[[tomas]] espera junto a las raíces. [[queen]] le responde a [[beto]]: «protejo a quienes viven en el bosque»."),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [facingTheQueen.actions[0], { playerId: "beto", text: "Reina, intento persuadirte: ¿por qué estás peleando?" }],
+  }, (tool, result) => results.push([tool.name, result.ok]));
+  assert.deepEqual(results, [["request_check", true], ["start_combat", true], ["improvise", false], ["next_turn", true]]);
+  assert.match(JSON.stringify(resolvedRule(log, "check")?.payload), /"success":true/u);
+  assert.match(narration, /Reina Druida le responde a Beto: «protejo a quienes viven en el bosque»/iu);
+  assert.match(narration, /Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u);
 });
 
 test("a refused opening improvisation has an in-story fallback when the draft echoes boilerplate", async () => {
