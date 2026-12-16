@@ -60,6 +60,11 @@ test("names the guard expanded are not held as images", () => {
   assert.deepEqual(freshAmbience("unas piedras cubiertas de musgo asoman.", recent).repeated, []);
 });
 
+test("a name is only stripped as a whole word", () => {
+  const recent = rememberAmbience([], "Albahaca silvestre perfuma el claro.", ["Alba"]);
+  assert.deepEqual(freshAmbience("un aroma a albahaca flota.", recent).kept, []);
+});
+
 test("entity references are not treated as repeated images", () => {
   const { kept } = freshAmbience("[[queen]] jadea entre las raíces.", ["[[queen]] gruñe con furia contenida."]);
   assert.deepEqual(kept, ["[[queen]] jadea entre las raíces."]);

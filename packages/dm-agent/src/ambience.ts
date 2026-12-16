@@ -34,6 +34,7 @@ export function freshAmbience(text: string, recent: readonly string[]) {
 
 /** `names` are the entity names the guard expanded from `[[id]]` references, which are not images. */
 export function rememberAmbience(recent: readonly string[], told: string, names: readonly string[] = []): string[] {
-  const unnamed = names.filter(Boolean).reduce((text, name) => text.split(name).join(" "), told);
+  const unnamed = names.filter(Boolean).reduce((text, name) => text.replace(
+    new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), " "), told);
   return [...recent, ...unnamed.split(/\n+/u).flatMap(sentences)].slice(-RECENT_AMBIENCE);
 }
