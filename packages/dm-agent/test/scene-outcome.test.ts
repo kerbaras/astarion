@@ -1301,3 +1301,41 @@ test("a sheet query for another seat does not mask their dropped independent fea
   assert.equal(planned.intents[1]?.kind, "move_local");
   assert.equal(planned.intents[1]?.targetId, "lantern");
 });
+
+test("a pure rules query naming a feature during another seat's clarification is not flagged as a dropped inspection", async (t) => {
+  const { store, ctx } = setup(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      return {
+        calls: [{
+          id: "plan", name: "submit_turn_plan", args: {
+            intents: [
+              { id: "q1", kind: "query", actor: "bea", span: "¿Qué dado tiro si fuerzo el farol?", question: "¿Qué dado tiro si fuerzo el farol?" },
+            ],
+            clarification: {
+              seat: "ana", question: "¿A quién le hablás?",
+              options: [
+                { label: "Al Sereno", intent: { id: "o1", kind: "talk", actor: "ana", span: "Hablo al Sereno", npcId: "guard", dialogueKind: "agenda" } },
+                { label: "A Ilse", intent: { id: "o2", kind: "talk", actor: "ana", span: "Hablo a Ilse", npcId: "herbalist", dialogueKind: "agenda" } },
+              ],
+            },
+          },
+        }],
+      };
+    },
+  };
+  const planned = await planTurn(model, {
+    runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events,
+    inputs: [
+      { seat: "ana", text: "Le hablo" },
+      { seat: "bea", text: "¿Qué dado tiro si fuerzo el farol?" },
+    ],
+  });
+  assert.equal(calls, 1);
+  assert.equal(planned.intents.length, 1);
+  assert.equal(planned.intents[0]?.kind, "query");
+});

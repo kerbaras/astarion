@@ -784,6 +784,16 @@ function declaresFeatureAction(text: string): boolean {
   return FEATURE_ACTION_CUE.test(withoutNegated);
 }
 
+function uncoveredInputText(text: string, seatIntents: readonly TurnPlanIntent[]): string {
+  let remaining = text;
+  for (const intent of seatIntents) {
+    if (intent.kind !== "query") continue;
+    const escaped = intent.span.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    remaining = remaining.replace(new RegExp(escaped, "iu"), " ");
+  }
+  return remaining.replace(/¿[^?]*\?/gu, " ").trim();
+}
+
 function droppedIndependentInspection(
   inputs: readonly { seat: string; text: string }[],
   intents: readonly TurnPlanIntent[],
@@ -797,9 +807,11 @@ function droppedIndependentInspection(
   }));
   for (const input of inputs) {
     if (input.seat === clarification.seat) continue;
-    if (intents.some(({ actor, kind }) => actor === input.seat && kind !== "query")) continue;
-    if (!declaresFeatureAction(input.text)) continue;
-    const tokens = significantTokens(input.text);
+    const seatIntents = intents.filter(({ actor }) => actor === input.seat);
+    if (seatIntents.some(({ kind }) => kind !== "query")) continue;
+    const remaining = uncoveredInputText(input.text, seatIntents);
+    if (!remaining || !declaresFeatureAction(remaining)) continue;
+    const tokens = significantTokens(remaining);
     const matched = featureTokens.find(({ tokens: ft }) => [...ft].some((word) => tokens.has(word)));
     if (matched) {
       return `${input.seat} declaró una acción independiente («${input.text}») sobre ${matched.feature.name} y no figura en intents. `
