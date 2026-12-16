@@ -67,7 +67,8 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
 } = {
   id: D20_RULESET_ID,
   version: D20_RULESET_VERSION,
-  resolve(input: D20Proposal | D20RuleEnvelope | JsonValue, dice: Dice): D20Outcome {
+  revisionFor: (action) => action === "improvise" || action === "register_preset" ? 1 : undefined,
+  resolve(input: D20Proposal | D20RuleEnvelope | JsonValue, dice: Dice, recordedRevision = 1): D20Outcome {
     const proposal = d20ProposalSchema.parse(unwrapProposal(input));
     switch (proposal.kind) {
       case "create_character":
@@ -101,9 +102,9 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
       case "act":
         return resolveAct(proposal, dice);
       case "improvise":
-        return resolveImprovise(proposal, dice);
+        return resolveImprovise(proposal, dice, recordedRevision === 0);
       case "register_preset":
-        return resolveRegisterPreset(proposal);
+        return resolveRegisterPreset(proposal, recordedRevision === 0);
     }
   },
 };
@@ -111,7 +112,7 @@ export const d20Ruleset: Ruleset<JsonValue, D20Outcome> & {
 export * from "./constants.js";
 export * from "./dice.js";
 export * from "./expressions.js";
-export { BUILTIN_PRESET_IDS, builtinPresets, priceImprovisation } from "./presets.js";
+export { BUILTIN_PRESET_IDS, builtinPresets, improvisationReferences, priceImprovisation } from "./presets.js";
 export type { ActOutcome, AppliedEffect, PresetRegisteredOutcome } from "./actions.js";
 export * from "./schemas.js";
 export { calcInventorySlots, createMonster } from "./character.js";

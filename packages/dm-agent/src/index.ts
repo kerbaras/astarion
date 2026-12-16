@@ -1,6 +1,6 @@
 import { formatRoll, openRoll, replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, RollRequest, Ruleset } from "@astarion/engine";
-import { characterSheetSchema, combatDistance, CONSUMABLES, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, combatDistance, CONSUMABLES, improvisationReferences, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, SKILL_EFFECTS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -48,6 +48,7 @@ Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso l
 Si le toca a un monstruo, dirigí su turno con combat_move y act con atacar. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 Usá act solo si una habilidad de abilities ejecuta la maniobra declarada con el mismo medio y objetivo. Si no hay una que encaje, usá improvise: mantené la maniobra y su objetivo, elegí la tirada y los efectos disponibles más fieles, y dejá los números al motor. Por ejemplo, arrojar ceniza para cegar a una rival es una improvisación contra esa rival, no un ataque de arma ni una curación. Si la maniobra se va a repetir, registrala con register_ability.
+Nunca uses improvise para eludir una habilidad rechazada, un objeto agotado o faltante, ni un costo que el héroe no pueda pagar. Explicá qué falta y dejá que el jugador elija otra maniobra.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
 Si el jugador indica la zona en la que quiere quedar, esa zona tiene prioridad sobre un paso genérico de retirada. Si ya está en esa zona y no está trabado, no uses combat_move para dar un paso; resolvé el resto de su acción.
 Si pide retroceder o alejarse sin indicar una zona, usá combat_move sin targetId: de cuerpo_a_cuerpo a cerca o de cerca a lejos. Si ya está en lejos, no lo muevas; si sigue trabado, explicá que no puede retroceder más. No conviertas una retirada en un acercamiento para atacar.
@@ -256,7 +257,12 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
     return advice("No hay ningún ataque que esquivar.", "Podés mantenerte alerta.");
   }
   if (/not enough MP/i.test(error)) {
-    return advice("No te queda energía para ese conjuro.", "Probá un ataque que no dependa de la magia.");
+    return advice("No te queda energía para esa maniobra.", "Probá una acción que no requiera esa energía.");
+  }
+  const missing = /has no '([^']+)' left/u.exec(error)?.[1];
+  const item = Object.values(CONSUMABLES).find(({ id }) => id === missing);
+  if (item) {
+    return advice(`No te queda ninguna ${item.name.toLowerCase()}.`, "Podés intentar otra maniobra sin ese objeto.");
   }
   return advice(`${noOpening}.`, `Podés ${otherTactic}.`);
 }
@@ -379,11 +385,11 @@ export class DmAgent {
     return { call, result };
   }
 
-  #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {
-    return observeTool(call, () => this.#executeTool(call, confirmedDeath, actingPlayers, opening));
+  #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false, declaration?: string): ToolResult {
+    return observeTool(call, () => this.#executeTool(call, confirmedDeath, actingPlayers, opening, declaration));
   }
 
-  #executeTool(call: ToolCall, confirmedDeath: string | undefined, actingPlayers: readonly string[], opening: boolean): ToolResult {
+  #executeTool(call: ToolCall, confirmedDeath: string | undefined, actingPlayers: readonly string[], opening: boolean, declaration?: string): ToolResult {
     try {
       const log = this.canon.read();
       const state = replay(log);
@@ -411,7 +417,7 @@ export class DmAgent {
         }
         const resolve = (record: CanonStore["record"]) => this.#d20Result(resolveD20Tool(
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId,
-          (command) => record(command, this.context, this.ruleset), opening, { manual: this.#rollers },
+          (command) => record(command, this.context, this.ruleset), opening, { manual: this.#rollers, declaration },
         ));
         return call.name === "rest" ? this.#transaction(resolve) : resolve(this.canon.record.bind(this.canon));
       }
@@ -521,6 +527,8 @@ export class DmAgent {
     const actions = "actions" in turn ? turn.actions : undefined;
     const addressed = "playerId" in turn ? turn : undefined;
     const actingPlayers = addressed ? [addressed.playerId] : (actions ?? []).map(({ playerId }) => playerId);
+    const declarationFor = (actorId: string) => addressed?.playerId === actorId ? addressed.text
+      : actions?.find(({ playerId }) => playerId === actorId)?.text;
     const player = addressed && state.party.get(addressed.playerId);
     const confirmedDeath = addressed?.confirmedDeath;
     const d20 = usesD20(this.ruleset);
@@ -927,7 +935,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const used = call.name === "combat_move" ? openingMoves : openedWith;
       if (used.has(actorId)) return { ok: false, error: call.name === "combat_move"
         ? "Ya usó el movimiento del turno" : "No le quedan acciones en este turno" };
-      const result = this.#execute(call, confirmedDeath, actingPlayers, true);
+      const result = this.#execute(call, confirmedDeath, actingPlayers, true, declarationFor(actorId));
       if (result.ok) used.add(actorId);
       return result;
     };
@@ -1018,14 +1026,35 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
     };
     const toolRounds = 6;
     let actionReminder = false;
+    const refusedSkills: { actorId: string; skillId: string; targetId?: string; error: string }[] = [];
+    const refusedSkillFor = (call: ToolCall) => {
+      if (call.name !== "improvise") return;
+      const args = combatTools.improvise.schema.safeParse(call.args).data;
+      if (!args) return;
+      const { skills } = improvisationReferences(`${args.id} ${args.name}`);
+      return refusedSkills.find(({ actorId, skillId, targetId }) => {
+        if (actorId !== args.actorId) return false;
+        if (skills.includes(skillId)) return true;
+        if (targetId !== args.targetId) return false;
+        const effect = SKILL_EFFECTS[skillId];
+        if (!effect) return false;
+        switch (effect.type) {
+          case "weapon_attack": case "magic_attack":
+            return effect.conditionOnHit !== undefined && Boolean(args.damage) && args.condition === effect.conditionOnHit;
+          case "inflict_condition":
+            return args.condition === effect.condition;
+          default:
+            return false;
+        }
+      })?.error;
+    };
     const intentDecisions = new Map<string, boolean>();
     const checkIntent = async (call: ToolCall) => {
       if (!d20 || managedMonster || !this.model.verifyActionIntent) return true;
       const action = proposedManeuver(call);
       if (!action) return true;
       const { actorId, abilityId, targetId, improvisation } = action;
-      const declaration = addressed?.playerId === actorId ? addressed.text
-        : actions?.find(({ playerId }) => playerId === actorId)?.text;
+      const declaration = declarationFor(actorId);
       if (!declaration?.trim() || answered) return true;
       const key = JSON.stringify(action);
       const cached = intentDecisions.get(key);
@@ -1094,9 +1123,13 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             continue;
           }
           let result: ToolResult;
+          const refusedSkill = refusedSkillFor(call);
           if (!(await checkIntent(call))) {
             result = { ok: false, error: intentMismatch };
             trace?.(call, result);
+          } else if (refusedSkill) {
+            result = { ok: false, error: refusedSkill };
+            reportResult(call, result);
           } else if (actions && d20 && call.name === "start_combat" && !opening) {
             try {
               if (pendingCombat) throw new Error("Ya hay una propuesta de combate pendiente");
@@ -1134,11 +1167,12 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
                 result = prepareOpeningAction(call, actorId, enemy);
               } else if (actorId && (move || dodge || openingTargets.size)) result = prepareOpeningAction(call, actorId);
               else {
-                result = this.#execute(call, confirmedDeath, actingPlayers);
+                result = this.#execute(call, confirmedDeath, actingPlayers, false, actorId && declarationFor(actorId));
                 if (result.ok && actorId && !move) resolvedSharedActions.add(actorId);
               }
             } else {
-              result = this.#execute(call, confirmedDeath, actingPlayers);
+              const actorId = call.name === "improvise" ? combatTools.improvise.schema.safeParse(call.args).data?.actorId : undefined;
+              result = this.#execute(call, confirmedDeath, actingPlayers, false, actorId && declarationFor(actorId));
             }
             if (!result.ok || preparedManeuvers.at(-1)?.call !== call) reportResult(call, result);
             if (result.ok && result.event?.type === "roll_requested") return this.#rollPrompt(result.event.payload);
@@ -1148,6 +1182,10 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             unresolvedManeuvers.delete(call.name);
             messages.push({ role: "tool", call: proposed, result });
           } else {
+            if (call.name === "use_skill" && result.error !== intentMismatch) {
+              const skill = combatTools.use_skill.schema.safeParse(call.args).data;
+              if (skill) refusedSkills.push({ ...skill, error: result.error });
+            }
             const obstacle = describeRejection(result.error, d20 ? combatNow().combat : undefined, managedHero);
             rejections.set(result.error, obstacle);
             if (isUnexplainedRefusal(obstacle)) unexplainedRefusal = true;

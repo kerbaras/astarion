@@ -212,6 +212,10 @@ export function resolvePreset(
   initialActor: Combatant, preset: Preset, options: ActOptions, dice: Dice, improvised = false,
 ): ActOutcome {
   if (isActorIncapacitated(initialActor)) throw new Error("An incapacitated combatant cannot act");
+  for (const id of preset.requires?.jobSkills ?? []) {
+    const sheet = character(initialActor, "job skills");
+    if (!sheet.jobSkills.includes(id)) throw new Error(`Character '${sheet.id}' does not know skill '${id}'`);
+  }
   const initialTarget = pickTarget(initialActor, preset, options.target);
   const self = initialTarget.sheet.id === initialActor.sheet.id;
   if (self && preset.roll?.kind === "attack") throw new Error(`'${preset.name}' needs another target`);
@@ -294,13 +298,13 @@ export function resolveAct(proposal: Extract<D20Proposal, { kind: "act" }>, dice
   return resolvePreset(actor, preset, options, dice);
 }
 
-export function resolveImprovise(proposal: Extract<D20Proposal, { kind: "improvise" }>, dice: Dice): ActOutcome {
+export function resolveImprovise(proposal: Extract<D20Proposal, { kind: "improvise" }>, dice: Dice, legacy = false): ActOutcome {
   const { kind: _kind, actor, improvisation, ...options } = proposal;
-  return resolvePreset(actor, priceImprovisation(improvisation), options, dice, true);
+  return resolvePreset(actor, priceImprovisation(improvisation, actor, legacy), options, dice, true);
 }
 
-export function resolveRegisterPreset(proposal: Extract<D20Proposal, { kind: "register_preset" }>): PresetRegisteredOutcome {
+export function resolveRegisterPreset(proposal: Extract<D20Proposal, { kind: "register_preset" }>, legacy = false): PresetRegisteredOutcome {
   const { improvisation } = proposal;
   if (BUILTIN_PRESET_IDS.has(improvisation.id)) throw new Error(`'${improvisation.id}' is a built-in preset`);
-  return { kind: "preset_registered", preset: priceImprovisation(improvisation) };
+  return { kind: "preset_registered", preset: priceImprovisation(improvisation, undefined, legacy) };
 }

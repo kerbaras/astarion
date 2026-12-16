@@ -2,7 +2,7 @@ import { joinCombat, replay, resumeRule, startCombat } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, Projection } from "@astarion/engine";
 import {
   builtinPresets, characterSheetSchema, combatDistance, conditionIdSchema, consumableIdSchema, createMonster, d20Ruleset,
-  difficultyIdSchema, improvisationSchema, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, skillIdSchema, statIdSchema,
+  difficultyIdSchema, improvisationReferences, improvisationSchema, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, priceImprovisation, skillIdSchema, statIdSchema,
   WEAPONS, zoneIdSchema,
 } from "@astarion/engine/rulesets/d20";
 import type {
@@ -30,6 +30,7 @@ const improvisedActionSchema = z.strictObject({
   healing: improvisationTierSchema.optional(),
   healSelf: z.boolean().optional().describe("La curación es para el actor en lugar del objetivo."),
   condition: conditionIdSchema.optional(),
+  itemId: consumableIdSchema.optional().describe("Consumible que la maniobra usa o gasta."),
 });
 
 export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer<typeof improvisedActionSchema>, "roll" | "stat" | "difficulty">) {
@@ -63,7 +64,7 @@ export const combatTools = {
     + "No sustituyas una maniobra por otra habilidad; para eso no se usa act. El motor valida alcance, costo y objetivo."),
   improvise: tool(z.strictObject({ actorId: id, targetId: id.optional(), ...improvisedActionSchema.shape }),
     "Resolvé la maniobra declarada cuando ninguna ability coincide. Conservá su medio y objetivo, y elegí los efectos "
-    + "disponibles más fieles. Para daño o condiciones, elegí una tirada (attack o check). El motor fija dados y costos."),
+    + "disponibles más fieles. Indicá itemId si usa un consumible. Para daño o condiciones, elegí una tirada (attack o check). El motor fija dados y costos."),
   register_ability: tool(improvisedActionSchema,
     "Registrá una acción improvisada que se va a repetir como habilidad de la campaña; después usala con act y su id."),
   request_check: tool(z.strictObject({
@@ -157,6 +158,7 @@ class AwaitingRoll {
 export type RollOptions = {
   /** Characters who roll their own dice: the engine stops at their first roll and records a roll request. */
   manual?: readonly string[];
+  declaration?: string;
 };
 function outcomeOf(event: RuleEvent): D20Outcome {
   return event.payload.outcome as D20Outcome;
@@ -185,7 +187,10 @@ function registeredPresets(log: readonly CanonEvent[]) {
   for (const event of log) {
     if (event.type !== "rule_resolved") continue;
     const outcome = outcomeOf(event);
-    if (outcome.kind === "preset_registered") presets.set(outcome.preset.id, outcome.preset);
+    if (outcome.kind !== "preset_registered") continue;
+    const legacy = event.payload.revision === undefined
+      ? improvisationSchema.safeParse(event.payload.args.improvisation).data : undefined;
+    presets.set(outcome.preset.id, legacy ? priceImprovisation(legacy) : outcome.preset);
   }
   return presets;
 }
@@ -330,7 +335,12 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
     const player = state.party.get(id)!;
     return {
       ...sheet,
-      abilities: [...builtinPresets({ actorKind: "character", sheet }), ...registered].map(({ id, name }) => ({ id, name })),
+      abilities: [...builtinPresets({ actorKind: "character", sheet }), ...registered]
+        .filter(({ cost }) => !cost?.some(({ stat, amount }) => {
+          const item = stat === "mp" ? undefined : consumableIdSchema.parse(stat.slice("item:".length));
+          return item !== undefined && sheet.inventory.consumables[item] < amount;
+        }))
+        .map(({ id, name }) => ({ id, name })),
       xp: sheet.xp + player.xp,
       inventory: { ...sheet.inventory, coins: sheet.inventory.coins + (player.inventory.get(coinItemId) ?? 0) },
     };
@@ -436,7 +446,7 @@ export function prepareCombatRoster(
 export function resolveD20Tool(
   name: CombatToolName | { resume: string }, input: unknown, log: readonly CanonEvent[], state: Projection,
   campaign: CampaignPackage, sessionId: string, record: (command: Command) => CanonEvent, opening = false,
-  { manual = [] }: RollOptions = {},
+  { manual = [], declaration }: RollOptions = {},
 ) {
   const party = sheets(state);
   const combat = projectCombat(log, sessionId);
@@ -709,6 +719,11 @@ export function resolveD20Tool(
       case "improvise": {
         const { actorId, targetId, ...improvised } = combatTools.improvise.schema.parse(input);
         const improvisation = toImprovisation(improvised);
+        if (declaration) {
+          const { items, skills } = improvisationReferences(declaration);
+          if (items.length) improvisation.requiredItems = items;
+          if (skills.length) improvisation.requiredSkills = skills;
+        }
         event = resolve({ kind: "improvise", ...actOn(actorId, targetId, improvisation.roll?.kind === "attack"), improvisation });
         break;
       }

@@ -1,7 +1,7 @@
 import { CONSUMABLES, CONSUMABLE_IDS, DIFFICULTIES, JOB_SKILLS, WEAPONS } from "./constants.js";
 import { SKILL_EFFECTS } from "./combat.js";
 import type { SkillEffect } from "./combat.js";
-import type { DiceSpec } from "./constants.js";
+import type { ConsumableId, DiceSpec } from "./constants.js";
 import type { Combatant, Improvisation, Preset, PresetEffect } from "./schemas.js";
 
 const dice = ({ count, sides }: DiceSpec) => `${count}d${sides}`;
@@ -102,40 +102,84 @@ const DAMAGE = { leve: "1d4", media: "@weapon + @stat", grave: "@weapon + 1d6 + 
 const HEALING = { leve: "1d4", media: "1d6 + @stat", grave: "2d6 + @stat" } as const;
 const GRAVE_MP = 2;
 
+const actionWords = (text: string) => text.normalize("NFD").toLowerCase().replace(/\p{M}/gu, "")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+function mentions(words: string, label: string) {
+  return ` ${words} `.includes(` ${actionWords(label)} `);
+}
+
+export function improvisationReferences(text: string): { items: ConsumableId[]; skills: string[] } {
+  const words = actionWords(text);
+  const items = CONSUMABLE_IDS.filter((id) => {
+    const { name, resource } = CONSUMABLES[id];
+    const english = resource === "hp" ? "health" : "mana";
+    return [id, name, `${english} potion`, `potion ${english}`].some((label) => mentions(words, label));
+  });
+  if (!items.length && (mentions(words, "poción") || mentions(words, "potion"))) items.push("pocion_vida");
+  const skills = Object.values(JOB_SKILLS).filter(({ id, name }) => {
+    if (id === "curar") return !items.length && (words === id || /\b(?:uso|usar|lanzo|lanzar|conjuro|conjurar|habilidad) (?:la |de )?curar\b/u.test(words));
+    return mentions(words, id) || mentions(words, name);
+  }).map(({ id }) => id);
+  return { items, skills };
+}
+
+function improvisationCosts(input: Improvisation, actor?: Combatant) {
+  const name = improvisationReferences(input.name);
+  const id = improvisationReferences(input.id);
+  const skills = [...new Set([...name.skills, ...id.skills, ...(input.requiredSkills ?? [])])];
+  const items = [...new Set([
+    ...name.items, ...id.items, ...(input.itemId ? [input.itemId] : []), ...(input.requiredItems ?? []),
+  ])];
+  const conditions = input.effects.filter((effect) => effect.kind === "condition");
+  const damage = input.effects.some((effect) => effect.kind === "damage");
+  const control = conditions.some(({ condition }) => condition === "aturdido");
+  const costlyControl = control || (damage && conditions.length > 0);
+  const mp = Math.max(costlyControl && actor?.actorKind !== "monster" ? GRAVE_MP : 0,
+    ...skills.map((skill) => JOB_SKILLS[skill].mpCost));
+  return { skills, items, mp };
+}
+
 /**
  * Turns an improvised action into a preset from fixed tables, so the model picks
  * tiers and the engine picks numbers. Damage and conditions only land on a
- * successful roll, at most one effect deals damage, and a grave tier costs MP
- * unless the roll is a check at `dificil` or harder.
+ * successful roll, and at most one effect deals damage. A hard check can replace
+ * the flat grave-tier surcharge, but not a consumable or class-skill cost.
  */
-export function priceImprovisation(input: Improvisation): Preset {
+export function priceImprovisation(input: Improvisation, actor?: Combatant, legacy = false): Preset {
   const { roll } = input;
   if (input.target === "self" && roll?.kind === "attack") throw new Error("An improvised attack needs another target");
   const onSuccess = roll?.kind === "attack" ? "hit" as const : "success" as const;
   const damaging = input.effects.filter(({ kind }) => kind === "damage").length;
   if (damaging > 1) throw new Error("An improvised action deals damage at most once");
   const hardCheck = roll?.kind === "check" && DIFFICULTIES[roll.difficulty] >= DIFFICULTIES.dificil;
-  let mp = 0;
+  const dependencies = legacy ? { skills: [], items: [], mp: 0 } : improvisationCosts(input, actor);
+  let mp = dependencies.mp;
   const effects = input.effects.map((effect): PresetEffect => {
     if (effect.kind === "healing") {
       if (effect.to === "target" && input.target !== "ally" && input.target !== "self") {
         throw new Error("Healing can only target an ally");
       }
-      if (effect.tier === "grave" && !hardCheck) mp = GRAVE_MP;
+      if (effect.tier === "grave" && !hardCheck) mp = Math.max(mp, GRAVE_MP);
       const value = roll ? HEALING[effect.tier] : HEALING[effect.tier].replace(" + @stat", "");
       return { when: roll ? onSuccess : "always", to: effect.to, stat: "hp", op: "add", value };
     }
     if (!roll) throw new Error(`Improvised ${effect.kind} needs a roll`);
     if (input.target === "self") throw new Error(`Improvised ${effect.kind} needs another target`);
     if (effect.kind === "condition") return { when: onSuccess, to: "target", stat: "condition", op: "set", value: effect.condition };
-    if (effect.tier === "grave" && !hardCheck) mp = GRAVE_MP;
+    if (effect.tier === "grave" && !hardCheck) mp = Math.max(mp, GRAVE_MP);
     return { when: onSuccess, to: "target", stat: "hp", op: "sub", value: DAMAGE[effect.tier] };
   });
+  const cost: NonNullable<Preset["cost"]> = [
+    ...(mp ? [{ stat: "mp" as const, amount: mp }] : []),
+    ...dependencies.items.map((id) => ({ stat: `item:${id}` as const, amount: 1 })),
+  ];
   return {
     id: input.id,
     name: input.name,
     kind: "action",
-    ...(mp ? { cost: [{ stat: "mp", amount: mp }] } : {}),
+    ...(cost.length ? { cost } : {}),
+    ...(dependencies.skills.length ? { requires: { jobSkills: dependencies.skills } } : {}),
     range: input.target === "self" ? "self" : roll?.kind === "attack" ? input.range ?? "weapon" : input.range ?? "cerca",
     target: input.target,
     ...(roll ? { roll } : {}),
