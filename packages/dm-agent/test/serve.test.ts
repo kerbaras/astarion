@@ -24,10 +24,10 @@ function tempGameDir() {
 }
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false,
-  existingDir?: string, seed = 42) {
+  existingDir?: string, seed = 42, gamePassword?: string) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, audit: (event) => {
     audit.push(event);
     auditWrite?.();
   } });
@@ -87,7 +87,7 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
         request(path + "/actions", status, { turn, text }, token),
     };
   };
-  return { request, create, audit, stop, dataDir };
+  return { request, create, audit, stop, dataDir, base };
 }
 
 async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
@@ -99,6 +99,52 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   } while (Date.now() < deadline);
   throw new Error("Game state did not advance");
 }
+
+test("the invite page reveals no game data and every browser game endpoint requires the password", async (t) => {
+  const password = "test-password-47";
+  const { base, create, request, audit } = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } },
+    15_000, undefined, false, undefined, 42, password);
+  const { gameId } = await create(2);
+  const path = `/games/${gameId}`;
+  await request("/games", 401, { size: 2 }, password);
+  const page = await fetch(base + `/play/${gameId}`);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("cache-control"), "no-store");
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  const html = await page.text();
+  assert.match(html, /type="password"/);
+  assert.match(html, /id="join" hidden/);
+  assert.doesNotMatch(html, new RegExp(`${password}|${hostToken}|${gameId}`));
+  const script = await fetch(base + "/app.js");
+  assert.match(script.headers.get("content-type") ?? "", /text\/javascript/);
+  assert.doesNotMatch(await script.text(), new RegExp(`${password}|${hostToken}`));
+  const player = (suffix: string, secret?: string, body?: object, token?: string) => fetch(base + path + suffix, {
+    method: body ? "POST" : "GET",
+    headers: {
+      ...(secret && { "x-astarion-password": secret }),
+      ...(body && { "content-type": "application/json" }),
+      ...(token && { authorization: `Bearer ${token}` }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  assert.equal((await player("", undefined)).status, 401);
+  assert.equal((await player("", hostToken)).status, 401);
+  assert.equal((await player("/join", undefined, { name: "Mira", job: "mago" })).status, 401);
+  assert.equal((await player("/join", "wrong-password", { name: "Mira", job: "mago" })).status, 401);
+  assert.equal((await fetch(base + "/games/game_" + "0".repeat(32))).status, 401);
+  assert.equal((await fetch(base + "/games/game_" + "0".repeat(32), { headers: { "x-astarion-password": password } })).status, 404);
+  const joined = await player("/join", password, { name: "Mira", job: "mago" });
+  assert.equal(joined.status, 201);
+  const { token } = await joined.json();
+  assert.equal((await player("/join", password, { name: "Luz", job: "sanador" })).status, 201);
+  const state = await player("?after=0", password);
+  assert.equal(state.status, 200);
+  assert.deepEqual((await state.json()).party.map(({ name }: { name: string }) => name), ["Mira", "Luz"]);
+  assert.equal((await player("/actions", undefined, { turn: 1, text: "Escucho." }, token)).status, 401);
+  assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." })).status, 401);
+  assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." }, token)).status, 202);
+  assert.doesNotMatch(JSON.stringify(audit), new RegExp(`${password}|${hostToken}|${token}`));
+});
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
   let moved = false;

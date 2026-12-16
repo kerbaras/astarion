@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -8,6 +8,7 @@ import { z } from "zod";
 import { GameError, MultiplayerGame } from "./multiplayer.js";
 import type { Audit } from "./multiplayer.js";
 import type { DmModel } from "./index.js";
+import { gamePage, gameScript } from "./web.js";
 
 const help = `Astarion multiplayer playtest
 
@@ -44,7 +45,20 @@ const joinInput = z.strictObject({
 const actionInput = z.strictObject({ turn: z.int().positive(), text: z.string().trim().min(1).max(1000) });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
+const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+function sendWeb(response: ServerResponse, type: string, content: string) {
+  response.writeHead(200, {
+    "content-type": `${type}; charset=utf-8`,
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(content);
+}
 
 async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): Promise<z.output<S>> {
   const chunks: Buffer[] = [];
@@ -95,8 +109,10 @@ function lockDataDir(dataDir: string) {
 }
 
 export function createGameServer(model: DmModel, options: {
-  audit: Audit; seed: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
+  audit: Audit; seed: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean; gamePassword?: string;
 }) {
+  const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
+  const hostDigest = digest(options.hostToken);
   const games = new Map<string, MultiplayerGame>();
   let auditWarning = false;
   const audit: Audit = (event) => {
@@ -128,36 +144,53 @@ export function createGameServer(model: DmModel, options: {
     lock.close();
     throw error;
   }
+  function createLobby(size: number) {
+    if ([...games.values()].filter((game) => !game.finished).length >= 8) {
+      throw new GameError(503, "This playtest server has reached its game limit.");
+    }
+    const gameId = `game_${randomBytes(16).toString("hex")}`;
+    const path = join(options.dataDir, `${gameId}.sqlite`);
+    writeFileSync(path, "", { flag: "wx", mode: 0o600 });
+    const game = new MultiplayerGame(model, gameId, path, audit, {
+      seed: options.seed, size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
+    });
+    games.set(gameId, game);
+    return { gameId, size };
+  }
   const server = createServer(async (request, response) => {
     const method = request.method;
     let route = "unknown";
     let gameId: string | undefined;
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
-      if (url.pathname === "/") {
+      if (passwordDigest && method === "GET") {
+        if (playerPage.test(url.pathname)) return sendWeb(response, "text/html", gamePage);
+        if (url.pathname === "/app.js") return sendWeb(response, "text/javascript", gameScript);
+      }
+      if (!passwordDigest && url.pathname === "/") {
         route = "help";
         if (method === "GET") return send(response, 200, help);
       }
       if (url.pathname === "/games") {
         route = "create";
         if (method === "POST") {
-          if (bearer(request) !== options.hostToken) throw new GameError(401, "Supply the host token as a Bearer credential.");
-          const { size } = await body(request, createInput);
-          if ([...games.values()].filter((game) => !game.finished).length >= 8) {
-            throw new GameError(503, "This playtest server has reached its game limit.");
+          if (!timingSafeEqual(hostDigest, digest(bearer(request) ?? ""))) {
+            throw new GameError(401, "Supply the host token as a Bearer credential.");
           }
-          gameId = `game_${randomBytes(16).toString("hex")}`;
-          const path = join(options.dataDir, `${gameId}.sqlite`);
-          writeFileSync(path, "", { flag: "wx", mode: 0o600 });
-          const game = new MultiplayerGame(model, gameId, path, audit, {
-            seed: options.seed, size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
-          });
-          games.set(gameId, game);
-          return send(response, 201, { gameId, size });
+          const { size } = await body(request, createInput);
+          const lobby = createLobby(size);
+          gameId = lobby.gameId;
+          return send(response, 201, lobby);
         }
       }
       const match = gamePath.exec(url.pathname);
       if (match) {
+        if (passwordDigest) {
+          const password = request.headers["x-astarion-password"];
+          if (typeof password !== "string" || !timingSafeEqual(passwordDigest, digest(password))) {
+            throw new GameError(401, "Contraseña de la mesa incorrecta.");
+          }
+        }
         gameId = match[1];
         route = match[2] ?? "state";
         const game = games.get(gameId);
@@ -190,6 +223,7 @@ export function createGameServer(model: DmModel, options: {
   server.requestTimeout = 15_000;
   return {
     server,
+    createLobby,
     async close() {
       if (server.listening) {
         await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -204,13 +238,20 @@ export function createGameServer(model: DmModel, options: {
 
 export async function serve(
   model: DmModel, path: string, dataDir: string, port: number, seed: number, timeoutMs: number, manualRolls: boolean,
+  web?: { publicOrigin?: string; password?: string },
 ) {
   const configuredToken = process.env.ASTARION_HOST_TOKEN;
   if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
     throw new Error("ASTARION_HOST_TOKEN must be nonempty and contain no whitespace.");
   }
   const hostToken = configuredToken ?? randomBytes(32).toString("hex");
-  const game = createGameServer(model, { audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls });
+  const password = web ? web.password ?? randomBytes(18).toString("base64url") : undefined;
+  if (password !== undefined && (!/^[!-~]{12,128}$/.test(password) || password === hostToken)) {
+    throw new Error("ASTARION_GAME_PASSWORD debe tener 12 a 128 caracteres ASCII visibles y ser distinta del token del anfitrión.");
+  }
+  const game = createGameServer(model, { audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password });
+  const localOrigin = `http://127.0.0.1:${port}`;
+  let lobby: ReturnType<typeof game.createLobby> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
       game.server.once("error", reject);
@@ -219,12 +260,20 @@ export async function serve(
         resolve();
       });
     });
+    if (web) lobby = game.createLobby(2);
   } catch (error) {
     await game.close();
     throw error;
   }
-  console.log(`Astarion multiplayer: http://127.0.0.1:${port} (audit: ${path}; canon: ${dataDir})`);
-  if (!configuredToken) console.log(`Host token (keep private): ${hostToken}`);
+  console.log(`Astarion multiplayer: ${localOrigin} (audit: ${path}; canon: ${dataDir})`);
+  if (lobby) {
+    const invitePath = `/play/${lobby.gameId}`;
+    console.log(`Invitación: ${web?.publicOrigin ?? localOrigin}${invitePath}`);
+    if (!web?.publicOrigin) console.log(`Para compartir vía ngrok, agregá ${invitePath} a la URL HTTPS del túnel.`);
+    if (web?.password === undefined) console.log(`Contraseña de la mesa (compartila por separado): ${password}`);
+  } else if (!configuredToken) {
+    console.log(`Host token (keep private): ${hostToken}`);
+  }
   const stop = () => { void game.close().catch(() => { process.exitCode = 1; }); };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
