@@ -994,12 +994,14 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
         outcomes.push(user.text);
         return { text: "El patio queda en silencio un instante.", calls: [] };
       }
-      const { inputs } = JSON.parse(user.text) as { inputs: { seat: string }[] };
+      const { inputs } = JSON.parse(user.text) as { inputs: { seat: string; text: string }[] };
       return {
         text: "",
         calls: [{
           id: "plan", name: "submit_turn_plan",
-          args: { intents: inputs.map(({ seat }, i) => ({ id: `c${i}`, kind: "check", actor: seat, span: "fuerzo la puerta", checkId: "force_door" })) },
+          args: { intents: inputs.map(({ seat, text }, i) => text === question
+            ? { id: `c${i}`, kind: "scene_question", actor: seat, span: text }
+            : { id: `c${i}`, kind: "check", actor: seat, span: text, checkId: "force_door" }) },
         }],
       };
     },
@@ -1030,17 +1032,21 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   const gameId = String((await req("/games", hostToken, { size: 2, runtime: 2 })).gameId);
   const [ana, bea] = await Promise.all([["Ana", "guerrero"], ["Bea", "asesino"]].map(async ([name, job]) =>
     String((await req(`/games/${gameId}/join`, "", { name, job, gender: "femenino" })).token)));
-  const turn = async (n: number) => {
+  const question = "¿Vieron algún mensajero?";
+  const turn = async (n: number, text = "fuerzo la puerta") => {
     await until(ana, (body) => body.turn === n && body.phase === "waiting");
-    await req(`/games/${gameId}/messages`, ana, { kind: "action", turn: n, inputId: `a${n}`, text: "fuerzo la puerta" });
+    await req(`/games/${gameId}/messages`, ana, { kind: "action", turn: n, inputId: `a${n}`, text });
     await req(`/games/${gameId}/messages`, bea, { kind: "ready", turn: n, inputId: `b${n}` });
   };
 
   await turn(1);
   const { pendingRolls: [roll] } = await until(ana, (body) => body.pendingRolls.length === 1);
   await req(`/games/${gameId}/messages`, ana, { kind: "roll", turn: 1, inputId: "roll1", rollId: roll.rollId, answer: "2" });
-  await turn(2);
-  const { narration } = await until(ana, (body) => body.turn === 3 && body.phase === "waiting");
+  await turn(2, question);
+  const questionTurn = await until(ana, (body) => body.turn === 3 && body.phase === "waiting");
+  assert.ok((questionTurn.narration as { text: string }[]).some(({ text }) => text.includes("por ahora no hay indicios")));
+  await turn(3);
+  const { narration } = await until(ana, (body) => body.turn === 4 && body.phase === "waiting");
   await srv.close();
 
   const log = new SqliteCanonLog(join(dir, `${gameId}.sqlite`), undefined, { readOnly: true });
@@ -1048,8 +1054,9 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   const turns = log.read().filter((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
     event.type === "exploration_turn_completed");
   assert.deepEqual(turns.map(({ payload }) => [payload.turn, payload.passedIds, payload.pressureMoveId]),
-    [[1, ["hero_2"], undefined], [2, ["hero_2"], "crecida"]]);
-  assert.equal(turns[1].rng.length, 1);
+    [[1, ["hero_2"], undefined], [2, ["hero_2"], undefined], [3, ["hero_2"], "crecida"]]);
+  assert.deepEqual(turns[1].payload.actedIds, []);
+  assert.equal(turns[2].rng.length, 1);
   assert.equal(projectScene(replay(log.read(), d20Ruleset), gameId)?.clocks.get("alarm")?.progress, 2);
   assert.match(outcomes.at(-1)!, /El agua negra trepa por la reja/);
   assert.ok((narration as { text: string }[]).some(({ text }) => text.includes("silencio") || text.includes(cue)));
