@@ -124,6 +124,7 @@ const revealClue = z.strictObject({
 });
 const handoffClue = z.strictObject({
   ...sceneScope, clueId: idSchema, playerId: idSchema, fromId: idSchema, toId: idSchema, open: z.literal(true).optional(),
+  recovered: z.literal(true).optional(),
 });
 const changeNpcDisposition = z.strictObject({ ...sceneScope, npcId: idSchema, disposition: idSchema });
 const dialogueResponse = z.union([

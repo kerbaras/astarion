@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
@@ -14,7 +14,7 @@ import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, withheldNames } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
-import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
+import { declarationContains, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -1080,6 +1080,65 @@ function adjudicateIntent(
             spentAction: false,
           },
         };
+      }
+
+      case "search_body": {
+        const actor = sheets.get(intent.actor);
+        const world = state.sceneWorld;
+        if (inCombat) {
+          return { result: reject(intent, "combat_restriction", "Solo podés revisar el cuerpo fuera de combate.", state, sessionId) };
+        }
+        if (!actor || actor.hp <= 0 || actor.caido || actor.deathSaves.dead
+          || session?.leftBehind?.has(intent.actor) || session?.escapePositions?.has(intent.actor)) {
+          return { result: reject(intent, "invalid_actor", "No podés revisar el cuerpo desde donde estás.", state, sessionId) };
+        }
+        const body = scene && world && intent.npcId && defeatedNpcInScene(world, sessionId, scene.id, intent.npcId);
+        if (!body || !scene || !world) {
+          return { result: reject(intent, "invalid_target", "No hay un cuerpo así en esta escena.", state, sessionId) };
+        }
+        if (!intent.bodyAction) {
+          return { result: reject(intent, "invalid_source", "Indicá cómo querés revisar el cuerpo.", state, sessionId) };
+        }
+        const taking = intent.bodyAction === "take";
+        if (taking && intent.itemSpan && !declarationContains(intent.span, intent.itemSpan)) {
+          return { result: reject(intent, "invalid_source", "Indicá el objeto que se mencionó al revisar el cuerpo.", state, sessionId) };
+        }
+        if (taking && intent.itemSpan && !intent.clueId) {
+          return { result: {
+            intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+            summary: `${actor.name} revisa el cuerpo y no encuentra ${intent.itemSpan}.`, spentAction: false,
+          } };
+        }
+        const clueIds = taking && intent.clueId ? [intent.clueId] : [...world.clues.keys()];
+        const eventSeqs: number[] = [];
+        const names: string[] = [];
+        for (const clueId of clueIds) {
+          const key = `recover-${clueId}`;
+          const previous = taking ? recordIdempotent.previous(intent.id, key) : undefined;
+          if (previous?.type === "clue_handed_off") {
+            eventSeqs.push(previous.seq);
+            continue;
+          }
+          const prop = clueProp(world, sessionId, scene.id, clueId);
+          if (prop?.holderId !== body.id || (taking && !prop.transferable)) continue;
+          names.push(prop.name);
+          if (taking) {
+            const event = recordIdempotent({
+              type: "handoff_clue", sceneId: scene.id, clueId, playerId: actor.id,
+              fromId: body.id, toId: actor.id, recovered: true, cause: { sourceId: actor.id },
+            }, intent.id, key);
+            eventSeqs.push(event.seq);
+          }
+        }
+        if (taking && intent.clueId && !eventSeqs.length) {
+          return { result: reject(intent, "missing_item", "Ese objeto no se puede recuperar de este cuerpo.", state, sessionId) };
+        }
+        const summary = eventSeqs.length ? undefined : names.length
+          ? `${actor.name} revisa el cuerpo y encuentra: ${names.join(", ")}.`
+          : `${actor.name} revisa el cuerpo y no encuentra nada${taking ? " que pueda llevarse" : ""}.`;
+        return { result: {
+          intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs, summary, spentAction: false,
+        } };
       }
 
       case "handoff": {

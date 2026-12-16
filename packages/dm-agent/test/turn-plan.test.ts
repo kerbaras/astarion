@@ -496,7 +496,7 @@ test("the Brain can advance with an empty selection only when it must advance", 
 test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "move_local", "travel",
-    "check", "check_condition", "talk", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
+    "check", "check_condition", "search_body", "talk", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",
@@ -1737,6 +1737,11 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   assert.match(facts, /Sereno queda fuera de combate/);
   assert.match(facts, /El combate termina: el grupo vence/);
 
+  const search = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "search" }, "Reviso el cuerpo");
+  assert.equal(search.results[0].status, "applied");
+  assert.match(search.results[0].summary!, /no encuentra nada/iu);
+  assert.deepEqual(search.results[0].eventSeqs, []);
+
   const talk = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "banter" });
   assert.equal(talk.results[0].rejection?.code, "invalid_target");
   const again = play("bea", { kind: "attack", targetId: "guard" });
@@ -1744,6 +1749,119 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   const onward = play("ana", { kind: "travel", routeId: "fight" });
   assert.equal(onward.results[0].status, "applied", JSON.stringify(onward.results[0].rejection));
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+});
+
+test("body inspection and recovery respect the defeat scene, canon custody and replay", (t) => {
+  const kit = sluiceKit();
+  kit.kit.clues[0].prop = {
+    holderNpcId: "guard", name: "el papel del pestillo", releases: [{ topologyId: "sluice", sceneId: "yard" }],
+  };
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  const bodyIntent = (bodyAction: "inspect" | "take") => ({
+    kind: "search_body", npcId: "guard", bodyAction, ...(bodyAction === "take" && { clueId: "latch" }),
+  } satisfies Omit<TurnPlanIntent, "id" | "actor" | "span">);
+  assert.equal(play("ana", bodyIntent("take")).results[0].rejection?.code, "invalid_target");
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const transfer = { type: "handoff_clue", sceneId: "yard", clueId: "latch", playerId: "ana",
+    fromId: "guard", toId: "ana", cause: { sourceId: "ana" } } as const;
+  assert.throws(() => store.record(transfer, ctx), /Invalid prop handoff/u);
+  assert.throws(() => store.record({ ...transfer, recovered: true, toId: "bea" }, ctx), /Invalid prop handoff/u);
+
+  const inspection = play("ana", bodyIntent("inspect"), "Inspecciono al Sereno caído");
+  assert.equal(inspection.results[0].status, "applied");
+  assert.match(inspection.results[0].summary!, /el papel del pestillo/u);
+  assert.doesNotMatch(inspection.results[0].summary!, /abre la puerta trabada/u);
+  assert.deepEqual(inspection.results[0].eventSeqs, []);
+
+  play("ana", { kind: "travel", routeId: "fight" });
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  assert.equal(play("ana", bodyIntent("inspect")).results[0].rejection?.code, "invalid_target");
+  play("ana", { kind: "travel", routeId: "back" });
+
+  const taking = play("ana", bodyIntent("take"), "Me llevo el papel del cuerpo");
+  assert.equal(taking.results[0].status, "applied");
+  const retry = executeTurnPlan(taking.plan, store, ctx, { manualRolls: false });
+  assert.deepEqual(retry.results[0].eventSeqs, taking.results[0].eventSeqs);
+  assert.equal(store.read().filter(({ type }) => type === "clue_handed_off").length, 1);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: taking, delivered: [] });
+  assert.match(outcome.beats.map(({ fact }) => fact).join(" "), /Ana recupera el papel del pestillo del cuerpo/u);
+  assert.match(play("ana", bodyIntent("inspect")).results[0].summary!, /no encuentra nada/iu);
+  assert.equal(play("bea", bodyIntent("take")).results[0].status, "rejected");
+});
+
+test("a named pickup never takes unrelated props, but looting the body still can", (t) => {
+  const kit = sluiceKit();
+  kit.kit.clues[0].prop = {
+    holderNpcId: "guard", name: "el papel del pestillo", releases: [{ topologyId: "sluice", sceneId: "yard" }],
+  };
+  const { store, ctx, play } = combatTable(t, 12, kit);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+
+  const span = "Me llevo la llave dorada del cuerpo";
+  const intent = turnPlanIntentSchema.parse({
+    id: "named", actor: "ana", span, kind: "search_body", npcId: "guard", bodyAction: "take", itemSpan: "la llave dorada",
+  });
+  const { id: _, actor, ...namedAction } = intent;
+  const named = play(actor, namedAction, span).results[0];
+  assert.equal(named.status, "applied");
+  assert.deepEqual(named.eventSeqs, []);
+  assert.match(named.summary!, /no encuentra la llave dorada/u);
+  assert.equal(store.read().some(({ type }) => type === "clue_handed_off"), false);
+
+  const unnamed = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "take" }, "Saqueo el cuerpo").results[0];
+  assert.equal(unnamed.status, "applied");
+  assert.equal(unnamed.eventSeqs.length, 1);
+});
+
+test("a named pickup grounds the item in the declaration regardless of capitalization", (t) => {
+  const kit = sluiceKit();
+  kit.kit.clues[0].prop = {
+    holderNpcId: "guard", name: "el papel del pestillo", releases: [{ topologyId: "sluice", sceneId: "yard" }],
+  };
+  const { store, ctx, play } = combatTable(t, 12, kit);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const result = play("ana", {
+    kind: "search_body", npcId: "guard", bodyAction: "take", clueId: "latch", itemSpan: "el papel del pestillo",
+  }, "Me llevo el PAPEL del pestillo del cuerpo").results[0];
+  assert.equal(result.status, "applied", JSON.stringify(result.rejection));
+  assert.equal(result.eventSeqs.length, 1);
+});
+
+test("recovering an authored prop cannot bypass its release scene", (t) => {
+  const kit = sluiceKit();
+  kit.kit.clues[0].prop = {
+    holderNpcId: "guard", name: "el papel del pestillo", releases: [{ topologyId: "sluice", sceneId: "inside" }],
+  };
+  const { store, ctx, play } = combatTable(t, 12, kit);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const result = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "take", clueId: "latch" }).results[0];
+  assert.equal(result.rejection?.code, "missing_item");
+  assert.throws(() => store.record({
+    type: "handoff_clue", sceneId: "yard", clueId: "latch", playerId: "ana",
+    fromId: "guard", toId: "ana", recovered: true, cause: { sourceId: "ana" },
+  }, ctx), /Invalid prop handoff/u);
+  assert.equal(store.read().some(({ type }) => type === "clue_handed_off"), false);
+});
+
+test("planner supports a body search intent for the player's literal words", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const text = "Reviso el cuerpo";
+  const intent = { id: "search", actor: "ana", span: text, kind: "search_body", npcId: "guard", bodyAction: "search" };
+  const model: DmModel = {
+    async generate(system) {
+      assert.match(system, /kind:"search_body"/u);
+      return { text: JSON.stringify({ intents: [intent] }) };
+    },
+  };
+  const plan = await planTurn(model, { runId: "run_1", turn: 1, sessionId: ctx.sessionId, events: store.read(),
+    state: state(), inputs: [{ seat: "ana", text }] });
+  assert.deepEqual(plan.intents, [intent]);
 });
 
 test("an opening mandoble attack waits for its hero's turn and resolves on it in round 1", (t) => {
