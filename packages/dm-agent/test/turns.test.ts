@@ -6,7 +6,7 @@ import type { CanonEvent, Command } from "@astarion/engine";
 import { createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { parseCampaignPackage } from "@astarion/package-schema";
-import { resolveD20Tool } from "../src/d20.js";
+import { describeVictoryOutcomes, resolveD20Tool } from "../src/d20.js";
 
 const context = { sessionId: "table", actor: "dm" };
 const campaign = {
@@ -82,4 +82,27 @@ test("a combatant who left on their pending turn is not resumed", () => {
   record({ type: "next_turn" });
   record({ type: "leave_combat", id: second, reason: "fled" });
   assert.equal(nextTurn(), first);
+});
+
+test("victory tells a faction change from before the last enemy falls", () => {
+  const { log, record, entries } = fight();
+  record({ type: "declare_fact", id: "guardia", name: "Guardia", kind: "npc", locationId: "southern_dungeon" });
+  record({ type: "start_combat", order: [
+    ...entries.map(({ id, total }) => ({ id, initiative: total })),
+    { id: "guardia", initiative: 1 },
+  ] });
+  record({ type: "kill_npc", npcId: "queen" });
+  assert.equal(replay(log).world.factions.get("druids")?.attitude, "hostile");
+  record({ type: "grant_xp", playerId: "lena", amount: 9 });
+  record({ type: "next_turn" });
+  record({ type: "kill_npc", npcId: "guardia" });
+  record({ type: "grant_xp", playerId: "lena", amount: 50 });
+  record({ type: "set_inventory", playerId: "lena", itemId: "coins", quantity: 2 });
+  record({ type: "end_combat", reason: "party_won" });
+  record({ type: "set_scene", sceneId: "gate" });
+
+  assert.deepEqual(describeVictoryOutcomes(log, context.sessionId, "gate"), [
+    "Lena recibe 50 XP y 2 monedas.",
+    "La facción Druidas se vuelve hostil hacia el grupo.",
+  ]);
 });
