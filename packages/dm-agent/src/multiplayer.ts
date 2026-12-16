@@ -43,6 +43,7 @@ const nameKey = (name: string) => name.normalize("NFC").toLowerCase().normalize(
 const recoveryDigest = (code: string) => createHash("sha256").update(code).digest("hex");
 const recoveryLifetime = 5 * 60_000;
 const presenceLifetime = 5_000;
+const lateCombatMove = "That turn's deadline has passed.";
 
 export class GameError extends Error {
   constructor(readonly status: number, message: string, readonly code?: "invalid_password" | "invalid_seat") { super(message); }
@@ -89,8 +90,12 @@ type Journal = {
   inputs: [string, string][];
   inboxInputs?: InboxMessage[];
   timedOut?: boolean;
+  /** Seats the timeout notice named as silent; a line they send while the beat resolves waits for the next one. */
+  absent?: string[];
   held?: true;
   eligible: string[];
+  /** The hero whose combat turn this journal collects. */
+  combatActor?: string;
   deadline: number | null;
   startSeq: number;
   recoveringLegacyCommit?: true;
@@ -353,13 +358,30 @@ export class MultiplayerGame {
   }
 
   #collect(eligible: string[]) {
-    return this.#journal ??= {
+    if (this.#journal) return this.#journal;
+    const { combat, pendingRolls } = this.#view();
+    return this.#journal = {
       turn: this.#turn, stage: "collected",
       inputs: [...this.#pending].filter(([playerId]) => !this.#inbox.some((message) => message.playerId === playerId)),
       eligible, deadline: this.#deadline,
+      ...(combat.active && combat.currentActor && { combatActor: combat.currentActor }),
       startSeq: this.#store.read().at(-1)?.seq ?? 0,
-      pendingRollIds: this.#view().pendingRolls.map(({ rollId }) => rollId), steps: [], entries: [],
+      pendingRollIds: pendingRolls.map(({ rollId }) => rollId), steps: [], entries: [],
     };
+  }
+
+  /** Whether `turn` was this seat's combat turn and it ran out with nothing from them. */
+  #missedCombatTurn(playerId: string, turn: number) {
+    const journal = this.#journalFor(turn);
+    return journal?.timedOut === true && journal.combatActor === playerId
+      && !journal.inputs.some(([id]) => id === playerId);
+  }
+
+  #journalFor(turn: number): Journal | undefined {
+    if (turn === this.#journal?.turn) return this.#journal;
+    if (turn >= this.#turn || this.#released) return undefined;
+    const row = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(turn);
+    return row ? JSON.parse(String(row.journal)) as Journal : undefined;
   }
 
   #playerToken(playerId: string) {
@@ -538,6 +560,7 @@ export class MultiplayerGame {
     const receipt = commandId ? { playerId: player.id, id: commandId, turn, digest } : undefined;
     const afterRoll = events.at(-1)?.seq ?? 0;
     const action = !/^\/tirar(?:\s|$)/i.test(text);
+    if (action && this.#missedCombatTurn(player.id, turn)) throw new GameError(409, lateCombatMove);
     if (action && this.#canAside(view, player.id)) {
       this.#recordAside(player.id, text, afterRoll, undefined, receipt);
     } else if (action && turn === this.#turn && this.#freeFlow(view, player.id)) {
@@ -592,6 +615,7 @@ export class MultiplayerGame {
           text = input.text;
         }
       }
+      if (kind === "action" && this.#missedCombatTurn(player.id, turn)) throw new GameError(409, lateCombatMove);
       const afterRoll = events.at(-1)?.seq ?? 0;
       if (kind === "action" && this.#freeFlow(view, player.id)) {
         this.#bufferAction(view, player.id, input.text, afterRoll, { key, input });
@@ -836,7 +860,10 @@ export class MultiplayerGame {
     if (timedOut) {
       if (!view.combat.active) {
         const absent = view.party.filter(({ id }) => journal.eligible.includes(id) && !this.#ready(id));
-        if (absent.length) this.#say("table", `Se agotó el tiempo de exploración. Sin respuesta: ${absent.map(({ name }) => name).join(", ")}.`);
+        if (absent.length) {
+          journal.absent = absent.map(({ id }) => id);
+          this.#say("table", `Se agotó el tiempo de exploración. Sin respuesta: ${absent.map(({ name }) => name).join(", ")}.`);
+        }
       }
     }
     const startSeq = this.#store.read().at(-1)?.seq;
@@ -929,6 +956,7 @@ export class MultiplayerGame {
     }
     this.#pending.clear();
     this.#passed.clear();
+    const lateNotes: string[] = [];
     if (this.#runtimeVersion === 2 && this.#inbox.length) {
       const beatEvents = events.filter(({ seq, sessionId }) => seq > journal.startSeq && sessionId === this.id);
       const sceneChanged = beatEvents.some(({ type }) => type === "scene_traveled" || type === "scene_entered");
@@ -936,6 +964,9 @@ export class MultiplayerGame {
       const eligible = new Set(view.party.filter(({ hp }) => hp > 0).map(({ id }) => id));
       const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
       const chosen = journal.plan?.consumedInputIds;
+      const lateFrom = (inbox: InboxMessage[]) => new Set(inbox.filter(({ id, playerId }) =>
+        !seen.has(id) && journal.absent?.includes(playerId)).map(({ playerId }) => playerId));
+      const late = lateFrom(this.#inbox);
       this.#inbox = this.#inbox.flatMap((message) => {
         if (!eligible.has(message.playerId)
           || ((sceneChanged || message.sceneId !== undefined) && message.sceneId !== view.sceneId)
@@ -944,6 +975,13 @@ export class MultiplayerGame {
         if (message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
         return [{ ...message, carriedOver: true }];
       });
+      const kept = lateFrom(this.#inbox);
+      const names = (keep: boolean) => view.party.filter(({ id }) => late.has(id) && kept.has(id) === keep)
+        .map(({ name }) => name).join(", ");
+      if (names(true)) lateNotes.push(`Mensajes llegados después del cierre; quedan para esta ronda: ${names(true)}.`);
+      if (names(false)) {
+        lateNotes.push(`Mensajes llegados después del cierre que ya no aplican tras el cambio de situación; repítanlos si siguen en pie: ${names(false)}.`);
+      }
     }
     if (this.#phase === "waiting" && !view.combat.active && this.#inbox.length) {
       for (const { playerId, text } of this.#inbox) this.#pending.set(playerId, text);
@@ -952,6 +990,7 @@ export class MultiplayerGame {
     this.#retryFromCanon = false;
     journal.stage = "narrated";
     this.#publishRecaps(journal);
+    if (this.#phase === "waiting") for (const note of lateNotes) this.#say("table", note);
     this.#journal = undefined;
     if (this.finished) this.#release();
   }
