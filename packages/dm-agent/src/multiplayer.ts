@@ -11,7 +11,7 @@ import type { DmModel, DmTurn } from "./index.js";
 import { rollInstructions } from "./roll-input.js";
 import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
-import { loadDemoCampaign } from "./text-session.js";
+import { loadDemoCampaign, restoreDemoCampaign } from "./text-session.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
 const starters: Record<JobId, Starter> = {
@@ -67,7 +67,6 @@ export class MultiplayerGame {
     model: DmModel, readonly id: string, path: string, readonly audit: Audit,
     create?: Settings & { seed: number },
   ) {
-    const campaign = loadDemoCampaign();
     const context = { sessionId: this.id, actor: "dm" };
     this.#store = new SqliteCanonLog(path, d20Ruleset);
     let db: DatabaseSync | undefined;
@@ -80,6 +79,7 @@ export class MultiplayerGame {
       const saved = row && JSON.parse(String(row.checkpoint)) as Checkpoint;
       const settings = saved?.settings ?? create;
       if (!settings) throw new Error("Missing hosted game checkpoint");
+      const campaign = create ? loadDemoCampaign() : restoreDemoCampaign(this.#store.read());
       this.#settings = settings;
       this.#tokenKey = saved?.tokenKey ?? randomBytes(32).toString("hex");
       this.#turn = saved?.turn ?? 1;

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -559,6 +560,42 @@ test("legacy text logs can be replayed but are not silently converted for d20 pl
   } finally {
     log.close();
   }
+});
+
+test("text restore uses the pinned package rather than today's package with the same campaign id", () => {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  try {
+    const pinned = { ...d20Campaign, title: "El Portal Original", toneNotes: ["Un tono antiguo"] };
+    log.initialize(pinned, 42, { sessionId: "texto", actor: "arranque" });
+    const { agent } = startTextSession(log, new Script([]), 42);
+    assert.deepEqual(agent.campaign, pinned);
+  } finally {
+    log.close();
+  }
+});
+
+test("the CLI replays canon-demo recorded before runtime pins without changing canon or its projection", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-legacy-replay-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "legacy.sqlite");
+  const log = new SqliteCanonLog(path);
+  log.close();
+  const db = new DatabaseSync(path);
+  try {
+    const fixture = readFileSync(new URL("../../test/legacy-canon-demo.jsonl", import.meta.url), "utf8");
+    const insert = db.prepare("INSERT INTO canon_events (seq, event_json) VALUES (?, ?)");
+    for (const [index, line] of fixture.trimEnd().split("\n").entries()) insert.run(index + 1, line);
+  } finally {
+    db.close();
+  }
+  const before = readFileSync(path);
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, "replay", "--log", path], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const state = result.stdout.replace(/^\[estado\] /, "");
+  assert.equal(createHash("sha256").update(state).digest("hex"),
+    "1a063537d707dc5263f15e2df00e2aa6b9f556dec76b23ae638952312a5033df");
+  assert.deepEqual(readFileSync(path), before);
 });
 
 test("text play refuses a d20 sim log without appending any text setup events", () => {

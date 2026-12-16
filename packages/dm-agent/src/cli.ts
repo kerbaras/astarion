@@ -135,7 +135,7 @@ async function main() {
       + "     Usá --provider gemini para jugar con Gemini 3.1 Flash-Lite.");
   }
   if (action === "replay") {
-    const log = new SqliteCanonLog(values.log!);
+    const log = new SqliteCanonLog(values.log!, undefined, { readOnly: true });
     try {
       console.log(`[estado] ${textSnapshot(log)}`);
     } finally {
