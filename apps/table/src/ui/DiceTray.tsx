@@ -129,7 +129,7 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
       </header>
 
       {!request && (
-        <div className="tray-options">
+        <fieldset className="tray-options" disabled={rolling}>
           <div className="die-picker" role="radiogroup" aria-label="Tipo de dado">
             {DIE_SIDES.map((option) => (
               <button key={option} type="button" role="radio" aria-checked={option === sides} onClick={() => { setSides(option); reset(); }}>
@@ -161,7 +161,7 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
               )}
             </div>
           )}
-        </div>
+        </fieldset>
       )}
 
       <button
@@ -199,9 +199,9 @@ export function DiceTray({ request: pending, preset, sheet, motion, autoRoll, on
           result && !rolling && <button type="button" className="cta" onClick={onClose}>Volver a la mesa</button>
         ) : (
           <div className="stepper" aria-label="Otro modificador">
-            <button type="button" onClick={() => { setExtra((value) => value - 1); reset(); }} aria-label="Restar uno"><Minus size={16} /></button>
+            <button type="button" disabled={rolling} onClick={() => { setExtra((value) => value - 1); reset(); }} aria-label="Restar uno"><Minus size={16} /></button>
             <span>{extra === 0 ? "Otro" : signed(extra)}</span>
-            <button type="button" onClick={() => { setExtra((value) => value + 1); reset(); }} aria-label="Sumar uno"><Plus size={16} /></button>
+            <button type="button" disabled={rolling} onClick={() => { setExtra((value) => value + 1); reset(); }} aria-label="Sumar uno"><Plus size={16} /></button>
           </div>
         )}
       </footer>

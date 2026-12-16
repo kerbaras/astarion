@@ -750,7 +750,8 @@ img { display: block; max-width: 100%; }
 .tray-head h2 { margin: 2px 0 0; font: 600 28px/1.1 var(--serif); }
 .tray-formula { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; font-size: 14px; color: #d9cdb4; }
 .tray-dc { padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; color: var(--parchment); border: 1px solid var(--line-2); }
-.tray-options { display: grid; gap: 10px; margin-top: 14px; }
+.tray-options { display: grid; gap: 10px; min-width: 0; margin: 14px 0 0; padding: 0; border: 0; }
+.tray-options:disabled { opacity: 0.55; }
 .tray-options .segmented { grid-template-columns: repeat(3, 1fr); }
 .tray-options .segmented button { padding: 8px 4px; font-size: 13px; }
 .bonus-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(48px, 1fr)); gap: 6px; }
