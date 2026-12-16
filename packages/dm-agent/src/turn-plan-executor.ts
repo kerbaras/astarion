@@ -227,18 +227,18 @@ const responseKey = (response: DialogueResponse) => [
 ].join(":");
 
 /** What a present NPC answers when no specific reply was asked for: their price, then what they can't tell yet, then their agenda. */
-function npcReply(state: Projection, sessionId: string, npcId: string): DialogueResponse {
+function npcReply(state: Projection, sessionId: string, npcId: string, heard: (seq: number) => boolean): DialogueResponse {
   const world = state.sceneWorld!;
   const scene = projectScene(state, sessionId)!;
   const npc = scene.npcs.get(npcId)!;
-  const heard = new Set(npc.utterances.flatMap(({ response }) => response ? [responseKey(response)] : []));
+  const said = new Set(npc.utterances.flatMap(({ seq, response }) => response && heard(seq) ? [responseKey(response)] : []));
   const struck = new Set(world.npcs.get(npcId)!.utterances.flatMap(({ sessionId: session, response }) =>
     session === sessionId && response?.kind === "deal" ? [response.offerId] : []));
   const gated = [...world.clues.values()].flatMap(({ definition }) => {
     const routes = definition.discoveries.filter((route) => route.method === "ask"
       && route.topologyId === world.topology.id && route.sceneId === scene.id && route.npcId === npcId);
-    const open = routes.some((route) => !route.gate
-      || scene.features.get(route.gate.featureId)?.state === route.gate.state);
+    const open = routes.some((route) => route.method === "ask" && (!route.gate
+      || scene.features.get(route.gate.featureId)?.state === route.gate.state));
     return routes.length && !open ? [definition.id] : [];
   });
   const offers = npc.offers.filter(({ id }) => !struck.has(id))
@@ -248,7 +248,7 @@ function npcReply(state: Projection, sessionId: string, npcId: string): Dialogue
     ...gated.map((clueId): DialogueResponse => ({ kind: "refusal", reason: "gated", clueId })),
     { kind: "agenda" },
   ];
-  return candidates.find((response) => !heard.has(responseKey(response))) ?? offers[0] ?? { kind: "agenda" };
+  return candidates.find((response) => !said.has(responseKey(response))) ?? offers[0] ?? { kind: "agenda" };
 }
 
 function isEngaged(state: Projection, sessionId: string, a: string, b: string): boolean {
@@ -496,6 +496,7 @@ export function executeTurnPlan(
       answeredQueries,
       read,
       combatSeqs,
+      (seq) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq)),
     );
 
     results.push(outcome.result);
@@ -539,6 +540,7 @@ function adjudicateIntent(
   answeredQueries: Set<string>,
   read: () => Projection,
   combatSeqs: number[],
+  heard: (seq: number) => boolean,
 ): { result: IntentResult; pendingRollEvent?: Extract<CanonEvent, { type: "roll_requested" }> } {
   const sheets = projectCharacterSheets(state);
   const scene = projectScene(state, sessionId);
@@ -737,6 +739,7 @@ function adjudicateIntent(
               answeredQueries,
               read,
               combatSeqs,
+              heard,
             );
           }
         }
@@ -749,8 +752,8 @@ function adjudicateIntent(
               ? { kind: "refusal", reason: "gated", clueId: intent.clueId }
               : (mode === "answer" || !mode) && intent.clueId
                 ? { kind: "answer", clueId: intent.clueId }
-                : npcReply(state, sessionId, npc.id);
-        const earlier = [...npc.utterances].reverse().find((entry) => entry.response
+                : npcReply(state, sessionId, npc.id, heard);
+        const earlier = [...npc.utterances].reverse().find((entry) => entry.response && heard(entry.seq)
           && responseKey(entry.response) === responseKey(response)
           && recipients.every((id) => entry.recipients.includes(id)));
         if (earlier) {
@@ -1104,6 +1107,7 @@ function adjudicateIntent(
             answeredQueries,
             read,
             combatSeqs,
+            heard,
           );
         }
         if (source.kind === "skill") {
@@ -1119,6 +1123,7 @@ function adjudicateIntent(
             answeredQueries,
             read,
             combatSeqs,
+            heard,
           );
         }
         return adjudicateIntent(
@@ -1133,6 +1138,7 @@ function adjudicateIntent(
           answeredQueries,
           read,
           combatSeqs,
+          heard,
         );
       }
     }

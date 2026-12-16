@@ -1240,6 +1240,19 @@ test("a threat becomes the NPC's authored social check and a plea without one me
   ]);
 });
 
+test("re-running a committed NPC reply after a lost journal returns the same line", (t) => {
+  const { store, ctx } = setupStore(t);
+  const plan: TurnPlan = {
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "¿Qué querés?" }],
+    intents: [{ id: "t1", kind: "talk", actor: "ana", span: "¿Qué querés?", npcId: "guard" }],
+  };
+  const first = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  const again = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.deepEqual(again.results, first.results);
+  assert.equal(utterances(store).length, 1);
+});
+
 test("approaching a present NPC succeeds and the dependent question is answered", (t) => {
   const { store, ctx } = setupStore(t);
   const execution = executeTurnPlan({
