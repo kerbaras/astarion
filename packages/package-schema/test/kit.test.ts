@@ -245,6 +245,18 @@ test("rejects clue handoff credit without a matching prop source, recipient and 
   assert.throws(() => parseAdventurePackage(input), /Objective entry requires an invalid handoff of clue latch/);
 });
 
+test("rejects a clue handoff recipient found only in another topology", () => {
+  const input = kitWithPropRelease();
+  const { clues, npcs, objectives, topologies } = input.kit;
+  npcs.push({ ...npcs[0], id: "warden", name: "Warden" });
+  topologies[1].scenes[0].npcIds.push("warden");
+  clues[0].prop!.releases = [{ topologyId: "sluice", sceneId: "yard" }];
+  objectives[0].requires = [{ type: "clue", clueId: "latch", sourceId: "guard", handoffToNpcId: "warden" }];
+  assert.throws(() => parseAdventurePackage(input), /Objective entry requires an invalid handoff of clue latch/);
+  topologies[0].scenes[0].npcIds.push("warden");
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});
+
 test("lints the legacy campaign via the CLI", () => {
   const path = fileURLToPath(new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url));
   const cli = fileURLToPath(new URL("../src/lint-cli.js", import.meta.url));
