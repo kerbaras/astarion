@@ -1559,6 +1559,27 @@ test("a two-zone combat move names the distance and one-zone movement limit in n
   assert.match(attack.results[0].rejection?.obstacle ?? "", /Sereno está a 2 zonas/u);
 });
 
+test("a refused move reports the destination's distance without naming an ally who left it", (t) => {
+  const { store, ctx, state, play, position } = positionedCombat(t, {
+    zone: "lejos", allyZone: "cuerpo_a_cuerpo", engaged: false,
+  });
+  const record = (command: Command) => store.record(command, ctx);
+  record({ type: "next_turn" });
+  record({ type: "resolve_rule", action: "start_turn", args: { actorId: "bea" } });
+  assert.equal(play("bea", { kind: "move_local", zone: "cerca" }, "Retrocedo a cerca").results[0].status, "applied");
+  for (const actorId of ["guard", "ana"]) {
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId } });
+  }
+  assert.equal(state().party.get("bea")?.sheet.zone, "cuerpo_a_cuerpo");
+  assert.equal(position("bea"), "cerca");
+  const execution = play("ana", { kind: "move_local", targetId: "bea", zone: "cuerpo_a_cuerpo" },
+    "Me acerco a Bea, hacia la zona de cuerpo a cuerpo.");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.equal(outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText,
+    "Esa zona está a 2 zonas; solo podés avanzar 1 zona por turno.");
+});
+
 test("a planned Paso turno hands off after movement without spending a primary action", async (t) => {
   const { store, ctx, state, play, combat, fight } = positionedCombat(t, { engaged: false });
   const moved = play("ana", { kind: "move_local", zone: "lejos" }, "Retrocedo a lejos");

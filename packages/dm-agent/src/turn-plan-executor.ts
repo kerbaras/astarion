@@ -116,7 +116,8 @@ function classifyError(message: string): RejectionCode {
 
 function rejectRange(intent: TurnPlanIntent, error: CombatRangeError, state: Projection, sessionId: string): IntentResult {
   const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
-  const namedTarget = target && (intent.kind !== "move_local" || !intent.zone || intent.zone === target.sheet.zone);
+  const targetZone = target && (state.sceneWorld?.actions.get(sessionId)?.positions.get(target.sheet.id) ?? target.sheet.zone);
+  const namedTarget = target && (intent.kind !== "move_local" || !intent.zone || intent.zone === targetZone);
   const subject = namedTarget ? target.sheet.name : error.movementLimit ? "Esa zona" : "El objetivo";
   const distance = `${error.distance} ${error.distance === 1 ? "zona" : "zonas"}`;
   const obstacle = error.movementLimit ? `${subject} está a ${distance}; solo podés avanzar 1 zona por turno.`
