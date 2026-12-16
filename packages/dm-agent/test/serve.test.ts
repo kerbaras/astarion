@@ -372,6 +372,107 @@ for (const [scenario, committed, legacy] of [
   });
 }
 
+test("a second restart keeps recovering a legacy monster turn before any new receipts exist", async (t) => {
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  let firstMonsterCalls = 0;
+  const initial = await setup(t, { async generate(_system, messages) {
+    const prompt = (messages[0] as { text: string }).text;
+    if (!prompt.startsWith("{")) return { text: "La tensión aumenta." };
+    const { actions, player } = JSON.parse(prompt);
+    if (actions && messages.length === 1) return { calls: [
+      { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+      { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+    ] };
+    if (player?.id === "queen") {
+      firstMonsterCalls++;
+      await firstGate;
+    }
+    return { text: "La tensión aumenta." };
+  } }, 15_000);
+  const game = await initial.create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  const path = `/games/${game.gameId}`;
+  const file = `${game.gameId}.sqlite`;
+  const legacyDir = tempGameDir();
+  const crashDir = tempGameDir();
+  t.after(() => {
+    rmSync(legacyDir, { recursive: true, force: true });
+    rmSync(crashDir, { recursive: true, force: true });
+  });
+  const snapshot = async (from: string, to: string) => {
+    const db = new DatabaseSync(join(from, file), { readOnly: true });
+    try {
+      await backup(db, join(to, file));
+    } finally {
+      db.close();
+    }
+  };
+  let before;
+  try {
+    await game.act(1, "Viajo al calabozo.", first.token);
+    await game.act(1, "Sigo a Tomás.", second.token);
+    const opening = await poll(() => game.state(), ({ turn, phase }) => turn === 2 || phase === "finished");
+    assert.equal(opening.phase, "waiting", JSON.stringify(opening.narration));
+    assert.equal(opening.combat.currentActor, second.playerId);
+    await game.act(2, "Cedo el turno.", second.token);
+    before = await poll(() => game.state(), ({ turn }) => turn === 3);
+    assert.equal(before.combat.currentActor, first.playerId);
+    await game.act(3, "Cedo el turno.", first.token);
+    const resolving = await poll(() => game.state(), () => firstMonsterCalls > 0);
+    assert.equal(resolving.combat.currentActor, "queen");
+    assert.ok(resolving.rollCursor > before.rollCursor);
+    await snapshot(initial.dataDir, legacyDir);
+  } finally {
+    releaseFirst();
+    await initial.stop();
+  }
+
+  const legacy = new DatabaseSync(join(legacyDir, file));
+  try {
+    legacy.exec("DROP TABLE hosted_command_receipts; DROP TABLE turn_journal; DROP TABLE command_receipts");
+    legacy.prepare("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.resolutionStartSeq', ?)").run(before.rollCursor);
+  } finally {
+    legacy.close();
+  }
+
+  let releaseUpgrade!: () => void;
+  const upgradeGate = new Promise<void>((resolve) => { releaseUpgrade = resolve; });
+  const upgradedActors: string[] = [];
+  const upgraded = await setup(t, { async generate(_system, messages) {
+    upgradedActors.push(JSON.parse((messages[0] as { text: string }).text).player.id);
+    await upgradeGate;
+    return { text: "La reina alza los puños." };
+  } }, 15_000, undefined, false, legacyDir);
+  try {
+    const stalled = await poll(() => upgraded.request(path, 200), () => upgradedActors.length > 0);
+    assert.equal(stalled.combat.currentActor, "queen");
+    assert.deepEqual(upgradedActors, ["queen"]);
+    await snapshot(legacyDir, crashDir);
+  } finally {
+    releaseUpgrade();
+    await upgraded.stop();
+  }
+  const crash = new DatabaseSync(join(crashDir, file), { readOnly: true });
+  try {
+    assert.equal(crash.prepare("SELECT count(*) AS n FROM command_receipts").get()?.n, 0);
+    assert.equal(crash.prepare("SELECT stage FROM turn_journal WHERE turn = 3").get()?.stage, "planned");
+  } finally {
+    crash.close();
+  }
+
+  const recoveredActors: string[] = [];
+  const recovered = await setup(t, { async generate(_system, messages) {
+    recoveredActors.push(JSON.parse((messages[0] as { text: string }).text).player.id);
+    return { text: "La reina alza los puños." };
+  } }, 15_000, undefined, false, crashDir);
+  const after = await poll(() => recovered.request(path, 200), ({ turn }) => turn === 4);
+  assert.ok(recoveredActors.includes("queen"), "The second restart skipped the queen's turn");
+  assert.ok(!after.narration.some(({ kind, playerId }: { kind: string; playerId?: string }) =>
+    kind === "table" && playerId === "queen"));
+});
+
 test("host startup prints a fresh invite even after restoring eight unfinished lobbies", async (t) => {
   const first = await setup(t, { async generate() { throw new Error("Unexpected model call"); } });
   const restoredIds: string[] = [];

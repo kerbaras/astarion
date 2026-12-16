@@ -52,6 +52,7 @@ type Journal = {
   eligible: string[];
   deadline: number | null;
   startSeq: number;
+  recoveringLegacyCommit?: true;
   pendingRollIds: string[];
   steps: { id: string; expectedSeq: number; input: DmTurn; complete: boolean }[];
   entries: Entry[];
@@ -144,11 +145,14 @@ export class MultiplayerGame {
       }
       // Older checkpoints can only prove there were no new writes if their last narration is at the canon head.
       const startSeq = this.#legacyResolutionStartSeq ?? this.#entries.at(-1)?.seq;
+      if (!this.#journal && startSeq !== this.#store.read().at(-1)?.seq) {
+        this.#collect(this.#eligible(this.#view())).recoveringLegacyCommit = true;
+      }
       const interrupted = this.#journal
-        ? this.#journal.steps.some(({ complete }) => complete)
+        ? this.#journal.recoveringLegacyCommit || this.#journal.steps.some(({ complete }) => complete)
           || Boolean(this.#db.prepare("SELECT 1 FROM command_receipts WHERE session_id = ? AND turn = ? LIMIT 1")
             .get(this.id, this.#turn))
-        : startSeq !== this.#store.read().at(-1)?.seq;
+        : false;
       this.#resolve(interrupted);
     } else if (this.#phase === "waiting" && this.#journal && this.#journal.eligible.every((id) => this.#pending.has(id))) {
       this.#resolve();
