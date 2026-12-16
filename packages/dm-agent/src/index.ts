@@ -325,7 +325,7 @@ function entities(state: Projection, monsters: NarrationEntity[] = []): Map<stri
 export type StepActions = {
   actions?: readonly { actionId: string; playerId: string }[];
   settled?: readonly string[];
-  /** Unfinished earlier steps of the turn whose committed effects this step reuses instead of applying again. */
+  /** Unfinished earlier attempts of this step: while it repeats their committed commands in order, it reuses them. */
   resumes?: readonly string[];
 };
 
@@ -344,7 +344,7 @@ export class DmAgent {
   #step?: {
     turn: number; id: string; nextCommand: number; expectedSeq: number;
     actions: ReadonlyMap<string, string>; settled: ReadonlySet<string>;
-    resumes: readonly string[]; returned: Set<number>;
+    resumes: readonly string[]; repeated: number;
   };
 
   constructor(
@@ -368,11 +368,15 @@ export class DmAgent {
       id: JSON.stringify(["turn", step.turn, step.id, step.nextCommand++]),
       expectedSeq: step.expectedSeq,
       step: { turn: step.turn, id: step.id },
-      ...(step.resumes.length && { resumes: { steps: step.resumes, skip: [...step.returned] } }),
+      ...(step.resumes.length && { resumes: { steps: step.resumes, index: step.repeated } }),
     });
-    step.returned.add(event.seq);
-    // An effect an earlier attempt committed comes back from behind the head; the step still continues from the head.
-    step.expectedSeq = Math.max(step.expectedSeq, event.seq);
+    // An effect an earlier attempt committed comes back from behind the head; the first new one ends the repetition.
+    if (event.seq <= step.expectedSeq) {
+      step.repeated++;
+    } else {
+      step.resumes = [];
+      step.expectedSeq = event.seq;
+    }
     return event;
   }
 
@@ -623,7 +627,7 @@ export class DmAgent {
     this.#step = step && {
       turn: step.turn, id: step.id, expectedSeq: step.expectedSeq, nextCommand: 0,
       actions: new Map(step.actions?.map(({ actionId, playerId }) => [playerId, actionId])),
-      settled: new Set(step.settled), resumes: step.resumes ?? [], returned: new Set(),
+      settled: new Set(step.settled), resumes: step.resumes ?? [], repeated: 0,
     };
     try {
       return await (observability ? observability.turn(this.context.sessionId, turn, play) : play());

@@ -509,7 +509,7 @@ test("retry after a mid-turn provider failure does not repeat committed effects"
     source.close();
   }
 
-  // The regenerated draft repeats the committed travel, which canon refuses because the party is already there.
+  // The regenerated draft repeats the committed travel, which returns the arrival the failed step already recorded.
   const resumed = () => {
     let attempt = 0;
     return { async generate() {
@@ -558,6 +558,35 @@ test("retry after a mid-turn provider failure does not repeat committed effects"
     assert.equal(retry.audit.filter(({ event, name, ok }) => event === "tool" && name === "request_check" && ok).length, 1);
     await retry.stop();
     assert.deepEqual(records(checkDir), ["party_moved", "party_moved", "action_resolved", "action_resolved"]);
+  });
+
+  await t.test("a draft that leaves and returns after the committed travel records both trips", async (t) => {
+    const returnDir = tempGameDir();
+    t.after(() => rmSync(returnDir, { recursive: true, force: true }));
+    const copy = new DatabaseSync(snapshot, { readOnly: true });
+    try {
+      await backup(copy, join(returnDir, file));
+    } finally {
+      copy.close();
+    }
+    const log = new SqliteCanonLog(join(returnDir, file), d20Ruleset);
+    const start = log.read().flatMap((event) => event.type === "party_moved" ? [event.payload.locationId] : [])[0];
+    log.close();
+    let attempt = 0;
+    const retry = await setup(t, { async generate() {
+      return ++attempt === 1
+        ? { calls: [
+          { id: "back", name: "move_party", args: { locationId: start } },
+          { id: "again", name: "move_party", args: { locationId: "southern_dungeon" } },
+        ] }
+        : { text: "[[hero_1]] y [[hero_2]] vuelven al calabozo." };
+    } }, 2_000, undefined, false, returnDir);
+    await retry.request(path + "/retry", 202, { turn: 1 }, second.token);
+    const resolved = await poll(() => retry.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
+    assert.equal(resolved.locationId, "southern_dungeon");
+    await retry.stop();
+    assert.deepEqual(records(returnDir),
+      ["party_moved", "party_moved", "party_moved", "party_moved", "action_resolved", "action_resolved"]);
   });
 
   await t.test("a crash during the retry does not repeat committed effects", async (t) => {

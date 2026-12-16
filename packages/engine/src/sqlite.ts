@@ -12,10 +12,10 @@ export type CommandIdentity = {
   expectedSeq?: number;
   step?: { turn: number; id: string };
   /**
-   * Unfinished earlier steps of the same turn: a command one of them already committed returns that event instead
-   * of applying again. `skip` lists events this step has already returned, so a repeated command matches the next.
+   * Unfinished earlier attempts of this step in the same turn, and how many of their commands this one has repeated
+   * in order: a command matching the next one they committed returns that event instead of applying again.
    */
-  resumes?: { steps: readonly string[]; skip: readonly number[] };
+  resumes?: { steps: readonly string[]; index: number };
 };
 
 function orderedJson(value: unknown): string {
@@ -120,17 +120,15 @@ export class SqliteCanonLog {
       if (prior.input_digest !== digest()) throw new Error(`Command ID collision: ${identity.id}`);
       return committed(prior.event_seq);
     }
-    if (identity.step && identity.resumes) {
+    if (identity.step && identity.resumes?.steps.length) {
       const { turn } = identity.step;
-      const { steps, skip } = identity.resumes;
-      for (const id of steps) {
-        const match = this.#db.prepare(`
-          SELECT event_seq FROM command_receipts
-          WHERE session_id = ? AND turn = ? AND step_id = ? AND input_digest = ? ORDER BY event_seq
-        `).all(context.sessionId, turn, id, digest({ turn, id }))
-          .find(({ event_seq }) => !skip.includes(Number(event_seq)));
-        if (match) return committed(match.event_seq);
-      }
+      const { steps, index } = identity.resumes;
+      const next = this.#db.prepare(`
+        SELECT step_id, input_digest, event_seq FROM command_receipts
+        WHERE session_id = ? AND turn = ? AND step_id IN (${steps.map(() => "?").join(", ")})
+        ORDER BY event_seq LIMIT 1 OFFSET ?
+      `).get(context.sessionId, turn, ...steps, index);
+      if (next && next.input_digest === digest({ turn, id: String(next.step_id) })) return committed(next.event_seq);
     }
     const [event] = this.#append((log) => {
       if (identity.expectedSeq !== undefined && (log.at(-1)?.seq ?? 0) !== identity.expectedSeq) {
