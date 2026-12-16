@@ -2018,7 +2018,7 @@ test("a hosted victory over a relocated threat does not use its original locatio
   db.close();
 
   const { request } = await setup(t, model, 2_000, undefined, false, dataDir);
-  const state = await poll(() => request(`/games/${game.gameId}`, 200), ({ phase }) => phase === "finished");
+  const state = await poll(() => request(`/games/${game.gameId}`, 200, undefined, hostToken), ({ phase }) => phase === "finished");
   assert.equal(state.locationId, "crossroads");
   assert.equal(state.sceneId, "gate");
   const ending = state.narration.at(-1);
