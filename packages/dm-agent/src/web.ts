@@ -155,10 +155,6 @@ function webClient() {
       const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor);
       cursor = state.cursor;
       rollCursor = state.rollCursor;
-      for (const { playerId: sender, text } of state.submittedActions) {
-        const name = state.party.find(({ id }) => id === sender)?.name;
-        if (name) showAction(state.turn, sender, sender === playerId ? "Vos" : name, text);
-      }
       const { rollResults } = state;
       let nextRoll = 0;
       for (const entry of state.narration) {
@@ -170,6 +166,10 @@ function webClient() {
       }
       for (const { text } of rollResults.slice(nextRoll)) {
         append("Dados › " + text, "roll");
+      }
+      for (const { playerId: sender, text } of state.submittedActions) {
+        const name = state.party.find(({ id }) => id === sender)?.name;
+        if (name) showAction(state.turn, sender, sender === playerId ? "Vos" : name, text);
       }
       const orderText = state.turnOrder?.text ?? "";
       turnOrder.hidden = !orderText;

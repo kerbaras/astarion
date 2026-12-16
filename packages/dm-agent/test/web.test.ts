@@ -157,3 +157,33 @@ test("the browser places rolls before the narration they precede, including on r
   assert.deepEqual(transcript.slice(3), ["Dados › " + attack.text, "DM › " + secondPrompt.text]);
   assert.deepEqual(reloaded.log.children.map(({ textContent }) => textContent), transcript);
 });
+
+test("reloading a waiting turn shows accepted lines after earlier narration and dice", async () => {
+  const waiting = {
+    ...idle, turn: 2, eligible: ["hero_1", "hero_2", "hero_3"], submitted: ["hero_1", "hero_2"],
+    party: [{ id: "hero_1", name: "Tomás" }, { id: "hero_2", name: "Nerea" }, { id: "hero_3", name: "Facu" }],
+    submittedActions: [{ playerId: "hero_1", text: "Examino el sendero." }, { playerId: "hero_2", text: "Voy con vos." }],
+    cursor: 2, rollCursor: 8,
+    narration: [
+      { seq: 7, kind: "dm", text: "Están en Encrucijada." },
+      { seq: 8, kind: "dm", text: "Vieron huellas hacia el sur." },
+    ],
+    rollResults: [{ seq: 8, text: "Nerea · Prueba de Percibir: 19 vs CD 12 → éxito" }],
+  };
+  const page = await openGame(new Map([
+    ["?after=0", waiting],
+    ["?after=0&afterRoll=0", waiting],
+    ["?after=2&afterRoll=8", { ...waiting, narration: [], rollResults: [] }],
+  ]), "hero_3");
+  const expected = [
+    "DM › Están en Encrucijada.",
+    "Dados › Nerea · Prueba de Percibir: 19 vs CD 12 → éxito",
+    "DM › Vieron huellas hacia el sur.",
+    "Tomás › Examino el sendero.",
+    "Nerea › Voy con vos.",
+  ];
+  const transcript = () => page.log.children.map(({ textContent }) => textContent);
+  assert.deepEqual(transcript(), expected);
+  await page.poll();
+  assert.deepEqual(transcript(), expected);
+});
