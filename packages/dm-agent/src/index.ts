@@ -7,6 +7,7 @@ import { z } from "zod";
 import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
+import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
@@ -68,6 +69,7 @@ Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usa
 Combiná los intentos sobre un mismo objeto sin resolver dos veces el mismo cambio. Conservá los hechos previos; registrá detalles persistentes con declare_fact. Si una acción debe ocurrir antes de viajar, resolvela en origen antes de move_party; las acciones en destino van después.
 Sin un move_party confirmado, el grupo sigue en canon.here: no narres que partió, dejó atrás ese lugar ni llegó a otro. Indicar un rumbo o prepararse para viajar no equivale a partir.
 Si corresponde una prueba para una intención ya expresada, usá request_check sin volver a pedir permiso.
+Si varios héroes colaboran en el mismo esfuerzo, hacé una sola request_check para quien lo lidera y poné en helpedBy el ID de uno de los aliados que declaró ayuda y puede contribuir en esa situación. Aplicá las consecuencias a quienes participaron; no inventes ayuda ni des Ventaja por la mera presencia de un aliado.
 Una maniobra ofensiva ya declarada inicia el enfrentamiento: usá act si encaja una habilidad, o improvise si no, contra el adversario en esta misma ronda, sin pedir confirmación ni esperar la iniciativa. Proponé todas las acciones hostiles declaradas, una por héroe; el orden normal de turnos empieza después. Resolvé el viaje o las pruebas de exploración que deban ocurrir antes del ataque primero. Si el héroe pide cargar o acercarse antes de atacar, proponé combat_move antes de su ataque; el movimiento queda preparado para cuando arranque el combate.
 Una maniobra preparada todavía no sucedió. Proponé las demás acciones de la ronda; cuando terminen las propuestas, vas a recibir los resultados definitivos antes de narrar.
 Si ya preparaste un ataque contra un adversario del lugar, el grupo se queda ahí: no propongas viajar ni actuar en destino.
@@ -294,6 +296,7 @@ function entities(state: Projection, monsters: NarrationEntity[] = []): Map<stri
 
 export class DmAgent {
   #previousNarration?: string;
+  #recentAmbience: string[] = [];
   #rollers: readonly string[] = [];
 
   constructor(
@@ -614,7 +617,7 @@ export class DmAgent {
     const describeRecord = ({ outcome, args }: (typeof records)[number]) => outcome.kind === "party_moved"
       ? `${actions || managedMonster ? "El grupo llega" : "Llegás"} a ${nameOf(outcome.locationId)}.`
       : describeCombatOutcome(outcome, args, nameOf, addressedHeroId);
-    if (managedHero) {
+    if (managedActor) {
       const currentTurn = [...log].reverse().find((event) => event.sessionId === this.context.sessionId
         && event.type === "rule_resolved" && event.payload.action === "start_turn");
       if (currentTurn?.type === "rule_resolved") {
@@ -730,7 +733,8 @@ export class DmAgent {
       const combatNarration = narratesCombat();
       if (managedMonster) {
         const { lines: recap } = orderedRecap(records.map(describeRecord), narration, covered);
-        narration = [...recap, telegraphLine()].filter(Boolean).join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
+        narration = [...turnStartLines, ...recap, telegraphLine()].filter(Boolean).join(" ")
+          || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
         const obstacle = unresolved && toldRefusal(unresolved, managedHero);
@@ -853,13 +857,17 @@ export class DmAgent {
         turnStart: turnStartLines,
         obstacles: [...unresolvedManeuvers.values()].map((obstacle) => toldRefusal(obstacle, managedHero)),
         telegraph: telegraphLine(),
+        recentAmbience: this.#recentAmbience,
       }) }];
       const tone = `Narrá en español rioplatense, con voseo si te dirigís a un héroe. Tono: ${JSON.stringify(this.campaign.toneNotes)}. Evitá: ${JSON.stringify(this.campaign.contentToAvoid)}.
 Usá frases breves en minúsculas. Escribí nombres propios solo como [[id]]; no inventes referencias. ${addressedHeroId ? "Dirigite solo al héroe del turno." : "Narrá únicamente en tercera persona."}
 La mesa ya cuenta los resultados confirmados, en orden. Aportá ambiente sensorial sin repetir acciones ni efectos de combate, ni agregar otros nuevos.
+recentAmbience es el ambiente que la mesa ya escuchó: no reuses sus olores, sabores, texturas, sonidos ni elementos; buscá otro sentido u otro detalle de la escena.
 Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativa y próximos ataques. Si no hay ambiente que aportar, devolvé texto vacío.`;
+      let reused: string[] = [];
       for (let attempt = 0; attempt < 4; attempt++) {
-        const prompt = attempt === 0 ? tone : `${tone}\nContá la escena con una sola frase sencilla, sin encabezados ni preguntas.`;
+        const prompt = (attempt === 0 ? tone : `${tone}\nContá la escena con una sola frase sencilla, sin encabezados ni preguntas.`)
+          + (reused.length ? `\nEstas imágenes ya se usaron: ${JSON.stringify(reused)}. Elegí otras o devolvé texto vacío.` : "");
         let reply;
         try {
           reply = await withModelRole("narrator", () => narrator.generate(prompt, input, []));
@@ -869,8 +877,16 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         if (reply.calls?.length) continue;
         const text = reply.text ?? "";
         if (!text.trim()) return completeTurn(fallback);
-        const checked = checkNarration(combatNarratorProse(text, Boolean(addressedHeroId)), true);
+        const fresh = freshAmbience(combatNarratorProse(text, Boolean(addressedHeroId)), this.#recentAmbience);
+        if (fresh.repeated.length && !fresh.kept.length) {
+          if (reused.length) break;
+          reused = fresh.repeated;
+          continue;
+        }
+        const checked = checkNarration(fresh.text, true);
         if (checked.text !== undefined || checked.removed) {
+          const names = [...narrationEntities().values()].map(({ name }) => name);
+          this.#recentAmbience = rememberAmbience(this.#recentAmbience, checked.text ?? "", names);
           return completeTurn([fallback, checked.text].filter(Boolean).join(" "), checked, true);
         }
       }

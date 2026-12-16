@@ -17,9 +17,11 @@ type Generation = Observation & {
   parameters: Record<string, string | number>;
   tools: readonly Tool[];
   usage?: Reply["usage"];
+  reasoningSummary?: Reply["reasoningSummary"];
 };
 type ToolSpan = Observation & { kind: "tool"; callId: string };
 export type TurnTrace = Observation & {
+  id?: string;
   sessionId: string;
   observations: (Generation | ToolSpan)[];
 };
@@ -29,7 +31,7 @@ type TraceScope = { trace: TurnTrace; role: Role; fallbackIds: Map<ToolCall, str
 const scope = new AsyncLocalStorage<TraceScope>();
 const redacted = "[REDACTED]";
 
-function redact(trace: TurnTrace, secrets: readonly string[]): TurnTrace {
+export function redact(trace: TurnTrace, secrets: readonly string[]): TurnTrace {
   const scrub = (value: string) => secrets.reduce((text, secret) => text.replaceAll(secret, redacted), value);
   return JSON.parse(JSON.stringify(trace, (key, value: unknown) => {
     if (/^(authorization|cookie|setcookie|(?:xgoog)?apikey|secretkey|password|accesstoken)$/i.test(key.replace(/[-_]/g, ""))) {
@@ -119,6 +121,8 @@ async function recordGeneration(
   try {
     const reply = await generate(system, messages, tools);
     generation.usage = reply.usage;
+    generation.model = reply.model || model;
+    generation.reasoningSummary = reply.reasoningSummary;
     try { generation.output = completion(reply, fallbackIds); } catch { /* Keep the original reply. */ }
     return reply;
   } catch (error) {

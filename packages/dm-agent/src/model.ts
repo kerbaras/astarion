@@ -6,7 +6,9 @@ export type Reply = {
   text?: string;
   calls?: ToolCall[];
   providerData?: unknown;
-  usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number };
+  model?: string;
+  reasoningSummary?: string[];
+  usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number; reasoningTokens?: number; costUsd?: number };
 };
 export type Message =
   | { role: "user"; text: string }

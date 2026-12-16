@@ -12,6 +12,7 @@ import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engin
 import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
+import { resolveD20Tool } from "../src/d20.js";
 import { guardNarration } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
@@ -743,6 +744,91 @@ test("a managed combat turn waits for the current hero's action and advances onc
   const check = log.read().find((event) => event.type === "rule_resolved" && event.payload.action === "check");
   assert.equal(check?.type, "rule_resolved");
   assert.equal(result, `${(check.payload.outcome as { success: boolean }).success ? "Superás" : "No superás"} la prueba. Examinás a tu adversaria.`);
+});
+
+test("combat Ayuda uses the helper's action but leaves their move and resets next round", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, rngDice(() => assert.fail("Character creation does not roll")));
+  assert.equal(created.kind, "character_created");
+  const heroes = [
+    created.character, { ...created.character, id: "beto", name: "Beto" }, { ...created.character, id: "lena", name: "Lena" },
+  ];
+  for (const sheet of heroes) log.record({ type: "set_sheet", playerId: sheet.id, sheet }, context);
+  const queen = createMonster("E", { id: "queen", name: "Reina Druida" });
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    ...heroes.map(({ id, stats }) => ({ id, isPlayer: true, agi: stats.AGI })),
+    { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+  ] } }, context);
+  log.record({ type: "start_combat", order: [...heroes.map(({ id }) => id), queen.id]
+    .map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: heroes[0] } } }, context);
+
+  const check = (playerId: string, helpedBy: string) => call("request_check",
+    { playerId, helpedBy, stat: "FUE", dc: 12, reason: "empujar la roca" });
+  const next = () => call("next_turn", {});
+  const turn = async (playerId: string, text: string, ...replies: Reply[]) => {
+    const dm = new DmAgent(new Script([...replies, say("el combate continúa.")]), log, d20Campaign, context, d20Ruleset);
+    const results: (true | string)[] = [];
+    await dm.turn({ playerId, text, mode: "combate" }, (_call, result) => results.push(result.ok || result.error));
+    return results;
+  };
+  assert.deepEqual(await turn("ana", "Esquivo.", call("dodge", { actorId: "ana" }), next()), [true, true]);
+  assert.deepEqual(await turn("beto", "Empujo la roca con ayuda.", check("beto", "ana"), check("beto", "lena"), next()),
+    ["No le queda una acción para ayudar: ana", true, true]);
+  const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(combat.currentActor, "lena");
+  assert.equal(combat.actionsRemaining, 0);
+  assert.equal(combat.actionSpentHelping, true);
+  assert.equal(combat.movementUsed, false);
+  assert.deepEqual(await turn("lena", "Esquivo y me alejo.", call("dodge", { actorId: "lena" }),
+    call("combat_move", { actorId: "lena", action: "step", targetZone: "lejos" }), next(), next()),
+  ["No le quedan acciones en este turno", true, true, true]);
+  assert.deepEqual(await turn("ana", "Empujo la roca con Lena.", check("ana", "lena")), [true]);
+});
+
+test("a stun after combat Ayuda costs the helper an additional action", () => {
+  using log = queenAtRange();
+  const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  const helper = { ...ana, id: "lena", name: "Lena" };
+  log.record({ type: "set_sheet", playerId: helper.id, sheet: helper }, context);
+  log.record({ type: "join_combat", id: helper.id, initiative: -2 }, context);
+  const run = (name: "request_check" | "next_turn" | "dodge", args: object = {}) => {
+    const events = log.read();
+    return resolveD20Tool(name, args, events, replay(events), d20Campaign, context.sessionId,
+      (command) => log.record(command, context));
+  };
+  const help = () => run("request_check", { playerId: "ana", helpedBy: helper.id, stat: "FUE", dc: 12, reason: "empujar la roca" });
+  const remaining = () => {
+    const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+    assert.equal(combat.currentActor, helper.id);
+    return combat.actionsRemaining;
+  };
+
+  assert.equal(help().event.type, "rule_resolved");
+  run("next_turn");
+  log.record({
+    type: "set_sheet", playerId: helper.id,
+    sheet: { ...helper, conditions: [{ kind: "aturdido", sourceId: "queen" }] },
+  }, context);
+  run("next_turn");
+  assert.equal(remaining(), 0);
+  assert.deepEqual(characterSheetSchema.parse(log.project().party.get(helper.id)?.sheet).conditions, []);
+  run("next_turn");
+  assert.throws(help, /No le queda una acción para ayudar/);
+  run("next_turn");
+  run("next_turn");
+  assert.equal(remaining(), 0);
+  assert.throws(() => run("dodge", { actorId: helper.id }), /No le quedan acciones/);
+  run("next_turn");
+  run("next_turn");
+  run("next_turn");
+  assert.equal(remaining(), 1);
 });
 
 test("an automatic downed turn narrates only the recorded death save and advances", async () => {
@@ -1680,6 +1766,51 @@ test("empty combat atmosphere keeps the recorded outcome without retrying", asyn
   assert.equal(narration, "Te preparás para esquivar.");
 });
 
+test("seed 42 combat atmosphere doesn't keep returning to the damp earth", async () => {
+  using log = queenAtRange();
+  const brain = new Script([1, 2, 3].flatMap(() => [call("dodge", { actorId: "ana" }), say("")]));
+  const lines = new Script([
+    say("te llega un olor a tierra húmeda y musgo."),
+    say("el aire huele a tierra húmeda. sentís un gusto terroso en la boca."),
+    say("el aire húmedo roza tu piel. flota un olor a tierra y musgo."),
+    say("un búho chista a lo lejos."),
+  ]);
+  const systems: string[] = [];
+  const narrator: DmModel = { generate: (system, messages, tools) => (systems.push(system), lines.generate(system, messages, tools)) };
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const guard = { ...player, mode: "combate", autoAdvanceCombat: true, text: "Me pongo en guardia." } as const;
+  const heroTurn = () => {
+    log.record({ type: "next_turn" }, context);
+    const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+    log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: hero } } }, context);
+    return dm.turn(guard);
+  };
+  const first = await dm.turn(guard);
+  const second = await heroTurn();
+  const third = await heroTurn();
+
+  assert.equal(first, "Te preparás para esquivar. Te llega un olor a tierra húmeda y musgo.");
+  assert.equal(second, "Te preparás para esquivar. Sentís un gusto terroso en la boca.");
+  assert.match(JSON.stringify(lines.prompts[1].messages), /recentAmbience.*olor a tierra húmeda y musgo/u);
+  assert.equal(third, "Te preparás para esquivar. Un búho chista a lo lejos.");
+  assert.match(systems[3], /Estas imágenes ya se usaron: \["el aire húmedo roza tu piel\.","flota un olor a tierra y musgo\."\]/u);
+});
+
+test("atmosphere the guard cut is not held against later turns", async () => {
+  using log = queenAtRange();
+  const brain = new Script([1, 2].flatMap(() => [call("dodge", { actorId: "ana" }), say("")]));
+  const narrator = new Script([say("[[queen]] cae al suelo. el eco resuena entre las raíces."), say("el suelo tiembla bajo tus pies.")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const guard = { ...player, mode: "combate", autoAdvanceCombat: true, text: "Me pongo en guardia." } as const;
+  const first = await dm.turn(guard);
+  log.record({ type: "next_turn" }, context);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: hero } } }, context);
+
+  assert.equal(first, "Te preparás para esquivar. El eco resuena entre las raíces.");
+  assert.equal(await dm.turn(guard), "Te preparás para esquivar. El suelo tiembla bajo tus pies.");
+});
+
 test("the combat narrator sees the Queen's settled retreat and improvised attack, not the brain's draft", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
@@ -2440,4 +2571,85 @@ test("a check answered with /tirar tells the model what the hero attempted", asy
   assert.equal(check?.type, "rule_resolved");
   assert.equal(check.payload.args.reason, "empujar la roca");
   assert.match(prompts.at(-1)!, /resolvió su acción pendiente \(empujar la roca\)/);
+});
+
+test("a stunned boss turn tells players the lost action before her remaining attacks", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "maskeman", name: "Maskeman", job: "sanador",
+    stats: { FUE: -1, AGI: 0, PER: 1, VIT: 2, INT: 3 },
+    trainedSkills: ["medicina", "percibir", "persuadir"], startingWeapon: "maza",
+  }, rngDice(() => assert.fail("Character creation does not roll")));
+  assert.equal(created.kind, "character_created");
+  const maskeman = { ...created.character, zone: "cuerpo_a_cuerpo" as const };
+  const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: "cuerpo_a_cuerpo" });
+  log.record({ type: "set_sheet", playerId: maskeman.id, sheet: maskeman }, context);
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: maskeman.id, isPlayer: true, agi: maskeman.stats.AGI },
+    { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+  ] } }, context);
+  log.record({ type: "start_combat", order: [maskeman.id, queen.id].map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: maskeman } } }, context);
+  log.record({ type: "next_turn" }, context);
+  const stunnedStart = log.record({
+    type: "resolve_rule", action: "start_turn",
+    args: { actor: { actorKind: "monster", sheet: { ...queen, conditions: [{ kind: "aturdido", sourceId: null }] } } },
+  }, context);
+  assert.equal(stunnedStart.type, "rule_resolved");
+  assert.equal((stunnedStart.payload.outcome as { losesAction: boolean }).losesAction, true);
+
+  const narrator = new Script([say("[[queen]] se tambalea aturdida entre las raíces húmedas. el aire huele a musgo.")]);
+  const brain = new Script([
+    call("attack", { attackerId: "queen", targetId: "maskeman" }),
+    call("attack", { attackerId: "queen", targetId: "maskeman" }),
+    say("la reina ataca."),
+  ]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  });
+
+  const attacks = log.read().filter((event) => event.type === "rule_resolved" && event.payload.action === "attack");
+  assert.equal(attacks.length, 2);
+  const lostAction = "Reina Druida pierde una de sus 3 acciones por el aturdimiento.";
+  assert.equal(narration.startsWith(lostAction), true, narration);
+  assert.equal(narration.match(/aturd/gi)?.length, 1, narration);
+  assert.equal(narration.match(/Reina Druida ataca a Maskeman/g)?.length, 2, narration);
+});
+
+test("a stunned one-action monster tells players it lost its action instead of ending without attacking", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "maskeman", name: "Maskeman", job: "sanador",
+    stats: { FUE: -1, AGI: 0, PER: 1, VIT: 2, INT: 3 },
+    trainedSkills: ["medicina", "percibir", "persuadir"], startingWeapon: "maza",
+  }, rngDice(() => assert.fail("Character creation does not roll")));
+  assert.equal(created.kind, "character_created");
+  const maskeman = { ...created.character, zone: "cuerpo_a_cuerpo" as const };
+  const wolf = createMonster("E", { id: "wolf", name: "Lobo", isBoss: false, zone: "cuerpo_a_cuerpo" });
+  log.record({ type: "set_sheet", playerId: maskeman.id, sheet: maskeman }, context);
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: maskeman.id, isPlayer: true, agi: maskeman.stats.AGI },
+    { id: wolf.id, isPlayer: false, agi: wolf.agi, monster: wolf },
+  ] } }, context);
+  log.record({ type: "start_combat", order: [maskeman.id, wolf.id].map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: maskeman } } }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({
+    type: "resolve_rule", action: "start_turn",
+    args: { actor: { actorKind: "monster", sheet: { ...wolf, conditions: [{ kind: "aturdido", sourceId: null }] } } },
+  }, context);
+
+  const dm = new DmAgent(new Script([say("el lobo no puede atacar.")]), log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    playerId: "wolf", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno del lobo.",
+  });
+  assert.equal(narration, "Lobo pierde su acción por el aturdimiento.");
+  assert.equal(log.read().filter((event) => event.type === "rule_resolved" && event.payload.action === "attack").length, 0);
 });

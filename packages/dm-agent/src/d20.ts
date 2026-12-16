@@ -69,7 +69,10 @@ export const combatTools = {
   request_check: tool(z.strictObject({
     playerId: id, stat: statIdSchema.optional(), skill: skillIdSchema.nullable().optional(),
     dc: z.int().min(1).max(40), reason: z.string().trim().min(1).max(80),
-  }), "Resolvé una prueba d20 con un atributo (FUE, AGI, PER, VIT, INT), habilidad opcional y CD (8/12/16/20/24)."),
+    helpedBy: id.optional().describe("ID de un aliado distinto que declaró una ayuda plausible para esta prueba. Omitilo sin Ayuda."),
+  }), "Resolvé una prueba d20 con un atributo (FUE, AGI, PER, VIT, INT), habilidad opcional y CD (8/12/16/20/24). "
+    + "Para un esfuerzo conjunto hacé una sola prueba con helpedBy para aplicar Ventaja; varios aliados no acumulan Ventaja. "
+    + "En combate, ayudar gasta la acción del aliado para la ronda."),
   start_combat: tool(z.strictObject({ participants: z.array(id).min(2) }),
     "Tirá iniciativa e iniciá el primer turno. Incluí los IDs de los héroes y de sus adversarios canónicos en el lugar."),
   attack: tool(z.strictObject({
@@ -217,6 +220,8 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
   let moved = false;
   const attackedThisTurn = new Set<string>();
   const actedThisRound = new Set<string>();
+  const spentHeroActions = new Map<string, "action" | "help">();
+  const deferredStuns = new Set<string>();
   const completedMonsterTurns = new Set<string>();
   const dodging = new Set<string>();
   let engagements: [string, string][] = [];
@@ -247,6 +252,8 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       deathSave = null;
       attackedThisTurn.clear();
       actedThisRound.clear();
+      spentHeroActions.clear();
+      deferredStuns.clear();
       completedMonsterTurns.clear();
       dodging.clear();
       engagements = [];
@@ -259,14 +266,21 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
         const next = outcome.actor.sheet.id;
         if (currentActor && monsters.has(currentActor)) completedMonsterTurns.add(currentActor);
         dodging.delete(next);
-        if (currentActor && order.indexOf(next) <= order.indexOf(currentActor)) actedThisRound.clear();
-        else if (currentActor) actedThisRound.add(currentActor);
+        if (currentActor && order.indexOf(next) <= order.indexOf(currentActor)) {
+          actedThisRound.clear();
+          spentHeroActions.clear();
+        } else if (currentActor) actedThisRound.add(currentActor);
         currentActor = next;
         deathSave = outcome.deathSave;
         moved = false;
         deferredEngagementTarget = null;
         attackedThisTurn.clear();
-        actionCount = outcome.losesAction ? 1 : 0;
+        const spentHelping = spentHeroActions.get(next) === "help";
+        const deferredStun = deferredStuns.delete(next);
+        if (outcome.losesAction && (spentHelping || deferredStun)) deferredStuns.add(next);
+        const losesAction = outcome.losesAction || deferredStun;
+        if (losesAction && outcome.actor.actorKind === "character" && !spentHelping) spentHeroActions.set(next, "action");
+        actionCount = losesAction || spentHelping ? 1 : 0;
       } else if (outcome.kind === "moved") {
         moved = true;
         if (outcome.action === "step") {
@@ -283,12 +297,14 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
           attackedThisTurn.add(outcome.target.sheet.id);
         }
         if (outcome.kind === "dodged") dodging.add(outcome.actorId);
+        if (currentActor && !monsters.has(currentActor)) spentHeroActions.set(currentActor, "action");
+        if (outcome.kind === "check_resolved" && outcome.helpedBy) spentHeroActions.set(outcome.helpedBy, "help");
         actionCount++;
       }
     }
   }
   return { order, monsters, currentActor: order.length ? currentActor : null, deathSave: order.length ? deathSave : null,
-    actionCount, moved, attackedThisTurn, actedThisRound, completedMonsterTurns, dodging, engagements, deferredEngagementTarget };
+    actionCount, moved, attackedThisTurn, actedThisRound, spentHeroActions, deferredStuns, completedMonsterTurns, dodging, engagements, deferredEngagementTarget };
 }
 
 export function engagedWith(engagements: readonly [string, string][], a: string, b: string) {
@@ -311,6 +327,7 @@ function combatView(combat: ReturnType<typeof projectCombat>) {
   return {
     active: order.length > 0, initiative: order, currentActor, deathSave: combat.deathSave,
     actionsRemaining: Math.max(0, maxActions - actionCount), movementUsed: moved,
+    actionSpentHelping: currentActor !== null && combat.spentHeroActions.get(currentActor) === "help",
     attackedThisTurn: [...combat.attackedThisTurn],
     engagements: order.length ? combat.engagements : [],
     deferredEngagementTarget: order.length ? combat.deferredEngagementTarget : null,
@@ -590,13 +607,24 @@ export function resolveD20Tool(
     if (typeof name !== "string") event = settle(resumeRule(state, name.resume));
     else switch (name) {
       case "request_check": {
-        const { playerId, stat, skill, dc, reason } = combatTools.request_check.schema.parse(input);
+        const { playerId, stat, skill, dc, reason, helpedBy } = combatTools.request_check.schema.parse(input);
         if (active && !opening) ready(playerId, "action");
         const sheet = character(playerId);
         if (sheet.caido || sheet.deathSaves.dead) throw new Error(`No puede hacer una prueba: ${playerId}`);
         if (!stat && !skill) throw new Error("Indicá un atributo o una habilidad");
+        if (helpedBy) {
+          const helper = party.get(helpedBy);
+          if (helpedBy === playerId || !helper || !isStandingHero(helper) || (active && !combat.order.includes(helpedBy))) {
+            throw new Error(`No puede ayudar en esta prueba: ${helpedBy}`);
+          }
+          if (active && (combat.spentHeroActions.has(helpedBy) || combat.deferredStuns.has(helpedBy)
+            || helper.conditions.some(({ kind }) => kind === "aturdido"))) {
+            throw new Error(`No le queda una acción para ayudar: ${helpedBy}`);
+          }
+        }
         event = resolve({
           kind: "check", character: sheet, stat: stat ?? defaultStat[skill!], skill: skill ?? null, difficulty: dc, reason,
+          ...(helpedBy && { helpedBy }),
         });
         break;
       }
