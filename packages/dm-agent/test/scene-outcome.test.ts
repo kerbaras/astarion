@@ -1851,6 +1851,32 @@ test("an exploration beat with only passes preserves pending travel consent", as
   assert.equal(table.state().sceneId, "inside");
 });
 
+test("a blocked fallback does not erase consent for the pending primary route", async (t) => {
+  const primary = "Voy hacia la sala de cadenas por el sendero.";
+  const fallback = "Si no, cruzo con el Sereno.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.flatMap(({ seat, text }) => text.includes(primary) ? [
+      { id: "primary", kind: "travel", actor: seat, span: primary, routeId: "walk" },
+      { id: "backup", kind: "travel", actor: seat, span: fallback, routeId: "bargain",
+        fallbackFor: { intentId: "primary", onRejection: ["party_split"] } },
+    ] : text.startsWith("Voy") ? [
+      { id: "follow", kind: "travel", actor: seat, span: text, routeId: "walk" },
+    ] : []),
+  }), 2);
+  const mara = table.join("Mara");
+  const noa = table.join("Noa");
+  table.action(mara, "propose", `${primary} ${fallback}`);
+  table.action(noa, "listen", "Escucho.");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
+  assert.ok(table.outcomes[0].beats.some(({ ref, fact }) => ref === "r:backup" && /falta cerrar el trato/u.test(fact)));
+
+  table.action(mara, "pack", "Acomodo la mochila.");
+  table.action(noa, "follow", "Voy con Mara por el sendero.");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.state().sceneId, "inside");
+});
+
 test("an explicit empty selection defers actions and clarifications without losing buffered replies", async (t) => {
   const originalText = "Le pregunto por la reja.";
   const question = "¿A quién le preguntás?";

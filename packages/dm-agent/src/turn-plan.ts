@@ -355,9 +355,10 @@ export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[],
   const held = new Map((plan.heldDepartures ?? []).map((departure) => [departure.actor, departure]));
   for (const result of results) {
     if (result.kind !== "travel" || result.status !== "rejected") continue;
+    const travel = plan.intents.find(({ id }) => id === result.intentId);
+    if (travel?.fallbackFor && result.rejection?.code !== "party_split") continue;
     held.delete(result.actor);
-    const travel = result.rejection?.code === "party_split" && plan.intents.find(({ id }) => id === result.intentId);
-    if (!travel) continue;
+    if (!travel || result.rejection?.code !== "party_split") continue;
     const exit = scene?.reachableExits.find((route) => (travel.routeId ? route.id === travel.routeId : route.to === travel.destinationId)
       && !routeNeed(state, sessionId, route));
     if (exit) held.set(result.actor, { actor: result.actor, routeId: exit.id, destinationId: exit.to });
