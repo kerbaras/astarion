@@ -30,7 +30,9 @@ Jugás como Ana, una guerrera de nivel 1 con mandoble y una poción de vida. No 
 falta crear una ficha. El modelo no puede escribir en SQLite: propone por
 herramientas; el motor tira, valida y registra las acciones aceptadas. Las
 consultas y los rechazos no son canon. Durante el combate, `[combate]` muestra
-de quién es el turno, los puntos de vida y las zonas. Si Ana cae a 0 puntos de
+de quién es el turno, quién sigue, la iniciativa, los puntos de vida y las
+zonas. Las líneas `[tirada]` muestran los dados, la DEF o CD cuando corresponde
+y el resultado registrado. Si Ana cae a 0 puntos de
 vida y no queda nadie en pie de su lado, la partida termina en derrota (no
 significa que Ana haya muerto). El archivo se puede reproducir, pero para jugar
 otra partida hay que usar un archivo nuevo.
@@ -72,6 +74,11 @@ Para crear una mesa, enviá el token del anfitrión como `Authorization: Bearer`
 Podés fijarlo con `ASTARION_HOST_TOKEN`; si no, el servidor genera uno y solo
 lo muestra en su consola al arrancar. Compartí el ID de la mesa, no ese token.
 Cada jugador guarda su propio token.
+
+Al consultar la mesa, `turnOrder.text` muestra el turno actual, quién sigue
+y el orden de iniciativa, y `rollResults[].text` muestra las tiradas resueltas
+con sus resultados. En cada consulta usá el último `rollCursor` como
+`afterRoll` (inicialmente 0), además del cursor de narración `after`.
 
 En exploración cada jugador propone una acción. Cuando todos enviaron la suya o
 vence el plazo desde la primera acción, el DM resuelve las acciones recibidas

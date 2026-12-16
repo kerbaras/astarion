@@ -1,5 +1,6 @@
 import {
   CONSUMABLES,
+  DEATH_SAVE_DC,
   JOB_SKILLS,
   WEAPONS,
   ZONE_ORDER,
@@ -843,7 +844,7 @@ export function resolveStartTurn(
   ) {
     const owner = { roller: actor.sheet.id, label: "salvación contra la muerte", terms: [] };
     const { kept: roll } = rollD20(dice, owner);
-    const success = roll >= 10;
+    const success = roll >= DEATH_SAVE_DC;
     const prev = actor.sheet.deathSaves;
     const successes = success ? Math.min(3, prev.successes + 1) : prev.successes;
     const failures = success ? prev.failures : Math.min(3, prev.failures + 1);

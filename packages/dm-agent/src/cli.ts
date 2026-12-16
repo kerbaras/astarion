@@ -5,6 +5,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
 import { serve } from "./serve.js";
+import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 
 const defaultBrain = { provider: "openrouter", name: "openai/gpt-6.1-sol", effort: "medium" };
@@ -91,6 +92,7 @@ async function main() {
       const state = replay(events);
       return {
         ...d20Canon(state, events, agent.context.sessionId, agent.campaign),
+        state, events,
         defeated: isSoloDefeated(state, agent.context.sessionId),
       };
     };
@@ -99,11 +101,12 @@ async function main() {
       console.log(`[derrota] ${playerName} quedó fuera de combate. La partida terminó. Usá un archivo nuevo para volver a jugar.`);
       return true;
     };
-    const showCombat = ({ combat, party }: ReturnType<typeof view>) => {
-      if (!combat.active) return;
+    const showCombat = (snapshot: ReturnType<typeof view>) => {
+      const { combat, party, state } = snapshot;
+      const turns = tableTurnOrder(snapshot, state, agent.context.sessionId);
+      if (!turns) return;
       const actors = [...party, ...combat.monsters].filter(({ id }) => combat.initiative.includes(id));
-      const current = actors.find(({ id }) => id === combat.currentActor);
-      console.log(`[combate] Turno: ${current?.name ?? "—"}. ${actors.map(({ name, hp, maxHp, zone }) =>
+      console.log(`[combate] ${turns.text}. ${actors.map(({ name, hp, maxHp, zone }) =>
         `${name}: ${hp}/${maxHp} PV (${zone.replaceAll("_", " ")})`).join(" · ")}`);
     };
     const initial = view();
@@ -126,9 +129,10 @@ async function main() {
           continue;
         }
         console.log(`${playerName}> ${text}`);
+        const before = view();
         try {
           const narration = await agent.turn({
-            playerId, mode: view().combat.active ? "combate" : "exploracion", confirmedDeath, manualRolls,
+            playerId, mode: before.combat.active ? "combate" : "exploracion", confirmedDeath, manualRolls,
             text: confirmedDeath ? "El árbitro confirma una muerte ya resuelta. Registrala y narrá las consecuencias." : text,
           }, values.trace ? (call, result) => {
             console.log(`[tool] ${call.name} ${JSON.stringify(call.args)} → ${JSON.stringify(result)}`);
@@ -139,6 +143,9 @@ async function main() {
           process.exitCode = 1;
         }
         const current = view();
+        for (const { text: result } of tableRollResults(current.events, before.events.at(-1)?.seq ?? 0, agent.context.sessionId, current)) {
+          console.log(`[tirada] ${result}`);
+        }
         if (showDefeat(current)) break;
         showCombat(current);
       }

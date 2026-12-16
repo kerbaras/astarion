@@ -34,3 +34,26 @@ test("--provider gemini uses Flash-Lite for both roles without requiring either 
   assert.match(play.stdout, /^\[modelo\] generativelanguage\.googleapis\.com \/v1beta\/models\/gemini-3\.1-flash-lite:generateContent undefined true$/m);
   assert.match(play.stdout, /^\[modelo\] generativelanguage\.googleapis\.com \/v1beta\/models\/gemini-3\.1-flash-lite:generateContent undefined false$/m);
 });
+
+test("play displays a manual check once its dice and outcome are recorded, without --trace", () => {
+  const source = [
+    'globalThis.fetch = async (_url, init) => {',
+    '  const { tools, contents } = JSON.parse(init.body);',
+    '  const first = contents.length === 1 && tools?.[0]?.functionDeclarations.some(({ name }) => name === "request_check");',
+    '  const part = first ? { functionCall: { id: "check", name: "request_check", args: {',
+    '    playerId: "ana", skill: "supervivencia", dc: 12, reason: "buscar huellas",',
+    '  } } } : { text: "el viento mueve el polvo del camino." };',
+    '  return Response.json({ candidates: [{ content: { role: "model", parts: [part] } }] });',
+    '};',
+  ].join("\n");
+  const model = "data:text/javascript," + encodeURIComponent(source);
+  const play = spawnSync(process.execPath, ["--import", model, cli, "play", "--log", ":memory:", "--provider", "gemini"], {
+    env: { GEMINI_API_KEY: "test" },
+    encoding: "utf8", input: "Busco huellas.\n/tirar 20\n/salir\n", timeout: 5000,
+  });
+  assert.equal(play.status, 0, play.stderr);
+  const rolls = play.stdout.split("\n").filter((line) => line.startsWith("[tirada]"));
+  assert.equal(rolls.length, 1, play.stdout);
+  assert.match(rolls[0], /^\[tirada\] Ana · Prueba de Supervivencia: 1d20: 20.* \(20 natural\) vs CD 12 → éxito$/);
+  assert.ok(play.stdout.indexOf(rolls[0]) > play.stdout.indexOf("Ana> /tirar 20"));
+});

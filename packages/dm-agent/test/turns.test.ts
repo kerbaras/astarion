@@ -6,7 +6,8 @@ import type { CanonEvent, Command } from "@astarion/engine";
 import { createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { parseCampaignPackage } from "@astarion/package-schema";
-import { resolveD20Tool } from "../src/d20.js";
+import { d20Canon, resolveD20Tool } from "../src/d20.js";
+import { tableRollResults, tableTurnOrder } from "../src/table-display.js";
 
 const context = { sessionId: "table", actor: "dm" };
 const campaign = {
@@ -50,7 +51,7 @@ function fight() {
     return (event.payload.outcome as Extract<D20Outcome, { kind: "turn_started" }>).actor.sheet.id;
   };
   const turnsStarted = () => log.flatMap((event) => event.type === "turn_started" ? [event.payload.actor] : []);
-  return { log, record, entries: outcome.entries, first, second, startTurn, nextTurn, turnsStarted };
+  return { log, record, entries: outcome.entries, first, second, startTurn, nextTurn, turnsStarted, actors };
 }
 
 test("a turn the engine started before the session stopped is resumed, not skipped", () => {
@@ -75,11 +76,29 @@ test("a fight saved before the turn machine continues from its current actor and
 });
 
 test("a combatant who left on their pending turn is not resumed", () => {
-  const { record, entries, first, second, startTurn, nextTurn } = fight();
+  const { log, record, entries, first, second, startTurn, nextTurn } = fight();
   record({ type: "start_combat", order: entries.map(({ id, total }) => ({ id, initiative: total })) });
   record({ type: "next_turn" });
   startTurn(first);
   record({ type: "next_turn" });
   record({ type: "leave_combat", id: second, reason: "fled" });
+  const state = replay(log, d20Ruleset);
+  const order = tableTurnOrder(d20Canon(state, log, context.sessionId, campaign), state, context.sessionId);
+  assert.equal(order?.current, null);
+  assert.equal(order?.next?.id, first);
+  assert.deepEqual(order?.order.map(({ id }) => id), [first]);
   assert.equal(nextTurn(), first);
+});
+
+test("a recorded death save shows its difficulty and result", () => {
+  const { log, actors, record } = fight();
+  const lena = actors.lena;
+  assert.equal(lena.actorKind, "character");
+  const event = record({ type: "resolve_rule", action: "start_turn", args: {
+    actor: { ...lena, sheet: { ...lena.sheet, hp: 0, caido: true } },
+  } });
+  const state = replay(log, d20Ruleset);
+  const rolls = tableRollResults(log, event.seq - 1, context.sessionId, d20Canon(state, log, context.sessionId, campaign));
+  assert.equal(rolls.length, 1);
+  assert.match(rolls[0].text, /^Lena · Salvación contra la muerte: 1d20: \d+ vs CD 10 → (éxito|fallo) \([01]\/3 éxitos, [01]\/3 fallos\)$/);
 });
