@@ -9,7 +9,7 @@ const functionWords = new Set([
   "vuelve",
 ]);
 
-const sentences = (text: string) => text.split(/(?<=[.!?…])\s+|\n+/u).filter((sentence) => sentence.trim());
+const sentences = (line: string) => line.split(/(?<=[.!?…])\s+/u).filter((sentence) => sentence.trim());
 
 function images(sentence: string): Set<string> {
   const words = sentence.replace(/\[\[[^\]\n]*\]\]/gu, " ").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
@@ -22,15 +22,16 @@ export function freshAmbience(text: string, recent: readonly string[]) {
   const heard = new Set(recent.flatMap((sentence) => [...images(sentence)]));
   const kept: string[] = [];
   const repeated: string[] = [];
-  for (const sentence of sentences(text)) {
+  const lines = text.split(/\n+/u).map((line) => sentences(line).filter((sentence) => {
     const stems = [...images(sentence)];
     const reused = stems.some((stem) => heard.has(stem));
     (reused ? repeated : kept).push(sentence.trim());
     if (!reused) for (const stem of stems) heard.add(stem);
-  }
-  return { text: kept.join(" "), kept, repeated };
+    return !reused;
+  }).join(" "));
+  return { text: lines.filter(Boolean).join("\n"), kept, repeated };
 }
 
 export function rememberAmbience(recent: readonly string[], told: string): string[] {
-  return [...recent, ...sentences(told)].slice(-RECENT_AMBIENCE);
+  return [...recent, ...told.split(/\n+/u).flatMap(sentences)].slice(-RECENT_AMBIENCE);
 }

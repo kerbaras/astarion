@@ -50,6 +50,11 @@ test("one reused image is enough to drop the sentence, whatever its inflection",
   assert.deepEqual(repeated, ["la humedad cala hasta los huesos."]);
 });
 
+test("dropping a repeat keeps the other lines' breaks", () => {
+  const { text } = freshAmbience("un búho chista\nel aire huele a musgo. crujen las ramas.", ["te llega un olor a musgo."]);
+  assert.equal(text, "un búho chista\ncrujen las ramas.");
+});
+
 test("entity references are not treated as repeated images", () => {
   const { kept } = freshAmbience("[[queen]] jadea entre las raíces.", ["[[queen]] gruñe con furia contenida."]);
   assert.deepEqual(kept, ["[[queen]] jadea entre las raíces."]);
