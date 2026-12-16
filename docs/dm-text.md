@@ -57,10 +57,13 @@ un proyecto privado, y cargá sus claves de proyecto como `LANGFUSE_PUBLIC_KEY` 
 LANGFUSE_HOST=http://127.0.0.1:3000 pnpm dm play --log partida.sqlite
 ```
 
-El mismo entorno funciona con `pnpm dm serve`. Si faltan claves o el host no
-es loopback o una IPv4 de Tailscale, el DM avisa y sigue sin enviar trazas. Para
-acceder remotamente, usá un túnel privado por tailnet; no expongas la interfaz ni
-uses Langfuse Cloud. `--trace` sigue siendo solo la salida local de herramientas.
+El mismo entorno funciona con `pnpm dm serve`. Si el DM y Langfuse comparten
+una red privada de Docker Compose, usá el nombre de servicio sin puntos (por
+ejemplo, `LANGFUSE_HOST=http://web:3000`). Si faltan claves o el host no es
+loopback, una IPv4 de Tailscale o un nombre de servicio privado, el DM avisa
+y sigue sin enviar trazas. Para acceder remotamente, usá un túnel privado por
+tailnet; no expongas la interfaz ni uses Langfuse Cloud.
+`--trace` sigue siendo solo la salida local de herramientas.
 
 En **Tracing**, abrí un turno `dm.turn` para ver las generaciones del director,
 del narrador y del verificador de intención, más las ejecuciones de herramientas.

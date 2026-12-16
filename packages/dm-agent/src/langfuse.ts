@@ -11,7 +11,8 @@ function privateOrigin(value?: string): string | undefined {
       || url.pathname !== "/" || url.search || url.hash) return;
     const ip = isIP(url.hostname) === 4 ? url.hostname.split(".").map(Number) : [];
     const tailnet = ip.length === 4 && ip[0] === 100 && ip[1] >= 64 && ip[1] <= 127;
-    if (url.hostname === "localhost" || url.hostname === "[::1]" || ip[0] === 127 || tailnet) return url.origin;
+    const serviceName = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(url.hostname);
+    if (serviceName || url.hostname === "[::1]" || ip[0] === 127 || tailnet) return url.origin;
   } catch { /* Invalid origin. */ }
 }
 
@@ -54,7 +55,7 @@ export function configureLangfuse(
   if (LANGFUSE_HOST === undefined && LANGFUSE_PUBLIC_KEY === undefined && LANGFUSE_SECRET_KEY === undefined) return;
   const origin = privateOrigin(LANGFUSE_HOST);
   if (!origin || !LANGFUSE_PUBLIC_KEY?.trim() || !LANGFUSE_SECRET_KEY?.trim()) {
-    warn("Langfuse disabled: set LANGFUSE_HOST to a loopback origin or Tailscale IPv4 origin and set both project keys.");
+    warn("Langfuse disabled: set LANGFUSE_HOST to a loopback origin, Tailscale IPv4 origin, or private service name and set both project keys.");
     return;
   }
   const secrets = Object.entries(env)
