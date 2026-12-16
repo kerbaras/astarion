@@ -11,6 +11,11 @@ export type CommandIdentity = {
   id: string;
   expectedSeq?: number;
   step?: { turn: number; id: string };
+  /**
+   * Unfinished earlier steps of the same turn: a command one of them already committed returns that event instead
+   * of applying again. `skip` lists events this step has already returned, so a repeated command matches the next.
+   */
+  resumes?: { steps: readonly string[]; skip: readonly number[] };
 };
 
 function orderedJson(value: unknown): string {
@@ -99,18 +104,33 @@ export class SqliteCanonLog {
   #record(command: Command, context: EventContext, ruleset?: Ruleset, identity?: CommandIdentity): CanonEvent {
     if (!identity) return this.#append((log) => [propose(log, command, context, ruleset)])[0];
     const input = commandSchema.parse(command);
-    const digest = createHash("sha256").update(orderedJson({
-      command: input, actor: context.actor, step: identity.step,
+    const digest = (step = identity.step) => createHash("sha256").update(orderedJson({
+      command: input, actor: context.actor, step,
     })).digest("hex");
+    const committed = (seq: unknown) => {
+      const event = this.read().find((event) => event.seq === seq);
+      if (!event) throw new Error(`Missing canon event for command ${identity.id}`);
+      return event;
+    };
     const prior = this.#db.prepare(`
       SELECT input_digest, event_seq FROM command_receipts
       WHERE session_id = ? AND command_id = ?
     `).get(context.sessionId, identity.id);
     if (prior) {
-      if (prior.input_digest !== digest) throw new Error(`Command ID collision: ${identity.id}`);
-      const event = this.read().find(({ seq }) => seq === prior.event_seq);
-      if (!event) throw new Error(`Missing canon event for command ${identity.id}`);
-      return event;
+      if (prior.input_digest !== digest()) throw new Error(`Command ID collision: ${identity.id}`);
+      return committed(prior.event_seq);
+    }
+    if (identity.step && identity.resumes) {
+      const { turn } = identity.step;
+      const { steps, skip } = identity.resumes;
+      for (const id of steps) {
+        const match = this.#db.prepare(`
+          SELECT event_seq FROM command_receipts
+          WHERE session_id = ? AND turn = ? AND step_id = ? AND input_digest = ? ORDER BY event_seq
+        `).all(context.sessionId, turn, id, digest({ turn, id }))
+          .find(({ event_seq }) => !skip.includes(Number(event_seq)));
+        if (match) return committed(match.event_seq);
+      }
     }
     const [event] = this.#append((log) => {
       if (identity.expectedSeq !== undefined && (log.at(-1)?.seq ?? 0) !== identity.expectedSeq) {
@@ -121,7 +141,7 @@ export class SqliteCanonLog {
     this.#db.prepare(`
       INSERT INTO command_receipts (session_id, command_id, input_digest, event_seq, turn, step_id)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(context.sessionId, identity.id, digest, event.seq, identity.step?.turn ?? null, identity.step?.id ?? null);
+    `).run(context.sessionId, identity.id, digest(), event.seq, identity.step?.turn ?? null, identity.step?.id ?? null);
     return event;
   }
 

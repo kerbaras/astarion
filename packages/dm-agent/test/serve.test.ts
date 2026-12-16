@@ -629,6 +629,41 @@ test("retry after a provider failure mid-round completes only the outstanding ac
   }
 });
 
+test("retry does not repeat an effect the failed step committed before sealing its action", async (t) => {
+  let failing = true;
+  let calls = 0;
+  const { create, request, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const input = JSON.parse((messages[0] as { text: string }).text);
+      if (!input.actions) return { text: "El camino sigue." };
+      if (++calls % 2 === 0) {
+        if (failing) throw new Error("OpenAI HTTP 503");
+        return { text: "[[hero_1]] recibe su recompensa y [[hero_2]] la felicita." };
+      }
+      return { calls: [{ id: "reward", name: "grant_xp", args: { playerId: "hero_1", amount: 50 } }] };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  await game.act(1, "Entrego la carta al capitán.", first.token);
+  await game.act(1, "Espero junto a la puerta.", second.token);
+  await poll(() => game.state(), ({ phase }) => phase === "retryable");
+
+  failing = false;
+  await request(`/games/${game.gameId}/retry`, 202, { turn: 1 }, first.token);
+  await poll(() => game.state(), ({ turn }) => turn === 2);
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const events = log.read();
+    assert.equal(events.filter(({ type }) => type === "xp_granted").length, 1);
+    assert.deepEqual(events.flatMap((event) => event.type === "action_resolved" ? [event.payload.actionId] : []),
+      [`turn-1-${first.playerId}`, `turn-1-${second.playerId}`]);
+  } finally {
+    log.close();
+  }
+});
+
 test("retry starts the first initiative turn when the provider fails after the opening actions", async (t) => {
   let sharedCalls = 0;
   const { create, request, audit, dataDir } = await setup(t, {

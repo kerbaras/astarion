@@ -325,6 +325,8 @@ function entities(state: Projection, monsters: NarrationEntity[] = []): Map<stri
 export type StepActions = {
   actions?: readonly { actionId: string; playerId: string }[];
   settled?: readonly string[];
+  /** Unfinished earlier steps of the turn whose committed effects this step reuses instead of applying again. */
+  resumes?: readonly string[];
 };
 
 /** The heroes a tool call acts for: its effects belong to their accepted actions. */
@@ -342,6 +344,7 @@ export class DmAgent {
   #step?: {
     turn: number; id: string; nextCommand: number; expectedSeq: number;
     actions: ReadonlyMap<string, string>; settled: ReadonlySet<string>;
+    resumes: readonly string[]; returned: Set<number>;
   };
 
   constructor(
@@ -365,8 +368,11 @@ export class DmAgent {
       id: JSON.stringify(["turn", step.turn, step.id, step.nextCommand++]),
       expectedSeq: step.expectedSeq,
       step: { turn: step.turn, id: step.id },
+      ...(step.resumes.length && { resumes: { steps: step.resumes, skip: [...step.returned] } }),
     });
-    step.expectedSeq = event.seq;
+    step.returned.add(event.seq);
+    // An effect an earlier attempt committed comes back from behind the head; the step still continues from the head.
+    step.expectedSeq = Math.max(step.expectedSeq, event.seq);
     return event;
   }
 
@@ -561,10 +567,7 @@ export class DmAgent {
           if (d20 && state.sessions.get(this.context.sessionId)?.initiative.length) {
             throw new Error("No podés viajar durante un combate activo");
           }
-          if (catalog.move_party.schema.parse(call.args).locationId === state.world.partyLocationId) {
-            throw new Error("El grupo ya está en esa ubicación");
-          }
-          return record({ type: name, ...catalog.move_party.schema.parse(call.args) });
+                return record({ type: name, ...catalog.move_party.schema.parse(call.args) });
         case "declare_fact": {
           const args = catalog.declare_fact.schema.parse(call.args);
           if (args.locationId !== state.world.partyLocationId) throw new Error("Solo podés declarar en la ubicación actual");
@@ -620,7 +623,7 @@ export class DmAgent {
     this.#step = step && {
       turn: step.turn, id: step.id, expectedSeq: step.expectedSeq, nextCommand: 0,
       actions: new Map(step.actions?.map(({ actionId, playerId }) => [playerId, actionId])),
-      settled: new Set(step.settled),
+      settled: new Set(step.settled), resumes: step.resumes ?? [], returned: new Set(),
     };
     try {
       return await (observability ? observability.turn(this.context.sessionId, turn, play) : play());

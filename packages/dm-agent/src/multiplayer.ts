@@ -738,6 +738,7 @@ export class MultiplayerGame {
     }), (removed) => this.audit({ event: "narration_repair", gameId: this.id, turn: this.#turn, playerId, removed }),
     (seq) => { recapAnchor = seq; }, {
       turn: this.#turn, id, expectedSeq: step.expectedSeq, actions: step.actions,
+      resumes: journal.steps.filter((other) => !other.complete && other !== step).map((other) => other.id),
       settled: [...replay(this.#store.read()).actions.values()]
         .filter((action) => action.turn === this.#turn && action.status !== "accepted").map((action) => action.playerId),
     });
@@ -799,8 +800,8 @@ export class MultiplayerGame {
       this.#settle(work, (actionId) => ({ type: "reject_action", actionId, reason: "adventure_ended" }));
       return;
     }
-    // A regenerated draft need not match the failed one, so it runs as a new step from the current canon head:
-    // committed effects are in canon, and the DM sees them instead of applying them again.
+    // A regenerated draft need not match the failed one, so it runs as a new step from the current canon head;
+    // a command the failed step already committed returns that effect instead of applying it again.
     const id = `players:${this.#store.read().at(-1)?.seq ?? 0}`;
     const { combat } = view;
     // Until the opening round finishes there is no current actor: its declarations still belong to that shared round.
