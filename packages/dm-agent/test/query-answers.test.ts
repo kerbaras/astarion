@@ -31,3 +31,24 @@ test("training questions list the trained skills without requiring a profession 
   assert.equal(answerQuery(sheet, "¿En qué estoy entrenado?"), "Tenés entrenamiento en Medicina, Persuadir y Percibir.");
   assert.match(answerQuery({ ...sheet, trainedSkills: [] }, "¿En qué estoy entrenada?"), /No tenés habilidades entrenadas/);
 });
+
+test("mi personaje and yo refer to the authenticated player's own projection", () => {
+  assert.equal(answerQuery(sheet, "¿Cuánta vida le queda a mi personaje?"), "Tenés 7 de 12 puntos de vida.");
+  assert.equal(answerQuery(sheet, "¿Y yo, cuántos PV?"), "Tenés 7 de 12 puntos de vida.");
+});
+
+test("a resource question and a named skill cost question each get an answer", () => {
+  const answer = answerQuery(sheet, "¿Cuánto maná me queda y cuánto cuesta Curar?");
+  assert.match(answer, /3 de 10 puntos de maná/);
+  assert.match(answer, /Curar: 1 PM/);
+  const other = answerQuery(sheet, "¿Cuánta vida tiene mi aliado y cuánto cuesta Curar?");
+  assert.match(other, /No puedo dar los puntos de vida/);
+  assert.doesNotMatch(other, /7 de 12/);
+  assert.match(other, /Curar: 1 PM/);
+});
+
+test("a profession and training question returns both lists", () => {
+  const answer = answerQuery(sheet, "¿Qué habilidades de profesión tengo y en qué estoy entrenado?");
+  assert.match(answer, /Conocés estas habilidades de profesión: Curar/);
+  assert.match(answer, /Tenés entrenamiento en Medicina, Persuadir y Percibir/);
+});
