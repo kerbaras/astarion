@@ -1872,7 +1872,8 @@ export async function narrateTurnOutcome(
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, knowledge.hiddenTerms,
-    params.transcript && buildNarrationContext(params.transcript, [...knowledge.withheldNames, ...knowledge.hiddenTerms]));
+    params.transcript && buildNarrationContext(params.transcript,
+      [...knowledge.withheldNames, ...knowledge.hiddenTerms, ...knowledge.privateClueFacts]));
   return { ...narration, text: [...queryParts.map(knowledge.visibleText), narration.text, followUp && knowledge.visibleText(followUp)]
     .filter(Boolean).join("\n\n"),
     ...(privatePayoffs.length && { privatePayoffs }) };

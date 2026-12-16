@@ -355,6 +355,7 @@ test("scene continuity compacts older public narration and intentions, without t
     ],
     rolls: [{ seq: 19, text: "Tirada del patio" }, { seq: 22, text: "Tirada de la sala" }],
   }, []);
+  assert.ok(Array.isArray(context.previousScenesSummary));
   assert.equal(context.previousScenesSummary.length, 5);
   assert.doesNotMatch(JSON.stringify(context.previousScenesSummary), new RegExp(early));
   assert.match(context.previousScenesSummary.at(-1)!.text, /^Queremos ir a la sala\..*…$/u);
@@ -383,6 +384,95 @@ test("hidden names in public history and rejected drafts never make it into a na
   });
   assert.equal(seen.length, 2);
   assert.doesNotMatch(JSON.stringify(seen[1].messages), /Reina Ceniza|La reina duerme bajo el dique/u);
+});
+
+test("hosted scene compaction runs in the background, persists across resume and falls back on unsafe output", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-compaction-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  const campaign = checkKit();
+  const { scenes, routes } = campaign.kit.topologies[0];
+  const outlet = scenes[2];
+  scenes.push({ ...outlet, id: "valley", name: "Valle", y: -3 });
+  delete outlet.terminal;
+  routes.push({ id: "valley_path", from: outlet.id, to: "valley", method: "travel", requires: [] });
+  const summary = "Ana revisó la reja; el grupo quiso cruzar a la sala de cadenas para buscar una salida.";
+  const compactions: { previous: string; messages: unknown[]; rolls: string[] }[] = [];
+  const contexts: { previousScenesSummary: unknown }[] = [];
+  let finishFirst!: (text: string) => void;
+  const firstResult = new Promise<string>((resolve) => { finishFirst = resolve; });
+  const model: DmModel = {
+    narrator: {
+      async generate(system, messages) {
+        const first = messages[0];
+        assert.equal(first.role, "user");
+        if (system.startsWith("Compactá")) {
+          compactions.push(JSON.parse(first.text));
+          return { text: compactions.length === 1 ? await firstResult : `${SECRET}. Reina Ceniza los espera.` };
+        }
+        const context = messages[1];
+        assert.equal(context.role, "user");
+        contexts.push(JSON.parse(context.text));
+        return { text: JSON.stringify(goodDraft(JSON.parse(first.text))) };
+      },
+    },
+    async generate(_system, messages) {
+      const first = messages[0];
+      assert.equal(first.role, "user");
+      const { inputs }: { inputs: { seat: string; text: string }[] } = JSON.parse(first.text);
+      const route = inputs.every(({ text }) => text.includes("sala de cadenas")) ? "walk"
+        : inputs.every(({ text }) => text.includes("salida del dique")) ? "finish" : undefined;
+      const intents = route ? inputs.map(({ seat, text }, i) => ({ id: `viaje${i}`, kind: "travel", actor: seat, span: text, routeId: route }))
+        : inputs.filter(({ text }) => text === "Reviso la puerta").map(({ seat, text }) =>
+          ({ id: "mirar", kind: "check", actor: seat, span: text, checkId: "mirar" }));
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  };
+  let game = new MultiplayerGame(model, "compaction", path, () => {}, {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: campaign,
+  });
+  t.after(async () => { finishFirst(summary); await game.close(); });
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+  const beat = async (turn: number, first: string, second: string) => {
+    game.submit(ana.token, turn, first);
+    game.submit(bea.token, turn, second);
+    const state = () => game.state(0, 0, 0, null);
+    for (let i = 0; i < 200 && state().turn === turn; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(state().turn, turn + 1);
+    return state();
+  };
+  await beat(1, "Reviso la puerta", `¿Reina Ceniza? ¿${SECRET}?`);
+  assert.equal((await beat(2, "Voy a la sala de cadenas para buscar una salida.", "Voy con Ana a la sala de cadenas.")).sceneId, "inside");
+  assert.equal(compactions.length, 1);
+  assert.equal(compactions[0].previous, "");
+  const compactionInput = JSON.stringify(compactions[0]);
+  assert.match(compactionInput, /para buscar una salida/);
+  assert.match(compactionInput, /Ana · Prueba de PER/);
+  assert.doesNotMatch(compactionInput, /Reina Ceniza|La reina duerme bajo el dique|Una carta sellada/);
+
+  await beat(3, "Escucho las cadenas.", "Me quedo a esperar.");
+  assert.ok(Array.isArray(contexts.at(-1)?.previousScenesSummary), "a pending summary must not delay the next beat");
+  finishFirst(summary);
+  await game.close();
+  game = new MultiplayerGame(model, "compaction", path, () => {});
+  game.resume();
+  await beat(4, "Sigo buscando una salida.", "Vigilo el canal.");
+  assert.equal(contexts.at(-1)?.previousScenesSummary, summary);
+  assert.equal(compactions.length, 1, "resume reused the persisted summary");
+
+  assert.equal((await beat(5, "Voy a la salida del dique.", "Voy con Ana a la salida del dique.")).sceneId, "end");
+  assert.equal(compactions.length, 2);
+  assert.equal(compactions[1].previous, summary);
+  assert.match(JSON.stringify(compactions[1].messages), /Escucho las cadenas/);
+  assert.doesNotMatch(JSON.stringify(compactions[1].messages), /Reviso la puerta/);
+  await game.close();
+  game = new MultiplayerGame(model, "compaction", path, () => {});
+  game.resume();
+  await beat(6, "Miro el valle.", "Espero acá.");
+  assert.ok(Array.isArray(contexts.at(-1)?.previousScenesSummary));
+  assert.doesNotMatch(JSON.stringify(contexts.at(-1)), /Reina Ceniza|La reina duerme bajo el dique/);
+  assert.equal(compactions.length, 2, "resume does not regenerate a failed compaction");
 });
 
 test("delivered motifs and callbacks are not repeated, and callbacks recall earlier committed dialogue", (t) => {

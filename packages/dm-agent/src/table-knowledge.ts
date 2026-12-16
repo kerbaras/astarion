@@ -108,6 +108,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     },
     withheldNames: unnamedForms.map(([name]) => name),
     hiddenTerms: [...hiddenTerms],
+    privateClueFacts: [...world?.clues.values() ?? []].filter(({ definition }) => !publicClues.has(definition.id))
+      .map(({ definition }) => definition.fact),
     publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))
       ? "examinar el lugar" : authoredText(label),
     authoredText,
