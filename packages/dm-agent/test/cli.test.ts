@@ -24,15 +24,15 @@ const mockFetch = `data:text/javascript,${encodeURIComponent(`
   };
 `)}`;
 
-test("play defaults to Sol 6.2 low and tool-free Terra low with just the OpenAI key", () => {
+test("play defaults to Sol 6.2 medium and tool-free Terra medium with just the OpenAI key", () => {
   const play = spawnSync(process.execPath, ["--import", mockFetch, cli, "play", "--log", ":memory:"], {
     env: { OPENAI_API_KEY: "test" },
     encoding: "utf8", input: "Miro alrededor.\n/salir\n", timeout: 5000,
   });
   assert.equal(play.status, 0, play.stderr);
-  assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.2-sol low true$/m);
+  assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.2-sol medium true$/m);
   assert.match(play.stdout, /^\[endpoint\] gpt-6\.2-sol \/v1\/responses$/m);
-  assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.1-terra low false$/m);
+  assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.1-terra medium false$/m);
   assert.match(play.stdout, /^\[endpoint\] gpt-6\.1-terra \/v1\/chat\/completions$/m);
   assert.match(play.stdout, /^DM> /m);
 });
@@ -201,7 +201,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     const cleanHome = join(home, "compose");
     mkdirSync(cleanHome);
     const compose = await start([], { HOME: cleanHome, USERPROFILE: cleanHome, ASTARION_PROVIDER: "" });
-    assert.match(compose, /Director: openai\/gpt-6\.2-sol \(low\); narrador: openai\/gpt-6\.1-terra \(low\)/);
+    assert.match(compose, /Director: openai\/gpt-6\.2-sol \(medium\); narrador: openai\/gpt-6\.1-terra \(medium\)/);
     const envSwitch = await start([], { ASTARION_PROVIDER: "gemini" });
     assert.match(envSwitch, /Director: gemini\/gemini-3\.1-flash-lite; narrador: openai\/gpt-6\.1-terra \(medium\)/);
     const narratorSwitch = await start(["--narrator-provider", "gemini", "--narrator-model", "gemini-3.1-flash-lite"]);
@@ -223,7 +223,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
       {
         args: ["--narrator-provider", "gemini"],
         override: { HOME: cleanHome, USERPROFILE: cleanHome, ASTARION_NARRATOR_MODEL: "gemini-custom" },
-        expected: /Director: openai\/gpt-6\.2-sol \(low\); narrador: gemini\/gemini-custom$/m,
+        expected: /Director: openai\/gpt-6\.2-sol \(medium\); narrador: gemini\/gemini-custom$/m,
       },
       {
         args: ["--provider", "gemini"],
