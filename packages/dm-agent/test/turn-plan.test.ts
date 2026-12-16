@@ -1346,7 +1346,7 @@ test("a hosted runtime 2 submission resolves when its fallback applies after its
   assert.equal(projection.actions.get(`turn-1-${lena.playerId}`)?.status, "resolved");
 });
 
-test("a hosted runtime 2 beat with only an expired check does not advance scene pressure", async (t) => {
+async function assertExpiredCheckDoesNotAdvanceScenePressure(t: TestContext, followUp?: string) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-r2-timeout-pressure-"));
   const path = join(dir, "game.sqlite");
   const model: DmModel = {
@@ -1356,6 +1356,8 @@ test("a hosted runtime 2 beat with only an expired check does not advance scene 
         text: "",
         calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
           { id: "force", kind: "check", actor: "hero_1", span: "fuerzo la puerta", checkId: "force_door" },
+          ...(followUp ? [{ id: "light", kind: "interact", actor: "hero_1", span: followUp, featureId: "lantern",
+            transitionId: "light", dependsOn: ["force"] }] : []),
         ] } }],
       };
     },
@@ -1373,14 +1375,23 @@ test("a hosted runtime 2 beat with only an expired check does not advance scene 
   });
   const lena = game.join("Lena", "guerrero");
   const tomas = game.join("Tomás", "sanador");
-  game.submit(lena.token, 1, "fuerzo la puerta");
+  game.submit(lena.token, 1, followUp ? `fuerzo la puerta; si puedo, ${followUp}` : "fuerzo la puerta");
   game.message(tomas.token, { kind: "ready", turn: 1, inputId: "ready" });
   await waitForHostedRollExpiry(game, lena.playerId);
   const canon = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
   t.after(() => canon.close());
   const events = canon.read();
+  assert.ok(!events.some(({ type }) => type === "feature_transitioned"));
   assert.equal(projectScene(replay(events), game.id)?.clocks.get("alarm")?.progress, 0);
   assert.ok(!events.some(({ type }) => type === "exploration_turn_completed"));
+}
+
+test("a hosted runtime 2 beat with only an expired check does not advance scene pressure", async (t) => {
+  await assertExpiredCheckDoesNotAdvanceScenePressure(t);
+});
+
+test("a hosted runtime 2 follow-up blocked by an expired check does not advance scene pressure", async (t) => {
+  await assertExpiredCheckDoesNotAdvanceScenePressure(t, "prendo el farol");
 });
 
 test("hosted runtime 2 server selector, queries, manual roll continuation across restart, and runtime-1 isolation", async (t) => {
