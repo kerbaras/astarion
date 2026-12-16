@@ -2944,3 +2944,36 @@ test("an NPC warning delivered in the current scene visit is not echoed as a cal
   ]);
   assert.ok(!second.outcome.callbacks.some(({ fact }) => /losa floja|pasador izquierdo|campana/iu.test(fact)));
 });
+
+test("scene_question disambiguates head nouns, offers alternative maneuvers with 'o', and checks the departure scene after crossing", (t) => {
+  const vaultCampaign = loadDemoKitCampaign();
+  const dryVault = vaultCampaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  dryVault.entrySceneId = "boveda_de_raices";
+  const vault = setup(t, vaultCampaign, dryVault);
+
+  const gateQuestion = play(vault.store, vault.ctx, 1, [
+    { id: "q1", kind: "scene_question", actor: "ana", span: "¿Ya quedó abierta la reja del umbral?" },
+  ]);
+  const gateText = renderSceneOutcome(gateQuestion.outcome);
+  assert.match(gateText, /Reja de la Bóveda está cerrada/u);
+  assert.doesNotMatch(gateText, /Baldosa del Umbral/u);
+  assert.match(gateText, /para avanzar se puede: .+ o /u);
+
+  const crossingCampaign = loadDemoKitCampaign();
+  const dry = crossingCampaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  const crossing = setup(t, crossingCampaign, dry);
+  crossing.store.record({ type: "transition_feature", sceneId: dry.entrySceneId, featureId: "compuerta_lateral",
+    transitionId: "aflojar_pasador", cause: { sourceId: "ana" } }, { ...crossing.ctx, actor: "ana" });
+  crossing.store.record({ type: "transition_feature", sceneId: dry.entrySceneId, featureId: "compuerta_lateral",
+    transitionId: "abrir_compuerta", cause: { sourceId: "ana" } }, { ...crossing.ctx, actor: "ana" });
+  const gateRoute = dry.routes.find(({ from, to }) => from === dry.entrySceneId && to === "boveda_de_raices")!.id;
+
+  const crossed = play(crossing.store, crossing.ctx, 1, [
+    { id: "q2", kind: "scene_question", actor: "bea", span: "¿Ya quedó abierta la compuerta?" },
+    { id: "t1", kind: "travel", actor: "ana", span: "Bajo por la compuerta", routeId: gateRoute },
+    { id: "t2", kind: "travel", actor: "bea", span: "Voy con Ana por la compuerta", routeId: gateRoute },
+  ]);
+  const crossedText = renderSceneOutcome(crossed.outcome);
+  assert.match(crossedText, /Compuerta de Servicio ya está abierta/u);
+  assert.doesNotMatch(crossedText, /no hay indicios/u);
+});

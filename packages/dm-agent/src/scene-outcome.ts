@@ -585,33 +585,53 @@ function contentWords(value: string): string[] {
     .filter((word) => word.length >= 4 && !QUESTION_STOPWORDS.has(word));
 }
 
-function sceneQuestionAnswer(state: Projection, sessionId: string, question: string): string | undefined {
-  const scene = projectScene(state, sessionId);
+function matchSceneFeature(
+  scene: { features: ReadonlyMap<string, { id: string; name: string; state: string; transitions?: readonly { id: string; from: string; to: string; action: string }[] }> } | undefined,
+  asked: ReadonlySet<string>,
+) {
   if (!scene) return undefined;
+  return [...scene.features.values()]
+    .map((feature) => {
+      const nameWords = contentWords(feature.name);
+      const idWords = contentWords(feature.id.replace(/_/g, " "));
+      const heads = new Set([nameWords[0], idWords[0]].filter((word): word is string => Boolean(word)));
+      const tokens = new Set([...nameWords, ...idWords]);
+      const score = [...tokens].reduce((sum, token) => sum + (asked.has(token) ? (heads.has(token) ? 2 : 1) : 0), 0);
+      return { feature, score };
+    })
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)[0]?.feature;
+}
+
+function sceneQuestionAnswer(state: Projection, sessionId: string, question: string, departureSceneId?: string): string | undefined {
+  const currentId = projectScene(state, sessionId)?.id;
+  if (!currentId) return undefined;
   const asked = new Set(contentWords(question));
   if (!asked.size) return undefined;
-  const matched = [...scene.features.values()]
-    .map((feature) => {
-      const tokens = new Set([...contentWords(feature.name), ...contentWords(feature.id.replace(/_/g, " "))]);
-      const hits = [...tokens].filter((token) => asked.has(token)).length;
-      return { feature, hits };
-    })
-    .filter(({ hits }) => hits > 0)
-    .sort((a, b) => b.hits - a.hits)[0]?.feature;
-  if (!matched) return undefined;
+  const scenes = state.sceneWorld?.scenes;
+  const currentScene = scenes?.get(currentId);
+  const departureScene = departureSceneId && departureSceneId !== currentId ? scenes?.get(departureSceneId) : undefined;
+  const currentMatch = matchSceneFeature(currentScene, asked);
+  const departureMatch = !currentMatch ? matchSceneFeature(departureScene, asked) : undefined;
+  const found = currentMatch
+    ? { scene: currentScene!, feature: currentMatch }
+    : departureMatch ? { scene: departureScene!, feature: departureMatch } : undefined;
+  if (!found) return undefined;
+  const { scene, feature: matched } = found;
   const stateLabel = matched.state.replace(/_/g, " ");
   const outgoing = (matched.transitions ?? []).filter(({ from }) => from === matched.state);
   if (!outgoing.length) return `${matched.name} ya está ${stateLabel}; no falta nada más para usarla`;
-  const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
+  const checks = scene.definition.checks ?? [];
   const next = outgoing.flatMap((edge) => {
     const check = checks.find((entry) => isCheckSuccessTransition(entry, matched.id, edge.id));
     if (check && !presentHeroes(state, sessionId).some((actor) =>
       !stakesCheckBlocker(state, { sessionId, actor }, actor, check.id))) return [];
     return [check?.reason ?? edge.action];
   });
-  return next.length
-    ? `${matched.name} está ${stateLabel}; para avanzar hace falta: ${listed(next)}`
-    : `${matched.name} está ${stateLabel}`;
+  if (!next.length) return `${matched.name} está ${stateLabel}`;
+  return next.length === 1
+    ? `${matched.name} está ${stateLabel}; para avanzar hace falta: ${next[0]}`
+    : `${matched.name} está ${stateLabel}; para avanzar se puede: ${next.slice(0, -1).join(", ")} o ${next.at(-1)}`;
 }
 
 function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanIntent, code: IntentRejection["code"]) {
@@ -729,7 +749,12 @@ export function buildSceneOutcome(params: {
       const key = questionKey(question);
       if (questions.has(key)) continue;
       questions.add(key);
-      const direct = sceneQuestionAnswer(state, sessionId, question);
+      const visitEvent = !sameScene ? bySeq.get(sceneVisit) : undefined;
+      const crossedFrom = visitEvent && (visitEvent.type === "scene_traveled" || visitEvent.type === "scene_entered")
+        && visitEvent.payload.routeId
+        ? state.sceneWorld?.topology.routes.find(({ id }) => id === visitEvent.payload.routeId)?.from
+        : undefined;
+      const direct = sceneQuestionAnswer(state, sessionId, question, crossedFrom);
       const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta: ${question}`;
       beats.push({ ref, ...eventBeat(sentence(fact), { confirmedResult: sentence(fact) }) });
       continue;
