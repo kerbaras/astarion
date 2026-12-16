@@ -940,7 +940,9 @@ export class DmAgent {
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
-      let reply = narrationOnly ? await narrate(system, messages) : await this.model.generate(system, messages, available);
+      let reply = narrationOnly && !managedMonster
+        ? await narrate(system, messages)
+        : await this.model.generate(system, messages, narrationOnly ? [] : available);
       messages.push({ role: "assistant", reply });
       if (reply.calls?.length) {
         if (narrationOnly) break;

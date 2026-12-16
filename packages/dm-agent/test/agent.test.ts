@@ -1421,6 +1421,31 @@ test("a text-only first monster turn still resolves attacks against an eligible 
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "ana");
 });
 
+test("the separate narrator cannot trigger monster movement at the tool-round limit", async () => {
+  using log = queenAtRange();
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  const brain = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    ...Array.from({ length: 6 }, () => call("look_up", { id: "queen" })),
+    say("la reina espera."),
+  ]);
+  const narrator = new Script([say("¿qué hacés?")]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  assert.equal(view().combat.currentActor, "queen");
+  assert.equal(view().combat.monsters[0].specialReady, false);
+  const split = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const actions: string[] = [];
+  await split.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  }, ({ name }) => actions.push(name));
+  assert.equal(view().combat.monsters[0].zone, "cerca");
+  assert.equal(view().combat.currentActor, "ana");
+  assert.deepEqual(actions, [...Array(6).fill("look_up"), "next_turn"]);
+  assert.deepEqual(brain.prompts.at(-1)?.tools, []);
+  assert.equal(narrator.prompts.length, 0);
+});
+
 test("the hosted Queen finishes her attacks before advancing even if the model narrates after one", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo");
   const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
