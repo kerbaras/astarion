@@ -618,9 +618,9 @@
         "offers": [
           {
             "id": "paso_del_mensajero",
-            "terms": "Los guío por la pasarela alta y abro la carta si me cubren hasta la Bóveda.",
+            "terms": "Los guío por la pasarela alta si me cubren hasta la Bóveda. Ahí les puedo contar qué dice la carta o le entrego el tubo sellado a Mireya para que lleve la prueba a la Cámara.",
             "cost": "Avanzar juntos y no abandonarlo si suena la alerta.",
-            "seal": "Bueno, che. Por la pasarela alta. Si suena la alerta, no me dejen atrás. En la Bóveda les abro la carta."
+            "seal": "Bueno, che. Por la pasarela alta. Si suena la alerta, no me dejen atrás. En la Bóveda les puedo contar qué dice la carta o podemos entregarle el tubo sellado a Mireya para que lleve la prueba a la Cámara."
           }
         ]
       },
@@ -693,12 +693,11 @@
         "prop": {
           "name": "el tubo de corteza con la carta",
           "holderNpcId": "mensajero",
-          "openable": true,
           "releases": [{ "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices" }]
         },
         "discoveries": [
-          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "mensajero", "stakes": "Presionar a Lucho de más lo hace retroceder hacia el agua.", "answer": "—Mirá el sello de corteza, che: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },
-          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "mensajero", "stakes": "Ya a salvo en la Bóveda, Lucho abre el tubo sellado.", "answer": "—Mirá el sello de corteza, che: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },
+          { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "mensajero", "stakes": "Presionar a Lucho de más lo hace retroceder hacia el agua.", "answer": "No lo abran, che. Si rompemos el sello, Mireya no va a reconocer la prueba. Yo sé lo que dice: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo. Cúbranme hasta la Bóveda y se lo entrego a Mireya." },
+          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "mensajero", "stakes": "Mireya necesita reconocer el sello de corteza para llevar la prueba a la Cámara.", "answer": "No lo abran, che. Si rompemos el sello, Mireya no va a reconocer la prueba. Yo sé lo que dice: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo. Díganme y le entrego el tubo sellado a Mireya para que nos lleve a la Cámara." },
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "herbalista", "stakes": "Nerea confirma la firma druida si nadie amenazó al bosque.", "answer": "—Es su marca, sí. Inundó la compuerta para enfriar el pulso del portal, no para cazar viajeros." },
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "inspect", "featureId": "pasarela_alta", "stakes": "Las marcas de cera en las raíces coinciden con el sello real." }
         ]
@@ -738,7 +737,7 @@
         "topologyId": "compuerta_inundada",
         "goal": "Llevar la prueba del mensajero hasta la Cámara del Portal y cerrar o cruzar el umbral.",
         "routeIds": ["abatir_reina_inundada", "aliarse_con_reina", "cerrar_brecha_por_runas", "evacuar_con_rastreador"],
-        "requires": [{ "type": "clue", "clueId": "carta_de_contencion", "sourceId": "mensajero" }]
+        "requires": [{ "type": "clue", "clueId": "carta_de_contencion", "sourceId": "mensajero", "handoffToNpcId": "vigia" }]
       }
     ],
     "complications": [
