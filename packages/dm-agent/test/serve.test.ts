@@ -555,6 +555,69 @@ test("shared travel narration rejects repeated previous paragraphs, leaked headi
   assert.match(narration, /^Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo/);
 });
 
+test("seed 42: the southern dungeon is reached on arrival and gives the party a way forward", async (t) => {
+  const brainContext: string[] = [];
+  const narratorContext: string[] = [];
+  const { create, audit } = await setup(t, {
+    narrator: {
+      async generate(_system, messages) {
+        if (messages[0].role === "user") narratorContext.push(messages[0].text);
+        return { text: "[[hero_1]] y [[hero_2]] observan." };
+      },
+    },
+    async generate(_system, messages, tools) {
+      const first = messages[0];
+      const { actions } = JSON.parse(first.role === "user" ? first.text : "{}");
+      if (first.role === "user" && messages.length === 1) brainContext.push(first.text);
+      if (tools.length && messages.length === 1 && actions?.[0].text === "Empezamos a caminar hacia el calabozo") {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      if (tools.length && messages.length === 1 && actions?.[0].text === "Ahhhhhh, ok le tiro proyectil arcano a la reina") {
+        return { calls: [{ id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } }] };
+      }
+      return { text: actions ? "[[hero_1]] y [[hero_2]] observan." : "la pelea continúa." };
+    },
+  });
+  const game = await create(2);
+  const matii = await game.join("Matii", "mago");
+  const maskeman = await game.join("Maskeman", "sanador");
+  const initial = await game.state();
+  const round = async (turn: number, mage: string, healer: string) => {
+    await game.act(turn, mage, matii.token);
+    await game.act(turn, healer, maskeman.token);
+    return poll(() => game.state(), (state) => state.turn > turn);
+  };
+
+  const arrival = await round(1, "Empezamos a caminar hacia el calabozo", "Preparo mi cetro y lanzo un conjuro de clarividencia para inspeccionar el área");
+  assert.equal(arrival.locationId, "southern_dungeon");
+  assert.equal(arrival.sceneId, "crossroads");
+  assert.equal(arrival.combat.active, false);
+  assert.match(arrival.exploration ?? "", /Puerta del Musgo.*es el calabozo del sur/i);
+  assert.match(arrival.exploration, /Objetivo: Derrotar a Reina Druida/i);
+  assert.match(arrival.exploration, /Salidas: Encrucijada/i);
+  assert.match(arrival.exploration, /iniciar el combate.*atacar a Reina Druida/i);
+  assert.doesNotMatch(arrival.exploration, /encontrar el calabozo/i);
+  assert.match(initial.exploration, /Objetivo: Encontrar el calabozo del sur.*Salidas: Puerta del Musgo/i);
+  assert.doesNotMatch(initial.exploration, /iniciar el combate/i);
+  const arrivalUpdate = JSON.parse(narratorContext[0]).find(({ tool }: { tool?: string }) => tool === "move_party").result.exploration;
+  assert.equal(arrivalUpdate.location.id, "southern_dungeon");
+  assert.deepEqual(arrivalUpdate.goals.map(({ completed }: { completed: boolean }) => completed), [true, false]);
+
+  const entry = await round(2, "Entro al calabozo", "Hablame reina druida, dime algo");
+  const direction = await round(3, "¿Qué estoy haciendo acá? ¿Cuál es mi misión?", "-Matii, cuidado con el dragon!");
+  assert.equal(direction.locationId, arrival.locationId);
+  assert.equal(entry.exploration, arrival.exploration);
+  assert.equal(direction.exploration, arrival.exploration);
+  assert.equal(direction.combat.active, false);
+  assert.deepEqual(JSON.parse(brainContext[1]).canon.exploration, arrivalUpdate);
+  assert.equal(audit.filter(({ event, name }) => event === "tool" && name === "move_party").length, 1);
+
+  const opening = await round(4, "Ahhhhhh, ok le tiro proyectil arcano a la reina", "Derroto a la reina druida");
+  assert.equal(opening.combat.active, true);
+  assert.equal(opening.exploration, null);
+  assert.ok(audit.some(({ event, name, ok, seq }) => event === "tool" && name === "start_combat" && ok && seq));
+});
+
 test("shared narration keeps hypothetical combat openings about named characters", async (t) => {
   const { create } = await setup(t, {
     async generate(_system, _messages, tools) {
