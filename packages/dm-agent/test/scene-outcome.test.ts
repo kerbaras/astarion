@@ -1045,7 +1045,8 @@ type BeatContext = {
   mustAdvance: boolean;
 };
 
-function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | Promise<object>, size: number, timeoutMs = 30_000) {
+function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | Promise<object>, size: number,
+  timeoutMs = 30_000, beforeNarrating?: () => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-beats-"));
   const path = join(dir, "game.sqlite");
   const sessionId = "beats";
@@ -1053,7 +1054,10 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
   const model: DmModel = {
     async generate(_system, messages, tools) {
       const payload = JSON.parse((messages[0] as { text: string }).text);
-      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: JSON.stringify(goodDraft(payload)) };
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) {
+        await beforeNarrating?.();
+        return { text: JSON.stringify(goodDraft(payload)) };
+      }
       seen.push(payload);
       return { calls: [{ id: "beat", name: "submit_turn_plan", args: await brain(payload) }] };
     },
@@ -1256,6 +1260,32 @@ for (const boundary of ["scene", "combat", "downed"] as const) {
     assert.equal(table.state().actions.length, 3);
   });
 }
+
+test("an action received after travel commits but before narration finishes reaches the next beat", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const table = hostedBeats(t, ({ inputs }) => inputs[0].id === "m1" ? {
+    consumedInputIds: ["m1"],
+    intents: [{ id: "walk", kind: "travel", actor: "hero_1", span: "Entro a la sala.", routeId: "walk" }],
+  } : { intents: [] }, 2, 30_000, () => gate);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  try {
+    table.action(ana, "travel", "Entro a la sala.");
+    table.action(bea, "old-scene", "Enciendo el farol.");
+    await table.until(({ sceneId }) => sceneId === "inside");
+    assert.equal(table.state().phase, "resolving");
+    assert.deepEqual(table.action(ana, "new-scene", "Miro las cadenas."),
+      { accepted: true, kind: "action", turn: 1, inputId: "new-scene" });
+  } finally {
+    release();
+  }
+  await table.until(({ turn }) => turn === 2);
+  assert.deepEqual(table.state().submitted, ["hero_1"]);
+  table.action(bea, "follow-up", "Me acerco a Ana.");
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.seen[1].inputs.map(({ text }) => text), ["Miro las cadenas.", "Me acerco a Ana."]);
+});
 
 test("runtime 2 records off-turn combat asides once without passing or planning the active turn", async (t) => {
   let release!: () => void;

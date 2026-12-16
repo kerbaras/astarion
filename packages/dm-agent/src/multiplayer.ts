@@ -915,14 +915,16 @@ export class MultiplayerGame {
     this.#pending.clear();
     this.#passed.clear();
     if (this.#runtimeVersion === 2 && this.#inbox.length) {
-      const boundary = events.some(({ seq, sessionId, type }) => seq > journal.startSeq && sessionId === this.id
-        && (type === "scene_traveled" || type === "scene_entered" || type === "combat_started" || type === "combat_ended"));
+      const beatEvents = events.filter(({ seq, sessionId }) => seq > journal.startSeq && sessionId === this.id);
+      const sceneChanged = beatEvents.some(({ type }) => type === "scene_traveled" || type === "scene_entered");
+      const combatBoundary = beatEvents.some(({ type }) => type === "combat_started" || type === "combat_ended");
       const eligible = new Set(view.party.filter(({ hp }) => hp > 0).map(({ id }) => id));
       const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
       const chosen = journal.plan?.consumedInputIds;
       this.#inbox = this.#inbox.flatMap((message) => {
-        if (!eligible.has(message.playerId) || (message.sceneId !== undefined && message.sceneId !== view.sceneId)
-          || (boundary && (message.turn ?? journal.turn) <= journal.turn)) return [];
+        if (!eligible.has(message.playerId)
+          || ((sceneChanged || message.sceneId !== undefined) && message.sceneId !== view.sceneId)
+          || (combatBoundary && (message.turn ?? journal.turn) <= journal.turn)) return [];
         if (!seen.has(message.id)) return [message];
         if (message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
         return [{ ...message, carriedOver: true }];
