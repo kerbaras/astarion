@@ -607,6 +607,59 @@ test("hosted runtime 2 narrates a seat's clarification and the other seats' acti
   assert.equal(narration.split(question).length, 2, narration);
 });
 
+test("a numbered clarification reply uses that player's previous options after a hosted restart, once", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-clarification-reply-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  const originalText = "Le pregunto cómo abrir la reja";
+  const question = "¿A quién le preguntás?";
+  const readings = ["A Ilse", "Al Sereno"];
+  type Input = { seat: string; text: string; clarification?: Record<string, unknown> };
+  const contexts: Input[][] = [];
+  const model: DmModel = {
+    async generate(_system, messages, tools): Promise<Reply> {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
+      const inputs = JSON.parse((messages[0] as { text: string }).text).inputs as Input[];
+      contexts.push(inputs);
+      const args = contexts.length === 1
+        ? { intents: [], clarification: { seat: "hero_1", question, readings } }
+        : { intents: inputs.flatMap(({ seat, clarification }) => clarification?.selectedReading === "A Ilse" ? [
+          { id: "ask", kind: "talk", actor: seat, span: originalText, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
+        ] : []) };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args }] };
+    },
+  };
+  let game = new MultiplayerGame(model, "reply", path, () => {}, {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit(),
+  });
+  t.after(() => game.close());
+  const ana = game.join("Ana", "guerrero", "femenino");
+  const bea = game.join("Bea", "sanador", "femenino");
+  const untilTurn = async (turn: number) => {
+    for (let i = 0; i < 200 && game.state(0, 0, 0, null).turn < turn; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(game.state(0, 0, 0, null).turn, turn);
+  };
+  game.submit(ana.token, 1, originalText);
+  game.message(bea.token, { kind: "ready", turn: 1, inputId: "pass-1" });
+  await untilTurn(2);
+  await game.close();
+  game = new MultiplayerGame(model, "reply", path, () => {});
+  game.resume();
+  game.submit(ana.token, 2, "1");
+  game.submit(bea.token, 2, "1");
+  await untilTurn(3);
+  assert.deepEqual(contexts[1], [
+    { seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse" } },
+    { seat: "hero_2", text: "1" },
+  ]);
+  const narration = game.playerState(0, 0, 0, ana.token).narration;
+  assert.ok(narration.some(({ turn, text }) => turn === 2 && text.includes("Bajo el musgo hay un pestillo")));
+  game.submit(ana.token, 3, "1");
+  game.message(bea.token, { kind: "ready", turn: 3, inputId: "pass-3" });
+  await untilTurn(4);
+  assert.deepEqual(contexts[2], [{ seat: "hero_1", text: "1" }]);
+});
+
 test("a refused interaction names the obstacle in the fiction without exposing planner IDs", (t) => {
   const { store, ctx } = setup(t, checkKit());
   const { outcome } = play(store, ctx, 1, [
