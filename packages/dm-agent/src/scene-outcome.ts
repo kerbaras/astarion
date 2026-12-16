@@ -1155,7 +1155,7 @@ function creditsUnmovedHero(text: string, name: string): boolean {
     "iu",
   );
   const accompaniedMoves = new RegExp(
-    `\\b${ARRIVAL_VERB}\\b[^.!?;]*\\b(?:con|junto\\s+a|acompañad[oa]s?\\s+(?:de|por))\\s+(?:[\\p{L}\\p{N}]+(?:,\\s*|\\s+[ye]\\s+)){0,3}${nameRe}`,
+    `\\b${ARRIVAL_VERB}\\b(?:(?![.!?;,:]|\\b(?:y|e|ni|se|encuentra[ns]?|topa[ns]?|habla[ns]?|halla[ns]?|choca[ns]?|queda[ns]?|sigue[ns]?)\\b).)*\\b(?:con|junto\\s+a|acompañad[oa]s?\\s+(?:de|por))\\s+(?:[\\p{L}\\p{N}]+(?:,\\s*|\\s+[ye]\\s+)){0,3}${nameRe}`,
     "iu",
   );
   const carriedMoves = new RegExp(

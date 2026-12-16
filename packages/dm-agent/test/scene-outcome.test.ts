@@ -3222,13 +3222,17 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   assert.deepEqual(arrival.notMoved, ["Ivo"]);
 
   const base = goodDraft(back.outcome);
-  const valid = {
-    ...base,
-    beats: base.beats.map((b, i) => i === arrivalIndex
-      ? { ...b, text: `${arrival.fact} En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida.` }
-      : b),
-  };
-  assert.deepEqual(checkNarration(back.outcome, valid), []);
+  for (const goodText of [
+    `${arrival.fact} En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida.`,
+    `${arrival.fact} Al llegar, Mara se encuentra con Ivo junto al arco de raíces.`,
+    `${arrival.fact} Mara llega a la cámara y se encuentra con Ivo.`,
+  ]) {
+    const valid = {
+      ...base,
+      beats: base.beats.map((b, i) => i === arrivalIndex ? { ...b, text: goodText } : b),
+    };
+    assert.deepEqual(checkNarration(back.outcome, valid), [], goodText);
+  }
 
   // Rewriting the arrival as "Mara e Ivo llegan" must fail.
   const movedBoth = {
