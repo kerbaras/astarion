@@ -614,8 +614,12 @@ export class DmAgent {
       }
     }
     let monsterAttackAttempted = false;
+    let lookedUpCanon = false;
+    const answersCombatQuestion = () => Boolean(this.model.narrator) && narratesCombat() && !managedMonster
+      && (lookedUpCanon || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
+      if (call.name === "look_up" && result.ok) lookedUpCanon = true;
       if (result.ok && result.event?.type === "rule_resolved") {
         const outcome = result.event.payload.outcome as D20Outcome;
         if (d20) {
@@ -679,7 +683,8 @@ export class DmAgent {
           }
         }
         for (let next = monsterTargets();
-          !usedOffensiveManeuver && next.combat.currentActor === managedActor && next.combat.actionsRemaining > 0;
+          (!usedOffensiveManeuver || next.monster?.specialReady)
+            && next.combat.currentActor === managedActor && next.combat.actionsRemaining > 0;
           next = monsterTargets()) {
           const target = next.inReach.find(({ id }) => !next.combat.attackedThisTurn.includes(id)) ?? next.inReach[0];
           if (!target || !perform("attack", { attackerId: managedActor, targetId: target.id })) break;
@@ -688,34 +693,48 @@ export class DmAgent {
     };
     const telegraphLine = () => willTelegraph && combatNow().combat.active
       ? `${managedMonster.name} prepara «${willTelegraph}» para su próximo turno.` : undefined;
+    const orderedRecap = (
+      lines: (string | undefined)[], narration: string, covered?: ReadonlySet<number>, deferredArrivals?: ReadonlySet<number>,
+    ) => {
+      const firstCovered = lines.findIndex((_line, index) => covered?.has(index));
+      const anchor = firstCovered < 0 ? lines.length : firstCovered;
+      const lastCovered = Math.max(-1, ...(covered ?? []));
+      if (lines.some((_line, index) => index > anchor && index < lastCovered && !covered?.has(index))) {
+        return { lines, keptDraft: false };
+      }
+      const deferred = (index: number) => deferredArrivals?.has(index);
+      return {
+        lines: [
+          ...lines.slice(0, anchor).filter((_line, index) => !deferred(index)),
+          narration,
+          ...lines.slice(anchor).filter((_line, index) => !covered?.has(index + anchor) && !deferred(index + anchor)),
+          ...lines.filter((_line, index) => deferred(index) && !covered?.has(index)),
+        ],
+        keptDraft: Boolean(narration),
+      };
+    };
     const completeTurn = (narration: string, checked?: CheckedNarration) => {
       const { removed, covered, departed } = checked ?? {};
       if (removed) onNarrationRepair?.(removed);
       const combatNarration = narratesCombat();
       if (managedMonster) {
-        const lines = records.map(describeRecord);
-        narration = [
-          ...lines.filter((line, index) => line && !covered?.has(index)),
-          narration,
-          telegraphLine(),
-        ].filter(Boolean).join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
+        const { lines: recap } = orderedRecap(records.map(describeRecord), narration, covered);
+        narration = [...recap, telegraphLine()].filter(Boolean).join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
         const obstacle = unresolved && toldRefusal(unresolved, managedHero);
-        const arrivals: string[] = [];
-        const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
-          if (covered?.has(record)) return [];
+        const arrivals = new Set<number>();
+        const lines = new Array<string | undefined>(records.length);
+        for (const { text, record } of resolvedManeuvers) {
           const { outcome } = records[record];
           const travel = outcome.kind === "party_moved";
-          if (travel && departed) {
-            arrivals.push(text);
-            return [];
-          }
-          const healingBeforeInitiative = pendingCombat && healthRecoveryTarget(outcome) !== undefined;
-          return combatNarration || travel || healingBeforeInitiative ? [text] : [];
-        });
-        const refusals = !narration ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
-        narration = [...(combatNarration ? turnStartLines : []), ...fallback, ...refusals, narration, ...arrivals, obstacle].filter(Boolean).join(" ")
+          if (travel && departed) arrivals.add(record);
+          const recoveryBeforeInitiative = pendingCombat && (outcome.kind === "rested" || healthRecoveryTarget(outcome) !== undefined);
+          if (combatNarration || travel || recoveryBeforeInitiative) lines[record] = text;
+        }
+        const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
+        const refusals = !keptDraft ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
+        narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
       if (opening && combatNow().combat.active) {
@@ -1012,7 +1031,7 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
     const narratorDrafts = new Set<Reply>();
     const narrate = async (prompt: string, context: readonly Message[], fallback?: Reply) => {
       const currentNarrator = narrator;
-      if (currentNarrator) {
+      if (currentNarrator && !answersCombatQuestion()) {
         try {
           const draft = await withModelRole("narrator", () => currentNarrator.generate(prompt, narrationContext(context), []));
           narratorDrafts.add(draft);
@@ -1034,7 +1053,7 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
       }
       if (turn.deferClosingNarration && this.#beat(replay(this.canon.read()))?.terminal) return completeTurn("");
       const narrationOnly = openingResultsReady || round === toolRounds;
-      if (narrationOnly && !managedMonster && this.model.narrator && narratesCombat()) return narrateCombatTurn();
+      if (narrationOnly && !managedMonster && this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (narrationOnly) {
         messages.push({ role: "user", text: "Narrá el resultado de las herramientas, sin proponer acciones nuevas." });
       }
@@ -1130,13 +1149,16 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
         const hero = party.find(({ id }) => id === managedActor);
         if (combat.currentActor === managedActor && combat.actionsRemaining > 0 && !hero?.caido) {
           actionReminder = true;
-          messages.push({ role: "user", text: `Todavía quedan acciones para este actor. Movimiento usado: ${combat.movementUsed ? "sí" : "no"}. Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado.` });
+          const reminder = answersCombatQuestion()
+            ? "Si el jugador también declaró una acción de combate, resolvela con herramientas antes de responder. Si solo hizo una pregunta, respondela sin inventar acciones."
+            : "Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado.";
+          messages.push({ role: "user", text: `Todavía quedan acciones para este actor. Movimiento usado: ${combat.movementUsed ? "sí" : "no"}. ${reminder}` });
           continue;
         }
       }
-      if (this.model.narrator && narratesCombat()) return narrateCombatTurn();
+      if (this.model.narrator && narratesCombat() && !answersCombatQuestion()) return narrateCombatTurn();
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
-      if (!narrationOnly && narrator) {
+      if (!narrationOnly && narrator && !answersCombatQuestion()) {
         const narrated = await narrate(system, [...messages, {
           role: "user", text: "Narrá el resultado confirmado; no propongas acciones ni des por hecho el borrador.",
         }], reply);
@@ -1180,6 +1202,7 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
         settleMonsterTurn(false);
         if (!records.length) return completeTurn("");
       }
+      if (answersCombatQuestion()) return completeTurn("No tengo una respuesta confirmada para esa pregunta.");
       return narrateCombatTurn();
     }
     if (actions) {
