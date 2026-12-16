@@ -1801,6 +1801,36 @@ test("an attack declared in the plan that opened combat by a hero later in initi
   assert.deepEqual(execution.heldDeclarations, []);
 });
 
+test("a held opening attack takes its hero's primary action for the rest of the plan", (t) => {
+  const { store, ctx, rules } = combatTable(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "bea", text: "Lo ataco y después le pego otra vez" }],
+    intents: [
+      { id: "i1", actor: "bea", span: "Lo ataco", kind: "attack", targetId: "guard" },
+      { id: "i2", actor: "bea", span: "le pego otra vez", kind: "attack", targetId: "guard" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[1].rejection?.code, "action_budget_exhausted");
+  assert.deepEqual(execution.heldDeclarations?.map(({ intent }) => intent.id), ["i1"]);
+  assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
+});
+
+test("a held attack that no longer fits still tells the turns that led to it", (t) => {
+  const { store, ctx, play } = combatTable(t);
+  const opening = play("bea", { kind: "attack", targetId: "guard" });
+  const heldDeclarations = opening.heldDeclarations!.map((held) => ({ ...held, intent: { ...held.intent, targetId: "ghost" } }));
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 2, sequence: store.read().at(-1)!.seq, inputs: [{ seat: "ana", text: "Lo ataco" }],
+    intents: [{ id: "i1", actor: "ana", span: "Lo ataco", kind: "attack", targetId: "guard" }],
+  }, store, ctx, { manualRolls: false, heldDeclarations });
+  const held = execution.results.find(({ actor }) => actor === "bea");
+  assert.equal(held?.status, "rejected");
+  const beaTurn = store.read().find((event) => event.type === "turn_started" && event.payload.actor === "bea")!;
+  assert.ok(execution.combatSeqs?.includes(beaTurn.seq), "the turns before the rejected held attack stay narrated");
+  assert.deepEqual(held?.eventSeqs, []);
+});
+
 test("a held opening attack asks for its manual roll on its hero's turn and resumes", (t) => {
   const { store, ctx, rules } = combatTable(t);
   const plan = (turn: number, actor: string, text: string): TurnPlan => ({

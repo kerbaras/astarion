@@ -434,7 +434,7 @@ export function executeTurnPlan(
   for (const r of results) {
     if (r.status === "applied" || r.status === "awaiting_roll") {
       if (spendsMovement(r)) movementUsed.add(r.actor);
-      if (r.spentAction) spendAction(r.actor, plan.intents.find(({ id }) => id === r.intentId));
+      if (r.spentAction || r.deferredAttack) spendAction(r.actor, plan.intents.find(({ id }) => id === r.intentId));
     }
     const help = r.kind === "help" && r.status === "applied" && r.eventSeqs.length
       ? plan.intents.find(({ id }) => id === r.intentId) : undefined;
@@ -592,7 +592,8 @@ export function executeTurnPlan(
 
     if (outcome.result.status === "applied" || outcome.result.status === "awaiting_roll") {
       if (spendsMovement(outcome.result)) movementUsed.add(intent.actor);
-      if (outcome.result.spentAction) spendAction(intent.actor, intent);
+      // A held opening action is the hero's primary action, taken when their turn comes.
+      if (outcome.result.spentAction || outcome.result.deferredAttack) spendAction(intent.actor, intent);
     }
 
     if (outcome.pendingRollEvent) {
@@ -640,7 +641,8 @@ export function executeTurnPlan(
     const intent = { ...held.intent, id: heldId(held) };
     const outcome = adjudicateIntent(intent, state, context.sessionId, Boolean(options.manualRolls), recordIdempotent,
       syncCombatSheets, helpSeqByTarget, combatHelperByTarget, answeredQueries, read, combatSeqs, heard);
-    outcome.result.eventSeqs.unshift(...combatSeqs.splice(0), ...turns);
+    if (outcome.result.status === "rejected") combatSeqs.push(...turns);
+    else outcome.result.eventSeqs.unshift(...combatSeqs.splice(0), ...turns);
     results.push(outcome.result);
     resultsById.set(intent.id, outcome.result);
     if (outcome.pendingRollEvent) {
