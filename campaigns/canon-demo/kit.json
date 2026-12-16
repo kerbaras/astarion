@@ -649,14 +649,16 @@
         "boundary": "No entrega el sello sin un compromiso verificable; si muere, los Druidas quedan hostiles.",
         "voice": "Grave, pausada y autoritaria en voseo antiguo; nunca grita cuando amenaza.",
         "answers": [
-          { "id": "sostener_las_runas", "topic": "Cómo sostener las runas exteriores o estabilizar el sello, qué tocar y qué no", "line": "Busquen la runa que cede al pie del arco. Que uno sostenga el glifo exterior mientras el otro traza el cierre sobre esa grieta. No rompan el arco; de la brecha me ocupo yo." }
+          { "id": "sostener_las_runas", "topic": "Cómo sostener las runas exteriores o estabilizar el sello, qué tocar y qué no", "line": "Busquen la runa que cede al pie del arco. Que uno sostenga el glifo exterior mientras el otro traza el cierre sobre esa grieta. No rompan el arco; de la brecha me ocupo yo." },
+          { "id": "estado_de_la_brecha", "topic": "Qué está pasando con el portal o la runa partida; por qué hay una brecha en el arco", "line": "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha. El arco todavía aguanta, pero no por mucho." }
         ],
         "offers": [
           {
             "id": "tregua_del_sello",
             "terms": "Estabilicen el arco conmigo y crucen en paz hacia los Bosques del Sur.",
             "cost": "Jurar silencio sobre la llave de la Bóveda y entregar un tributo de prueba.",
-            "seal": "Acepto su palabra y su tributo. La llave queda entre nosotros. Vengan al arco; cuando esté firme, podrán cruzar en paz."
+            "seal": "La llave queda entre nosotros. Vengan al arco; cuando esté firme, podrán cruzar en paz.",
+            "sealAction": "La Reina Druida recibe el tributo en la palma y lo guarda entre los pliegues de su manto."
           },
           {
             "id": "alianza_de_contencion",

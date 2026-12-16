@@ -257,10 +257,10 @@ test("the Brain can advance with an empty selection only when it must advance", 
   );
 });
 
-test("closed catalog enforces exact 16 kinds and Brain planner exposes only submit_turn_plan", async (t) => {
+test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "move_local", "travel",
-    "check", "talk", "handoff", "help", "flee", "interact", "query", "defend", "rest", "support",
+    "check", "check_condition", "talk", "handoff", "help", "flee", "interact", "query", "defend", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",
@@ -1527,6 +1527,57 @@ function positionedCombat(t: TestContext, {
   return { ...table, fight, position };
 }
 
+test("an out-of-range carry names Mara and points to the movement that would help", (t) => {
+  const { store, ctx, play, state } = positionedCombat(t, { allyZone: "lejos", engaged: false });
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Mara"), zone: "lejos", hp: 0, caido: true,
+  } }, ctx);
+  const execution = play("ana", { kind: "flee", exitId: "enter_travel", carryId: "bea" }, "Cargo a Mara y huyo");
+  assert.equal(execution.results[0].rejection?.code, "out_of_range");
+  const text = JSON.stringify(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] }).beats);
+  assert.doesNotMatch(text, /cargarlo|esquivar/i);
+  assert.match(text, /Acercarse a Mara/);
+});
+
+test("checking Mara's breathing reports her condition without suggesting dodge or spending an action", (t) => {
+  const { store, ctx, play } = positionedCombat(t, { engaged: false });
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Mara"), hp: 0, caido: true,
+  } }, ctx);
+  const { results } = play("ana", { kind: "check_condition", targetId: "bea" }, "Le reviso la respiración a Mara");
+  assert.equal(results[0].status, "applied");
+  assert.equal(results[0].spentAction, false);
+  assert.match(results[0].summary ?? "", /Mara.*inconsciente/);
+});
+
+test("a carry range failure cannot be reclassified by the ally's name", (t) => {
+  const { store, ctx, play, state } = positionedCombat(t, { allyZone: "lejos", engaged: false });
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Manami"), zone: "lejos", hp: 0, caido: true,
+  } }, ctx);
+  const execution = play("ana", { kind: "flee", exitId: "enter_travel", carryId: "bea" }, "Cargo a Manami y huyo");
+  assert.equal(execution.results[0].rejection?.code, "out_of_range");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => fact.includes("Manami está fuera de alcance")));
+});
+
+test("a rescued ally can be checked after the party travels to safety", (t) => {
+  const { store, ctx, play, state } = positionedCombat(t, { engaged: false });
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Mara"), hp: 0, caido: true,
+  } }, ctx);
+  play("ana", { kind: "flee", exitId: "enter_travel", carryId: "bea" }, "Cargo a Mara y huyo");
+  assert.ok(state().sessions.get(ctx.sessionId)?.escapePositions?.has("bea"));
+  const beforeTravel = play("ana", { kind: "check_condition", targetId: "bea" });
+  assert.equal(beforeTravel.results[0].rejection?.code, "invalid_target");
+  const travel = play("ana", { kind: "travel", routeId: "enter_travel" }, "Entro a la sala con Mara");
+  assert.equal(travel.results[0].status, "applied");
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  const { results: [check] } = play("ana", { kind: "check_condition", targetId: "bea" }, "Le reviso la respiración a Mara");
+  assert.equal(check.status, "applied", JSON.stringify(check.rejection));
+  assert.match(check.summary ?? "", /Mara.*inconsciente/);
+});
+
 test("retreating beside an ally at Cerca breaks an existing melee engagement without Huir", (t) => {
   const { play, fight, combat } = positionedCombat(t);
   const execution = play("ana", { kind: "move_local", moveAction: "disengage", targetId: "bea" }, "Retrocedo junto a Bea");
@@ -1936,15 +1987,15 @@ test("a farewell gets an acknowledgment before travel, not a refusal or an escor
   assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
 });
 
-test("an unmatched NPC question gets a spoken refusal, not an unrelated offer", (t) => {
+test("an unmatched NPC question is left open without stock dialogue or an unrelated offer", (t) => {
   const { store, state, ctx, play } = combatTable(t);
   const execution = play("ana", { kind: "talk", npcId: "guard" }, "Sereno, ¿quién construyó este dique?");
   const [reply] = utterances(store);
   assert.deepEqual(reply.payload.response, { kind: "refusal", reason: "unknown" });
   assert.deepEqual(reply.payload.disclosures, []);
   const [beat] = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] }).beats;
-  assert.equal(beat.npc?.voice, "Seco");
-  assert.match(beat.quote ?? "", /no sé/i);
+  assert.equal(beat.quote, undefined);
+  assert.match(beat.fact, /Sereno no aclara quién construyó este dique/i);
   assert.equal(beat.price, undefined);
 
   play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" }, "Sereno, ¿qué te preocupa?");
@@ -1965,7 +2016,7 @@ test("NPCs acknowledge a commitment and honor it after a scene change instead of
   assert.deepEqual(executeTurnPlan(acceptance.plan, store, ctx, { manualRolls: false }).results, acceptance.results);
   const sealed = outcome(acceptance);
   assert.match(sealed.beats[0].quote ?? "", /trato hecho/i);
-  assert.match(sealed.beats[0].fact, /Esperar inspección/);
+  assert.doesNotMatch(sealed.beats[0].fact, /Esperar inspección/);
   assert.ok(!sealed.callbacks.some(({ ref }) => ref === `callback:e${offer.seq}`));
   const draft = (text: string) => ({
     ambience: null, beats: [{ ref: sealed.beats[0].ref, text }], callback: null, invitation: null,
@@ -1983,7 +2034,7 @@ test("NPCs acknowledge a commitment and honor it after a scene change instead of
     { kind: "offer", offerId: "proof" }, { kind: "deal", offerId: "proof" }, { kind: "acknowledge", offerId: "proof" },
   ]);
   assert.match(outcome(followUp).beats[0].quote ?? "", /ya está acordado/i);
-  assert.match(outcome(followUp).beats[0].fact, /Esperar inspección/);
+  assert.doesNotMatch(outcome(followUp).beats[0].fact, /Esperar inspección/);
 });
 
 test("an agreed escort is shown in arrival narration and remains available to the next planner and dialogue", (t) => {
@@ -2061,7 +2112,7 @@ test("a present NPC can offer terms, refuse a gated question, state their agenda
   assert.equal(repeat.results[0].repeatOf, utterances(store)[0].seq);
   const callback = outcome().beats;
   assert.deepEqual(callback.map(({ kind }) => kind), ["result"]);
-  assert.match(callback[0].fact, /^Sereno se remite a lo que ya les dijo: Demostrar que el dique está firme/);
+  assert.equal(callback[0].fact, "Sereno mantiene su propuesta.");
   assert.doesNotMatch(callback[0].fact, /[«»]/);
 
   const deal = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });

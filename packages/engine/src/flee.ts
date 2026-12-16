@@ -44,6 +44,8 @@ export type FleeOutcome = {
 
 type RuleEvent = Extract<CanonEvent, { type: "rule_resolved" | "combat_fled" }>;
 
+export class FleeCarryOutOfRangeError extends Error {}
+
 export function isFleeRule(state: Projection, action: string) {
   const { runtimeVersion, ruleset } = state.run;
   return (runtimeVersion === SCENE_RUNTIME_VERSION || runtimeVersion === CURRENT_RUNTIME_VERSION)
@@ -85,7 +87,7 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
       || slot?.active === false || session.escapePositions?.has(carryId)) {
       throw new Error("Solo podés cargar a un aliado caído que siga en la escena.");
     }
-    if (ally.zone !== sheet.zone) throw new Error("El aliado caído está fuera de alcance para cargarlo.");
+    if (ally.zone !== sheet.zone) throw new FleeCarryOutOfRangeError(`${ally.name} está fuera de alcance`);
   }
   if (rule.manual?.some((id) => id !== actorId)) throw new Error("Solo el héroe puede tirar su prueba de Huir");
   if ([...state.rolls].some(([id, roll]) => roll.request.roller === actorId

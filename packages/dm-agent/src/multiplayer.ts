@@ -902,7 +902,7 @@ export class MultiplayerGame {
     const view = this.#view(events);
     const ending = this.#ending(view, true);
     if (ending) {
-      this.#say(ending.kind, ending.text);
+      if (!(this.#runtimeVersion === 2 && ending.kind === "dm" && journal.outcomeNarrated)) this.#say(ending.kind, ending.text);
       this.#phase = "finished";
     } else {
       this.#turn++;

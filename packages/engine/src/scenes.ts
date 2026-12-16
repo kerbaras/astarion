@@ -379,6 +379,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         const blocker = routeBlocker(world, sessionId, route);
         if (blocker) throw new Error(`Route ${routeId} is not open: ${blocker}`);
         destinationId = route.to;
+        delete session.escapePositions;
       }
       if (!last) {
         if (sceneId !== world.topology.entrySceneId || routeId !== undefined) {
