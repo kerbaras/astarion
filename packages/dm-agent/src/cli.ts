@@ -11,8 +11,8 @@ import { serve } from "./serve.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 
-const defaultBrain = { provider: "openai", name: "gpt-6.2-sol", effort: "low" };
-const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "low" };
+const defaultBrain = { provider: "openai", name: "gpt-6.2-sol", effort: "medium" };
+const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "medium" };
 
 type ModelSettings = { provider?: string; name?: string; effort?: string };
 
@@ -129,7 +129,7 @@ async function main() {
       + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1]\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
-      + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, low; requieren OPENAI_API_KEY).\n"
+      + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, medium; requieren OPENAI_API_KEY).\n"
       + "     Con --provider o --model, el narrador usa el modelo del director salvo que se indique --narrator-model o ASTARION_NARRATOR_MODEL.\n"
       + "     Usá --provider gemini para jugar con Gemini 3.1 Flash-Lite.");
   }

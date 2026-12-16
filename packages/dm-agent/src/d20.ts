@@ -2,7 +2,7 @@ import { joinCombat, replay, resumeRule, startCombat } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, Projection } from "@astarion/engine";
 import {
   builtinPresets, characterSheetSchema, combatDistance, conditionIdSchema, consumableIdSchema, createMonster, d20Ruleset,
-  difficultyIdSchema, improvisationSchema, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, skillIdSchema, statIdSchema,
+  difficultyIdSchema, improvisationReferences, improvisationSchema, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, priceImprovisation, skillIdSchema, statIdSchema,
   WEAPONS, zoneIdSchema,
 } from "@astarion/engine/rulesets/d20";
 import type {
@@ -32,6 +32,7 @@ const improvisedActionSchema = z.strictObject({
   healing: improvisationTierSchema.optional(),
   healSelf: z.boolean().optional().describe("La curación es para el actor en lugar del objetivo."),
   condition: conditionIdSchema.optional(),
+  itemId: consumableIdSchema.optional().describe("Consumible que la maniobra usa o gasta."),
 });
 
 export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer<typeof improvisedActionSchema>, "roll" | "stat" | "difficulty">) {
@@ -40,6 +41,7 @@ export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer
 
 function toImprovisation(
   { roll, stat, difficulty, damage, healing, healSelf, condition, ...preset }: z.infer<typeof improvisedActionSchema>,
+  declaration?: string,
 ): Improvisation {
   const checkError = improvisationCheckError({ roll, stat, difficulty });
   if (checkError) throw new Error(checkError);
@@ -49,8 +51,14 @@ function toImprovisation(
     ...(condition ? [{ kind: "condition" as const, condition }] : []),
   ];
   if (!effects.length) throw new Error("Elegí al menos un efecto: damage, healing o condition");
+  const { items, skills } = improvisationReferences(declaration ?? "", {
+    genericPotion: !preset.itemId && ![preset.id, preset.name].some((text) =>
+      improvisationReferences(text, { genericPotion: false }).items.length),
+  });
   return improvisationSchema.parse({
     ...preset,
+    ...(items.length && { requiredItems: items }),
+    ...(skills.length && { requiredSkills: skills }),
     ...(roll === "attack" && { roll: { kind: "attack", stat: stat ?? "weapon" } }),
     ...(roll === "check" && { roll: { kind: "check", stat, difficulty } }),
     effects,
@@ -68,13 +76,16 @@ export const combatTools = {
     ranged: z.literal(true).optional().describe("Solo para ataques de monstruo con un medio a distancia real, como un proyectil o magia a distancia; no para golpes de arma o contacto."),
   }),
     "Resolvé la maniobra declarada cuando ninguna ability coincide. Conservá su medio y objetivo, y elegí los efectos "
-    + "disponibles más fieles. Para daño o condiciones, elegí una tirada (attack o check). El motor fija dados y costos."),
+    + "disponibles más fieles. Indicá itemId si usa un consumible. Para daño o condiciones, elegí una tirada (attack o check). El motor fija dados y costos."),
   register_ability: tool(improvisedActionSchema,
     "Registrá una acción improvisada que se va a repetir como habilidad de la campaña; después usala con act y su id."),
   request_check: tool(z.strictObject({
     playerId: id, stat: statIdSchema.optional(), skill: skillIdSchema.nullable().optional(),
     dc: z.int().min(1).max(40), reason: z.string().trim().min(1).max(80),
-  }), "Resolvé una prueba d20 con un atributo (FUE, AGI, PER, VIT, INT), habilidad opcional y CD (8/12/16/20/24)."),
+    helpedBy: id.optional().describe("ID de un aliado distinto que declaró una ayuda plausible para esta prueba. Omitilo sin Ayuda."),
+  }), "Resolvé una prueba d20 con un atributo (FUE, AGI, PER, VIT, INT), habilidad opcional y CD (8/12/16/20/24). "
+    + "Para un esfuerzo conjunto hacé una sola prueba con helpedBy para aplicar Ventaja; varios aliados no acumulan Ventaja. "
+    + "En combate, ayudar gasta la acción del aliado para la ronda."),
   start_combat: tool(z.strictObject({ participants: z.array(id).min(2) }),
     "Tirá iniciativa e iniciá el primer turno. Incluí los IDs de los héroes y de sus adversarios canónicos en el lugar."),
   attack: tool(z.strictObject({
@@ -162,6 +173,7 @@ class AwaitingRoll {
 export type RollOptions = {
   /** Characters who roll their own dice: the engine stops at their first roll and records a roll request. */
   manual?: readonly string[];
+  declaration?: string;
 };
 function outcomeOf(event: RuleEvent): D20Outcome {
   return event.payload.outcome as D20Outcome;
@@ -190,7 +202,10 @@ function registeredPresets(log: readonly CanonEvent[]) {
   for (const event of log) {
     if (event.type !== "rule_resolved") continue;
     const outcome = outcomeOf(event);
-    if (outcome.kind === "preset_registered") presets.set(outcome.preset.id, outcome.preset);
+    if (outcome.kind !== "preset_registered") continue;
+    const legacy = event.payload.revision === undefined
+      ? improvisationSchema.safeParse(event.payload.args.improvisation).data : undefined;
+    presets.set(outcome.preset.id, legacy ? priceImprovisation(legacy) : outcome.preset);
   }
   return presets;
 }
@@ -222,6 +237,8 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
   let moved = false;
   const attackedThisTurn = new Set<string>();
   const actedThisRound = new Set<string>();
+  const spentHeroActions = new Map<string, "action" | "help">();
+  const deferredStuns = new Set<string>();
   const completedMonsterTurns = new Set<string>();
   const dodging = new Set<string>();
   let engagements: [string, string][] = [];
@@ -252,6 +269,8 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       deathSave = null;
       attackedThisTurn.clear();
       actedThisRound.clear();
+      spentHeroActions.clear();
+      deferredStuns.clear();
       completedMonsterTurns.clear();
       dodging.clear();
       engagements = [];
@@ -264,14 +283,21 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
         const next = outcome.actor.sheet.id;
         if (currentActor && monsters.has(currentActor)) completedMonsterTurns.add(currentActor);
         dodging.delete(next);
-        if (currentActor && order.indexOf(next) <= order.indexOf(currentActor)) actedThisRound.clear();
-        else if (currentActor) actedThisRound.add(currentActor);
+        if (currentActor && order.indexOf(next) <= order.indexOf(currentActor)) {
+          actedThisRound.clear();
+          spentHeroActions.clear();
+        } else if (currentActor) actedThisRound.add(currentActor);
         currentActor = next;
         deathSave = outcome.deathSave;
         moved = false;
         deferredEngagementTarget = null;
         attackedThisTurn.clear();
-        actionCount = outcome.losesAction ? 1 : 0;
+        const spentHelping = spentHeroActions.get(next) === "help";
+        const deferredStun = deferredStuns.delete(next);
+        if (outcome.losesAction && (spentHelping || deferredStun)) deferredStuns.add(next);
+        const losesAction = outcome.losesAction || deferredStun;
+        if (losesAction && outcome.actor.actorKind === "character" && !spentHelping) spentHeroActions.set(next, "action");
+        actionCount = losesAction || spentHelping ? 1 : 0;
       } else if (outcome.kind === "moved") {
         moved = true;
         if (outcome.action === "step") {
@@ -288,12 +314,14 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
           attackedThisTurn.add(outcome.target.sheet.id);
         }
         if (outcome.kind === "dodged") dodging.add(outcome.actorId);
+        if (currentActor && !monsters.has(currentActor)) spentHeroActions.set(currentActor, "action");
+        if (outcome.kind === "check_resolved" && outcome.helpedBy) spentHeroActions.set(outcome.helpedBy, "help");
         actionCount++;
       }
     }
   }
   return { order, monsters, currentActor: order.length ? currentActor : null, deathSave: order.length ? deathSave : null,
-    actionCount, moved, attackedThisTurn, actedThisRound, completedMonsterTurns, dodging, engagements, deferredEngagementTarget };
+    actionCount, moved, attackedThisTurn, actedThisRound, spentHeroActions, deferredStuns, completedMonsterTurns, dodging, engagements, deferredEngagementTarget };
 }
 
 export function engagedWith(engagements: readonly [string, string][], a: string, b: string) {
@@ -316,6 +344,7 @@ function combatView(combat: ReturnType<typeof projectCombat>) {
   return {
     active: order.length > 0, initiative: order, currentActor, deathSave: combat.deathSave,
     actionsRemaining: Math.max(0, maxActions - actionCount), movementUsed: moved,
+    actionSpentHelping: currentActor !== null && combat.spentHeroActions.get(currentActor) === "help",
     attackedThisTurn: [...combat.attackedThisTurn],
     engagements: order.length ? combat.engagements : [],
     deferredEngagementTarget: order.length ? combat.deferredEngagementTarget : null,
@@ -335,7 +364,12 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
     const player = state.party.get(id)!;
     return {
       ...sheet,
-      abilities: [...builtinPresets({ actorKind: "character", sheet }), ...registered].map(({ id, name }) => ({ id, name })),
+      abilities: [...builtinPresets({ actorKind: "character", sheet }), ...registered]
+        .filter(({ cost }) => !cost?.some(({ stat, amount }) => {
+          const item = stat === "mp" ? undefined : consumableIdSchema.parse(stat.slice("item:".length));
+          return item !== undefined && sheet.inventory.consumables[item] < amount;
+        }))
+        .map(({ id, name }) => ({ id, name })),
       xp: sheet.xp + player.xp,
       inventory: { ...sheet.inventory, coins: sheet.inventory.coins + (player.inventory.get(coinItemId) ?? 0) },
     };
@@ -441,7 +475,7 @@ export function prepareCombatRoster(
 export function resolveD20Tool(
   name: CombatToolName | { resume: string }, input: unknown, log: readonly CanonEvent[], state: Projection,
   campaign: CampaignPackage, sessionId: string, record: (command: Command) => CanonEvent, opening = false,
-  { manual = [] }: RollOptions = {},
+  { manual = [], declaration }: RollOptions = {},
 ) {
   const party = sheets(state);
   const combat = projectCombat(log, sessionId);
@@ -595,13 +629,24 @@ export function resolveD20Tool(
     if (typeof name !== "string") event = settle(resumeRule(state, name.resume));
     else switch (name) {
       case "request_check": {
-        const { playerId, stat, skill, dc, reason } = combatTools.request_check.schema.parse(input);
+        const { playerId, stat, skill, dc, reason, helpedBy } = combatTools.request_check.schema.parse(input);
         if (active && !opening) ready(playerId, "action");
         const sheet = character(playerId);
         if (sheet.caido || sheet.deathSaves.dead) throw new Error(`No puede hacer una prueba: ${playerId}`);
         if (!stat && !skill) throw new Error("Indicá un atributo o una habilidad");
+        if (helpedBy) {
+          const helper = party.get(helpedBy);
+          if (helpedBy === playerId || !helper || !isStandingHero(helper) || (active && !combat.order.includes(helpedBy))) {
+            throw new Error(`No puede ayudar en esta prueba: ${helpedBy}`);
+          }
+          if (active && (combat.spentHeroActions.has(helpedBy) || combat.deferredStuns.has(helpedBy)
+            || helper.conditions.some(({ kind }) => kind === "aturdido"))) {
+            throw new Error(`No le queda una acción para ayudar: ${helpedBy}`);
+          }
+        }
         event = resolve({
           kind: "check", character: sheet, stat: stat ?? defaultStat[skill!], skill: skill ?? null, difficulty: dc, reason,
+          ...(helpedBy && { helpedBy }),
         });
         break;
       }
@@ -713,7 +758,7 @@ export function resolveD20Tool(
       }
       case "improvise": {
         const { actorId, targetId, ranged, ...improvised } = combatTools.improvise.schema.parse(input);
-        const improvisation = toImprovisation(improvised);
+        const improvisation = toImprovisation(improvised, declaration);
         const attack = improvisation.roll?.kind === "attack";
         const actors = actOn(actorId, targetId, attack);
         if (actors.actor.actorKind === "monster" && attack && !ranged && improvisation.range && improvisation.range !== "cuerpo_a_cuerpo") {
@@ -723,7 +768,7 @@ export function resolveD20Tool(
         break;
       }
       case "register_ability": {
-        const improvisation = toImprovisation(combatTools.register_ability.schema.parse(input));
+        const improvisation = toImprovisation(combatTools.register_ability.schema.parse(input), declaration);
         if (registeredPresets(log).has(improvisation.id)) throw new Error(`Ya hay una habilidad con ID ${improvisation.id}`);
         event = resolve({ kind: "register_preset", improvisation });
         break;
