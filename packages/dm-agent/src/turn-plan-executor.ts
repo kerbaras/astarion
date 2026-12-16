@@ -1,5 +1,5 @@
 import { clueProp, dealStruck, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
-import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
+import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
@@ -28,7 +28,12 @@ export type PlanExecutionResult = {
   combatSeqs?: number[];
   /** The Director's closing of this exploration turn: authored pressure and spotlight, in canon order. */
   directorSeqs?: number[];
+  /** Opening actions still waiting for their hero's first combat turn, to carry into the next plan; absent until the plan finishes. */
+  heldDeclarations?: HeldDeclaration[];
 };
+
+/** A hostile action declared before its hero's first turn, resolved when that turn comes in round 1 of the same fight. */
+export type HeldDeclaration = { turn: number; combatSeq: number; intent: TurnPlanIntent };
 
 type IntentRecorder = {
   (command: Command, intentId: string, subKey: string, actorOverride?: string): CanonEvent;
@@ -40,6 +45,7 @@ type ExecutionOptions = {
   stepId?: string;
   existingResults?: readonly IntentResult[];
   resumedRoll?: { rollId: string; answer?: RollAnswer };
+  heldDeclarations?: readonly HeldDeclaration[];
 };
 
 const SKILL_RANGES: Record<string, "self" | "cuerpo_a_cuerpo" | "cerca" | "lejos"> = {
@@ -436,6 +442,8 @@ export function executeTurnPlan(
     if (help?.checkId && helpedPlayerId) rememberHelp(helpSeqByTarget, help.checkId, helpedPlayerId, r.eventSeqs[0]);
   }
 
+  const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
+
   // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
   const submittingSeats = new Set(plan.inputs.map(({ seat }) => seat));
   const independent = (intent: TurnPlanIntent) => !intent.fallbackFor && !intent.dependsOn?.length;
@@ -535,7 +543,6 @@ export function executeTurnPlan(
       resultsById.set(intent.id, rejected);
       continue;
     }
-    const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
     const freeReply = intent.kind === "talk" && intent.npcId
       && freeNpcReply(state, context.sessionId, npcReply(state, context.sessionId, intent.npcId, intent, heard));
     const priorAction = spendingIntents.get(intent.actor);
@@ -602,12 +609,46 @@ export function executeTurnPlan(
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
   const turnStart = store.read()
     .filter((event) => event.type === "turn_started" && event.payload.actor === turnActor).at(-1)?.seq ?? Infinity;
+  const fightSeq = () => store.read().filter((event) => event.type === "combat_started"
+    && event.sessionId === context.sessionId).at(-1)?.seq;
+  const openingFight = fightSeq();
+  const declared = [...options.heldDeclarations ?? [], ...results.flatMap((result) => {
+    const intent = result.deferredAttack && plan.intents.find(({ id }) => id === result.intentId);
+    return intent && openingFight !== undefined ? [{ turn: plan.turn, combatSeq: openingFight, intent }] : [];
+  })];
+  const heldId = ({ turn, intent }: HeldDeclaration) => `held:${turn}:${intent.id}`;
+  const waiting = () => {
+    const fight = fightSeq();
+    return read().sessions.get(context.sessionId)?.combat?.round === 1
+      ? declared.filter((held) => held.combatSeq === fight && !resultsById.has(heldId(held))) : [];
+  };
   // Hand off only for a pass or action taken during this combat turn.
-  const handOff = results.some((r) => r.actor === turnActor && (r.spentAction || r.kind === "pass_turn") && r.status === "applied"
+  let handOff = results.some((r) => r.actor === turnActor && (r.spentAction || r.kind === "pass_turn") && r.status === "applied"
     && (plan.sequence >= turnStart || r.eventSeqs.some((seq) => seq > turnStart))) ? turnActor : undefined;
-  const enemyTurns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff });
-  combatSeqs.push(...enemyTurns.map(({ seq }) => seq));
-  return { plan, results, committedSeqs, combatSeqs };
+  for (;;) {
+    const turns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff })
+      .map(({ seq }) => seq);
+    const state = read();
+    const actor = state.sessions.get(context.sessionId)?.combat?.actor;
+    const held = actor && state.sceneWorld?.actions.get(context.sessionId)?.started
+      ? waiting().find(({ intent }) => intent.actor === actor) : undefined;
+    if (!held) {
+      combatSeqs.push(...turns);
+      break;
+    }
+    // The hero's declared action resolves at the start of their own turn, told after the turns that led to it.
+    const intent = { ...held.intent, id: heldId(held) };
+    const outcome = adjudicateIntent(intent, state, context.sessionId, Boolean(options.manualRolls), recordIdempotent,
+      syncCombatSheets, helpSeqByTarget, combatHelperByTarget, answeredQueries, read, combatSeqs, heard);
+    outcome.result.eventSeqs.unshift(...combatSeqs.splice(0), ...turns);
+    results.push(outcome.result);
+    resultsById.set(intent.id, outcome.result);
+    if (outcome.pendingRollEvent) {
+      return { plan, results, committedSeqs, pendingRoll: pendingRollInfo(outcome.pendingRollEvent, intent.id) };
+    }
+    handOff = outcome.result.status === "applied" && outcome.result.spentAction ? held.intent.actor : undefined;
+  }
+  return { plan, results, committedSeqs, combatSeqs, heldDeclarations: waiting() };
 }
 
 function fallbackActivated(rule: NonNullable<TurnPlanIntent["fallbackFor"]>, primary: IntentResult | undefined) {
@@ -1583,10 +1624,26 @@ function followRetreat(
   return travel && recordIdempotent(travel, intentId, "retreat-travel");
 }
 
+const turnIndex = (combat: Combat, actor: string | null) => combat.order.findIndex(({ id }) => id === actor);
+
+/** Keeps an action declared before its hero's round-1 turn, to resolve when that turn comes. */
+function holdForTurn(
+  intent: TurnPlanIntent, heroName: string, preset: { id: string; name: string }, eventSeqs: number[], lead: string,
+): Adjudication {
+  const deferredAttack = preset.id === "atacar"
+    ? `${heroName} atacará cuando llegue su turno`
+    : `${heroName} todavía no lanza ${preset.name}; lo usará cuando llegue su turno`;
+  return { result: {
+    intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs,
+    summary: `${lead ? `${lead} ` : ""}${deferredAttack}.`, deferredAttack, spentAction: false,
+  } };
+}
+
 /**
  * Resolves a weapon attack, job skill or consumable as the engine's sourced `act`. A hostile act against a
  * present NPC outside combat opens the fight: initiative decides who goes first, and the act resolves now
- * only if its hero holds the first playable turn.
+ * only if its hero holds the first playable turn; otherwise, like any act declared before its hero's round-1 turn,
+ * it is held for that turn.
  */
 function adjudicateAct(
   intent: TurnPlanIntent,
@@ -1621,24 +1678,24 @@ function adjudicateAct(
     opening.push(...advanceCombat(read, sessionId, record).map(({ seq }) => seq));
     current = read();
     const turn = current.sessions.get(sessionId)?.combat?.actor;
+    if (!turn) {
+      return { result: {
+        intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: opening,
+        summary: "Comienza el combate.", spentAction: false,
+      } };
+    }
     if (turn !== hero.id) {
-      const first = turn ? projectCharacterSheets(current).get(turn)?.name : undefined;
-      const deferredAttack = !turn ? undefined : presetId === "atacar"
-        ? `${hero.name} podrá atacar cuando llegue su turno`
-        : `${hero.name} todavía no lanza ${preset.name}; podrá usarlo cuando llegue su turno`;
-      return {
-        result: {
-          intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: opening,
-          summary: `Comienza el combate.${first ? ` La iniciativa le da el primer turno a ${first}.` : ""}${deferredAttack ? ` ${deferredAttack}.` : ""}`,
-          ...(deferredAttack && { deferredAttack }),
-          spentAction: false,
-        },
-      };
+      const first = projectCharacterSheets(current).get(turn)?.name;
+      return holdForTurn(intent, hero.name, preset, opening,
+        `Comienza el combate.${first ? ` La iniciativa le da el primer turno a ${first}.` : ""}`);
     }
   }
   try {
     const combat = current.sessions.get(sessionId)?.combat;
     if (combat && combat.actor !== hero.id) {
+      if (combat.round === 1 && turnIndex(combat, hero.id) > turnIndex(combat, combat.actor)) {
+        return holdForTurn(intent, hero.name, preset, [], "");
+      }
       return { result: reject(intent, "invalid_timing", `No es el turno de ${hero.name}.`, current, sessionId) };
     }
     const fight = current.sceneWorld?.actions.get(sessionId);

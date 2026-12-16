@@ -42,7 +42,9 @@ export function segmentScenes(lines: readonly Line[], events: readonly CanonEven
   const campaign = topologyId === undefined ? undefined : resolvePinnedCampaign(header);
   let routes = campaign?.schemaVersion === 2 ? campaign.kit.topologies.find(({ id }) => id === topologyId)?.routes : undefined;
   for (const line of lines) {
-    while (cursor < events.length && events[cursor].seq <= line.seq) {
+    // A roll belongs to the scene it was made in, even when its own event (an escaping Huir) ends the fight.
+    const through = line.kind === "roll" ? line.seq - 1 : line.seq;
+    while (cursor < events.length && events[cursor].seq <= through) {
       const event = events[cursor++];
       if (event.type === "party_moved") location = event.payload.locationId;
       else if (event.type === "world_generated") routes = event.payload.topology.routes;

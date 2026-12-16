@@ -23,7 +23,7 @@ import { heldDepartures, pendingClarification, planTurn, spotlightSeats, TurnPla
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
-import type { PlanExecutionResult } from "./turn-plan-executor.js";
+import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
 const starters: Record<JobId, Starter> = {
@@ -82,6 +82,7 @@ type Checkpoint = {
   asideCommandReceipts?: [string, AsideCommandReceipt][];
   recovery?: [string, Recovery][];
   revisions?: [string, number][];
+  heldDeclarations?: HeldDeclaration[];
 };
 type CanonRecord = SqliteCanonLog["record"];
 type OutstandingAction = { actionId: string; playerId: string; text: string };
@@ -125,6 +126,7 @@ export class MultiplayerGame {
   readonly #actions: ActionEntry[];
   readonly #pending: Map<string, string>;
   #inbox: InboxMessage[];
+  #heldDeclarations: HeldDeclaration[];
   #nextMessageId: number;
   readonly #passed: Set<string>;
   readonly #receipts: Map<string, Submission>;
@@ -196,6 +198,7 @@ export class MultiplayerGame {
       this.#pending = new Map(saved?.pending);
       this.#inbox = saved?.inbox ?? [];
       this.#nextMessageId = saved?.nextMessageId ?? 1;
+      this.#heldDeclarations = saved?.heldDeclarations ?? [];
       this.#legacyResolutionStartSeq = saved?.resolutionStartSeq;
       const journal = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(this.#turn);
       if (journal) {
@@ -301,6 +304,7 @@ export class MultiplayerGame {
       passed: [...this.#passed], receipts: [...this.#receipts],
       ...(this.#asideCommandReceipts.size && { asideCommandReceipts: [...this.#asideCommandReceipts] }),
       recovery: [...this.#recovery], revisions: [...this.#revisions],
+      ...(this.#heldDeclarations.length && { heldDeclarations: this.#heldDeclarations }),
     };
     const write = () => {
       if (this.#journal) {
@@ -1152,14 +1156,7 @@ export class MultiplayerGame {
         });
         journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
         if (execution.pendingRoll) {
-          journal.suspendedRollId = execution.pendingRoll.rollId;
-          journal.eligible = [execution.pendingRoll.playerId];
-          this.#say(
-            "dm",
-            `${execution.pendingRoll.label}: roll(${execution.pendingRoll.roll}). ${execution.pendingRoll.instructions}`,
-            execution.pendingRoll.playerId,
-          );
-          return "awaiting_roll";
+          return this.#awaitRoll(journal, execution.pendingRoll);
         }
         journal.suspendedRollId = undefined;
         await this.#narrateOutcome({ ...execution, directorSeqs: this.#completeExplorationTurn(journal, execution) });
@@ -1186,6 +1183,16 @@ export class MultiplayerGame {
         });
         const read = () => replay(this.#store.read());
         if (view.combat.currentActor === id) record({ type: "next_turn" }, `pass-${read().seq}`);
+        if (this.#heldDeclarations.length) {
+          // A hero's held opening action may come due on the turns this timeout hands over.
+          journal.plan ??= { runId: this.id, turn: this.#turn, sequence: read().seq, inputs: [], intents: [] };
+          const execution = this.#executePlan(journal, journal.plan);
+          if (execution.pendingRoll) {
+            return this.#awaitRoll(journal, execution.pendingRoll);
+          }
+          await this.#narrateOutcome(execution);
+          return "done";
+        }
         const combatSeqs = advanceCombat(read, this.id, record).map(({ seq }) => seq);
         if (combatSeqs.length) {
           await this.#narrateOutcome({
@@ -1261,19 +1268,19 @@ export class MultiplayerGame {
     journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
 
     if (execution.pendingRoll) {
-      journal.suspendedRollId = execution.pendingRoll.rollId;
-      journal.eligible = [execution.pendingRoll.playerId];
-      this.#say(
-        "dm",
-        `${execution.pendingRoll.label}: roll(${execution.pendingRoll.roll}). ${execution.pendingRoll.instructions}`,
-        execution.pendingRoll.playerId,
-      );
-      return "awaiting_roll";
+      return this.#awaitRoll(journal, execution.pendingRoll);
     }
 
     await this.#narrateOutcome({ ...execution, directorSeqs: this.#completeExplorationTurn(journal, execution) });
     this.#publishRecaps(journal);
     return "done";
+  }
+
+  #awaitRoll(journal: Journal, { rollId, playerId, label, roll, instructions }: NonNullable<PlanExecutionResult["pendingRoll"]>) {
+    journal.suspendedRollId = rollId;
+    journal.eligible = [playerId];
+    this.#say("dm", `${label}: roll(${roll}). ${instructions}`, playerId);
+    return "awaiting_roll" as const;
   }
 
   #previousTurn(): Journal | undefined {
@@ -1308,10 +1315,12 @@ export class MultiplayerGame {
         manualRolls: this.#settings.manualRolls,
         stepId: "plan",
         existingResults: structuredClone(journal.planResults ?? []),
+        heldDeclarations: this.#heldDeclarations,
         ...(resumedRoll && { resumedRoll }),
       });
       journal.planResults = execution.results;
     });
+    if (execution.heldDeclarations) this.#heldDeclarations = execution.heldDeclarations;
     if (execution.pendingRoll) return execution;
     // A restart after the roll request committed finds its intent already awaiting that roll.
     const waiting = execution.results.find(({ status, rollId }) => status === "awaiting_roll" && rollId);
