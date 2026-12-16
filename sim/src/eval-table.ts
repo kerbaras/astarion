@@ -77,7 +77,7 @@ export async function playTable(
       seats.push({ name, persona, ...game.join(name, job, gender) });
     }
     for (let round = 0; round < options.turns; round++) {
-      const before = game.state(0, previousRollCursor);
+      const before = game.state(0, previousRollCursor, state?.actionCursor ?? 0);
       previousRollCursor = before.rollCursor;
       turn = before.turn;
       if (before.phase !== "waiting" || !before.eligible.length) {
@@ -114,11 +114,11 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         add({ kind: "player", speaker: seat.name, turn, seq: before.rollCursor, text: action });
         game.submit(seat.token, turn, action);
       }
-      state = game.state(before.cursor, before.rollCursor);
+      state = game.state(before.cursor, before.rollCursor, before.actionCursor);
       while (state.phase === "resolving") {
         await wait(10);
         budget.check();
-        state = game.state(before.cursor, before.rollCursor);
+        state = game.state(before.cursor, before.rollCursor, before.actionCursor);
       }
       const end = now();
       const recap = firstRecaps.get(turn);
