@@ -25,6 +25,7 @@ export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
 
 type CheckedNarration = GuardedNarration & { departed?: boolean };
+const combatActionTools = new Set(["act", "improvise", "request_check", "attack", "dodge", "use_skill", "use_item", "medicina_revive"]);
 
 const instructions = `Sos quien dirige una aventura de rol. Narrá en español rioplatense, con voseo.
 El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
@@ -51,6 +52,7 @@ No anuncies el inicio del combate ni la iniciativa antes de que el motor confirm
 Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso largo solo en un lugar seguro.
 Si le toca a un monstruo, dirigí su turno con combat_move y act con atacar. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
+En combate cada héroe tiene un movimiento y una acción por turno. Si el jugador combina moverse con más de una acción en el mismo turno, resolvé el movimiento si corresponde y ejecutá la acción declarada que sea legal y esté al alcance desde la posición resultante (revisá el alcance en abilities y priorizá act antes que improvise); no quemes el turno con una acción fuera de alcance ni fusiones dos acciones en una improvisación.
 Usá act solo si una habilidad de abilities ejecuta la maniobra declarada con el mismo medio y objetivo. Si no hay una que encaje, usá improvise: mantené la maniobra y su objetivo, elegí la tirada y los efectos disponibles más fieles, y dejá los números al motor. Por ejemplo, arrojar ceniza para cegar a una rival es una improvisación contra esa rival, no un ataque de arma ni una curación. Si la maniobra se va a repetir, registrala con register_ability.
 Nunca uses improvise para eludir una habilidad rechazada, un objeto agotado o faltante, ni un costo que el héroe no pueda pagar. Explicá qué falta y dejá que el jugador elija otra maniobra.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
@@ -1132,7 +1134,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const cached = intentDecisions.get(key);
       if (cached !== undefined) return cached;
       const actor = combatNow().party.find(({ id }) => id === actorId);
-      const maneuver = improvisation ?? actor?.abilities.find(({ id }) => id === abilityId);
+      const ability = actor?.abilities.find(({ id }) => id === abilityId);
+      const maneuver = improvisation ?? (ability && { id: ability.id, name: ability.name });
       if (!actor || !maneuver) return true;
       const target = targetId ? { id: targetId, name: nameOf(targetId) } : undefined;
       let matches: boolean;
@@ -1259,21 +1262,35 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             if (result.ok && result.event?.type === "roll_requested") return this.#rollPrompt(result.event.payload);
           }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
+          const combatAction = combatActionTools.has(call.name);
           if (result.ok) {
             unresolvedManeuvers.delete(call.name);
+            if (managedHero && combatAction) {
+              for (const name of [...unresolvedManeuvers.keys()]) {
+                if (combatActionTools.has(name)) unresolvedManeuvers.delete(name);
+              }
+            }
             messages.push({ role: "tool", call: proposed, result });
           } else {
             if (call.name === "use_skill" && result.error !== intentMismatch) {
               const skill = combatTools.use_skill.schema.safeParse(call.args).data;
               if (skill) refusedSkills.push({ ...skill, error: result.error });
             }
-            const obstacle = describeRejection(result.error, d20 ? combatNow().combat : undefined, managedHero);
+            const combat = d20 ? combatNow().combat : undefined;
+            const obstacle = describeRejection(result.error, combat, managedHero);
             rejections.set(result.error, obstacle);
             if (isUnexplainedRefusal(obstacle)) unexplainedRefusal = true;
-            if (result.error !== intentMismatch && Object.hasOwn(combatTools, call.name)) unresolvedManeuvers.set(call.name, obstacle);
+            const actionLeft = Boolean(managedHero && combatAction && combat && combat.currentActor === managedActor && combat.actionsRemaining > 0);
+            if (result.error !== intentMismatch && Object.hasOwn(combatTools, call.name)
+              && !(managedHero && combatAction && combat && combat.actionsRemaining === 0)) {
+              unresolvedManeuvers.set(call.name, obstacle);
+            }
+            const midTurnObstacle = actionLeft
+              ? `${describeRejection(result.error, combat, false)} Todavía queda una acción en este turno: si el jugador declaró otra maniobra legal y al alcance desde su posición actual, resolvela ahora con herramientas.`
+              : obstacle;
             const retry = result.error === intentMismatch
               ? `${intentMismatch} Conservá la maniobra y el objetivo declarados; si no hay una habilidad que encaje, usá improvise.`
-              : call.name === "improvise" ? improviseRetry(call.args, result.error) ?? obstacle : obstacle;
+              : call.name === "improvise" ? improviseRetry(call.args, result.error) ?? midTurnObstacle : midTurnObstacle;
             messages.push({ role: "tool", call: proposed, result: { ok: false, error: retry } });
           }
         }
@@ -1298,7 +1315,9 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           actionReminder = true;
           const reminder = answersCombatQuestion()
             ? "Si el jugador también declaró una acción de combate, resolvela con herramientas antes de responder. Si solo hizo una pregunta, respondela sin inventar acciones."
-            : "Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado.";
+            : unresolvedManeuvers.size
+              ? "La maniobra anterior fue rechazada, pero todavía queda la acción de este turno. Si el jugador declaró otra maniobra legal y al alcance desde su posición actual, resolvela ahora con herramientas antes de narrar."
+              : "Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado.";
           messages.push({ role: "user", text: `Todavía quedan acciones para este actor. Movimiento usado: ${combat.movementUsed ? "sí" : "no"}. ${reminder}` });
           continue;
         }
