@@ -151,6 +151,12 @@ function withoutTurnPrompts(text: string) {
     .replace(/(?:^|(?<=[.!?])\s+)es el turno de\b[^.!?]*[.!]?/giu, "").trim();
 }
 
+function proseWithoutNumbers(text: string) {
+  const sentences = text.split(/(?<=[.!?…])\s+|\n+/u);
+  const prose = sentences.filter((sentence) => !/\p{N}/u.test(sentence.replace(/\[\[[a-z][a-z0-9_-]*\]\]/gu, "")));
+  return prose.length === sentences.length ? text : prose.join(" ");
+}
+
 function combatNarratorProse(text: string, addressedHero: boolean) {
   const sentences = text.split(/(?<=[.!?…])\s+|\n+/u);
   const prose = sentences.filter((sentence) => {
@@ -807,6 +813,7 @@ export class DmAgent {
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
     const rejections = new Map<string, string>();
     const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
+      if (reports.size) text = proseWithoutNumbers(text);
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
       if (d20 && (!narratesCombat() || opening) && announcesCombatOpening(draft)) {
         return { error: opening

@@ -1661,6 +1661,20 @@ test("a read-only status turn also delivers the brain's guarded location answer"
   assert.equal(narrator.prompts.length, 0);
 });
 
+test("a status report keeps the grounded mana and the location but not contradictory mana prose", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const [{ mp, maxMp }] = d20Canon(log.project(), events, context.sessionId, d20Campaign).party;
+  const brain = new Script([
+    call("report_status", { heroId: "ana", fields: ["mp"] }),
+    say("te quedan 9 puntos de maná. estás en [[southern_dungeon]]."),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná me queda y dónde estoy?" });
+  assert.equal(narration, `Tenés ${mp} de ${maxMp} puntos de maná. Estás en Puerta del Musgo.`);
+  assert.deepEqual(log.read(), events);
+});
+
 test("a status report in the same batch reads health at its position relative to a rest", async () => {
   for (const restFirst of [true, false]) {
     using log = guerrerosAtTheQueen(5);
