@@ -103,7 +103,7 @@ export type TableEvent =
   | { kind: "seats"; seats: Seat[] }
   | { kind: "scene"; name: string; frame?: string; clues?: string[]; options?: string[] }
   | { kind: "turn"; turn: number; phase: "collecting" | "resolving" | "combat"; deadline?: number | null; hosted?: HostedTurn }
-  | { kind: "table_note"; id: string; text: string }
+  | { kind: "table_note"; id: string; text: string; turn?: number }
   | { kind: "narration"; id: string; turn: number; text: string }
   | { kind: "action"; id: string; turn: number; playerId: string; text: string; inputId?: string }
   | {

@@ -89,6 +89,19 @@ export class HostedApi {
 
 const ZERO = { cursor: 0, rollCursor: 0, actionCursor: 0 };
 
+function rollRequestNote(text: string, actor?: string) {
+  const prompt = /^([\s\S]+?): roll\((.+)\)\. Respondé \/tirar con .+, o \/tirar solo para que tire la mesa\.$/u.exec(text);
+  if (!prompt) return;
+  const [, lead, formula] = prompt;
+  const address = `${actor}, tirá `;
+  const start = actor ? lead.lastIndexOf(address) : -1;
+  const label = start < 0 ? lead : lead.slice(start + address.length);
+  return {
+    narration: start > 0 ? lead.slice(0, start).trimEnd() : "",
+    text: `${actor ? `${actor} tira ` : ""}${label} · ${formula}`,
+  };
+}
+
 export function hostedEvents(state: HostedState, from: Cursor, playerId: string): TableEvent[] {
   const { actions, narration, rollResults, panels, turn, phase, deadline, turnOrder } = state;
   const events: TableEvent[] = [];
@@ -104,9 +117,17 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
     while (nextEntry < narration.length && narration[nextEntry].cursor <= through) {
       const entry = narration[nextEntry++];
       appendRolls(entry.seq ?? 0);
+      const actor = state.party.find(({ id }) => id === entry.playerId)?.name ?? entry.playerId;
+      const note = entry.kind === "dm" ? rollRequestNote(entry.text, actor) : undefined;
+      if (note) {
+        const id = `dm-${entry.cursor}`;
+        if (note.narration) events.push({ kind: "narration", id, turn: entry.turn, text: note.narration });
+        events.push({ kind: "table_note", id: note.narration ? `${id}-roll` : id, turn: entry.turn, text: note.text });
+        continue;
+      }
       events.push(entry.kind === "dm"
         ? { kind: "narration", id: `dm-${entry.cursor}`, turn: entry.turn, text: entry.text }
-        : { kind: "table_note", id: `table-${entry.cursor}`, text: entry.text });
+        : { kind: "table_note", id: `table-${entry.cursor}`, turn: entry.turn, text: entry.text });
     }
   };
   actions.forEach((action, index) => {
