@@ -1,3 +1,5 @@
+name: astarion
+
 services:
   qdrant:
     image: qdrant/qdrant:latest
