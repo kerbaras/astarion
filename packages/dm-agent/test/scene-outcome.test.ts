@@ -546,6 +546,25 @@ test("a known way through the Vault removes redundant gate maneuvers but not oth
   assert.doesNotMatch(renderSceneOutcome(after), /Forzar la reja|Correr el cerrojo/u);
 });
 
+test("a blocked grate attempt leaves the open Chamber route in the menu", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  topology.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, topology);
+  const throughGrate: TurnPlanIntent = {
+    id: "grate", kind: "travel", actor: "ana", span: "Voy a la Cámara por la reja", routeId: "colarse_por_reja",
+  };
+  const closed = play(store, ctx, 1, [throughGrate]);
+  assert.equal(closed.execution.results[0].rejection?.code, "route_unavailable");
+  assert.ok(!closed.outcome.invitation?.choices.includes("Ir hacia Cámara del Portal"));
+  store.record({ type: "change_npc_disposition", sceneId: "boveda_de_raices", npcId: "vigia", disposition: "defeated",
+    cause: { sourceId: "setup" } }, ctx);
+  const opened = play(store, ctx, 2, [throughGrate]);
+  assert.equal(opened.execution.results[0].rejection?.code, "route_unavailable");
+  assert.ok(opened.outcome.invitation?.choices.includes("Ir hacia Cámara del Portal"));
+  assert.ok(!opened.outcome.invitation?.choices.some((choice) => /Forzar los barrotes|Abrir paso entre la reja/u.test(choice)));
+});
+
 test("explicit stay answers close a retreat without asking again", (t) => {
   const { store, ctx } = setup(t);
   const { execution, outcome } = play(store, ctx, 1, [
@@ -2827,13 +2846,13 @@ test("a committed escort crossing is staged before arrival without repeated ackn
   assert.doesNotMatch(text, /Seguimos como quedamos/u);
 });
 
-test("a blocked gate names the current maneuver and does not offer the just-blocked destination", (t) => {
+test("a blocked gate names the current maneuver while keeping the open trail to the Vault", (t) => {
   const { store, ctx } = setup(t, loadDemoKitCampaign());
   const travel = ["ana", "bea", "cai"].map((actor): TurnPlanIntent =>
     ({ id: `go_${actor}`, kind: "travel", actor, span: "Voy a la Bóveda por el canal", routeId: "deslizarse_compuerta" }));
   const before = play(store, ctx, 1, travel);
   assert.match(before.outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /calzar el pasador de bronce/iu);
-  assert.ok(!before.outcome.invitation?.choices.some((choice) => /^Ir hacia .*Bóveda/u.test(choice)));
+  assert.ok(before.outcome.invitation?.choices.includes("Ir hacia Bóveda de Raíces"));
   const after = play(store, ctx, 2, [
     { id: "pin", kind: "interact", actor: "bea", span: "Calzo el pasador", featureId: "compuerta_lateral", transitionId: "aflojar_pasador" },
     ...travel,
@@ -2881,7 +2900,7 @@ test("a refused gate maneuver does not hide another hero's conditional crossing"
   const crossing = outcome.beats.find(({ ref }) => ref === "r:cross");
   assert.match(crossing?.fact ?? "", /Bea.*cruce hacia Bóveda de Raíces no se concreta/iu);
   assert.match(crossing?.requiredText ?? "", /falta calzar el pasador de bronce/iu);
-  assert.ok(!outcome.invitation?.choices.some((choice) => /^Ir hacia .*Bóveda/u.test(choice)));
+  assert.ok(outcome.invitation?.choices.includes("Ir hacia Bóveda de Raíces"));
 });
 
 test("a handed-off prop does not hide the still-unsealed passage behind a generic dependency", (t) => {

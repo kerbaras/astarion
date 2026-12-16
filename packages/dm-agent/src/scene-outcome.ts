@@ -795,14 +795,15 @@ export function buildSceneOutcome(params: {
           const need = needs.every(Boolean) ? needs[0] : undefined;
           const target = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
           const route = routes[0];
-          if (need) blocked.add(destination);
+          if (need && !destinations?.has(destination)) blocked.add(destination);
           obstacle = need && route?.method === "social"
             ? `falta acordar el salvoconducto con ${nameOf(route.npcId)} para llegar a ${target}`
             : `el cruce hacia ${target} no se concreta${need ? `: falta ${need}` : ""}`;
         }
         if (!obstacle) continue;
       }
-      if (destination && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
+      if (destination && !destinations?.has(destination)
+        && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
       const cause = obstacle ?? refusalLine(result.kind, result.rejection);
       const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle,
         spent: result.rejection.code === "action_budget_exhausted" };
