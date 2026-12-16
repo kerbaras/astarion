@@ -16,7 +16,7 @@ const training = /\b(?:entrenad[oa]s?|entrenamientos?)\b/;
 const resource = /\b(?:(mis?) (?:puntos de )?)?(pv|hp|vida|pm|mp|mana|estado|como estoy)\b/g;
 const self = /\b(?:tengo|me quedan?|me restan?|yo|mi personaje)\b/;
 const anotherCharacter = /\b(?:sus?|(?:aliad|companer|enemig)[oa]s?|otr[oa]s? (?:personajes?|jugador(?:a|es|as)?))\b/;
-const thirdPerson = /\b(?:tienen?|le quedan?|le restan?)\b|^(?:de|del) \p{L}/u;
+const thirdPerson = /\b(?:tienen?|le quedan?|le restan?)\b|^(?:de|del) (?!(?:mis?|tus?|me|yo|salud|vida|mana|estado)(?: |$))\p{L}/u;
 
 const mentions = (text: string, name: string) => ` ${text} `.includes(` ${words(name)} `);
 
