@@ -682,7 +682,8 @@ export class MultiplayerGame {
       if (journal.eligible.every((id) => this.#ready(id))) journal.readyAt = now + explorationQuietMs;
     }
     const priorInbox = this.#inbox;
-    this.#inbox = priorInbox.filter((message) => message.playerId !== playerId || !message.carriedOver);
+    this.#inbox = priorInbox.filter((message) => message.playerId !== playerId
+      || (!message.carriedOver && (message.turn ?? this.#turn) === this.#turn));
     this.#inbox.push({ id: `m${this.#nextMessageId++}`, playerId, text, sceneId: view.sceneId, turn: this.#turn });
     this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
     if (receipt) this.#receipts.set(receipt.key, receipt.input);
@@ -963,14 +964,17 @@ export class MultiplayerGame {
       const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
       const chosen = journal.plan?.consumedInputIds;
       const late = this.#inbox.filter(({ id }) => !seen.has(id));
-      this.#inbox = this.#inbox.flatMap((message) => {
+      const newerSeats = new Set<string>();
+      this.#inbox = [...this.#inbox].reverse().flatMap((message) => {
         if (!eligible.has(message.playerId)
           || ((sceneChanged || message.sceneId !== undefined) && message.sceneId !== view.sceneId)
           || (combatBoundary && (message.turn ?? journal.turn) <= journal.turn)) return [];
+        const superseded = newerSeats.has(message.playerId);
+        newerSeats.add(message.playerId);
         if (!seen.has(message.id)) return [message];
-        if (message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
+        if (superseded || message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
         return [{ ...message, carriedOver: true }];
-      });
+      }).reverse();
       const kept = new Set(this.#inbox.map(({ id }) => id));
       const names = (keep: boolean) => view.party.filter(({ id }) => late.some((message) =>
         message.playerId === id && kept.has(message.id) === keep))
