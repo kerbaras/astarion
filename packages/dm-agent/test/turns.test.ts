@@ -28,6 +28,7 @@ function fight() {
     kind: "create_character", id: "lena", name: "Lena", job: "mago",
     stats: { FUE: -1, AGI: 2, PER: 1, VIT: 0, INT: 3 },
     trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston",
+    consumables: { pocion_vida: 1, pocion_mana: 0 },
   }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   const queen = createMonster("E", { id: "queen", name: "Reina Druida" });
@@ -101,4 +102,18 @@ test("a recorded death save shows its difficulty and result", () => {
   const rolls = tableRollResults(log, event.seq - 1, context.sessionId, d20Canon(state, log, context.sessionId, campaign));
   assert.equal(rolls.length, 1);
   assert.match(rolls[0].text, /^Lena · Salvación contra la muerte: 1d20: \d+ vs CD 10 → (éxito|fallo) \([01]\/3 éxitos, [01]\/3 fallos\)$/);
+});
+
+test("a recorded heal shows applied HP and the target's resulting total", () => {
+  const { log, actors, record } = fight();
+  const lena = actors.lena;
+  assert.equal(lena.actorKind, "character");
+  const event = record({ type: "resolve_rule", action: "use_item", args: {
+    actor: { ...lena.sheet, hp: lena.sheet.maxHp - 1 },
+    itemId: "pocion_vida",
+  } });
+  const state = replay(log, d20Ruleset);
+  const rolls = tableRollResults(log, event.seq - 1, context.sessionId, d20Canon(state, log, context.sessionId, campaign));
+  assert.equal(rolls.length, 1);
+  assert.match(rolls[0].text, /^Lena · Poción de vida sobre Lena: 2d4: .* → \+1 PV → 10\/10 PV$/);
 });

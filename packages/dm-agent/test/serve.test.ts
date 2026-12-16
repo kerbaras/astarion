@@ -792,8 +792,8 @@ test("healing and potions resolve when another hero opens combat first", async (
   assert.equal(resolved.turnOrder.text, "Turno: Lena · Sigue: Reina Druida · Iniciativa: Lena → Reina Druida → Tomás → Mira");
   assert.deepEqual(resolved.rollResults.map(({ text }: { text: string }) => text), [
     "Tomás · Ataque contra Reina Druida: 1d20: 9 + 4 = 13 vs DEF 13 → impacto · Daño: 1d10: 6 + 3 → 9 PV",
-    "Lena · Poción de vida sobre Lena: 2d4: [4, 3] = 7 + 2 → recupera 0 PV (sin CD)",
-    "Mira · Curar sobre Tomás: 2d6: [3, 2] = 5 + 3 → recupera 0 PV (sin CD)",
+    "Lena · Poción de vida sobre Lena: 2d4: [4, 3] = 7 + 2 → +9 PV, sin efecto: Lena ya tiene 10/10 PV",
+    "Mira · Curar sobre Tomás: 2d6: [3, 2] = 5 + 3 → +8 PV, sin efecto: Tomás ya tiene 14/14 PV",
   ]);
   assert.deepEqual((await game.state(resolved.cursor, resolved.rollCursor)).rollResults, []);
 });

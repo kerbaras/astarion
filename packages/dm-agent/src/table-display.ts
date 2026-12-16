@@ -42,8 +42,14 @@ function diceTotal({ count, sides, faces, total }: DiceRollResult) {
   return `${count}d${sides}: ${faces && faces.length > 1 ? `[${faces.join(", ")}] = ` : ""}${total}`;
 }
 
-function healing(label: string, roll: DiceRollResult, bonus: number, healed: number, resource = "PV") {
-  return `${label}: ${diceTotal(roll)}${bonusTerm(bonus)} → recupera ${healed} ${resource} (sin CD)`;
+function restored(name: string, rolled: number, actual: number, current: number, max: number, unit: "PV" | "PM") {
+  return actual === 0 && current === max
+    ? `+${rolled} ${unit}, sin efecto: ${name} ya tiene ${current}/${max} ${unit}`
+    : `+${actual} ${unit} → ${current}/${max} ${unit}`;
+}
+
+function healing(label: string, roll: DiceRollResult, bonus: number, result: string) {
+  return `${label}: ${diceTotal(roll)}${bonusTerm(bonus)} → ${result}`;
 }
 
 function attackRoll(outcome: Pick<AttackOutcome, "roll" | "total" | "targetDef" | "hit" | "critical">, label: string) {
@@ -79,14 +85,19 @@ function outcomeLines(outcome: D20Outcome, name: (id: string) => string): string
       const effect = SKILL_EFFECTS[outcome.skillId];
       if (attack) return [attackResult(attack, `${actor.name} · ${skill} contra ${attack.target.sheet.name}`)];
       if (healRolls && target && (effect?.type === "heal_ally" || effect?.type === "heal_self")) {
-        return [healing(`${actor.name} · ${skill} sobre ${target.sheet.name}`, healRolls, actor.stats[effect.stat], healed)];
+        const { name, hp, maxHp } = target.sheet;
+        const bonus = actor.stats[effect.stat];
+        return [healing(`${actor.name} · ${skill} sobre ${name}`, healRolls, bonus,
+          restored(name, Math.max(1, healRolls.total + bonus), healed, hp, maxHp, "PV"))];
       }
       return [];
     }
     case "item_used": {
       const { name: item, resource, bonus } = CONSUMABLES[outcome.itemId];
-      return [healing(`${outcome.actor.name} · ${item} sobre ${outcome.target.name}`,
-        outcome.rolls, bonus, outcome.amount, resource === "hp" ? "PV" : "PM")];
+      const { name, hp, maxHp, mp, maxMp } = outcome.target;
+      const life = resource === "hp";
+      return [healing(`${outcome.actor.name} · ${item} sobre ${name}`, outcome.rolls, bonus,
+        restored(name, outcome.rolls.total + bonus, outcome.amount, life ? hp : mp, life ? maxHp : maxMp, life ? "PV" : "PM"))];
     }
     case "acted": {
       const { actor, target, preset, attack, check, effects } = outcome;
@@ -94,22 +105,25 @@ function outcomeLines(outcome: D20Outcome, name: (id: string) => string): string
       const lines = attack ? [attackRoll(attack, label)] : check ? [checkResult(check, label)] : [];
       for (const effect of effects) {
         if (effect.before === null || effect.after === null || effect.amount === null) continue;
-        const recipient = effect.targetId === target.sheet.id ? target.sheet.name : actor.sheet.name;
+        const recipient = effect.targetId === target.sheet.id ? target.sheet : actor.sheet;
         const unit = effect.stat === "hp" ? "PV" : "PM";
         const change = effect.after - effect.before;
         const rolls = effect.rolls.map(diceTotal).join(" + ");
         if (!rolls && !attack && !check) continue;
         const rolled = rolls ? `${rolls}${bonusTerm(effect.amount - effect.rolls.reduce((sum, roll) => sum + roll.total, 0))} → ` : "";
-        const result = effect.op === "sub" ? `pierde ${-change}` : effect.op === "add" ? `recupera ${change}`
-          : `queda en ${effect.after}`;
+        const max = effect.stat === "hp" ? recipient.maxHp : "maxMp" in recipient ? recipient.maxMp : effect.after;
+        const amount = effect.stat === "hp" ? Math.max(1, effect.amount) : effect.amount;
+        const result = change > 0 || effect.op === "add" && change === 0
+          ? restored(recipient.name, amount, change, effect.after, max, unit)
+          : effect.op === "sub" ? `pierde ${-change} ${unit}` : `queda en ${effect.after}/${max} ${unit}`;
         const standalone = !attack && !check;
-        lines.push(`${standalone ? `${actor.sheet.name} · ${preset.name} sobre ` : ""}${recipient}: ${rolled}${result} ${unit}${standalone ? " (sin CD)" : ""}`);
+        lines.push(`${standalone ? `${actor.sheet.name} · ${preset.name} sobre ` : ""}${recipient.name}: ${rolled}${result}`);
       }
       return lines;
     }
     case "turn_started": {
       const { actor, deathSave, poisonRoll, poisonDamage } = outcome;
-      const lines = poisonRoll ? [`${actor.sheet.name} · Veneno: ${diceTotal(poisonRoll)} → ${poisonDamage} PV de daño (sin CD)`] : [];
+      const lines = poisonRoll ? [`${actor.sheet.name} · Veneno: ${diceTotal(poisonRoll)} → ${poisonDamage} PV de daño`] : [];
       if (deathSave) {
         const { roll, success, successes, failures, stabilized, dead } = deathSave;
         lines.push(`${actor.sheet.name} · Salvación contra la muerte: 1d20: ${roll} vs CD ${DEATH_SAVE_DC} → ${success ? "éxito" : "fallo"}`

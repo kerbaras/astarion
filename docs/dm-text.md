@@ -115,3 +115,11 @@ pnpm build && ASTARION_HOSTED_TRACE=1 node --test --test-name-pattern='a hosted 
 La prueba usa el mismo `createGameServer` que `pnpm dm serve`, con un DM
 determinista y un puerto local efímero. Muestra los pasos, las solicitudes
 `curl` con credenciales ocultas y los campos relevantes del estado.
+
+Para ver los turnos y las tiradas sin claves de modelo, corré la demostración
+con semilla fija. `hosted` juega una mesa HTTP en loopback; `cli` ejecuta
+`pnpm dm play` con el mismo director simulado:
+
+```sh
+pnpm build && node packages/dm-agent/test/roll-display-demo.mjs hosted && node packages/dm-agent/test/roll-display-demo.mjs cli
+```
