@@ -724,8 +724,7 @@ function adjudicateIntent(
         if (mode === "threat" || mode === "plea") {
           const skill = mode === "threat" ? "intimidar" : "persuadir";
           const check = (state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? []).find((entry) =>
-            entry.target.type === "npc" && entry.target.npcId === npc.id && entry.skill === skill
-            && !stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, entry.id));
+            entry.target.type === "npc" && entry.target.npcId === npc.id && entry.skill === skill);
           if (check) {
             return adjudicateIntent(
               { ...intent, kind: "check", checkId: check.id },
