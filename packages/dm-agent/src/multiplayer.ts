@@ -299,7 +299,7 @@ export class MultiplayerGame {
     if (openAction(state, playerId) || state.actions.has(actionId)) return;
     record({
       type: "accept_action", actionId, turn: this.#turn, playerId, input: createHash("sha256").update(text).digest("hex"),
-    }, { ...this.#dm.context, actor: playerId });
+    }, { ...this.#context, actor: playerId });
   }
 
   /** Accepted actions without a terminal record, minus those already waiting on a roll requested this turn. */
@@ -315,7 +315,7 @@ export class MultiplayerGame {
   #settle(actions: readonly { actionId: string }[], command: (actionId: string) => Command) {
     if (actions.length) {
       this.#save(undefined, (record) => {
-        for (const { actionId } of actions) record(command(actionId), this.#dm.context);
+        for (const { actionId } of actions) record(command(actionId), this.#context);
       });
     }
   }
