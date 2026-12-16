@@ -397,7 +397,7 @@ test("hosted scene compaction runs in the background, persists across resume and
   delete outlet.terminal;
   routes.push({ id: "valley_path", from: outlet.id, to: "valley", method: "travel", requires: [] });
   const summary = "Ana revisó la reja; el grupo quiso cruzar a la sala de cadenas para buscar una salida.";
-  const compactions: { previous: string; messages: unknown[]; rolls: string[] }[] = [];
+  const compactions: { previous: string; messages: { speaker: string; text: string }[]; rolls: string[] }[] = [];
   const contexts: { previousScenesSummary: unknown }[] = [];
   let finishFirst!: (text: string) => void;
   const firstResult = new Promise<string>((resolve) => { finishFirst = resolve; });
@@ -413,7 +413,12 @@ test("hosted scene compaction runs in the background, persists across resume and
         const context = messages[1];
         assert.equal(context.role, "user");
         contexts.push(JSON.parse(context.text));
-        return { text: JSON.stringify(goodDraft(JSON.parse(first.text))) };
+        const outcome: SceneOutcome = JSON.parse(first.text);
+        const draft = goodDraft(outcome);
+        for (const [i, beat] of outcome.beats.entries()) {
+          if (/El grupo llega a /u.test(beat.fact)) draft.beats[i].text = beat.fact;
+        }
+        return { text: JSON.stringify(draft) };
       },
     },
     async generate(_system, messages) {
@@ -443,12 +448,17 @@ test("hosted scene compaction runs in the background, persists across resume and
     return state();
   };
   await beat(1, "Reviso la puerta", `¿Reina Ceniza? ¿${SECRET}?`);
-  assert.equal((await beat(2, "Voy a la sala de cadenas para buscar una salida.", "Voy con Ana a la sala de cadenas.")).sceneId, "inside");
+  const arrived = await beat(2, "Voy a la sala de cadenas para buscar una salida.", "Voy con Ana a la sala de cadenas.");
+  assert.equal(arrived.sceneId, "inside");
   assert.equal(compactions.length, 1);
   assert.equal(compactions[0].previous, "");
   const compactionInput = JSON.stringify(compactions[0]);
   assert.match(compactionInput, /para buscar una salida/);
   assert.match(compactionInput, /Ana · Prueba de PER/);
+  const arrival = arrived.narration.find(({ turn, kind, text }) => turn === 2 && kind === "dm" && /Sala de cadenas/i.test(text));
+  assert.ok(arrival);
+  assert.ok(compactions[0].messages.some(({ speaker, text }) => speaker === "DM" && text === arrival.text),
+    "compaction includes the public arrival");
   assert.doesNotMatch(compactionInput, /Reina Ceniza|La reina duerme bajo el dique|Una carta sellada/);
 
   await beat(3, "Escucho las cadenas.", "Me quedo a esperar.");

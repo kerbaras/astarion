@@ -57,7 +57,7 @@ export type Audit = (event: Record<string, unknown>) => void;
 /** `motifs` records delivered palette, callback and recap ids so restarts do not repeat imagery; it stays server-side. */
 type Entry = {
   cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[];
-  recipients?: readonly string[];
+  recipients?: readonly string[]; compactionSeq?: number;
 };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
@@ -505,7 +505,7 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      cursor: this.#entries.length, narration: this.#entries.slice(cursor).flatMap(({ motifs: _, recipients, ...entry }) =>
+      cursor: this.#entries.length, narration: this.#entries.slice(cursor).flatMap(({ motifs: _, recipients, compactionSeq, ...entry }) =>
         playerId && recipients && !recipients.includes(playerId) ? [] : [entry]),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
@@ -855,8 +855,9 @@ export class MultiplayerGame {
   }
 
   #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = [],
-    recipients?: readonly string[]) {
-    const delivered = { ...(motifs.length && { motifs }), ...(recipients && { recipients }) };
+    recipients?: readonly string[], compactionSeq?: number) {
+    const delivered = { ...(motifs.length && { motifs }), ...(recipients && { recipients }),
+      ...(compactionSeq !== undefined && { compactionSeq }) };
     if (this.#journal && this.#phase === "resolving") {
       const entries = this.#journal.entries;
       entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered });
@@ -867,7 +868,7 @@ export class MultiplayerGame {
     this.#auditNarration(entry);
   }
 
-  #auditNarration({ recipients, ...entry }: Entry) {
+  #auditNarration({ recipients, compactionSeq, ...entry }: Entry) {
     if (!recipients) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
@@ -1145,7 +1146,7 @@ export class MultiplayerGame {
         const table = this.#view(events, state);
         const visible = buildNarrationContext({
           enteredAt,
-          narration: this.#entries,
+          narration: this.#entries.map((entry) => ({ ...entry, seq: entry.compactionSeq ?? entry.seq })),
           players: this.#actions,
           rolls: tableRollResults(events, enteredAt - 1, this.id, table),
           names: new Map(table.party.map(({ id, name }) => [id, name])),
@@ -1187,7 +1188,9 @@ export class MultiplayerGame {
       },
     });
     if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn });
-    if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds);
+    const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
+    const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
+    if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq);
     for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
     journal.outcomeNarrated = true;
   }
