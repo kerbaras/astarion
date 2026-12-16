@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { replay } from "@astarion/engine";
+import { replay, resumeRule } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -554,6 +554,27 @@ test("a contested feature transition goes back to the planner before the helper 
   assert.match(seen[1], /maniobra|transici[oó]n/iu);
 });
 
+test("Bea gets credit for the feature transition while Ana supports her", async (t) => {
+  const { store, ctx } = setup(t);
+  const inputs = [{ seat: "ana", text: "Te sostengo la luz mientras Bea enciende el farol" },
+    { seat: "bea", text: "Enciendo el farol" }];
+  const intents: TurnPlanIntent[] = [
+    { id: "steady", actor: "ana", span: inputs[0].text, kind: "support", supportAction: "assist" },
+    { id: "light", actor: "bea", span: inputs[1].text, kind: "interact", featureId: "lantern", transitionId: "light" },
+  ];
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  };
+  const events = store.read();
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  const { results } = executeTurnPlan(planned, store, ctx);
+  assert.deepEqual(results.map(({ actor, kind, status }) => [actor, kind, status]),
+    [["ana", "support", "applied"], ["bea", "interact", "applied"]]);
+  assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned" ? [event.payload.cause.sourceId] : []), ["bea"]);
+});
+
 function gateKit() {
   const campaign = kit();
   campaign.kit.topologies[0].scenes[0].features.push({
@@ -613,6 +634,55 @@ test("two heroes lifting the same latch cannot silently open the gate", async (t
   assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
     ? [[event.payload.transitionId, event.payload.cause.sourceId]] : []), [["unlatch", "ana"]]);
   assert.match(replies[1], /Una misma maniobra de Reja/);
+});
+
+async function assertSharedSealInversion(t: TestContext, text: string) {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign);
+  store.record({ type: "resolve_stakes_check", playerId: "cai", checkId: "leer_sello", manual: true }, ctx);
+  const requested = store.read().at(-1)!;
+  assert.ok(requested.type === "roll_requested");
+  store.record({ type: "answer_roll", rollId: requested.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "cai" });
+  store.record(resumeRule(replay(store.read()), requested.payload.rollId), ctx);
+  const events = store.read();
+  const inputs = [{ seat: "ana", text }, { seat: "bea", text }];
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: inputs.map(({ seat, text: span }) => ({
+          id: seat, actor: seat, span, kind: "interact", featureId: "sello_de_raices", transitionId: "invertir_sello",
+        })),
+      } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 19, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  const { results } = executeTurnPlan(planned, store, ctx);
+  assert.equal(calls, 1);
+  assert.deepEqual(results.map(({ status, rejection }) => [status, rejection?.code]), [
+    ["applied", undefined], ["rejected", "already_resolved"],
+  ]);
+  assert.match(results[1]?.rejection?.obstacle ?? "", /ya quedó hecha/);
+  assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned" ? [event.payload.transitionId] : []),
+    ["invertir_sello"]);
+}
+
+test("the planner lets two declared attempts at the available seal inversion reach canon adjudication", async (t) => {
+  await assertSharedSealInversion(t, "Intento invertir el pulso del sello siguiendo la grieta que descifró Ivo.");
+});
+
+test("duplicate seal attempts do not require a particular Spanish verb form", async (t) => {
+  for (const text of [
+    "Invierto el pulso del sello",
+    "Voy a invertir el pulso",
+    "Mirá, invierto el pulso del sello",
+    "Invierto el pulso para que el portal se estabilice",
+  ]) {
+    await t.test(text, (t) => assertSharedSealInversion(t, text));
+  }
 });
 
 test("opposite branches can assign the same feature transition to different heroes", async (t) => {
@@ -1116,6 +1186,101 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     },
   };
 }
+
+test("a numbered clarification choice survives a recovered planner turn and restart", async (t) => {
+  const originalText = "Le pregunto cómo abrir la reja";
+  const question = "¿A quién le preguntás?";
+  const intent = { id: "ask", kind: "talk", actor: "hero_1", span: originalText, npcId: "herbalist",
+    dialogueKind: "answer", clueId: "latch" };
+  let attempts = 0;
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].text === originalText) return { intents: [], clarification: {
+      seat: "hero_1", question,
+      options: [{ label: "A Ilse", intent }, { label: "Al Sereno", intent: {
+        ...intent, id: "ask_guard", npcId: "guard", dialogueKind: "agenda", clueId: undefined,
+      } }],
+    } };
+    if (++attempts <= 3) return { intents: "invalid" };
+    return { intents: inputs[0].clarification?.selectedReading === "A Ilse" ? [intent] : [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  const submit = (text: string, turn: number) => {
+    table.submit(ana, text, `ana-${turn}`);
+    table.submit(bea, "Espero", `bea-${turn}`);
+  };
+  submit(originalText, 1);
+  await table.until(({ turn }) => turn === 2);
+  submit("1", 2);
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.seen[1].inputs[0].clarification?.selectedReading, "A Ilse");
+  await table.restart();
+  submit("1", 3);
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.seen[4].inputs[0].clarification?.selectedReading, "A Ilse");
+  assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 3 && text.includes("Bajo el musgo hay un pestillo")));
+  submit("1", 4);
+  await table.until(({ turn }) => turn === 5);
+  assert.equal(table.seen[5].inputs[0].clarification, undefined);
+});
+
+test("hosted runtime 2 commits a safe beat after three rejected plans and audits each reason", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-plan-exhausted-"));
+  const path = join(dir, "game.sqlite");
+  const audit: Record<string, unknown>[] = [];
+  let calls = 0;
+  let narrationCalls = 0;
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      if (!tools.length) {
+        narrationCalls++;
+        throw new Error("Narrator offline");
+      }
+      if (calls++ === 0) return { text: "{" };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "light", kind: "interact", actor: "hero_1", span: "Enciendo el farol", featureId: "lantern" }],
+        consumedInputIds: ["not-submitted"],
+      } }] };
+    },
+  };
+  let game = new MultiplayerGame(model, "exhausted", path, (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit(),
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "mago");
+  game.submit(ana.token, 1, "Enciendo el farol");
+  game.submit(bea.token, 1, "Miro la puerta");
+  const state = () => game.state(0, 0, 0, null);
+  for (let i = 0; i < 200 && state().phase === "resolving"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(state().phase, "waiting");
+  assert.equal(state().turn, 2);
+  assert.equal(calls, 3);
+  assert.equal(narrationCalls, 0);
+  assert.ok(state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "dm" && /reformular/i.test(text)));
+  const [failure] = audit.filter(({ event }) => event === "turn_error");
+  assert.equal(failure?.recovered, true);
+  assert.match(String(failure?.error), /TurnPlan válido/);
+  assert.equal((failure?.rejections as string[]).length, 3);
+  assert.match((failure?.rejections as string[])[2], /consumedInputIds/);
+  await game.close();
+  game = new MultiplayerGame(model, "exhausted", path, () => {});
+  game.resume();
+  assert.equal(state().turn, 2);
+  assert.equal(calls, 3);
+  const store = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+  try {
+    const events = store.read();
+    assert.equal(events.filter(({ type }) => type === "exploration_turn_completed").length, 1);
+    assert.equal(events.filter(({ type }) => type === "feature_transitioned").length, 0);
+    assert.equal(events.filter(({ type }) => type === "action_rejected").length, 2);
+  } finally {
+    store.close();
+  }
+});
 
 test("a downed hero cannot send a free-flow action outside combat", (t) => {
   const table = hostedBeats(t, () => ({ intents: [] }), 2);

@@ -235,6 +235,7 @@ test("historical import preserves audit turns, links canon, and safely resumes a
     { turn: 1, event: "tool", name: "move_party", ok: true, seq: canon.seq },
     { turn: 1, at: last, event: "narration", kind: "dm", text: "El viento sopla." },
     { turn: 1, event: "request", secretKey: "do not send" },
+    { turn: 1, event: "turn_error", recovered: true, rejections: ["planner details stay in the host audit"] },
     { turn: 2, at: last, event: "turn_error" },
     { turn: 3, gameId: "other", event: "action", playerId: "ana", text: "ignore another game" },
   ];
@@ -253,10 +254,12 @@ test("historical import preserves audit turns, links canon, and safely resumes a
   assert.equal(root.endTime, last);
   assert.deepEqual(tool.output, { ok: true, seq: canon.seq, canonType: canon.type });
   assert.deepEqual(trace.output, { narration: [{ kind: "dm", text: "El viento sopla.", at: last }] });
+  assert.notEqual(root.level, "ERROR");
   assert.equal(batches[3][1].body.level, "ERROR");
   for (const [original, retry] of [[batches[0], batches[2]], [batches[1], batches[3]]]) {
     assert.deepEqual(original.map(({ body }) => body), retry.map(({ body }) => body));
   }
   assert.doesNotMatch(JSON.stringify(batches), /openrouter-fixture-secret|do not send|ignore another game/);
+  assert.doesNotMatch(JSON.stringify(batches), /planner details stay in the host audit/);
   assert.match(JSON.stringify(trace.input), /\[REDACTED\]/);
 });
