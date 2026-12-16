@@ -885,7 +885,7 @@ img { display: block; max-width: 100%; }
 .table.short .sigil,
 .table.short .vitals .conditions { display: none; }
 .table.short .vitals-body { grid-template-columns: auto 1fr; align-items: center; gap: 14px; }
-.table.short .tab-label { display: none; }
+.table.short .tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .table.short .tabbar { padding-top: 2px; padding-bottom: calc(var(--safe-bottom) + 2px); }
 .table.short .medal { width: 42px; height: 42px; margin-top: -8px; }
 .table.short .medal .die-glyph { width: 26px; height: 26px; }
