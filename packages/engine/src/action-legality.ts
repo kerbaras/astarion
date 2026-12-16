@@ -183,7 +183,9 @@ export function applyLocalMove(state: Projection, event: Extract<SceneEvent, { t
     throw new Error("Engagement requires an active enemy in combat");
   }
   if (target?.sheet.zone === "lejos") throw new Error("Enemy is too far away to engage");
-  if (payload.action === "step" && actor.sheet.zone === payload.targetZone
+  const disengaging = payload.action === "step" && payload.targetZone === "cerca" && !target
+    && (local.engagements.has(payload.actorId) || [...local.engagements.values()].includes(payload.actorId));
+  if (payload.action === "step" && actor.sheet.zone === payload.targetZone && !disengaging
     && (!target || engaged(local, payload.actorId, target.sheet.id))) throw new Error("Choose a different position");
   const fearSourceId = actor.sheet.conditions.find(({ kind }) => kind === "asustado")?.sourceId;
   const fearSourceZone = combat?.order.some(({ id, active }) => id === fearSourceId && active) && fearSourceId

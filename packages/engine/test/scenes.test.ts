@@ -296,6 +296,25 @@ test("scene entry and exit cannot detach a running combat from its roster", () =
   } finally { log.close(); }
 });
 
+test("a defender engaged at Cerca can spend a local move to break engagement without changing zones", () => {
+  const { log, record } = legalityFixture();
+  try {
+    const move = { type: "move_local", sceneId: "yard", cause, action: "step" };
+    record({ type: "start_combat", order: [{ id: "guard", initiative: 12 }, { id: "ana", initiative: 10 }] });
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "guard" } });
+    record({ ...move, actorId: "guard", targetZone: "cuerpo_a_cuerpo", targetId: "ana" });
+    assert.equal(log.project().sceneWorld?.actions.get(context.sessionId)?.engagements.get("guard"), "ana");
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
+    record({ ...move, actorId: "ana", targetZone: "cerca" });
+    const state = log.project();
+    assert.equal(state.sceneWorld?.actions.get(context.sessionId)?.engagements.size, 0);
+    assert.equal(projectScene(state, context.sessionId)?.positions.get("ana"), "cerca");
+    assert.throws(() => record({ ...move, actorId: "ana", targetZone: "lejos" }), /Already moved/);
+  } finally { log.close(); }
+});
+
 test("movement is local to one actor or explicit route travel, and Feature stunts use reachable authored transitions", () => {
   const { log, record, hero } = legalityFixture();
   try {
