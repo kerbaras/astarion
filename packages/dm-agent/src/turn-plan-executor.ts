@@ -9,7 +9,7 @@ import { advanceCombat, DEFEATED, hostileTargets, openEncounter } from "./combat
 import type { CombatRecorder } from "./combat-driver.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
-import { answerQuery } from "./query-answers.js";
+import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, narrateSceneOutcome, withheldNames } from "./scene-outcome.js";
 import type { Narration } from "./scene-outcome.js";
@@ -337,6 +337,7 @@ export function executeTurnPlan(
   const movementUsed = new Set<string>();
   const helpSeqByTarget = new Map<string, number>();
   const combatHelperByTarget = new Map<string, string>();
+  const answeredQueries = new Set<string>();
 
   const initialFight = initialState.sessions.get(context.sessionId)?.combat
     ? initialState.sceneWorld?.actions.get(context.sessionId) : undefined;
@@ -458,6 +459,7 @@ export function executeTurnPlan(
       syncCombatSheets,
       helpSeqByTarget,
       combatHelperByTarget,
+      answeredQueries,
       read,
       combatSeqs,
     );
@@ -500,6 +502,7 @@ function adjudicateIntent(
   syncCombatSheets: (event: CanonEvent, intentId: string, prefix: string) => void,
   helpSeqByTarget: Map<string, number>,
   combatHelperByTarget: Map<string, string>,
+  answeredQueries: Set<string>,
   read: () => Projection,
   combatSeqs: number[],
 ): { result: IntentResult; pendingRollEvent?: Extract<CanonEvent, { type: "roll_requested" }> } {
@@ -517,7 +520,11 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_actor", "No se encontró la ficha del personaje.", state, sessionId) };
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== hero.id).map(({ name }) => name);
-        const queryAnswer = answerQuery(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
+        const { sheet: own, rules } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
+        const fresh = [...own.map((line) => [`${hero.id}:${line}`, line]), ...rules.map((line) => [line, line])]
+          .filter(([key]) => !answeredQueries.has(key));
+        fresh.forEach(([key]) => answeredQueries.add(key));
+        const queryAnswer = fresh.map(([, line]) => line).join(" ") || undefined;
         return {
           result: {
             intentId: intent.id,
@@ -1022,6 +1029,7 @@ function adjudicateIntent(
             syncCombatSheets,
             helpSeqByTarget,
             combatHelperByTarget,
+            answeredQueries,
             read,
             combatSeqs,
           );
@@ -1036,6 +1044,7 @@ function adjudicateIntent(
             syncCombatSheets,
             helpSeqByTarget,
             combatHelperByTarget,
+            answeredQueries,
             read,
             combatSeqs,
           );
@@ -1049,6 +1058,7 @@ function adjudicateIntent(
           syncCombatSheets,
           helpSeqByTarget,
           combatHelperByTarget,
+          answeredQueries,
           read,
           combatSeqs,
         );
@@ -1199,8 +1209,9 @@ export async function narrateTurnOutcome(
   const queryParts = execution.results
     .filter((r) => r.kind === "query" && r.queryAnswer)
     .map((r) => r.queryAnswer!);
-  if (!execution.combatSeqs?.length && !execution.directorSeqs?.length && execution.results.every((r) => r.kind === "query")) {
-    return plain(queryParts.join(" ") || deterministicOutcomeFallback(execution));
+  if (queryParts.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
+    && execution.results.every((r) => r.kind === "query")) {
+    return plain(queryParts.join(" "));
   }
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [] });
   const narration = await narrateSceneOutcome(model, outcome, withheldNames(state, sessionId));

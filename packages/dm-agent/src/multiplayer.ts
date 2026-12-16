@@ -13,7 +13,7 @@ import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { playerScene, playerSheet } from "./player-panels.js";
-import { answerQuery } from "./query-answers.js";
+import { answerQuery, QUERY_HELP } from "./query-answers.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
 import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
@@ -525,7 +525,7 @@ export class MultiplayerGame {
     const player = this.#seat(token, view.party);
     if (input.kind === "query") {
       const otherNames = view.party.filter(({ id }) => id !== player.id).map(({ name }) => name);
-      return { kind: "query", turn: this.#turn, answer: answerQuery(player, input.text, otherNames) };
+      return { kind: "query", turn: this.#turn, answer: answerQuery(player, input.text, otherNames) || QUERY_HELP };
     }
     const { kind, turn, inputId } = input;
     const key = `${player.id}:${inputId}`;
