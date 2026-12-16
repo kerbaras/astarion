@@ -743,7 +743,7 @@ function adjudicateIntent(
                 actor: intent.actor,
                 status: "applied",
                 eventSeqs: [],
-                summary: `Movimiento local dentro de ${scene.name} sin abandonar el lugar.`,
+                summary: `${actor.sheet.name} se mueve por el lugar.`,
                 spentAction: false,
               },
             };
@@ -773,7 +773,7 @@ function adjudicateIntent(
               actor: intent.actor,
               status: "applied",
               eventSeqs: [event.seq],
-              summary: `Movimiento local dentro de ${scene.name} sin abandonar el lugar.`,
+            summary: summarizeRuleOutcome(event),
               spentAction: false,
             },
           };
