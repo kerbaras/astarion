@@ -206,7 +206,10 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     }
     case "combat_ended":
       if (event.payload.reason === "party_won") return beat("El combate termina: el grupo vence");
-      if (event.payload.reason === "party_defeated") return beat("El combate termina: el grupo cae");
+      if (event.payload.reason === "party_defeated") {
+        const fact = "El combate termina: el grupo cae.";
+        return beat(fact, { confirmedResult: fact });
+      }
       if (event.payload.reason === "truce") return beat("El trato sellado pone fin al combate");
       if (event.payload.reason === "partial_retreat") {
         const survivors = (event.payload.survivors ?? []).map(nameOf);
@@ -413,13 +416,19 @@ function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => strin
   return `${used}${roll}${changes.length ? `: ${changes.join(", ")}` : ""}${outcome.targetDowned ? `; ${target} cae` : ""}`;
 }
 
-function invitationFor(state: Projection, sessionId: string): SceneOutcome["invitation"] {
+export function isPartyDefeated(state: Projection) {
+  const sheets = projectCharacterSheets(state);
+  return sheets.size > 0 && [...sheets.values()].every(({ hp }) => hp <= 0);
+}
+
+function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySet<string> = new Set()): SceneOutcome["invitation"] {
   const scene = projectScene(state, sessionId);
   if (!scene || scene.terminal || state.sessions.get(sessionId)?.combat) return null;
   const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
   const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
   const choices = [
-    ...new Set(scene.reachableExits.filter((route) => !routeNeed(state, sessionId, route)).map(({ to }) => `Ir hacia ${sceneName(to)}`)),
+    ...new Set(scene.reachableExits.filter((route) => !blocked.has(route.to) && !routeNeed(state, sessionId, route))
+      .map(({ to }) => `Ir hacia ${sceneName(to)}`)),
     ...[...scene.features.values()].flatMap(({ id, state: current, transitions }) =>
       (transitions ?? []).filter(({ from }) => from === current).map((transition) =>
         checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
@@ -480,6 +489,10 @@ function tell(
   } else {
     const beat = describe(event, state, sessionId, "live", privatePayoffs, events);
     beats = beat ? [beat] : [];
+    if (beat && event.type === "scene_traveled") {
+      const crossing = state.sceneWorld?.topology.routes.find(({ id }) => id === event.payload.routeId)?.crossing;
+      if (crossing) beats.unshift(eventBeat(crossing, { confirmedResult: sentence(crossing) }));
+    }
     if (event.type === "clock_advanced" || event.type === "exploration_turn_completed" || event.type === "boss_tactic_used") {
       beats.push(...complicationBeats(state, event, event.payload.sceneId));
     }
@@ -500,7 +513,7 @@ function tell(
 }
 
 const REFUSALS: Record<IntentRejection["code"], string> = {
-  action_budget_exhausted: "la acción de este turno ya está jugada",
+  action_budget_exhausted: "no llega a hacer otra cosa en ese momento",
   movement_budget_exhausted: "el movimiento de este turno ya está hecho",
   insufficient_mp: "no queda energía mágica para eso",
   missing_item: "en el morral no queda lo que hace falta",
@@ -512,7 +525,7 @@ const REFUSALS: Record<IntentRejection["code"], string> = {
   combat_restriction: "el momento no da para eso",
   route_unavailable: "por ahí no hay paso",
   already_resolved: "eso ya se intentó y nada cambió desde entonces; hace falta otro enfoque",
-  dependency_not_met: "lo que tenía que pasar antes no pasó, y eso queda en el aire",
+  dependency_not_met: "no llega a hacerlo en ese momento",
   gate_closed: "ese camino sigue cerrado",
   roll_pending: "primero se resuelve la tirada que ya está en el aire",
   rule_rejected: "la escena no lo permite",
@@ -557,12 +570,29 @@ export function buildSceneOutcome(params: {
     return event?.type === "combat_ended" && event.payload.reason === "truce";
   });
   const intents = new Map(execution.plan.intents.map((intent) => [intent.id, intent]));
+  const scene = projectScene(state, sessionId);
+  const defeated = isPartyDefeated(state);
+  const ending = defeated || scene?.terminal;
+  const blocked = new Set<string>();
   const answers = new Map<string, Set<string>>();
   const substantiveNpcs = new Set<string>();
+  const acknowledgments = new Set<string>();
+  const spentBeforeRefusal = new Set<string>();
+  const spending = new Map<string, string>();
   for (const result of execution.results) {
+    if (result.rejection?.code === "action_budget_exhausted") {
+      const prior = spending.get(result.actor);
+      if (prior) spentBeforeRefusal.add(prior);
+    }
     if (result.status !== "applied") continue;
+    if (result.spentAction) spending.set(result.actor, result.intentId);
     for (const seq of result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]) {
       const event = bySeq.get(seq);
+      if (event?.type === "scene_traveled" && state.sceneWorld) {
+        for (const { id } of escortedNpcs(state.sceneWorld, sessionId, seq)) substantiveNpcs.add(id);
+        const route = state.sceneWorld.topology.routes.find(({ id }) => id === event.payload.routeId);
+        if (route?.method === "social") substantiveNpcs.add(route.npcId);
+      }
       if (event?.type === "clue_handed_off") {
         substantiveNpcs.add(event.payload.fromId);
         substantiveNpcs.add(event.payload.toId);
@@ -583,16 +613,28 @@ export function buildSceneOutcome(params: {
   const beats: OutcomeBeat[] = [];
   const told = new Set<number>();
   const repeated = new Set<number>();
-  const refused = new Set(execution.results.flatMap(({ actor, rejection }) =>
-    rejection && rejection.code !== "dependency_not_met" ? [actor] : []));
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string }>();
   for (const result of execution.results) {
     if (result.kind === "query" || result.status === "not_chosen") continue;
     const ref = `r:${result.intentId}`;
     if (result.status === "rejected" && result.rejection) {
-      if (result.rejection.code === "dependency_not_met" && refused.has(result.actor)) continue;
-      const cause = refusalLine(result.kind, result.rejection);
-      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle: result.rejection.obstacle };
+      const intent = intents.get(result.intentId);
+      const destination = intent && result.kind === "travel" ? travelDestination(state, intent) : undefined;
+      let obstacle = result.rejection.obstacle;
+      if (result.rejection.code === "dependency_not_met") {
+        if (result.kind === "travel" && scene && destination) {
+          const route = scene.reachableExits.find((route) => intent?.routeId ? route.id === intent.routeId : route.to === destination);
+          if (route?.method === "social" && routeNeed(state, sessionId, route)) {
+            const target = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
+            obstacle = `falta acordar el salvoconducto con ${nameOf(route.npcId)} para llegar a ${target}`;
+          }
+        }
+        if (!obstacle) continue;
+      }
+      if (destination && (obstacle && result.rejection.code === "dependency_not_met"
+        || result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message))) blocked.add(destination);
+      const cause = obstacle ?? refusalLine(result.kind, result.rejection);
+      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
       group.alternatives.push(...result.rejection.alternatives);
       refusals.set(cause, group);
@@ -616,8 +658,11 @@ export function buildSceneOutcome(params: {
       const event = bySeq.get(seq);
       if (event && !told.has(seq)) {
         const utterance = event.type === "npc_utterance" ? event.payload : undefined;
-        if (utterance?.response?.kind === "acknowledge" && substantiveNpcs.has(utterance.npcId)) {
-          suppressed = true;
+        if (utterance?.response?.kind === "acknowledge") {
+          const key = JSON.stringify([utterance.npcId, utterance.response.offerId, [...utterance.recipients].sort()]);
+          if (substantiveNpcs.has(utterance.npcId) || acknowledgments.has(key)) suppressed = true;
+          else beats.push(...tell(event, state, sessionId, privatePayoffs, events));
+          acknowledgments.add(key);
         } else if (utterance?.response?.kind === "refusal" && utterance.response.reason === "unknown") {
           const intent = intents.get(result.intentId);
           const span = intent?.span;
@@ -643,15 +688,21 @@ export function buildSceneOutcome(params: {
     if (beats.length === before && !suppressed && result.summary) {
       beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
+    if (spentBeforeRefusal.has(result.intentId)) {
+      for (const beat of beats.slice(before)) {
+        if (beat.kind !== "utterance" && !beat.requiredText && !beat.confirmedResult) beat.confirmedResult = beat.fact;
+      }
+    }
   }
   for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? []]) {
     const event = bySeq.get(seq);
     if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs, events));
     told.add(seq);
   }
+  const blockedChoices = new Set([...blocked].map((id) => `Viajar a ${state.sceneWorld?.scenes.get(id)?.definition.name ?? id}`));
   for (const [cause, { ref, actors, alternatives, obstacle }] of refusals) {
     const fact = sentence(`${listed(actors.map(nameOf))}: ${cause}`);
-    const options = [...new Set(alternatives)].slice(0, 3);
+    const options = [...new Set(alternatives)].filter((choice) => !blockedChoices.has(choice)).slice(0, 3);
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(obstacle && { requiredText: obstacle }) });
   }
@@ -671,7 +722,6 @@ export function buildSceneOutcome(params: {
       beats.push({ ref: "combat:finish-turn", ...eventBeat(fact, { confirmedResult: fact }) });
     }
   }
-  const scene = projectScene(state, sessionId);
   const exclude = new Set([...delivered, ...beats.map(({ ref }) => ref)]);
   const first = Math.min(...told);
   const sheets = [...projectCharacterSheets(state).values()];
@@ -681,15 +731,15 @@ export function buildSceneOutcome(params: {
     .find((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
       event?.type === "exploration_turn_completed" && Boolean(event.payload.invitedId))
     ?.payload.invitedId;
-  const baseInvitation = execution.pendingRoll ? null : departureInvitation(execution, state, nameOf)
-    ?? (execution.plan.clarification ? null : invitationFor(state, sessionId));
+  const baseInvitation = ending || execution.pendingRoll ? null : departureInvitation(execution, state, nameOf)
+    ?? (execution.plan.clarification ? null : invitationFor(state, sessionId, blocked));
   return {
     scene: scene ? { name: scene.name, question: scene.question, ...(scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
     party: sheets.map(({ name }) => name),
     ...(Object.keys(partyGenders).length && { partyGenders }),
     beats,
-    ...offerMotifs(state, scene?.terminal ? undefined : scene?.regionId, delivered),
-    callbacks: scene?.terminal ? [] : callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
+    ...offerMotifs(state, ending ? undefined : scene?.regionId, delivered),
+    callbacks: ending ? [] : callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
     invitation: baseInvitation ? { ...baseInvitation, ...(invitedId && { addressedTo: nameOf(invitedId) }) } : null,
   };
@@ -731,7 +781,7 @@ export function renderSceneOutcome(outcome: SceneOutcome): string {
 /** Resume recap from visible canon: where the party is, the latest relevant choices and the open question. */
 export function sessionRecap(events: readonly CanonEvent[], state: Projection, sessionId: string): string | undefined {
   const scene = projectScene(state, sessionId);
-  if (!scene || scene.terminal) return undefined;
+  if (!scene || scene.terminal || isPartyDefeated(state)) return undefined;
   const choices = callbackCandidates(events, state, sessionId, new Set()).slice(0, 2).sort((a, b) => a.seq - b.seq);
   const thread = [...scene.clocks.values()].find(({ progress, segments }) => progress > 0 && progress < segments);
   const invitation = invitationFor(state, sessionId);
@@ -847,7 +897,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Género gramatical: respetá outcome.partyGenders para concordar adjetivos y participios de cada personaje (femenino: «lista», «enredada»; masculino: «listo», «enredado»; neutro: formulaciones sin marca de género).
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
 - callback: recordá uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null. El fact de un callback settled ya está contado como recuerdo, no como diálogo actual. Para los demás, usá una sola oración.
-- invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices (si trae addressedTo, dirigila naturalmente a esa persona sin usar fórmulas mecánicas como «La atención se vuelve hacia…» ni «La escena se vuelve hacia…»); si es null, null.
+- invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices (si trae addressedTo, dirigila naturalmente a esa persona sin usar fórmulas mecánicas como «La atención se vuelve hacia…» ni «La escena se vuelve hacia…»). No ofrezcas como disponible el camino que un beat acaba de bloquear. Si es null, null, sin preguntas al grupo ni invitaciones a actuar en otros campos.
 Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 
 function draftFrom(reply: Reply): unknown {

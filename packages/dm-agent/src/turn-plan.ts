@@ -348,8 +348,12 @@ export function routeNeed(state: Projection, sessionId: string, route: Route): s
   switch (route.method) {
     case "investigation":
       return "descubrir la pista que marca ese camino";
-    case "stealth":
-      return `terminar de preparar ${world.scenes.get(route.from)?.features.get(route.featureId)?.name ?? route.featureId}`;
+    case "stealth": {
+      const feature = world.scenes.get(route.from)?.features.get(route.featureId);
+      const steps = feature?.transitions?.filter(({ from }) => from === feature.state) ?? [];
+      if (!steps.length) return `habilitar el paso por ${feature?.name ?? route.featureId}`;
+      return steps.map(({ action }) => action.charAt(0).toLowerCase() + action.slice(1)).join(" o ");
+    }
     case "social": {
       const npc = world.npcs.get(route.npcId);
       const terms = npc?.offers.find(({ id }) => id === route.offerId)?.terms;

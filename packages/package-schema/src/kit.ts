@@ -45,7 +45,7 @@ const sceneSchema = z.strictObject({
     z.strictObject({ ...identified, kind: z.literal("advance_clock"), clockId: idSchema, cue: text.optional() }),
   ])).optional(),
 });
-const route = { ...identified, from: idSchema, to: idSchema, requires: ids };
+const route = { ...identified, from: idSchema, to: idSchema, requires: ids, crossing: text.optional() };
 const routeSchema = z.discriminatedUnion("method", [
   z.strictObject({ ...route, method: z.literal("travel") }),
   z.strictObject({ ...route, method: z.literal("fail_forward") }),
