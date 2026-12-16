@@ -17,7 +17,7 @@ import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { parseRollAnswer, rollInstructions } from "./roll-input.js";
-import { completedEnding, conditionsMet, findBeat } from "./spine.js";
+import { completedEnding, conditionsMet, explorationLead, findBeat } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
 
@@ -294,6 +294,7 @@ export class DmAgent {
   #previousNarration?: string;
   #recentAmbience: string[] = [];
   #rollers: readonly string[] = [];
+  #stalledExploration = 0;
 
   constructor(
     readonly model: DmModel,
@@ -336,6 +337,20 @@ export class DmAgent {
 
   #beat(state: Projection) {
     return findBeat(this.campaign, state.sessions.get(this.context.sessionId)?.sceneId ?? this.campaign.spine.entryBeatId);
+  }
+
+  #leadAfterExploration(before: Projection, after: Projection) {
+    const beat = this.#beat(after);
+    const discoveredLocation = [...after.world.locations].some(([id, { visited }]) =>
+      visited && !before.world.locations.get(id)?.visited);
+    if (!beat || beat.terminal || this.#beat(before)?.id !== beat.id || discoveredLocation
+      || [...before.world.npcs].some(([id, npc]) => npc.alive && after.world.npcs.get(id)?.alive === false)) {
+      this.#stalledExploration = 0;
+      return;
+    }
+    if (++this.#stalledExploration < 3) return;
+    this.#stalledExploration = 0;
+    return explorationLead(this.campaign, after, beat);
   }
 
   #d20Result({ event, killed, ended, firstTurn }: ReturnType<typeof resolveD20Tool>): ToolResult {
@@ -766,6 +781,13 @@ export class DmAgent {
         const call: ToolCall = { id: "auto-next-turn", name: "next_turn", args: {} };
         const result = this.#execute(call, confirmedDeath);
         trace?.(call, result);
+      }
+      if (combatNarration || openingOrder.length) {
+        this.#stalledExploration = 0;
+      } else if (actingPlayers.length) {
+        const latest = this.canon.read();
+        const lead = this.#leadAfterExploration(state, latest.length === log.length ? state : replay(latest));
+        if (lead) narration = [narration, lead].filter(Boolean).join("\n\n");
       }
       return this.#rememberNarration(narration.trim());
     };

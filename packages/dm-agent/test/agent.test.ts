@@ -267,6 +267,48 @@ function disposableLog() {
 
 const d20Campaign = { ...campaign, ruleset: { id: d20Ruleset.id, version: d20Ruleset.version } };
 
+test("successful persuasion without a reply does not keep shared exploration stalled", async () => {
+  using log = Object.assign(new SqliteCanonLog(":memory:"), {
+    [Symbol.dispose]() { log.close(); },
+  });
+  const model = new Script([]);
+  const { agent, playerId, playerName } = startTextSession(log, model, 42);
+  const actions = [{ playerId, text: "Intento negociar sin amenazar. ¿Alguien nos responde?" }];
+  const dungeon = log.project(d20Ruleset).world.locations.get("southern_dungeon")!;
+  const queen = campaign.npcs.find(({ id }) => id === "queen")!;
+  const persuade = async (opening: string) => {
+    model.replies.push(
+      call("request_check", { playerId, skill: "persuadir", dc: 1, reason: "Pedir una tregua" }),
+      say(`[[${playerId}]] ${opening}, pero todavía no hay una respuesta confirmada.`),
+    );
+    return agent.turn({ actions });
+  };
+  assert.ok(!(await persuade("ofrece una tregua")).includes(dungeon.name));
+  assert.ok(!(await persuade("baja su arma")).includes(dungeon.name));
+  const nextStep = await persuade("pide permiso para hablar");
+  assert.ok(nextStep.includes(playerName), nextStep);
+  assert.ok(nextStep.includes(dungeon.name), nextStep);
+  assert.match(nextStep, /pueden tomar el camino/i);
+  assert.equal(log.project(d20Ruleset).world.partyLocationId, "crossroads");
+
+  model.replies.push(
+    call("move_party", { locationId: dungeon.id }),
+    say(`[[${playerId}]] llega a [[${dungeon.id}]].`),
+  );
+  await agent.turn({ actions: [{ playerId, text: "Vamos al sur a buscar el calabozo." }] });
+  assert.equal(log.project(d20Ruleset).world.partyLocationId, dungeon.id);
+  assert.ok(!(await persuade("guarda su arma")).includes(queen.name));
+  assert.ok(!(await persuade("levanta las manos vacías")).includes(queen.name));
+  const localHook = await persuade("ofrece conversar");
+  assert.ok(localHook.includes(queen.name), localHook);
+  assert.match(localHook, /sin .*atacar/i);
+  const projection = log.project(d20Ruleset);
+  const checks = projection.ruleResults.flatMap(({ result }) => result.action === "check" ? [result.outcome] : []);
+  assert.equal(checks.length, 6);
+  assert.ok(checks.every((check) => (check as { success: boolean }).success));
+  assert.equal(d20Canon(projection, log.read(), agent.context.sessionId, agent.campaign).combat.active, false);
+});
+
 test("text play provisions a solo d20 hero who can check, fight and replay the run", async () => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-text-"));
   const path = join(dir, "play.sqlite");
