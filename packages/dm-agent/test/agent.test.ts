@@ -2409,7 +2409,8 @@ test("combat-chaotic-vs-coward T7-10: Mili's roll replies are accepted or told w
   assert.match(await turn("Golpeo a la reina con mi bastón."), /roll\(1d20 \+ 3 \(INT\) \+ 1 \(rango\)\)/);
   const seq = log.read().at(-1)?.seq;
   assert.equal(await turn("saqué 12 en el dado"),
-    "Para anotar tu tirada usá /tirar: si el dado marcó 12, respondé /tirar 16, o /tirar solo para que tire la mesa.");
+    "Para anotar tu tirada usá /tirar: si el dado marcó 12, respondé /tirar 16; "
+    + "si 12 ya incluye el modificador, respondé /tirar 12, o /tirar solo para que tire la mesa.");
   assert.match(await turn("No sé qué hacer."), /^Tu tirada sigue pendiente\. Mili, tirá ataque: roll\(/);
   assert.equal(await turn("/tirar 12 + 3"), "Esa tirada no vale para roll(1d20 + 3 (INT) + 1 (rango)): "
     + "Sumaste +3, pero el modificador es +4. Si el dado marcó 12, respondé /tirar 16, o /tirar solo para que tire la mesa.");

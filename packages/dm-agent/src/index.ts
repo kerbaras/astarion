@@ -16,7 +16,7 @@ import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
-import { parseRollAnswer, rollExample, rollInstructions, tableRolls } from "./roll-input.js";
+import { parseRollAnswer, reportedRollExample, rollInstructions, tableRolls } from "./roll-input.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
@@ -354,7 +354,7 @@ export class DmAgent {
 
   #pendingRollReminder(open: { request: RollRequest }, text: string) {
     const numbers = text.match(/\d+/g);
-    const example = numbers?.length === 1 && rollExample(open.request, Number(numbers[0]));
+    const example = numbers?.length === 1 && reportedRollExample(open.request, Number(numbers[0]));
     return example
       ? `Para anotar tu tirada usá /tirar: ${example}, ${tableRolls}`
       : `${numbers ? "Para anotar tu tirada usá /tirar." : "Tu tirada sigue pendiente."} ${this.#rollPrompt(open)}`;

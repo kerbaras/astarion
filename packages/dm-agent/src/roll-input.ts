@@ -30,22 +30,40 @@ export function rollExample(request: RollRequest, shown: number) {
   return `si ${count === 1 ? "el dado marcó" : "los dados suman"} ${shown}, respondé /tirar ${total}`;
 }
 
-function accept(request: RollRequest, answer: RollAnswer): ParsedRoll {
+/** Shows the `/tirar` answers for a number reported in words, which may be what the dice showed or the total. */
+export function reportedRollExample(request: RollRequest, reported: number) {
+  const { modifier, min, max } = totalRange(request);
+  const asTotal = !request.keep && modifier !== 0 && reported >= min && reported <= max
+    && `si ${reported} ya incluye el modificador, respondé /tirar ${reported}`;
+  return [rollExample(request, reported), asTotal].filter(Boolean).join("; ") || undefined;
+}
+
+function valid(request: RollRequest, answer: RollAnswer) {
   try {
     acceptAnswer(request, answer);
-    return { answer };
+    return answer;
   } catch {
-    return { problem: `Cada dado va de 1 a ${request.sides}.` };
+    return undefined;
   }
 }
 
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+/** Reads a sum as dice faces plus modifier or, on several dice, as their subtotal plus modifier, refusing a sum that fits both. */
 function parseSum(request: RollRequest, terms: number[]): ParsedRoll {
-  if (request.keep) return { problem: "No sumes: con dados que se comparan, escribí cada dado por separado." };
+  const { count, keep } = request;
+  if (keep) return { problem: "No sumes: con dados que se comparan, escribí cada dado por separado." };
   const { modifier } = totalRange(request);
-  const dice = terms.slice(0, request.count);
-  const added = terms.slice(request.count).reduce((sum, term) => sum + term, 0);
-  if (terms.length === request.count || added === modifier) return accept(request, { faces: dice });
-  const shown = dice.reduce((sum, face) => sum + face, 0);
+  const dice = terms.slice(0, count);
+  const diceAdded = sum(terms.slice(count));
+  const [subtotal, ...rest] = terms;
+  const asFaces = terms.length >= count && (terms.length === count || diceAdded === modifier) && valid(request, { faces: dice });
+  const asTotal = count > 1 && sum(rest) === modifier && valid(request, { total: subtotal });
+  if (asFaces && asTotal) return { problem: "No queda claro si sumaste solo los dados o los dados y el modificador." };
+  const answer = asFaces || asTotal;
+  if (answer) return { answer };
+  const [shown, added] = terms.length > count ? [sum(dice), diceAdded] : [subtotal, sum(rest)];
+  if (added === modifier) return { problem: `Cada dado va de 1 a ${request.sides}.` };
   const fix = rollExample(request, shown);
   return { problem: `Sumaste ${signed(added)}, pero el modificador es ${signed(modifier)}.`, ...(fix && { fix }) };
 }
@@ -63,7 +81,7 @@ export function parseRollAnswer(request: RollRequest, input: string): ParsedRoll
   const { modifier, min, max } = totalRange(request);
   if (dice.length > 1) {
     return dice.length === request.count
-      ? accept(request, { faces: dice })
+      ? valid(request, { faces: dice }) ? { answer: { faces: dice } } : { problem: `Cada dado va de 1 a ${request.sides}.` }
       : { problem: `Esa tirada lleva ${request.count} ${request.count === 1 ? "dado" : "dados"} y escribiste ${dice.length}.` };
   }
   const [value] = dice;
