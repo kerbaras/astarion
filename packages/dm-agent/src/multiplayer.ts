@@ -630,16 +630,21 @@ export class MultiplayerGame {
       }
       this.#phase = "waiting";
     }
-    this.#entries.push(...journal.entries);
     this.#pending.clear();
     this.#passed.clear();
     this.#retryFromCanon = false;
     journal.stage = "narrated";
+    this.#publishRecaps(journal);
+    this.#journal = undefined;
+    if (this.finished) this.#release();
+  }
+
+  #publishRecaps(journal: Journal) {
+    const entries = journal.entries.splice(0);
+    this.#entries.push(...entries);
     journal.recapCursor = this.#entries.length;
     this.#save();
-    this.#journal = undefined;
-    for (const entry of journal.entries) this.audit({ event: "narration", gameId: this.id, ...entry });
-    if (this.finished) this.#release();
+    for (const entry of entries) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
   #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">, narrateOutcomes = false):
@@ -677,7 +682,7 @@ export class MultiplayerGame {
     if (narration) this.#say("dm", narration, playerId, recapAnchor);
     step.complete = true;
     journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
-    this.#save();
+    this.#publishRecaps(journal);
   }
 
   async #play(journal: Journal) {

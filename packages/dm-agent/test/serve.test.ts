@@ -1857,6 +1857,71 @@ test("combat narration leaves monster decisions to the DM and addresses the next
   });
 });
 
+test("a completed hero recap is published while the following monster recap is pending", async (t) => {
+  let unblock!: () => void;
+  const blocked = new Promise<void>((resolve) => { unblock = resolve; });
+  let monsterRecapPending = false;
+  const { create } = await setup(t, {
+    async generate(_system, messages) {
+      const message = messages[0];
+      if (message.role !== "user") throw new Error("Expected a user message");
+      const { actions, player } = JSON.parse(message.text);
+      if (actions && messages.length === 1) return { calls: [
+        { id: "move", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } },
+      ] };
+      if (player?.id === "queen" || actions) return { text: "[[hero_1]] y [[hero_2]] se preparan." };
+      if (messages.length === 1) return { calls: [
+        { id: "approach", name: "combat_move", args: { actorId: player.id, action: "step", targetZone: "cuerpo_a_cuerpo" } },
+      ] };
+      return { text: "la tensión crece." };
+    },
+    narrator: { async generate(_system, messages) {
+      const message = messages[0];
+      if (message.role === "user" && message.text.startsWith("{") && JSON.parse(message.text).actor === "queen") {
+        monsterRecapPending = true;
+        await blocked;
+      }
+      return { text: "la tensión crece." };
+    } },
+  }, 15_000);
+  const game = await create(2);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  try {
+    await game.act(1, "Llego al calabozo y desafío a la reina.", tomas.token);
+    await game.act(1, "Me preparo.", lena.token);
+    let before = await poll(() => game.state(), ({ turn }) => turn === 2);
+    for (const turn of [2, 3]) {
+      const seat = before.combat.currentActor === tomas.playerId ? tomas : lena;
+      await game.act(turn, "Me acerco a la reina.", seat.token);
+      const state = await poll(() => game.state(before.cursor, before.rollCursor),
+        (state) => monsterRecapPending || state.turn > turn);
+      if (!monsterRecapPending) {
+        before = state;
+        continue;
+      }
+      assert.equal(state.phase, "resolving");
+      const attack = state.rollResults.find(({ text }: { text: string }) => text.startsWith("Reina Druida · Ataque"));
+      assert.ok(attack, JSON.stringify(state.rollResults));
+      const recap = state.narration.find(({ playerId }: { playerId: string }) => playerId === seat.playerId);
+      assert.ok(recap, "The hero recap must be visible before recording the monster roll in the transcript");
+      assert.ok(recap.seq < attack.seq);
+      unblock();
+      const closed = await poll(() => game.state(state.cursor, state.rollCursor), (state) => state.turn > turn);
+      assert.ok(!closed.narration.some(({ kind, playerId, turn: entryTurn }: {
+        kind: string; playerId: string; turn: number;
+      }) => kind === "dm" && playerId === seat.playerId && entryTurn === turn));
+      assert.deepEqual((await game.state(before.cursor, before.rollCursor)).narration,
+        [...state.narration, ...closed.narration]);
+      return;
+    }
+    assert.fail("No monster turn followed the heroes");
+  } finally {
+    unblock();
+  }
+});
+
 test("the hosted table delivers recorded status and lets the same hero take their action afterward", async (t) => {
   const { create, audit } = await setup(t, {
     async verifyActionIntent() { return false; },
