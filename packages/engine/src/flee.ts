@@ -176,10 +176,8 @@ export function applyFlee(state: Projection, event: RuleEvent) {
 export function applyEscapeCombat(state: Projection, event: Exclude<CanonEvent, { type: "run_started" }>) {
   if (state.run.ruleset.id !== D20_RULESET_ID) return;
   const session = state.sessions.get(event.sessionId)!;
-  if (event.type === "combat_started" || event.type === "combatant_joined") {
-    const ids = event.type === "combat_started" ? event.payload.order.map(({ id }) => id) : [event.payload.id];
-    for (const id of ids) session.escapePositions?.delete(id);
-  }
+  if (event.type === "combat_started") delete session.escapePositions;
+  if (event.type === "combatant_joined") session.escapePositions?.delete(event.payload.id);
   if (event.type === "combatant_joined" || event.type === "combatant_left") {
     session.initiative = session.initiative.filter((id) => !session.escapePositions?.has(id));
   }
