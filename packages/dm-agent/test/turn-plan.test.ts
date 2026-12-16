@@ -751,7 +751,7 @@ test("Huir ends the fight hero by hero with no XP while the NPC keeps its state"
   assert.equal(projectScene(state(), ctx.sessionId)?.npcs.get("guard")?.disposition, "neutral");
 });
 
-test("a hosted runtime 2 table fights a declared attack to victory through the endpoint", async (t) => {
+async function hostedFight(t: TestContext, { timeoutMs, idle }: { timeoutMs: number; idle?: number }) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-r2-combat-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const model: DmModel = {
@@ -770,7 +770,7 @@ test("a hosted runtime 2 table fights a declared attack to victory through the e
   };
   const hostToken = "combat-host";
   const srv = createGameServer(model, {
-    audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, manualRolls: false, kitCampaign: sluiceKit(12),
+    audit: () => {}, dataDir: dir, seed: 7, timeoutMs, hostToken, manualRolls: false, kitCampaign: sluiceKit(12),
   });
   await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
   t.after(async () => { await srv.close(); });
@@ -798,14 +798,26 @@ test("a hosted runtime 2 table fights a declared attack to victory through the e
     if (fought && states[0].body.combat.monsters.length === 0 && states[0].body.phase === "waiting") break;
     for (const [i, { body }] of states.entries()) {
       const seat = body.party[i].id;
-      if (body.phase === "waiting" && body.eligible.includes(seat) && !body.submitted.includes(seat)) {
+      if (i !== idle && body.phase === "waiting" && body.eligible.includes(seat) && !body.submitted.includes(seat)) {
         await req(`/games/${gameId}/messages`, tokens[i], { kind: "action", turn: body.turn, inputId: `t${body.turn}`, text: "ataco al Sereno" });
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.ok(fought, "the declared attack starts combat");
+  const narration = ((await req(`/games/${gameId}?after=0`, tokens[0])).body.narration as { text: string }[]).map(({ text }) => text);
+  return { sheets, narration };
+}
+
+test("a hosted runtime 2 table fights a declared attack to victory through the endpoint", async (t) => {
+  const { sheets, narration } = await hostedFight(t, { timeoutMs: 30_000 });
   assert.deepEqual(sheets.map(({ xp }) => xp), [25, 25]);
-  const narration = (await req(`/games/${gameId}?after=0`, tokens[0])).body.narration as { text: string }[];
-  assert.ok(narration.some(({ text }) => /Sereno/.test(text) || /acero/.test(text)));
+  assert.ok(narration.some((text) => /Comienza el combate/.test(text) || /acero/.test(text)));
+});
+
+test("a hosted runtime 2 combat turn that times out hands the turn on and narrates the enemy's turn", async (t) => {
+  const { narration } = await hostedFight(t, { timeoutMs: 300, idle: 1 });
+  const timedOut = narration.indexOf("Se agotó el tiempo de este turno.");
+  assert.ok(timedOut > 0);
+  assert.match(narration[timedOut + 1], /Sereno usa Golpe contra/);
 });
