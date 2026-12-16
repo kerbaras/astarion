@@ -145,8 +145,11 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const local = localActions(state, sessionId);
   const combat = state.sessions.get(sessionId)?.combat;
   if (preset.roll?.kind === "attack" && !combat) throw new Error("Attacks require active combat");
-  const flanked = target && combat?.order.some(({ id, active }) => active && id !== actorId
-    && engaged(local, id, target.sheet.id) && combatant(state, sessionId, id).actorKind === actor.actorKind);
+  const flanked = target && combat?.order.some(({ id, active }) => {
+    if (!active || id === actorId || !engaged(local, id, target.sheet.id)) return false;
+    const ally = combatant(state, sessionId, id);
+    return ally.actorKind === actor.actorKind && ally.sheet.hp > 0 && !isActorIncapacitated(ally);
+  });
   const notActed = target && combat && combat.order.findIndex(({ id }) => id === target.sheet.id)
     > combat.order.findIndex(({ id }) => id === actorId);
   const args: Record<string, JsonValue> = {

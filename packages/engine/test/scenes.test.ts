@@ -196,15 +196,15 @@ test("cancelling an answered roll cannot be used to fish for new dice", (t) => {
   assert.equal(log.project().nextDrawIndex, 0);
 });
 
-function legalityFixture(attackRange?: "cerca") {
+function legalityFixture(attackRange?: "cerca", job: "mago" | "asesino" = "mago") {
   const log = new SqliteCanonLog(":memory:", d20Ruleset);
   log.initialize(kit(), 12, context);
   const record = (command: Record<string, unknown>) => log.record(command as Command, context);
   record({ type: "enter_scene", sceneId: "yard", cause });
   const created = d20Ruleset.resolve({
-    kind: "create_character", id: "ana", name: "Ana", job: "mago",
+    kind: "create_character", id: "ana", name: "Ana", job,
     stats: { FUE: 3, INT: 2, VIT: 1, AGI: 0, PER: -1 },
-    trainedSkills: ["medicina", "sigilo", "percibir"], startingWeapon: "baston",
+    trainedSkills: ["medicina", "sigilo", "percibir"], startingWeapon: job === "mago" ? "baston" : "daga",
     consumables: { pocion_vida: 0, pocion_mana: 1 },
   }, rngDice(() => 1));
   assert.equal(created.kind, "character_created");
@@ -312,6 +312,33 @@ test("a defender engaged at Cerca can spend a local move to break engagement wit
     assert.equal(state.sceneWorld?.actions.get(context.sessionId)?.engagements.size, 0);
     assert.equal(projectScene(state, context.sessionId)?.positions.get("ana"), "cerca");
     assert.throws(() => record({ ...move, actorId: "ana", targetZone: "lejos" }), /Already moved/);
+  } finally { log.close(); }
+});
+
+test("a downed ally in initiative does not qualify as a flanker", () => {
+  const { log, record, hero } = legalityFixture(undefined, "asesino");
+  try {
+    const ally = { ...hero, id: "bea", name: "Bea" };
+    record({ type: "set_sheet", playerId: "ana", sheet: { ...hero, mp: hero.maxMp } });
+    record({ type: "set_sheet", playerId: "bea", sheet: ally });
+    const move = { type: "move_local", sceneId: "yard", cause, action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "guard" };
+    record({ type: "start_combat", order: [
+      { id: "bea", initiative: 14 }, { id: "guard", initiative: 12 }, { id: "ana", initiative: 10 },
+    ] });
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "bea" } });
+    record({ ...move, actorId: "bea" });
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "guard" } });
+    record({ type: "set_sheet", playerId: "bea", sheet: { ...ally, hp: 0, caido: true } });
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } });
+    record({ ...move, actorId: "ana" });
+    const strike = () => record({ type: "resolve_rule", action: "act", manual: ["ana"],
+      args: { actorId: "ana", targetId: "guard", presetId: "golpe_en_las_sombras" } });
+    assert.throws(strike, /needs a target that has not acted yet or is engaged with an ally/);
+    record({ type: "set_sheet", playerId: "bea", sheet: ally });
+    assert.equal(strike().type, "roll_requested");
   } finally { log.close(); }
 });
 
