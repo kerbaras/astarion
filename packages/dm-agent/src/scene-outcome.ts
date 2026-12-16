@@ -1,4 +1,4 @@
-import { projectScene } from "@astarion/engine";
+import { isCheckSuccessTransition, projectScene } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -43,13 +43,13 @@ function names(state: Projection, sessionId: string) {
   return (id: string) => sheets.get(id)?.name ?? monsters?.get(id)?.name ?? state.sceneWorld?.npcs.get(id)?.name ?? id;
 }
 
-const MECHANICAL_NUMBERS = new Set(["faces", "total", "dc", "targetDef", "damage", "amount", "mpSpent"]);
+const MECHANICAL_NUMBERS = new Set(["faces", "rolls", "kept", "total", "dc", "targetDef", "damage", "amount", "mpSpent"]);
 function engineNumbers(value: unknown, out: number[] = []): number[] {
   if (Array.isArray(value)) for (const item of value) engineNumbers(item, out);
   else if (value && typeof value === "object") {
     for (const [key, item] of Object.entries(value)) {
       if (MECHANICAL_NUMBERS.has(key) && typeof item === "number") out.push(item);
-      else if (key === "faces" || key === "roll" || key === "damageRolls") engineNumbers(item, out);
+      else if (key === "faces" || key === "rolls" || key === "roll" || key === "damageRolls") engineNumbers(item, out);
     }
   }
   return out;
@@ -115,7 +115,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
       const actor = nameOf(String(outcome.actorId ?? event.actor));
       let fact: string | undefined;
       if (outcome.kind === "stakes_check_resolved") {
-        const effects = (outcome.effects as { type: string; clueId?: string }[])
+        const effects = !heardByAll(outcome.participants as string[]) ? [] : (outcome.effects as { type: string; clueId?: string }[])
           .flatMap((edge) => edge.type === "clue" && edge.clueId && clueFact(edge.clueId) ? [`Descubren: ${clueFact(edge.clueId)}`] : []);
         fact = [`${actor} ${outcome.success ? "logra" : "no logra"}: ${String(outcome.reason)} (${Number(outcome.total)} contra CD ${Number(outcome.dc)})`,
           ...effects].map(sentence).join(" ");
@@ -135,10 +135,12 @@ function invitationFor(state: Projection, sessionId: string): SceneOutcome["invi
   const scene = projectScene(state, sessionId);
   if (!scene || scene.terminal || state.sessions.get(sessionId)?.combat) return null;
   const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
+  const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
   const choices = [
     ...scene.reachableExits.filter(({ method }) => method === "travel").map(({ to }) => `Ir hacia ${sceneName(to)}`),
-    ...[...scene.features.values()].flatMap(({ state: current, transitions }) =>
-      (transitions ?? []).filter(({ from }) => from === current).map(({ action }) => action)),
+    ...[...scene.features.values()].flatMap(({ id, state: current, transitions }) =>
+      (transitions ?? []).filter(({ from }) => from === current).map((transition) =>
+        checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
     ...[...scene.npcs.values()].map(({ name }) => `Hablar con ${name}`),
   ];
   return { question: scene.question, choices: choices.slice(0, 4) };

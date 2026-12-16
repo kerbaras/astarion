@@ -1,5 +1,6 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { validateActionCommand } from "./action-legality.js";
+export { isCheckSuccessTransition } from "./action-legality.js";
 import { proposeDirector } from "./director.js";
 import { commandSchema, eventSchemaV1, eventSchemaV3, worldGeneratedSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
