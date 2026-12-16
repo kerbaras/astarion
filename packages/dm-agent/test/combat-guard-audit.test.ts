@@ -423,3 +423,21 @@ for (const [label, draft, records] of [
 ] as const) test(`combat prose drops a conjured barrier ${label}`, () => {
   assert.equal(clauses(draft, records).text, "el musgo cruje.");
 });
+
+test("an improvised hit is covered only when every effect it applied is narrated", () => {
+  const torch = {
+    kind: "acted", improvised: true, preset: { id: "antorcha", name: "Antorcha encendida", kind: "improvised" },
+    actor: { actorKind: "character", sheet: { id: "hero_1", name: "Tomás" } },
+    target: { actorKind: "monster", sheet: { id: "queen", hp: 36 } },
+    attack: { hit: true, critical: false }, targetDowned: false,
+    effects: [
+      { stat: "hp", op: "sub", targetId: "queen", amount: 4, before: 40, after: 36 },
+      { stat: "condition", op: "add", targetId: "queen", value: "aturdido", amount: null },
+    ],
+  } as unknown as D20Outcome;
+  const damageOnly = clauses("[[hero_1]] arroja la antorcha encendida a la [[queen]] y le causa 4 puntos de daño.", [event(torch)]);
+  assert.equal(damageOnly.covered.size, 0);
+  const both = clauses("[[hero_1]] arroja la antorcha encendida a la [[queen]] y le causa 4 puntos de daño, dejándola aturdida.",
+    [event(torch)]);
+  assert.deepEqual([...both.covered], [0]);
+});

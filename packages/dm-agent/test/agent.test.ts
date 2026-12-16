@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { replay, rngDice } from "@astarion/engine";
-import type { Command } from "@astarion/engine";
+import type { CanonEvent, Command } from "@astarion/engine";
 import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -491,7 +491,9 @@ test("d20 checks, turns and lethal attacks survive SQLite replay and apply the f
     ]);
     await run(itemTurn, rejects);
     assert.deepEqual(rejects, [true, false, false]);
-    assert.deepEqual(JSON.parse((itemTurn.prompts[0].messages[0] as { text: string }).text).canon.party[0], skillsBefore);
+    const { abilities, ...prompted } = JSON.parse((itemTurn.prompts[0].messages[0] as { text: string }).text).canon.party[0];
+    assert.deepEqual(prompted, skillsBefore);
+    assert.ok(abilities.some(({ id }: { id: string }) => id === "atacar"));
     assert.equal(view().party[0]?.inventory.consumables.pocion_vida, 0);
 
     for (let attempt = 0; view().combat.active && attempt < 20; attempt++) {
@@ -1261,8 +1263,8 @@ test("a recorded combat heal is narrated once, even when the model restates it",
   assert.equal(narration, "Usás una poción de vida. Tomás recupera 5 de vida. El vidrio tintinea contra su armadura.");
 });
 
-test("a shared round announces a recorded heal before deferred initiative", async () => {
-  using log = disposableD20Log();
+function guerrerosAtTheQueen(hpLost = 0) {
+  const log = disposableD20Log();
   log.initialize(d20Campaign, 44, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   for (const [id, name] of [["tomas", "Tomás"], ["beto", "Beto"]] as const) {
@@ -1274,8 +1276,13 @@ test("a shared round announces a recorded heal before deferred initiative", asyn
     }, rngDice(() => assert.fail("Character creation does not roll")));
     assert.equal(created.kind, "character_created");
     const hero = created.character;
-    log.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: hero.maxHp - 5 } }, context);
+    log.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: hero.maxHp - hpLost } }, context);
   }
+  return log;
+}
+
+test("a shared round announces a recorded heal before deferred initiative", async () => {
+  using log = guerrerosAtTheQueen(5);
   const model = new Script([
     call("start_combat", { participants: ["tomas", "beto", "queen"] }),
     call("use_item", { actorId: "tomas", itemId: "pocion_vida" }),
@@ -1374,4 +1381,91 @@ test("the hosted boss warns, approaches through the engine, then deals special d
   assert.match(await boss(), /usa «golpe devastador telegrafiado».*puntos de daño/i);
   assert.equal(view().combat.monsters[0].telegraphedSpecial, null);
   assert.ok(view().party[0].hp < startHp);
+});
+
+const torch = {
+  id: "antorcha", name: "Antorcha encendida", target: "enemy", roll: "attack", stat: "AGI", damage: "leve",
+};
+const resolvedRule = (log: { read(): readonly CanonEvent[] }, action: string) =>
+  log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === action);
+
+test("the model acts through act and improvise instead of per-kind action tools", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const model = new Script([call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }), say("golpeás.")]);
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Ataco con mi mandoble.",
+  });
+  const tools = model.prompts[0].tools.map(({ name }) => name);
+  for (const name of ["act", "improvise", "register_ability"]) assert.ok(tools.includes(name), name);
+  for (const name of ["attack", "use_skill", "use_item", "medicina_revive"]) assert.ok(!tools.includes(name), name);
+  assert.ok(resolvedRule(log, "attack"), "act with atacar resolves the weapon attack");
+  const answered = model.prompts[1].messages.find((message) => message.role === "tool");
+  assert.equal(answered?.role === "tool" && answered.call.name, "act");
+});
+
+test("an improvised action is priced and resolved by the engine and narrated by name", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const model = new Script([call("improvise", { actorId: "ana", targetId: "queen", ...torch }), say("la antorcha vuela.")]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Le tiro la antorcha a la reina.",
+  });
+  const event = resolvedRule(log, "improvise");
+  assert.equal(event?.type, "rule_resolved");
+  const outcome = event.payload.outcome as { kind: string; preset: { name: string }; attack: { hit: boolean } };
+  assert.equal(outcome.kind, "acted");
+  assert.match(narration, /«Antorcha encendida» contra/u);
+  assert.match(narration, outcome.attack.hit ? /recibe \d+ puntos? de daño/u : /fallás/u);
+});
+
+test("a registered ability is listed for the party and used with act", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const model = new Script([
+    call("register_ability", torch),
+    call("act", { actorId: "ana", abilityId: "antorcha", targetId: "queen" }),
+    say("la antorcha vuela."),
+  ]);
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Le tiro la antorcha a la reina.",
+  });
+  assert.ok(resolvedRule(log, "register_preset"));
+  const acted = resolvedRule(log, "act");
+  assert.equal(acted?.type, "rule_resolved");
+  assert.equal((acted.payload.outcome as { kind: string }).kind, "acted");
+  const { party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.ok(party[0].abilities.some(({ id }) => id === "antorcha"));
+});
+
+test("a registered ability aimed at an enemy opens combat in a shared round", async () => {
+  using log = guerrerosAtTheQueen();
+  const thrown = { ...torch, range: "lejos" };
+  const model = new Script([
+    call("register_ability", thrown),
+    call("act", { actorId: "tomas", abilityId: "antorcha", targetId: "queen" }),
+    ...Array.from({ length: 12 }, () => say("[[tomas]] arroja la antorcha.")),
+  ]);
+  const resolved: string[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "tomas", text: "Le tiro la antorcha a la reina." }, { playerId: "beto", text: "Observo." }],
+  }, (tool, result) => { if (result.ok) resolved.push(tool.name); });
+  assert.ok(resolved.includes("start_combat"), resolved.join());
+  const acted = resolvedRule(log, "act");
+  assert.equal(acted?.type, "rule_resolved");
+  assert.equal((acted.payload.outcome as { kind: string }).kind, "acted");
+});
+
+test("a dodging target imposes disadvantage on attacks, not on checks against it", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
+  const glare = { id: "mirada", name: "Mirada feroz", target: "enemy", roll: "check", stat: "PER", difficulty: "media", condition: "asustado" };
+  const dm = new DmAgent(new Script([
+    call("next_turn", {}), call("dodge", { actorId: "queen" }), call("next_turn", {}), say("la reina se cubre."),
+    call("register_ability", glare),
+    call("act", { actorId: "ana", abilityId: "mirada", targetId: "queen" }),
+    say("la mirás fijo."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  assert.ok(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.dodging.includes("queen"));
+  await dm.turn({ ...player, mode: "combate", text: "Le clavo una mirada feroz a la reina." });
+  const acted = resolvedRule(log, "act");
+  assert.equal(acted?.type, "rule_resolved");
+  assert.equal(acted.payload.args.disadvantage, undefined);
 });
