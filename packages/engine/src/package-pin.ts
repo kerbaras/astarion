@@ -3,7 +3,8 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CanonEvent, RunStarted } from "./events.js";
 
 export const LEGACY_RUNTIME_VERSION = 1;
-export const CURRENT_RUNTIME_VERSION = 2;
+export const SCENE_RUNTIME_VERSION = 2;
+export const CURRENT_RUNTIME_VERSION = 3;
 
 export function hashCampaignPackage(campaign: unknown): string {
   const canonical = JSON.stringify(campaign, (_key, value: unknown) => {

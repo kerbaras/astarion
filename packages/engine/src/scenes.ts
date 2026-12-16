@@ -47,22 +47,23 @@ export function initialStateV2(event: KitRun): Projection {
   const { kit } = campaign;
   const topology = kit.topologies.find(({ id }) => id === event.payload.topologyId);
   if (!topology) throw new Error(`Unknown topology: ${event.payload.topologyId}`);
+  return { ...initialStateV1(event), sceneWorld: createSceneWorld(topology, kit) };
+}
+
+export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "clues" | "complications">): SceneWorld {
   return {
-    ...initialStateV1(event),
-    sceneWorld: {
-      topology,
-      scenes: new Map(topology.scenes.map((scene) => [scene.id, {
-        definition: scene,
-        features: new Map(scene.features.map((feature) => [feature.id, { ...feature, state: feature.initialState }])),
-        clocks: new Map((scene.clocks ?? []).map((clock) => [clock.id, { ...clock, progress: 0 }])),
-        consequences: [],
-      }])),
-      npcs: new Map(kit.npcs.map((npc) => [npc.id, { ...npc, disposition: "neutral", utterances: [] }])),
-      clues: new Map(kit.clues.map((clue) => [clue.id, { definition: clue, discoveries: [] }])),
-      complications: new Map(kit.complications.map((complication) => [complication.id, complication])),
-      visits: new Map(),
-      checkHelp: new Map(),
-    },
+    topology,
+    scenes: new Map(topology.scenes.map((scene) => [scene.id, {
+      definition: scene,
+      features: new Map(scene.features.map((feature) => [feature.id, { ...feature, state: feature.initialState }])),
+      clocks: new Map((scene.clocks ?? []).map((clock) => [clock.id, { ...clock, progress: 0 }])),
+      consequences: [],
+    }])),
+    npcs: new Map(kit.npcs.map((npc) => [npc.id, { ...npc, disposition: "neutral", utterances: [] }])),
+    clues: new Map(kit.clues.map((clue) => [clue.id, { definition: clue, discoveries: [] }])),
+    complications: new Map(kit.complications.map((complication) => [complication.id, complication])),
+    visits: new Map(),
+    checkHelp: new Map(),
   };
 }
 

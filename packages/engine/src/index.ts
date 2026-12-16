@@ -1,7 +1,7 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
-import { commandSchema, eventSchemaV1, eventSchemaV2 } from "./events.js";
+import { commandSchema, eventSchemaV1, eventSchemaV3, worldGeneratedSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
-import { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, hashCampaignPackage } from "./package-pin.js";
+import { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, hashCampaignPackage } from "./package-pin.js";
 import { createLocation, drawTable } from "./projections.js";
 import type { Projection } from "./projections.js";
 import { reducerFor, replay } from "./replay.js";
@@ -10,17 +10,18 @@ import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
 import { bindStakesCheck, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 import { nextTurn } from "./turns.js";
+import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
-export type { CanonEvent, Command, EventContext, RuleRequest, SceneCommand, SceneEvent } from "./events.js";
+export type { CanonEvent, Command, EventContext, RuleRequest, SceneCommand, SceneEvent, WorldGenerated } from "./events.js";
 export type { Projection } from "./projections.js";
 export type { RollRecord } from "./rolls.js";
 export type { JsonValue, Ruleset } from "./ruleset.js";
 export { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
 export type { Combat, TurnEntry } from "./turns.js";
 export { openRoll } from "./rolls.js";
-export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, resolvePinnedCampaign } from "./package-pin.js";
+export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, resolvePinnedCampaign } from "./package-pin.js";
 export { reducerRegistry, replay } from "./replay.js";
 export { projectScene } from "./scenes.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
@@ -36,7 +37,16 @@ export function resumeRule(state: Projection, rollId: string): Extract<Command, 
 export type RunSelection = { topologyId: string };
 
 export function startRun(campaignInput: unknown, seed: number, context: EventContext, selection?: RunSelection): CanonEvent[] {
-  const campaign = parseAdventurePackage(campaignInput);
+  const campaign = (() => {
+    try {
+      return parseAdventurePackage(campaignInput);
+    } catch (error) {
+      if (typeof campaignInput !== "object" || campaignInput === null
+        || !("schemaVersion" in campaignInput) || campaignInput.schemaVersion !== 2) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Cannot generate adventure kit for seed ${seed}: ${detail}`, { cause: error });
+    }
+  })();
   const pin = { packageHash: hashCampaignPackage(campaign), campaignPackage: campaign };
   const envelope = { ...context, seq: 1, rng: [], type: "run_started" as const };
   const setup = {
@@ -44,16 +54,14 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
     ruleset: campaign.ruleset, ...pin,
   };
   if (campaign.schemaVersion === 2) {
-    const topologies = campaign.kit.topologies;
-    const topologyId = selection?.topologyId ?? (topologies.length === 1 ? topologies[0].id : undefined);
-    if (topologyId === undefined) throw new Error("Choose a topology for this adventure kit");
-    if (!topologies.some(({ id }) => id === topologyId)) throw new Error(`Unknown topology: ${topologyId}`);
-    return [eventSchemaV2.parse({
+    const topologyId = selection?.topologyId;
+    const generated = generateWorld(campaign.kit, seed, topologyId);
+    return [eventSchemaV3.parse({
       ...envelope, payload: {
-        ...setup, runtimeVersion: CURRENT_RUNTIME_VERSION, topologyId,
+        ...setup, runtimeVersion: CURRENT_RUNTIME_VERSION, ...(topologyId !== undefined && { topologyId }),
         locations: [], slots: [], travel: [], tables: [], npcs: [], factions: [], consequences: [],
       },
-    })];
+    }), worldGeneratedSchema.parse({ ...context, seq: 2, type: "world_generated", ...generated })];
   }
   if (selection) throw new Error("Legacy campaigns do not use topologies");
   const run: RunStarted = {
@@ -79,7 +87,7 @@ export function propose(
 ): CanonEvent {
   const state = replay(log, ruleset);
   const version = state.run.runtimeVersion ?? LEGACY_RUNTIME_VERSION;
-  if (version !== LEGACY_RUNTIME_VERSION && version !== CURRENT_RUNTIME_VERSION) {
+  if (version !== LEGACY_RUNTIME_VERSION && version !== SCENE_RUNTIME_VERSION && version !== CURRENT_RUNTIME_VERSION) {
     throw new Error("This engine runtime is available for replay only");
   }
   const reducer = reducerFor(log[0]);
@@ -130,7 +138,7 @@ export function propose(
         if (request.action === STAKES_CHECK && !request.rolls?.length) {
           throw new Error("Start an authored check with resolve_stakes_check");
         }
-        if (version === CURRENT_RUNTIME_VERSION && request.action === "check" && !request.rolls?.length) {
+        if (version >= SCENE_RUNTIME_VERSION && request.action === "check" && !request.rolls?.length) {
           throw new Error("Adventure kits require an authored check");
         }
         const revision = request.rolls?.length ? state.rolls.get(request.rolls[0])?.pending.revision
