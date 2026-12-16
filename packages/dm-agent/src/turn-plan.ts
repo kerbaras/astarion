@@ -945,6 +945,7 @@ function declaredActionProblem(
   intents: readonly TurnPlanIntent[],
   scene: PlanContext["scene"],
   allInputs: readonly TurnPlan["inputs"][number][],
+  clarification: ClarificationDraft | undefined,
 ) {
   const pending = new Map<string, { input: TurnPlan["inputs"][number]; action: ExplicitAction }[]>();
   for (const input of allInputs) {
@@ -976,11 +977,11 @@ function declaredActionProblem(
   for (const { seat, actions, carriedOver } of declarations) {
     if (carriedOver && freshActors.has(seat)) continue;
     for (const action of actions) {
-      const covered = intents.some((intent) => intent.actor === seat && intent.kind === action.kind && (
+      const matches = (intent: TurnPlanIntent) => intent.actor === seat && intent.kind === action.kind && (
         intent.kind === "skill" ? intent.abilityId === action.id
           : intent.kind === "check" ? intent.checkId === action.id
-            : intent.featureId === action.featureId && intent.transitionId === action.id));
-      if (!covered) {
+            : intent.featureId === action.featureId && intent.transitionId === action.id);
+      if (!intents.some(matches) && !(clarification?.seat === seat && clarification.options.some(({ intent }) => matches(intent)))) {
         return `${seat} declaró «${action.span.trim()}». Incluí su intent ${action.kind} (${action.id}), sin sustituirlo por otro paso.`;
       }
     }
@@ -1048,7 +1049,7 @@ export async function planTurn(
           : undefined)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(intents, context.scene, beatInputs)
-          ?? declaredActionProblem(beatInputs, intents, context.scene, params.inputs);
+          ?? declaredActionProblem(beatInputs, intents, context.scene, params.inputs, clarification);
       }
     }
     if (parsed.success && !problem) {

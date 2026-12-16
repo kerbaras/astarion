@@ -309,6 +309,33 @@ test("a retraction cancels the preceding declaration only for the same seat", as
   ] }), /ana declaró.*proyectil_arcano/u);
 });
 
+test("a valid target clarification covers the named skill, not another declaration from that seat", async (t) => {
+  const { store, ctx } = setupStore(t);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: {
+    ...makeSheet("ana", "Ana"), job: "sanador", jobSkills: ["curar", "curacion_mayor"], mp: 5, maxMp: 5,
+  } }, ctx);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: makeSheet("cai", "Cai") }, ctx);
+  const text = "Uso Curar sobre mi compañera.";
+  const options = [["bea", "A Bea"], ["cai", "A Cai"]].map(([targetId, label]) => ({
+    label, intent: { id: targetId, kind: "skill", actor: "ana", span: text, abilityId: "curar", targetId },
+  }));
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [], clarification: { seat: "ana", question: "¿A quién curás?", options },
+      } }] };
+    },
+  };
+  const events = store.read();
+  const params = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events };
+  const inputs = [{ seat: "ana", text }];
+  const plan = await planTurn(model, { ...params, inputs });
+  assert.deepEqual(pendingClarification(plan)?.optionIntents, options.map(({ intent }) => intent));
+  await assert.rejects(planTurn(model, {
+    ...params, inputs: [...inputs, { seat: "ana", text: "Uso Curación mayor sobre Ana." }],
+  }), /ana declaró.*curacion_mayor/u);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
