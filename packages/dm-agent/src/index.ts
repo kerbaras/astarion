@@ -812,7 +812,7 @@ export class DmAgent {
         keptDraft: Boolean(narration),
       };
     };
-    const completeTurn = (narration: string, checked?: CheckedNarration, strictRecap = false) => {
+    const completeTurn = (narration: string, checked?: CheckedNarration, strictRecap = false, keepTurn = false) => {
       const { removed, covered, departed } = checked ?? {};
       if (removed) onNarrationRepair?.(removed);
       const combatNarration = narratesCombat();
@@ -835,8 +835,8 @@ export class DmAgent {
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
         const refusals = strictRecap || !keptDraft || recapsOpeningRefusals()
           ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
-        narration = [...(combatNarration ? turnStartLines : []), flight === "compound" && flightRefusal, ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
-          || (combatNarration ? "No se resolvió ninguna maniobra." : "");
+        narration = [...(combatNarration && !keepTurn ? turnStartLines : []), flight === "compound" && flightRefusal, ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
+          || (combatNarration && !keepTurn ? "No se resolvió ninguna maniobra." : "");
       }
       if (opening && combatNow().combat.active) {
         const call: ToolCall = { id: "first-turn", name: "next_turn", args: {} };
@@ -858,7 +858,7 @@ export class DmAgent {
           narration = `${withoutTurnPrompts(narration)} El enfrentamiento estalla: ${order[0]} toma la delantera; detrás va ${order.slice(1).join(", ")}.`;
         }
       }
-      if (managedActor && combatNow().combat.currentActor === managedActor) {
+      if (!keepTurn && managedActor && combatNow().combat.currentActor === managedActor) {
         onRecapAnchor?.(this.canon.read().at(-1)?.seq ?? 0);
         const call: ToolCall = { id: "auto-next-turn", name: "next_turn", args: {} };
         const result = this.#execute(call, confirmedDeath);
@@ -1218,7 +1218,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       if (round === toolRounds) {
         await prepareMissingOpeningManeuvers();
         if (needsOpeningResolution()) resolveOpening();
-        if (statusOnly()) return "";
+        if (statusOnly()) return completeTurn("", undefined, false, true);
       }
       if (turn.deferClosingNarration && this.#beat(replay(this.canon.read()))?.terminal) return completeTurn("");
       const narrationOnly = openingResultsReady || round === toolRounds;
@@ -1347,10 +1347,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         }
       }
       if (statusOnly(reply.text)) {
-        if (!reply.text?.trim()) return "";
-        const checked = checkNarration(reply.text);
-        if (checked.removed) onNarrationRepair?.(checked.removed);
-        return checked.text ? this.#rememberNarration(checked.text) : "";
+        const checked = reply.text?.trim() ? checkNarration(reply.text) : undefined;
+        return completeTurn(checked?.text ?? "", checked, false, true);
       }
       if (managedMonster) {
         settleMonsterTurn(/\?/.test(reply.text ?? ""));

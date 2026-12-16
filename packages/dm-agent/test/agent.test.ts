@@ -1911,6 +1911,16 @@ test("a mana report preserves a separate numeric answer about advantage", async 
   assert.deepEqual(log.read(), events);
 });
 
+test("a status question accompanying a refused flight keeps the refusal and the turn", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const brain = new Script([call("report_status", { heroId: "ana", fields: ["mp"] }), say("")]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Huyo y ¿cuánto maná me queda?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná\. No podés huir de la escena/u);
+  assert.deepEqual(log.read(), events);
+});
+
 test("a status report in the same batch reads health at its position relative to a rest", async () => {
   for (const restFirst of [true, false]) {
     using log = guerrerosAtTheQueen(5);
