@@ -180,6 +180,16 @@ test("editing the remaining combat roster does not put an escaped hero back in i
   assert.ok(!game.project().sessions.get(ctx.sessionId)?.initiative.includes("ana"));
 });
 
+test("a hero already removed from combat does not prevent the last active hero from retreating", () => {
+  const game = fight({ twoHeroes: true });
+  game.record({ type: "leave_combat", id: "bea", reason: "removed" });
+  const departed = game.project().sessions.get(ctx.sessionId)!;
+  assert.equal(departed.combat?.order.find(({ id }) => id === "bea")?.active, false);
+  assert.equal(departed.escapePositions?.has("bea") ?? false, false);
+  assert.equal(game.flee().type, "combat_fled");
+  assert.equal(game.project().sessions.get(ctx.sessionId)?.combat, undefined);
+});
+
 test("assisted escape uses AGI and selected enemy DEF, and consumes the helper's action", () => {
   const game = fight({ twoHeroes: true, engaged: [enemy("guard", 2, 15)] });
   assert.throws(() => game.flee("ana", "gate", "ana", true), /ayud/i);

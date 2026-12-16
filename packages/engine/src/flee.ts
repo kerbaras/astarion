@@ -124,8 +124,7 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
         disadvantage: fight.dodging.has(actorId) }, dice);
     }
   }
-  const retreated = escaped && turn.order.every(({ id }) => id === actorId || !state.party.has(id)
-    || session.escapePositions?.has(id));
+  const retreated = escaped && turn.order.every(({ id, active }) => !active || id === actorId || !state.party.has(id));
   return {
     kind: "flee_resolved", actorId, position: { sceneId: scene.id, exitId, destinationId: exit.to },
     enemyId: enemy?.id ?? null, escaped, check, retaliation, attackBlocked, retreated,
