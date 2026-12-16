@@ -1,5 +1,5 @@
 import { combatTools } from "./d20.js";
-import type { ToolCall } from "./model.js";
+import type { ActionIntent, ToolCall } from "./model.js";
 
 const retreatPhrase = /^(?:retrocedo|me (?:alejo|retiro|aparto|pongo a distancia|(?:echo|voy|corro) para atras)|tomo distancia|doy un paso (?:hacia |para )?atras|(?:quiero|intento) (?:retroceder|alejarme|retirarme|dar un paso (?:hacia |para )?atras))(?: un poco)?(?: de (.+))?$/u;
 
@@ -17,13 +17,18 @@ export function explicitRetreat(text: string, adversaries: readonly { name: stri
   });
 }
 
-export function proposedManeuver(call: ToolCall): { actorId: string; abilityId: string; targetId?: string; name?: string } | undefined {
+export function proposedManeuver(call: ToolCall): {
+  actorId: string; abilityId: string; targetId?: string; improvisation?: ActionIntent["maneuver"];
+} | undefined {
   switch (call.name) {
     case "act":
       return combatTools.act.schema.safeParse(call.args).data;
     case "improvise": {
       const args = combatTools.improvise.schema.safeParse(call.args).data;
-      return args && { actorId: args.actorId, abilityId: args.id, name: args.name, targetId: args.targetId ?? args.actorId };
+      if (!args) return;
+      const { actorId, id, name, targetId, roll, condition, damage, healing, healSelf } = args;
+      return { actorId, abilityId: id, targetId: targetId ?? actorId,
+        improvisation: { id, name, roll, condition, damage, healing, healSelf } };
     }
     case "attack": {
       const args = combatTools.attack.schema.safeParse(call.args).data;

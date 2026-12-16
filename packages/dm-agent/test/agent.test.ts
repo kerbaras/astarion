@@ -1443,6 +1443,26 @@ for (const [abilityId, targetId, routedName] of [["curar", "ana", "use_skill"], 
   });
 }
 
+test("an improvisation with a fitting name and target is checked against its actual effects", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, 20, true);
+  const args = { actorId: "ana", targetId: "queen", id: "ceniza", name: "Cegar con ceniza", target: "enemy" };
+  const model = Object.assign(new Script([
+    call("improvise", { ...args, roll: "attack", damage: "leve" }),
+    call("improvise", { ...args, roll: "check", stat: "AGI", difficulty: "media", condition: "aturdido" }),
+    say("la ceniza le nubla la vista."),
+  ]), {
+    async verifyActionIntent({ maneuver }: ActionIntent) {
+      return !("damage" in maneuver && maneuver.damage === "leve");
+    },
+  });
+  const results: boolean[] = [];
+  await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Tiro ceniza a los ojos de la Reina Druida para cegarla.",
+  }, (tool, result) => { if (tool.name === "improvise") results.push(result.ok); });
+  assert.deepEqual(results, [false, true]);
+  assert.ok(resolvedRule(log, "improvise"));
+});
+
 test("a matching named preset still resolves normally", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, 20, true);
   const script = new Script([

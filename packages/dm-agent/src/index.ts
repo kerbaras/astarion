@@ -875,7 +875,7 @@ export class DmAgent {
       if (!d20 || managedMonster || !this.model.verifyActionIntent) return true;
       const action = proposedManeuver(call);
       if (!action) return true;
-      const { actorId, abilityId, targetId, name } = action;
+      const { actorId, abilityId, targetId, improvisation } = action;
       const declaration = addressed?.playerId === actorId ? addressed.text
         : actions?.find(({ playerId }) => playerId === actorId)?.text;
       if (!declaration?.trim() || answered) return true;
@@ -883,7 +883,7 @@ export class DmAgent {
       const cached = intentDecisions.get(key);
       if (cached !== undefined) return cached;
       const actor = combatNow().party.find(({ id }) => id === actorId);
-      const maneuver = name ? { id: abilityId, name } : actor?.abilities.find(({ id }) => id === abilityId);
+      const maneuver = improvisation ?? actor?.abilities.find(({ id }) => id === abilityId);
       if (!actor || !maneuver) return true;
       const target = targetId ? { id: targetId, name: nameOf(targetId) } : undefined;
       let matches: boolean;
