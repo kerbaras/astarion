@@ -52,7 +52,7 @@ export function segmentScenes(lines: readonly Line[], events: readonly CanonEven
       }
       else if (event.type === "scene_set") beat = event.payload.sceneId;
       else if (event.type === "combat_started") combat = true;
-      else if (event.type === "combat_ended") combat = false;
+      else if (event.type === "combat_ended" || event.type === "combat_fled") combat = false;
     }
     const last = scenes.at(-1);
     if (last && last.location === location && last.beat === beat && last.combat === combat) last.lines.push(line);

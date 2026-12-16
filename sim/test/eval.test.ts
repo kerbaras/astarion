@@ -9,7 +9,7 @@ import { openai } from "@astarion/dm-agent/providers";
 import { EvalBudget, EvalStop } from "../src/eval-budget.js";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { markdown } from "../src/eval-report.js";
-import { reviewTable, speedScore } from "../src/eval-review.js";
+import { reviewTable, segmentScenes, speedScore } from "../src/eval-review.js";
 import { playTable } from "../src/eval-table.js";
 
 const terra = "gpt-6.1-terra";
@@ -139,6 +139,32 @@ test("the runtime 2 canon report counts the hosted fallback after two rejected d
   assert.equal(drafts, 2);
   assert.match(table.transcript.at(-1)?.text ?? "", /El grupo llega a Bóveda de Raíces/);
   assert.deepEqual(table.canon?.contradictions, ["1 fallbacks del guard de narración"]);
+});
+
+test("the party retreat recap and subsequent exploration leave the combat segment", async (t) => {
+  const models = fixtureModels(2);
+  let attacked = false;
+  models.player.generate = async () => ({ text: "Ataco a Mireya o, si estamos peleando, huyo por el sendero." });
+  models.dm.generate = async (_system, [message]) => {
+    assert.equal(message.role, "user");
+    const { inputs: [{ seat: actor, text: span }], combat } = JSON.parse(message.text);
+    const intents = combat.active ? [{ id: "flee", kind: "flee", actor, span, exitId: "bajar_al_umbral" }]
+      : attacked ? [] : [{ id: "attack", kind: "attack", actor, span, targetId: "vigia" }];
+    attacked = true;
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+  };
+  const table = await playTable(models, new EvalBudget(1), {
+    ...options(t), seed: 43, turns: 4, personas: ["cautious", "social"],
+  });
+  assert.deepEqual(table.issues, []);
+  assert.ok(table.events.some(({ type }) => type === "combat_fled"));
+  assert.ok(!table.events.some(({ type }) => type === "combat_ended"));
+  const scenes = segmentScenes(table.transcript, table.events);
+  assert.deepEqual(scenes.map(({ location, combat }) => [location, combat]),
+    [["crossroads", false], ["crossroads", true], ["crossroads", false]]);
+  assert.match(scenes[1].lines.map(({ text }) => text).join(" "), /Logró escapar/);
+  assert.match(scenes[2].lines[0].text, /El grupo logra huir del combate/);
+  assert.ok(scenes[2].lines.some(({ kind }) => kind === "player"));
 });
 
 test("sim:eval reports runtime 2 by default and accepts --runtime 1", (t) => {
