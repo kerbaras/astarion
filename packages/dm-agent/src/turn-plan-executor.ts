@@ -1,10 +1,12 @@
-import { formatRoll, projectScene, replay, resumeRule } from "@astarion/engine";
+import { formatRoll, inspirationBalance, projectScene, replay, resumeRule } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, RollAnswer } from "@astarion/engine";
 import {
-  combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS,
+  builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome, MonsterSheet } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
+import { advanceCombat, DEFEATED, hostileTargets, openEncounter } from "./combat-driver.js";
+import type { CombatRecorder } from "./combat-driver.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { answerQuery } from "./query-answers.js";
@@ -22,6 +24,8 @@ export type PlanExecutionResult = {
   committedSeqs: number[];
   pendingRoll?: { rollId: string; playerId: string; label: string; roll: string; instructions: string; intentId: string };
   clarification?: Clarification;
+  /** Enemy turns and fight resolution the engine ran after the plan, in canon order. */
+  combatSeqs?: number[];
 };
 
 type ExecutionOptions = {
@@ -44,13 +48,6 @@ const SKILL_RANGES: Record<string, "self" | "cuerpo_a_cuerpo" | "cerca" | "lejos
   curar_heridas: "cerca",
   bendicion: "cerca",
   luz_purificadora: "cerca",
-};
-
-const RANGE_LIMIT: Record<"self" | "cuerpo_a_cuerpo" | "cerca" | "lejos", number> = {
-  self: 0,
-  cuerpo_a_cuerpo: 0,
-  cerca: 1,
-  lejos: 2,
 };
 
 function makeQuerySheet(hero: CharacterSheet) {
@@ -174,6 +171,16 @@ function summarizeRuleOutcome(event: CanonEvent): string {
       return outcome.escaped
         ? "Logró escapar por la salida declarada."
         : "No logró escapar y quedó trabado en combate.";
+    case "acted": {
+      const attack = outcome.attack as { hit?: boolean } | null;
+      const damage = (outcome.effects as { stat: string; op: string; amount: number | null }[])
+        .filter(({ stat, op }) => stat === "hp" && op === "sub").reduce((sum, { amount }) => sum + (amount ?? 0), 0);
+      const name = String((outcome.preset as { name?: string }).name ?? "Acción");
+      if (attack) return attack.hit ? `${name}: impacto confirmado (${damage} de daño).` : `${name}: el ataque falló.`;
+      return `${name} resuelto.`;
+    }
+    case "initiative_rolled":
+      return "Comienza el combate: se tiró iniciativa.";
     case "attack_resolved": {
       const hit = Boolean(outcome.hit);
       const damage = Number(outcome.damage ?? 0);
@@ -317,6 +324,9 @@ export function executeTurnPlan(
     }
   }
 
+  const read = () => replay(store.read(), d20Ruleset);
+  const combatSeqs: number[] = [];
+
   // 2. Reconstruct per-actor budget & help declarations from prior results + current projection
   const initialState = replay(store.read(), d20Ruleset);
   const actionSpent = new Set<string>();
@@ -324,7 +334,8 @@ export function executeTurnPlan(
   const helpSeqByTarget = new Map<string, number>();
   const combatHelperByTarget = new Map<string, string>();
 
-  const initialFight = initialState.sceneWorld?.actions.get(context.sessionId);
+  const initialFight = initialState.sessions.get(context.sessionId)?.combat
+    ? initialState.sceneWorld?.actions.get(context.sessionId) : undefined;
   if (initialFight) {
     for (const [actor, spent] of initialFight.actions) {
       if (spent.used > 0) actionSpent.add(actor);
@@ -399,6 +410,16 @@ export function executeTurnPlan(
       }
     }
 
+    // Combat Help only lasts for this plan, so it must back an ally's Huir declared in it.
+    if (intent.kind === "help" && state.sessions.get(context.sessionId)?.combat
+      && !plan.intents.some(({ kind, actor }) => kind === "flee" && actor === (intent.helpedPlayerId ?? intent.targetId))) {
+      const rejected = reject(intent, "combat_restriction",
+        "En combate, la Ayuda solo sirve para la huida de un aliado en este mismo turno.", state, context.sessionId);
+      results.push(rejected);
+      resultsById.set(intent.id, rejected);
+      continue;
+    }
+
     // Check per-turn movement & action budget (queries never consume budget)
     if (intent.kind === "move_local" && movementUsed.has(intent.actor)) {
       const rejected = reject(intent, "movement_budget_exhausted", "Ya usaste tu movimiento de este turno.", state, context.sessionId);
@@ -429,6 +450,8 @@ export function executeTurnPlan(
       syncCombatSheets,
       helpSeqByTarget,
       combatHelperByTarget,
+      read,
+      combatSeqs,
     );
 
     results.push(outcome.result);
@@ -449,7 +472,15 @@ export function executeTurnPlan(
     }
   }
 
-  return { plan, results, committedSeqs };
+  const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
+  const turnStart = store.read()
+    .filter((event) => event.type === "turn_started" && event.payload.actor === turnActor).at(-1)?.seq ?? Infinity;
+  // An action spends this combat turn when it committed canon after the turn began, or when the whole plan was made during it.
+  const handOff = results.some((r) => r.actor === turnActor && r.spentAction && r.status === "applied"
+    && (plan.sequence >= turnStart || r.eventSeqs.some((seq) => seq > turnStart))) ? turnActor : undefined;
+  const enemyTurns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff });
+  combatSeqs.push(...enemyTurns.map(({ seq }) => seq));
+  return { plan, results, committedSeqs, combatSeqs };
 }
 
 function adjudicateIntent(
@@ -461,6 +492,8 @@ function adjudicateIntent(
   syncCombatSheets: (event: CanonEvent, intentId: string, prefix: string) => void,
   helpSeqByTarget: Map<string, number>,
   combatHelperByTarget: Map<string, string>,
+  read: () => Projection,
+  combatSeqs: number[],
 ): { result: IntentResult; pendingRollEvent?: Extract<CanonEvent, { type: "roll_requested" }> } {
   const sheets = projectCharacterSheets(state);
   const scene = projectScene(state, sessionId);
@@ -616,7 +649,7 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_target", "No hay una escena activa para dialogar.", state, sessionId) };
         }
         const npc = intent.npcId ? scene.npcs.get(intent.npcId) : undefined;
-        if (!npc) {
+        if (!npc || npc.disposition === DEFEATED) {
           return {
             result: reject(intent, "invalid_target", "Ese personaje no está presente en esta escena.", state, sessionId),
           };
@@ -861,70 +894,8 @@ function adjudicateIntent(
         };
       }
 
-      case "attack": {
-        const attacker = resolveCombatant(state, sessionId, intent.actor);
-        const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
-        if (!attacker) return { result: reject(intent, "invalid_actor", "Atacante desconocido.", state, sessionId) };
-        if (!target) return { result: reject(intent, "invalid_target", "Indicá un objetivo válido para atacar.", state, sessionId) };
-        if (attacker.sheet.hp <= 0) {
-          return { result: reject(intent, "invalid_actor", "El atacante no está en condiciones de atacar.", state, sessionId) };
-        }
-        const engaged = isEngaged(state, sessionId, attacker.sheet.id, target.sheet.id);
-        const distance = combatDistance(attacker.sheet.zone, target.sheet.zone, engaged);
-        if (attacker.actorKind === "character") {
-          const weapon = WEAPONS[attacker.sheet.inventory.weapons[0] ?? "daga"];
-          if (distance > RANGE_LIMIT[weapon.maxRange]) {
-            return {
-              result: reject(
-                intent,
-                "out_of_range",
-                `${weapon.name} (alcance ${weapon.maxRange}) no llega a ${target.sheet.name}.`,
-                state,
-                sessionId,
-              ),
-            };
-          }
-        }
-        const isHero = attacker.actorKind === "character";
-        const event = recordIdempotent({
-          type: "resolve_rule",
-          action: "attack",
-          args: {
-            attacker,
-            target,
-            engaged,
-            ...(intent.stat && { stat: intent.stat }),
-          },
-          ...(isHero && manualRolls && { manual: [intent.actor] }),
-        }, intent.id, "attack");
-        if (event.type === "roll_requested") {
-          return {
-            result: {
-              intentId: intent.id,
-              kind: intent.kind,
-              actor: intent.actor,
-              status: "awaiting_roll",
-              eventSeqs: [event.seq],
-              rollId: event.payload.rollId,
-              summary: `Esperando tirada de ataque (${formatRoll(event.payload.request)}).`,
-              spentAction: true,
-            },
-            pendingRollEvent: event,
-          };
-        }
-        syncCombatSheets(event, intent.id, "attack");
-        return {
-          result: {
-            intentId: intent.id,
-            kind: intent.kind,
-            actor: intent.actor,
-            status: "applied",
-            eventSeqs: [event.seq],
-            summary: summarizeRuleOutcome(event),
-            spentAction: true,
-          },
-        };
-      }
+      case "attack":
+        return adjudicateAct(intent, "atacar", state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
 
       case "skill": {
         const hero = sheets.get(intent.actor);
@@ -947,65 +918,7 @@ function adjudicateIntent(
             ),
           };
         }
-        const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
-        if (intent.targetId && !target) {
-          return { result: reject(intent, "invalid_target", "Objetivo no encontrado para la habilidad.", state, sessionId) };
-        }
-        if (target) {
-          const engaged = isEngaged(state, sessionId, hero.id, target.sheet.id);
-          const distance = combatDistance(hero.zone, target.sheet.zone, engaged);
-          const maxRange = SKILL_RANGES[skillId] ?? "cerca";
-          if (distance > RANGE_LIMIT[maxRange]) {
-            return {
-              result: reject(
-                intent,
-                "out_of_range",
-                `${skill.name} (alcance ${maxRange}) no llega a ${target.sheet.name}.`,
-                state,
-                sessionId,
-              ),
-            };
-          }
-        }
-        const engaged = target ? isEngaged(state, sessionId, hero.id, target.sheet.id) : false;
-        const event = recordIdempotent({
-          type: "resolve_rule",
-          action: "use_skill",
-          args: {
-            actor: hero,
-            skillId,
-            ...(target && { target }),
-            engaged,
-          },
-          ...(manualRolls && { manual: [hero.id] }),
-        }, intent.id, "skill");
-        if (event.type === "roll_requested") {
-          return {
-            result: {
-              intentId: intent.id,
-              kind: intent.kind,
-              actor: intent.actor,
-              status: "awaiting_roll",
-              eventSeqs: [event.seq],
-              rollId: event.payload.rollId,
-              summary: `Esperando tirada para ${skill.name} (${formatRoll(event.payload.request)}).`,
-              spentAction: true,
-            },
-            pendingRollEvent: event,
-          };
-        }
-        syncCombatSheets(event, intent.id, "skill");
-        return {
-          result: {
-            intentId: intent.id,
-            kind: intent.kind,
-            actor: intent.actor,
-            status: "applied",
-            eventSeqs: [event.seq],
-            summary: summarizeRuleOutcome(event),
-            spentAction: true,
-          },
-        };
+        return adjudicateAct(intent, skillId, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
       }
 
       case "item": {
@@ -1021,43 +934,7 @@ function adjudicateIntent(
             result: reject(intent, "missing_item", `No te queda ${itemId} en el inventario.`, state, sessionId),
           };
         }
-        const target = intent.targetId ? sheets.get(intent.targetId) : hero;
-        if (!target) {
-          return { result: reject(intent, "invalid_target", "No se encontró el destinatario del objeto.", state, sessionId) };
-        }
-        const event = recordIdempotent({
-          type: "resolve_rule",
-          action: "use_item",
-          args: { actor: hero, itemId, target },
-          ...(manualRolls && { manual: [hero.id] }),
-        }, intent.id, "item");
-        if (event.type === "roll_requested") {
-          return {
-            result: {
-              intentId: intent.id,
-              kind: intent.kind,
-              actor: intent.actor,
-              status: "awaiting_roll",
-              eventSeqs: [event.seq],
-              rollId: event.payload.rollId,
-              summary: `Esperando tirada para usar ${itemId} (${formatRoll(event.payload.request)}).`,
-              spentAction: true,
-            },
-            pendingRollEvent: event,
-          };
-        }
-        syncCombatSheets(event, intent.id, "item");
-        return {
-          result: {
-            intentId: intent.id,
-            kind: intent.kind,
-            actor: intent.actor,
-            status: "applied",
-            eventSeqs: [event.seq],
-            summary: summarizeRuleOutcome(event),
-            spentAction: true,
-          },
-        };
+        return adjudicateAct(intent, itemId, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
       }
 
       case "defend": {
@@ -1137,6 +1014,8 @@ function adjudicateIntent(
             syncCombatSheets,
             helpSeqByTarget,
             combatHelperByTarget,
+            read,
+            combatSeqs,
           );
         }
         if (source.kind === "skill") {
@@ -1149,6 +1028,8 @@ function adjudicateIntent(
             syncCombatSheets,
             helpSeqByTarget,
             combatHelperByTarget,
+            read,
+            combatSeqs,
           );
         }
         return adjudicateIntent(
@@ -1160,6 +1041,8 @@ function adjudicateIntent(
           syncCombatSheets,
           helpSeqByTarget,
           combatHelperByTarget,
+          read,
+          combatSeqs,
         );
       }
     }
@@ -1168,6 +1051,104 @@ function adjudicateIntent(
     return {
       result: reject(intent, classifyError(message), message, state, sessionId),
     };
+  }
+}
+
+type Adjudication = ReturnType<typeof adjudicateIntent>;
+
+/**
+ * Resolves a weapon attack, job skill or consumable as the engine's sourced `act`. A hostile act against a
+ * present NPC outside combat opens the fight: initiative decides who goes first, and the act resolves now
+ * only if its hero holds the first playable turn.
+ */
+function adjudicateAct(
+  intent: TurnPlanIntent,
+  presetId: string,
+  state: Projection,
+  sessionId: string,
+  manualRolls: boolean,
+  recordIdempotent: (command: Command, intentId: string, subKey: string) => CanonEvent,
+  read: () => Projection,
+  combatSeqs: number[],
+): Adjudication {
+  const hero = projectCharacterSheets(state).get(intent.actor);
+  if (!hero) return { result: reject(intent, "invalid_actor", "Héroe desconocido.", state, sessionId) };
+  const preset = builtinPresets({ actorKind: "character", sheet: hero }).find(({ id }) => id === presetId);
+  if (!preset) return { result: reject(intent, "invalid_source", "El héroe no puede usar esa acción.", state, sessionId) };
+  if (intent.inspiration && inspirationBalance(state, hero.id) < 1) {
+    return { result: reject(intent, "rule_rejected", "No tenés Inspiración para gastar.", state, sessionId) };
+  }
+  const hostile = preset.target === "enemy";
+  const targetId = intent.targetId ?? (preset.target === "ally" ? hero.id : undefined);
+  const record: CombatRecorder = (command, key) => recordIdempotent(command, intent.id, key);
+  const opening: number[] = [];
+  let current = state;
+  if (hostile && !current.sessions.get(sessionId)?.combat) {
+    if (!targetId || !hostileTargets(current, sessionId).has(targetId)) {
+      return { result: reject(intent, "invalid_target", "Ese objetivo no está presente para pelear.", state, sessionId) };
+    }
+    opening.push(...openEncounter(read, sessionId, [targetId], record).map(({ seq }) => seq));
+    opening.push(...advanceCombat(read, sessionId, record).map(({ seq }) => seq));
+    current = read();
+    const turn = current.sessions.get(sessionId)?.combat?.actor;
+    if (turn !== hero.id) {
+      const first = turn ? projectCharacterSheets(current).get(turn)?.name : undefined;
+      return {
+        result: {
+          intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: opening,
+          summary: `Comienza el combate.${first ? ` La iniciativa le da el primer turno a ${first}.` : ""}`,
+          spentAction: false,
+        },
+      };
+    }
+  }
+  try {
+    const combat = current.sessions.get(sessionId)?.combat;
+    if (combat && combat.actor !== hero.id) {
+      return { result: reject(intent, "invalid_timing", `No es el turno de ${hero.name}.`, current, sessionId) };
+    }
+    const fight = current.sceneWorld?.actions.get(sessionId);
+    const foe = targetId ? fight?.monsters.get(targetId) : undefined;
+    if (combat && fight && foe && !fight.moved && preset.range !== "self") {
+      const reach = preset.range === "weapon" ? WEAPONS[hero.weapon].maxRange : preset.range;
+      const heroZone = fight.positions.get(hero.id) ?? hero.zone;
+      const foeZone = fight.positions.get(foe.id) ?? foe.zone;
+      if (reach === "cuerpo_a_cuerpo" && combatDistance(heroZone, foeZone, isEngaged(current, sessionId, hero.id, foe.id)) > 0) {
+        const scene = projectScene(current, sessionId)!;
+        opening.push(recordIdempotent({
+          type: "move_local", sceneId: scene.id, actorId: hero.id, action: "step",
+          targetZone: "cuerpo_a_cuerpo", targetId: foe.id, cause: { sourceId: hero.id },
+        }, intent.id, "engage").seq);
+      }
+    }
+    const event = recordIdempotent({
+      type: "resolve_rule",
+      action: "act",
+      args: { actorId: hero.id, presetId, ...(targetId && { targetId }), ...(intent.stat && { stat: intent.stat }) },
+      ...(intent.inspiration && { inspiration: true }),
+      ...(manualRolls && preset.roll && { manual: [hero.id] }),
+    }, intent.id, "act");
+    const eventSeqs = [...opening, event.seq];
+    if (event.type === "roll_requested") {
+      return {
+        result: {
+          intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "awaiting_roll", eventSeqs,
+          rollId: event.payload.rollId, summary: `Esperando tirada para ${preset.name} (${formatRoll(event.payload.request)}).`,
+          spentAction: true,
+        },
+        pendingRollEvent: event,
+      };
+    }
+    return {
+      result: {
+        intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs,
+        summary: summarizeRuleOutcome(event), spentAction: true,
+      },
+    };
+  } catch (error) {
+    combatSeqs.push(...opening);
+    const message = error instanceof Error ? error.message : String(error);
+    return { result: reject(intent, classifyError(message), message, read(), sessionId) };
   }
 }
 
@@ -1210,7 +1191,7 @@ export async function narrateTurnOutcome(
   const queryParts = execution.results
     .filter((r) => r.kind === "query" && r.queryAnswer)
     .map((r) => r.queryAnswer!);
-  if (execution.results.every((r) => r.kind === "query")) {
+  if (!execution.combatSeqs?.length && execution.results.every((r) => r.kind === "query")) {
     return plain(queryParts.join(" ") || deterministicOutcomeFallback(execution));
   }
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [] });

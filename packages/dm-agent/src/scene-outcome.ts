@@ -2,6 +2,7 @@ import { isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astar
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
+import { DEFEATED } from "./combat-driver.js";
 import type { DmModel, Message, Reply } from "./model.js";
 import { withModelRole } from "./observability.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
@@ -106,8 +107,14 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
     }
     case "npc_disposition_changed": {
       const npc = world?.npcs.get(event.payload.npcId);
-      return npc && beat(`${npc.name} cambia de actitud`);
+      return npc && beat(event.payload.disposition === DEFEATED ? `${npc.name} queda fuera de combate` : `${npc.name} cambia de actitud`);
     }
+    case "combat_ended":
+      if (event.payload.reason === "party_won") return beat("El combate termina: el grupo vence");
+      if (event.payload.reason === "party_defeated") return beat("El combate termina: el grupo cae");
+      return undefined;
+    case "xp_granted":
+      return beat(`${nameOf(event.payload.playerId)} gana ${event.payload.amount} XP`);
     case "check_help_declared":
       return beat(`${nameOf(event.actor)} ayuda a ${nameOf(event.payload.playerId)}`);
     case "combat_fled":
@@ -121,6 +128,11 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
           .flatMap((edge) => edge.type === "clue" && edge.clueId && clueFact(edge.clueId) ? [`Descubren: ${clueFact(edge.clueId)}`] : []);
         fact = [`${actor} ${outcome.success ? "logra" : "no logra"}: ${String(outcome.reason)} (${Number(outcome.total)} contra CD ${Number(outcome.dc)})`,
           ...effects].map(sentence).join(" ");
+      } else if (outcome.kind === "initiative_rolled") {
+        const entries = outcome.entries as { id: string; total: number }[];
+        fact = `Comienza el combate. Iniciativa: ${entries.map(({ id, total }) => `${nameOf(id)} ${total}`).join(", ")}`;
+      } else if (outcome.kind === "acted") {
+        fact = describeAct(outcome, nameOf, Boolean(event.payload.inspiration));
       } else if (outcome.kind === "attack_resolved") {
         const target = nameOf(String(outcome.targetId));
         fact = `${nameOf(String(outcome.attackerId))} ${outcome.hit ? "impacta a" : "falla contra"} ${target} (${Number(outcome.total)} contra defensa ${Number(outcome.targetDef)}${outcome.hit ? `, ${Number(outcome.damage)} de daño` : ""})${outcome.targetDowned ? `; ${target} cae` : ""}`;
@@ -149,6 +161,36 @@ export function adventureEnding(state: Projection, sessionId: string): string[] 
   return [how, verdict].flatMap((line) => line ? [sentence(line)] : []);
 }
 
+type ActedOutcome = {
+  preset: { name: string };
+  actor: { sheet: { id: string } };
+  target: { sheet: { id: string } };
+  attack: { total: number; targetDef: number; hit: boolean; critical: boolean } | null;
+  effects: { targetId: string; stat: string; op: string; value: unknown; amount: number | null }[];
+  targetDowned: boolean;
+};
+
+const RESOURCE = { hp: "PV", mp: "PM" } as Record<string, string>;
+
+/** One sourced action as the table hears it: who used what on whom, the roll against defense, and what changed. */
+function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => string, inspired: boolean): string {
+  const outcome = raw as unknown as ActedOutcome;
+  const actor = nameOf(outcome.actor.sheet.id);
+  const target = nameOf(outcome.target.sheet.id);
+  const used = `${actor} usa ${outcome.preset.name}${target === actor ? "" : ` contra ${target}`}${inspired ? " con Ventaja por Inspiración" : ""}`;
+  const changes = outcome.effects.flatMap(({ targetId, stat, op, value, amount }) => {
+    const who = nameOf(targetId);
+    if (stat === "hp" && op === "sub" && amount !== null) return [`${amount} de daño a ${who}`];
+    if (RESOURCE[stat] && op === "add" && amount !== null) return [`${who} recupera ${amount} ${RESOURCE[stat]}`];
+    if (stat === "condition" && op === "set") return [`${who} queda ${String(value)}`];
+    return [];
+  });
+  const roll = outcome.attack
+    ? ` y ${outcome.attack.hit ? outcome.attack.critical ? "impacta con un crítico" : "impacta" : "falla"} (${outcome.attack.total} contra defensa ${outcome.attack.targetDef})`
+    : "";
+  return `${used}${roll}${changes.length ? `: ${changes.join(", ")}` : ""}${outcome.targetDowned ? `; ${target} cae` : ""}`;
+}
+
 function invitationFor(state: Projection, sessionId: string): SceneOutcome["invitation"] {
   const scene = projectScene(state, sessionId);
   if (!scene || scene.terminal || state.sessions.get(sessionId)?.combat) return null;
@@ -159,7 +201,7 @@ function invitationFor(state: Projection, sessionId: string): SceneOutcome["invi
     ...[...scene.features.values()].flatMap(({ id, state: current, transitions }) =>
       (transitions ?? []).filter(({ from }) => from === current).map((transition) =>
         checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
-    ...[...scene.npcs.values()].map(({ name }) => `Hablar con ${name}`),
+    ...[...scene.npcs.values()].filter(({ disposition }) => disposition !== DEFEATED).map(({ name }) => `Hablar con ${name}`),
   ];
   return { question: scene.question, choices: choices.slice(0, 4) };
 }
@@ -244,6 +286,12 @@ export function buildSceneOutcome(params: {
     if (beats.length === before && result.summary) {
       beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
+  }
+  for (const seq of execution.combatSeqs ?? []) {
+    const event = bySeq.get(seq);
+    const beat = event && !told.has(seq) ? describe(event, state, sessionId) : undefined;
+    told.add(seq);
+    if (beat) beats.push({ ref: `e${seq}`, ...beat });
   }
   const scene = projectScene(state, sessionId);
   const exclude = new Set([...delivered, ...beats.map(({ ref }) => ref)]);

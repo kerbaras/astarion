@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { projectScene, replay } from "@astarion/engine";
+import { inspirationBalance, projectScene, replay } from "@astarion/engine";
+import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -18,7 +19,10 @@ import {
   turnPlanIntentSchema,
 } from "../src/turn-plan.js";
 import type { TurnPlan } from "../src/turn-plan.js";
+import { buildSceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
+import type { TurnPlanIntent } from "../src/turn-plan.js";
 
 function sluiceKit(dc = 12): CampaignPackageV2 {
   const door = { type: "feature" as const, featureId: "door" };
@@ -643,4 +647,235 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
     await new Promise((r) => setTimeout(r, 25));
   }
   assert.equal(finalPhase, "finished");
+});
+
+function combatTable(t: TestContext, dc = 12) {
+  const { store, ctx } = setupStore(t, dc);
+  const state = () => replay(store.read(), d20Ruleset);
+  const executions: PlanExecutionResult[] = [];
+  let turn = 1;
+  const play = (actor: string, intent: Omit<TurnPlanIntent, "id" | "actor" | "span">) => {
+    const execution = executeTurnPlan({
+      runId: "run_1", turn, sequence: store.read().at(-1)!.seq,
+      inputs: [{ seat: actor, text: `${actor} actúa` }],
+      intents: [{ id: `i${turn}`, actor, span: `${actor} actúa`, ...intent } as TurnPlanIntent],
+    }, store, ctx, { manualRolls: false });
+    turn++;
+    executions.push(execution);
+    return execution;
+  };
+  const combat = () => state().sessions.get(ctx.sessionId)?.combat;
+  const rules = (action: string) => store.read().filter((event): event is Extract<CanonEvent, { type: "rule_resolved" }> =>
+    event.type === "rule_resolved" && event.payload.action === action);
+  return { store, ctx, state, play, combat, rules, executions };
+}
+
+test("attacking a present NPC opens initiative and the fight runs to victory with sourced attacks, skills and items", (t) => {
+  const { store, ctx, state, play, combat, rules, executions } = combatTable(t);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), jobSkills: ["embestida"], mp: 3, maxMp: 3 } },
+    { ...ctx, actor: "setup" });
+
+  const opening = play("ana", { kind: "skill", abilityId: "embestida", targetId: "guard" });
+  assert.equal(opening.results[0].status, "applied", JSON.stringify(opening.results[0].rejection));
+  assert.equal(rules("roll_initiative").length, 1);
+  assert.ok(store.read().some(({ type }) => type === "combat_started"));
+  assert.ok(combat(), "the attack starts an engine combat");
+
+  let potion = true;
+  while (combat() && executions.length < 30) {
+    const actor = combat()!.actor!;
+    const hurt = [...state().party].find(([, { sheet }]) => (sheet as CharacterSheet).hp < (sheet as CharacterSheet).maxHp)?.[0];
+    const execution = actor === "bea" && potion && hurt
+      ? (potion = false, play(actor, { kind: "item", itemId: "pocion_vida", targetId: hurt }))
+      : play(actor, { kind: "attack", targetId: "guard" });
+    assert.notEqual(execution.results[0].status, "rejected", JSON.stringify(execution.results[0].rejection));
+  }
+
+  const final = state();
+  assert.equal(combat(), undefined);
+  const acts = rules("act");
+  assert.deepEqual([...new Set(acts.map(({ payload }) => payload.args.presetId))].sort(), ["atacar", "embestida", "pocion_vida"]);
+  assert.ok(acts.some(({ payload }) => payload.args.actorId === "guard"), "the NPC takes its own turns");
+  assert.equal(store.read().filter(({ type }) => type === "turn_started").length > 2, true);
+  assert.deepEqual(store.read().filter((event) => event.type === "combat_ended").map((event) => event.payload), [{ reason: "party_won" }]);
+  assert.equal(final.party.get("ana")?.xp, 25);
+  assert.equal(final.party.get("bea")?.xp, 25);
+  assert.equal(projectScene(final, ctx.sessionId)?.npcs.get("guard")?.disposition, "defeated");
+  assert.equal(replay(store.read(), "pinned").seq, final.seq);
+
+  const outcome = buildSceneOutcome({ events: store.read(), state: final, sessionId: ctx.sessionId, execution: executions.at(-1)!, delivered: [] });
+  const facts = outcome.beats.map(({ fact }) => fact).join(" ");
+  assert.equal(outcome.invitation?.choices.includes("Hablar con Sereno"), false);
+  assert.match(facts, /Ana gana 25 XP/);
+  assert.match(facts, /Sereno queda fuera de combate/);
+  assert.match(facts, /El combate termina: el grupo vence/);
+
+  const talk = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "banter" });
+  assert.equal(talk.results[0].rejection?.code, "invalid_target");
+  const again = play("bea", { kind: "attack", targetId: "guard" });
+  assert.equal(again.results[0].rejection?.code, "invalid_target");
+  const onward = play("ana", { kind: "travel", routeId: "fight" });
+  assert.equal(onward.results[0].status, "applied", JSON.stringify(onward.results[0].rejection));
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+});
+
+test("Inspiración spent on an attack grants Ventaja once through the sourced act", (t) => {
+  const { state, play, combat, rules } = combatTable(t, 30);
+  play("ana", { kind: "check", checkId: "force_door" });
+  assert.equal(inspirationBalance(state(), "ana"), 1);
+
+  play("bea", { kind: "attack", targetId: "guard" });
+  while (combat()?.actor !== "ana") play(combat()!.actor!, { kind: "defend" });
+  const inspired = play("ana", { kind: "attack", targetId: "guard", inspiration: true });
+  assert.equal(inspired.results[0].status, "applied", JSON.stringify(inspired.results[0].rejection));
+  const attack = rules("act").find(({ payload }) => payload.inspiration);
+  assert.equal(attack?.payload.args.actorId, "ana");
+  assert.equal((attack?.payload.outcome as { attack: { roll: { mode: string } } }).attack.roll.mode, "ventaja");
+  assert.equal(inspirationBalance(state(), "ana"), 0);
+});
+
+test("Defend makes the next enemy attack roll with Desventaja, and a non-engine primary action still ends the turn", (t) => {
+  const { store, ctx, play, combat, rules } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), hp: 40, maxHp: 40 } }, { ...ctx, actor: "setup" });
+  }
+  play("bea", { kind: "attack", targetId: "guard" });
+  const hero = combat()!.actor!;
+  const defended = play(hero, { kind: "defend" });
+  assert.equal(defended.results[0].status, "applied", JSON.stringify(defended.results[0].rejection));
+  const dodge = rules("dodge");
+  assert.equal(dodge.length, 1);
+
+  const lighter = combat()!.actor!;
+  const lit = play(lighter, { kind: "interact", featureId: "lantern", transitionId: "light" });
+  assert.equal(lit.results[0].status, "applied", JSON.stringify(lit.results[0].rejection));
+  const strikes = rules("act").filter(({ seq, payload }) => seq > dodge[0].seq && payload.args.actorId === "guard");
+  assert.ok(strikes.length > 0, "the turn passes to the enemy after the lantern is lit");
+  assert.equal(strikes[0].payload.args.targetId, hero);
+  assert.equal((strikes[0].payload.outcome as { attack: { roll: { mode: string } } }).attack.roll.mode, "desventaja");
+  assert.notEqual(combat()?.actor, lighter, "the turn passes after the hero spends their action");
+  const helper = combat()!.actor!;
+  const help = play(helper, { kind: "help", helpedPlayerId: helper === "ana" ? "bea" : "ana", participation: "Cubro su flanco" });
+  assert.equal(help.results[0].rejection?.code, "combat_restriction");
+  assert.equal(combat()?.actor, helper, "a Help with no Huir to back keeps the hero's turn");
+});
+
+test("an action taken in exploration does not cost the hero their first combat turn", (t) => {
+  const { store, ctx, combat } = combatTable(t);
+  executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Enciendo el farol." }, { seat: "bea", text: "Ataco al Sereno." }],
+    intents: [
+      { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+      { id: "strike", kind: "attack", actor: "bea", span: "Ataco al Sereno", targetId: "guard" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(combat()?.order.map(({ id }) => id), ["guard", "ana", "bea"]);
+  assert.equal(combat()?.actor, "ana");
+});
+
+test("an action the first hero takes after the plan opened combat spends their opening turn", (t) => {
+  const { store, ctx, combat } = combatTable(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "bea", text: "Ataco al Sereno." }, { seat: "ana", text: "Enciendo el farol." }],
+    intents: [
+      { id: "strike", kind: "attack", actor: "bea", span: "Ataco al Sereno", targetId: "guard" },
+      { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[1].status, "applied", JSON.stringify(execution.results[1].rejection));
+  assert.deepEqual(combat()?.order.map(({ id }) => id), ["guard", "ana", "bea"]);
+  assert.equal(combat()?.actor, "bea");
+});
+
+test("Huir ends the fight hero by hero with no XP while the NPC keeps its state", (t) => {
+  const { state, play, combat, store, ctx } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), hp: 40, maxHp: 40 } }, { ...ctx, actor: "setup" });
+  }
+  play("bea", { kind: "attack", targetId: "guard" });
+  const guard = () => state().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard");
+  const wounded = guard()?.hp;
+  assert.ok(combat() && wounded !== undefined);
+  for (let i = 0; combat() && i < 20; i++) {
+    const fled = play(combat()!.actor!, { kind: "flee", exitId: "enter_travel" });
+    assert.notEqual(fled.results[0].status, "rejected", JSON.stringify(fled.results[0].rejection));
+  }
+  assert.equal(combat(), undefined);
+  assert.ok(store.read().some(({ type }) => type === "combat_fled"));
+  assert.equal(store.read().some(({ type }) => type === "xp_granted" || type === "combat_ended"), false);
+  assert.equal(guard()?.hp, wounded);
+  assert.equal(projectScene(state(), ctx.sessionId)?.npcs.get("guard")?.disposition, "neutral");
+});
+
+async function hostedFight(t: TestContext, { timeoutMs, idle }: { timeoutMs: number; idle?: number }) {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-combat-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const model: DmModel = {
+    async generate(_system, messages, tools): Promise<Reply> {
+      if (!tools.some((tool) => tool.name === "submit_turn_plan")) return { text: "El acero choca en el patio.", calls: [] };
+      const user = messages.filter((m): m is { role: "user"; text: string } => m.role === "user").at(-1)!;
+      const { inputs } = JSON.parse(user.text) as { inputs: { seat: string }[] };
+      return {
+        text: "",
+        calls: [{
+          id: "plan", name: "submit_turn_plan",
+          args: { intents: inputs.map(({ seat }, i) => ({ id: `a${i}`, kind: "attack", actor: seat, span: "ataco al Sereno", targetId: "guard" })) },
+        }],
+      };
+    },
+  };
+  const hostToken = "combat-host";
+  const srv = createGameServer(model, {
+    audit: () => {}, dataDir: dir, seed: 7, timeoutMs, hostToken, manualRolls: false, kitCampaign: sluiceKit(12),
+  });
+  await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => { await srv.close(); });
+  const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
+  const req = async (path: string, token: string, body?: unknown) => {
+    const res = await fetch(`${base}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return { status: res.status, body: await res.json() as Record<string, any> };
+  };
+
+  const game = await req("/games", hostToken, { size: 2, runtime: 2 });
+  const gameId = String(game.body.gameId);
+  const tokens = await Promise.all([["Ana", "guerrero"], ["Bea", "asesino"]].map(async ([name, job]) =>
+    String((await req(`/games/${gameId}/join`, "", { name, job, gender: "femenino" })).body.token)));
+
+  let fought = false;
+  let sheets: { xp: number }[] = [];
+  for (let poll = 0; poll < 400; poll++) {
+    const states = await Promise.all(tokens.map((token) => req(`/games/${gameId}?after=0`, token)));
+    fought ||= states[0].body.combat.monsters.length > 0;
+    sheets = states.map(({ body }) => body.panels.sheet);
+    if (fought && states[0].body.combat.monsters.length === 0 && states[0].body.phase === "waiting") break;
+    for (const [i, { body }] of states.entries()) {
+      const seat = body.party[i].id;
+      if (i !== idle && body.phase === "waiting" && body.eligible.includes(seat) && !body.submitted.includes(seat)) {
+        await req(`/games/${gameId}/messages`, tokens[i], { kind: "action", turn: body.turn, inputId: `t${body.turn}`, text: "ataco al Sereno" });
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(fought, "the declared attack starts combat");
+  const narration = ((await req(`/games/${gameId}?after=0`, tokens[0])).body.narration as { text: string }[]).map(({ text }) => text);
+  return { sheets, narration };
+}
+
+test("a hosted runtime 2 table fights a declared attack to victory through the endpoint", async (t) => {
+  const { sheets, narration } = await hostedFight(t, { timeoutMs: 30_000 });
+  assert.deepEqual(sheets.map(({ xp }) => xp), [25, 25]);
+  assert.ok(narration.some((text) => /Comienza el combate/.test(text) || /acero/.test(text)));
+});
+
+test("a hosted runtime 2 combat turn that times out hands the turn on and narrates the enemy's turn", async (t) => {
+  const { narration } = await hostedFight(t, { timeoutMs: 300, idle: 1 });
+  const timedOut = narration.indexOf("Se agotó el tiempo de este turno.");
+  assert.ok(timedOut > 0);
+  assert.match(narration[timedOut + 1], /Sereno usa Golpe contra/);
 });

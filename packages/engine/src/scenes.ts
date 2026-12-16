@@ -87,6 +87,9 @@ function reachableExits(world: SceneWorld, visits: readonly Visit[], sceneId: st
   return world.topology.routes.filter((route) => route.from === sceneId && route.requires.every((id) => used.has(id)));
 }
 
+/** Disposition of a kit NPC the session's party beat in a fight; it opens that NPC's combat routes. */
+export const DEFEATED_DISPOSITION = "defeated";
+
 /** Why this session cannot take an authored route yet, or undefined once its method's condition is met in canon. */
 export function routeBlocker(world: SceneWorld, sessionId: string, route: Route): string | undefined {
   switch (route.method) {
@@ -107,8 +110,11 @@ export function routeBlocker(world: SceneWorld, sessionId: string, route: Route)
     case "fail_forward":
       return [...world.scenes.get(route.from)?.clocks.values() ?? []].some(({ filledBy }) => filledBy)
         ? undefined : `no clock in ${route.from} is full`;
-    case "combat":
-      return `${route.npcId} is not defeated`;
+    case "combat": {
+      const npc = world.npcs.get(route.npcId);
+      return npc?.disposition === DEFEATED_DISPOSITION && npc.changedBy?.sessionId === sessionId
+        ? undefined : `${route.npcId} is not defeated`;
+    }
   }
 }
 
