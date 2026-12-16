@@ -31,7 +31,7 @@ export type SceneOutcome = {
   beats: OutcomeBeat[];
   motifs: { id: string; text: string }[];
   recentImagery: string[];
-  callbacks: { ref: string; fact: string }[];
+  callbacks: Pick<OutcomeBeat, "ref" | "fact" | "settled">[];
   invitation: { question: string; choices: string[] } | null;
 };
 export type Narration = { text: string; motifIds: string[]; fallback: boolean };
@@ -292,7 +292,7 @@ function callbackCandidates(events: readonly CanonEvent[], state: Projection, se
     if (!told || (event.type === "rule_resolved" && !told.fact.includes("Descubren"))) return [];
     const payload = event.payload as { sceneId?: string; npcId?: string };
     const relevance = Number(payload.npcId !== undefined && present.has(payload.npcId)) + Number(payload.sceneId === scene?.id);
-    return [{ ref, fact: told.fact, seq: event.seq, relevance }];
+    return [{ ref, fact: told.fact, ...(told.settled && { settled: told.settled }), seq: event.seq, relevance }];
   }).sort((a, b) => b.relevance - a.relevance || b.seq - a.seq);
 }
 
@@ -407,7 +407,7 @@ export function buildSceneOutcome(params: {
     beats,
     ...offerMotifs(state, scene?.regionId, delivered),
     callbacks: callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
-      .slice(0, OFFERED_CALLBACKS).map(({ ref, fact }) => ({ ref, fact })),
+      .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
     invitation: execution.pendingRoll ? null : departureInvitation(execution, state, nameOf) ?? invitationFor(state, sessionId),
   };
 }
@@ -484,20 +484,27 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
   if (new Set(got).size !== got.length) problems.push("Cada resultado se cuenta una sola vez");
   if (!missing.length && !unknown.length && got.join() !== expected.join()) problems.push(`El orden debe ser ${expected.join(", ")}`);
   const unsupported = (text: string, allowed: readonly number[]) => numbersIn(text).filter((n) => !allowed.includes(n));
+  const checkSettledText = ({ ref, fact, settled }: SceneOutcome["callbacks"][number], text: string) => {
+    if (settled && text !== fact) problems.push(`${ref}: copiá el fact del trato sellado literalmente, sin volver a ofrecerlo ni cambiar sus términos`);
+  };
   for (const { ref, text } of draft.beats) {
     const beat = outcome.beats.find((candidate) => candidate.ref === ref);
     if (!beat) continue;
     const invented = unsupported(text, beat.numbers);
     if (invented.length) problems.push(`${ref}: números no confirmados (${invented.join(", ")})`);
     if (beat.kind === "utterance" && !dialogueMark.test(text)) problems.push(`${ref}: falta la réplica de ${beat.npc?.name} entre «»`);
-    if (beat.settled && text !== beat.fact) problems.push(`${ref}: copiá el fact del trato sellado literalmente, sin volver a ofrecerlo ni cambiar sus términos`);
+    checkSettledText(beat, text);
     if (beat.kind !== "utterance" && dialogueMark.test(text)) problems.push(`${ref}: diálogo que no figura en el outcome`);
   }
   if (draft.ambience && !outcome.motifs.some(({ id }) => id === draft.ambience!.motifId)) problems.push(`Motivo no ofrecido: ${draft.ambience.motifId}`);
-  if (draft.callback && !outcome.callbacks.some(({ ref }) => ref === draft.callback!.ref)) problems.push(`Callback no ofrecido: ${draft.callback.ref}`);
+  const callback = draft.callback && outcome.callbacks.find(({ ref }) => ref === draft.callback!.ref);
+  if (draft.callback) {
+    if (callback) checkSettledText(callback, draft.callback.text);
+    else problems.push(`Callback no ofrecido: ${draft.callback.ref}`);
+  }
   if (draft.invitation && !outcome.invitation) problems.push("No invites a actuar: no hay decisión abierta");
   for (const [label, text] of [["ambience", draft.ambience?.text], ["callback", draft.callback?.text], ["invitation", draft.invitation]] as const) {
-    if (text && numbersIn(text).length) problems.push(`${label}: sin cifras fuera de los resultados`);
+    if (text && !(label === "callback" && callback?.settled) && numbersIn(text).length) problems.push(`${label}: sin cifras fuera de los resultados`);
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
   }
   const prose = [draft.ambience?.text, ...draft.beats.map(({ text }) => text), draft.callback?.text, draft.invitation].join(" ").toLowerCase();
@@ -513,11 +520,11 @@ Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregue
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
-- Si un beat trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
+- Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
 - Tiradas: si el fact trae «total contra CD», cantala como en una mesa en vivo: decí el número, si alcanza, y después qué cambió.
 - rejected: una sola oración en la ficción para todos los nombrados (ya vienen agrupados) y una de sus alternatives, sin asumir que la eligieron; nunca menciones reglas, pasos ni planes. pending: nombrá la tirada pendiente.
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
-- callback: una oración que recuerde uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null.
+- callback: recordá uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null. Si no trae settled, usá una sola oración.
 - invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices; si es null, null.
 Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 

@@ -274,6 +274,27 @@ test("delivered motifs and callbacks are not repeated, and callbacks recall earl
   assert.equal(third.outcome.invitation, null, "no prompt after a terminal scene");
 });
 
+test("callbacks cannot reopen a sealed deal or change its agreed price", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "guard")!.offers[0].cost = "Esperar 2 rondas";
+  const { store, ctx } = setup(t, campaign);
+  const deal = play(store, ctx, 1, [
+    { id: "d1", kind: "talk", actor: "ana", span: "Acepto el trato", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
+  ]);
+  const acknowledgment = play(store, ctx, 2, [
+    { id: "a1", kind: "talk", actor: "ana", span: "¿Sigue en pie el trato?", npcId: "guard", dialogueKind: "acknowledge", offerId: "proof" },
+  ]);
+  const { outcome } = play(store, ctx, 3, [firstTurn[0]]);
+  for (const earlier of [deal, acknowledgment]) {
+    const callback = outcome.callbacks.find(({ ref }) => ref === `callback:${earlier.outcome.beats[0].ref}`);
+    assert.ok(callback, "the earlier deal line is offered as a callback");
+    const draft = (text: string) => ({ ...goodDraft(outcome), callback: { ref: callback.ref, text } });
+    assert.match(checkNarration(outcome, draft("El Sereno dice que todavía no hay trato.")).join(" "), /trato sellado/);
+    assert.match(checkNarration(outcome, draft(callback.fact.replace("Esperar 2 rondas", "Entregar la espada"))).join(" "), /trato sellado/);
+    assert.deepEqual(checkNarration(outcome, draft(callback.fact)), [], "the exact callback keeps its canon number");
+  }
+});
+
 test("session recap names the scene, the last committed choices and the open question", (t) => {
   const { store, ctx } = setup(t);
   play(store, ctx, 1, firstTurn);
