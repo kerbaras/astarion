@@ -105,7 +105,8 @@ function applyEffects(
   const base = { ...scope, rng: [] };
   const location = { sceneId: binding.sceneId, cause: { sourceId: binding.checkId } };
   const applied: Edge[] = [];
-  for (const effect of effects) {
+  let skippedClocks = 0;
+  for (let effect of effects) {
     let event: SceneEvent;
     switch (effect.type) {
       case "feature": {
@@ -116,7 +117,17 @@ function applyEffects(
         break;
       }
       case "clock": {
-        const { clockId, amount } = effect;
+        const { clockId } = effect;
+        const clock = scene.clocks.get(clockId);
+        if (satisfiedSideEffects && clock) {
+          const amount = Math.min(effect.amount, clock.segments - clock.progress);
+          if (amount === 0) {
+            skippedClocks++;
+            continue;
+          }
+          effect = { ...effect, amount };
+        }
+        const { amount } = effect;
         event = { ...base, type: "clock_advanced", payload: { ...location, clockId, amount } };
         break;
       }
@@ -142,6 +153,7 @@ function applyEffects(
   return {
     effects: applied,
     skipped: effects.length - applied.length,
+    skippedClocks,
     complicationIds: scene.consequences.slice(start).map(({ id }) => id),
   };
 }
@@ -202,7 +214,7 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   };
   const success = prepare(onSuccess);
   const failure = prepare(onFailure);
-  if (!success.effects.length || !failure.effects.length || isDeepStrictEqual(success.world, failure.world)) {
+  if (!success.effects.length || (!failure.effects.length && !failure.skippedClocks) || isDeepStrictEqual(success.world, failure.world)) {
     throw new Error("Check has no meaningful stakes");
   }
   const nat20 = prepare([...onSuccess, ...natural20]);

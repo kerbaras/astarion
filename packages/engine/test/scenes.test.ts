@@ -62,10 +62,13 @@ function kit(): CampaignPackageV2 {
   };
 }
 
-function stakesFixture(t: TestContext, dc = 30, sideEffect?: "success" | "failure" | "natural20" | "success_and_natural20") {
+function stakesFixture(t: TestContext, dc = 30,
+  options?: "success" | "failure" | "natural20" | "success_and_natural20" | { segments: number; failureAmount: number }) {
+  const sideEffect = typeof options === "string" ? options : undefined;
+  const pressure = typeof options === "object" ? options : undefined;
   const door = { type: "feature", featureId: "door" };
   const release = { type: "feature", featureId: "brace", transitionId: "release" };
-  const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
+  const clock = { type: "clock", clockId: "alarm", amount: 1 };
   const authored = kit();
   const yard = authored.kit.topologies[0].scenes[0];
   yard.features[0].transitions!.push({
@@ -75,16 +78,23 @@ function stakesFixture(t: TestContext, dc = 30, sideEffect?: "success" | "failur
     id: "brace", name: "Brace", initialState: "set", states: ["set", "loose"],
     transitions: [{ id: "release", from: "set", to: "loose", action: "Release the brace" }],
   });
+  if (pressure) {
+    yard.clocks![0].segments = pressure.segments;
+    yard.pressureMoves = [
+      { id: "footsteps", kind: "advance_clock", clockId: "alarm" },
+      { id: "approach", kind: "advance_clock", clockId: "alarm" },
+    ];
+  }
   Object.assign(yard, {
     checks: [{
       id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
       help: "I brace the door",
       success: [{ ...door, transitionId: "force" },
         ...(sideEffect === "success" || sideEffect === "success_and_natural20" ? [release] : [])],
-      failure: sideEffect === "failure" ? [release] : failure,
+      failure: sideEffect === "failure" ? [release] : [{ ...clock, amount: pressure?.failureAmount ?? 1 }],
       natural20: sideEffect === "natural20" || sideEffect === "success_and_natural20" ? [release]
         : [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
-      natural1: failure,
+      natural1: [clock],
     }],
   });
   const log = new SqliteCanonLog(":memory:");
@@ -242,6 +252,33 @@ test("natural 1 commits both the failure and its authorized complication", (t) =
   assert.equal(scene().clocks.get("alarm")?.progress, 2);
   assert.equal(scene().consequences[0]?.triggeredBy.seq, resolved.seq);
 });
+
+for (const scenario of [
+  { name: "a full clock leaves the success branch playable", segments: 2, failureAmount: 1, dc: 10, die: 12 },
+  { name: "a near-full clock clamps only the overflowing failure effects", segments: 3, failureAmount: 2, dc: 30, die: 1 },
+]) {
+  test(`Director pressure: ${scenario.name}`, (t) => {
+    const { log, record, scene, check, reply } = stakesFixture(t, scenario.dc, scenario);
+    for (let turn = 1; turn <= 4; turn++) {
+      const event = record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+        seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+      assert.equal(event.rng.length, turn % 2 === 0 ? 1 : 0);
+    }
+    assert.equal(scene().clocks.get("alarm")?.progress, 2);
+    const priorFill = scene().clocks.get("alarm")?.filledBy?.seq;
+    const resolved = reply(check(), [scenario.die]);
+    assert.equal(resolved.type, "rule_resolved");
+    const passed = scenario.die > 1;
+    assert.equal(scene().features.get("door")?.state, passed ? "forced" : "locked");
+    assert.deepEqual((resolved.payload.outcome as { effects: unknown[] }).effects, passed
+      ? [{ type: "feature", featureId: "door", transitionId: "force" }]
+      : [{ type: "clock", clockId: "alarm", amount: 1 }]);
+    assert.equal(scene().clocks.get("alarm")?.progress, scenario.segments);
+    assert.equal(scene().consequences.length, 1);
+    assert.equal(scene().consequences[0]?.triggeredBy.seq, priorFill ?? resolved.seq);
+    assert.deepEqual(replay(log.read(), "pinned"), log.project());
+  });
+}
 
 test("unbound or impossible checks are rejected without offering dice", (t) => {
   const { log, record, check } = stakesFixture(t);
