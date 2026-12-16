@@ -1898,6 +1898,19 @@ test("a status report keeps the grounded mana and the location but not contradic
   assert.deepEqual(log.read(), events);
 });
 
+test("a mana report preserves a separate numeric answer about advantage", async () => {
+  using log = queenAtRange();
+  const events = log.read();
+  const brain = new Script([
+    call("report_status", { heroId: "ana", fields: ["mp"] }),
+    say("con ventaja tirás 2 dados."),
+  ]);
+  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná tengo y cuántos dados tiro con ventaja?" });
+  assert.match(narration, /Tenés 2 de 2 puntos de maná\. Con ventaja tirás 2 dados\./u);
+  assert.deepEqual(log.read(), events);
+});
+
 test("a status report in the same batch reads health at its position relative to a rest", async () => {
   for (const restFirst of [true, false]) {
     using log = guerrerosAtTheQueen(5);

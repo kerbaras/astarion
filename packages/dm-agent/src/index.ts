@@ -18,7 +18,7 @@ import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { parseRollAnswer, rollInstructions } from "./roll-input.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
-import { renderStatus, statusReportSchema } from "./status-answers.js";
+import { filterReportedValues, renderStatus, statusReportSchema } from "./status-answers.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
 
@@ -158,12 +158,6 @@ function withoutTurnPrompts(text: string) {
     .replace(/(?:^|(?<=[.!?])\s+)[^.!?]*\?/gu, "")
     .replace(directTurnHandoff, "")
     .replace(/(?:^|(?<=[.!?])\s+)es el turno de\b[^.!?]*[.!]?/giu, "").trim();
-}
-
-function proseWithoutNumbers(text: string) {
-  const sentences = text.split(/(?<=[.!?…])\s+|\n+/u);
-  const prose = sentences.filter((sentence) => !/\p{N}/u.test(sentence.replace(/\[\[[a-z][a-z0-9_-]*\]\]/gu, "")));
-  return prose.length === sentences.length ? text : prose.join(" ");
 }
 
 function combatNarratorProse(text: string, addressedHero: boolean) {
@@ -687,6 +681,12 @@ export class DmAgent {
     let monsterAttackAttempted = false;
     let lookedUpCanon = false;
     let proposedAction = false;
+    const reportedResources = new Map<string, Set<"hp" | "mp">>();
+    const recordReportedResource = (id: string, field: "hp" | "mp") => {
+      const fields = reportedResources.get(id) ?? new Set();
+      fields.add(field);
+      reportedResources.set(id, fields);
+    };
     const statusOnly = (draft?: string) => reports.size > 0 && !proposedAction && !openingResultsReady
       && (!actions || (!draft?.trim() && actingPlayers.every((id) => reports.has(id))));
     const reportStatus = (call: ToolCall) => observeTool(call, (): ToolResult => {
@@ -704,7 +704,11 @@ export class DmAgent {
         return { ok: false, error: "Solo podés consultar por el héroe que hizo la pregunta en esta ronda." };
       }
       const answers = reports.get(heroId) ?? new Set<string>();
-      answers.add(renderStatus({ hero, combat, items, itemDefinitions: this.campaign.rules.items }, parsed.data, Boolean(actions)));
+      const rendered = renderStatus({ hero, combat, items, itemDefinitions: this.campaign.rules.items }, parsed.data, Boolean(actions));
+      answers.add(rendered.text);
+      if (rendered.hp) recordReportedResource(heroId, "hp");
+      if (rendered.mp) recordReportedResource(heroId, "mp");
+      if (rendered.enemyHpId) recordReportedResource(rendered.enemyHpId, "hp");
       reports.set(heroId, answers);
       return { ok: true, value: "La mesa ya entrega la respuesta registrada. No la narres. Si también hay una acción declarada, resolvela." };
     });
@@ -889,7 +893,7 @@ export class DmAgent {
       ? new Set([...sharedActors].filter((id) => !openingRefusals.has(id) || hasOtherOutcome(id))) : sharedActors;
     const rejections = new Map<string, string>();
     const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
-      if (reports.size) text = proseWithoutNumbers(text);
+      if (reportedResources.size) text = filterReportedValues(text, reportedResources, addressedHeroId);
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
       if (d20 && (!narratesCombat() || opening) && announcesCombatOpening(draft)) {
         return { error: opening
