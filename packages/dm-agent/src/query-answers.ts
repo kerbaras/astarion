@@ -116,11 +116,11 @@ function rulesAnswers(question: string): string[] {
   }
   if (asks(dying)) {
     answers.push(`A 0 puntos de vida quedás Caído: al empezar cada turno tirás un d20 y con ${DEATH_SAVE_DC} o más sumás un éxito. `
-      + "Tres éxitos te estabilizan y tres fallos son la muerte; cualquier curación o una prueba de Medicina te levanta con 1 PV.");
+      + "Tres éxitos te estabilizan y tres fallos son la muerte; cualquier curación te vuelve a poner de pie.");
   }
   if (asks(experience)) {
-    answers.push("Ganás experiencia al vencer o burlar monstruos y al cumplir hitos de la historia. "
-      + `Subís a nivel 2 con ${XP_THRESHOLDS[1]} XP, a nivel 3 con ${XP_THRESHOLDS[2]} y a nivel 4 con ${XP_THRESHOLDS[3]}.`);
+    answers.push("Ganás experiencia al vencer monstruos en combate. "
+      + `Los umbrales de nivel son ${XP_THRESHOLDS[1]} XP para el 2, ${XP_THRESHOLDS[2]} para el 3 y ${XP_THRESHOLDS[3]} para el 4.`);
   }
   return answers;
 }
