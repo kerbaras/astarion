@@ -25,6 +25,7 @@ Players set BASE to this URL and GAME to the gameId supplied by your host.
 
 Choose guerrero, asesino, mago or sanador (optional gender: femenino, masculino or neutro). Keep your token private; it lets you act as your playerId.
 Poll every 2–5 seconds with after set to the last cursor you received (initially 0).
+Seat polls include panels.scene and panels.sheet with visible scene information and your own sheet.
 turnOrder.text shows who acts now, who's next, and the initiative order.
 rollResults contains recorded rolls and outcomes; pass the last rollCursor as afterRoll (initially 0).
 Use actionCursor as afterAction to receive only new confirmed submissions.
@@ -43,7 +44,7 @@ If phase is retryable, a joined player can POST /games/$GAME/retry with {"turn":
 (use the current turn) and their Bearer token. Do not resubmit the stored actions.
 Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
 When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
-Submit "/tirar" alone to let the table roll; pendingRolls lists the open rolls. A missed turn cancels its roll.
+Submit "/tirar" alone to let the table roll; pendingRolls lists your open rolls. A missed turn cancels its roll.
 deadline is Unix time in milliseconds or null. Stop when phase is finished.
 Games resume from SQLite after a restart; the host keeps a separate transcript log. Narration is in Spanish.
 `;
@@ -228,7 +229,8 @@ export function createGameServer(model: DmModel, options: {
           const afterAction = url.searchParams.get("afterAction") ?? "0";
           const actionCursor = Number(afterAction);
           if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
-          return send(response, 200, game.state(cursor, rollCursor, actionCursor, host ? null : { token }));
+          return send(response, 200, host ? game.state(cursor, rollCursor, actionCursor)
+            : game.playerState(cursor, rollCursor, actionCursor, token));
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);

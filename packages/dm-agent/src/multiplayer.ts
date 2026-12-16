@@ -8,6 +8,7 @@ import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
+import { playerScene, playerSheet } from "./player-panels.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
 import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
@@ -40,6 +41,7 @@ export class GameError extends Error {
 export type Audit = (event: Record<string, unknown>) => void;
 type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
+type TableView = ReturnType<typeof d20Canon>;
 type Recovery = { digest: string; expires: number };
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean };
 type Checkpoint = {
@@ -241,11 +243,8 @@ export class MultiplayerGame {
     return { phase: this.#phase };
   }
 
-  state(cursor: number, afterRoll: number, afterAction: number, seatAuth: { token: string | undefined } | null) {
-    const events = this.#events();
-    const state = replay(events);
-    const view = this.#view(events, state);
-    if (seatAuth) this.#seat(seatAuth.token, view.party);
+  #pollState(cursor: number, afterRoll: number, afterAction: number, state: ReturnType<typeof replay>,
+    view: TableView, events: ReturnType<SqliteCanonLog["read"]>) {
     const now = Date.now();
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
@@ -256,12 +255,40 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      ...view, cursor: this.#entries.length, narration: this.#entries.slice(cursor),
+      cursor: this.#entries.length, narration: this.#entries.slice(cursor),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
-      exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
-        : explorationText(explorationContext(this.#dm.campaign, state, this.id, true)),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
+    };
+  }
+
+  state(cursor: number, afterRoll: number, afterAction: number) {
+    const events = this.#events();
+    const state = replay(events);
+    const view = this.#view(events, state);
+    return {
+      ...this.#pollState(cursor, afterRoll, afterAction, state, view, events), ...view,
+      exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
+        : explorationText(explorationContext(this.#dm.campaign, state, this.id, true)),
+    };
+  }
+
+  playerState(cursor: number, afterRoll: number, afterAction: number, token: string | undefined) {
+    const events = this.#events();
+    const state = replay(events);
+    const view = this.#view(events, state);
+    const player = this.#seat(token, view.party);
+    const { active, currentActor, monsters, initiative } = view.combat;
+    return {
+      ...this.#pollState(cursor, afterRoll, afterAction, state, view, events),
+      party: view.party.map(({ id, name }) => ({ id, name })),
+      combat: { currentActor, monsters: active
+        ? monsters.filter(({ id }) => initiative.includes(id)).map(({ id, name }) => ({ id, name })) : [] },
+      pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
+      panels: {
+        scene: this.#phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm.campaign),
+        sheet: playerSheet(player),
+      },
     };
   }
 
