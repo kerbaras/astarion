@@ -45,6 +45,13 @@ export function useVoice(voice: VoiceChannel | undefined) {
     await voice.setMicrophone(false).catch(() => undefined);
   }, [voice]);
 
+  // A backgrounded tab can miss the key or pointer release; never leave the mic open behind it.
+  useEffect(() => {
+    const onHide = () => document.hidden && void release();
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [release]);
+
   const unlockAudio = useCallback(() => voice?.startAudio().catch(() => undefined), [voice]);
 
   return {
