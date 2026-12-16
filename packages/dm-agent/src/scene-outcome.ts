@@ -1202,9 +1202,6 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       && !/\bel cuerpo\b[^.!?]{0,25}\bno (?:le )?responde\b/iu.test(beat.fact)) {
       problems.push(`${ref}: no describas parálisis ni «el cuerpo no responde» para un rechazo de turno o acción`);
     }
-    if (beat.notMoved?.length && GROUP_ARRIVAL.test(text)) {
-      problems.push(`${ref}: no uses «el grupo» ni «todos» al llegar cuando ${listed(beat.notMoved)} ${beat.notMoved.length > 1 ? "no se movieron" : "no se movió"}`);
-    }
   }
   if (draft.ambience && !outcome.motifs.some(({ id }) => id === draft.ambience!.motifId)) problems.push(`Motivo no ofrecido: ${draft.ambience.motifId}`);
   const callback = draft.callback && outcome.callbacks.find(({ ref }) => ref === draft.callback!.ref);
@@ -1234,6 +1231,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (/\bla (?:escena|atenci[oó]n) se vuelve hacia\b/iu.test(text)) problems.push("Evitá la muletilla mecánica «La atención/escena se vuelve hacia…»");
   }
   const notMoved = [...new Set(outcome.beats.flatMap((beat) => beat.notMoved ?? []))];
+  if (notMoved.length && allTexts.some((text) => GROUP_ARRIVAL.test(text))) {
+    problems.push(`No uses «el grupo» ni «todos» al llegar cuando ${listed(notMoved)} ${notMoved.length > 1 ? "no se movieron" : "no se movió"}`);
+  }
   for (const name of notMoved) {
     if (allTexts.some((text) => creditsUnmovedHero(text, name))) {
       problems.push(`${name} no se movió en esta escena: no lo acredites al llegar o viajar`);

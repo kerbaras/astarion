@@ -3252,14 +3252,17 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
     assert.notEqual(checkNarration(back.outcome, bad).length, 0, badText);
   }
 
-  // Another beat on the same turn crediting Ivo with returning must also fail.
+  // Another beat on the same turn crediting Ivo with returning or claiming "Todos entran" must also fail.
   const reactionIndex = back.outcome.beats.findIndex(({ fact }) => fact.includes("Reina Druida"));
   assert.ok(reactionIndex >= 0);
-  const badReaction = {
-    ...base,
-    beats: base.beats.map((b, i) => i === reactionIndex
-      ? { ...b, text: `${back.outcome.beats[reactionIndex].fact} Reina Druida ve volver a Mara e Ivo.` }
-      : b),
-  };
-  assert.notEqual(checkNarration(back.outcome, badReaction).length, 0);
+  for (const badReactionText of [
+    `${back.outcome.beats[reactionIndex].fact} Reina Druida ve volver a Mara e Ivo.`,
+    `${back.outcome.beats[reactionIndex].fact} Todos entran bajo el arco.`,
+  ]) {
+    const badReaction = {
+      ...base,
+      beats: base.beats.map((b, i) => i === reactionIndex ? { ...b, text: badReactionText } : b),
+    };
+    assert.notEqual(checkNarration(back.outcome, badReaction).length, 0, badReactionText);
+  }
 });
