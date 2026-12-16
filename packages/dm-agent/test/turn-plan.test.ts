@@ -1550,6 +1550,23 @@ test("checking Mara's breathing reports her condition without suggesting dodge o
   assert.match(results[0].summary ?? "", /Mara.*inconsciente/);
 });
 
+test("a rescued ally can be checked after the party travels to safety", (t) => {
+  const { store, ctx, play, state } = positionedCombat(t, { engaged: false });
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Mara"), hp: 0, caido: true,
+  } }, ctx);
+  play("ana", { kind: "flee", exitId: "enter_travel", carryId: "bea" }, "Cargo a Mara y huyo");
+  assert.ok(state().sessions.get(ctx.sessionId)?.escapePositions?.has("bea"));
+  const beforeTravel = play("ana", { kind: "check_condition", targetId: "bea" });
+  assert.equal(beforeTravel.results[0].rejection?.code, "invalid_target");
+  const travel = play("ana", { kind: "travel", routeId: "enter_travel" }, "Entro a la sala con Mara");
+  assert.equal(travel.results[0].status, "applied");
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  const { results: [check] } = play("ana", { kind: "check_condition", targetId: "bea" }, "Le reviso la respiración a Mara");
+  assert.equal(check.status, "applied", JSON.stringify(check.rejection));
+  assert.match(check.summary ?? "", /Mara.*inconsciente/);
+});
+
 test("retreating beside an ally at Cerca breaks an existing melee engagement without Huir", (t) => {
   const { play, fight, combat } = positionedCombat(t);
   const execution = play("ana", { kind: "move_local", moveAction: "disengage", targetId: "bea" }, "Retrocedo junto a Bea");
