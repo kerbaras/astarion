@@ -6,7 +6,7 @@ import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import type { DmModel, Message, Reply } from "./model.js";
 import { withModelRole } from "./observability.js";
-import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
@@ -63,7 +63,14 @@ const eventBeat = (fact: string, extra: Partial<OutcomeBeat> = {}) => ({
 function names(state: Projection, sessionId: string) {
   const sheets = projectCharacterSheets(state);
   const monsters = state.sceneWorld?.actions.get(sessionId)?.monsters;
-  return (id: string) => sheets.get(id)?.name ?? monsters?.get(id)?.name ?? state.sceneWorld?.npcs.get(id)?.name ?? id;
+  let knowledge: ReturnType<typeof tableKnowledge> | undefined;
+  return (id: string) => {
+    const hero = sheets.get(id);
+    if (hero) return hero.name;
+    const npc = state.sceneWorld?.npcs.get(id);
+    const name = monsters?.get(id)?.name ?? npc?.name ?? id;
+    return npc ? (knowledge ??= tableKnowledge(state, sessionId)).npcNameForText(id, name) : name;
+  };
 }
 
 const MECHANICAL_NUMBERS = new Set(["faces", "rolls", "kept", "total", "dc", "targetDef", "damage", "amount", "mpSpent"]);
@@ -130,8 +137,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "npc_utterance": {
       const npc = world?.npcs.get(event.payload.npcId);
       if (!npc) return undefined;
+      const label = nameOf(npc.id);
       const { gist, disclosures, recipients, response } = event.payload;
-      if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
+      if (!heardByAll(recipients)) return beat(`${label} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
       if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell" || response?.kind === "offer"
         || response?.kind === "known" || response?.kind === "identity"
         || response?.kind === "deal" || response?.kind === "acknowledge"
@@ -143,10 +151,10 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const handoffs = clue?.handoffs?.filter((entry) => entry.sessionId === sessionId);
         if (clue && handoffs?.some(({ fromId }) => fromId === npc.id) && handoffs.at(-1)?.toId !== npc.id) {
           const quote = clue.definition.fact;
-          const fact = `${npc.name}: «${quote}»`;
+          const fact = `${label}: «${quote}»`;
           return {
             kind: "utterance", fact, numbers: numbersIn(fact), quote, confirmedResult: fact,
-            npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice },
+            npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice },
             ...(facts.length && { disclosures: facts }),
           };
         }
@@ -158,19 +166,19 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const quote = (response.kind === "deal"
           ? offer?.seal ?? "Trato hecho."
           : "Seguimos como quedamos.") + (joined ? " Voy con ustedes." : "");
-        const fact = `${npc.name}: «${quote}»`;
+        const fact = `${label}: «${quote}»`;
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote,
           ...(response.kind === "deal" && { settled: true as const }),
-          npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice },
+          npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice },
         };
       }
-      const speaker = response?.kind === "offer" ? `${npc.name} propone un trato` : npc.name;
+      const speaker = response?.kind === "offer" ? `${label} propone un trato` : label;
       const price = response?.kind === "offer" ? npc.offers.find(({ id }) => id === response.offerId)?.cost : undefined;
       return {
         kind: "utterance", fact: `${speaker}: «${gist.trim()}»${price ? ` A cambio de: ${price}` : ""}`,
         numbers: numbersIn(`${gist} ${price ?? ""}`),
-        npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice }, quote: gist.trim(),
+        npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice }, quote: gist.trim(),
         ...(price && { price }),
         ...(facts.length && { disclosures: facts }),
       };
@@ -253,7 +261,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     }
     case "npc_disposition_changed": {
       const npc = world?.npcs.get(event.payload.npcId);
-      return npc && beat(event.payload.disposition === DEFEATED ? `${npc.name} queda fuera de combate` : `${npc.name} cambia de actitud`);
+      return npc && beat(event.payload.disposition === DEFEATED ? `${nameOf(npc.id)} queda fuera de combate` : `${nameOf(npc.id)} cambia de actitud`);
     }
     case "combat_ended":
       if (event.payload.reason === "party_won") return beat("El combate termina: el grupo vence");
@@ -365,7 +373,7 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
       }
       case "npc": {
         const npc = world?.npcs.get(edge.npcId);
-        return npc ? [eventBeat(`${npc.name} queda ${edge.disposition === DEFEATED ? "fuera de combate" : `en actitud ${edge.disposition}`}`)] : [];
+        return npc ? [eventBeat(`${nameOf(npc.id)} queda ${edge.disposition === DEFEATED ? "fuera de combate" : `en actitud ${edge.disposition}`}`)] : [];
       }
     }
   });
@@ -571,12 +579,13 @@ function withoutTruce(state: Projection, events: readonly CanonEvent[], sessionI
   return false;
 }
 
-function distrustBeat(state: Projection, npcId: string, returning: boolean) {
+function distrustBeat(state: Projection, sessionId: string, npcId: string, returning: boolean) {
   const npc = state.sceneWorld?.npcs.get(npcId);
   if (!npc) return undefined;
+  const label = names(state, sessionId)(npcId);
   const fact = returning
-    ? `${npc.name} los ve volver y se mantiene en guardia: se fueron sin tregua.`
-    : `${npc.name} les responde con recelo: después de la pelea siguen sin tregua.`;
+    ? `${label} los ve volver y se mantiene en guardia: se fueron sin tregua.`
+    : `${label} les responde con recelo: después de la pelea siguen sin tregua.`;
   return eventBeat(fact, { requiredText: fact });
 }
 
@@ -597,7 +606,7 @@ function tell(
       const scene = projectScene(stateAt(state, events, event.seq), sessionId);
       if (scene) for (const { id, disposition } of scene.npcs.values()) {
         if (disposition === DEFEATED || !withoutTruce(state, events, sessionId, scene.id, id, event.seq)) continue;
-        const reaction = distrustBeat(state, id, true);
+        const reaction = distrustBeat(state, sessionId, id, true);
         if (reaction) beats.push(reaction);
       }
     }
@@ -610,15 +619,16 @@ function tell(
           speakerSession === sessionId && sceneId === visit.sceneId && seq < event.seq && seq >= visit.entered.seq
           && (response?.kind === "offer" || response?.kind === "deal")
           && [...state.party.keys()].every((hero) => recipients.includes(hero)));
+        const label = names(state, sessionId)(id);
         const fact = wasNegotiating
-          ? `${npc.name} corta la negociación y se pone en guardia ante el ataque del grupo.`
-          : `${npc.name} se pone en guardia ante el ataque del grupo.`;
+          ? `${label} corta la negociación y se pone en guardia ante el ataque del grupo.`
+          : `${label} se pone en guardia ante el ataque del grupo.`;
         beats.push(eventBeat(fact, { requiredText: fact }));
       }
     }
     if (beat?.kind === "utterance" && event.type === "npc_utterance" && event.payload.response?.kind === "known"
       && withoutTruce(state, events, sessionId, event.payload.sceneId, event.payload.npcId, event.seq)) {
-      const reaction = distrustBeat(state, event.payload.npcId, false);
+      const reaction = distrustBeat(state, sessionId, event.payload.npcId, false);
       if (reaction) beats.unshift(reaction);
       if (beat.npc) beat.npc.voice += " Responde con recelo: no promete cooperación.";
     }
@@ -939,7 +949,7 @@ export function buildSceneOutcome(params: {
       if (previous?.type === "npc_utterance" && previous.payload.response?.kind === "known") {
         const { npcId, sceneId } = previous.payload;
         if (withoutTruce(state, events, sessionId, sceneId, npcId, execution.plan.sequence + 1)) {
-          const reaction = distrustBeat(state, npcId, false);
+          const reaction = distrustBeat(state, sessionId, npcId, false);
           if (reaction) beats.push({ ref: `${ref}:reaction`, ...reaction });
         }
         const fact = sentence(`${nameOf(previous.payload.npcId)} confirma: ${previous.payload.gist}`);
@@ -1330,8 +1340,12 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     }
   }
   const prose = allTexts.join(" ");
-  for (const name of withheld) if (mentionsTableTerm(prose, name)) problems.push(`Menciona a alguien que la mesa no conoce: ${name}`);
-  if (hidden.some((term) => mentionsTableTerm(prose, term))) problems.push("No menciones detalles que el grupo todavía no descubrió");
+  const heroNames = new Set(outcome.party.map((name) => name.toLowerCase()));
+  const terms = [...withheld, ...hidden, ...outcome.party];
+  const mentioned = new Set(terms.length ? [...prose.matchAll(tableTermPattern(terms))]
+    .map(([term]) => term.toLowerCase()).filter((term) => !heroNames.has(term)) : []);
+  for (const name of withheld) if (mentioned.has(name.toLowerCase())) problems.push(`Menciona a alguien que la mesa no conoce: ${name}`);
+  if (hidden.some((term) => mentioned.has(term.toLowerCase()))) problems.push("No menciones detalles que el grupo todavía no descubrió");
   return problems;
 }
 

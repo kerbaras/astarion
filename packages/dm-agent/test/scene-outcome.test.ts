@@ -157,6 +157,19 @@ const firstTurn: TurnPlanIntent[] = [
   { id: "x1", kind: "travel", actor: "ana", span: "Salto a la salida", routeId: "finish" },
 ];
 
+test("a hero sharing an undisclosed NPC's name keeps it in action narration", (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Sereno") }, ctx);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "move", kind: "move_local", actor: "ana", span: "Me acerco al centinela", targetId: "guard" },
+  ]);
+  const state = replay(store.read(), d20Ruleset);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /Sereno se acerca a centinela/iu);
+  assert.equal(text.match(/\bSereno\b/giu)?.length, 1);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome), withheldNames(state, ctx.sessionId)), []);
+});
+
 /** A draft that satisfies the outcome check, as a well-behaved narrator would write it. */
 function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" | "invitation">) {
   return {

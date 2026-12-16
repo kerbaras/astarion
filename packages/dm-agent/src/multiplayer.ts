@@ -485,8 +485,8 @@ export class MultiplayerGame {
   #pollState(cursor: number, afterRoll: number, afterAction: number, state: ReturnType<typeof replay>,
     view: TableView, events: ReturnType<SqliteCanonLog["read"]>, playerId?: string) {
     const now = Date.now();
-    const rolls = tableRollResults(events, afterRoll, this.id, view);
-    const knowledge = state.sceneWorld && rolls.length ? tableKnowledge(state, this.id) : undefined;
+    const knowledge = state.sceneWorld && afterRoll < (events.at(-1)?.seq ?? 0) ? tableKnowledge(state, this.id) : undefined;
+    const rolls = tableRollResults(events, afterRoll, this.id, view, knowledge?.npcNameForText);
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
       eligible: this.#phase === "waiting" ? this.#journal?.eligible ?? this.#eligible(view) : [],

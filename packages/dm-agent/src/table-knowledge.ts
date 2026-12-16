@@ -16,6 +16,10 @@ const phrase = (text: string) => new RegExp(
 );
 export const mentionsTableTerm = (text: string, term: string) => phrase(term).test(text);
 
+export function tableTermPattern(terms: readonly string[]) {
+  return new RegExp([...terms].sort((a, b) => b.length - a.length).map((term) => phrase(term).source).join("|"), "giu");
+}
+
 export const hiddenFeature = ({ state }: { state: string }) =>
   /^(?:ocult[oa]s?|hidden|undiscovered|sin_descubrir)$/iu.test(state);
 
@@ -53,7 +57,10 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     if (publicFacts.some((fact) => nameForms(npc.name).some((name) => phrase(name).test(fact)))) known.add(id);
   }
   const unnamed = [...npcs].filter(([id]) => !known.has(id)).map(([, npc]) => npc);
-  const unnamedForms = unnamed.flatMap((npc) => nameForms(npc.name).map((name) => [name, npcRole(npc)] as const));
+  const heroNames = new Set([...state.party.values()].map(({ sheet }) => String(sheet.name).toLowerCase()));
+  const isHeroName = (name: string) => heroNames.has(name.toLowerCase());
+  const unnamedForms = unnamed.flatMap((npc) => nameForms(npc.name)
+    .filter((name) => !isHeroName(name)).map((name) => [name, npcRole(npc)] as const));
   const hiddenTerms = new Set<string>();
   for (const [sceneId, scene] of world?.scenes ?? []) {
     const undisclosed = (feature: { id: string; state: string }) =>
@@ -72,10 +79,17 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const replacements = [
     ...unnamedForms,
     ...[...hiddenTerms].map((term) => [term, "ese detalle"] as const),
-  ].sort(([a], [b]) => b.length - a.length).map(([from, to]) => [phrase(from), to] as const);
-  const visibleText = (text: string) => replacements.reduce((line, [pattern, replacement]) =>
-    line.replace(pattern, (match, offset: number) => offset === 0 && /^[\p{Lu}]/u.test(match)
-      ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement), text);
+  ];
+  const byTerm = new Map(replacements.map(([from, to]) => [from.toLowerCase(), to]));
+  for (const name of heroNames) byTerm.delete(name);
+  const terms = [...byTerm.keys(), ...heroNames];
+  const pattern = tableTermPattern(terms);
+  const visibleText = (text: string) => terms.length ? text.replace(pattern, (match, offset: number) => {
+    const replacement = byTerm.get(match.toLowerCase());
+    if (!replacement) return match;
+    return offset === 0 && /^[\p{Lu}]/u.test(match)
+      ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
+  }) : text;
   return {
     knowsName: (id: string) => known.has(id),
     mentionsName: (id: string, text: string) => {
@@ -85,6 +99,10 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     npcLabel: (id: string) => {
       const npc = npcs.get(id);
       return npc ? known.has(id) ? npc.name : npcRole(npc) : undefined;
+    },
+    npcNameForText: (id: string, name: string) => {
+      const npc = npcs.get(id);
+      return npc && !known.has(id) && isHeroName(name) ? npcRole(npc) : name;
     },
     withheldNames: unnamedForms.map(([name]) => name),
     hiddenTerms: [...hiddenTerms],

@@ -90,7 +90,8 @@ function legalAlternatives(state: Projection, sessionId: string, actorId: string
   for (const check of state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? []) {
     if (!stakesCheckBlocker(state, { sessionId, actor: actorId }, actorId, check.id)) options.push(check.reason);
   }
-  for (const npc of scene.npcs.values()) options.push(`Hablar con ${npc.name}`);
+  const knowledge = tableKnowledge(state, sessionId);
+  for (const npc of scene.npcs.values()) options.push(`Hablar con ${knowledge.npcNameForText(npc.id, npc.name)}`);
   for (const exit of scene.reachableExits) {
     if (!routeNeed(state, sessionId, exit)) {
       const dest = state.sceneWorld?.scenes.get(exit.to)?.definition.name ?? exit.to;
@@ -120,7 +121,8 @@ function rejectRange(intent: TurnPlanIntent, error: CombatRangeError, state: Pro
   const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
   const targetZone = target && (state.sceneWorld?.actions.get(sessionId)?.positions.get(target.sheet.id) ?? target.sheet.zone);
   const namedTarget = target && (intent.kind !== "move_local" || !intent.zone || intent.zone === targetZone);
-  const subject = namedTarget ? target.sheet.name : error.movementLimit ? "Esa zona" : "El objetivo";
+  const subject = namedTarget ? tableKnowledge(state, sessionId).npcNameForText(target.sheet.id, target.sheet.name)
+    : error.movementLimit ? "Esa zona" : "El objetivo";
   const distance = `${error.distance} ${error.distance === 1 ? "zona" : "zonas"}`;
   const obstacle = error.movementLimit ? `${subject} está a ${distance}; solo podés avanzar 1 zona por turno.`
     : `${subject} está a ${distance}, fuera de alcance.`;
@@ -140,7 +142,7 @@ function reject(
   const combat = state.sessions.get(sessionId)?.combat;
   const canApproach = combat?.actor === intent.actor && !state.sceneWorld?.actions.get(sessionId)?.moved;
   const alternatives = combat && code === "out_of_range" && target
-    ? (canApproach ? [`Acercarse a ${target.sheet.name}`] : [])
+    ? (canApproach ? [`Acercarse a ${tableKnowledge(state, sessionId).npcNameForText(target.sheet.id, target.sheet.name)}`] : [])
     : legalAlternatives(state, sessionId, intent.actor);
   const rejection: IntentRejection = {
     code,
@@ -825,6 +827,8 @@ function adjudicateIntent(
   const session = state.sessions.get(sessionId);
   const combat = session?.combat;
   const inCombat = Boolean(combat);
+  let knowledge: ReturnType<typeof tableKnowledge> | undefined;
+  const npcName = (id: string, name: string) => (knowledge ??= tableKnowledge(state, sessionId)).npcNameForText(id, name);
 
   try {
     if (intent.kind === "support") {
@@ -907,7 +911,7 @@ function adjudicateIntent(
                 actor: intent.actor,
                 status: "applied",
                 eventSeqs: [],
-                summary: `${hero?.name ?? intent.actor} se acerca a ${approached.name}.`,
+                summary: `${hero?.name ?? intent.actor} se acerca a ${npcName(approached.id, approached.name)}.`,
                 spentAction: false,
               },
             };
@@ -969,7 +973,7 @@ function adjudicateIntent(
                 status: "applied",
                 eventSeqs: [],
                 summary: holdingAtRange ? `${actor.sheet.name} se mantiene a distancia.`
-                  : target ? `${actor.sheet.name} se coloca ${target.actorKind === actor.actorKind ? "junto a" : "en dirección a"} ${target.sheet.name}.`
+                  : target ? `${actor.sheet.name} se coloca ${target.actorKind === actor.actorKind ? "junto a" : "en dirección a"} ${npcName(target.sheet.id, target.sheet.name)}.`
                   : `${actor.sheet.name} se mueve por el lugar.`,
                 spentAction: false,
               },
@@ -1006,10 +1010,10 @@ function adjudicateIntent(
               eventSeqs: [event.seq],
               summary: disengage
                 ? `${actor.sheet.name} ${target?.actorKind === actor.actorKind && targetZone === anchorZone
-                  ? `retrocede junto a ${target.sheet.name}` : "retrocede un tramo"}.`
+                  ? `retrocede junto a ${npcName(target.sheet.id, target.sheet.name)}` : "retrocede un tramo"}.`
                 : action !== "stand_up" && target
                   ? `${actor.sheet.name} ${engagementTarget ? "se traba cuerpo a cuerpo con" : target.actorKind === actor.actorKind && targetZone === anchorZone
-                  ? "se coloca junto a" : reposition ? "se coloca en dirección a" : "avanza un tramo hacia"} ${target.sheet.name}.`
+                  ? "se coloca junto a" : reposition ? "se coloca en dirección a" : "avanza un tramo hacia"} ${npcName(target.sheet.id, target.sheet.name)}.`
                   : undefined,
               spentAction: false,
             },
@@ -1203,7 +1207,8 @@ function adjudicateIntent(
               actor: intent.actor,
               status: "applied",
               eventSeqs: [],
-              summary: response.kind === "offer" ? `${npc.name} mantiene su propuesta.` : `${npc.name} se remite a lo que ya les dijo: ${earlier.gist}`,
+              summary: response.kind === "offer" ? `${npcName(npc.id, npc.name)} mantiene su propuesta.`
+                : `${npcName(npc.id, npc.name)} se remite a lo que ya les dijo: ${earlier.gist}`,
               spentAction: false,
               repeatOf: earlier.seq,
             },
@@ -1655,8 +1660,10 @@ function adjudicateIntent(
     if (intent.kind === "move_local" && message === "An Asustado combatant cannot approach the source of fear") {
       const actor = resolveCombatant(state, sessionId, intent.actor);
       const sourceId = actor?.sheet.conditions.find(({ kind }) => kind === "asustado")?.sourceId;
-      const source = sourceId ? resolveCombatant(state, sessionId, sourceId)?.sheet.name : undefined;
-      const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId)?.sheet.name : undefined;
+      const sourceSheet = sourceId ? resolveCombatant(state, sessionId, sourceId)?.sheet : undefined;
+      const targetSheet = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId)?.sheet : undefined;
+      const source = sourceSheet && npcName(sourceSheet.id, sourceSheet.name);
+      const target = targetSheet && npcName(targetSheet.id, targetSheet.name);
       const obstacle = `el miedo${source ? ` hacia ${source}` : ""} le impide ${target ? `acercarse a ${target}` : "avanzar"}`;
       return { result: reject(intent, "combat_restriction", message, state, sessionId, obstacle) };
     }
