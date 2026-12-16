@@ -83,15 +83,26 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const authoredTerms = [...byTerm.keys()];
   const authoredPattern = tableTermPattern(authoredTerms);
   const attributedPattern = tableTermPattern([...authoredTerms, ...heroNames]);
+  const replacementFor = (term: string, preserveHeroes: boolean) =>
+    preserveHeroes && isHeroName(term) ? undefined : byTerm.get(term.toLowerCase());
   const redact = (text: string, pattern: RegExp, preserveHeroes: boolean) => authoredTerms.length ? text.replace(pattern, (match, offset: number) => {
-    if (preserveHeroes && isHeroName(match)) return match;
-    const replacement = byTerm.get(match.toLowerCase());
+    const replacement = replacementFor(match, preserveHeroes);
     if (!replacement) return match;
     return offset === 0 && /^[\p{Lu}]/u.test(match)
       ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
   }) : text;
   const authoredText = (text: string) => redact(text, authoredPattern, false);
   const visibleText = (text: string) => redact(text, attributedPattern, true);
+  const privateClueFacts = [...world?.clues.values() ?? []].filter(({ definition }) => !publicClues.has(definition.id))
+    .map(({ definition }) => definition.fact);
+  const isPublicTranscriptText = (text: string) => {
+    if (authoredTerms.length) {
+      for (const [term] of text.matchAll(attributedPattern)) {
+        if (replacementFor(term, true) !== undefined) return false;
+      }
+    }
+    return !privateClueFacts.some((term) => mentionsTableTerm(text, term));
+  };
   return {
     knowsName: (id: string) => known.has(id),
     mentionsName: (id: string, text: string) => {
@@ -108,6 +119,7 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     },
     withheldNames: unnamedForms.map(([name]) => name),
     hiddenTerms: [...hiddenTerms],
+    isPublicTranscriptText,
     publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))
       ? "examinar el lugar" : authoredText(label),
     authoredText,

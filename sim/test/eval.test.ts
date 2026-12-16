@@ -130,7 +130,10 @@ test("the runtime 2 canon report counts the hosted fallback after two rejected d
   const config = options(t);
   const models = fixtureModels(2);
   let drafts = 0;
-  models.dm.narrator = { async generate() {
+  models.dm.narrator = { async generate(_system, [message]) {
+    if (message.role === "user" && "previous" in JSON.parse(message.text)) {
+      return { text: "El grupo quiso bajar junto al umbral." };
+    }
     drafts++;
     return { text: "{}" };
   } };

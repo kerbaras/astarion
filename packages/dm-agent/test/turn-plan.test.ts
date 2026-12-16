@@ -1172,7 +1172,9 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
     async generate(_system, messages, tools): Promise<Reply> {
       const user = messages.filter((m): m is { role: "user"; text: string } => m.role === "user").at(-1)!;
       if (!tools.some((tool) => tool.name === "submit_turn_plan")) {
-        outcomes.push(user.text);
+        const outcome = messages[0];
+        assert.equal(outcome.role, "user");
+        outcomes.push(outcome.text);
         return { text: "El patio queda en silencio un instante.", calls: [] };
       }
       const { inputs } = JSON.parse(user.text) as { inputs: { seat: string; text: string }[] };

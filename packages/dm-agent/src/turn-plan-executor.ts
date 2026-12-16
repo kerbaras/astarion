@@ -11,6 +11,8 @@ import { describeFlee } from "./combat-narration.js";
 import { toImprovisation } from "./d20.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
+import { buildNarrationContext } from "./narration-context.js";
+import type { NarrationTranscript } from "./narration-context.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
@@ -1842,6 +1844,7 @@ export async function narrateTurnOutcome(
     execution: PlanExecutionResult;
     delivered?: readonly string[];
     plannerFallback?: boolean;
+    transcript?: NarrationTranscript;
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
@@ -1868,7 +1871,8 @@ export async function narrateTurnOutcome(
     text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
-  } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, knowledge.hiddenTerms);
+  } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, knowledge.hiddenTerms,
+    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText));
   return { ...narration, text: [...queryParts.map(knowledge.visibleText), narration.text, followUp && knowledge.visibleText(followUp)]
     .filter(Boolean).join("\n\n"),
     ...(privatePayoffs.length && { privatePayoffs }) };

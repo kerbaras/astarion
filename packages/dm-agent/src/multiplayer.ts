@@ -12,6 +12,8 @@ import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
+import { buildNarrationContext, compactScene, safeSummary } from "./narration-context.js";
+import type { SceneCompaction } from "./narration-context.js";
 import { playerScene, playerSheet } from "./player-panels.js";
 import { answerQuery, QUERY_HELP } from "./query-answers.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
@@ -55,7 +57,7 @@ export type Audit = (event: Record<string, unknown>) => void;
 /** `motifs` records delivered palette, callback and recap ids so restarts do not repeat imagery; it stays server-side. */
 type Entry = {
   cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[];
-  recipients?: readonly string[];
+  recipients?: readonly string[]; compactionSeq?: number;
 };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
@@ -71,6 +73,7 @@ type Checkpoint = {
   phase: "lobby" | "waiting" | "resolving" | "retryable" | "finished";
   entries: Entry[];
   actions?: ActionEntry[];
+  sceneCompaction?: SceneCompaction;
   pending: [string, string][];
   inbox?: InboxMessage[];
   nextMessageId?: number;
@@ -145,6 +148,9 @@ export class MultiplayerGame {
   #timer?: ReturnType<typeof setTimeout>;
   #deadline: number | null = null;
   #work?: Promise<void>;
+  #compactionWork?: Promise<void>;
+  #compactThrough = 0;
+  #sceneCompaction?: SceneCompaction;
   #closing = false;
   #released = false;
   #idleCombatTurns = 0;
@@ -212,6 +218,7 @@ export class MultiplayerGame {
       this.#recovery = new Map(saved?.recovery);
       this.#revisions = new Map(saved?.revisions);
       this.#actions = saved?.actions ?? [];
+      this.#sceneCompaction = saved?.sceneCompaction;
       if (saved?.actions === undefined && this.#pending.size) {
         const afterRoll = this.#phase === "resolving" || this.#phase === "retryable"
           ? this.#legacyResolutionStartSeq ?? this.#journal?.startSeq ?? this.#entries.at(-1)?.seq ?? 0
@@ -261,6 +268,7 @@ export class MultiplayerGame {
 
   resume() {
     if (this.#phase === "waiting" && !this.#journal && !this.#inbox.length && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
+    if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2) this.#scheduleCompaction(replay(this.#store.read()));
     if (this.#phase === "resolving") {
       if (this.#journal?.stage === "committed") {
         this.#closeTurn();
@@ -299,6 +307,7 @@ export class MultiplayerGame {
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
       entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
+      ...(this.#sceneCompaction && { sceneCompaction: this.#sceneCompaction }),
       ...(this.#runtimeVersion === 2 && { inbox: this.#inbox, nextMessageId: this.#nextMessageId }),
       deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
       ...(this.#retryFromCanon && { retryFromCanon: true }),
@@ -482,11 +491,16 @@ export class MultiplayerGame {
     return { phase: this.#phase };
   }
 
+  #publicRollResults(events: readonly CanonEvent[], afterRoll: number, view: TableView,
+    knowledge?: ReturnType<typeof tableKnowledge>) {
+    const rolls = tableRollResults(events, afterRoll, this.id, view, knowledge?.npcNameForText);
+    return knowledge ? rolls.map((line) => ({ ...line, text: knowledge.visibleText(line.text) })) : rolls;
+  }
+
   #pollState(cursor: number, afterRoll: number, afterAction: number, state: ReturnType<typeof replay>,
     view: TableView, events: ReturnType<SqliteCanonLog["read"]>, playerId?: string) {
     const now = Date.now();
     const knowledge = state.sceneWorld && afterRoll < (events.at(-1)?.seq ?? 0) ? tableKnowledge(state, this.id) : undefined;
-    const rolls = tableRollResults(events, afterRoll, this.id, view, knowledge?.npcNameForText);
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
       eligible: this.#phase === "waiting" ? this.#journal?.eligible ?? this.#eligible(view) : [],
@@ -496,12 +510,12 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      cursor: this.#entries.length, narration: this.#entries.slice(cursor).flatMap(({ motifs: _, recipients, ...entry }) =>
+      cursor: this.#entries.length, narration: this.#entries.slice(cursor).flatMap(({ motifs: _, recipients, compactionSeq, ...entry }) =>
         playerId && recipients && !recipients.includes(playerId) ? [] : [entry]),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0,
-      rollResults: knowledge ? rolls.map((line) => ({ ...line, text: knowledge.visibleText(line.text) })) : rolls,
+      rollResults: this.#publicRollResults(events, afterRoll, view, knowledge),
     };
   }
 
@@ -826,6 +840,7 @@ export class MultiplayerGame {
     this.#clearTimer();
     try {
       await this.#work;
+      await this.#compactionWork;
     } finally {
       this.#release();
     }
@@ -845,8 +860,9 @@ export class MultiplayerGame {
   }
 
   #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = [],
-    recipients?: readonly string[]) {
-    const delivered = { ...(motifs.length && { motifs }), ...(recipients && { recipients }) };
+    recipients?: readonly string[], compactionSeq?: number) {
+    const delivered = { ...(motifs.length && { motifs }), ...(recipients && { recipients }),
+      ...(compactionSeq !== undefined && { compactionSeq }) };
     if (this.#journal && this.#phase === "resolving") {
       const entries = this.#journal.entries;
       entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered });
@@ -857,7 +873,7 @@ export class MultiplayerGame {
     this.#auditNarration(entry);
   }
 
-  #auditNarration({ recipients, ...entry }: Entry) {
+  #auditNarration({ recipients, compactionSeq, ...entry }: Entry) {
     if (!recipients) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
@@ -973,7 +989,8 @@ export class MultiplayerGame {
   #closeTurn() {
     const journal = this.#journal!;
     const events = this.#store.read();
-    const view = this.#view(events);
+    const state = replay(events);
+    const view = this.#view(events, state);
     const ending = this.#ending(view, true);
     if (this.#runtimeVersion === 2 && this.#inbox.length) {
       const beatEvents = events.filter(({ seq, sessionId }) => seq > journal.startSeq && sessionId === this.id);
@@ -1025,7 +1042,8 @@ export class MultiplayerGame {
     journal.stage = "narrated";
     this.#publishRecaps(journal);
     this.#journal = undefined;
-    if (this.finished) this.#release();
+    if (this.#runtimeVersion === 2) this.#scheduleCompaction(state);
+    if (this.finished && !this.#compactionWork) this.#release();
   }
 
   #publishRecaps(journal: Journal) {
@@ -1112,16 +1130,71 @@ export class MultiplayerGame {
     return [...this.#entries, ...this.#journal?.entries ?? []].flatMap(({ motifs }) => motifs ?? []);
   }
 
+  #scheduleCompaction(state: Projection) {
+    const visits = state.sceneWorld?.visits.get(this.id) ?? [];
+    const lastExit = visits.at(-1)?.exited ?? visits.at(-2)?.exited;
+    this.#compactThrough = Math.max(this.#compactThrough, lastExit?.seq ?? 0);
+    if (this.#compactThrough <= (this.#sceneCompaction?.attemptedThrough ?? 0)) return;
+    if (this.#compactionWork) return;
+    this.#compactionWork = Promise.resolve().then(async () => {
+      for (;;) {
+        const events = this.#store.read();
+        const state = replay(events);
+        const visits = state.sceneWorld?.visits.get(this.id) ?? [];
+        const through = visits.find(({ exited }) => exited && exited.seq <= this.#compactThrough
+          && exited.seq > (this.#sceneCompaction?.attemptedThrough ?? 0))?.exited?.seq;
+        if (through === undefined) break;
+        const previous = this.#sceneCompaction?.summary;
+        const enteredAt = previous?.through ?? visits[0].entered.seq;
+        const knowledge = tableKnowledge(state, this.id);
+        const table = this.#view(events, state);
+        const visible = buildNarrationContext({
+          enteredAt,
+          narration: this.#entries.map((entry) => ({ ...entry, seq: entry.compactionSeq ?? entry.seq })),
+          players: this.#actions,
+          rolls: this.#publicRollResults(events, enteredAt - 1, table, knowledge),
+          names: new Map(table.party.map(({ id, name }) => [id, name])),
+        }, knowledge.isPublicTranscriptText, through);
+        const text = await compactScene(this.#model, previous?.text, visible, knowledge.isPublicTranscriptText);
+        const latest = tableKnowledge(replay(this.#store.read()), this.id);
+        const safe = safeSummary(text, latest.isPublicTranscriptText);
+        this.#sceneCompaction = { attemptedThrough: through, summary: safe ? { through, text: safe } : previous };
+        this.#db.prepare("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.sceneCompaction', json(?)) WHERE id = 1")
+          .run(JSON.stringify(this.#sceneCompaction));
+      }
+    }).catch(() => {
+      this.audit({ event: "scene_compaction_error", gameId: this.id });
+    }).finally(() => {
+      this.#compactionWork = undefined;
+      if (this.finished) this.#release();
+    });
+  }
+
   async #narrateOutcome(execution: PlanExecutionResult) {
     const journal = this.#journal!;
     if (journal.outcomeNarrated) return;
     const events = this.#store.read();
+    const state = replay(events);
+    const table = this.#view(events, state);
+    const visits = state.sceneWorld?.visits.get(this.id);
+    const enteredAt = visits?.at(-1)?.entered.seq ?? 0;
+    const summary = this.#sceneCompaction?.summary;
     const narration = await narrateTurnOutcome(this.#model, {
-      state: replay(events), events, sessionId: this.id, execution, delivered: this.#delivered(),
+      state, events, sessionId: this.id, execution, delivered: this.#delivered(),
       plannerFallback: journal.plannerFallback,
+      transcript: {
+        enteredAt,
+        narration: this.#entries,
+        players: this.#actions,
+        rolls: this.#publicRollResults(events, enteredAt - 1, table, tableKnowledge(state, this.id)),
+        names: new Map(table.party.map(({ id, name }) => [id, name])),
+        ...(summary && summary.through === visits?.at(-2)?.exited?.seq && { publishedSummary: summary.text }),
+      },
     });
     if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn });
-    if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds);
+    const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
+    const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
+    if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq);
     for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
     journal.outcomeNarrated = true;
   }
