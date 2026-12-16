@@ -73,7 +73,7 @@ const PHASES: Record<HostedTurn["phase"], string> = {
 export function HostedTurnBar({ state, playerId, seconds }: { state: HostedTurn; playerId: string; seconds: number | null }) {
   return (
     <div className="hosted-turn">
-      <span>{PHASES[state.phase]}{state.ready && state.phase === "waiting" && " · Confirmaste"}</span>
+      <span>{state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase]}{!state.freeFlow && state.ready && state.phase === "waiting" && " · Confirmaste"}</span>
       {state.combat && <strong>{state.combat.actorId === playerId ? "Combate · Tu turno" : `Combate · ${state.combat.actorName ?? "DM"} · Acción bloqueada`}</strong>}
       {state.phase === "waiting" && <span className="hosted-clock">{seconds === null ? "Sin plazo activo" : `${seconds} s`}</span>}
     </div>

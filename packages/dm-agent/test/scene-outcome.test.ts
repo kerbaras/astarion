@@ -1029,15 +1029,237 @@ test("a numbered clarification reply uses that player's previous options after a
   game.submit(bea.token, 2, "1");
   await untilTurn(3);
   assert.deepEqual(contexts[1], [
-    { seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse", selectedIntent: options[0].intent } },
-    { seat: "hero_2", text: "1" },
+    { id: "m2", seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse", selectedIntent: options[0].intent } },
+    { id: "m3", seat: "hero_2", text: "1" },
   ]);
   const narration = game.playerState(0, 0, 0, ana.token).narration;
   assert.ok(narration.some(({ turn, text }) => turn === 2 && text.includes("Bajo el musgo hay un pestillo")));
   game.submit(ana.token, 3, "1");
   game.message(bea.token, { kind: "ready", turn: 3, inputId: "pass-3" });
   await untilTurn(4);
-  assert.deepEqual(contexts[2], [{ seat: "hero_1", text: "1" }]);
+  assert.deepEqual(contexts[2], [{ id: "m4", seat: "hero_1", text: "1" }]);
+});
+
+type BeatContext = {
+  inputs: { id: string; seat: string; text: string; clarification?: { originalText: string; selectedReading?: string } }[];
+  mustAdvance: boolean;
+};
+
+function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | Promise<object>, size: number, timeoutMs = 30_000) {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-beats-"));
+  const path = join(dir, "game.sqlite");
+  const sessionId = "beats";
+  const seen: BeatContext[] = [];
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: JSON.stringify(goodDraft(payload)) };
+      seen.push(payload);
+      return { calls: [{ id: "beat", name: "submit_turn_plan", args: await brain(payload) }] };
+    },
+  };
+  let game = new MultiplayerGame(model, sessionId, path, () => {}, {
+    size, timeoutMs, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit(),
+  });
+  const state = () => game.state(0, 0, 0, null);
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    seen, state, path, sessionId,
+    join: (name: string) => game.join(name, "guerrero").token,
+    action: (token: string, inputId: string, text: string, turn = state().turn) => game.message(token, { kind: "action", turn, inputId, text }),
+    player: (token: string) => game.playerState(0, 0, 0, token),
+    retry: (token: string) => game.retry(token, state().turn),
+    until: async (reached: (current: ReturnType<typeof state>) => boolean) => {
+      for (let i = 0; i < 200 && !reached(state()); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.ok(reached(state()), `Stopped on turn ${state().turn} (${state().phase})`);
+    },
+    restart: async () => {
+      await game.close();
+      game = new MultiplayerGame(model, sessionId, path, () => {});
+      game.resume();
+    },
+  };
+}
+
+test("a downed hero cannot send a free-flow action outside combat", (t) => {
+  const table = hostedBeats(t, () => ({ intents: [] }), 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  const { panels: { character } } = table.player(ana);
+  const store = new SqliteCanonLog(table.path, d20Ruleset);
+  try {
+    store.record({ type: "set_sheet", playerId: character.id, sheet: { ...character, hp: 0, caido: true } },
+      { sessionId: table.sessionId, actor: "dm" });
+  } finally {
+    store.close();
+  }
+  assert.equal(table.state().combat.active, false);
+  assert.equal(table.player(ana).panels.character.hp, 0);
+  assert.equal(table.player(ana).freeFlow, false);
+  assert.equal(table.player(ana).canAct, false);
+  assert.throws(() => table.action(ana, "downed", "Enciendo el farol"), { status: 409, message: "It is not your character's turn." });
+  assert.deepEqual(table.state().actions, []);
+  assert.equal(table.player(bea).freeFlow, true);
+});
+
+test("hosted runtime 2 groups multiple messages in order and leaves unchosen and in-flight messages for the next beat", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const table = hostedBeats(t, async ({ inputs }) => {
+    if (inputs[0].id === "m1") {
+      await gate;
+      return { decision: "advance", consumedInputIds: ["m1", "m2"], intents: [
+        { id: "light", kind: "interact", actor: "hero_1", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+      ] };
+    }
+    return { decision: "advance", intents: [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  try {
+    table.action(ana, "a", "Tomo el farol");
+    assert.equal(table.player(ana).canAct, true);
+    table.action(ana, "b", "Enciendo el farol");
+    table.action(bea, "c", "Después iría a la sala");
+    assert.equal(table.state().phase, "resolving");
+    assert.equal(table.player(bea).freeFlow, true);
+    table.action(ana, "d", "Yo también, después");
+    table.action(ana, "d", "Yo también, después");
+    assert.deepEqual(table.seen[0].inputs.map(({ id, seat }) => [id, seat]), [
+      ["m1", "hero_1"], ["m2", "hero_1"], ["m3", "hero_2"],
+    ]);
+  } finally {
+    release();
+  }
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.state().actions.length, 4);
+  assert.deepEqual(new Set(table.state().submitted), new Set(["hero_1", "hero_2"]));
+  await table.restart();
+  assert.equal(table.seen.length, 1);
+  table.action(bea, "e", "¿Vamos al pasillo?", 1);
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m3", "m4", "m5"]);
+  assert.deepEqual(table.state().submitted, []);
+});
+
+test("an explicit empty selection defers actions and clarifications without losing buffered replies", async (t) => {
+  const originalText = "Le pregunto por la reja.";
+  const question = "¿A quién le preguntás?";
+  const options = [
+    { label: "A Ilse", intent: { id: "o1", kind: "talk", actor: "hero_1", span: originalText, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" } },
+    { label: "Al Sereno", intent: { id: "o2", kind: "talk", actor: "hero_1", span: originalText, npcId: "guard", dialogueKind: "agenda" } },
+  ];
+  const deferredQuestion = "¿Qué hacés con el farol?";
+  let triedAdvance = false;
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].id === "m1") return { intents: [], clarification: { seat: "hero_1", question, options } };
+    if (inputs.some(({ id }) => id === "m5")) return { intents: [] };
+    const decision = triedAdvance ? "wait" : "advance";
+    triedAdvance = true;
+    return {
+      decision, consumedInputIds: [],
+      intents: [{ id: "light", kind: "interact", actor: "hero_2", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }],
+      clarification: { seat: "hero_2", question: deferredQuestion, options: [
+        { label: "Lo enciendo", intent: { id: "o1", kind: "interact", actor: "hero_2", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" } },
+        { label: "Me acerco", intent: { id: "o2", kind: "move_local", actor: "hero_2", span: "Enciendo el farol", targetId: "lantern" } },
+      ] },
+    };
+  }, 2, 400);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "ask", originalText);
+  table.action(bea, "wait", "Escucho.");
+  await table.until(({ turn }) => turn === 2);
+  const before = table.state();
+  assert.ok(before.narration.some(({ text }) => text.includes(question)));
+  table.action(ana, "a", "1");
+  table.action(bea, "b", "Enciendo el farol");
+  await table.until(({ phase }) => phase === "waiting");
+  assert.equal(table.state().turn, 2);
+  assert.equal(table.state().cursor, before.cursor);
+  assert.equal(table.state().rollCursor, before.rollCursor);
+  assert.equal(table.seen.length, 3, "the planner repaired its attempt to advance without consuming a message");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.seen[3].mustAdvance, true);
+  assert.ok(!table.state().narration.some(({ text }) => text.includes(deferredQuestion)));
+  assert.deepEqual(table.state().submitted, ["hero_1", "hero_2"]);
+  const store = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    const events = store.read().filter(({ seq }) => seq > before.rollCursor);
+    assert.equal(events.some(({ type }) => type === "feature_transitioned" || type === "action_accepted"), false);
+    const participation = events.find((event) => event.type === "exploration_turn_completed");
+    assert.equal(participation?.payload.turn, 2);
+    assert.deepEqual(participation?.payload.actedIds, []);
+  } finally {
+    store.close();
+  }
+  table.action(bea, "c", "Me acerco a la reja");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen[4].inputs.slice(0, 2), table.seen[1].inputs);
+  assert.deepEqual(table.seen[4].inputs.map(({ id }) => id), ["m3", "m4", "m5"]);
+  assert.equal(table.seen[4].inputs[0].clarification?.originalText, originalText);
+  assert.equal(table.seen[4].inputs[0].clarification?.selectedReading, "A Ilse");
+  assert.deepEqual(table.state().submitted, []);
+});
+
+test("a held beat stays silent and keeps its messages across restart until a follow-up", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => ({ decision: inputs.length > 1 ? "advance" : "wait", intents: [] }), 1);
+  const ana = table.join("Ana");
+  const before = table.state();
+  table.action(ana, "first", "¿Qué hacemos?");
+  await table.until(({ phase }) => phase === "waiting");
+  assert.equal(table.state().turn, 1);
+  assert.equal(table.state().cursor, before.cursor);
+  assert.equal(table.state().rollCursor, before.rollCursor);
+  assert.ok(table.state().deadline);
+  await table.restart();
+  assert.equal(table.seen.length, 1);
+  table.action(ana, "next", "Miro el camino");
+  await table.until(({ turn }) => turn === 2);
+  assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m1", "m2"]);
+});
+
+test("the collection deadline forces a held beat to advance even if the Brain asks to wait again", async (t) => {
+  const table = hostedBeats(t, () => ({ decision: "wait", intents: [] }), 1, 200);
+  const ana = table.join("Ana");
+  table.action(ana, "first", "¿Qué hacemos?");
+  await table.until(({ turn }) => turn === 2);
+  assert.deepEqual(table.seen.map(({ mustAdvance }) => mustAdvance), [false, true]);
+  assert.deepEqual(table.seen[0].inputs, table.seen[1].inputs);
+  assert.deepEqual(table.state().submitted, []);
+  assert.equal(table.state().deadline, null);
+});
+
+test("a planner failure retries the same beat without losing messages that arrived during resolution", async (t) => {
+  let release!: () => void;
+  const fail = new Promise<void>((resolve) => { release = resolve; });
+  let first = true;
+  const table = hostedBeats(t, async () => {
+    if (first) {
+      first = false;
+      await fail;
+      throw new Error("Brain unavailable");
+    }
+    return { intents: [] };
+  }, 1);
+  const ana = table.join("Ana");
+  try {
+    table.action(ana, "first", "Tomo el farol");
+    table.action(ana, "late", "Miro la reja");
+  } finally {
+    release();
+  }
+  await table.until(({ phase }) => phase === "retryable");
+  table.retry(ana);
+  await table.until(({ turn }) => turn === 2);
+  assert.deepEqual(table.seen[0].inputs, table.seen[1].inputs);
+  assert.deepEqual(table.state().submitted, ["hero_1"]);
+  table.action(ana, "next", "Me acerco", 1);
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.seen[2].inputs.map(({ id }) => id), ["m2", "m3"]);
 });
 
 test("a refused interaction names the obstacle in the fiction without exposing planner IDs", (t) => {

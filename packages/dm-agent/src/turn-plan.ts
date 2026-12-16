@@ -131,6 +131,8 @@ export type Clarification = z.infer<typeof clarificationSchema>;
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
   clarification: clarificationDraftSchema.optional(),
+  decision: z.enum(["advance", "wait"]).optional(),
+  consumedInputIds: z.array(z.string().min(1)).optional(),
 }).superRefine((plan, ctx) => {
   const seen = new Set<string>();
   for (let i = 0; i < plan.intents.length; i++) {
@@ -155,13 +157,17 @@ export const turnPlanDraftSchema = z.strictObject({
 
 export type TurnPlanDraft = z.infer<typeof turnPlanDraftSchema>;
 
+const planInputSchema = z.strictObject({ id: z.string().min(1).optional(), seat: idSchema, text: z.string().trim().min(1).max(1000) });
+
 export const turnPlanSchema = z.strictObject({
   runId: z.string().min(1),
   turn: z.int().positive(),
   sequence: z.int().nonnegative(),
-  inputs: z.array(z.strictObject({ seat: idSchema, text: z.string().trim().min(1).max(1000) })),
+  inputs: z.array(planInputSchema),
   intents: z.array(turnPlanIntentSchema).max(24),
   clarification: clarificationSchema.optional(),
+  decision: z.enum(["advance", "wait"]).optional(),
+  consumedInputIds: z.array(z.string().min(1)).optional(),
 });
 
 export type TurnPlan = z.infer<typeof turnPlanSchema>;
@@ -219,6 +225,8 @@ const planTools: readonly Tool[] = [buildPlanTool()];
 
 const plannerInstructions = `Sos el planificador (Brain) de Astarion v2. Tu único trabajo es traducir las declaraciones de los jugadores en un TurnPlan tipado llamando a ${PLAN_TOOL_NAME}.
 Reglas estrictas:
+- Los mensajes de mesa llegan en orden (id, seat, text). Un mismo jugador puede enviar varios y los jugadores pueden conversar entre sí. Agrupá las correcciones, ampliaciones y acciones coordinadas en un solo momento coherente; respondé decision:"advance" y listá sus IDs en consumedInputIds. Si al final hay mensajes de otro momento o charla aparte, no incluyas sus IDs: quedan para el próximo momento.
+- Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - Catálogo cerrado de intents (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
 - Conservá el orden declarado por cada jugador. En combate, el movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
@@ -272,12 +280,13 @@ type PendingClarification = Clarification & { originalText: string; plannedSpans
 
 export function pendingClarification(plan: TurnPlan): PendingClarification | undefined {
   const clarification = plan.clarification;
-  const input = clarification && plan.inputs.find(({ seat }) => seat === clarification.seat);
-  if (!clarification || !input) return undefined;
+  if (!clarification) return undefined;
+  const inputs = plan.inputs.filter(({ seat }) => seat === clarification.seat);
+  if (!inputs.length) return undefined;
   return {
     ...clarification,
-    originalText: input.text,
-    plannedSpans: plan.intents.filter(({ actor }) => actor === input.seat).map(({ span }) => span),
+    originalText: inputs.map(({ text }) => text).join("\n"),
+    plannedSpans: plan.intents.filter(({ actor }) => actor === clarification.seat).map(({ span }) => span),
   };
 }
 
@@ -339,9 +348,10 @@ export function buildPlanContext(
   state: Projection,
   events: readonly CanonEvent[],
   sessionId: string,
-  inputs: readonly { seat: string; text: string }[],
+  inputs: readonly TurnPlan["inputs"][number][],
   held: readonly HeldDeparture[] = [],
   clarification?: PendingClarification,
+  mustAdvance?: boolean,
 ) {
   const scene = projectScene(state, sessionId);
   const world = state.sceneWorld;
@@ -500,6 +510,7 @@ export function buildPlanContext(
     combat: combatContext,
     party,
     heldDepartures: heldContext,
+    ...(mustAdvance !== undefined && { mustAdvance }),
     inputs: inputs.map((input) => clarification?.seat === input.seat
       ? { ...input, clarification: clarificationContext(clarification, input.text) }
       : input),
@@ -850,13 +861,17 @@ export async function planTurn(
     sessionId: string;
     state: Projection;
     events: readonly CanonEvent[];
-    inputs: readonly { seat: string; text: string }[];
+    inputs: readonly TurnPlan["inputs"][number][];
     heldDepartures?: readonly HeldDeparture[];
     clarification?: PendingClarification;
+    mustAdvance?: boolean;
   },
 ): Promise<TurnPlan> {
-  const context = buildPlanContext(params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification);
+  const context = buildPlanContext(
+    params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance,
+  );
   const messages: Message[] = [{ role: "user", text: JSON.stringify(context) }];
+  const inputIds = new Set(params.inputs.map(({ id }) => id));
 
   let lastError = "El planificador no devolvió un TurnPlan válido.";
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -874,13 +889,26 @@ export async function planTurn(
       continue;
     }
     const parsed = turnPlanDraftSchema.safeParse(raw);
-    const problem = parsed.success
-      ? (parsed.data.clarification
-        ? validateClarification(parsed.data.clarification, parsed.data.intents, params.inputs, context, params.state, params.sessionId)
-        : undefined)
-        ?? droppedIndependentInspection(params.inputs, parsed.data.intents, parsed.data.clarification, context.scene)
-        ?? competingFeatureAction(parsed.data.intents, context.scene)
-      : parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
+    let problem: string | undefined;
+    if (!parsed.success) {
+      problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
+    } else {
+      const { clarification, consumedInputIds, decision, intents } = parsed.data;
+      if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
+        problem = 'Usá decision:"wait" en vez de avanzar sin consumir mensajes.';
+      } else if (consumedInputIds?.some((id) => !inputIds.has(id))) {
+        problem = "consumedInputIds solo puede incluir IDs de los mensajes recibidos.";
+      } else {
+        const beatInputs = consumedInputIds?.length
+          ? params.inputs.filter(({ id }) => id === undefined || consumedInputIds.includes(id))
+          : params.inputs;
+        problem = (clarification
+          ? validateClarification(clarification, intents, beatInputs, context, params.state, params.sessionId)
+          : undefined)
+          ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
+          ?? competingFeatureAction(intents, context.scene);
+      }
+    }
     if (parsed.success && !problem) {
       const clarification: Clarification | undefined = parsed.data.clarification && {
         seat: parsed.data.clarification.seat,
@@ -894,6 +922,8 @@ export async function planTurn(
         sequence: context.sequence,
         inputs: [...params.inputs],
         intents: parsed.data.intents,
+        ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),
+        ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
       });
     }

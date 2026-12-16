@@ -3,7 +3,8 @@ import { tableSheet } from "../protocol/engine-sheet";
 import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protocol/table";
 import type { SourceListener, TableSource } from "./source";
 
-export type HostedState = ReturnType<MultiplayerGame["playerState"]>;
+type PlayerState = ReturnType<MultiplayerGame["playerState"]>;
+export type HostedState = Omit<PlayerState, "canAct" | "freeFlow"> & Partial<Pick<PlayerState, "canAct" | "freeFlow">>;
 type Message = Parameters<MultiplayerGame["message"]>[1];
 type Reply = ReturnType<MultiplayerGame["message"]>;
 export type HostedSeat = ReturnType<MultiplayerGame["recover"]>;
@@ -148,7 +149,8 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
       kind: "turn", turn, deadline, phase: phase === "resolving" ? "resolving" : turnOrder ? "combat" : "collecting",
       hosted: {
         phase, ready,
-        canAct: phase === "waiting" && !ready && state.eligible.includes(playerId),
+        canAct: state.canAct ?? (phase === "waiting" && !ready && state.eligible.includes(playerId)),
+        freeFlow: state.freeFlow,
         combat: turnOrder ? { actorId: turnOrder.current?.id ?? null, actorName: turnOrder.current?.name ?? null } : null,
         manualRolls: state.manualRolls,
         roll: state.pendingRolls.find((roll) => roll.playerId === playerId) ?? null,

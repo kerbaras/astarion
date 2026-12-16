@@ -407,7 +407,7 @@ export function executeTurnPlan(
     const state = replay(events, d20Ruleset);
 
     // Seat authorization: a plan cannot spend actions or resources for a seat that did not submit input this turn.
-    if (submittingSeats.size > 0 && !submittingSeats.has(intent.actor)) {
+    if ((submittingSeats.size > 0 || plan.consumedInputIds !== undefined) && !submittingSeats.has(intent.actor)) {
       const rejected = reject(intent, "invalid_actor", "Ese jugador no envió una acción en este turno.", state, context.sessionId);
       results.push(rejected);
       resultsById.set(intent.id, rejected);

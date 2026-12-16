@@ -142,6 +142,19 @@ describe("Hosted Mesa", () => {
     };
   }
 
+  it.each(["waiting", "resolving"] as const)("keeps a ready seat open to messages while %s in free flow", (phase) => {
+    const state: HostedState = {
+      ...hostedState(), phase, freeFlow: true, canAct: true, turnOrder: null,
+      readiness: [{ playerId: seat.playerId, ready: true, present: true }],
+    };
+    const table = hostedEvents(state, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId)
+      .reduce(applyTableEvent, emptyTable);
+    expect(table.hosted).toMatchObject({ ready: true, canAct: true, freeFlow: true });
+    const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
+    expect(bar).toContain("Recibiendo mensajes");
+    expect(bar).not.toContain("Confirmaste");
+  });
+
   it.each(["", "Luz, tirá "])("renders the public roll request as a system note on both seats (prefix %j)", (prefix) => {
     const first = hostedState();
     const formula = "1d20 + 3 (FUE) + 1 (rango)";
