@@ -1251,8 +1251,41 @@ test("seed 42 T8 a rejected attack after a valid move is not narrated as a miss"
     ...player, mode: "combate", autoAdvanceCombat: true, text: "Retrocedo y trato de atacar.",
   }, (call, result) => results.push([call.name, result.ok]));
   assert.deepEqual(results, [["combat_move", true], ["attack", false], ["next_turn", true]]);
-  assert.match(narration, /te alejás.*El musgo cruje\. No encontrás una oportunidad para esa maniobra\./i);
-  assert.doesNotMatch(narration, /El acero apenas corta el aire/i);
+  assert.match(narration, /te alejás.*El musgo cruje\. No lográs llevar a cabo la maniobra\.$/i);
+  assert.doesNotMatch(narration, /El acero apenas corta el aire|no encontrás una oportunidad/i);
+});
+
+test("a regular combat turn draft that copies the refusal boilerplate is retold in-story", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const echo = say("el musgo cruje. no encontrás una oportunidad para esa maniobra. podés intentar otra táctica.");
+  const script = new Script([
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "lejos" }),
+    call("attack", { attackerId: "ana", targetId: "ana" }),
+    echo, echo, echo, echo, echo,
+  ]);
+  const narration = await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Retrocedo y trato de atacar.",
+  });
+  assert.match(narration, /^Te alejás.*No lográs llevar a cabo la maniobra\.$/);
+  assert.doesNotMatch(narration, /no encontrás una oportunidad|podés intentar otra táctica/i);
+});
+
+test("seed 44 T3 a refused maneuver in a regular combat turn is told in-story", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const script = new Script([
+    call("improvise", {
+      actorId: "ana", targetId: "queen", id: "nube_de_tierra", name: "Nube de tierra", target: "enemy", roll: "none",
+    }),
+    say(""), say(""),
+  ]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent(script, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true,
+    text: "Pego una patada seca al borde del terreno para levantar una nube de tierra hacia los ojos de la Reina.",
+  }, (tool, result) => results.push([tool.name, result.ok]));
+  assert.deepEqual(results, [["improvise", false], ["next_turn", true]]);
+  assert.doesNotMatch(narration, /no encontrás una oportunidad|podés intentar otra táctica/i);
+  assert.match(narration, /^No lográs llevar a cabo la maniobra\.$/);
 });
 
 test("a resolved weapon attack only narrates its recorded effects", async () => {

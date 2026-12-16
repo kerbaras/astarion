@@ -232,7 +232,18 @@ function describeRejection(error: string, combat?: ReturnType<typeof d20Canon>["
   if (/not enough MP/i.test(error)) {
     return advice("No te queda energía para ese conjuro.", "Probá un ataque que no dependa de la magia.");
   }
-  return advice("No encontrás una oportunidad para esa maniobra.", "Podés intentar otra táctica.");
+  return advice(`${noOpening}.`, `Podés ${otherTactic}.`);
+}
+
+const noOpening = "No encontrás una oportunidad para esa maniobra";
+const otherTactic = "intentar otra táctica";
+const isUnexplainedRefusal = (obstacle: string) => obstacle.startsWith(noOpening);
+const echoesUnexplainedRefusal = (text: string) =>
+  [noOpening, otherTactic].some((line) => text.toLowerCase().includes(line.toLowerCase()));
+
+function toldRefusal(obstacle: string, addressed: boolean) {
+  if (!isUnexplainedRefusal(obstacle)) return obstacle;
+  return addressed ? "No lográs llevar a cabo la maniobra." : "La maniobra no llega a concretarse.";
 }
 
 function improviseRetry(args: unknown, error: string) {
@@ -538,6 +549,7 @@ export class DmAgent {
     const resolvedManeuvers: { text: string; record: number }[] = [];
     const openingRefusals = new Set<string>();
     const openingDiagnostics = new Set<string>();
+    let unexplainedRefusal = false;
     const turnStartLines: string[] = [];
     const records: CombatNarrationContext["records"][number][] = [];
     const committedTravel: RecordedTravel[] = [];
@@ -651,7 +663,8 @@ export class DmAgent {
       if (managedMonster) {
         narration = settleMonsterTurn(monsterDelegated);
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
-        const obstacle = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
+        const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
+        const obstacle = unresolved && toldRefusal(unresolved, managedHero);
         const arrivals: string[] = [];
         const fallback = resolvedManeuvers.flatMap(({ text, record }) => {
           if (covered?.has(record)) return [];
@@ -676,7 +689,7 @@ export class DmAgent {
         const result = this.#execute(pendingCombat);
         trace?.(pendingCombat, result);
         if (!result.ok) {
-          narration = `${withoutTurnPrompts(narration)} ${describeRejection(result.error)}`;
+          narration = `${withoutTurnPrompts(narration)} ${toldRefusal(describeRejection(result.error), false)}`;
         } else {
           openingOrder = combatNow().combat.initiative;
         }
@@ -714,7 +727,7 @@ export class DmAgent {
       };
       const result = this.#execute(call, confirmedDeath, actingPlayers);
       reportResult(call, result);
-      return completeTurn(result.ok ? "" : describeRejection(result.error, canon20.combat, true));
+      return completeTurn(result.ok ? "" : toldRefusal(describeRejection(result.error, canon20.combat, true), true));
     }
     if (dodgeInPlace) {
       const call: ToolCall = { id: "player-dodge", name: "dodge", args: { actorId: managedActor } };
@@ -735,6 +748,7 @@ export class DmAgent {
       if ([...rejections.keys()].some((error) => draft.toLowerCase().includes(error.toLowerCase()))
         || (openingRefusals.size && (/\bmaniobra de [^\n.!?]+:/iu.test(draft)
           || [...openingDiagnostics].some((line) => draft.toLowerCase().includes(line.toLowerCase()))))
+        || (unexplainedRefusal && echoesUnexplainedRefusal(draft))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
       }
@@ -984,6 +998,7 @@ export class DmAgent {
           } else {
             const obstacle = describeRejection(result.error, d20 ? combatNow().combat : undefined, managedHero);
             rejections.set(result.error, obstacle);
+            if (isUnexplainedRefusal(obstacle)) unexplainedRefusal = true;
             if (result.error !== intentMismatch && Object.hasOwn(combatTools, call.name)) unresolvedManeuvers.set(call.name, obstacle);
             const retry = result.error === intentMismatch
               ? `${intentMismatch} Conservá la maniobra y el objetivo declarados; si no hay una habilidad que encaje, usá improvise.`
@@ -1050,7 +1065,7 @@ export class DmAgent {
       const stillHere = location ? `El grupo sigue en ${location.name}. ` : "";
       return completeTurn(`${stillHere}No se pudieron narrar las acciones de ${names.join(", ")}. Consulten el último estado registrado.`);
     }
-    if (rejections.size) return completeTurn([...rejections.values()].at(-1)!);
+    if (rejections.size) return completeTurn(toldRefusal([...rejections.values()].at(-1)!, Boolean(addressed)));
     return completeTurn("No tengo una narración válida para ese turno. ¿Qué hacés ahora?");
   }
 }
