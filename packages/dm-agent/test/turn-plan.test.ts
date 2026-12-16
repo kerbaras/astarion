@@ -1640,7 +1640,7 @@ function combatTable(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
       runId: "run_1", turn, sequence: store.read().at(-1)!.seq,
       inputs: [{ seat: actor, text }],
       intents: [{ id: `i${turn}`, actor, span: text, ...intent } as TurnPlanIntent],
-    }, store, ctx, { manualRolls: false });
+    }, store, ctx, { manualRolls: false, heldDeclarations: executions.at(-1)?.heldDeclarations });
     turn++;
     executions.push(execution);
     return execution;
@@ -1666,7 +1666,7 @@ test("an opening spell stays uncast when initiative gives another hero the turn"
   assert.equal(state().party.get("bea")?.sheet.mp, 3);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
   assert.ok(outcome.beats.some(({ requiredText }) =>
-    requiredText === "Bea todavía no lanza Proyectil arcano; podrá usarlo cuando llegue su turno"));
+    requiredText === "Bea todavía no lanza Proyectil arcano; lo usará cuando llegue su turno"));
 });
 
 test("a spent potion names the item and uses the ally's canonical standing state", (t) => {
@@ -1746,14 +1746,129 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
 });
 
-test("an opening mandoble attack waits for its hero's turn and says so aloud", (t) => {
+test("an opening mandoble attack waits for its hero's turn and resolves on it in round 1", (t) => {
   const { store, ctx, state, play, combat, rules } = combatTable(t);
   const execution = play("bea", { kind: "attack", targetId: "guard" }, "Te ataco con mi mandoble");
   assert.equal(combat()?.actor, "ana");
   assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
-  assert.match(execution.results[0].summary ?? "", /Bea podrá atacar cuando llegue su turno/);
+  assert.match(execution.results[0].summary ?? "", /Bea atacará cuando llegue su turno/);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.ok(outcome.beats.some(({ fact }) => /Bea podrá atacar cuando llegue su turno/.test(fact)));
+  assert.ok(outcome.beats.some(({ fact }) => /Bea atacará cuando llegue su turno/.test(fact)));
+
+  const next = play("ana", { kind: "attack", targetId: "guard" });
+  assert.deepEqual(next.results.map(({ actor, status }) => [actor, status]), [["ana", "applied"], ["bea", "applied"]]);
+  const attack = rules("act").find(({ payload }) => payload.args.actorId === "bea");
+  assert.equal(attack?.payload.args.targetId, "guard");
+  const turn = store.read().filter((event): event is Extract<CanonEvent, { type: "turn_started" }> =>
+    event.type === "turn_started" && event.seq < attack!.seq).at(-1);
+  assert.deepEqual(turn?.payload, { actor: "bea", round: 1 });
+  assert.ok(next.results[1].eventSeqs.includes(attack!.seq));
+  assert.deepEqual(store.read().find((event) => event.type === "turn_started" && event.seq > attack!.seq)?.payload,
+    { actor: "guard", round: 2 });
+  assert.deepEqual(next.heldDeclarations, []);
+});
+
+test("an attack declared before initiative resolves in round 1 after the heroes ahead of it act in the same plan", (t) => {
+  const { store, ctx, rules } = combatTable(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "bea", text: "Te ataco con mi mandoble" }, { seat: "ana", text: "Yo también lo ataco" }],
+    intents: [
+      { id: "i1", actor: "bea", span: "Te ataco con mi mandoble", kind: "attack", targetId: "guard" },
+      { id: "i2", actor: "ana", span: "Yo también lo ataco", kind: "attack", targetId: "guard" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  const heroes = rules("act").filter(({ payload }) => payload.args.actorId !== "guard");
+  assert.deepEqual(heroes.map(({ payload }) => payload.args.actorId), ["ana", "bea"]);
+  assert.deepEqual(execution.results.map(({ actor, status }) => [actor, status]), [["bea", "applied"], ["ana", "applied"], ["bea", "applied"]]);
+  assert.ok(Math.min(...execution.results[2].eventSeqs) > Math.max(...execution.results[1].eventSeqs));
+  assert.deepEqual(execution.heldDeclarations, []);
+});
+
+test("an attack declared in the plan that opened combat by a hero later in initiative is held, not rejected", (t) => {
+  const { store, ctx, rules } = combatTable(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Lo ataco" }, { seat: "bea", text: "Yo también, con el mandoble" }],
+    intents: [
+      { id: "i1", actor: "ana", span: "Lo ataco", kind: "attack", targetId: "guard" },
+      { id: "i2", actor: "bea", span: "Yo también, con el mandoble", kind: "attack", targetId: "guard" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.ok(execution.results.every(({ status }) => status === "applied"), JSON.stringify(execution.results.map(({ rejection }) => rejection)));
+  assert.deepEqual(rules("act").filter(({ payload }) => payload.args.actorId !== "guard").map(({ payload }) => payload.args.actorId),
+    ["ana", "bea"]);
+  assert.deepEqual(execution.heldDeclarations, []);
+});
+
+test("a held opening attack takes its hero's primary action for the rest of the plan", (t) => {
+  const { store, ctx, rules } = combatTable(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "bea", text: "Lo ataco y después le pego otra vez" }],
+    intents: [
+      { id: "i1", actor: "bea", span: "Lo ataco", kind: "attack", targetId: "guard" },
+      { id: "i2", actor: "bea", span: "le pego otra vez", kind: "attack", targetId: "guard" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[1].rejection?.code, "action_budget_exhausted");
+  assert.deepEqual(execution.heldDeclarations?.map(({ intent }) => intent.id), ["i1"]);
+  assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
+});
+
+test("an attack declared in the opening plan at a foe outside the fight is rejected, not held", (t) => {
+  const { store, ctx, rules } = combatTable(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Lo ataco" }, { seat: "bea", text: "Ataco al fantasma, si no, al guardia" }],
+    intents: [
+      { id: "i1", actor: "ana", span: "Lo ataco", kind: "attack", targetId: "guard" },
+      { id: "i2", actor: "bea", span: "Ataco al fantasma", kind: "attack", targetId: "ghost" },
+      { id: "i3", actor: "bea", span: "al guardia", kind: "attack", targetId: "guard" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[1].rejection?.code, "invalid_target");
+  assert.equal(execution.results[2].status, "applied", JSON.stringify(execution.results[2].rejection));
+  assert.equal(rules("act").find(({ payload }) => payload.args.actorId === "bea")?.payload.args.targetId, "guard");
+});
+
+test("a held attack that no longer fits still tells the turns that led to it", (t) => {
+  const { store, ctx, play } = combatTable(t);
+  const opening = play("bea", { kind: "attack", targetId: "guard" });
+  const heldDeclarations = opening.heldDeclarations!.map((held) => ({ ...held, intent: { ...held.intent, targetId: "ghost" } }));
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 2, sequence: store.read().at(-1)!.seq, inputs: [{ seat: "ana", text: "Lo ataco" }],
+    intents: [{ id: "i1", actor: "ana", span: "Lo ataco", kind: "attack", targetId: "guard" }],
+  }, store, ctx, { manualRolls: false, heldDeclarations });
+  const held = execution.results.find(({ actor }) => actor === "bea");
+  assert.equal(held?.status, "rejected");
+  const beaTurn = store.read().find((event) => event.type === "turn_started" && event.payload.actor === "bea")!;
+  assert.ok(execution.combatSeqs?.includes(beaTurn.seq), "the turns before the rejected held attack stay narrated");
+  assert.deepEqual(held?.eventSeqs, []);
+});
+
+test("a held opening attack asks for its manual roll on its hero's turn and resumes", (t) => {
+  const { store, ctx, rules } = combatTable(t);
+  const plan = (turn: number, actor: string, text: string): TurnPlan => ({
+    runId: "run_1", turn, sequence: store.read().at(-1)!.seq, inputs: [{ seat: actor, text }],
+    intents: [{ id: "i1", actor, span: text, kind: "attack", targetId: "guard" }],
+  });
+  const opening = executeTurnPlan(plan(1, "bea", "Te ataco con mi mandoble"), store, ctx, { manualRolls: true });
+  assert.equal(opening.pendingRoll, undefined);
+  const anaTurn = plan(2, "ana", "Lo ataco");
+  let done = executeTurnPlan(anaTurn, store, ctx, { manualRolls: true, heldDeclarations: opening.heldDeclarations });
+  const rollers: string[] = [];
+  for (let i = 0; done.pendingRoll && i < 10; i++) {
+    rollers.push(done.pendingRoll.playerId);
+    done = executeTurnPlan(anaTurn, store, ctx, {
+      manualRolls: true, heldDeclarations: opening.heldDeclarations, existingResults: done.results,
+      resumedRoll: { rollId: done.pendingRoll.rollId },
+    });
+  }
+  assert.equal(done.pendingRoll, undefined);
+  assert.deepEqual([...new Set(rollers)], ["ana", "bea"]);
+  assert.deepEqual(done.results.map(({ actor, status }) => [actor, status]), [["ana", "applied"], ["bea", "applied"]]);
+  assert.ok(rules("act").some(({ payload }) => payload.args.actorId === "bea"));
 });
 
 test("sealing a combatant's deal ends the fight without another attack or victory rewards", (t) => {
@@ -2528,7 +2643,8 @@ test("an action the first hero takes after the plan opened combat spends their o
   }, store, ctx, { manualRolls: false });
   assert.equal(execution.results[1].status, "applied", JSON.stringify(execution.results[1].rejection));
   assert.deepEqual(combat()?.order.map(({ id }) => id), ["guard", "ana", "bea"]);
-  assert.equal(combat()?.actor, "bea");
+  assert.deepEqual(execution.results.map(({ actor, status }) => [actor, status]), [["bea", "applied"], ["ana", "applied"], ["bea", "applied"]]);
+  assert.equal(combat()?.actor, "ana");
 });
 
 test("Huir ends the fight hero by hero with no XP while the NPC keeps its state", (t) => {
@@ -3171,4 +3287,57 @@ test("approaching a present NPC succeeds and the dependent question is answered"
   assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"], JSON.stringify(execution.results));
   assert.equal(execution.results[0].summary, "Ana se acerca a Sereno.");
   assert.equal(utterances(store).length, 1);
+});
+
+test("a held opening attack resolves on its hero's round-1 turn when the hero ahead passes at the table", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-held-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  const model: DmModel = {
+    async generate(_system, messages, tools): Promise<Reply> {
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        const intents = (payload.inputs as { seat: string; text: string }[]).flatMap(({ seat, text }, i) => text.includes("ataco")
+          ? [{ id: `i${i}`, kind: "attack", actor: seat, span: text, targetId: "vigia" }] : []);
+        return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+      }
+      const beats = payload.beats as { ref: string; confirmedResult?: string; requiredText?: string }[];
+      return { text: JSON.stringify({
+        ambience: null, callback: null, invitation: null,
+        beats: beats.map(({ ref, confirmedResult, requiredText }) => ({ ref, text: confirmedResult ?? requiredText ?? "La escena responde." })),
+      }) };
+    },
+  };
+  const game = new MultiplayerGame(model, "held", path, () => {}, {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 2, topologyId: "compuerta_seca",
+  });
+  t.after(() => game.close());
+  const settled = async (turn: number) => {
+    for (let i = 0; i < 400; i++) {
+      const state = game.state(0, 0, 0, null);
+      if (state.phase === "waiting" && state.turn === turn) return state;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return assert.fail(`Turn ${turn} did not open`);
+  };
+  const events = () => {
+    const log = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+    try { return log.read(); }
+    finally { log.close(); }
+  };
+  const ana = game.join("Ana", "mago", "femenino");
+  const bea = game.join("Bea", "guerrero", "femenino");
+  game.submit(ana.token, 1, "Miro alrededor");
+  game.submit(bea.token, 1, "Te ataco, Mireya");
+  assert.equal((await settled(2)).combat.currentActor, ana.playerId);
+  const strikes = () => events().filter((event): event is Extract<CanonEvent, { type: "rule_resolved" }> => event.type === "rule_resolved"
+    && event.payload.action === "act" && event.payload.args.actorId === bea.playerId);
+  assert.deepEqual(strikes(), []);
+
+  game.message(ana.token, { kind: "ready", turn: 2, inputId: "pass-2" });
+  await settled(3);
+  const [strike] = strikes();
+  assert.ok(strike, "Bea's declared attack resolved without her typing it again");
+  const turn = events().filter((event) => event.type === "turn_started" && event.seq < strike.seq).at(-1);
+  assert.deepEqual(turn?.payload, { actor: bea.playerId, round: 1 });
 });
