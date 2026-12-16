@@ -137,6 +137,18 @@ const resolveStakesCheck = z.strictObject({
   ...checkParticipant, manual: z.boolean().optional(), helpSeq: z.int().positive().optional(),
 });
 
+const completeExplorationTurn = z.strictObject({
+  sceneId: idSchema, turn: z.int().positive(), seatIds: recipients,
+  actedIds: z.array(idSchema), passedIds: z.array(idSchema),
+});
+const setPressurePaused = z.strictObject({ paused: z.boolean() });
+const declineSpotlight = z.strictObject({ sceneId: idSchema, playerId: idSchema });
+export const directorCommandSchema = z.discriminatedUnion("type", [
+  completeExplorationTurn.extend({ type: z.literal("complete_exploration_turn") }),
+  setPressurePaused.extend({ type: z.literal("set_pressure_paused") }),
+  declineSpotlight.extend({ type: z.literal("decline_spotlight") }),
+]);
+
 export const sceneCommandSchema = z.discriminatedUnion("type", [
   z.discriminatedUnion("action", [
     stepLocal.extend({ type: z.literal("move_local") }), standLocal.extend({ type: z.literal("move_local") }),
@@ -156,6 +168,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...sceneCommandSchema.options,
   declareCheckHelp.extend({ type: z.literal("declare_check_help") }),
   resolveStakesCheck.extend({ type: z.literal("resolve_stakes_check") }),
+  ...directorCommandSchema.options,
   moveParty.extend({ type: z.literal("move_party") }),
   killNpc.extend({ type: z.literal("kill_npc") }),
   npcArrival.extend({ type: z.literal("bring_npc_to_party") }),
@@ -244,9 +257,19 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
 const checkHelpEvent = z.strictObject({ ...envelope, type: z.literal("check_help_declared"), payload: declareCheckHelp });
 const combatFledEvent = z.strictObject({ ...envelope, type: z.literal("combat_fled"),
   payload: resolveRule.extend({ action: z.literal("flee"), outcome: safeJson }) });
+const directorEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    ...envelope, type: z.literal("exploration_turn_completed"),
+    payload: completeExplorationTurn.extend({
+      pressureMoveId: idSchema.optional(), invitedId: idSchema.optional(),
+    }),
+  }),
+  z.strictObject({ ...envelope, type: z.literal("pressure_pause_set"), payload: setPressurePaused }),
+  z.strictObject({ ...envelope, type: z.literal("spotlight_declined"), payload: declineSpotlight }),
+]);
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
-  checkHelpEvent, combatFledEvent, ...commonEvents, ...sceneEventSchema.options,
+  checkHelpEvent, combatFledEvent, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 export const worldGeneratedSchema = z.strictObject({
   ...envelope, type: z.literal("world_generated"),
@@ -257,13 +280,15 @@ export const worldGeneratedSchema = z.strictObject({
 });
 export const eventSchemaV3 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: generatedSnapshotSchema }),
-  worldGeneratedSchema, checkHelpEvent, combatFledEvent, ...commonEvents, ...sceneEventSchema.options,
+  worldGeneratedSchema, checkHelpEvent, combatFledEvent, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
 export type SceneCommand = z.infer<typeof sceneCommandSchema>;
 export type NpcDialogueCommand = Extract<SceneCommand, { type: "npc_dialogue" }>;
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
+export type DirectorCommand = z.infer<typeof directorCommandSchema>;
+export type DirectorEvent = z.infer<typeof directorEventSchema>;
 export type EventV1 = z.infer<typeof eventSchemaV1>;
 export type EventV2 = z.infer<typeof eventSchemaV2>;
 export type EventV3 = z.infer<typeof eventSchemaV3>;

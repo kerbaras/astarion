@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { openAction, projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
+import { openAction, projectDirector, projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
@@ -62,10 +62,14 @@ function kit(): CampaignPackageV2 {
   };
 }
 
-function stakesFixture(t: TestContext, dc = 30, sideEffect?: "success" | "failure" | "natural20" | "success_and_natural20") {
+function stakesFixture(t: TestContext, dc = 30,
+  options?: "success" | "failure" | "natural20" | "success_and_natural20" | { segments: number; failureAmount: number; clockOnSuccess?: boolean }) {
+  const sideEffect = typeof options === "string" ? options : undefined;
+  const pressure = typeof options === "object" ? options : undefined;
   const door = { type: "feature", featureId: "door" };
   const release = { type: "feature", featureId: "brace", transitionId: "release" };
-  const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
+  const clock = { type: "clock", clockId: "alarm", amount: 1 };
+  const forceDoor = { ...door, transitionId: "force" };
   const authored = kit();
   const yard = authored.kit.topologies[0].scenes[0];
   yard.features[0].transitions!.push({
@@ -75,16 +79,23 @@ function stakesFixture(t: TestContext, dc = 30, sideEffect?: "success" | "failur
     id: "brace", name: "Brace", initialState: "set", states: ["set", "loose"],
     transitions: [{ id: "release", from: "set", to: "loose", action: "Release the brace" }],
   });
+  if (pressure) {
+    yard.clocks![0].segments = pressure.segments;
+    yard.pressureMoves = [
+      { id: "footsteps", kind: "advance_clock", clockId: "alarm" },
+      { id: "approach", kind: "advance_clock", clockId: "alarm" },
+    ];
+  }
   Object.assign(yard, {
     checks: [{
       id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
       help: "I brace the door",
-      success: [{ ...door, transitionId: "force" },
+      success: pressure?.clockOnSuccess ? [clock] : [forceDoor,
         ...(sideEffect === "success" || sideEffect === "success_and_natural20" ? [release] : [])],
-      failure: sideEffect === "failure" ? [release] : failure,
+      failure: pressure?.clockOnSuccess ? [forceDoor] : sideEffect === "failure" ? [release] : [{ ...clock, amount: pressure?.failureAmount ?? 1 }],
       natural20: sideEffect === "natural20" || sideEffect === "success_and_natural20" ? [release]
         : [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
-      natural1: failure,
+      natural1: [clock],
     }],
   });
   const log = new SqliteCanonLog(":memory:");
@@ -241,6 +252,126 @@ test("natural 1 commits both the failure and its authorized complication", (t) =
   assert.equal(scene().features.get("door")?.state, "locked");
   assert.equal(scene().clocks.get("alarm")?.progress, 2);
   assert.equal(scene().consequences[0]?.triggeredBy.seq, resolved.seq);
+});
+
+function runStalledTurns(record: ReturnType<typeof stakesFixture>["record"]) {
+  for (let turn = 1; turn <= 4; turn++) {
+    const event = record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+      seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+    assert.equal(event.rng.length, turn % 2 === 0 ? 1 : 0);
+  }
+}
+
+for (const scenario of [
+  { name: "a full clock leaves the success branch playable", segments: 2, failureAmount: 1, dc: 10, die: 12 },
+  { name: "a near-full clock clamps only the overflowing failure effects", segments: 3, failureAmount: 2, dc: 30, die: 1 },
+]) {
+  test(`Director pressure: ${scenario.name}`, (t) => {
+    const { log, record, scene, check, reply } = stakesFixture(t, scenario.dc, scenario);
+    runStalledTurns(record);
+    assert.equal(scene().clocks.get("alarm")?.progress, 2);
+    const priorFill = scene().clocks.get("alarm")?.filledBy?.seq;
+    const resolved = reply(check(), [scenario.die]);
+    assert.equal(resolved.type, "rule_resolved");
+    const passed = scenario.die > 1;
+    assert.equal(scene().features.get("door")?.state, passed ? "forced" : "locked");
+    assert.deepEqual((resolved.payload.outcome as { effects: unknown[] }).effects, passed
+      ? [{ type: "feature", featureId: "door", transitionId: "force" }]
+      : [{ type: "clock", clockId: "alarm", amount: 1 }]);
+    assert.equal(scene().clocks.get("alarm")?.progress, scenario.segments);
+    assert.equal(scene().consequences.length, 1);
+    assert.equal(scene().consequences[0]?.triggeredBy.seq, priorFill ?? resolved.seq);
+    assert.deepEqual(replay(log.read(), "pinned"), log.project());
+  });
+}
+
+test("Director pressure: a full clock cannot be the only success effect of a check", (t) => {
+  const { log, record, scene, check } = stakesFixture(t, 10, { segments: 2, failureAmount: 1, clockOnSuccess: true });
+  runStalledTurns(record);
+  assert.equal(scene().clocks.get("alarm")?.progress, 2);
+  const before = log.read();
+  assert.throws(() => check(), /no meaningful success stakes/);
+  assert.deepEqual(log.read(), before);
+});
+
+for (const { face, success } of [{ face: 12, success: true }, { face: 2, success: false }]) {
+  test(`Director defers a clock reserved by an authored check (${success ? "success" : "failure"})`, (t) => {
+    const { log, record, scene, check } = stakesFixture(t, 10, { segments: 2, failureAmount: 1, clockOnSuccess: true });
+    const complete = (turn: number) => record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+      seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+    complete(1);
+    assert.equal(complete(2).rng.length, 1);
+    const requested = check();
+    assert.equal(requested.type, "roll_requested");
+    const { rollId } = requested.payload;
+    complete(3);
+    assert.deepEqual(complete(4).rng, []);
+    assert.equal(scene().clocks.get("alarm")?.progress, 1);
+    record({ type: "answer_roll", rollId, answer: { faces: [face] } }, "ana");
+    assert.deepEqual(complete(5).rng, []);
+
+    const resolved = record(resumeRule(log.project(), rollId));
+    assert.equal(resolved.type, "rule_resolved");
+    assert.equal((resolved.payload.outcome as { success: boolean }).success, success);
+    assert.equal(log.project().rolls.get(rollId)?.status, "consumed");
+    assert.equal(scene().features.get("door")?.state, success ? "locked" : "forced");
+    assert.equal(scene().clocks.get("alarm")?.progress, success ? 2 : 1);
+    complete(6);
+    complete(7);
+    const resumed = complete(8);
+    assert.equal(resumed.type, "exploration_turn_completed");
+    assert.equal(resumed.payload.pressureMoveId, success ? undefined : "footsteps");
+    assert.equal(scene().clocks.get("alarm")?.progress, 2);
+    assert.equal(scene().consequences.length, 1);
+    assert.equal(scene().clocks.get("alarm")?.filledBy?.seq, success ? resolved.seq : resumed.seq);
+    assert.deepEqual(replay(log.read(), "pinned"), log.project());
+  });
+}
+
+test("Director pressure resumes when an open check's target changes", (t) => {
+  const { log, record, scene, check } = stakesFixture(t, 10, { segments: 2, failureAmount: 1 });
+  const requested = check();
+  assert.equal(requested.type, "roll_requested");
+  const { rollId } = requested.payload;
+  const complete = (turn: number) => record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+    seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+  complete(1);
+  assert.deepEqual(complete(2).rng, []);
+  record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "unlatch", cause });
+  complete(3);
+  complete(4);
+  const pressure = complete(5);
+  assert.equal(pressure.type, "exploration_turn_completed");
+  assert.equal(pressure.payload.pressureMoveId, "approach");
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.equal(log.project().rolls.get(rollId)?.status, "pending");
+  record({ type: "answer_roll", rollId, answer: { faces: [12] } }, "ana");
+  assert.throws(() => record(resumeRule(log.project(), rollId)), /its target has changed/);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
+test("Director pressure respects another session's open check during combat", (t) => {
+  const { log, record, scene, check, reply } = stakesFixture(t, 10, { segments: 2, failureAmount: 1, clockOnSuccess: true });
+  const turn = (turn: number) => record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+    seatIds: ["bea"], actedIds: ["bea"], passedIds: [] }, context.actor, "second");
+  record({ type: "enter_scene", sceneId: "yard", cause }, context.actor, "second");
+  assert.deepEqual(turn(1).rng, []);
+  assert.equal(turn(2).rng.length, 1);
+  const requested = check();
+  assert.equal(requested.type, "roll_requested");
+  record({ type: "start_combat", order: [{ id: "ana", initiative: 14 }, { id: "guard", initiative: 9 }] });
+  assert.ok(log.project().sessions.get(context.sessionId)?.combat);
+  assert.equal(log.project().rolls.get(requested.payload.rollId)?.status, "pending");
+  assert.deepEqual(turn(3).rng, []);
+  assert.deepEqual(turn(4).rng, []);
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+
+  record({ type: "end_combat", reason: "party_won" });
+  const resolved = reply(requested, [12]);
+  assert.equal(resolved.type, "rule_resolved");
+  assert.equal((resolved.payload.outcome as { success: boolean }).success, true);
+  assert.equal(scene().clocks.get("alarm")?.filledBy?.seq, resolved.seq);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
 });
 
 test("unbound or impossible checks are rejected without offering dice", (t) => {
@@ -497,6 +628,133 @@ test("movement is local to one actor or explicit route travel, and Feature stunt
     record({ ...travel, actorIds: ["ana", "bea"] });
     assert.equal(projectScene(replay(log.read(), "pinned"), context.sessionId)?.id, "yard");
   } finally { log.close(); }
+});
+
+function directorFixture() {
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes[0].pressureMoves = [
+    { id: "footsteps", kind: "advance_clock", clockId: "alarm" },
+    { id: "approach", kind: "advance_clock", clockId: "alarm" },
+  ];
+  campaign.kit.topologies[0].scenes[1].pressureMoves = [
+    { id: "water", kind: "cue", cue: "Water laps against the steps" },
+  ];
+  const log = new SqliteCanonLog(":memory:");
+  const record = (command: Command, eventContext = context) => log.record(command, eventContext);
+  return {
+    log,
+    start: () => {
+      log.initialize(campaign, 12, context);
+      record({ type: "enter_scene", sceneId: "yard", cause });
+    },
+    record,
+    scene: () => projectScene(log.project(), context.sessionId)!,
+    turn: (turn: number, actedIds = ["ana"], passedIds: string[] = []) => {
+      const result = record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+        seatIds: ["ana", "bea", "caro"], actedIds, passedIds });
+      assert.equal(result.type, "exploration_turn_completed");
+      return result;
+    },
+  };
+}
+
+test("Director draws once after two engaged turns, fills the seeded clock, and never repeats a move", (t) => {
+  const { log, start, scene, turn } = directorFixture();
+  t.after(() => log.close());
+  start();
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  assert.deepEqual(turn(1).rng, []);
+  t.mock.timers.tick(90_000);
+  assert.equal(scene().clocks.get("alarm")?.progress, 0);
+  assert.deepEqual(turn(2, [], ["bea"]).rng, []);
+  const first = turn(3);
+  assert.deepEqual(first.rng, [{ index: 0, bound: 2, value: 2 }]);
+  assert.equal(first.payload.pressureMoveId, "approach");
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  const beforeRetry = log.read();
+  assert.throws(() => turn(3), /already completed/);
+  assert.deepEqual(log.read(), beforeRetry);
+  assert.deepEqual(turn(4).rng, []);
+  const second = turn(5);
+  assert.deepEqual(second.rng, [{ index: 1, bound: 1, value: 1 }]);
+  assert.equal(second.payload.pressureMoveId, "footsteps");
+  assert.equal(scene().clocks.get("alarm")?.progress, 2);
+  assert.equal(scene().clocks.get("alarm")?.filledBy?.seq, second.seq);
+  assert.deepEqual(scene().consequences.map(({ cue }) => cue), ["A bell rings"]);
+  assert.deepEqual(turn(6).rng, []);
+  assert.deepEqual(turn(7).rng, []);
+  assert.equal(scene().consequences.length, 1);
+  assert.throws(() => replay([...beforeRetry.slice(0, -1),
+    { ...first, rng: [{ index: 0, bound: 2, value: 1 }] }]), /RNG/);
+});
+
+test("Director pause, real progress and spotlight decline survive replay without consuming a turn", (t) => {
+  const { log, start, record, scene, turn } = directorFixture();
+  t.after(() => log.close());
+  start();
+  const first = turn(1);
+  assert.equal(first.payload.invitedId, "bea");
+  record({ type: "decline_spotlight", sceneId: "yard", playerId: "bea" });
+  record({ type: "set_pressure_paused", paused: true });
+  assert.equal(projectDirector(log.project(), context.sessionId)?.paused, true);
+  assert.equal(turn(2).payload.invitedId, "caro");
+  assert.deepEqual(turn(3).rng, []);
+  record({ type: "set_pressure_paused", paused: false });
+  record({ type: "reveal_clue", sceneId: "yard", cause, clueId: "latch",
+    sourceId: "door", method: "inspect", recipients: ["ana"] });
+  assert.deepEqual(turn(4).rng, []);
+  record({ type: "reveal_clue", sceneId: "yard", cause, clueId: "latch",
+    sourceId: "door", method: "inspect", recipients: ["ana"] });
+  assert.deepEqual(turn(5).rng, []);
+  assert.equal(turn(6).rng.length, 1);
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(log.read()))), log.project());
+  assert.equal(log.project().sessions.get(context.sessionId)?.combat, undefined);
+});
+
+test("Director counts first clue disclosure per session, even for the same seat", (t) => {
+  const { log, start, record } = directorFixture();
+  t.after(() => log.close());
+  start();
+  const second = { ...context, sessionId: "second" };
+  const reveal: Command = { type: "reveal_clue", sceneId: "yard", cause, clueId: "latch",
+    sourceId: "door", method: "inspect", recipients: ["ana"] };
+  const turn = (id: number) => record({ type: "complete_exploration_turn", sceneId: "yard", turn: id,
+    seatIds: ["ana"], actedIds: ["ana"], passedIds: [] }, second);
+  record(reveal);
+  record({ type: "enter_scene", sceneId: "yard", cause }, second);
+  assert.equal(projectScene(log.project(), second.sessionId)?.clues.size, 0);
+  assert.equal(turn(1).rng.length, 0);
+  record(reveal, second);
+  assert.equal(projectScene(log.project(), second.sessionId)?.clues.size, 1);
+  assert.equal(turn(2).rng.length, 0);
+  assert.equal(turn(3).rng.length, 0);
+  assert.equal(turn(4).rng.length, 1);
+});
+
+test("Director counts both stalled turns after taking a new route into a scene", (t) => {
+  const { log, start, record, turn } = directorFixture();
+  t.after(() => log.close());
+  start();
+  turn(1);
+  record({ type: "enter_scene", sceneId: "inside", routeId: "talk", cause });
+  const insideTurn = (id: number) => record({ type: "complete_exploration_turn", sceneId: "inside", turn: id,
+    seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+  assert.deepEqual(insideTurn(2).rng, []);
+  assert.deepEqual(insideTurn(3).rng, [{ index: 0, bound: 1, value: 1 }]);
+  assert.deepEqual(projectScene(log.project(), context.sessionId)?.pressureCues.map(({ cue }) => cue),
+    ["Water laps against the steps"]);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "mago",
+    stats: { FUE: 3, INT: 2, VIT: 1, AGI: 0, PER: -1 },
+    trainedSkills: ["medicina", "sigilo", "percibir"], startingWeapon: "baston",
+    consumables: { pocion_vida: 0, pocion_mana: 1 },
+  }, rngDice(() => 1));
+  assert.equal(created.kind, "character_created");
+  record({ type: "set_sheet", playerId: "ana", sheet: created.character });
+  record({ type: "travel", sceneId: "inside", routeId: "back", actorIds: ["ana"], cause });
+  assert.deepEqual(turn(4).rng, []);
+  assert.equal(turn(5).rng.length, 1);
 });
 
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {

@@ -1,5 +1,6 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { validateActionCommand } from "./action-legality.js";
+import { proposeDirector } from "./director.js";
 import { commandSchema, eventSchemaV1, eventSchemaV3, worldGeneratedSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
 import { isFleeRule } from "./flee.js";
@@ -21,6 +22,8 @@ export type {
   CanonEvent, Command, EventContext, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
+export type { DirectorCommand, DirectorEvent } from "./events.js";
+export { projectDirector } from "./director.js";
 export { isActionRecord, openAction } from "./projections.js";
 export type { ActionRecord, Projection } from "./projections.js";
 export type { RollRecord } from "./rolls.js";
@@ -118,6 +121,10 @@ export function propose(
   };
   const candidate = (() => {
     switch (type) {
+      case "complete_exploration_turn":
+      case "set_pressure_paused":
+      case "decline_spotlight":
+        return proposeDirector(state, command, context);
       case "move_party": return { ...envelope, type: "party_moved", payload };
       case "kill_npc": return { ...envelope, type: "npc_killed", payload };
       case "bring_npc_to_party": return { ...envelope, type: "npc_arrived", payload };

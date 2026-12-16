@@ -161,6 +161,9 @@ export function lintAdventureKit(kit: Kit): string[] {
           issues.push(`Clock ${clock.id} needs a complication in scene ${scene.id} of topology ${id}: ${clock.onFillComplicationId}`);
         }
       }
+      for (const move of index(scene.pressureMoves ?? [], `pressure move in scene ${scene.id}`).values()) {
+        if (move.kind === "advance_clock") reference(clocks, move.clockId, `Pressure move ${move.id}`, "clock");
+      }
       for (const feature of features.get(scene.id)!.values()) {
         const states = new Set(feature.states);
         if (states.size !== feature.states.length) issues.push(`Duplicate state in Feature ${feature.id}`);
