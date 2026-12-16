@@ -2379,6 +2379,24 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   assert.equal(dialogue.outcome.beats[1].npc?.name, "Sereno");
 });
 
+test("a refused gate maneuver does not hide another hero's conditional crossing", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "lift", kind: "interact", actor: "ana", span: "Levanto la compuerta de servicio",
+      featureId: "compuerta_lateral", transitionId: "abrir_compuerta" },
+    { id: "cross", kind: "travel", actor: "bea", span: "Si Ana la levanta, cruzo por la compuerta hacia la Bóveda",
+      routeId: "deslizarse_compuerta", dependsOn: ["lift"] },
+  ]);
+  assert.equal(execution.results[0].status, "rejected");
+  assert.equal(execution.results[1].rejection?.code, "dependency_not_met");
+  assert.equal(outcome.scene?.name, "Encrucijada");
+  assert.equal(outcome.beats.find(({ ref }) => ref === "r:lift")?.kind, "rejected");
+  const crossing = outcome.beats.find(({ ref }) => ref === "r:cross");
+  assert.match(crossing?.fact ?? "", /Bea.*cruce hacia Bóveda de Raíces no se concreta/iu);
+  assert.match(crossing?.requiredText ?? "", /falta calzar el pasador de bronce/iu);
+  assert.ok(!outcome.invitation?.choices.some((choice) => /^Ir hacia .*Bóveda/u.test(choice)));
+});
+
 test("a handed-off prop does not hide the still-unsealed passage behind a generic dependency", (t) => {
   const campaign = kit();
   campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };

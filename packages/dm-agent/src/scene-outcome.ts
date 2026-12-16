@@ -622,17 +622,20 @@ export function buildSceneOutcome(params: {
       const destination = intent && result.kind === "travel" ? travelDestination(state, intent) : undefined;
       let obstacle = result.rejection.obstacle;
       if (result.rejection.code === "dependency_not_met") {
-        if (result.kind === "travel" && scene && destination) {
-          const route = scene.reachableExits.find((route) => intent?.routeId ? route.id === intent.routeId : route.to === destination);
-          if (route?.method === "social" && routeNeed(state, sessionId, route)) {
-            const target = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
-            obstacle = `falta acordar el salvoconducto con ${nameOf(route.npcId)} para llegar a ${target}`;
-          }
+        if (!obstacle && scene && destination && destination !== scene.id) {
+          const routes = scene.reachableExits.filter((route) => intent?.routeId ? route.id === intent.routeId : route.to === destination);
+          const needs = routes.map((route) => routeNeed(state, sessionId, route));
+          const need = needs.every(Boolean) ? needs[0] : undefined;
+          const target = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
+          const route = routes[0];
+          if (need) blocked.add(destination);
+          obstacle = need && route?.method === "social"
+            ? `falta acordar el salvoconducto con ${nameOf(route.npcId)} para llegar a ${target}`
+            : `el cruce hacia ${target} no se concreta${need ? `: falta ${need}` : ""}`;
         }
         if (!obstacle) continue;
       }
-      if (destination && (obstacle && result.rejection.code === "dependency_not_met"
-        || result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message))) blocked.add(destination);
+      if (destination && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
       const cause = obstacle ?? refusalLine(result.kind, result.rejection);
       const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
