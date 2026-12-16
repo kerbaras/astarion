@@ -272,10 +272,7 @@ function informationalTalk(intent: TurnPlanIntent): boolean {
 function sharesTalkAction(first: TurnPlanIntent, second: TurnPlanIntent, inputs: TurnPlan["inputs"]): boolean {
   if (!first.npcId || first.npcId !== second.npcId || !informationalTalk(first) || !informationalTalk(second)
     || first.span.includes(second.span) || second.span.includes(first.span)) return false;
-  const sourceOf = (span: string) => inputs.filter(({ seat, text }) => seat === second.actor && text.includes(span));
-  const a = sourceOf(first.span);
-  const b = sourceOf(second.span);
-  return a.length === 1 && b.length === 1 && a[0] === b[0];
+  return inputs.some(({ seat, text }) => seat === second.actor && text.includes(first.span) && text.includes(second.span));
 }
 
 function isEngaged(state: Projection, sessionId: string, a: string, b: string): boolean {

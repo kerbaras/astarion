@@ -471,6 +471,15 @@ test("one message's two informational questions share a talk action but a separa
   const secondTable = setup(t);
   const separate = executeTurnPlan(plan(secondTable.store, 1, intents.slice(0, 2)), secondTable.store, secondTable.ctx, { manualRolls: false });
   assert.equal(separate.results[1].rejection?.code, "action_budget_exhausted");
+
+  const followUpTable = setup(t);
+  const followUp = executeTurnPlan({
+    ...plan(followUpTable.store, 1, intents.slice(0, 2)),
+    inputs: [{ seat: "bea", text: first }, { seat: "bea", text: `${first} ${second}` }],
+  }, followUpTable.store, followUpTable.ctx, { manualRolls: false });
+  assert.deepEqual(followUp.results.map(({ status, spentAction }) => [status, spentAction]), [
+    ["applied", true], ["applied", false],
+  ]);
 });
 
 test("an unknown answer stays audible now but is not offered as a callback", (t) => {
