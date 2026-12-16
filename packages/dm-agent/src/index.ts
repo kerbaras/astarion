@@ -19,7 +19,7 @@ import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { parseRollAnswer, reportedRollExample, rollInstructions, tableRolls } from "./roll-input.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
-import { filterReportedValues, renderStatus, statusReportSchema } from "./status-answers.js";
+import { renderStatus, statusReportSchema } from "./status-answers.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
 
@@ -73,7 +73,7 @@ Una prueba genérica (check_resolved) responde lo que probaba su reason: si se s
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
 const statusInstructions = `Si un héroe pregunta por su vida, maná, habilidades, inventario, un adversario visible o cómo interrumpir un golpe anunciado, usá report_status. Reconocé la intención incluso sin signos de pregunta, con paráfrasis o errores de transcripción. Usá el ID de quien pregunta y pedí solo los campos o el detalle del adversario que solicitó.
-La mesa entrega la respuesta de report_status tal cual; no la repitas ni agregues cifras o explicaciones sobre esos datos. Si el jugador también hizo otra pregunta, contestá esa parte en tu texto. Una pregunta no declara una maniobra ni termina el turno: no uses herramientas de acción por una pregunta. Si además declara una acción, resolvé esa acción por separado con las herramientas habituales. Después de una consulta de estado sola no hace falta narrar nada.`;
+El resultado de report_status contiene el texto con los valores registrados. La mesa lo muestra primero y tal cual, antes de tu texto: no repitas ni estimes los datos o costos que ya figuran ahí. Si el jugador también hizo otra pregunta, contestá esa parte en tu texto sin volver a enumerar los valores. Una pregunta no declara una maniobra ni termina el turno: no uses herramientas de acción por una pregunta. Si además declara una acción, resolvé esa acción por separado con las herramientas habituales. Después de una consulta de estado sola no hace falta narrar nada.`;
 
 const flightRefusal = "No podés huir de la escena mientras el combate está activo: las reglas no definen cómo resolver esa huida. Si te queda movimiento y hay espacio, podés retroceder un paso sin salir del lugar; si te queda una acción, podés esquivar.";
 
@@ -709,13 +709,6 @@ export class DmAgent {
     let monsterAttackAttempted = false;
     let lookedUpCanon = false;
     let proposedAction = false;
-    const reportedResources = new Map<string, Set<"hp" | "mp">>();
-    const reportedSpells = new Set<string>();
-    const recordReportedResource = (id: string, field: "hp" | "mp") => {
-      const fields = reportedResources.get(id) ?? new Set();
-      fields.add(field);
-      reportedResources.set(id, fields);
-    };
     const statusOnly = (draft?: string) => reports.size > 0 && !proposedAction && !openingResultsReady
       && (!actions || (!draft?.trim() && actingPlayers.every((id) => reports.has(id))));
     const reportStatus = (call: ToolCall) => observeTool(call, (): ToolResult => {
@@ -733,14 +726,10 @@ export class DmAgent {
         return { ok: false, error: "Solo podés consultar por el héroe que hizo la pregunta en esta ronda." };
       }
       const answers = reports.get(heroId) ?? new Set<string>();
-      const rendered = renderStatus({ hero, combat, items, itemDefinitions: this.campaign.rules.items }, parsed.data, Boolean(actions));
-      answers.add(rendered.text);
-      if (rendered.hp) recordReportedResource(heroId, "hp");
-      if (rendered.mp) recordReportedResource(heroId, "mp");
-      if (rendered.enemyHpId) recordReportedResource(rendered.enemyHpId, "hp");
-      for (const spell of rendered.spells) reportedSpells.add(spell);
+      const text = renderStatus({ hero, combat, items, itemDefinitions: this.campaign.rules.items }, parsed.data, Boolean(actions));
+      answers.add(text);
       reports.set(heroId, answers);
-      return { ok: true, value: "La mesa ya entrega la respuesta registrada. No la narres. Si también hay una acción declarada, resolvela." };
+      return { ok: true, value: text };
     });
     const resolvedSocialCheck = () => records.some(({ outcome }) =>
       outcome.kind === "check_resolved" && outcome.success
@@ -928,7 +917,6 @@ export class DmAgent {
       ? new Set([...sharedActors].filter((id) => !openingRefusals.has(id) || hasOtherOutcome(id))) : sharedActors;
     const rejections = new Map<string, string>();
     const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
-      if (reportedResources.size || reportedSpells.size) text = filterReportedValues(text, reportedResources, reportedSpells, addressedHeroId);
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
       if (d20 && (!narratesCombat() || opening) && announcesCombatOpening(draft)) {
         return { error: opening

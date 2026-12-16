@@ -1968,34 +1968,22 @@ test("a read-only status turn also delivers the brain's guarded location answer"
   assert.equal(narrator.prompts.length, 0);
 });
 
-test("a status report keeps the grounded mana and the location but not contradictory mana prose", async () => {
-  using log = queenAtRange();
-  const events = log.read();
-  const [{ mp, maxMp }] = d20Canon(log.project(), events, context.sessionId, d20Campaign).party;
-  const brain = new Script([
-    call("report_status", { heroId: "ana", fields: ["mp"] }),
-    say("te quedan 9 puntos de maná. estás en [[southern_dungeon]]."),
-  ]);
-  const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
-    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná me queda y dónde estoy?" });
-  assert.equal(narration, `Tenés ${mp} de ${maxMp} puntos de maná. Estás en Puerta del Musgo.`);
-  assert.deepEqual(log.read(), events);
-});
-
-test("status reports omit resource restatements and spell costs regardless of number placement", async () => {
+test("the brain receives the exact grounded status line and can answer a related rules question", async () => {
   using log = queenAtRange("cerca", "cerca", 42, 17, true);
   const events = log.read();
   const [{ mp, maxMp }] = d20Canon(log.project(), events, context.sessionId, d20Campaign).party;
   const brain = new Script([
     call("report_status", { heroId: "ana", fields: ["mp", "spells"], target: { id: "queen", detail: "hp" } }),
-    say("tu maná actual es 99. la vida de [[queen]] es 99. curar cuesta nueve. con ventaja tirás 2 dados."),
+    say("curar consume una acción. si te quedás sin maná, no podés usar habilidades que lo requieran."),
   ]);
   const narration = await new DmAgent(brain, log, d20Campaign, context, d20Ruleset)
-    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná tengo, cuánto cuesta Curar, cuánta vida le queda a la Reina y cómo se tira con ventaja?" });
-  assert.match(narration, new RegExp(`Tenés ${mp} de ${maxMp} puntos de maná\\.`, "u"));
-  assert.match(narration, /Curar \(1 punto de maná\)/u);
-  assert.match(narration, /Reina Druida tiene 17 de \d+ puntos de vida\. Con ventaja tirás 2 dados\./u);
-  assert.doesNotMatch(narration, /99|cuesta nueve/u);
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true,
+      text: "¿Cuánto maná tengo, qué cuesta Curar y cuánta vida le queda a la Reina? ¿Curar gasta una acción y qué pasa si me quedo sin maná?" });
+  const grounded = `Tenés ${mp} de ${maxMp} puntos de maná. Conocés estas habilidades: Curar (1 punto de maná). Reina Druida tiene 17 de 60 puntos de vida.`;
+  const result = brain.prompts[1].messages.find((message) => message.role === "tool" && message.call.name === "report_status");
+  assert.equal(result?.role, "tool");
+  assert.deepEqual(result.result, { ok: true, value: grounded });
+  assert.equal(narration, `${grounded} Curar consume una acción. Si te quedás sin maná, no podés usar habilidades que lo requieran.`);
   assert.deepEqual(log.read(), events);
 });
 
