@@ -33,6 +33,8 @@ Si el jugador dice que va a otro lugar conectado, usá move_party primero, antes
 En el mapa, un valor y menor queda más al sur. No confundas una pregunta por el camino con una orden de moverse.
 No cambies el mapa ni las actitudes de las facciones. Si hubo una muerte confirmada por el árbitro, registrala con kill_npc.
 Para inventar un PNJ con nombre o un detalle con nombre de un lugar, primero usá declare_fact.
+Si un jugador le hace una pregunta directa a un PNJ presente en la escena (también a uno recién declarado), respondé en el mismo turno desde ese PNJ: da una respuesta concreta según lo que sabe, o mostrá que no sabe o que se niega a contestar. No te limites a repetir la pregunta ni a pedir que esperen.
+El diálogo, incluso una negativa, no necesita una herramienta si no cambia el estado del mundo. No contradigas el canon ni reveles información que el PNJ no compartiría. Si hace falta una prueba para obtener la respuesta, usá request_check antes de narrar; no inventes su resultado.
 Cuando registres un hecho nuevo, incluilo en la narración como [[id]], sin traducir ni sustituir el nombre.
 Cada nombre propio (incluyendo héroes, lugares, PNJ, facciones y detalles) se escribe SOLO como [[id]] en la narración.
 No escribas los nombres propios literalmente, no inventes IDs y no menciones entidades muertas por nombre.
@@ -1188,7 +1190,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
       if (!narrationOnly && narrator && !answersCombatQuestion()) {
         const narrated = await narrate(system, [...messages, {
-          role: "user", text: "Narrá el resultado confirmado; no propongas acciones ni des por hecho el borrador.",
+          role: "user", text: "Narrá los resultados confirmados de las herramientas; no propongas acciones nuevas ni des por hechos los cambios de estado del borrador. Si el borrador resuelve una pregunta directa, conservá la respuesta o negativa del PNJ que sea coherente con el canon.",
         }], reply);
         if (narrated.calls?.length) break;
         if (narrated !== reply) messages.push({ role: "assistant", reply: narrated });
@@ -1213,7 +1215,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           const priorContext = this.#previousNarration && problem?.includes("narración anterior")
             ? `\nNarración anterior (no la repitas): ${this.#previousNarration}`
             : "";
-          const clean = await narrate(repairSystem, [{
+          const clean = await narrate(`${repairSystem} Si un PNJ respondió o se negó a responder, conservá esa reacción en lugar de dejar la pregunta pendiente.`, [{
             role: "user",
             text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}${priorContext}`,
           }]);

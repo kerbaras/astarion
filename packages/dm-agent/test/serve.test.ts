@@ -553,6 +553,57 @@ test("shared narration cannot announce combat before the engine starts it", asyn
   assert.match(opening.narration.find(({ turn }: { turn: number }) => turn === 3).text, /El enfrentamiento estalla:/);
 });
 
+test("Peace seed 43: the introduced vigía answers Jaz in the next shared round without changing canon", async (t) => {
+  const question = "Gracias chicos, mejor ir con cuidado. Vigía, disculpá, ¿usted sabe quién está a cargo del calabozo ese que está al sur? ¿Se puede pasar así nomás o hay que pedir permiso?";
+  const stalled = "[[hero_2]] le consulta a [[vigia]] por el camino, pero todavía no hay respuesta. [[hero_1]] e [[hero_3]] escuchan. ¿qué quieren hacer mientras esperan la respuesta de la vigía?";
+  const answer = "[[vigia]] le contesta a [[hero_2]]: «yo no doy permiso para entrar; el sendero al calabozo sale hacia el sur». [[hero_1]] e [[hero_3]] la escuchan.";
+  const introduction = "en [[crossroads]] está [[vigia]]. [[hero_1]], [[hero_2]] e [[hero_3]] se acercan. ¿qué quieren preguntarle?";
+  const { create, audit } = await setup(t, {
+    async generate(system, messages) {
+      const prompt = messages[0];
+      assert.equal(prompt.role, "user");
+      if (prompt.role !== "user") throw new Error("Expected the round input");
+      const { actions, canon } = JSON.parse(prompt.text);
+      if (actions.some(({ text }: { text: string }) => text === question)) {
+        assert.ok(canon.npcs.some(({ id, alive, locationId }: { id: string; alive: boolean; locationId: string }) =>
+          id === "vigia" && alive && locationId === canon.here));
+        return { text: system.includes("respondé en el mismo turno") ? answer : stalled };
+      }
+      if (messages.some(({ role }) => role === "tool")) return { text: introduction };
+      return { calls: [{ id: "watcher", name: "declare_fact", args: {
+        id: "vigia", name: "Vigía del Cruce", kind: "npc", locationId: "crossroads",
+      } }] };
+    },
+    narrator: {
+      async generate(_system, messages) {
+        const context = JSON.stringify(messages);
+        if (!context.includes(question)) return { text: introduction };
+        return { text: context.includes("conservá la respuesta o negativa del PNJ") && context.includes(answer)
+          ? answer : stalled };
+      },
+    },
+  }, 2_000, undefined, false, undefined, 43);
+  const game = await create(3);
+  const rolo = await game.join("Rolo", "guerrero");
+  const jaz = await game.join("Jaz", "mago");
+  const ines = await game.join("Inés", "sanador");
+  await game.act(1, "Busco a alguien que conozca el camino al sur.", rolo.token);
+  await game.act(1, "Me acerco a preguntar si el camino es seguro.", jaz.token);
+  await game.act(1, "Los acompaño.", ines.token);
+  const introduced = await poll(game.state, ({ turn }) => turn === 2);
+  assert.match(introduced.narration.at(-1).text, /Vigía del Cruce.*¿Qué quieren preguntarle\?/s);
+
+  await game.act(2, "Escucho lo que diga.", rolo.token);
+  await game.act(2, question, jaz.token);
+  await game.act(2, "Me quedo al lado de Jaz y escucho.", ines.token);
+  const resolved = await poll(() => game.state(introduced.cursor), ({ turn }) => turn === 3);
+  assert.match(resolved.narration[0].text, /Vigía del Cruce le contesta a Jaz: «yo no doy permiso para entrar; el sendero al calabozo sale hacia el sur»/i);
+  assert.equal(resolved.locationId, "crossroads");
+  assert.equal(resolved.combat.active, false);
+  assert.deepEqual(audit.filter(({ event, ok }) => event === "tool" && ok).map(({ name, seq }) => ({ name, seq })),
+    [{ name: "declare_fact", seq: 10 }]);
+});
+
 test("a shared round resolves every submitted action before committing initiative", async (t) => {
   const roundInputs: unknown[] = [];
   const { create, audit } = await setup(t, {
