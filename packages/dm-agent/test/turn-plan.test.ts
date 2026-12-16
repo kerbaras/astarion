@@ -1963,6 +1963,12 @@ test("a partial Huir retreat takes the escaped heroes out, leaves the fallen beh
   const leftName = left === "cai" ? "Caro" : left === "ana" ? "Ana" : "Bea";
   assert.ok(arrival.beats.some(({ fact }) => fact.includes(`${leftName} queda inconsciente en Patio de la compuerta`)),
     JSON.stringify(arrival.beats.map(({ fact }) => fact)));
+  store.record({ type: "set_sheet", playerId: carrier, sheet: {
+    ...(state().party.get(carrier)!.sheet as CharacterSheet), job: "sanador", jobSkills: ["curar"], mp: 5, maxMp: 5,
+  } }, ctx);
+  const farHeal = play(carrier, { kind: "skill", abilityId: "curar", targetId: left }, "Curo a mi compañera");
+  assert.equal(farHeal.results[0].rejection?.code, "invalid_target", "a hero left in another room is out of reach");
+  assert.equal((state().party.get(left)!.sheet as CharacterSheet).hp, 0);
 
   const back = play(carrier, { kind: "travel", routeId: "back" }, "Vuelvo al patio a buscar a mi compañera");
   assert.equal(back.results[0].status, "applied", JSON.stringify(back.results[0].rejection));
