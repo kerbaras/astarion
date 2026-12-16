@@ -123,10 +123,11 @@
                 "id": "baldosa_umbral",
                 "name": "Baldosa del Umbral",
                 "initialState": "oculta",
-                "states": ["oculta", "encontrada", "desactivada"],
+                "states": ["oculta", "encontrada", "desactivada", "bloqueada"],
                 "transitions": [
                   { "id": "detectar_baldosa", "from": "oculta", "to": "encontrada", "action": "Ubicar la junta floja y el pasador bajo la baldosa" },
-                  { "id": "desactivar_baldosa", "from": "encontrada", "to": "desactivada", "action": "Calzar el pasador izquierdo para dejar muda la campana" }
+                  { "id": "desactivar_baldosa", "from": "encontrada", "to": "desactivada", "action": "Calzar el pasador izquierdo para dejar muda la campana" },
+                  { "id": "asegurar_paso", "from": "desactivada", "to": "bloqueada", "action": "Trabar el contrapeso para dejar el umbral franco sin ruido" }
                 ]
               },
               {
@@ -188,7 +189,7 @@
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
                 ],
                 "natural20": [
-                  { "type": "feature", "featureId": "reja_boveda", "transitionId": "soltar_cerrojo" }
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "asegurar_paso" }
                 ],
                 "natural1": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
