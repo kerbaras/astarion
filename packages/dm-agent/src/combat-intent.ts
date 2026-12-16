@@ -1,3 +1,4 @@
+import type { ZoneId } from "@astarion/engine/rulesets/d20";
 import { combatTools } from "./d20.js";
 import type { ActionIntent, ToolCall } from "./model.js";
 
@@ -15,6 +16,24 @@ export function explicitRetreat(text: string, adversaries: readonly { name: stri
     const adversary = normalize(name).replace(/^(?:el |la )/u, "");
     return adversary === from || adversary.startsWith(`${from} `);
   });
+}
+
+const movement = "retrocedo|me (?:alejo|aparto|retiro|separo|acerco|muevo)|doy un paso|tomo distancia";
+const zone = String.raw`(cerca|lejos|cuerpo[ _]a[ _]cuerpo)(?=$|,|\s+(?:de|y|pero|para)\s)`;
+const movementPurpose = new RegExp(String.raw`^(?:${movement})\b.*?\b(?=para\s)`, "u");
+const stay = new RegExp(String.raw`^(?:para que (?:yo )?quede|(?:(?:quiero|prefiero|intento|voy a|para)\s+)?(?:me (?:quedo|mantengo)|quedar(?:me)?|mantenerme|termin(?:o|ar)))\s+(?:en\s+)?${zone}`, "u");
+const moveTo = new RegExp(String.raw`^(?:${movement})\s+(?:a|hacia)\s+${zone}`, "u");
+const clauseBoundary = /[.!;]|,\s*(?=mejor\b)|,?\s+(?:y|pero)\s+(?=(?:me|retrocedo|doy|tomo|mejor|quiero|prefiero|intento|voy|termino)\b)/u;
+
+export function requestedCombatZone(text: string): ZoneId | null {
+  const declaration = normalize(text).replace(/«[^»]*»|“[^”]*”|"[^"]*"|'[^']*'|‘[^’]*’|¿[^?]*\?/gu, ".");
+  let requested: ZoneId | null = null;
+  for (const part of declaration.split(clauseBoundary)) {
+    const clause = part.trim().replace(/^¡?\s*(?:mejor\s+)?/u, "");
+    const match = stay.exec(clause.replace(movementPurpose, "")) ?? moveTo.exec(clause);
+    if (match) requested = match[1] === "cerca" || match[1] === "lejos" ? match[1] : "cuerpo_a_cuerpo";
+  }
+  return requested;
 }
 
 export function proposedManeuver(call: ToolCall): {

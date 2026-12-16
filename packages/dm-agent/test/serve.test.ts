@@ -27,10 +27,10 @@ function tempGameDir() {
 }
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false,
-  existingDir?: string, seed = 42) {
+  existingDir?: string, seed = 42, gamePassword?: string) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, audit: (event) => {
     audit.push(event);
     auditWrite?.();
   } });
@@ -85,12 +85,12 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
       gameId,
       join: (name: string, job: string, status = 201, gender?: string) =>
         request(path + "/join", status, { name, job, ...(gender && { gender }) }),
-      state: (after = 0) => request(path + `?after=${after}`, 200),
+      state: (after = 0, afterRoll = 0) => request(path + `?after=${after}&afterRoll=${afterRoll}`, 200),
       act: (turn: number, text: string, token?: string, status = 202) =>
         request(path + "/actions", status, { turn, text }, token),
     };
   };
-  return { request, create, audit, stop, dataDir };
+  return { request, create, audit, stop, dataDir, base };
 }
 
 async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
@@ -102,6 +102,55 @@ async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   } while (Date.now() < deadline);
   throw new Error("Game state did not advance");
 }
+
+test("the invite page reveals no game data and every browser game endpoint requires the password", async (t) => {
+  const password = "test-password-47";
+  const { base, create, request, audit } = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } },
+    15_000, undefined, false, undefined, 42, password);
+  const { gameId } = await create(2);
+  const path = `/games/${gameId}`;
+  await request("/games", 401, { size: 2 }, password);
+  const page = await fetch(base + `/play/${gameId}`);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("cache-control"), "no-store");
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  const html = await page.text();
+  assert.match(html, /type="password"/);
+  assert.match(html, /id="join" hidden/);
+  assert.doesNotMatch(html, new RegExp(`${password}|${hostToken}|${gameId}`));
+  const script = await fetch(base + "/app.js");
+  assert.match(script.headers.get("content-type") ?? "", /text\/javascript/);
+  assert.doesNotMatch(await script.text(), new RegExp(`${password}|${hostToken}`));
+  const player = (suffix: string, secret?: string, body?: object, token?: string) => fetch(base + path + suffix, {
+    method: body ? "POST" : "GET",
+    headers: {
+      ...(secret && { "x-astarion-password": secret }),
+      ...(body && { "content-type": "application/json" }),
+      ...(token && { authorization: `Bearer ${token}` }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  assert.equal((await player("", undefined)).status, 401);
+  assert.equal((await player("", hostToken)).status, 401);
+  assert.equal((await player("/join", undefined, { name: "Mira", job: "mago" })).status, 401);
+  assert.equal((await player("/join", "wrong-password", { name: "Mira", job: "mago" })).status, 401);
+  assert.equal((await fetch(base + "/games/game_" + "0".repeat(32))).status, 401);
+  assert.equal((await fetch(base + "/games/game_" + "0".repeat(32), { headers: { "x-astarion-password": password } })).status, 404);
+  const joined = await player("/join", password, { name: "Mira", job: "mago" });
+  assert.equal(joined.status, 201);
+  const { token } = await joined.json();
+  assert.equal((await player("/join", password, { name: "Luz", job: "sanador" })).status, 201);
+  const state = await player("?after=0", password);
+  assert.equal(state.status, 200);
+  assert.deepEqual((await state.json()).party.map(({ name }: { name: string }) => name), ["Mira", "Luz"]);
+  assert.equal((await player("/actions", undefined, { turn: 1, text: "Escucho." }, token)).status, 401);
+  assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." })).status, 401);
+  assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." }, token)).status, 202);
+  assert.deepEqual(audit.filter(({ event }) => event === "request").map(({ route, status }) => [route, status]), [
+    ["state", 404], ["join", 201], ["join", 201], ["state", 200], ["actions", 401], ["actions", 202],
+  ]);
+  assert.doesNotMatch(JSON.stringify(audit), new RegExp(`${password}|${hostToken}|${token}`));
+});
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
   let moved = false;
@@ -141,6 +190,28 @@ test("hosted canon replays from SQLite and the same players can continue after r
   const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 3);
   assert.equal(after.phase, "waiting");
   await restarted.stop();
+});
+
+test("host startup prints a fresh invite even after restoring eight unfinished lobbies", async (t) => {
+  const first = await setup(t, { async generate() { throw new Error("Unexpected model call"); } });
+  const restoredIds: string[] = [];
+  for (let i = 0; i < 8; i++) restoredIds.push((await first.create(2)).gameId);
+  await first.request("/games", 503, { size: 2 }, hostToken);
+  await first.stop();
+
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+    import { serve } from ${JSON.stringify(new URL("../src/serve.js", import.meta.url).href)};
+    process.env.ASTARION_HOST_TOKEN = "test-host-token";
+    await serve({}, process.argv[2], process.argv[1], 0, 42, 2000, false, {
+      publicOrigin: "https://demo.example", password: "test-password-47",
+    });
+    process.kill(process.pid, "SIGTERM");
+  `, first.dataDir, join(first.dataDir, "demo.jsonl")], { timeout: 5000 });
+  const invite = stdout.match(/^Invitación: https:\/\/demo\.example\/play\/(game_[a-f0-9]{32})$/m);
+  assert.ok(invite, stdout);
+  assert.ok(!restoredIds.includes(invite[1]));
+  assert.deepEqual(readdirSync(first.dataDir).filter((file) => file.endsWith(".sqlite")).sort(),
+    [...restoredIds, invite[1]].map((id) => `${id}.sqlite`).sort());
 });
 
 test("another process cannot restore hosted games while their server owns the data directory", async (t) => {
@@ -790,6 +861,19 @@ test("healing and potions resolve when another hero opens combat first", async (
     .map(({ name, ok }) => [name, ok]), [["attack", true], ["use_item", true], ["use_skill", true]]);
   assert.equal(resolved.party[1].inventory.consumables.pocion_vida, 0);
   assert.ok(resolved.party[2].mp < resolved.party[2].maxMp);
+  assert.deepEqual(resolved.turnOrder.current, { id: "hero_2", name: "Lena" });
+  assert.deepEqual(resolved.turnOrder.next, { id: "queen", name: "Reina Druida" });
+  assert.equal(resolved.turnOrder.text, "Turno: Lena · Sigue: Reina Druida · Iniciativa: Lena → Reina Druida → Tomás → Mira");
+  assert.deepEqual(resolved.rollResults.map(({ text }: { text: string }) => text), [
+    "Iniciativa · Lena: 1d20: 17 + 2 = 19",
+    "Iniciativa · Reina Druida: 1d20: 18 + 1 = 19",
+    "Iniciativa · Tomás: 1d20: 8 + 1 = 9",
+    "Iniciativa · Mira: 1d20: 2 = 2",
+    "Tomás · Ataque contra Reina Druida: 1d20: 9 + 4 = 13 vs DEF 13 → impacto · Daño: 1d10: 6 + 3 → 9 PV",
+    "Lena · Poción de vida sobre Lena: 2d4: [4, 3] = 7 + 2 → +9 PV, sin efecto: Lena ya tiene 10/10 PV",
+    "Mira · Curar sobre Tomás: 2d6: [3, 2] = 5 + 3 → +8 PV, sin efecto: Tomás ya tiene 14/14 PV",
+  ]);
+  assert.deepEqual((await game.state(resolved.cursor, resolved.rollCursor)).rollResults, []);
 });
 
 for (const [potion, takesPotion, healTarget, healedHero] of [
@@ -1414,8 +1498,9 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   const combat = await poll(() => game.state(), ({ turn }) => turn === 2);
   const current = seats.find(({ playerId }) => playerId === combat.combat.currentActor)!;
   await game.act(2, "Empujo la roca hacia la reina.", current.token);
-  const asked = await poll(() => game.state(), ({ turn }) => turn === 3);
+  const asked = await poll(() => game.state(0, combat.rollCursor), ({ turn }) => turn === 3);
   assert.deepEqual(asked.eligible, [current.playerId]);
+  assert.deepEqual(asked.rollResults, []);
   assert.deepEqual(asked.pendingRolls.map(({ playerId, roll }: { playerId: string; roll: string }) => [playerId, roll.split(" ")[0]]),
     [[current.playerId, "1d20"]]);
   assert.match(asked.narration.at(-1).text, /tirá .*roll\(1d20.*\/tirar/);
@@ -1427,8 +1512,11 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.equal(corrected.pendingRolls.length, 1);
   assert.match(corrected.narration.at(-1).text, /Esa tirada no vale/);
   await game.act(4, "/tirar 12", current.token);
-  const answered = await poll(() => game.state(), ({ turn }) => turn === 5);
+  const answered = await poll(() => game.state(0, corrected.rollCursor), ({ turn }) => turn === 5);
   assert.deepEqual(answered.pendingRolls, []);
+  assert.equal(answered.rollResults.length, 1);
+  assert.match(answered.rollResults[0].text, / · Prueba de FUE: 1d20: 12.* vs CD 12 → éxito$/);
+  assert.ok(answered.rollResults[0].seq > asked.rollCursor);
   assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),
     JSON.stringify(audit.filter(({ event }) => event === "tool")));
 });

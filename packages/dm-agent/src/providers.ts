@@ -1,5 +1,6 @@
 import { withActionIntentCheck } from "./model.js";
 import type { DmModel, ToolCall } from "./model.js";
+import { observeGeneration } from "./observability.js";
 
 async function request(url: string, headers: Record<string, string>, body: object, provider: string) {
   const response = await fetch(url, {
@@ -20,8 +21,10 @@ export const defaultGeminiModel = "gemini-3.1-flash-lite";
 export const defaultOpenAiModel = "gpt-4.1-mini";
 
 export function gemini(key: string, model = defaultGeminiModel): DmModel {
+  const parameters = { temperature: 0.2, maxOutputTokens: 800 };
+  const thinking = model === defaultGeminiModel ? { thinkingLevel: "MINIMAL" } : undefined;
   return withActionIntentCheck({
-    async generate(system, messages, tools) {
+    generate: observeGeneration("Gemini", model, { ...parameters, ...thinking }, async (system, messages, tools) => {
       const contents: { role: string; parts: unknown[] }[] = [];
       for (const message of messages) {
         if (message.role === "assistant") {
@@ -45,10 +48,7 @@ export function gemini(key: string, model = defaultGeminiModel): DmModel {
           ...(tools.length && { tools: [{ functionDeclarations: tools.map(({ name, description, parameters }) => ({
             name, description, parametersJsonSchema: parameters,
           })) }] }),
-          generationConfig: {
-            temperature: 0.2, maxOutputTokens: 800,
-            ...(model === defaultGeminiModel && { thinkingConfig: { thinkingLevel: "MINIMAL" } }),
-          },
+          generationConfig: { ...parameters, ...(thinking && { thinkingConfig: thinking }) },
         },
         "Gemini",
       );
@@ -66,7 +66,7 @@ export function gemini(key: string, model = defaultGeminiModel): DmModel {
           cachedTokens: usage.cachedContentTokenCount,
         } }),
       };
-    },
+    }),
   });
 }
 
@@ -80,16 +80,39 @@ export function openai(key: string, model = defaultOpenAiModel, reasoningEffort?
   return chatCompletions("OpenAI", "https://api.openai.com/v1/chat/completions", key, model, reasoningEffort);
 }
 
-export function openrouter(key: string, model: string, reasoningEffort?: ReasoningEffort): DmModel {
-  return chatCompletions("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", key, model, reasoningEffort);
+export function openrouter(
+  key: string,
+  model: string,
+  reasoningEffort?: ReasoningEffort,
+  routeProvider?: string,
+): DmModel {
+  return chatCompletions(
+    "OpenRouter",
+    "https://openrouter.ai/api/v1/chat/completions",
+    key,
+    model,
+    reasoningEffort,
+    routeProvider ? { provider: { only: [routeProvider], allow_fallbacks: false } } : undefined,
+  );
 }
 
-function chatCompletions(provider: string, url: string, key: string, model: string, reasoningEffort?: ReasoningEffort): DmModel {
+function chatCompletions(
+  provider: string,
+  url: string,
+  key: string,
+  model: string,
+  reasoningEffort?: ReasoningEffort,
+  extra?: Record<string, unknown>,
+): DmModel {
+  const parameters = {
+    max_completion_tokens: reasoningEffort ? 4096 : 800,
+    ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
+    ...extra,
+  };
   return withActionIntentCheck({
-    async generate(system, messages, tools) {
+    generate: observeGeneration(provider, model, parameters, async (system, messages, tools) => {
       const data = await request(url, { Authorization: `Bearer ${key}` }, {
-        model, max_completion_tokens: reasoningEffort ? 4096 : 800,
-        ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
+        model, ...parameters,
         messages: [{ role: "system", content: system }, ...messages.map((message) => {
           if (message.role === "user") return { role: "user", content: message.text };
           if (message.role === "assistant") return { ...message.reply.providerData as OpenAiMessage, role: "assistant" };
@@ -113,6 +136,6 @@ function chatCompletions(provider: string, url: string, key: string, model: stri
           cachedTokens: usage.prompt_tokens_details?.cached_tokens,
         } }),
       };
-    },
+    }),
   });
 }

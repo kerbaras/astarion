@@ -8,9 +8,12 @@ pnpm dm play --log partida.sqlite --trace
 pnpm dm replay --log partida.sqlite
 ```
 
-Tanto `play` como `serve` usan por defecto Sol (`openai/gpt-6.1-sol`, razonamiento
+`play`, `serve` y `host` usan por defecto Sol (`openai/gpt-6.1-sol`, razonamiento
 `medium`, con `OPENROUTER_API_KEY`) como director y Terra (`gpt-6.1-terra`,
 razonamiento `low`, con `OPENAI_API_KEY`) como narrador sin herramientas.
+Para fijar un proveedor específico en OpenRouter sin fallback (por ejemplo
+`openai/ultrafast`), usá `--openrouter-provider <ruta>` o
+`ASTARION_OPENROUTER_PROVIDER`.
 Para jugar con Gemini 3.1 Flash-Lite en ambos roles, usá `--provider gemini`
 y `GEMINI_API_KEY`. Si indicás `--provider` o `--model`, el narrador usa el
 mismo modelo que el director salvo que indiques `--narrator-model` o
@@ -30,10 +33,53 @@ Jugás como Ana, una guerrera de nivel 1 con mandoble y una poción de vida. No 
 falta crear una ficha. El modelo no puede escribir en SQLite: propone por
 herramientas; el motor tira, valida y registra las acciones aceptadas. Las
 consultas y los rechazos no son canon. Durante el combate, `[combate]` muestra
-de quién es el turno, los puntos de vida y las zonas. Si Ana cae a 0 puntos de
+de quién es el turno, quién sigue, la iniciativa, los puntos de vida y las
+zonas. Las líneas `[tirada]` muestran los dados, la DEF o CD cuando corresponde
+y el resultado registrado. Si Ana cae a 0 puntos de
 vida y no queda nadie en pie de su lado, la partida termina en derrota (no
 significa que Ana haya muerto). El archivo se puede reproducir, pero para jugar
 otra partida hay que usar un archivo nuevo.
+
+## Observabilidad local con Langfuse
+
+Langfuse es opcional y está desactivado por defecto. El stack de Docker Compose
+expone solo la interfaz en `127.0.0.1:3000`; sus bases y colas no publican
+puertos. Generá secretos para el stack la primera vez y guardalos en un gestor
+de secretos (volvé a usar los mismos al reiniciarlo; no los guardes en Git):
+
+```sh
+for name in DB_PASSWORD SALT ENCRYPTION_KEY CLICKHOUSE_PASSWORD REDIS_PASSWORD MINIO_PASSWORD NEXTAUTH_SECRET; do
+  export "LANGFUSE_${name}=$(openssl rand -hex 32)"
+done
+docker compose -f config/langfuse.compose.yml up -d
+```
+
+Abrí [Langfuse local](http://127.0.0.1:3000), creá un usuario, una organización y
+un proyecto privado, y cargá sus claves de proyecto como `LANGFUSE_PUBLIC_KEY` y
+`LANGFUSE_SECRET_KEY` en el entorno. Con las claves de los proveedores ya cargadas:
+
+```sh
+LANGFUSE_HOST=http://127.0.0.1:3000 pnpm dm play --log partida.sqlite
+```
+
+El mismo entorno funciona con `pnpm dm serve`. Si el DM y Langfuse comparten
+una red privada de Docker Compose, usá el nombre de servicio sin puntos (por
+ejemplo, `LANGFUSE_HOST=http://web:3000`). Si faltan claves o el host no es
+loopback, una IPv4 de Tailscale o un nombre de servicio privado, el DM avisa
+y sigue sin enviar trazas. Para acceder remotamente, usá un túnel privado por
+tailnet; no expongas la interfaz ni uses Langfuse Cloud.
+`--trace` sigue siendo solo la salida local de herramientas.
+
+En **Tracing**, abrí un turno `dm.turn` para ver las generaciones del director,
+del narrador y del verificador de intención, más las ejecuciones de herramientas.
+Cada generación incluye mensajes, respuesta, parámetros, latencia y tokens si el
+proveedor los informa. Desde una generación, abrí **Playground** para iterar sobre
+los mensajes: configurá una conexión al proveedor en Langfuse para volver a
+ejecutarlos. Los esquemas de herramientas quedan en los metadatos.
+
+Las trazas pueden contener acciones, narración y estado de la campaña: mantené
+privado el proyecto y sus volúmenes. No forman parte del canon, no se leen en
+`replay` y un fallo de exportación no interrumpe el turno.
 
 ## Prueba breve
 
@@ -57,6 +103,39 @@ No es una comprobación semántica de cada frase: las declaraciones solo admiten
 un PNJ o detalle nuevo, con nombre y ubicación, sin posibilidad de reescribir
 campos existentes. No incluye chat web, voz ni simulación de jugadores.
 
+## Demo web para dos
+
+1. Instalá las dependencias con Node 22 y `pnpm install --frozen-lockfile`.
+   En la máquina anfitriona, configurá las claves de modelo y ejecutá:
+
+   ```sh
+   pnpm dm host --log demo.jsonl
+   # Alternativa con GEMINI_API_KEY:
+   pnpm dm host --log demo.jsonl --provider gemini
+   ```
+
+2. El juego abre una mesa nueva y escucha solo en `127.0.0.1:8787`. Para probar
+   en esa máquina, abrí la invitación impresa. Para jugar desde otra máquina,
+   ejecutá `ngrok http 8787` en otra terminal (requiere configurar ngrok).
+   Agregá la ruta `/play/game_…` impresa al origen **HTTPS** de ngrok y
+   compartí ese enlace. Si ya conocés el origen, pasalo al host con
+   `--public-url https://tu-tunel` para que imprima el enlace completo.
+3. Compartí la contraseña impresa **por separado**. También la podés fijar
+   con `ASTARION_GAME_PASSWORD` (12–128 caracteres ASCII visibles, sin
+   espacios). Usá la contraseña aleatoria del host o una propia igual de
+   fuerte. No compartas claves de modelo ni `ASTARION_HOST_TOKEN`.
+4. Cada jugador abre el enlace en su propio navegador, desbloquea la mesa y
+   elige un nombre y una clase. Cuando aparezca «Escribí tu acción», escribí
+   lo que hace tu personaje y enviá el mensaje. La narración se actualiza
+   sola; si hay una tirada pendiente, usá `/tirar 14` (el resultado de tus
+   dados) o `/tirar` para que tire la mesa. Para recargar, mantené la misma
+   pestaña y volvé a ingresar la contraseña.
+
+Al terminar, cerrá el túnel y el host con Ctrl+C. Mantené privados
+`demo.jsonl` y `demo.jsonl.games/`: guardan el registro y el canon de la mesa.
+No publiques el puerto local directamente ni expongas `pnpm dm serve` por
+ngrok: ese modo conserva la API de playtest sin contraseña de jugador.
+
 ## Playtest multijugador por HTTP
 
 ```sh
@@ -72,6 +151,11 @@ Para crear una mesa, enviá el token del anfitrión como `Authorization: Bearer`
 Podés fijarlo con `ASTARION_HOST_TOKEN`; si no, el servidor genera uno y solo
 lo muestra en su consola al arrancar. Compartí el ID de la mesa, no ese token.
 Cada jugador guarda su propio token.
+
+Al consultar la mesa, `turnOrder.text` muestra el turno actual, quién sigue
+y el orden de iniciativa, y `rollResults[].text` muestra las tiradas resueltas
+con sus resultados. En cada consulta usá el último `rollCursor` como
+`afterRoll` (inicialmente 0), además del cursor de narración `after`.
 
 En exploración cada jugador propone una acción. Cuando todos enviaron la suya o
 vence el plazo desde la primera acción, el DM resuelve las acciones recibidas
@@ -108,3 +192,11 @@ pnpm build && ASTARION_HOSTED_TRACE=1 node --test --test-name-pattern='a hosted 
 La prueba usa el mismo `createGameServer` que `pnpm dm serve`, con un DM
 determinista y un puerto local efímero. Muestra los pasos, las solicitudes
 `curl` con credenciales ocultas y los campos relevantes del estado.
+
+Para ver los turnos y las tiradas sin claves de modelo, corré la demostración
+con semilla fija. `hosted` juega una mesa HTTP en loopback; `cli` ejecuta
+`pnpm dm play` con el mismo director simulado:
+
+```sh
+pnpm build && node packages/dm-agent/test/roll-display-demo.mjs hosted && node packages/dm-agent/test/roll-display-demo.mjs cli
+```

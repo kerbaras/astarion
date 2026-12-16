@@ -2,6 +2,7 @@ import { JOB_SKILLS, moveProposalSchema, ZONE_ORDER } from "@astarion/engine/rul
 import type { ActOutcome, AttackOutcome, ConditionId, D20Outcome } from "@astarion/engine/rulesets/d20";
 
 export type CombatNarrationContext = {
+  strictRecap?: boolean;
   addressedId?: string;
   partyTravelers?: readonly string[];
   combatants?: readonly { id: string; name: string; role?: string; downed?: boolean; dead?: boolean; stabilized?: boolean }[];
@@ -77,6 +78,8 @@ const lingeringWounds = /\b(?:sus heridas son graves|la gravedad de sus heridas|
 const newRecovery = /\breciente recuperacion\b/u;
 const casting = /\b(?:canaliz\w*|(?:lanz|conjur)\w* (?:\w+ ){0,3}(?:magia|conjuro|hechizo)|magia .* se disipa)\b/u;
 const healing = /\b(?:san[ao]\w*|cur[ao]\w*|recuper\w*|restaur\w*) (?:\d+ (?:puntos? )?(?:de )?)?(?:vida|salud|hp|pv)\b/u;
+const restAction = /^(?:(\[\[[a-z][a-z0-9_-]*\]\])\s+)?(?:descans(a|as)|(?:hac(e|es)|tom(a|as)) un descanso)(?:\s+(corto|largo))?\b/u;
+const restRecovery = /^(?:(\d+) (?:puntos? )?de |(?:parte de )?(?:su |tu |la )?)?(vida|salud|energia magica)$/u;
 const dodge = /\b(?:esquiv\w*|se pone en guardia|te pones en guardia|se prepara para defenderse)\b/u;
 const conditions: readonly [ConditionId, RegExp][] = [
   ["derribado", /\b(?:derrib\w*|tumb\w*|(?:cae|caes|caen|queda|quedas|quedan) (?:de rodillas|al suelo|en el suelo|boca (?:arriba|abajo)))\b/u],
@@ -94,6 +97,8 @@ const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(
 const damageAmount = /\b(\d+)\s+(?:puntos? (?:de )?|de )?dano\b/gu;
 const healthLost = /\b(?:arranc|quit|rest|perd|pierde)\w*\s+(\d+)\s+(?:puntos? )?(?:de )?(?:vida|salud)\b/gu;
 const criticalHit = /\bgolpe critic[oa]\b/u;
+const combatAction = /\b(?:atac\w*|golpe\w*|embist\w*|arremet\w*|dispar\w*|dan[oa]\w*|reincorpor\w*|reanim\w*|recuper\w* (?:vida|energia)|(?:super\w*|fall\w*) la prueba)\b/u;
+const standingUp = /\b(?:(?:me|te|nos) levant\w*\b|se levant\w*\b(?!\s+(?:(?:el|la|un|una)\s+)?(?:polvo|humo|niebla|neblina|bruma|viento)\b)|(?:me|te|se|nos) incorpor\w*\b)/u;
 const damageClauseBoundary = /[,;]|\b(?:y|e|pero|mientras|por su parte)\b/u;
 const leadingConnector = /^(?:mientras tanto|aun as[ií]|sin embargo|por (?:su parte|otro lado)|no obstante),\s*/iu;
 const implicitSubject = /^(?:ante [^,]+,\s*)?(?:se (?:mantiene|concentra|queda|prepara|pone)|mantiene|adopta)\b/u;
@@ -101,8 +106,9 @@ const sentenceEnd = /[.!?…][»”"'’)\]]*$/u;
 const sentenceBoundary = /(?<=[.!?…])\s+|(?<!:\s*)\n+/u;
 const quotedSentenceAndTail = /^(.+[.!?…][»”"'’)\]]+)\s+(\S.*)$/su;
 
-export function filterCombatProse(draft: string, { addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
+export function filterCombatProse(draft: string, { strictRecap, addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
+  const rests = outcomes.flatMap((outcome, index) => outcome.kind === "rested" ? [{ outcome, index }] : []);
   const arrivals = outcomes.flatMap((outcome, index) =>
     outcome.kind === "party_moved" ? [{ locationId: outcome.locationId, index }] : []);
   const attacks = outcomes.flatMap((outcome, index): { attack: RecordedAttack; index: number }[] =>
@@ -114,9 +120,10 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     : outcome.kind === "acted" ? outcome.effects.flatMap(({ stat, op, targetId, value }) => stat === "condition" && op !== "sub"
       ? [{ id: targetId, effect: value as ConditionId }] : []) : []);
   const heals = outcomes.flatMap((outcome) => healthRecoveryTarget(outcome) ?? []);
-  const recoveries = new Set([...heals, ...outcomes.flatMap((outcome) => {
+  const stabilizations = new Set(outcomes.flatMap((outcome) =>
+    outcome.kind === "turn_started" && outcome.deathSave?.stabilized ? [outcome.actor.sheet.id] : []));
+  const recoveries = new Set([...heals, ...stabilizations, ...outcomes.flatMap((outcome) => {
     if (outcome.kind === "medicina_revive_resolved" && outcome.revived) return [outcome.target.id];
-    if (outcome.kind === "turn_started" && outcome.deathSave?.stabilized) return [outcome.actor.sheet.id];
     if (outcome.kind === "acted") return outcome.effects.flatMap(({ stat, before, after, targetId }) =>
       stat === "hp" && (after ?? 0) > (before ?? 0) ? [targetId] : []);
     return [];
@@ -148,6 +155,7 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   });
   const checkableClaims = [zoneLabel, deathSave, movementDenied, restraint, actionBlocked, stepBlocked, impact, missed, dead, stabilized, recovery, newlyDowned, downed, healing, dodge, motion, backstep, forcedMovement,
     casting, damageAmount, healthLost, ...conditions.map(([, pattern]) => pattern)];
+  const outcomeClaims = [combatAction, standingUp, arrival, criticalHit, restAction, ...checkableClaims];
   const combatantNames = state.flatMap(({ name, role }) => [normalize(name), ...(role ? [normalize(role)] : [])]);
   const namePattern = (name: string) => new RegExp("(?<!\\p{L})" + name.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&") + "(?!\\p{L})", "gu");
   const mentions = (text: string) => [
@@ -161,6 +169,11 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     || combatantNames.some((name) => new RegExp(`(?<!\\p{L})${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?!\\p{L})`, "u").test(clause));
   const recordedSkills = outcomes.flatMap((outcome) => outcome.kind === "skill_used"
     ? [`[[${outcome.skillId}]]`, ...(outcome.skillId in JOB_SKILLS ? [normalize(JOB_SKILLS[outcome.skillId].name)] : [])] : []);
+  const maneuverNames = strictRecap ? [
+    ...recordedSkills,
+    ...outcomes.flatMap((outcome) => outcome.kind === "acted" ? [normalize(outcome.preset.name)]
+      : outcome.kind === "attack_resolved" && outcome.special ? [normalize(outcome.special.name)] : []),
+  ] : [];
   // A consequence clause acting on a combatant must make a claim the checks in keep() can verify against canon.
   const unrecordedEffect = (clause: string, head: boolean, clash: boolean) => {
     if (defenseBreak.test(clause)) return true;
@@ -198,6 +211,30 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   };
   const keep = (segment: string) => {
     const line = canonical(segment);
+    const rest = restAction.exec(line);
+    if (rest) {
+      const [, subject, restsVerb, makesVerb, takesVerb, kind] = rest;
+      const id = subject?.slice(2, -2) ?? ((restsVerb ?? makesVerb ?? takesVerb)?.endsWith("s") ? addressedId : undefined);
+      const tail = line.slice(rest[0].length).replace(/[.!?…]+$/u, "");
+      const recovery = /^ y recuperas? (.+)$/u.exec(tail);
+      if (tail && !recovery) return false;
+      const claims = new Map<string, number | undefined>();
+      for (const phrase of recovery?.[1].split(" y ") ?? []) {
+        const claim = restRecovery.exec(phrase);
+        if (!claim) return false;
+        const resource = claim[2] === "energia magica" ? "mp" : "hp";
+        if (claims.has(resource)) return false;
+        claims.set(resource, claim[1] === undefined ? undefined : Number(claim[1]));
+      }
+      const matches = (resource: string, recovered: number) => recovered > 0
+        ? claims.has(resource) && (claims.get(resource) === undefined || claims.get(resource) === recovered)
+        : !claims.has(resource);
+      const matched = rests.find(({ outcome, index }) => !covered.has(index) && outcome.character.id === id
+        && (!kind || outcome.restKind === kind) && matches("hp", outcome.hpRecovered) && matches("mp", outcome.mpRecovered));
+      if (!matched) return false;
+      covered.add(matched.index);
+      return true;
+    }
     const movementClaim = line.replace(generalCombatPressure, "").replace(attemptedMovement, "").replace(stepBlocked, "")
       .replace(/\bzona (?:mas )?alejad[ao]\b/gu, "");
     if (zoneLabel.test(line) || deathSave.test(line) || movementDenied.test(line.replace(generalCombatPressure, ""))) return false;
@@ -226,11 +263,16 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     for (const claim of line.matchAll(new RegExp(stabilized.source, "gu"))) {
       const id = effectTarget(claim);
       const alreadyStable = stableState.test(claim[0]) && state.some((actor) => actor.id === id && actor.stabilized);
-      if (!alreadyStable && !recoveries.has(id ?? "")) return false;
+      if (!alreadyStable && !stabilizations.has(id ?? "")) return false;
     }
     const impediment = line.replace(generalCombatPressure, "");
-    const supportedImpediment = (claim: RegExpMatchArray, condition: ConditionId) =>
-      effects.some(({ id, effect }) => id === effectTarget(claim, impediment) && effect === condition);
+    const supportedImpediment = (claim: RegExpMatchArray, condition: ConditionId) => {
+      const target = effectTarget(claim, impediment);
+      const cause = impediment.slice(0, claim.index);
+      const existingIncapacity = /(?:\b(?:la|su|tu) caida\b|\bestar (?:caid[oa]|inconsciente)\b)[^.!?;,]*$/u.test(cause)
+        && state.some(({ id, downed }) => id === target && downed);
+      return existingIncapacity || effects.some(({ id, effect }) => id === target && effect === condition);
+    };
     if ([...impediment.matchAll(stepBlocked)].some((claim) => !supportedImpediment(claim, "derribado"))) return false;
     if ([...impediment.matchAll(actionBlocked)].some((claim) => !supportedImpediment(claim, "aturdido"))) return false;
     if (restraint.test(impediment)) return false;
@@ -393,13 +435,25 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
     return quoted ? quoted.slice(1) : [sentence];
   });
   const safe: string[] = [];
+  let lastCovered = -1;
   let gap: boolean = false;
   let clipped = 0;
   for (const sentence of sentences) {
     const segment: string = gap ? sentence.replace(leadingConnector, "") : sentence;
     if (gap && implicitSubject.test(normalize(segment))) continue;
     const pruned = sentenceEnd.test(segment.trimEnd()) ? prune(segment) : undefined;
+    const previousCoverage = strictRecap ? new Set(covered) : undefined;
     gap = !pruned || !sentenceEnd.test(pruned.text.trimEnd()) || !keep(pruned.text);
+    if (!gap && pruned && previousCoverage) {
+      const line = canonical(pruned.text);
+      const added = [...covered].filter((index) => !previousCoverage.has(index));
+      const claimsOutcome = namesCombatant(line) || maneuverNames.some((name) => line.includes(name))
+        || outcomeClaims.some((claim) => line.search(claim) >= 0);
+      if (added.length ? added.length !== 1 || added[0] <= lastCovered : claimsOutcome) {
+        for (const index of added) covered.delete(index);
+        gap = true;
+      } else if (added.length) lastCovered = added[0];
+    }
     if (!pruned || gap) continue;
     safe.push(pruned.text);
     clipped += pruned.dropped;

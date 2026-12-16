@@ -92,6 +92,17 @@ export function describeCombatOutcome(
       const resource = itemId === "pocion_vida" ? "vida" : "energía mágica";
       return `${verb(actor.id, "Usás", "usa")} una ${item}. ${target.name} recupera ${amount} de ${resource}.`;
     }
+    case "rested": {
+      const { character, restKind, hpRecovered, mpRecovered } = outcome;
+      const recovery = [
+        hpRecovered > 0 && `${hpRecovered} de vida`,
+        mpRecovered > 0 && `${mpRecovered} de energía mágica`,
+      ].filter(Boolean).join(" y ");
+      const rest = `${verb(character.id, "Hacés", "hace")} un descanso ${restKind}`;
+      return recovery
+        ? `${rest} y ${character.id === addressedId ? "recuperás" : "recupera"} ${recovery}.`
+        : `${rest}.`;
+    }
     case "medicina_revive_resolved":
       return outcome.revived
         ? `${verb(outcome.check.actorId, "Ayudás", "ayuda")} a ${outcome.target.name} a reincorporarse.`

@@ -128,6 +128,13 @@ test("a generic failed retreat keeps the subject of the following dodge prose", 
   assert.equal(filterCombatProse(draft, { addressedId: "hero_3", combatants: actors, records: [dodge("hero_3")] }).text, draft);
 });
 
+test("a strict combat recap keeps rising dust but drops an uncovered stand-up", () => {
+  const context = { strictRecap: true, addressedId: "hero_3", combatants: actors, records: [] };
+  const atmosphere = "el viento levanta polvo. se levanta polvo entre las raíces. se levanta la niebla.";
+  const draft = `te levantás. se levanta del suelo. se levanta despacio. se incorpora. ${atmosphere}`;
+  assert.equal(filterCombatProse(draft, context).text, atmosphere);
+});
+
 test("a hero's recorded retreat cannot cover a retreat attributed to the Queen", () => {
   const context = { addressedId: "hero_3", combatants: actors, records: [moves[2]] };
   for (const claim of ["la reina da un paso atrás.", "la reina retrocede.", "la [[queen]] da un paso atrás."]) {
@@ -467,4 +474,37 @@ test("a recovery claim needs a recovery outcome for that combatant", () => {
     kind: "item_used", itemId: "pocion_vida", target: { id: "hero_3" }, amount: 4,
   } as D20Outcome);
   assert.equal(clauses(draft, [heal]).text, "[[hero_3]] deja de desangrarse.");
+});
+
+test("health potion recovery isn't death-save stabilization", () => {
+  const draft = "[[hero_3]] queda estabilizada. las gotas repiquetean contra la piedra.";
+  const potion = event({
+    kind: "item_used", itemId: "pocion_vida", target: { id: "hero_3" }, amount: 4,
+  } as D20Outcome);
+  const standing = { id: "hero_3", name: "Mira", downed: false, stabilized: false };
+  assert.equal(filterCombatProse(draft, { records: [potion], combatants: [standing] }).text,
+    "las gotas repiquetean contra la piedra.");
+  assert.equal(filterCombatProse(draft, { records: [], combatants: [{ ...standing, downed: true, stabilized: true }] }).text, draft);
+});
+
+test("being down explains existing incapacity but doesn't ground a new restraint", () => {
+  const tomas = { id: "tomas", name: "Tomás", downed: true };
+  const inability = "la caída de [[tomas]] le impide moverse. estar caído le impide actuar a [[tomas]].";
+  const restraint = "la enredadera le impide moverse a [[tomas]].";
+  assert.equal(filterCombatProse(`${inability} ${restraint}`, { records: [], combatants: [tomas] }).text, inability);
+  assert.equal(filterCombatProse(inability, { records: [], combatants: [{ ...tomas, downed: false }] }).text, "");
+});
+
+test("a rest only covers the recorded hero, duration and recovery", () => {
+  const beto = { id: "beto", name: "Beto" };
+  const outcome = (hpRecovered: number, mpRecovered: number) => event({
+    kind: "rested", restKind: "corto", character: beto, hpRecovered, mpRecovered,
+  } as D20Outcome);
+  const check = (draft: string, records = [outcome(5, 1)]) => filterCombatProse(draft, { records, combatants: [beto] });
+  const rest = "[[beto]] hace un descanso corto";
+  assert.deepEqual([...check(`${rest} y recupera 5 de vida y 1 de energía mágica.`).covered], [0]);
+  assert.deepEqual([...check(`${rest}.`, [outcome(0, 0)]).covered], [0]);
+  assert.equal(check(`${rest} y recupera 6 de vida y 1 de energía mágica.`).text, "");
+  assert.equal(check(`${rest} y recupera 5 de vida.`).text, "");
+  assert.equal(check(`${rest}.`, []).text, "");
 });

@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { configureLangfuse } from "../src/langfuse.js";
+import { DmTracer } from "../src/observability.js";
+import type { TurnTrace } from "../src/observability.js";
+import { gemini, openai, openrouter } from "../src/providers.js";
+import type { DmModel } from "../src/index.js";
+import { startTextSession, textSnapshot } from "../src/text-session.js";
+
+const env = {
+  LANGFUSE_HOST: "http://127.0.0.1:3000",
+  LANGFUSE_PUBLIC_KEY: "pk-lf-fixture",
+  LANGFUSE_SECRET_KEY: "sk-lf-fixture",
+  OPENROUTER_API_KEY: "openrouter-fixture-secret",
+  OPENAI_API_KEY: "openai-fixture-secret",
+};
+const input = { text: `Voy al sur. ${env.OPENROUTER_API_KEY}`, playerId: "ana", mode: "exploracion" as const };
+
+async function play(model: DmModel) {
+  const log = new SqliteCanonLog(":memory:");
+  try {
+    const { agent } = startTextSession(log, model, 42);
+    const narration = await agent.turn(input);
+    return { narration, events: log.read(), replay: textSnapshot(log) };
+  } finally {
+    log.close();
+  }
+}
+
+test("Langfuse is off by default and rejects incomplete or public endpoints", (t) => {
+  const fetch = t.mock.method(globalThis, "fetch");
+  const warnings: string[] = [];
+  const warn = (message: string) => warnings.push(message);
+  assert.equal(configureLangfuse({}, warn), undefined);
+  assert.deepEqual(warnings, []);
+  for (const host of [undefined, "https://cloud.langfuse.com", "https://127.example.com", "https://100.64.example.com"]) {
+    assert.equal(configureLangfuse({ ...env, LANGFUSE_HOST: host }, warn), undefined);
+  }
+  assert.equal(warnings.length, 4);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.ok(!warnings.join().includes(env.LANGFUSE_SECRET_KEY));
+});
+
+test("Langfuse accepts single-label Docker Compose hostnames", () => {
+  for (const hostname of ["web", "langfuse_web", "2langfuse", "langfuse-web"]) {
+    const tracer = configureLangfuse(
+      { ...env, LANGFUSE_HOST: `http://${hostname}:3000` }, (warning) => assert.fail(warning),
+    );
+    assert.ok(tracer, hostname);
+  }
+});
+
+test("Langfuse exports the turn, model iterations and tool span without changing replay", { timeout: 5000 }, async (t) => {
+  type Ingestion = { batch: { type: string; body: Record<string, any> }[] };
+  let uploaded!: (ingestion: Ingestion) => void;
+  const exportComplete = new Promise<Ingestion>((resolve) => { uploaded = resolve; });
+  let brainCalls = 0;
+  let ingestions = 0;
+  const narration = "llegás a [[southern_dungeon]].";
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    if (url === `${env.LANGFUSE_HOST}/api/public/ingestion`) {
+      assert.equal(options.redirect, "error");
+      ingestions++;
+      uploaded(JSON.parse(String(options.body)));
+      return Response.json({ errors: [] }, { status: 207 });
+    }
+    const toolCall = url.includes("openrouter.ai") && brainCalls++ % 2 === 0;
+    const message = toolCall ? { content: null, tool_calls: [
+      { id: "travel", type: "function", function: { name: "move_party", arguments: '{"locationId":"southern_dungeon"}' } },
+    ], reasoning_details: [{ data: "not-for-trace" }] } : { content: narration };
+    return Response.json({ choices: [{ message }], usage: {
+      prompt_tokens: 42, completion_tokens: 6, prompt_tokens_details: { cached_tokens: 12 },
+    } });
+  });
+  const makeModel = (observability?: DmTracer) => ({
+    ...openrouter(env.OPENROUTER_API_KEY, "openai/gpt-6.1-sol", "medium"),
+    narrator: openai(env.OPENAI_API_KEY, "gpt-6.1-terra", "low"),
+    observability,
+  });
+  const baseline = await play(makeModel());
+  assert.equal(ingestions, 0);
+  assert.equal(baseline.events.at(-1)?.type, "party_moved");
+  const tracer = configureLangfuse(env);
+  assert.ok(tracer);
+  assert.deepEqual(await play(makeModel(tracer)), baseline);
+
+  const { batch } = await exportComplete;
+  assert.equal(ingestions, 1);
+  assert.deepEqual(batch.map(({ type }) => type),
+    ["trace-create", "span-create", "generation-create", "span-create", "generation-create", "generation-create"]);
+  const [turn, root, brain, tool, iteration, terra] = batch.map(({ body }) => body);
+  assert.equal(turn.name, "dm.turn");
+  assert.equal(turn.output, baseline.narration);
+  assert.equal(root.traceId, turn.id);
+  for (const child of [brain, tool, iteration, terra]) {
+    assert.equal(child.parentObservationId, root.id);
+    assert.ok(Date.parse(child.startTime) <= Date.parse(child.endTime));
+  }
+  assert.equal(brain.name, "brain");
+  assert.equal(brain.model, "openai/gpt-6.1-sol");
+  assert.equal(brain.modelParameters.reasoning_effort, "medium");
+  assert.equal(brain.input[0].role, "system");
+  assert.deepEqual(brain.usageDetails, { input: 30, input_cached: 12, output: 6, total: 48 });
+  assert.equal(brain.output.tool_calls[0].id, "travel");
+  assert.equal(tool.name, "move_party");
+  assert.equal(tool.metadata.callId, "travel");
+  assert.equal(tool.output.event.type, "party_moved");
+  assert.equal(iteration.input.at(-1).role, "tool");
+  assert.equal(terra.name, "narrator");
+  assert.equal(terra.model, "gpt-6.1-terra");
+  assert.equal(terra.output.content, narration);
+  assert.deepEqual(terra.metadata.tools, []);
+  const serialized = JSON.stringify(batch);
+  for (const value of [...Object.values(env).slice(1), "not-for-trace"]) {
+    assert.ok(!serialized.includes(value), "observability contains a credential or private provider data");
+  }
+  assert.match(serialized, /\[REDACTED\]/);
+});
+
+test("Gemini tool calls without provider IDs link to their results only in the trace", async (t) => {
+  const parts = [
+    { functionCall: { name: "look_up", args: { id: "crossroads" } } },
+    { functionCall: { name: "look_up", args: { id: "southern_dungeon" } } },
+  ];
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+    candidates: [{ content: { role: "model", parts: replies.shift() } }],
+  }));
+  const replies: (typeof parts | { text: string }[])[] = [parts, [{ text: "el viento sopla." }]];
+  const traces: TurnTrace[] = [];
+  const model = gemini("fixture-key");
+  model.observability = new DmTracer((trace) => { traces.push(trace); });
+  await play(model);
+
+  const [first, second] = traces[0].observations.filter(({ kind }) => kind === "generation");
+  const ids = (first.output as { tool_calls: { id: string }[] }).tool_calls.map(({ id }) => id);
+  assert.ok(ids.every(Boolean));
+  assert.equal(new Set(ids).size, 2);
+  const history = second.input as { role: string; tool_calls?: { id: string }[]; tool_call_id?: string }[];
+  assert.deepEqual(history.find(({ role }) => role === "assistant")?.tool_calls?.map(({ id }) => id), ids);
+  assert.deepEqual(history.filter(({ role }) => role === "tool").map(({ tool_call_id }) => tool_call_id), ids);
+
+  const [, options] = fetch.mock.calls[1].arguments as Parameters<typeof globalThis.fetch>;
+  const { contents } = JSON.parse(String(options?.body));
+  assert.deepEqual(contents.find(({ role }: { role: string }) => role === "model").parts, parts);
+  assert.ok(contents.at(-1).parts.every(({ functionResponse }: { functionResponse: object }) => !("id" in functionResponse)));
+});
+
+test("a failed exporter does not change the turn result", async () => {
+  const model = { generate: async () => ({ text: "el viento sopla." }) };
+  const baseline = await play(model);
+  let failed!: () => void;
+  const exportFailed = new Promise<void>((resolve) => { failed = resolve; });
+  const observability = new DmTracer(async () => {
+    failed();
+    throw new Error("offline");
+  });
+  assert.deepEqual(await play({ ...model, observability }), baseline);
+  await exportFailed;
+});

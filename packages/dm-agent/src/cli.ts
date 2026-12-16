@@ -3,28 +3,33 @@ import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
+import { configureLangfuse } from "./langfuse.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
 import { serve } from "./serve.js";
+import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 
 const defaultBrain = { provider: "openrouter", name: "openai/gpt-6.1-sol", effort: "medium" };
 const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "low" };
 
-function configuredModel(provider: string, name?: string, effort?: string) {
+function configuredModel(provider: string, name?: string, effort?: string, openrouterProvider?: string) {
   if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
     throw new Error(`Proveedor desconocido: ${provider}`);
   }
   const reasoning = (["none", "minimal", "low", "medium", "high", "xhigh"] as const).find((level) => level === effort);
   if (effort !== undefined && (!reasoning || provider === "gemini")) throw new Error(`Esfuerzo inválido para ${provider}: ${effort}`);
+  if (openrouterProvider !== undefined && provider !== "openrouter") {
+    throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
+  }
   const keyEnv = `${provider.toUpperCase()}_API_KEY`;
   const key = process.env[keyEnv];
   if (!key) throw new Error(`Falta la variable ${keyEnv}`);
   const modelName = name ?? (provider === "gemini" ? defaultGeminiModel : provider === "openai" ? defaultOpenAiModel : "");
   if (!modelName) throw new Error(`Falta el nombre del modelo de ${provider}`);
   return {
-    label: `${provider}/${modelName}${reasoning ? ` (${reasoning})` : ""}`,
+    label: `${provider}/${modelName}${openrouterProvider ? ` [${openrouterProvider}]` : ""}${reasoning ? ` (${reasoning})` : ""}`,
     model: provider === "gemini" ? gemini(key, modelName)
-      : provider === "openai" ? openai(key, modelName, reasoning) : openrouter(key, modelName, reasoning),
+      : provider === "openai" ? openai(key, modelName, reasoning) : openrouter(key, modelName, reasoning, openrouterProvider),
   };
 }
 
@@ -34,20 +39,26 @@ async function main() {
     options: {
       log: { type: "string" }, seed: { type: "string" }, provider: { type: "string" },
       model: { type: "string" }, trace: { type: "boolean" }, "reasoning-effort": { type: "string" },
+      "openrouter-provider": { type: "string" },
       "narrator-model": { type: "string" }, "narrator-provider": { type: "string" }, "narrator-reasoning-effort": { type: "string" },
       port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
-      "data-dir": { type: "string" },
+      "data-dir": { type: "string" }, "public-url": { type: "string" },
     },
   });
   const [action = "play"] = positionals;
+  const hosted = action === "serve" || action === "host";
   const narratorName = values["narrator-model"] ?? process.env.ASTARION_NARRATOR_MODEL;
-  if (!values.log || positionals.length > 1 || !["play", "replay", "serve"].includes(action)
-    || (values["data-dir"] !== undefined && (action !== "serve" || !values["data-dir"]))
+  const openrouterProvider = values["openrouter-provider"] ?? process.env.ASTARION_OPENROUTER_PROVIDER;
+  if (!values.log || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
+    || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
+    || (values["public-url"] !== undefined && action !== "host")
     || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !narratorName)
+    || openrouterProvider === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
-      + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
-      + "Modelos (play y serve): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel]\n"
+      + "     pnpm dm [serve|host] --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
+      + "     host: [--public-url https://tu-túnel] [ASTARION_GAME_PASSWORD en el entorno]\n"
+      + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: openai/gpt-6.1-sol (OpenRouter, medium) y gpt-6.1-terra (OpenAI, low).\n"
       + "     Con --provider o --model, el narrador usa el modelo del director salvo que se indique --narrator-model o ASTARION_NARRATOR_MODEL.\n"
@@ -65,22 +76,35 @@ async function main() {
   const manualRolls = values.dados !== "auto";
   const customBrain = values.provider !== undefined || values.model !== undefined;
   const provider = values.provider ?? (customBrain ? "gemini" : defaultBrain.provider);
+  const narratorProvider = narratorName ? (values["narrator-provider"] ?? provider) : undefined;
+  if (openrouterProvider !== undefined && provider !== "openrouter" && narratorProvider !== "openrouter") {
+    throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
+  }
   const brain = configuredModel(provider, values.model ?? (customBrain ? undefined : defaultBrain.name),
-    values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort));
+    values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort),
+    provider === "openrouter" ? openrouterProvider : undefined);
   const narrator = narratorName
-    ? configuredModel(values["narrator-provider"] ?? provider, narratorName, values["narrator-reasoning-effort"])
+    ? configuredModel(narratorProvider!, narratorName, values["narrator-reasoning-effort"],
+      narratorProvider === "openrouter" ? openrouterProvider : undefined)
     : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort);
   const { model } = brain;
   model.narrator = { generate: narrator.model.generate.bind(narrator.model) };
-  if (action === "serve") {
+  model.observability = configureLangfuse();
+  if (hosted) {
     const port = Number(values.port ?? "8787");
     const timeout = Number(values["turn-timeout"] ?? "90");
     const seed = Number(values.seed ?? "42");
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Puerto inválido");
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Semilla inválida");
+    const publicUrl = values["public-url"] !== undefined ? URL.parse(values["public-url"]) : undefined;
+    if (publicUrl !== undefined && (!publicUrl || publicUrl.protocol !== "https:" || publicUrl.username
+      || publicUrl.password || publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash)) {
+      throw new Error("--public-url debe ser un origen HTTPS sin ruta ni credenciales.");
+    }
     console.log(`Director: ${brain.label}; narrador: ${narrator.label}`);
-    await serve(model, values.log, values["data-dir"] ?? `${values.log}.games`, port, seed, timeout * 1000, manualRolls);
+    await serve(model, values.log, values["data-dir"] ?? `${values.log}.games`, port, seed, timeout * 1000, manualRolls,
+      action === "host" ? { publicOrigin: publicUrl?.origin, password: process.env.ASTARION_GAME_PASSWORD } : undefined);
     return;
   }
   const log = new SqliteCanonLog(values.log);
@@ -91,6 +115,7 @@ async function main() {
       const state = replay(events);
       return {
         ...d20Canon(state, events, agent.context.sessionId, agent.campaign),
+        state, events,
         defeated: isSoloDefeated(state, agent.context.sessionId),
       };
     };
@@ -99,11 +124,12 @@ async function main() {
       console.log(`[derrota] ${playerName} quedó fuera de combate. La partida terminó. Usá un archivo nuevo para volver a jugar.`);
       return true;
     };
-    const showCombat = ({ combat, party }: ReturnType<typeof view>) => {
-      if (!combat.active) return;
+    const showCombat = (snapshot: ReturnType<typeof view>) => {
+      const { combat, party, state } = snapshot;
+      const turns = tableTurnOrder(snapshot, state, agent.context.sessionId);
+      if (!turns) return;
       const actors = [...party, ...combat.monsters].filter(({ id }) => combat.initiative.includes(id));
-      const current = actors.find(({ id }) => id === combat.currentActor);
-      console.log(`[combate] Turno: ${current?.name ?? "—"}. ${actors.map(({ name, hp, maxHp, zone }) =>
+      console.log(`[combate] ${turns.text}. ${actors.map(({ name, hp, maxHp, zone }) =>
         `${name}: ${hp}/${maxHp} PV (${zone.replaceAll("_", " ")})`).join(" · ")}`);
     };
     const initial = view();
@@ -126,9 +152,10 @@ async function main() {
           continue;
         }
         console.log(`${playerName}> ${text}`);
+        const before = view();
         try {
           const narration = await agent.turn({
-            playerId, mode: view().combat.active ? "combate" : "exploracion", confirmedDeath, manualRolls,
+            playerId, mode: before.combat.active ? "combate" : "exploracion", confirmedDeath, manualRolls,
             text: confirmedDeath ? "El árbitro confirma una muerte ya resuelta. Registrala y narrá las consecuencias." : text,
           }, values.trace ? (call, result) => {
             console.log(`[tool] ${call.name} ${JSON.stringify(call.args)} → ${JSON.stringify(result)}`);
@@ -139,6 +166,9 @@ async function main() {
           process.exitCode = 1;
         }
         const current = view();
+        for (const { text: result } of tableRollResults(current.events, before.events.at(-1)?.seq ?? 0, agent.context.sessionId, current)) {
+          console.log(`[tirada] ${result}`);
+        }
         if (showDefeat(current)) break;
         showCombat(current);
       }
