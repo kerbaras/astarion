@@ -283,6 +283,32 @@ test("using a potion does not declare a skill mentioned as the reason for healin
   assert.deepEqual(plan.intents, [intent]);
 });
 
+test("a retraction cancels the preceding declaration only for the same seat", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const spell = "Uso Proyectil arcano";
+  for (const inputs of [
+    [{ id: "m1", seat: "ana", text: `${spell}… no, mejor no / cancelo` }],
+    [{ id: "m1", seat: "ana", text: spell }, { id: "m2", seat: "ana", text: "Cancelo." }],
+  ]) {
+    const plan = await planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+          consumedInputIds: ["m1"], intents: [],
+        } }] };
+      },
+    }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+    assert.deepEqual(plan.intents, []);
+  }
+  await assert.rejects(planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [
+    { seat: "ana", text: spell }, { seat: "bea", text: "Cancelo." },
+  ] }), /ana declaró.*proyectil_arcano/u);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();

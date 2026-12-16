@@ -905,11 +905,17 @@ function declarationWords(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
+type ExplicitAction = { span: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string };
+
 function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
-  const declarations: { span: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string }[] = [];
-  for (const span of text.split(/[.!;\n]+/u)) {
+  const declarations: (ExplicitAction | { kind: "retraction" })[] = [];
+  for (const span of text.split(/[.!;…\n]+|,\s*(?=(?:no\s*,\s*mejor no|mejor no|cancelo)\b)/iu)) {
     if (/[¿?]/u.test(span)) continue;
     const words = declarationWords(span).replace(/^(?:intento|quiero|voy a) /u, "");
+    if (/^(?:no )?(?:mejor no(?: cancelo)?|cancelo(?: (?:eso|(?:mi|esa|la) accion))?)$/u.test(words)) {
+      declarations.push({ kind: "retraction" });
+      continue;
+    }
     const resource = /^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (?:(?:el|la|un|una|mi) )?(?:habilidad )?(.+)$/u.exec(words)?.[1];
     if (resource) {
       const skill = Object.values(JOB_SKILLS).find(({ id, name }) =>
@@ -938,8 +944,20 @@ function declaredActionProblem(
   inputs: readonly TurnPlan["inputs"][number][],
   intents: readonly TurnPlanIntent[],
   scene: PlanContext["scene"],
+  allInputs: readonly TurnPlan["inputs"][number][],
 ) {
-  const declarations = inputs.map((input) => ({ ...input, actions: explicitDeclarations(input.text, scene) }));
+  const pending = new Map<string, { input: TurnPlan["inputs"][number]; action: ExplicitAction }[]>();
+  for (const input of allInputs) {
+    const actions = pending.get(input.seat) ?? [];
+    for (const action of explicitDeclarations(input.text, scene)) {
+      if (action.kind === "retraction") actions.pop();
+      else actions.push({ input, action });
+    }
+    pending.set(input.seat, actions);
+  }
+  const declarations = inputs.map((input) => ({
+    ...input, actions: (pending.get(input.seat) ?? []).filter((entry) => entry.input === input).map(({ action }) => action),
+  }));
   const freshActors = new Set(declarations.filter(({ carriedOver, actions }) => !carriedOver && actions.length)
     .map(({ seat }) => seat));
   for (const intent of intents) {
@@ -951,7 +969,7 @@ function declaredActionProblem(
     const actorInputs = declarations.filter(({ seat }) => seat === intent.actor);
     const sources = freshActors.has(intent.actor) ? actorInputs.filter(({ carriedOver }) => !carriedOver) : actorInputs;
     if (!span || !sources.some(({ text }) => ` ${declarationWords(text)} `.includes(` ${span} `))
-        || explicitDeclarations(intent.span, scene).length) {
+        || explicitDeclarations(intent.span, scene).some(({ kind }) => kind !== "retraction")) {
       return `El apoyo de ${intent.actor} («${intent.span}») no está declarado en sus mensajes pertinentes de este beat. No le gastes la acción con esa postura.`;
     }
   }
@@ -1030,7 +1048,7 @@ export async function planTurn(
           : undefined)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(intents, context.scene, beatInputs)
-          ?? declaredActionProblem(beatInputs, intents, context.scene);
+          ?? declaredActionProblem(beatInputs, intents, context.scene, params.inputs);
       }
     }
     if (parsed.success && !problem) {
