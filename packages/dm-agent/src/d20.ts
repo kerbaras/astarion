@@ -280,6 +280,10 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       order = [];
       continue;
     }
+    if (event.type === "npc_utterance" && event.payload.ceasefire) {
+      monsters.delete(event.payload.npcId);
+      continue;
+    }
     if (event.type !== "rule_resolved") continue;
     const outcome = outcomeOf(event);
     if (outcome.kind === "initiative_rolled") {
@@ -405,8 +409,11 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
     combat.initiative = current?.order.filter(({ active }) => active).map(({ id }) => id) ?? [];
     combat.currentActor = current?.actor ?? null;
     combat.engagements = current && local ? [...local.engagements] : [];
-    combat.monsters = combat.monsters.filter(({ id }) => local?.monsters.has(id) && (!current || current.order.some((entry) => entry.id === id)))
-      .map((monster) => ({ ...monster, zone: local?.positions.get(monster.id) ?? monster.zone }));
+    combat.monsters = combat.monsters.flatMap((monster) => {
+      const sheet = local?.monsters.get(monster.id);
+      if (!sheet || (current && !current.order.some((entry) => entry.id === monster.id))) return [];
+      return [{ ...monster, hp: sheet.hp, defeated: sheet.hp === 0, zone: local?.positions.get(monster.id) ?? monster.zone }];
+    });
     for (const hero of party) hero.zone = local?.positions.get(hero.id) ?? hero.zone;
   }
   return {

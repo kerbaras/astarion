@@ -3,7 +3,7 @@ import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAn
 import {
   builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS,
 } from "@astarion/engine/rulesets/d20";
-import type { CharacterSheet, Combatant, D20Outcome, MonsterSheet } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet, Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, DEFEATED, hostileTargets, openEncounter } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
@@ -215,7 +215,9 @@ function resolveCombatant(
 ): Combatant | undefined {
   const hero = projectCharacterSheets(state).get(id);
   if (hero) return { actorKind: "character", sheet: hero };
-  const monster: MonsterSheet | undefined = state.sceneWorld?.actions.get(sessionId)?.monsters.get(id);
+  const combat = state.sessions.get(sessionId)?.combat;
+  if (!combat?.order.some((entry) => entry.id === id && entry.active)) return undefined;
+  const monster = state.sceneWorld?.actions.get(sessionId)?.monsters.get(id);
   if (monster) return { actorKind: "monster", sheet: monster };
   return undefined;
 }
@@ -712,7 +714,8 @@ function adjudicateIntent(
             return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
           }
           const action = intent.moveAction ?? "step";
-          const approached = intent.targetId && !resolveCombatant(state, sessionId, intent.targetId)
+          const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
+          const approached = intent.targetId && !target
             ? scene.npcs.get(intent.targetId) : undefined;
           if (approached && approached.disposition !== DEFEATED) {
             return {
@@ -727,7 +730,7 @@ function adjudicateIntent(
               },
             };
           }
-          if (intent.targetId && !resolveCombatant(state, sessionId, intent.targetId)) {
+          if (intent.targetId && !target) {
             return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId) };
           }
           const currentZone = scene.positions.get(intent.actor) ?? actor.sheet.zone;

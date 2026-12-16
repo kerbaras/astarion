@@ -423,7 +423,6 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
           session.combat = combat;
           session.initiative = session.initiative.filter((id) => id !== npcId);
           const local = localActions(state, sessionId);
-          local.monsters.delete(npcId);
           local.positions.delete(npcId);
           clearEngagements(local, npcId);
         }

@@ -1218,9 +1218,20 @@ test("a deal removes only its signer from a fight with two foes", (t) => {
   assert.ok(!enemies.includes("guard"));
 });
 
-test("a hero can approach an NPC after sealing a ceasefire", (t) => {
-  const { store, ctx, state, play, combat } = combatTable(t);
+test("a hero can approach a wounded NPC after sealing a ceasefire and re-engage without healing it", (t) => {
+  const kit = sluiceKit();
+  kit.kit.bosses = [{ ...loadDemoKitCampaign().kit.bosses[0], npcId: "guard" }];
+  const { store, ctx, state, play, combat } = combatTable(t, 12, kit);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), hp: 100, maxHp: 100 } }, ctx);
+  }
   play("ana", { kind: "attack", targetId: "guard" });
+  const guard = () => state().sceneWorld!.actions.get(ctx.sessionId)!.monsters.get("guard")!;
+  for (let i = 0; i < 5 && guard().hp === guard().maxHp; i++) {
+    play(combat()!.actor!, { kind: "attack", targetId: "guard" });
+  }
+  const wounded = guard();
+  assert.ok(wounded.hp > 0 && wounded.hp < wounded.maxHp);
   play(combat()!.actor!, { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
   assert.equal(combat(), undefined);
   assert.deepEqual(store.read().find(({ type }) => type === "combat_ended")?.payload, { reason: "truce" });
@@ -1229,6 +1240,15 @@ test("a hero can approach an NPC after sealing a ceasefire", (t) => {
   assert.equal(approach.status, "applied", JSON.stringify(approach.rejection));
   assert.equal(approach.summary, "Ana se acerca a Sereno.");
   assert.ok(!d20Canon(state(), store.read(), ctx.sessionId).combat.monsters.some(({ id }) => id === "guard"));
+
+  const reengagement = play("ana", { kind: "attack", targetId: "guard" });
+  assert.equal(reengagement.results[0].status, "applied", JSON.stringify(reengagement.results[0].rejection));
+  const starts = store.read().filter(({ type }) => type === "combat_started");
+  assert.equal(starts.length, 2);
+  const events = store.read().filter(({ seq }) => seq <= starts[1].seq);
+  const reopened = replay(events, d20Ruleset);
+  assert.equal(reopened.sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard")?.hp, wounded.hp);
+  assert.equal(d20Canon(reopened, events, ctx.sessionId).combat.monsters.find(({ id }) => id === "guard")?.hp, wounded.hp);
 });
 
 for (const boss of loadDemoKitCampaign().kit.bosses) {
