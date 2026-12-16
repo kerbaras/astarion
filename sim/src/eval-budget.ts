@@ -1,0 +1,95 @@
+import { tokenCost, tokenRates } from "@astarion/dm-agent/pricing";
+import type { RequestInterceptor } from "@astarion/dm-agent/providers";
+
+type ModelRole = "brain" | "narrator" | "player" | "judge";
+type Usage = { input: number; cached: number; output: number };
+type Call = { role: ModelRole; model: string; reservedUsd: number; estimatedUsd?: number; usage?: Usage };
+export type StopKind = "spend_cap" | "stall" | "exception" | "dead_end";
+
+export class EvalStop extends Error {
+  constructor(readonly kind: StopKind, message: string) {
+    super(message);
+  }
+}
+
+function tokens(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function readUsage(value: unknown): Usage | undefined {
+  const usage = (value as { usage?: Record<string, unknown> } | null)?.usage;
+  const input = usage?.input_tokens ?? usage?.prompt_tokens;
+  const output = usage?.output_tokens ?? usage?.completion_tokens;
+  const details = usage?.input_tokens_details ?? usage?.prompt_tokens_details;
+  const cached = (details as { cached_tokens?: unknown } | undefined)?.cached_tokens ?? 0;
+  if (tokens(input) && tokens(output) && tokens(cached) && cached <= input) return { input, output, cached };
+}
+
+export class EvalBudget {
+  readonly #calls: Call[] = [];
+  #committed = 0;
+  #stop?: EvalStop;
+  signal?: AbortSignal;
+
+  constructor(readonly capUsd: number) {
+    if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error("Spend cap must be positive");
+  }
+
+  check() {
+    if (this.#stop) throw this.#stop;
+    if (this.signal?.aborted) this.#halt("stall", "Table deadline reached");
+  }
+
+  #halt(kind: StopKind, message: string): never {
+    this.#stop ??= new EvalStop(kind, message);
+    throw this.#stop;
+  }
+
+  intercept(role: ModelRole, model: string): RequestInterceptor {
+    const rates = tokenRates("OpenAI", model);
+    if (!rates) throw new Error(`No standard rate for ${model}`);
+    return async (body, send) => {
+      this.check();
+      const payload = JSON.parse(body);
+      const maxOutput = payload.max_output_tokens ?? payload.max_completion_tokens;
+      if (!tokens(maxOutput) || maxOutput === 0 || payload.model !== model || (payload.service_tier ?? "default") !== "default") {
+        this.#halt("exception", "Unexpected OpenAI request configuration");
+      }
+      // Reserve uncached UTF-8 bytes plus framing headroom, and all allowed output (including reasoning).
+      const maxInput = Buffer.byteLength(body) + 8192;
+      const reservedUsd = tokenCost(rates, maxInput, maxOutput).total;
+      if (this.#committed + reservedUsd >= this.capUsd) {
+        this.#halt("spend_cap", `Stopped before ${role} (${model}); next reservation $ ${reservedUsd.toFixed(6)} would reach the cap`);
+      }
+      const call: Call = { role, model, reservedUsd };
+      this.#calls.push(call);
+      this.#committed += reservedUsd;
+      let response;
+      try {
+        response = await send(this.signal);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        const status = /^OpenAI(?: Responses)?: HTTP (\d{3})$/u.exec(message)?.[1];
+        if (this.signal?.aborted || (error instanceof Error && error.name === "TimeoutError")) {
+          this.#halt("stall", `${role} (${model}) timed out`);
+        }
+        this.#halt("exception", `${role} (${model}) request failed${status ? ` (HTTP ${status})` : ""}`);
+      }
+      const usage = readUsage(response);
+      if (!usage) this.#halt("exception", `Missing usage from ${role} (${model}); reservation retained`);
+      call.usage = usage;
+      call.estimatedUsd = tokenCost(rates, usage.input, usage.output, usage.cached).total;
+      this.#committed += call.estimatedUsd - reservedUsd;
+      if (usage.input > maxInput || usage.output > maxOutput) {
+        this.#halt("exception", `${role} (${model}) usage exceeded the request estimate bound`);
+      }
+      return response;
+    };
+  }
+
+  report() {
+    const estimatedUsd = this.#calls.reduce((sum, call) => sum + (call.estimatedUsd ?? 0), 0);
+    const unconfirmedUsd = this.#calls.reduce((sum, call) => sum + (call.estimatedUsd === undefined ? call.reservedUsd : 0), 0);
+    return { capUsd: this.capUsd, estimatedUsd, unconfirmedUsd, calls: this.#calls.slice() };
+  }
+}
