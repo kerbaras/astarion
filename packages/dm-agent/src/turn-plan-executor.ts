@@ -217,6 +217,47 @@ function resolveCombatant(
   return undefined;
 }
 
+type DialogueResponse = Extract<Command, { type: "npc_dialogue" }>["response"];
+
+const responseKey = (response: DialogueResponse) => [
+  response.kind,
+  "reason" in response ? response.reason : "",
+  "clueId" in response ? response.clueId : "",
+  "offerId" in response ? response.offerId : "",
+].join(":");
+
+/** What a present NPC answers when no specific reply was asked for: news first, then their price, then their agenda. */
+function npcReply(state: Projection, sessionId: string, npcId: string): DialogueResponse {
+  const world = state.sceneWorld!;
+  const scene = projectScene(state, sessionId)!;
+  const npc = scene.npcs.get(npcId)!;
+  const party = [...state.party.keys()];
+  const heard = new Set(npc.utterances.flatMap(({ response }) => response ? [responseKey(response)] : []));
+  const struck = new Set(world.npcs.get(npcId)!.utterances.flatMap(({ sessionId: session, response }) =>
+    session === sessionId && response?.kind === "deal" ? [response.offerId] : []));
+  const asks = [...world.clues.values()].flatMap(({ definition }) => {
+    const routes = definition.discoveries.filter((route) => route.method === "ask"
+      && route.topologyId === world.topology.id && route.sceneId === scene.id && route.npcId === npcId);
+    if (!routes.length) return [];
+    const known = scene.clues.get(definition.id)?.discoveries.flatMap(({ recipients }) => recipients) ?? [];
+    return [{
+      clueId: definition.id,
+      known: party.every((id) => known.includes(id)),
+      open: routes.some((route) => route.method === "ask"
+        && (!route.gate || scene.features.get(route.gate.featureId)?.state === route.gate.state)),
+    }];
+  });
+  const offers = npc.offers.filter(({ id }) => !struck.has(id))
+    .map(({ id }): DialogueResponse => ({ kind: "offer", offerId: id }));
+  const candidates: DialogueResponse[] = [
+    ...asks.filter(({ open, known }) => open && !known).map(({ clueId }): DialogueResponse => ({ kind: "answer", clueId })),
+    ...offers,
+    ...asks.filter(({ open }) => !open).map(({ clueId }): DialogueResponse => ({ kind: "refusal", reason: "gated", clueId })),
+    { kind: "agenda" },
+  ];
+  return candidates.find((response) => !heard.has(responseKey(response))) ?? offers[0] ?? { kind: "agenda" };
+}
+
 function isEngaged(state: Projection, sessionId: string, a: string, b: string): boolean {
   const fight = state.sceneWorld?.actions.get(sessionId);
   if (!fight) return false;
@@ -550,6 +591,21 @@ function adjudicateIntent(
             return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
           }
           const action = intent.moveAction ?? "step";
+          const approached = intent.targetId && !resolveCombatant(state, sessionId, intent.targetId)
+            ? scene.npcs.get(intent.targetId) : undefined;
+          if (approached && approached.disposition !== DEFEATED) {
+            return {
+              result: {
+                intentId: intent.id,
+                kind: intent.kind,
+                actor: intent.actor,
+                status: "applied",
+                eventSeqs: [],
+                summary: `${hero?.name ?? intent.actor} se acerca a ${approached.name}.`,
+                spentAction: false,
+              },
+            };
+          }
           if (intent.targetId && !resolveCombatant(state, sessionId, intent.targetId)) {
             return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId) };
           }
@@ -669,8 +725,43 @@ function adjudicateIntent(
             result: reject(intent, "invalid_target", "Ese personaje no está presente en esta escena.", state, sessionId),
           };
         }
-        const mode = intent.dialogueKind ?? (intent.clueId ? "answer" : "banter");
-        if (mode === "banter") {
+        const mode = intent.dialogueKind;
+        if (mode === "threat" || mode === "plea") {
+          const checks = (state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [])
+            .filter(({ target }) => target.type === "npc" && target.npcId === npc.id);
+          const open = checks.filter(({ id }) => !stakesCheckBlocker(state, { sessionId, actor: intent.actor }, intent.actor, id));
+          const skill = mode === "threat" ? "intimidar" : "persuadir";
+          const check = open.find((entry) => entry.skill === skill) ?? open[0] ?? checks[0];
+          if (check) {
+            return adjudicateIntent(
+              { ...intent, kind: "check", checkId: check.id },
+              state,
+              sessionId,
+              manualRolls,
+              recordIdempotent,
+              syncCombatSheets,
+              helpSeqByTarget,
+              combatHelperByTarget,
+              answeredQueries,
+              read,
+              combatSeqs,
+            );
+          }
+        }
+        const recipients = [...new Set([intent.actor, ...sheets.keys()])];
+        const response: DialogueResponse = mode === "refusal_boundary" || mode === "threat" || mode === "plea"
+          ? { kind: "refusal", reason: "boundary" }
+          : (mode === "deal" || mode === "offer") && intent.offerId
+            ? { kind: mode, offerId: intent.offerId }
+            : mode === "refusal_gated" && intent.clueId
+              ? { kind: "refusal", reason: "gated", clueId: intent.clueId }
+              : (mode === "answer" || !mode) && intent.clueId
+                ? { kind: "answer", clueId: intent.clueId }
+                : npcReply(state, sessionId, npc.id);
+        const earlier = [...npc.utterances].reverse().find((entry) => entry.response
+          && responseKey(entry.response) === responseKey(response)
+          && recipients.every((id) => entry.recipients.includes(id)));
+        if (earlier) {
           return {
             result: {
               intentId: intent.id,
@@ -678,23 +769,12 @@ function adjudicateIntent(
               actor: intent.actor,
               status: "applied",
               eventSeqs: [],
-              summary: `Intercambio con ${npc.name} sin revelaciones ni cambios materiales.`,
+              summary: `${npc.name} se remite a lo que ya les dijo: ${earlier.gist}`,
               spentAction: false,
+              repeatOf: earlier.seq,
             },
           };
         }
-        const recipients = [...new Set([intent.actor, ...sheets.keys()])];
-        if (mode === "deal" ? !intent.offerId : mode !== "refusal_boundary" && !intent.clueId) {
-          const missing = mode === "deal" ? "la oferta canónica del trato" : "la referencia de pista canónica para el diálogo";
-          return { result: reject(intent, "invalid_source", `Falta ${missing}.`, state, sessionId) };
-        }
-        const response = mode === "deal"
-          ? { kind: "deal" as const, offerId: intent.offerId! }
-          : mode === "refusal_boundary"
-            ? { kind: "refusal" as const, reason: "boundary" as const }
-            : mode === "refusal_gated"
-              ? { kind: "refusal" as const, reason: "gated" as const, clueId: intent.clueId! }
-              : { kind: "answer" as const, clueId: intent.clueId! };
         const event = recordIdempotent({
           type: "npc_dialogue",
           sceneId: scene.id,
