@@ -25,6 +25,7 @@ export type OutcomeBeat = {
   frame?: string;
   requiredText?: string;
   confirmedResult?: string;
+  complicationCue?: true;
 };
 export type PrivatePayoff = { text: string; recipients: readonly string[] };
 /** The sealed, audience-safe result of one turn: the only thing the narrator may render. */
@@ -94,7 +95,7 @@ function cluePayoff(state: Projection, event: CanonEvent, clueId: string, privat
 function complicationBeats(state: Projection, event: CanonEvent, sceneId: string) {
   return (state.sceneWorld?.scenes.get(sceneId)?.consequences ?? [])
     .filter(({ triggeredBy }) => triggeredBy.seq === event.seq && triggeredBy.sessionId === event.sessionId)
-    .map(({ cue }) => eventBeat(cue, { requiredText: cue }));
+    .map(({ cue }) => eventBeat(cue, { requiredText: cue, complicationCue: true }));
 }
 
 /** Renders one committed canon event as a fact the table may hear, or nothing when it is not material. */
@@ -478,7 +479,7 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
   return { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] };
 }
 
-/** Names of kit NPCs the table has not met in this session; prose must never mention them. */
+/** Names of kit NPCs the table has not met in this session. */
 export function withheldNames(state: Projection, sessionId: string): string[] {
   const world = state.sceneWorld;
   if (!world) return [];
@@ -568,7 +569,14 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (text && !(label === "callback" && callback?.settled) && numbersIn(text).length) problems.push(`${label}: sin cifras fuera de los resultados`);
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
   }
-  const prose = [draft.ambience?.text, ...draft.beats.map(({ text }) => text), draft.callback?.text, draft.invitation].join(" ").toLowerCase();
+  const beatProse = draft.beats.map(({ ref, text }) => {
+    const beat = outcome.beats.find((candidate) => candidate.ref === ref);
+    const lower = text.toLowerCase();
+    return beat?.complicationCue && beat.requiredText
+      ? lower.replace(beat.requiredText.toLowerCase(), " ")
+      : lower;
+  });
+  const prose = [draft.ambience?.text, ...beatProse, draft.callback?.text, draft.invitation].join(" ").toLowerCase();
   for (const name of withheld) if (prose.includes(name.toLowerCase())) problems.push(`Menciona a alguien que la mesa no conoce: ${name}`);
   return problems;
 }

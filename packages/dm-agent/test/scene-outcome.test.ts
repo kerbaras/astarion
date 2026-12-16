@@ -13,6 +13,7 @@ import type { DmModel, Message, Reply, Tool } from "../src/model.js";
 import { d20Canon } from "../src/d20.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { tableRollResults } from "../src/table-display.js";
+import { loadDemoKitCampaign } from "../src/text-session.js";
 import { buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
@@ -124,8 +125,8 @@ function setup(t: TestContext, campaign = kit()) {
   t.after(() => store.close());
   const ctx = { sessionId: "run_1", actor: "dm" };
   const init = { ...ctx, actor: "setup" };
-  store.initialize(campaign, 7, init);
-  store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, init);
+  store.initialize(campaign, 7, init, { topologyId: campaign.kit.topologies[0].id });
+  store.record({ type: "enter_scene", sceneId: campaign.kit.topologies[0].entrySceneId, cause: { sourceId: "setup" } }, init);
   store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Ana") }, init);
   store.record({ type: "set_sheet", playerId: "bea", sheet: sheet("bea", "Bea") }, init);
   store.record({ type: "set_sheet", playerId: "cai", sheet: sheet("cai", "Caio") }, init);
@@ -485,6 +486,48 @@ test("committed payoff: a Director clock fill tells its complication once, on th
   assert.doesNotMatch(before.text, /El agua desborda el patio/);
   assert.equal(filled.text.match(/El agua desborda el patio/g)?.length, 1, filled.text);
   assert.doesNotMatch(after.text, /El agua desborda el patio/);
+});
+
+test("the Vault clock's committed cue can name the unmet Queen without allowing invented mentions", async (t) => {
+  const campaign = loadDemoKitCampaign();
+  const sceneId = "boveda_de_raices";
+  campaign.kit.topologies[0].entrySceneId = sceneId;
+  const { store, ctx } = setup(t, campaign);
+  let turn = 0;
+  let fillSeq: number | undefined;
+  while (!fillSeq && turn < 12) {
+    const event = store.record({
+      type: "complete_exploration_turn", sceneId, turn: ++turn, seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [],
+    }, ctx);
+    const scene = replay(store.read(), d20Ruleset).sceneWorld?.scenes.get(sceneId);
+    if (scene?.clocks.get("la_reina_se_entera")?.filledBy?.seq === event.seq) fillSeq = event.seq;
+  }
+  assert.ok(fillSeq, "the Vault Director fills the alert clock");
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const complication = state.sceneWorld?.scenes.get(sceneId)?.consequences[0];
+  assert.equal(complication?.id, "reina_en_el_umbral");
+  assert.equal(complication.triggeredBy.seq, fillSeq);
+  const execution = { plan: plan(store, turn, []), results: [], committedSeqs: [], directorSeqs: [fillSeq] };
+  const params = { events, state, sessionId: ctx.sessionId, execution, delivered: [] };
+  const outcome = buildSceneOutcome(params);
+  const withheld = withheldNames(state, ctx.sessionId);
+  assert.ok(withheld.includes("Reina Druida"));
+  const draft = goodDraft(outcome);
+  const cue = draft.beats.find(({ text }) => text === complication.cue);
+  assert.ok(cue);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const { model, seen } = narratorReturning(draft);
+  const narration = await narrateTurnOutcome(model, params);
+  assert.equal(narration.fallback, false, JSON.stringify(seen[1]?.messages.at(-1)));
+  assert.equal(seen.length, 1);
+  assert.ok(narration.text.includes(complication.cue));
+
+  cue.text += " La Reina Druida aparece frente a ustedes.";
+  assert.match(checkNarration(outcome, draft, withheld).join(), /no conoce: Reina Druida/);
+  cue.text = complication.cue;
+  draft.invitation = "¿Hablan con la Reina Druida?";
+  assert.match(checkNarration(outcome, draft, withheld).join(), /no conoce: Reina Druida/);
 });
 
 test("committed payoff: a check's clue fact is narrated that turn to the seats who learned it only", async (t) => {
