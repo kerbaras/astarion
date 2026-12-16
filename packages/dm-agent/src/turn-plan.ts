@@ -214,6 +214,7 @@ Reglas estrictas:
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource para la maniobra improvisada. Asigná la transición al héroe que declara hacer la maniobra concreta; una intención general de ayudar o lograr el mismo objetivo no equivale a esa maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
+- Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
 - Ambigüedad genuina: si una declaración no puede mapearse sin adivinar, usá clarification con el seat de quien la hizo, una sola pregunta breve y 2-4 lecturas concretas. La mesa lee la pregunta y las lecturas textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones independientes y claras del turno, incluso otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
 - Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. selectedReading, si aparece, ya indica la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
 
@@ -339,7 +340,6 @@ export function buildPlanContext(
       name: feature.name,
       state: feature.state,
       transitions: (feature.transitions ?? [])
-        .filter((transition) => transition.from === feature.state)
         .map(({ id, from, to, action }) => ({ id, from, to, action })),
     })),
     checks: (world.scenes.get(scene.id)?.definition.checks ?? []).map((check) => ({
@@ -466,7 +466,7 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
   return JSON.parse(fenced);
 }
 
-function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: ReturnType<typeof projectScene>) {
+function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: PlanContext["scene"]) {
   type Branch = { applied: Set<string>; rejected: Set<string> };
   const branches = new Map<string, Branch>();
   const claims = new Map<string, TurnPlanIntent[]>();
@@ -482,11 +482,10 @@ function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: Retur
 
     const source = intent.kind === "stunt" && intent.stuntSource?.kind === "feature" ? intent.stuntSource : undefined;
     const featureId = intent.kind === "interact" ? intent.featureId : source?.id;
-    const feature = featureId ? scene?.features.get(featureId) : undefined;
+    const feature = scene?.features.find(({ id }) => id === featureId);
     if (!feature) continue;
-    const explicitId = source?.transitionId ?? intent.transitionId;
-    const available = feature.transitions?.filter(({ from }) => from === feature.state);
-    const transitionId = explicitId ?? (available?.length === 1 ? available[0].id : undefined);
+    const available = feature.transitions.filter(({ from }) => from === feature.state);
+    const transitionId = source?.transitionId ?? intent.transitionId ?? (available.length === 1 ? available[0].id : undefined);
     if (!transitionId) continue;
     const key = JSON.stringify([feature.id, transitionId]);
     const matching = claims.get(key) ?? [];
@@ -495,12 +494,8 @@ function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: Retur
       const priorBranch = branches.get(prior.id)!;
       if ([...rejected].some((id) => priorBranch.applied.has(id))
         || [...priorBranch.rejected].some((id) => applied.has(id))) continue;
-      if (!explicitId && available?.length === 1) {
-        const next = feature.transitions?.filter(({ from }) => from === available[0].to);
-        if (next?.length === 1 && next[0].id !== transitionId) continue;
-      }
       return `Una misma maniobra de ${feature.name} figura para ${prior.actor} («${prior.span}») y ${intent.actor} («${intent.span}»). `
-        + "Asignala solo al héroe que dijo hacer el cambio, no al que lo apoya. Si no queda claro quién la hace, preguntá.";
+        + "Si son pasos distintos, indicá el transitionId de cada maniobra declarada. Si es una sola maniobra, asignala solo al héroe que dijo hacer el cambio, no al que lo apoya. Si no queda claro, preguntá.";
     }
     matching.push(intent);
     claims.set(key, matching);
@@ -542,7 +537,7 @@ export async function planTurn(
     const problem = parsed.success
       ? (parsed.data.clarification && !/^¿[^¿?]+\?$/u.test(parsed.data.clarification.question)
         ? "La aclaración debe ser una sola pregunta dentro de la ficción, sin preámbulo."
-        : competingFeatureAction(parsed.data.intents, projectScene(params.state, params.sessionId)))
+        : competingFeatureAction(parsed.data.intents, context.scene))
       : parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     if (parsed.success && !problem) {
       return turnPlanSchema.parse({

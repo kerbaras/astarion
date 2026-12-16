@@ -408,7 +408,7 @@ test("a contested feature transition goes back to the planner before the helper 
   assert.match(seen[1], /maniobra|transici[oó]n/iu);
 });
 
-test("sequential implicit gate actions resolve against the state left by the first actor", async (t) => {
+function gateKit() {
   const campaign = kit();
   campaign.kit.topologies[0].scenes[0].features.push({
     id: "gate", name: "Reja", initialState: "latched", states: ["latched", "unlatched", "open"],
@@ -417,22 +417,56 @@ test("sequential implicit gate actions resolve against the state left by the fir
       { id: "open", from: "unlatched", to: "open", action: "Abrir la reja" },
     ],
   });
-  const { store, ctx } = setup(t, campaign);
+  return campaign;
+}
+
+test("the planner identifies distinct sequential gate actions before they execute", async (t) => {
+  const { store, ctx } = setup(t, gateKit());
   const intents: TurnPlanIntent[] = [
     { id: "unlatch", kind: "interact", actor: "ana", span: "Levanto el pestillo", featureId: "gate" },
     { id: "open", kind: "interact", actor: "bea", span: "Después abro la reja", featureId: "gate" },
   ];
   const { inputs } = plan(store, 1, intents);
   const events = store.read();
+  const replies: string[] = [];
   const model: DmModel = {
-    async generate() {
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    async generate(_system, messages) {
+      const last = messages.at(-1);
+      replies.push(last?.role === "user" ? last.text : "");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: replies.length === 1 ? intents : intents.map((intent) => ({ ...intent, transitionId: intent.id })),
+      } }] };
     },
   };
   const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
   executeTurnPlan(planned, store, ctx);
   assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
     ? [[event.payload.transitionId, event.payload.cause.sourceId]] : []), [["unlatch", "ana"], ["open", "bea"]]);
+  assert.match(replies[0], /"id":"open","from":"unlatched"/);
+  assert.match(replies[1], /pasos distintos, indicá el transitionId/);
+});
+
+test("two heroes lifting the same latch cannot silently open the gate", async (t) => {
+  const { store, ctx } = setup(t, gateKit());
+  const intents: TurnPlanIntent[] = [
+    { id: "unlatch", kind: "interact", actor: "ana", span: "Levanto el pestillo", featureId: "gate", transitionId: "unlatch" },
+    { id: "also_unlatch", kind: "interact", actor: "bea", span: "Yo también levanto el pestillo", featureId: "gate" },
+  ];
+  const { inputs } = plan(store, 1, intents);
+  const events = store.read();
+  const replies: string[] = [];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const last = messages.at(-1);
+      replies.push(last?.role === "user" ? last.text : "");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: replies.length === 1 ? intents : intents.slice(0, 1) } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  executeTurnPlan(planned, store, ctx);
+  assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
+    ? [[event.payload.transitionId, event.payload.cause.sourceId]] : []), [["unlatch", "ana"]]);
+  assert.match(replies[1], /Una misma maniobra de Reja/);
 });
 
 test("opposite branches can assign the same feature transition to different heroes", async (t) => {
