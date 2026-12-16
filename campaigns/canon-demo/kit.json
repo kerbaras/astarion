@@ -161,8 +161,7 @@
                 "reason": "Revisar el umbral de piedra antes de pisar frente a la reja",
                 "help": "Alumbro la junta de la piedra mientras revisás el umbral",
                 "success": [
-                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "detectar_baldosa" },
-                  { "type": "clue", "clueId": "mecanismo_baldosa", "method": "inspect", "sourceId": "baldosa_umbral" }
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "detectar_baldosa" }
                 ],
                 "failure": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
@@ -260,8 +259,7 @@
                 "reason": "Descifrar la runa partida del Sello de Raíces antes de tocar el arco",
                 "help": "Comparo las marcas del borde con las notas del umbral",
                 "success": [
-                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "leer_runas" },
-                  { "type": "clue", "clueId": "falla_del_sello", "method": "inspect", "sourceId": "sello_de_raices" }
+                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "leer_runas" }
                 ],
                 "failure": [
                   { "type": "clock", "clockId": "brecha_desbordada", "amount": 1 }
@@ -424,8 +422,7 @@
                 "reason": "Ubicar la baldosa trampa bajo el agua del umbral",
                 "help": "Desvío el hilo de agua con la capa para ver la junta",
                 "success": [
-                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "detectar_baldosa" },
-                  { "type": "clue", "clueId": "mecanismo_baldosa", "method": "inspect", "sourceId": "baldosa_umbral" }
+                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "detectar_baldosa" }
                 ],
                 "failure": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
@@ -480,8 +477,7 @@
                 "reason": "Estabilizar el Sello de Raíces antes de que ceda por la crecida",
                 "help": "Sostengo el glifo de contención mientras trazás el cierre",
                 "success": [
-                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "leer_runas" },
-                  { "type": "clue", "clueId": "falla_del_sello", "method": "inspect", "sourceId": "sello_de_raices" }
+                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "leer_runas" }
                 ],
                 "failure": [
                   { "type": "clock", "clockId": "brecha_desbordada", "amount": 1 }
