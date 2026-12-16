@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { CURRENT_RUNTIME_VERSION, inspirationBalance, LEGACY_RUNTIME_VERSION, projectScene, replay, resumeRule } from "@astarion/engine";
 import type { CanonEvent, Command } from "@astarion/engine";
-import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
@@ -1396,14 +1396,21 @@ test("combat positioning beside an ally does not engage and leaves the declared 
 test("same-band positioning beside an ally spends movement before an out-of-range melee attack", (t) => {
   const { store, ctx, state, combat, rules } = combatTable(t);
   const record = (command: Command) => store.record(command, ctx);
-  openEncounter(state, ctx.sessionId, ["guard"], record);
+  const guard = createMonster("E", { id: "guard", name: "Sereno", zone: "cuerpo_a_cuerpo" });
+  record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 1 }, { id: "bea", isPlayer: true, agi: 1 },
+    { id: "guard", isPlayer: false, agi: guard.agi, monster: guard },
+  ] } });
+  record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "bea", initiative: 15 }, { id: "guard", initiative: 10 }] });
   advanceCombat(state, ctx.sessionId, record);
-  const actor = combat()!.actor!;
-  const ally = actor === "ana" ? "bea" : "ana";
+  const actor = "ana";
+  const ally = "bea";
+  assert.equal(combat()?.actor, actor);
   const start = state();
   const fight = start.sceneWorld!.actions.get(ctx.sessionId)!;
   for (const id of [actor, ally]) assert.equal(fight.positions.get(id) ?? start.party.get(id)?.sheet.zone, "cerca");
   assert.equal(fight.positions.get("guard") ?? fight.monsters.get("guard")?.zone, "cuerpo_a_cuerpo");
+  assert.equal(fight.engagements.size, 0);
   const execution = executeTurnPlan({
     runId: ctx.sessionId, turn: 1, sequence: state().seq,
     inputs: [{ seat: actor, text: "Me pongo junto a mi aliada y ataco al Sereno" }],
