@@ -10,6 +10,26 @@ const featureSchema = z.strictObject({
     ...identified, from: idSchema, to: idSchema, action: text,
   })).optional(),
 });
+const featureTarget = z.strictObject({ type: z.literal("feature"), featureId: idSchema });
+const clueTarget = z.strictObject({ type: z.literal("clue"), clueId: idSchema });
+const npcTarget = z.strictObject({ type: z.literal("npc"), npcId: idSchema });
+const clockTarget = z.strictObject({ type: z.literal("clock"), clockId: idSchema });
+const checkEdge = z.discriminatedUnion("type", [
+  featureTarget.extend({ transitionId: idSchema }),
+  clueTarget.extend({ method: z.enum(["inspect", "trigger", "ask"]), sourceId: idSchema }),
+  npcTarget.extend({ from: idSchema, disposition: idSchema }),
+  clockTarget.extend({ amount: z.int().positive() }),
+]);
+const checkEdges = z.array(checkEdge).min(1);
+const stakesCheck = z.strictObject({
+  ...identified,
+  target: z.discriminatedUnion("type", [featureTarget, clueTarget, npcTarget, clockTarget]),
+  stat: text, skill: text.optional(), dc: z.int().min(1).max(40), reason: text,
+  help: text.optional(),
+  success: checkEdges, failure: checkEdges, natural20: checkEdges, natural1: checkEdges,
+});
+export type StakesCheckDefinition = z.infer<typeof stakesCheck>;
+
 const sceneSchema = z.strictObject({
   ...named, regionId: idSchema, x: z.number(), y: z.number(), question: text, sensoryFrame: text.optional(),
   terminal: z.boolean().optional(), npcIds: ids, features: z.array(featureSchema),
@@ -17,6 +37,7 @@ const sceneSchema = z.strictObject({
     ...named, segments: z.int().positive(), signal: text, onFillComplicationId: idSchema,
   })).optional(),
   pressureAfterTurns: z.int().positive().optional(),
+  checks: z.array(stakesCheck).optional(),
 });
 const route = { ...identified, from: idSchema, to: idSchema, requires: ids };
 const routeSchema = z.discriminatedUnion("method", [

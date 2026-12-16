@@ -35,6 +35,7 @@ export type SceneWorld = {
   clues: Map<string, { definition: Kit["clues"][number]; discoveries: Discovery[] }>;
   complications: Map<string, Kit["complications"][number]>;
   visits: Map<string, Visit[]>;
+  checkHelp: Map<number, Extract<EventV2, { type: "check_help_declared" }> & { visitSeq: number; targetState: string }>;
 };
 
 export function initialStateV2(event: KitRun): Projection {
@@ -60,6 +61,7 @@ export function initialStateV2(event: KitRun): Projection {
       clues: new Map(kit.clues.map((clue) => [clue.id, { definition: clue, discoveries: [] }])),
       complications: new Map(kit.complications.map((complication) => [complication.id, complication])),
       visits: new Map(),
+      checkHelp: new Map(),
     },
   };
 }

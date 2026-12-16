@@ -61,14 +61,14 @@ function kit(): CampaignPackageV2 {
   };
 }
 
-function stakesFixture(t: TestContext) {
+function stakesFixture(t: TestContext, dc = 30) {
   const door = { type: "feature", featureId: "door" };
   const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
   const authored = kit();
   Object.assign(authored.kit.topologies[0].scenes[0], {
     checks: [{
-      id: "force_door", target: door, stat: "FUE", dc: 30, reason: "Force the jammed door",
-      help: "Brace the door together",
+      id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
+      help: "I brace the door",
       success: [{ ...door, transitionId: "force" }], failure,
       natural20: [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
       natural1: failure,
@@ -155,10 +155,44 @@ test("natural 1 commits both the failure and its authorized complication", (t) =
 test("unbound or impossible checks are rejected without offering dice", (t) => {
   const { log, record, check } = stakesFixture(t);
   assert.throws(() => check({ checkId: "tie_moss" }), /authored check/);
+  assert.throws(() => record({ type: "resolve_rule", action: "check", args: {} }), /authored check/);
   record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "force", cause });
   const before = log.read();
   assert.throws(() => check(), /Cannot apply transition/);
   assert.deepEqual(log.read(), before);
+});
+
+test("ordinary success commits only its base edge and Ayuda cancels Desventaja", (t) => {
+  const { check, help, log, reply, scene, record } = stakesFixture(t, 10);
+  const sheet = log.project().party.get("ana")!.sheet;
+  record({ type: "set_sheet", playerId: "ana", sheet: { ...sheet,
+    conditions: [{ kind: "asustado", sourceId: null }] } });
+  assert.throws(() => record({ type: "declare_check_help", checkId: "force_door", playerId: "ana",
+    participation: "I stand nearby" }, "bea"), /Invalid help/);
+  const roll = check({ helpSeq: help().seq });
+  assert.equal(roll.type, "roll_requested");
+  assert.equal(roll.payload.request.count, 1);
+  const result = reply(roll, [7]);
+  assert.equal(result.type, "rule_resolved");
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.equal(scene().clues.size, 0);
+  assert.equal(scene().clocks.get("alarm")?.progress, 0);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
+test("cancelling an answered roll cannot be used to fish for new dice", (t) => {
+  const { check, log, record, scene } = stakesFixture(t);
+  const roll = check();
+  assert.equal(roll.type, "roll_requested");
+  const { rollId } = roll.payload;
+  assert.throws(() => record({ type: "answer_roll", rollId, answer: { faces: [6] } }, "ana", "second"), /another session/);
+  record({ type: "answer_roll", rollId, answer: { faces: [6] } }, "ana");
+  assert.throws(() => record({ type: "cancel_roll", rollId }), /must commit/);
+  const result = record(resumeRule(log.project(), rollId));
+  assert.equal(result.type, "rule_resolved");
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.throws(() => check(), /unchanged/);
+  assert.equal(log.project().nextDrawIndex, 0);
 });
 
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {

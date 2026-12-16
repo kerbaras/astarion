@@ -5,7 +5,7 @@ import { idSchema, text, rulesetRefSchema } from "./primitives.js";
 
 export { idSchema, rulesetRefSchema } from "./primitives.js";
 export { campaignPackageV2Schema } from "./kit.js";
-export type { CampaignPackageV2 } from "./kit.js";
+export type { CampaignPackageV2, StakesCheckDefinition } from "./kit.js";
 const named = { id: idSchema, name: text };
 const assetPath = z.string().regex(/^[\w.-]+(?:\/[\w.-]+)*$/)
   .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".."));

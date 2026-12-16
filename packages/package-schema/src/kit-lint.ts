@@ -130,7 +130,8 @@ export function lintAdventureKit(kit: Kit): string[] {
     for (const scene of scenes.values()) {
       reference(regions, scene.regionId, `Scene ${scene.id}`, "region");
       for (const npcId of scene.npcIds) reference(npcs, npcId, `Scene ${scene.id}`, "NPC");
-      for (const clock of index(scene.clocks ?? [], `clock in scene ${scene.id}`).values()) {
+      const clocks = index(scene.clocks ?? [], `clock in scene ${scene.id}`);
+      for (const clock of clocks.values()) {
         const complication = complications.get(clock.onFillComplicationId);
         if (complication?.topologyId !== id || complication.sceneId !== scene.id) {
           issues.push(`Clock ${clock.id} needs a complication in scene ${scene.id} of topology ${id}: ${clock.onFillComplicationId}`);
@@ -143,6 +144,40 @@ export function lintAdventureKit(kit: Kit): string[] {
         for (const transition of index(feature.transitions ?? [], `transition in Feature ${feature.id}`).values()) {
           reference(states, transition.from, `Transition ${transition.id}`, "source state");
           reference(states, transition.to, `Transition ${transition.id}`, "destination state");
+        }
+      }
+      for (const check of index(scene.checks ?? [], `check in scene ${scene.id}`).values()) {
+        const label = `Check ${check.id} in scene ${scene.id}`;
+        const edges = [...check.success, ...check.failure, ...check.natural20, ...check.natural1];
+        for (const edge of [undefined, ...edges]) {
+          const ref = edge ?? check.target;
+          switch (ref.type) {
+            case "feature": {
+              const feature = features.get(scene.id)!.get(ref.featureId);
+              if (!feature) issues.push(`${label} references unknown Feature ${ref.featureId}`);
+              else if (edge?.type === "feature" && !feature.transitions?.some(({ id, from, to }) => id === edge.transitionId && from !== to)) {
+                issues.push(`${label} references unknown or trivial transition ${edge.transitionId} on Feature ${ref.featureId}`);
+              }
+              break;
+            }
+            case "clock": {
+              if (reference(clocks, ref.clockId, label, "clock") && edge?.type === "clock" && edge.amount > clocks.get(ref.clockId)!.segments) {
+                issues.push(`${label} cannot advance clock ${ref.clockId} by ${edge.amount}`);
+              }
+              break;
+            }
+            case "npc":
+              reference(new Set(scene.npcIds), ref.npcId, label, "local NPC");
+              if (edge?.type === "npc" && edge.from === edge.disposition) issues.push(`${label} has a trivial disposition edge`);
+              break;
+            case "clue": {
+              const found = clues.get(ref.clueId)?.discoveries.some((route) => route.topologyId === id
+                && route.sceneId === scene.id && (edge?.type !== "clue" || (route.method === edge.method
+                  && (route.method === "ask" ? route.npcId : route.featureId) === edge.sourceId)));
+              if (!found) issues.push(`${label} references a clue without a matching local discovery: ${ref.clueId}`);
+              break;
+            }
+          }
         }
       }
     }
