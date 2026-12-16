@@ -375,11 +375,15 @@ test("a stakes check calls its roll aloud and tells every committed clock tick, 
 
 test("refusals are told once per cause, in the fiction, after what changed", (t) => {
   const { store, ctx } = setup(t, checkKit());
-  play(store, ctx, 1, [{ id: "f1", kind: "check", actor: "ana", span: "Fuerzo el farol", checkId: "forzar" }]);
+  play(store, ctx, 1, [
+    { id: "a1", kind: "check", actor: "ana", span: "Fuerzo el farol", checkId: "forzar" },
+    { id: "b1", kind: "check", actor: "bea", span: "Lo fuerzo yo", checkId: "forzar" },
+    { id: "c1", kind: "check", actor: "cai", span: "Pruebo yo también", checkId: "forzar" },
+  ]);
   const { outcome } = play(store, ctx, 2, [
     { id: "a2", kind: "check", actor: "ana", span: "Lo fuerzo otra vez", checkId: "forzar" },
-    { id: "b2", kind: "check", actor: "bea", span: "Lo fuerzo yo", checkId: "forzar" },
-    { id: "c2", kind: "check", actor: "cai", span: "Pruebo yo también", checkId: "forzar" },
+    { id: "b2", kind: "check", actor: "bea", span: "Lo fuerzo yo otra vez", checkId: "forzar" },
+    { id: "c2", kind: "check", actor: "cai", span: "Pruebo de nuevo", checkId: "forzar" },
     { id: "d2", kind: "talk", actor: "bea", span: "Le pregunto a Ilse", npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
   ]);
   const refusals = outcome.beats.filter(({ kind }) => kind === "rejected");
