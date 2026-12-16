@@ -625,10 +625,7 @@ export class DmAgent {
         if (d20) {
           records.push({ outcome, args: result.event.payload.args });
           const description = describeCombatOutcome(outcome, result.event.payload.args, nameOf, addressedHeroId);
-          if (description) {
-            if (outcome.kind === "turn_started") turnStartLines.push(description);
-            else resolvedManeuvers.push({ text: description, record: records.length - 1 });
-          }
+          if (description) resolvedManeuvers.push({ text: description, record: records.length - 1 });
         }
       } else if (result.ok && result.event?.type === "party_moved") {
         const { locationId } = result.event.payload;
@@ -713,7 +710,7 @@ export class DmAgent {
         keptDraft: Boolean(narration),
       };
     };
-    const completeTurn = (narration: string, checked?: CheckedNarration) => {
+    const completeTurn = (narration: string, checked?: CheckedNarration, strictRecap = false) => {
       const { removed, covered, departed } = checked ?? {};
       if (removed) onNarrationRepair?.(removed);
       const combatNarration = narratesCombat();
@@ -733,7 +730,8 @@ export class DmAgent {
           if (combatNarration || travel || recoveryBeforeInitiative) lines[record] = text;
         }
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
-        const refusals = !keptDraft ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
+        const refusals = strictRecap || !keptDraft
+          ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
         narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
@@ -767,7 +765,7 @@ export class DmAgent {
     const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
     const rejections = new Map<string, string>();
-    const checkNarration = (text: string): CheckedNarration => {
+    const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
       if (d20 && (!narratesCombat() || opening) && announcesCombatOpening(draft)) {
         return { error: opening
@@ -784,7 +782,7 @@ export class DmAgent {
       let combatContext: CombatNarrationContext | undefined;
       if (narratesCombat() || pendingCombat) {
         const { party, combat } = combatNow();
-        combatContext = { addressedId: addressedHeroId, partyTravelers: party.map(({ id }) => id), records, combatants: [
+        combatContext = { strictRecap, addressedId: addressedHeroId, partyTravelers: party.map(({ id }) => id), records, combatants: [
           ...party.map(({ id, name, job, gender, caido, deathSaves }) => ({
             id, name, role: gender && JOB_LABELS[job][gender], downed: caido, dead: deathSaves.dead, stabilized: deathSaves.stabilized,
           })),
@@ -843,8 +841,8 @@ export class DmAgent {
       }) }];
       const tone = `Narrá en español rioplatense, con voseo si te dirigís a un héroe. Tono: ${JSON.stringify(this.campaign.toneNotes)}. Evitá: ${JSON.stringify(this.campaign.contentToAvoid)}.
 Usá frases breves en minúsculas. Escribí nombres propios solo como [[id]]; no inventes referencias. ${addressedHeroId ? "Dirigite solo al héroe del turno." : "Narrá únicamente en tercera persona."}
-Basate solo en los resultados y estados confirmados. No agregues acciones, trabas, daño ni cambios de estado. Una prueba genérica no cura, estabiliza ni reanima.
-Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativa y próximos ataques.`;
+La mesa ya cuenta los resultados confirmados, en orden. Aportá ambiente sensorial sin repetir acciones ni efectos de combate, ni agregar otros nuevos.
+Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativa y próximos ataques. Si no hay ambiente que aportar, devolvé texto vacío.`;
       for (let attempt = 0; attempt < 4; attempt++) {
         const prompt = attempt === 0 ? tone : `${tone}\nContá la escena con una sola frase sencilla, sin encabezados ni preguntas.`;
         let reply;
@@ -854,9 +852,11 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
           break;
         }
         if (reply.calls?.length) continue;
-        const checked = checkNarration(combatNarratorProse(reply.text ?? "", Boolean(addressedHeroId)));
+        const text = reply.text ?? "";
+        if (!text.trim()) return completeTurn(fallback);
+        const checked = checkNarration(combatNarratorProse(text, Boolean(addressedHeroId)), true);
         if (checked.text !== undefined || checked.removed) {
-          return completeTurn([fallback, checked.text].filter(Boolean).join(" "), checked);
+          return completeTurn([fallback, checked.text].filter(Boolean).join(" "), checked, true);
         }
       }
       return completeTurn(fallback);

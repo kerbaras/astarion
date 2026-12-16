@@ -37,18 +37,21 @@ async function main() {
       model: { type: "string" }, trace: { type: "boolean" }, "reasoning-effort": { type: "string" },
       "narrator-model": { type: "string" }, "narrator-provider": { type: "string" }, "narrator-reasoning-effort": { type: "string" },
       port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
-      "data-dir": { type: "string" },
+      "data-dir": { type: "string" }, "public-url": { type: "string" },
     },
   });
   const [action = "play"] = positionals;
+  const hosted = action === "serve" || action === "host";
   const narratorName = values["narrator-model"] ?? process.env.ASTARION_NARRATOR_MODEL;
-  if (!values.log || positionals.length > 1 || !["play", "replay", "serve"].includes(action)
-    || (values["data-dir"] !== undefined && (action !== "serve" || !values["data-dir"]))
+  if (!values.log || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
+    || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
+    || (values["public-url"] !== undefined && action !== "host")
     || ((values["narrator-provider"] !== undefined || values["narrator-reasoning-effort"] !== undefined) && !narratorName)
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
-      + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
-      + "Modelos (play y serve): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel]\n"
+      + "     pnpm dm [serve|host] --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto]\n"
+      + "     host: [--public-url https://tu-túnel] [ASTARION_GAME_PASSWORD en el entorno]\n"
+      + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: openai/gpt-6.1-sol (OpenRouter, medium) y gpt-6.1-terra (OpenAI, low).\n"
       + "     Con --provider o --model, el narrador usa el modelo del director salvo que se indique --narrator-model o ASTARION_NARRATOR_MODEL.\n"
@@ -74,15 +77,21 @@ async function main() {
   const { model } = brain;
   model.narrator = { generate: narrator.model.generate.bind(narrator.model) };
   model.observability = configureLangfuse();
-  if (action === "serve") {
+  if (hosted) {
     const port = Number(values.port ?? "8787");
     const timeout = Number(values["turn-timeout"] ?? "90");
     const seed = Number(values.seed ?? "42");
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Puerto inválido");
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 3600) throw new Error("Tiempo de turno inválido (1 a 3600 s)");
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Semilla inválida");
+    const publicUrl = values["public-url"] !== undefined ? URL.parse(values["public-url"]) : undefined;
+    if (publicUrl !== undefined && (!publicUrl || publicUrl.protocol !== "https:" || publicUrl.username
+      || publicUrl.password || publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash)) {
+      throw new Error("--public-url debe ser un origen HTTPS sin ruta ni credenciales.");
+    }
     console.log(`Director: ${brain.label}; narrador: ${narrator.label}`);
-    await serve(model, values.log, values["data-dir"] ?? `${values.log}.games`, port, seed, timeout * 1000, manualRolls);
+    await serve(model, values.log, values["data-dir"] ?? `${values.log}.games`, port, seed, timeout * 1000, manualRolls,
+      action === "host" ? { publicOrigin: publicUrl?.origin, password: process.env.ASTARION_GAME_PASSWORD } : undefined);
     return;
   }
   const log = new SqliteCanonLog(values.log);
