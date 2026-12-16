@@ -7,7 +7,7 @@ import { z } from "zod";
 import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat } from "./combat-intent.js";
-import { describeCombatOutcome } from "./combat-narration.js";
+import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration } from "./guard.js";
@@ -457,6 +457,7 @@ export class DmAgent {
     const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
     const managedMonster = canon20?.combat.monsters.find(({ id }) => id === managedActor);
     const managedHero = Boolean(managedActor && !managedMonster);
+    const downedHero = playerSheet?.caido && playerSheet.id === managedActor ? playerSheet : undefined;
     const answeredEnd = answered?.result.ok && (answered.result.value as { ended?: unknown } | undefined)?.ended;
     const ongoingCombat = Boolean(canon20?.combat.active || answeredEnd);
     const willTelegraph = managedMonster && !managedMonster.specialReady && managedMonster.telegraphedSpecial;
@@ -530,7 +531,9 @@ export class DmAgent {
       if (currentTurn?.type === "rule_resolved") {
         const outcome = currentTurn.payload.outcome as D20Outcome;
         if (outcome.kind === "turn_started" && outcome.actor.sheet.id === managedActor) {
-          const description = describeCombatOutcome(outcome, currentTurn.payload.args, nameOf, addressedHeroId);
+          const description = downedHero && outcome.deathSave
+            ? describeDeathSave(downedHero.name, outcome.deathSave)
+            : describeCombatOutcome(outcome, currentTurn.payload.args, nameOf, addressedHeroId);
           if (description) turnStartLines.push(description);
         }
       }
@@ -668,6 +671,7 @@ export class DmAgent {
       }
       return this.#rememberNarration(narration.trim());
     };
+    if (downedHero) return completeTurn(turnStartLines.length ? "" : `${downedHero.name} sigue sin poder actuar.`);
     if (answered) {
       reportResult(answered.call, answered.result);
       const { reason } = answered.call.args as { reason?: string };

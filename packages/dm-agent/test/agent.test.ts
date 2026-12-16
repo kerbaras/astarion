@@ -661,7 +661,7 @@ test("a managed combat turn waits for the current hero's action and advances onc
   assert.equal(result, `${(check.payload.outcome as { success: boolean }).success ? "Superás" : "No superás"} la prueba. Examinás a tu adversaria.`);
 });
 
-test("an automatic turn advance puts the next hero's death-save warning in the DM prompt", async () => {
+test("an automatic downed turn narrates only the recorded death save and advances", async () => {
   using log = disposableD20Log();
   log.initialize(d20Campaign, 42, context);
   const created = d20Ruleset.resolve({
@@ -688,23 +688,21 @@ test("an automatic turn advance puts the next hero's death-save warning in the D
   const model = new Script([
     call("request_check", { playerId: "ana", skill: "percibir", dc: 12, reason: "Mirar" }),
     say("mirás con atención."),
-    say("el hombre yace en el suelo, incapaz de moverse tras los ataques, y ella observa qué hacer. el hombre yace en el suelo, incapaz de moverse o luchar mientras su vida se desvanece y el turno pasa a la siguiente persona. la magia que intentó canalizar se disipa sin efecto alguno. el guerrero logra estabilizarse por un momento. el eco queda suspendido en la sala."),
+    say("la [[queen]] se abalanza sobre [[ana]], pero sus ataques no logran encontrar el blanco. el hombre yace en el suelo, incapaz de moverse tras los ataques, y ella observa qué hacer. el hombre yace en el suelo, incapaz de moverse o luchar mientras su vida se desvanece y el turno pasa a la siguiente persona. la magia que intentó canalizar se disipa sin efecto alguno. el guerrero logra estabilizarse por un momento. el eco queda suspendido en la sala."),
   ]);
   const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
   const turn = { mode: "combate", autoAdvanceCombat: true } as const;
   await dm.turn({ ...turn, playerId: ana.id, text: "¿Qué veo?" });
+  const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
   const narration = await dm.turn({ ...turn, playerId: beto.id, text: "Estoy caído." });
-  const prompt = model.prompts[2].messages[0];
-  assert.equal(prompt.role, "user");
-  const combat = JSON.parse(prompt.text).canon.combat;
   assert.equal(combat.currentActor, "beto");
-  assert.equal(combat.deathSave.failures, 2);
-  assert.equal(combat.deathSave.deathWarning, true);
-  assert.match(narration, /un fallo más sería mortal/);
-  assert.match(narration, new RegExp(`Beto falla la tirada de salvación contra la muerte \\(sacó ${combat.deathSave.roll}\\)\\. Lleva 0 éxitos y 2 fallos\\.`));
-  assert.match(narration, /El eco queda suspendido en la sala\./);
-  assert.doesNotMatch(narration, /vida se desvanece|canalizar|estabilizarse/);
-  assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.deathSave, null);
+  assert.equal(combat.deathSave?.failures, 2);
+  assert.equal(combat.deathSave?.deathWarning, true);
+  assert.equal(narration, `Beto falla la tirada de salvación contra la muerte (sacó ${combat.deathSave?.roll}). Lleva 0 éxitos y 2 fallos. Ojo: un fallo más sería mortal.`);
+  assert.equal(model.prompts.length, 2);
+  const next = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat;
+  assert.equal(next.currentActor, queen.id);
+  assert.equal(next.deathSave, null);
 });
 
 test("d20 repairs narration in a tool-free editor and still validates the result", async () => {
