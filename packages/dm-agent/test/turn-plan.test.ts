@@ -1810,8 +1810,7 @@ test("Huir ends the fight hero by hero with no XP while the NPC keeps its state"
   }
   play("bea", { kind: "attack", targetId: "guard" });
   const guard = () => state().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard");
-  const wounded = guard()?.hp;
-  assert.ok(combat() && wounded !== undefined);
+  assert.ok(combat() && guard()?.hp !== undefined);
   for (let i = 0; combat() && i < 20; i++) {
     const fled = play(combat()!.actor!, { kind: "flee", exitId: "enter_travel" });
     assert.notEqual(fled.results[0].status, "rejected", JSON.stringify(fled.results[0].rejection));
@@ -1819,8 +1818,153 @@ test("Huir ends the fight hero by hero with no XP while the NPC keeps its state"
   assert.equal(combat(), undefined);
   assert.ok(store.read().some(({ type }) => type === "combat_fled"));
   assert.equal(store.read().some(({ type }) => type === "xp_granted" || type === "combat_ended"), false);
-  assert.equal(guard()?.hp, wounded);
-  assert.equal(projectScene(state(), ctx.sessionId)?.npcs.get("guard")?.disposition, "neutral");
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside", "the retreating party leaves the yard");
+  assert.equal(state().sceneWorld?.npcs.get("guard")?.disposition, "neutral");
+});
+
+function downedBeside(store: SqliteCanonLog, ctx: { sessionId: string; actor: string }, state: () => ReturnType<typeof replay>,
+  carrier: string) {
+  const carryId = carrier === "ana" ? "bea" : "ana";
+  const allyName = carryId === "ana" ? "Ana" : "Bea";
+  const zone = projectScene(state(), ctx.sessionId)?.positions.get(carrier)
+    ?? (state().party.get(carrier)!.sheet as CharacterSheet).zone;
+  store.record({ type: "set_sheet", playerId: carryId, sheet: { ...makeSheet(carryId, allyName), hp: 0, caido: true, zone } }, ctx);
+  return { carryId, allyName, carrierName: carrier === "ana" ? "Ana" : "Bea" };
+}
+
+test("a full Huir retreat moves the whole party, carried ally included, out through the exit", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: "lejos" } }, ctx);
+  }
+  play("bea", { kind: "attack", targetId: "guard" });
+  const carrier = combat()!.actor!;
+  const { carryId, carrierName, allyName } = downedBeside(store, ctx, state, carrier);
+  const execution = play(carrier, { kind: "flee", exitId: "enter_travel", carryId }, `Cargo a ${allyName} y huyo`);
+  assert.equal(execution.results[0].status, "applied", JSON.stringify(execution.results[0].rejection));
+  assert.equal(combat(), undefined);
+  const travels = store.read().filter((event): event is Extract<CanonEvent, { type: "scene_traveled" }> => event.type === "scene_traveled");
+  assert.deepEqual(travels.map(({ payload }) => [payload.routeId, [...payload.actorIds].sort()]), [["enter_travel", ["ana", "bea"]]]);
+  assert.ok(execution.results[0].eventSeqs.includes(travels[0].seq));
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => fact.includes(`${carrierName} logra escapar`)));
+  assert.ok(outcome.beats.some(({ fact }) => fact.includes(`${carrierName} llega a Sala de cadenas cargando a ${allyName}`)));
+
+  const stale = play(carryId, { kind: "attack", targetId: "guard" }, "Ataco al Sereno con el mandoble");
+  assert.equal(stale.results[0].status, "rejected");
+  assert.match(stale.results[0].rejection?.message ?? "", new RegExp(`${allyName} está caído`));
+  assert.equal(combat(), undefined, "a downed hero's attack must not reopen the fight");
+  assert.equal(store.read().filter(({ type }) => type === "combat_started").length, 1);
+});
+
+test("a contested Huir resumed from a manual roll also moves the retreating party out", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: "cuerpo_a_cuerpo" } }, ctx);
+  }
+  play("bea", { kind: "attack", targetId: "guard" });
+  const carrier = combat()!.actor!;
+  store.record({ type: "move_local", sceneId: "yard", actorId: carrier, action: "step",
+    targetZone: "cuerpo_a_cuerpo", targetId: "guard", cause: { sourceId: carrier } }, ctx);
+  const { carryId, allyName } = downedBeside(store, ctx, state, carrier);
+  const plan: TurnPlan = {
+    runId: "run_1", turn: 50, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: carrier, text: `Cargo a ${allyName} y huyo` }],
+    intents: [{ id: "run", actor: carrier, kind: "flee", exitId: "enter_travel", carryId, span: `Cargo a ${allyName} y huyo` }],
+  };
+  const first = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.ok(first.pendingRoll, JSON.stringify(first.results));
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
+  const resumed = executeTurnPlan(plan, store, ctx, {
+    manualRolls: true, existingResults: first.results, resumedRoll: { rollId: first.pendingRoll.rollId, answer: { faces: [20] } },
+  });
+  assert.equal(resumed.results[0].status, "applied");
+  assert.equal(combat(), undefined);
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  const travel = store.read().find(({ type }) => type === "scene_traveled");
+  assert.ok(travel && resumed.results[0].eventSeqs.includes(travel.seq));
+});
+
+test("a hosted runtime 2 table drops talk queued before a fight and leaves the room after a full retreat", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-retreat-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const planned: { text: string; inCombat: boolean }[][] = [];
+  let fought = false;
+  const model: DmModel = {
+    async generate(_system, messages, tools): Promise<Reply> {
+      if (!tools.some((tool) => tool.name === "submit_turn_plan")) return { text: "El agua golpea la reja.", calls: [] };
+      const user = messages.filter((m): m is { role: "user"; text: string } => m.role === "user").at(-1)!;
+      const { inputs } = JSON.parse(user.text) as { inputs: { id?: string; seat: string; text: string }[] };
+      planned.push(inputs.map(({ text }) => ({ text, inCombat: fought })));
+      const intents = inputs.flatMap(({ seat, text }, i): Record<string, string>[] => {
+        if (text === "Ataco al Sereno") return [{ id: `a${i}`, kind: "attack", actor: seat, span: text, targetId: "guard" }];
+        if (text === "Huyo a la sala") return [{ id: `f${i}`, kind: "flee", actor: seat, span: text, exitId: "enter_travel" }];
+        return [];
+      });
+      const attack = inputs.find(({ text }) => text === "Ataco al Sereno");
+      if (attack) fought = true;
+      const consumedInputIds = attack?.id ? [attack.id] : undefined;
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents, ...(consumedInputIds && { decision: "advance", consumedInputIds }),
+      } }] };
+    },
+  };
+  const hostToken = "retreat-host";
+  const srv = createGameServer(model, {
+    audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, manualRolls: false, kitCampaign: sluiceKit(12),
+  });
+  await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
+  const req = async (path: string, token: string, body?: unknown) => {
+    const res = await fetch(`${base}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return await res.json() as Record<string, any>;
+  };
+  const gameId = String((await req("/games", hostToken, { size: 2, runtime: 2 })).gameId);
+  const tokens = await Promise.all([["Ana", "guerrero"], ["Bea", "asesino"]].map(async ([name, job]) =>
+    String((await req(`/games/${gameId}/join`, "", { name, job, gender: "femenino" })).token)));
+  for (let i = 0; i < 200; i++) {
+    const body = await req(`/games/${gameId}?after=0`, tokens[0]);
+    if (body.turn === 1 && body.phase === "waiting") break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await req(`/games/${gameId}/messages`, tokens[0], { kind: "action", turn: 1, inputId: "a1", text: "Ataco al Sereno" });
+  await req(`/games/${gameId}/messages`, tokens[1], { kind: "action", turn: 1, inputId: "b1", text: "Me guardo la llave del dique" });
+
+  let state: Record<string, any> = {};
+  for (let poll = 0; poll < 400; poll++) {
+    const states = await Promise.all(tokens.map((token) => req(`/games/${gameId}?after=0`, token)));
+    state = states[0];
+    if (fought && state.turn > 1 && !state.combat.monsters.length && state.phase === "waiting") break;
+    for (const [i, { body }] of states.map((body) => ({ body })).entries()) {
+      const seat = body.party[i].id;
+      if (body.combat.monsters.length && body.phase === "waiting" && body.eligible.includes(seat) && !body.submitted.includes(seat)) {
+        await req(`/games/${gameId}/messages`, tokens[i], { kind: "action", turn: body.turn, inputId: `t${body.turn}`, text: "Huyo a la sala" });
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const regrouped = Number(state.turn);
+  await req(`/games/${gameId}/messages`, tokens[0], { kind: "action", turn: regrouped, inputId: "a-after", text: "Miro a Bea" });
+  await req(`/games/${gameId}/messages`, tokens[1], { kind: "action", turn: regrouped, inputId: "b-after", text: "Respiro hondo" });
+  for (let i = 0; i < 200 && !planned.some((inputs) => inputs.some(({ text }) => text === "Miro a Bea")); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await srv.close();
+
+  const log = new SqliteCanonLog(join(dir, `${gameId}.sqlite`), undefined, { readOnly: true });
+  t.after(() => log.close());
+  const events = log.read();
+  assert.ok(events.some(({ type }) => type === "combat_fled"), "the party retreats");
+  assert.equal(projectScene(replay(events, d20Ruleset), gameId)?.id, "inside", "the hosted scene follows the retreat");
+  assert.equal(events.filter(({ type }) => type === "combat_started").length, 1);
+  const afterFight = planned.slice(1).flat().map(({ text }) => text);
+  assert.ok(afterFight.includes("Miro a Bea"), "the table plays on after the retreat");
+  assert.ok(!afterFight.includes("Me guardo la llave del dique"), `stale talk replayed: ${JSON.stringify(planned)}`);
 });
 
 async function hostedFight(t: TestContext, { timeoutMs, idle }: { timeoutMs: number; idle?: number }) {
