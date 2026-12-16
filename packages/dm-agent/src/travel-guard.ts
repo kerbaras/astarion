@@ -16,6 +16,7 @@ const article = /^(?:el|la|los|las)\s+/u;
 const genericDestination = /^(?:(?:el|la|los|las|su)\s+)?(?:calabozo|mazmorra|destino|lugar|entrada|umbral|portal|cueva|gruta|cripta|templo|ruinas|fortaleza|torre|santuario|boveda|campamento|aldea|pueblo|ciudad|posada|taberna|camara|sala|recinto)(?![\p{L}\p{N}_-])/u;
 const partyArrivalSubject = /(?:\[\[[^\]]+\]\]|\b(?:el grupo|la partida|los heroes|las heroinas|la compania|el equipo)\b)/u;
 const pluralArrivalVerb = /\b(?:han llegado|habian llegado|(?:lleg|alcanz|entr|ingres|avanz|cruz)(?:an|aron))\b/u;
+const pluralDepartureVerb = /\b(?:abandonan|abandonaron|dejan|dejaron|salen|salieron|parten|partieron)\b/u;
 const proDropLead = /(?:^|,|\b(?:y|e|pero|luego|entonces|despues|al fin|finalmente|pronto))\s*$/u;
 const nonActual = /\b(?:si|no|casi)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const temporal = /\b(?:cuando|cuando por fin|apenas|antes de que|despues de que)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
@@ -37,7 +38,9 @@ export function checkTravelNarration(
   const covered = new Set<number>();
   let departed = false;
   const narration = normalize(draft).replace(/¿[^?]*\?|“[^”]*”|"[^"]*"|«[^»]*»/gu, " ");
-  const npcSubject = npcArrival && new RegExp(`\\[\\[${escape(normalize(npcArrival.npcId))}\\]\\]\\s*$`, "u");
+  const npcSubject = npcArrival && new RegExp(
+    `^\\s*(?:(?:entonces|luego|despues|finalmente)\\s+)?\\[\\[${escape(normalize(npcArrival.npcId))}\\]\\]\\s*$`, "u",
+  );
   for (const clause of narration.split(/[.!?;\n]/u)) {
     for (const [pattern, kind] of [[departure, "from"], [routeDeparture, "route"], [arrival, "to"], [insideDestination, "to"]] as const) {
       for (const match of clause.matchAll(pattern)) {
@@ -56,7 +59,8 @@ export function checkTravelNarration(
         }
         const targetText = kind === "to" ? following.replace(arrivalComplement, "") : following;
         const location = locationAt(targetText);
-        if (npcArrival && npcSubject?.test(lead) && pattern !== insideDestination) {
+        if (npcArrival && npcSubject?.test(lead) && pattern !== insideDestination
+          && !pluralDepartureVerb.test(match[0]) && !pluralArrivalVerb.test(match[0])) {
           const expected = kind === "from" ? npcArrival.path[0] : npcArrival.path.at(-1);
           if (location && location !== expected) return { valid: false } as const;
           if (location) continue;

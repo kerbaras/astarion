@@ -22,6 +22,20 @@ test("a canon-confirmed NPC arrival is not party travel", () => {
   ), { valid: false });
 });
 
+test("naming an arriving NPC last does not authorize a shared departure", () => {
+  const arrival = { npcId: "queen", path: ["ruin", "river"] };
+  for (const draft of [
+    "el grupo y [[queen]] salen de [[ruin]].",
+    "[[hero_1]], [[hero_2]] y [[queen]] abandonan [[ruin]].",
+    "[[queen]] salen de [[ruin]].",
+  ]) {
+    assert.deepEqual(checkTravelNarration(draft, locations, [], "river", arrival), { valid: false }, draft);
+  }
+  assert.deepEqual(checkTravelNarration(
+    "entonces [[queen]] sale de [[ruin]].", locations, [], "river", arrival,
+  ), { valid: true, covered: new Set() });
+});
+
 test("travel claims must use the recorded origin and destination", () => {
   for (const draft of [
     "el grupo abandona el [[river]] y se interna por el sendero.",
