@@ -1902,7 +1902,7 @@ test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar,
   assert.equal(curar?.value?.target, "ally");
   assert.equal(curar?.value?.job, "sanador");
   assert.deepEqual(curar?.value?.effects, [{ when: "always", to: "target", stat: "hp", op: "add", value: "2d6 + @INT" }]);
-  assert.deepEqual(curar?.value?.downedTargetEffect, { to: "target", stat: "hp", op: "set", value: 1 });
+  assert.deepEqual(curar?.value?.downedTargetEffect, { when: "always", to: "target", stat: "hp", op: "set", value: 1 });
   assert.equal(curar?.value?.summary, undefined);
 
   const reanimar = results.get("reanimar");
@@ -1921,7 +1921,7 @@ test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar,
   const potion = results.get("pocion_vida");
   assert.equal(potion?.ok, true, potion?.error);
   assert.deepEqual(potion?.value?.cost, [{ stat: "item:pocion_vida", amount: 1 }]);
-  assert.deepEqual(potion?.value?.downedTargetEffect, { to: "target", stat: "hp", op: "set", value: 1 });
+  assert.deepEqual(potion?.value?.downedTargetEffect, { when: "always", to: "target", stat: "hp", op: "set", value: 1 });
 
   const backstab = results.get("punalada_letal");
   assert.equal(backstab?.ok, true, backstab?.error);

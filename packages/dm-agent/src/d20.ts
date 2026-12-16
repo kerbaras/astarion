@@ -217,11 +217,11 @@ export function lookupD20Ability(id: string, log: readonly CanonEvent[]) {
   const roll = preset.roll?.kind === "check"
     ? { ...preset.roll, dc: DIFFICULTIES[preset.roll.difficulty] }
     : preset.roll;
-  const healsAlly = preset.effects.some((effect) => effect.stat === "hp" && effect.op === "add" && effect.to === "target");
+  const allyHeal = preset.effects.find((effect) => effect.stat === "hp" && effect.op === "add" && effect.to === "target");
   return {
     ...preset,
     ...(roll && { roll }),
-    ...(healsAlly && { downedTargetEffect: { to: "target", stat: "hp", op: "set", value: 1 } }),
+    ...(allyHeal && { downedTargetEffect: { when: allyHeal.when, to: "target", stat: "hp", op: "set", value: 1 } }),
     ...(skill && { job: skill.job, tier: skill.tier }),
   };
 }
