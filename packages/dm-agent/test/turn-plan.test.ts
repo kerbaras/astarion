@@ -229,7 +229,7 @@ test("a beat cannot consume authored transitions as observation or unrelated dia
   assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.features.get("seal")?.state, "closed");
 });
 
-test("shortened and paraphrased feature declarations cannot be consumed as improvisations", async (t) => {
+test("the planner decides whether a paraphrased declaration is the authored seal action", async (t) => {
   const kit = sluiceKit();
   kit.kit.topologies[0].scenes[0].features.push({
     id: "seal", name: "Sello", initialState: "read", states: ["read", "closed"],
@@ -237,25 +237,21 @@ test("shortened and paraphrased feature declarations cannot be consumed as impro
   });
   const { store, ctx } = setupStore(t, 12, kit);
   const events = store.read();
-  for (const text of ["Intento invertir el pulso del sello", "Invierto el pulso", "Invierto ese pulso del sello con cuidado", "Invierto el pulso del sello"]) {
-    let attempts = 0;
-    const plan = await planTurn({
-      async generate() {
-        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{
-          id: "seal", actor: "ana", span: text,
-          ...(attempts++ === 0 ? { kind: "improvise", improvisation: {
-            id: "invertir_pulso", name: "Invertir el pulso del sello", target: "self", roll: "none",
-          } } : { kind: "interact", featureId: "seal", transitionId: "invert" }),
-        }] } }] };
-      },
-    }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
-    assert.equal(attempts, 2, text);
-    assert.equal(plan.intents[0].transitionId, "invert");
-    if (text === "Invierto el pulso del sello") {
-      assert.equal(executeTurnPlan(plan, store, ctx).results[0].status, "applied");
-      assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.features.get("seal")?.state, "closed");
-    }
-  }
+  const text = "Invierto el pulso del sello";
+  const draft = (intent: Omit<TurnPlanIntent, "id" | "actor" | "span">) => planTurn({
+    async generate(system) {
+      assert.match(system, /aunque la abrevie o parafrasee/u);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ id: "seal", actor: "ana", span: text, ...intent }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
+  const generic = await draft({ kind: "improvise", improvisation: {
+    id: "invertir_pulso", name: "Invertir el pulso del sello", target: "self", roll: "none",
+  } });
+  assert.equal(generic.intents[0].kind, "improvise");
+  const plan = await draft({ kind: "interact", featureId: "seal", transitionId: "invert" });
+  assert.equal(plan.intents[0].transitionId, "invert");
+  assert.equal(executeTurnPlan(plan, store, ctx).results[0].status, "applied");
+  assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.features.get("seal")?.state, "closed");
 });
 
 for (const staleGuard of [false, true]) {
@@ -629,6 +625,9 @@ test("a feature action prefix does not override a literal rope throw, but securi
   kit.kit.topologies[0].scenes[0].features.push({
     id: "walkway", name: "Pasarela", initialState: "loose", states: ["loose", "secured"],
     transitions: [{ id: "atar_cuerda", from: "loose", to: "secured", action: "Atar la soga" }],
+  }, {
+    id: "service_gate", name: "Compuerta de servicio", initialState: "closed", states: ["closed", "open"],
+    transitions: [{ id: "calzar_pasador", from: "closed", to: "open", action: "Calzar el pasador de bronce de la compuerta" }],
   });
   const { store, ctx } = setupStore(t, 12, kit);
   const draft = (turn: number, text: string, intent: Omit<TurnPlanIntent, "id" | "actor" | "span">) => {
@@ -644,6 +643,15 @@ test("a feature action prefix does not override a literal rope throw, but securi
   const improvisation = { kind: "improvise", targetId: "guard", improvisation: {
     id: "tirar_soga", name: "Atar la soga y tirársela a Lucho", target: "any", roll: "check", stat: "AGI", difficulty: "media",
   } } as const;
+  for (const [text, name] of [
+    ["Calzo el pasador de bronce de mi ballesta", "Calzar el pasador de la ballesta"],
+    ["Ato la soga y me descuelgo", "Atar la soga y descolgarse"],
+  ]) {
+    const plan = await draft(1, text, { kind: "improvise", improvisation: {
+      id: "maniobra", name, target: "self", roll: "check", stat: "AGI", difficulty: "media",
+    } });
+    assert.equal(plan.intents[0].kind, "improvise", text);
+  }
   const throwPlan = await draft(1, "Ato la soga y se la tiro a Lucho", improvisation);
   assert.equal(executeTurnPlan(throwPlan, store, ctx, { manualRolls: false }).results[0].status, "applied");
   const walkway = () => projectScene(replay(store.read(), "pinned"), ctx.sessionId)?.features.get("walkway")?.state;

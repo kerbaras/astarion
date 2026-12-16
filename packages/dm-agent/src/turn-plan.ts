@@ -255,6 +255,7 @@ Reglas estrictas:
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
+- Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
 - Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
 - Conservá el orden declarado por cada jugador. En combate, el movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
@@ -978,7 +979,7 @@ export function declarationContains(text: string, span: string): boolean {
   return Boolean(words) && ` ${declarationWords(text)} `.includes(` ${words} `);
 }
 
-type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string; addsAction?: boolean };
+type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string; featureMatch?: "exact" | "prefix" };
 const declarationSeparator = /[.!;…\n]+/u;
 
 function declarationObject(object: string): string {
@@ -990,52 +991,42 @@ function namedSkill(name: string) {
     [skill.id, skill.name].some((label) => `${name} `.startsWith(`${declarationWords(label)} `)));
 }
 
-function declaresFeatureVerb(verb: string, infinitive: string) {
-  if (!/(?:ar|er|ir)$/u.test(infinitive)) return false;
-  const stem = infinitive.slice(0, -2);
-  return verb === infinitive || verb === `${stem}o`
-    || verb === `${stem.replace(/e([^aeiou]*)$/u, "ie$1")}o`
-    || verb === `${stem.replace(/o([^aeiou]*)$/u, "ue$1")}o`;
-}
-
-function featureObject(words: string) {
-  return words.replace(/^(?:el|la|los|las|un|una|unos|unas|mi|su|ese|esa) /u, "");
-}
-
-function addsCoordinatedAction(rest: string) {
-  return /^(?: y | e | luego | despues )(?:tambien |ademas )?(?:(?:(?:se|me|te|le|les) )?(?:lo|la|los|las) \p{L}+|\p{L}+(?:o|ar|er|ir) (?:a|al|hacia|contra|el|la|los|las|un|una) \S)/u.test(rest);
-}
-
 function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
   const declarations: ExplicitAction[] = [];
   for (const span of text.split(declarationSeparator)) {
     if (/[¿?]/u.test(span)) continue;
+    const literal = declarationWords(span);
     const words = declarationWords(span.replace(/^\s*no\s*,\s*/iu, "")).replace(/^(?:intento|quiero|voy a) /u, "");
     const resource = /^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (.+)$/u.exec(words)?.[1];
     if (resource) {
       const object = declarationObject(resource);
       const skill = namedSkill(object);
-      if (skill) declarations.push({ span, object, kind: "skill", id: skill.id });
-      continue;
+      if (skill) {
+        declarations.push({ span, object, kind: "skill", id: skill.id });
+        continue;
+      }
     }
     const [verb, ...rest] = words.split(" ");
-    const target = featureObject(rest.join(" "));
+    const target = rest.join(" ");
     const matches = (scene?.features ?? []).flatMap((feature) => feature.transitions.flatMap((transition) => {
-      const { action } = transition;
-      const [infinitive, ...label] = declarationWords(action).split(" ");
-      if (!label.length || !declaresFeatureVerb(verb, infinitive)) return [];
-      const phrase = featureObject(label.slice(0, 4).join(" "));
-      if (!target || (!`${target} `.startsWith(`${phrase} `) && !`${phrase} `.startsWith(`${target} `))) return [];
-      const full = featureObject(label.join(" "));
-      const matched = `${target} `.startsWith(`${full} `) ? full : phrase;
-      return [{ feature, transition, addsAction: addsCoordinatedAction(target.slice(matched.length)) }];
+      const label = declarationWords(transition.action);
+      const [infinitive, ...object] = label.split(" ");
+      const firstPerson = /(?:ar|er|ir)$/u.test(infinitive) ? `${infinitive.slice(0, -2)}o` : undefined;
+      const alias = firstPerson && [firstPerson, ...object].join(" ");
+      if (literal === label || literal === alias) return [{ feature, transition, exact: true }];
+      if (firstPerson && object.length && (verb === infinitive || verb === firstPerson)
+        && `${target} `.startsWith(`${object.slice(0, 4).join(" ")} `)) return [{ feature, transition, exact: false }];
+      return [];
     }));
-    if (matches.length === 1) {
-      const { feature, transition, addsAction } = matches[0];
+    const exact = matches.filter((match) => match.exact);
+    const selected = exact.length ? exact : matches;
+    if (selected.length === 1) {
+      const { feature, transition } = selected[0];
+      const featureMatch = exact.length ? "exact" : "prefix";
       const object = declarationObject(target);
       declarations.push(transition.requiresCheck
-        ? { span, object, kind: "check", id: transition.requiresCheck, addsAction }
-        : { span, object, kind: "interact", id: transition.id, featureId: feature.id, addsAction });
+        ? { span, object, kind: "check", id: transition.requiresCheck, featureMatch }
+        : { span, object, kind: "interact", id: transition.id, featureId: feature.id, featureMatch });
     }
   }
   return declarations;
@@ -1093,7 +1084,7 @@ function declaredActionProblem(
     if (retracting.has(seat) || (carriedOver && freshActors.has(seat))) continue;
     for (const action of actions) {
       const matches = (intent: TurnPlanIntent) => intent.actor === seat && (
-        (action.addsAction && intent.kind === "improvise" && declarationWords(intent.span) === declarationWords(action.span))
+        (action.featureMatch === "prefix" && intent.kind === "improvise" && declarationContains(action.span, intent.span))
         || (intent.kind === action.kind && (intent.kind === "skill" ? intent.abilityId === action.id
           : intent.kind === "check" ? intent.checkId === action.id
             : intent.featureId === action.featureId && intent.transitionId === action.id)));
