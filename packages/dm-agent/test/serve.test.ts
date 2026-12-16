@@ -197,6 +197,9 @@ test("typed table: closing an abandoned lobby requires the host and preserves pr
   assert.equal(ended.phase, "finished");
   assert.match(ended.narration.at(-1).text, /cerró la mesa/);
   assert.deepEqual(ended.party.map(({ id }: { id: string }) => id), [player.playerId]);
+  const playerView = await first.request(path, 200, undefined, player.token);
+  assert.deepEqual(playerView.panels.scene?.options ?? [], []);
+  await game.act(playerView.turn, "Voy al sur.", player.token, 409);
   await first.stop();
   const resumed = await setup(t, model, 10_000, undefined, false, dataDir);
   const replay = await fetch(resumed.base + path, { headers: { authorization: `Bearer ${player.token}` } });
@@ -281,6 +284,32 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.equal(view.actionCursor, 1);
   assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor }]);
   assert.deepEqual((await (await player("?afterAction=1", password, undefined, token)).json()).actions, []);
+});
+
+test("player polls expose local scene options and only the authenticated character sheet", async (t) => {
+  const { create, request } = await setup(t, { async generate() { throw new Error("Polling must not call the model"); } });
+  const game = await create(2);
+  const ana = await game.join("Ana", "mago");
+  const luz = await game.join("Luz", "sanador");
+  const path = `/games/${game.gameId}`;
+  const a = await request(path, 200, undefined, ana.token);
+  const b = await request(path, 200, undefined, luz.token);
+  assert.equal(a.panels?.scene.name, "Encrucijada");
+  assert.ok(a.panels.scene.options.length > 0);
+  assert.deepEqual(a.panels.scene.clues, []);
+  assert.deepEqual(b.panels.scene, a.panels.scene);
+  assert.equal(a.panels.sheet.name, "Ana");
+  assert.equal(b.panels.sheet.name, "Luz");
+  assert.deepEqual(a.party, [{ id: ana.playerId, name: "Ana" }, { id: luz.playerId, name: "Luz" }]);
+  assert.deepEqual(Object.keys(a.combat).sort(), ["currentActor", "monsters"]);
+  for (const view of [a, b]) {
+    for (const key of ["npcs", "factions", "travel", "locations", "encounterMonsters"]) assert.ok(!(key in view), key);
+    for (const token of [hostToken, ana.token, luz.token]) assert.ok(!JSON.stringify(view).includes(token));
+  }
+  assert.equal((await game.state()).turn, a.turn);
+  await game.act(a.turn, "Escucho.", ana.token);
+  assert.deepEqual((await request(path, 200, undefined, ana.token)).panels.scene.options, []);
+  assert.ok((await request(path, 200, undefined, luz.token)).panels.scene.options.length > 0);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {
