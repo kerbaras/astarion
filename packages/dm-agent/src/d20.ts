@@ -1,4 +1,4 @@
-import { joinCombat, replay, resumeRule, startCombat } from "@astarion/engine";
+import { isActionRecord, joinCombat, replay, resumeRule, startCombat } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, Projection } from "@astarion/engine";
 import {
   builtinPreset, builtinPresets, characterSheetSchema, combatDistance, conditionIdSchema, consumableIdSchema, createMonster, d20Ruleset,
@@ -405,7 +405,11 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
   };
 }
 
-export function describeVictoryOutcomes(log: readonly CanonEvent[], sessionId: string, sceneId: string): string[] {
+export function describeVictoryOutcomes(canon: readonly CanonEvent[], sessionId: string, sceneId: string): string[] {
+  // The action records that seal the deciding turn follow the scene change.
+  let end = canon.length;
+  while (end && isActionRecord(canon[end - 1])) end--;
+  const log = canon.slice(0, end);
   const scene = log.at(-1);
   if (scene?.type !== "scene_set" || scene.sessionId !== sessionId || scene.payload.sceneId !== sceneId) return [];
   const trigger = log.at(-2);

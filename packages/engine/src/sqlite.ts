@@ -11,6 +11,11 @@ export type CommandIdentity = {
   id: string;
   expectedSeq?: number;
   step?: { turn: number; id: string };
+  /**
+   * Unfinished earlier attempts of this step in the same turn, and the last of their events this one has repeated:
+   * a command matching one they committed later, in order, returns that event instead of applying again.
+   */
+  resumes?: { steps: readonly string[]; after: number };
 };
 
 function orderedJson(value: unknown): string {
@@ -22,11 +27,14 @@ function orderedJson(value: unknown): string {
 
 export class SqliteCanonLog {
   readonly #db: DatabaseSync;
+  readonly #ownsDb: boolean;
   readonly #ruleset?: Ruleset;
 
-  constructor(path: string, ruleset?: Ruleset, { readOnly = false } = {}) {
+  /** Pass an open connection to commit canon writes in the same transactions as the caller's own tables. */
+  constructor(path: string | DatabaseSync, ruleset?: Ruleset, { readOnly = false } = {}) {
     this.#ruleset = ruleset;
-    this.#db = new DatabaseSync(path, { readOnly });
+    this.#ownsDb = typeof path === "string";
+    this.#db = typeof path === "string" ? new DatabaseSync(path, { readOnly }) : path;
     if (readOnly) return;
     try {
       this.#db.exec(`
@@ -55,7 +63,7 @@ export class SqliteCanonLog {
         ) STRICT;
       `);
     } catch (error) {
-      this.#db.close();
+      this.close();
       throw error;
     }
   }
@@ -96,18 +104,32 @@ export class SqliteCanonLog {
   #record(command: Command, context: EventContext, ruleset?: Ruleset, identity?: CommandIdentity): CanonEvent {
     if (!identity) return this.#append((log) => [propose(log, command, context, ruleset)])[0];
     const input = commandSchema.parse(command);
-    const digest = createHash("sha256").update(orderedJson({
-      command: input, actor: context.actor, step: identity.step,
+    const digest = (step = identity.step) => createHash("sha256").update(orderedJson({
+      command: input, actor: context.actor, step,
     })).digest("hex");
+    const committed = (seq: unknown) => {
+      const event = this.read().find((event) => event.seq === seq);
+      if (!event) throw new Error(`Missing canon event for command ${identity.id}`);
+      return event;
+    };
     const prior = this.#db.prepare(`
       SELECT input_digest, event_seq FROM command_receipts
       WHERE session_id = ? AND command_id = ?
     `).get(context.sessionId, identity.id);
     if (prior) {
-      if (prior.input_digest !== digest) throw new Error(`Command ID collision: ${identity.id}`);
-      const event = this.read().find(({ seq }) => seq === prior.event_seq);
-      if (!event) throw new Error(`Missing canon event for command ${identity.id}`);
-      return event;
+      if (prior.input_digest !== digest()) throw new Error(`Command ID collision: ${identity.id}`);
+      return committed(prior.event_seq);
+    }
+    if (identity.step && identity.resumes?.steps.length) {
+      const { turn } = identity.step;
+      const { steps, after } = identity.resumes;
+      const repeated = this.#db.prepare(`
+        SELECT step_id, input_digest, event_seq FROM command_receipts
+        WHERE session_id = ? AND turn = ? AND event_seq > ? AND step_id IN (${steps.map(() => "?").join(", ")})
+        ORDER BY event_seq
+      `).all(context.sessionId, turn, after, ...steps)
+        .find((receipt) => receipt.input_digest === digest({ turn, id: String(receipt.step_id) }));
+      if (repeated) return committed(repeated.event_seq);
     }
     const [event] = this.#append((log) => {
       if (identity.expectedSeq !== undefined && (log.at(-1)?.seq ?? 0) !== identity.expectedSeq) {
@@ -118,7 +140,7 @@ export class SqliteCanonLog {
     this.#db.prepare(`
       INSERT INTO command_receipts (session_id, command_id, input_digest, event_seq, turn, step_id)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(context.sessionId, identity.id, digest, event.seq, identity.step?.turn ?? null, identity.step?.id ?? null);
+    `).run(context.sessionId, identity.id, digest(), event.seq, identity.step?.turn ?? null, identity.step?.id ?? null);
     return event;
   }
 
@@ -142,6 +164,6 @@ export class SqliteCanonLog {
   }
 
   close(): void {
-    this.#db.close();
+    if (this.#ownsDb) this.#db.close();
   }
 }

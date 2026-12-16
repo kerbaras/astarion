@@ -699,7 +699,7 @@ test("the CLI replays canon-demo recorded before runtime pins without changing c
   assert.equal(result.status, 0, result.stderr);
   const state = result.stdout.replace(/^\[estado\] /, "");
   assert.equal(createHash("sha256").update(state).digest("hex"),
-    "1a063537d707dc5263f15e2df00e2aa6b9f556dec76b23ae638952312a5033df");
+    "3dd8b7f0f9d8dca1393f245145f7828a28c36a945f76e82e3a544a7a0a764d87");
   assert.deepEqual(readFileSync(path), before);
 });
 

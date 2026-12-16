@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { acceptAnswer, formatRoll, openRoll, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
+import { acceptAnswer, formatRoll, openAction, openRoll, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { CanonEvent, Command, RollRequest } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet, D20Outcome } from "../src/rulesets/d20/index.js";
@@ -254,4 +254,30 @@ test("cancelling an attack after both its rolls are answered closes the damage r
   assert.equal(openRoll(state, "valen"), undefined);
   const again = record({ type: "resolve_rule", action: "check", args: climb, manual: ["valen"] });
   assert.equal(again.type, "roll_requested");
+});
+
+test("an accepted action stays open through its pending roll and takes exactly one terminal record", () => {
+  const { log, record } = run();
+  record({ type: "set_sheet", playerId: "valen", sheet: valen });
+  const input = "a".repeat(64);
+  const accept = { type: "accept_action", actionId: "turn-1-valen", turn: 1, playerId: "valen", input } as const;
+  record(accept);
+  assert.throws(() => record(accept), /already accepted/);
+  assert.throws(() => record({ ...accept, actionId: "turn-1-valen-again" }), /already has an open action/);
+  assert.throws(() => record({ ...accept, actionId: "turn-1-nadie", playerId: "nadie" }), /Unknown player/);
+  const requested = record({ type: "resolve_rule", action: "check", args: climb, manual: ["valen"] });
+  assert.equal(requested.type, "roll_requested");
+  assert.equal(openAction(replay(log, d20Ruleset), "valen")?.status, "accepted");
+  record({ type: "answer_roll", rollId: requested.payload.rollId, answer: { faces: [15] } });
+  record({ type: "resolve_action", actionId: accept.actionId });
+  for (const terminal of [
+    { type: "resolve_action", actionId: accept.actionId },
+    { type: "reject_action", actionId: accept.actionId, reason: "turn_advanced" },
+  ] as const) assert.throws(() => record(terminal), /is not open/);
+  const state = replay(log, d20Ruleset);
+  assert.equal(openAction(state, "valen"), undefined);
+  assert.equal(state.actions.get(accept.actionId)?.status, "resolved");
+  record({ ...accept, actionId: "turn-2-valen", turn: 2 });
+  record({ type: "reject_action", actionId: "turn-2-valen", reason: "roll_cancelled" });
+  assert.equal(replay(log, d20Ruleset).actions.get("turn-2-valen")?.status, "rejected");
 });
