@@ -1050,6 +1050,10 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
       const text = sharedActions.length
         ? `${sharedActions.map(({ playerId }) => `[[${playerId}]]`).join(" y ")} siguen adelante.`
         : "el grupo sigue adelante.";
+      if (messages.some((message) => message.role === "tool" && "value" in message.result
+        && (message.result.value as { killed?: string[] })?.killed?.includes("queen"))) {
+        return { text: `entre las raíces se abre el portal. ¿qué vas a hacer, [[${player.id}]]?` };
+      }
       if (!tools.length || messages.some(({ role }) => role === "tool")) {
         return { text: messages.some((message) => message.role === "tool" && message.call.name === "declare_fact"
           && "ok" in message.result && message.result.ok)
@@ -1153,6 +1157,9 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
     assert.match(ending.text, /portal/i);
     assert.match(ending.text, /Si mirás/);
     assert.deepEqual((await game.state(ending.cursor - 1)).narration, [ending]);
+    assert.match(state.narration[0].text, /puntos de daño/);
+    const finalTurn = state.narration.map(({ text }: { text: string }) => text).join(" ");
+    assert.deepEqual(finalTurn.match(/portal|[¿?]/gi), ["portal"]);
   });
   await t.test("the Queen's defeat pays rewards and ends the game with druids still hostile", async () => {
     assert.equal(state.npcs.find(({ id }: { id: string }) => id === "queen").alive, false);
