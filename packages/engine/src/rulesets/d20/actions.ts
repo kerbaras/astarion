@@ -96,7 +96,7 @@ function character(combatant: Combatant, what: string): CharacterSheet {
   return combatant.sheet;
 }
 
-function payCost(actor: Combatant, preset: Preset) {
+export function actionCosts(actor: Combatant, preset: Preset) {
   let mpSpent = 0;
   const itemsSpent: Partial<Record<ConsumableId, number>> = {};
   for (const { stat, amount } of preset.cost ?? []) {
@@ -113,6 +113,11 @@ function payCost(actor: Combatant, preset: Preset) {
       itemsSpent[item] = spent;
     }
   }
+  return { mpSpent, itemsSpent };
+}
+
+function payCost(actor: Combatant, preset: Preset) {
+  const { mpSpent, itemsSpent } = actionCosts(actor, preset);
   if (actor.actorKind !== "character" || (!mpSpent && !Object.keys(itemsSpent).length)) {
     return { actor, mpSpent, itemsSpent };
   }

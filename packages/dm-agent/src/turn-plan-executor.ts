@@ -1,7 +1,7 @@
 import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
-  builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
+  actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
@@ -1753,6 +1753,7 @@ function adjudicateAct(
     if (!targetId || !hostileTargets(current, sessionId).has(targetId)) {
       return { result: reject(intent, "invalid_target", "Ese objetivo no está presente para pelear.", state, sessionId) };
     }
+    if (typeof action !== "string") actionCosts(actor, preset);
     opening.push(...openEncounter(read, sessionId, [targetId], record).map(({ seq }) => seq));
     opening.push(...advanceCombat(read, sessionId, record).map(({ seq }) => seq));
     current = read();

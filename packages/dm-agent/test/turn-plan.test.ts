@@ -1783,6 +1783,21 @@ test("a spent potion names the item and uses the ally's canonical standing state
   assert.equal(play("ana", potion).results[0].rejection?.obstacle, "no le queda Poción de vida en el morral");
 });
 
+test("unaffordable hostile improvisations do not start combat or roll initiative", (t) => {
+  const { store, state, play, combat, rules } = combatTable(t);
+  const before = state();
+  const base = { id: "golpe_improvisado", name: "Golpe improvisado", target: "enemy", roll: "attack" } as const;
+  const mana = play("ana", { kind: "improvise", targetId: "guard", improvisation: { ...base, condition: "aturdido" } });
+  assert.match(mana.results[0].rejection?.message ?? "", /Not enough MP/);
+  const item = play("ana", { kind: "improvise", targetId: "guard",
+    improvisation: { ...base, damage: "leve", itemId: "pocion_mana" } });
+  assert.match(item.results[0].rejection?.message ?? "", /no 'pocion_mana' left/);
+  assert.equal(combat(), undefined);
+  assert.equal(rules("roll_initiative").length, 0);
+  assert.equal(store.read().some(({ type }) => type === "combat_started"), false);
+  assert.equal(state().nextDrawIndex, before.nextDrawIndex);
+});
+
 test("attacking a present NPC opens initiative and the fight runs to victory with sourced attacks, skills and items", (t) => {
   const { store, ctx, state, play, combat, rules, executions } = combatTable(t);
   store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), jobSkills: ["embestida"], mp: 3, maxMp: 3 } },
