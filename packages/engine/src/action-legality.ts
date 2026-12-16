@@ -257,12 +257,10 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
         const result = rosterArgs.safeParse(rule.args);
         if (!result.success) return;
         const local = localActions(state, sessionId);
-        const inCombat = Boolean(state.sessions.get(sessionId)?.combat);
         for (const { monster } of result.data.combatants) {
           if (!monster) continue;
-          const live = local.monsters.get(monster.id);
-          if (live && inCombat) continue;
-          local.monsters.set(monster.id, live ? { ...monster, hp: live.hp, conditions: live.conditions } : monster);
+          const hp = local.monsters.get(monster.id)?.hp ?? monster.hp;
+          local.monsters.set(monster.id, { ...monster, hp });
         }
       } else if (rule.action === "start_turn" && usesActionPolicy(rule)) {
         const outcome = z.object({ kind: z.literal("turn_started"), actor: combatantSchema, losesAction: z.boolean() }).parse(rule.outcome);

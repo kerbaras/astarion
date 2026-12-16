@@ -4,6 +4,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { eventSchemaV2 } from "../src/events.js";
 import { projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
+import { resolveRule } from "../src/rolls.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet, D20Outcome, MonsterSheet } from "../src/rulesets/d20/index.js";
 
@@ -347,7 +348,7 @@ test("a returning enemy uses its new initiative sheet for Huir in the same scene
   assert.deepEqual(replay(JSON.parse(JSON.stringify(game.log)), "pinned"), game.project());
 });
 
-test("retreating and re-engaging keeps the enemy's live wounds, conditions, and position", () => {
+test("re-engaging keeps enemy wounds and position and replays retaliation after initiative clears stun", () => {
   const guard = enemy("guard", 2, 15, { hp: 100, maxHp: 100, zone: "cerca" });
   const game = fight({ engaged: [guard], stunEnemy: guard.id });
   game.record({ type: "leave_combat", id: "bea", reason: "removed" });
@@ -365,11 +366,28 @@ test("retreating and re-engaging keeps the enemy's live wounds, conditions, and 
     { id: guard.id, agi: guard.agi, isPlayer: false, monster: guard },
     { id: "ana", agi: game.ana.stats.AGI, isPlayer: true },
   ] } });
-  game.record({ type: "start_combat", order: [{ id: "guard", initiative: 20 }, { id: "ana", initiative: 12 }] });
+  game.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "guard", initiative: 12 }] });
+  game.next();
+  game.record({ type: "move_local", sceneId: "yard", cause: { sourceId: "opening" }, actorId: "ana",
+    action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "guard" });
+  const retry = game.flee("ana", "gate", undefined, true);
+  assert.equal(retry.type, "roll_requested");
+  game.record({ type: "answer_roll", rollId: retry.payload.rollId, answer: { faces: [1] } });
+  const atEscape = game.project();
+  const roster = atEscape.sceneWorld!.actions.get(ctx.sessionId)!.monsters;
+  roster.set(guard.id, { ...roster.get(guard.id)!, conditions: guard.conditions });
+  const { type: _, ...rule } = resumeRule(atEscape, retry.payload.rollId);
+  const recorded = resolveRule(atEscape, d20Ruleset, rule, ctx.sessionId);
+  assert.equal(recorded.kind, "resolved");
+  const event = eventSchemaV2.parse({ ...ctx, seq: atEscape.seq + 1, type: "rule_resolved",
+    payload: { ...rule, outcome: recorded.outcome }, rng: recorded.rng });
+  assert.equal(outcome(event).escaped, false);
+  assert.equal(outcome(event).retaliation?.attackerId, guard.id);
+  game.log.push(event);
   const after = game.project();
   const local = after.sceneWorld!.actions.get(ctx.sessionId)!;
   assert.equal(local.monsters.get(guard.id)?.hp, wounded.hp);
-  assert.deepEqual(local.monsters.get(guard.id)?.conditions, wounded.conditions);
+  assert.deepEqual(local.monsters.get(guard.id)?.conditions, guard.conditions);
   assert.equal(local.positions.get(guard.id), "cuerpo_a_cuerpo");
   assert.deepEqual(replay(JSON.parse(JSON.stringify(game.log)), "pinned"), after);
 });
