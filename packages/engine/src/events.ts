@@ -109,7 +109,10 @@ const enterScene = z.strictObject({ ...sceneScope, routeId: idSchema.optional() 
 const exitScene = z.strictObject(sceneScope);
 const transitionFeature = z.strictObject({ ...sceneScope, featureId: idSchema, transitionId: idSchema });
 const localMoveFields = { ...sceneScope, actorId: idSchema };
-const stepLocal = z.strictObject({ ...localMoveFields, action: z.literal("step"), targetZone: zoneIdSchema, targetId: idSchema.optional() });
+const stepLocal = z.strictObject({
+  ...localMoveFields, action: z.literal("step"), targetZone: zoneIdSchema,
+  targetId: idSchema.optional(), reposition: z.literal(true).optional(),
+});
 const standLocal = z.strictObject({ ...localMoveFields, action: z.literal("stand_up") });
 const localMove = z.discriminatedUnion("action", [stepLocal, standLocal]);
 const travel = z.strictObject({ ...sceneScope, routeId: idSchema, actorIds: recipients });
@@ -128,6 +131,7 @@ const dialogueResponse = z.union([
   z.strictObject({ kind: z.literal("deal"), offerId: idSchema, escort: z.literal(true).optional() }),
   z.strictObject({ kind: z.literal("escort") }),
   z.strictObject({ kind: z.literal("part") }),
+  z.strictObject({ kind: z.literal("farewell") }),
   z.strictObject({ kind: z.literal("acknowledge"), offerId: idSchema }),
   z.strictObject({ kind: z.literal("offer"), offerId: idSchema }),
   z.strictObject({ kind: z.literal("agenda") }),
@@ -155,6 +159,7 @@ const declareCheckHelp = z.strictObject({
 });
 const resolveStakesCheck = z.strictObject({
   ...checkParticipant, manual: z.boolean().optional(), helpSeq: z.int().positive().optional(),
+  helpSeqs: z.array(z.int().positive()).min(2).optional(),
   inspiration: z.literal(true).optional(),
 });
 

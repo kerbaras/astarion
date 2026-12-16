@@ -1,7 +1,7 @@
 import { dealStruck, formatRoll, inspirationBalance, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
-  builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS,
+  builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
@@ -28,6 +28,11 @@ export type PlanExecutionResult = {
   combatSeqs?: number[];
   /** The Director's closing of this exploration turn: authored pressure and spotlight, in canon order. */
   directorSeqs?: number[];
+};
+
+type IntentRecorder = {
+  (command: Command, intentId: string, subKey: string, actorOverride?: string): CanonEvent;
+  previous(intentId: string, subKey: string): CanonEvent | undefined;
 };
 
 type ExecutionOptions = {
@@ -238,7 +243,7 @@ function npcReply(state: Projection, sessionId: string, npcId: string, intent: T
     if (dealStruck(npc, sessionId, offerId, heard)) return { kind: "acknowledge", offerId };
     return mode === "deal" && intent.escort ? { kind: "deal", offerId, escort: true } : { kind: mode, offerId };
   }
-  if (mode === "escort" || mode === "part") return { kind: mode };
+  if (mode === "escort" || mode === "part" || mode === "farewell") return { kind: mode };
   if (mode === "refusal_boundary" || mode === "threat" || mode === "plea") return { kind: "refusal", reason: "boundary" };
   if (mode === "refusal_gated" && clueId) return { kind: "refusal", reason: "gated", clueId };
   if ((mode === "answer" || !mode) && clueId) return { kind: "answer", clueId };
@@ -268,7 +273,8 @@ export function executeTurnPlan(
     return { plan, results, committedSeqs };
   }
 
-  const recordIdempotent = (
+  const commandId = (intentId: string, subKey: string) => JSON.stringify(["turn", plan.turn, stepId, intentId, subKey]);
+  const recordIdempotent: IntentRecorder = Object.assign((
     command: Command,
     intentId: string,
     subKey: string,
@@ -277,7 +283,7 @@ export function executeTurnPlan(
     const events = store.read();
     const expectedSeq = events.at(-1)?.seq ?? 0;
     const identity: CommandIdentity = {
-      id: JSON.stringify(["turn", plan.turn, stepId, intentId, subKey]),
+      id: commandId(intentId, subKey),
       expectedSeq,
       step: { turn: plan.turn, id: stepId },
     };
@@ -285,7 +291,7 @@ export function executeTurnPlan(
     const event = store.record(command, ctx, d20Ruleset, identity);
     if (!committedSeqs.includes(event.seq)) committedSeqs.push(event.seq);
     return event;
-  };
+  }, { previous: (intentId: string, subKey: string) => store.committedCommand?.(context.sessionId, commandId(intentId, subKey)) });
 
   const syncCombatSheets = (event: CanonEvent, intentId: string, prefix: string) => {
     if (event.type !== "rule_resolved") return;
@@ -365,7 +371,9 @@ export function executeTurnPlan(
   const initialState = replay(store.read(), d20Ruleset);
   const actionSpent = new Set<string>();
   const movementUsed = new Set<string>();
-  const helpSeqByTarget = new Map<string, number>();
+  const spendsMovement = (result: IntentResult) => result.kind === "move_local" &&
+    (result.eventSeqs.length > 0 || plan.intents.find(({ id }) => id === result.intentId)?.moveAction !== "disengage");
+  const helpSeqByTarget = new Map<string, number[]>();
   const combatHelperByTarget = new Map<string, string>();
   const answeredQueries = new Set<string>();
 
@@ -378,13 +386,13 @@ export function executeTurnPlan(
   }
   for (const r of results) {
     if (r.status === "applied" || r.status === "awaiting_roll") {
-      if (r.kind === "move_local") movementUsed.add(r.actor);
+      if (spendsMovement(r)) movementUsed.add(r.actor);
       if (r.spentAction) actionSpent.add(r.actor);
     }
     const help = r.kind === "help" && r.status === "applied" && r.eventSeqs.length
       ? plan.intents.find(({ id }) => id === r.intentId) : undefined;
     const helpedPlayerId = help?.helpedPlayerId ?? help?.targetId;
-    if (help?.checkId && helpedPlayerId) helpSeqByTarget.set(`${help.checkId}:${helpedPlayerId}`, r.eventSeqs[0]);
+    if (help?.checkId && helpedPlayerId) rememberHelp(helpSeqByTarget, help.checkId, helpedPlayerId, r.eventSeqs[0]);
   }
 
   // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
@@ -463,7 +471,8 @@ export function executeTurnPlan(
       resultsById.set(intent.id, rejected);
       continue;
     }
-    if (PRIMARY_ACTION_KINDS.has(intent.kind) && actionSpent.has(intent.actor)) {
+    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !(intent.kind === "talk" && intent.dialogueKind === "farewell")
+      && actionSpent.has(intent.actor)) {
       const rejected = reject(
         intent,
         "action_budget_exhausted",
@@ -505,7 +514,7 @@ export function executeTurnPlan(
     resultsById.set(intent.id, outcome.result);
 
     if (outcome.result.status === "applied" || outcome.result.status === "awaiting_roll") {
-      if (intent.kind === "move_local") movementUsed.add(intent.actor);
+      if (spendsMovement(outcome.result)) movementUsed.add(intent.actor);
       if (outcome.result.spentAction) actionSpent.add(intent.actor);
     }
 
@@ -544,7 +553,8 @@ function departureLast(intents: readonly TurnPlanIntent[]): TurnPlanIntent[] {
   const leaving = new Set<string>();
   const travellers = new Set<string>();
   for (const intent of intents) {
-    if (intent.kind === "travel" || travellers.has(intent.actor) || intent.dependsOn?.some((id) => leaving.has(id))
+    const farewell = intent.kind === "talk" && intent.dialogueKind === "farewell";
+    if (intent.kind === "travel" || (travellers.has(intent.actor) && !farewell) || intent.dependsOn?.some((id) => leaving.has(id))
       || (intent.fallbackFor && leaving.has(intent.fallbackFor.intentId))) {
       leaving.add(intent.id);
       if (intent.kind === "travel") travellers.add(intent.actor);
@@ -555,6 +565,21 @@ function departureLast(intents: readonly TurnPlanIntent[]): TurnPlanIntent[] {
 
 const listNames = (names: readonly string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names.at(-1)}` : names[0] ?? "";
+
+function rememberHelp(pending: Map<string, number[]>, checkId: string, playerId: string, seq: number) {
+  const key = `${checkId}:${playerId}`;
+  const sequences = pending.get(key) ?? [];
+  sequences.push(seq);
+  pending.set(key, sequences);
+}
+
+const supportDescriptions = {
+  cover: "se queda cubriendo al grupo",
+  guard: "se queda de guardia",
+  watch: "se queda de vigía y vigila los alrededores",
+  listen: "se queda escuchando con atención",
+  assist: "presta apoyo a la maniobra",
+};
 
 /**
  * The engine moves the whole party, so one hero's travel waits until every conscious hero who spoke this turn has
@@ -661,9 +686,9 @@ function adjudicateIntent(
   state: Projection,
   sessionId: string,
   manualRolls: boolean,
-  recordIdempotent: (command: Command, intentId: string, subKey: string, actorOverride?: string) => CanonEvent,
+  recordIdempotent: IntentRecorder,
   syncCombatSheets: (event: CanonEvent, intentId: string, prefix: string) => void,
-  helpSeqByTarget: Map<string, number>,
+  helpSeqByTarget: Map<string, number[]>,
   combatHelperByTarget: Map<string, string>,
   answeredQueries: Set<string>,
   read: () => Projection,
@@ -677,6 +702,25 @@ function adjudicateIntent(
   const inCombat = Boolean(combat);
 
   try {
+    if (intent.kind === "support") {
+      const actor = sheets.get(intent.actor);
+      const support = intent.supportAction;
+      if (!support) return { result: reject(intent, "invalid_source", "Indicá cómo querés apoyar.", state, sessionId) };
+      if (!scene || !actor || actor.hp <= 0 || actor.caido || actor.conditions.some(({ kind }) => kind === "aturdido")
+        || (combat && combat.actor !== intent.actor)) {
+        return { result: reject(intent, "invalid_actor", "El personaje no puede tomar esa postura ahora.", state, sessionId) };
+      }
+      const ally = intent.targetId && intent.targetId !== actor.id ? sheets.get(intent.targetId) : undefined;
+      const feature = intent.featureId ? scene.features.get(intent.featureId) : undefined;
+      const posture = support === "cover" && ally ? `se queda cubriendo a ${ally.name}`
+        : support === "guard" && ally ? `se queda de guardia junto a ${ally.name}`
+        : support === "guard" && feature ? `se queda de guardia junto a ${feature.name}`
+        : supportDescriptions[support];
+      return { result: {
+        intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+        summary: `${actor.name} ${posture}.`, spentAction: true,
+      } };
+    }
     switch (intent.kind) {
       case "query": {
         const hero = sheets.get(intent.actor);
@@ -714,8 +758,13 @@ function adjudicateIntent(
             return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
           }
           const action = intent.moveAction ?? "step";
+          const engage = action === "engage";
+          const disengage = action === "disengage";
+          if (disengage && !inCombat) {
+            return { result: reject(intent, "combat_restriction", "Solo podés destrabarte durante un combate.", state, sessionId) };
+          }
           const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
-          const approached = intent.targetId && !target
+          const approached = intent.targetId && !target && action === "step"
             ? scene.npcs.get(intent.targetId) : undefined;
           if (approached && approached.disposition !== DEFEATED) {
             return {
@@ -730,12 +779,38 @@ function adjudicateIntent(
               },
             };
           }
-          if (intent.targetId && !target) {
+          if ((intent.targetId && !target) || (engage && !target) || target?.sheet.id === actor.sheet.id
+            || (target && combat && !combat.order.some(({ id, active }) => id === target.sheet.id && active))) {
             return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId) };
           }
           const currentZone = scene.positions.get(intent.actor) ?? actor.sheet.zone;
-          const targetZone = intent.zone ?? currentZone;
-          if (!inCombat && action === "step" && targetZone === currentZone && !intent.targetId) {
+          const currentRank = ZONE_ORDER[currentZone];
+          const anchorZone = target && (scene.positions.get(target.sheet.id) ?? target.sheet.zone);
+          const nextBand = anchorZone !== undefined ? ZONES[currentRank + Math.sign(ZONE_ORDER[anchorZone] - currentRank)]
+            : disengage ? ZONES[Math.min(currentRank + 1, ZONE_ORDER.lejos)] : currentZone;
+          const committed = recordIdempotent.previous(intent.id, "move-local");
+          const step = committed?.type === "local_moved" && committed.payload.action === "step" ? committed.payload : undefined;
+          const targetZone = step?.targetZone ?? (engage ? "cuerpo_a_cuerpo" : intent.zone ?? nextBand);
+          const sameBand = !committed && targetZone === currentZone;
+          const sameBandStep = sameBand && action === "step";
+          const sameBandRetreat = sameBand && disengage;
+          const engagements = sameBandRetreat ? state.sceneWorld?.actions.get(sessionId)?.engagements : undefined;
+          const engaged = engagements && (engagements.has(intent.actor) || [...engagements.values()].includes(intent.actor));
+          if (!committed && disengage && ZONE_ORDER[targetZone] < currentRank) {
+            return { result: reject(intent, "rule_rejected", "No podés retroceder hacia una zona más cercana.", state, sessionId) };
+          }
+          const holdingAtRange = sameBandRetreat && currentZone === "lejos" && !engaged;
+          const sameBandPositioning = (sameBandStep && target) || sameBandRetreat;
+          if (sameBandPositioning && actor.sheet.conditions.some(({ kind }) => kind === "derribado" || kind === "aturdido")) {
+            return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
+          }
+          if (sameBandPositioning && combat && combat.actor !== intent.actor) {
+            return { result: reject(intent, "invalid_timing", "No es su turno de moverse.", state, sessionId) };
+          }
+          if (sameBandStep && inCombat && !target) {
+            return { result: reject(intent, "rule_rejected", "Elegí otra posición.", state, sessionId) };
+          }
+          if ((sameBandStep && !inCombat) || holdingAtRange) {
             return {
               result: {
                 intentId: intent.id,
@@ -743,11 +818,16 @@ function adjudicateIntent(
                 actor: intent.actor,
                 status: "applied",
                 eventSeqs: [],
-                summary: `${actor.sheet.name} se mueve por el lugar.`,
+                summary: holdingAtRange ? `${actor.sheet.name} se mantiene a distancia.`
+                  : target ? `${actor.sheet.name} se coloca ${target.actorKind === actor.actorKind ? "junto a" : "en dirección a"} ${target.sheet.name}.`
+                  : `${actor.sheet.name} se mueve por el lugar.`,
                 spentAction: false,
               },
             };
           }
+          const engagementTarget = step ? step.targetId : engage ? target?.sheet.id : undefined;
+          const reposition = step ? step.reposition
+            : inCombat && (sameBandStep || (sameBandRetreat && currentZone === "cerca" && target && !engaged));
           const command: Command = action === "stand_up"
             ? {
               type: "move_local",
@@ -762,7 +842,8 @@ function adjudicateIntent(
               actorId: intent.actor,
               action: "step",
               targetZone,
-              ...(intent.targetId && { targetId: intent.targetId }),
+              ...(engagementTarget && { targetId: engagementTarget }),
+              ...(reposition && { reposition: true }),
               cause: { sourceId: intent.actor },
             };
           const event = recordIdempotent(command, intent.id, "move-local");
@@ -773,7 +854,13 @@ function adjudicateIntent(
               actor: intent.actor,
               status: "applied",
               eventSeqs: [event.seq],
-            summary: summarizeRuleOutcome(event),
+              summary: disengage
+                ? `${actor.sheet.name} ${target?.actorKind === actor.actorKind && targetZone === anchorZone
+                  ? `retrocede junto a ${target.sheet.name}` : "retrocede un tramo"}.`
+                : action !== "stand_up" && target
+                  ? `${actor.sheet.name} ${engagementTarget ? "se traba cuerpo a cuerpo con" : target.actorKind === actor.actorKind && targetZone === anchorZone
+                  ? "se coloca junto a" : reposition ? "se coloca en dirección a" : "avanza un tramo hacia"} ${target.sheet.name}.`
+                  : undefined,
               spentAction: false,
             },
           };
@@ -872,7 +959,7 @@ function adjudicateIntent(
         }
         const recipients = [...new Set([intent.actor, ...sheets.keys()])];
         const response = npcReply(state, sessionId, npc.id, intent, heard);
-        const earlier = response.kind === "acknowledge" || response.kind === "escort" || response.kind === "part"
+        const earlier = response.kind === "acknowledge" || response.kind === "escort" || response.kind === "part" || response.kind === "farewell"
           || (response.kind === "refusal" && response.reason === "unknown")
           ? undefined
           : [...npc.utterances].reverse().find((entry) => entry.response && heard(entry.seq)
@@ -908,7 +995,7 @@ function adjudicateIntent(
             status: "applied",
             eventSeqs: [event.seq],
             summary: summarizeRuleOutcome(event),
-            spentAction: true,
+            spentAction: mode !== "farewell",
           },
         };
       }
@@ -952,7 +1039,7 @@ function adjudicateIntent(
           playerId: helpedPlayerId,
           participation,
         }, intent.id, "help", intent.actor);
-        helpSeqByTarget.set(`${checkId}:${helpedPlayerId}`, event.seq);
+        rememberHelp(helpSeqByTarget, checkId, helpedPlayerId, event.seq);
         return {
           result: {
             intentId: intent.id,
@@ -972,12 +1059,13 @@ function adjudicateIntent(
             result: reject(intent, "invalid_source", "Falta la prueba canónica de la escena (checkId).", state, sessionId),
           };
         }
-        const helpSeq = helpSeqByTarget.get(`${intent.checkId}:${intent.actor}`);
+        const helpSeqs = helpSeqByTarget.get(`${intent.checkId}:${intent.actor}`) ?? [];
         const event = recordIdempotent({
           type: "resolve_stakes_check",
           playerId: intent.actor,
           checkId: intent.checkId,
-          ...(helpSeq !== undefined && { helpSeq }),
+          ...(helpSeqs.length === 1 && { helpSeq: helpSeqs[0] }),
+          ...(helpSeqs.length > 1 && { helpSeqs }),
           ...(manualRolls && { manual: true }),
           ...(intent.inspiration && { inspiration: true }),
         }, intent.id, "stakes-check");

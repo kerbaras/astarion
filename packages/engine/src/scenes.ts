@@ -241,6 +241,10 @@ export function resolveNpcDialogue(
     if (!state.party.has(recipient)) throw new Error(`Unknown dialogue recipient: ${recipient}`);
   }
   const escorting = npcLocation(npc, sessionId)?.kind === "party";
+  if (response.kind === "farewell") {
+    if (npc.disposition === DEFEATED_DISPOSITION) throw new Error(`NPC ${npcId} is defeated`);
+    return { gist: "Que les vaya bien.", disclosures: [] };
+  }
   if (response.kind === "part" || response.kind === "escort"
     || (response.kind === "deal" && response.escort && !escorting)) {
     if (npc.disposition === DEFEATED_DISPOSITION) throw new Error(`NPC ${npcId} is defeated`);
