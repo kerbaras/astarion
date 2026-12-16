@@ -7,6 +7,7 @@ import { z } from "zod";
 import { healthRecoveryTarget } from "./combat-guard.js";
 import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
+import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
@@ -291,6 +292,7 @@ function entities(state: Projection, monsters: NarrationEntity[] = []): Map<stri
 
 export class DmAgent {
   #previousNarration?: string;
+  #recentAmbience: string[] = [];
   #rollers: readonly string[] = [];
 
   constructor(
@@ -843,13 +845,17 @@ export class DmAgent {
         turnStart: turnStartLines,
         obstacles: [...unresolvedManeuvers.values()].map((obstacle) => toldRefusal(obstacle, managedHero)),
         telegraph: telegraphLine(),
+        recentAmbience: this.#recentAmbience,
       }) }];
       const tone = `Narrá en español rioplatense, con voseo si te dirigís a un héroe. Tono: ${JSON.stringify(this.campaign.toneNotes)}. Evitá: ${JSON.stringify(this.campaign.contentToAvoid)}.
 Usá frases breves en minúsculas. Escribí nombres propios solo como [[id]]; no inventes referencias. ${addressedHeroId ? "Dirigite solo al héroe del turno." : "Narrá únicamente en tercera persona."}
 La mesa ya cuenta los resultados confirmados, en orden. Aportá ambiente sensorial sin repetir acciones ni efectos de combate, ni agregar otros nuevos.
+recentAmbience es el ambiente que la mesa ya escuchó: no reuses sus olores, sabores, texturas, sonidos ni elementos; buscá otro sentido u otro detalle de la escena.
 Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativa y próximos ataques. Si no hay ambiente que aportar, devolvé texto vacío.`;
+      let reused: string[] = [];
       for (let attempt = 0; attempt < 4; attempt++) {
-        const prompt = attempt === 0 ? tone : `${tone}\nContá la escena con una sola frase sencilla, sin encabezados ni preguntas.`;
+        const prompt = (attempt === 0 ? tone : `${tone}\nContá la escena con una sola frase sencilla, sin encabezados ni preguntas.`)
+          + (reused.length ? `\nEstas imágenes ya se usaron: ${JSON.stringify(reused)}. Elegí otras o devolvé texto vacío.` : "");
         let reply;
         try {
           reply = await withModelRole("narrator", () => narrator.generate(prompt, input, []));
@@ -859,8 +865,15 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         if (reply.calls?.length) continue;
         const text = reply.text ?? "";
         if (!text.trim()) return completeTurn(fallback);
-        const checked = checkNarration(combatNarratorProse(text, Boolean(addressedHeroId)), true);
+        const fresh = freshAmbience(combatNarratorProse(text, Boolean(addressedHeroId)), this.#recentAmbience);
+        if (fresh.repeated.length && !fresh.kept.length) {
+          if (reused.length) break;
+          reused = fresh.repeated;
+          continue;
+        }
+        const checked = checkNarration(fresh.text, true);
         if (checked.text !== undefined || checked.removed) {
+          this.#recentAmbience = rememberAmbience(this.#recentAmbience, fresh.kept);
           return completeTurn([fallback, checked.text].filter(Boolean).join(" "), checked, true);
         }
       }
