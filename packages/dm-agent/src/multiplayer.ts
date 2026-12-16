@@ -43,6 +43,7 @@ type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table";
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type TableView = ReturnType<typeof d20Canon>;
 type Recovery = { digest: string; expires: number };
+type HostedCommandReceipt = { playerId: string; id: string; turn: number; digest: string };
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean };
 type Checkpoint = {
   settings: Settings;
@@ -61,6 +62,19 @@ type Checkpoint = {
   recovery?: [string, Recovery][];
   revisions?: [string, number][];
 };
+type Journal = {
+  turn: number;
+  stage: "collected" | "planned" | "committed" | "narrated";
+  inputs: [string, string][];
+  eligible: string[];
+  deadline: number | null;
+  startSeq: number;
+  recoveringLegacyCommit?: true;
+  pendingRollIds: string[];
+  steps: { id: string; expectedSeq: number; input: DmTurn; complete: boolean }[];
+  entries: Entry[];
+  recapCursor?: number;
+};
 
 export class MultiplayerGame {
   readonly #store: SqliteCanonLog;
@@ -78,7 +92,7 @@ export class MultiplayerGame {
   readonly #dm: DmAgent;
   #turn = 1;
   #phase: Checkpoint["phase"] = "lobby";
-  #resolutionStartSeq?: number;
+  readonly #legacyResolutionStartSeq?: number;
   #timer?: ReturnType<typeof setTimeout>;
   #deadline: number | null = null;
   #work?: Promise<void>;
@@ -86,6 +100,7 @@ export class MultiplayerGame {
   #released = false;
   #idleCombatTurns = 0;
   #retryFromCanon = false;
+  #journal?: Journal;
 
   constructor(
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
@@ -99,6 +114,21 @@ export class MultiplayerGame {
       if (create) {
         this.#db.exec("CREATE TABLE hosted_game (id INTEGER PRIMARY KEY CHECK (id = 1), checkpoint TEXT NOT NULL) STRICT");
       }
+      this.#db.exec(`
+        PRAGMA busy_timeout = 5000;
+        CREATE TABLE IF NOT EXISTS turn_journal (
+          turn INTEGER PRIMARY KEY CHECK (turn > 0),
+          stage TEXT NOT NULL CHECK (stage IN ('collected', 'planned', 'committed', 'narrated')),
+          journal TEXT NOT NULL CHECK (json_valid(journal))
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS hosted_command_receipts (
+          player_id TEXT NOT NULL,
+          command_id TEXT NOT NULL,
+          turn INTEGER NOT NULL REFERENCES turn_journal(turn),
+          input_digest TEXT NOT NULL,
+          PRIMARY KEY (player_id, command_id)
+        ) STRICT;
+      `);
       const row = this.#db.prepare("SELECT checkpoint FROM hosted_game WHERE id = 1").get();
       const saved = row && JSON.parse(String(row.checkpoint)) as Checkpoint;
       const settings = saved?.settings ?? create;
@@ -111,15 +141,20 @@ export class MultiplayerGame {
       const campaign = create ? loadDemoCampaign() : restoreDemoCampaign(this.#store.read());
       this.#entries = saved?.entries ?? [];
       this.#pending = new Map(saved?.pending);
+      this.#legacyResolutionStartSeq = saved?.resolutionStartSeq;
+      const journal = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(this.#turn);
+      if (journal) {
+        const savedJournal = JSON.parse(String(journal.journal)) as Journal;
+        if (savedJournal.stage !== "narrated") this.#journal = savedJournal;
+      }
       this.#passed = new Set(saved?.passed);
       this.#receipts = new Map(saved?.receipts);
       this.#recovery = new Map(saved?.recovery);
       this.#revisions = new Map(saved?.revisions);
-      this.#resolutionStartSeq = saved?.resolutionStartSeq;
       this.#actions = saved?.actions ?? [];
       if (saved?.actions === undefined && this.#pending.size) {
-        const afterRoll = this.#phase === "resolving"
-          ? this.#resolutionStartSeq ?? this.#entries.at(-1)?.seq ?? 0
+        const afterRoll = this.#phase === "resolving" || this.#phase === "retryable"
+          ? this.#legacyResolutionStartSeq ?? this.#journal?.startSeq ?? this.#entries.at(-1)?.seq ?? 0
           : this.#store.read().at(-1)?.seq ?? 0;
         for (const [playerId, text] of this.#pending) {
           this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
@@ -145,34 +180,69 @@ export class MultiplayerGame {
 
   resume() {
     if (this.#phase === "resolving") {
+      if (this.#journal?.stage === "committed") {
+        this.#closeTurn();
+        return;
+      }
       if (this.#retryFromCanon) {
         this.#resolve("retryFromCanon");
         return;
       }
       // Older checkpoints can only prove there were no new writes if their last narration is at the canon head.
-      const startSeq = this.#resolutionStartSeq ?? this.#entries.at(-1)?.seq;
-      const interrupted = startSeq !== this.#store.read().at(-1)?.seq;
-      if (interrupted) this.#pending.clear();
+      const startSeq = this.#legacyResolutionStartSeq ?? this.#entries.at(-1)?.seq;
+      if (!this.#journal && startSeq !== this.#store.read().at(-1)?.seq) {
+        this.#collect(this.#eligible(this.#view())).recoveringLegacyCommit = true;
+      }
+      const interrupted = this.#journal
+        ? this.#journal.recoveringLegacyCommit || this.#journal.steps.some(({ complete }) => complete)
+          || Boolean(this.#db.prepare("SELECT 1 FROM command_receipts WHERE session_id = ? AND turn = ? LIMIT 1")
+            .get(this.id, this.#turn))
+        : false;
       this.#resolve(interrupted ? "interrupted" : "play");
-    } else if (this.#phase === "waiting" && this.#deadline !== null) {
-      if (this.#eligible(this.#view()).every((id) => this.#ready(id))) this.#resolve();
-      else this.#arm(this.#deadline);
+    } else if (this.#phase === "waiting" && (this.#journal || this.#deadline !== null)) {
+      const eligible = this.#journal?.eligible ?? this.#eligible(this.#view());
+      if (eligible.every((id) => this.#ready(id))) this.#resolve();
+      else if (this.#deadline !== null) this.#arm(this.#deadline);
     } else if (this.#phase === "lobby") {
       this.#openLobby(this.#view().party.length);
     }
   }
 
-  #save() {
+  #save(receipt?: HostedCommandReceipt) {
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
       entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
       deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
-      resolutionStartSeq: this.#resolutionStartSeq,
       ...(this.#retryFromCanon && { retryFromCanon: true }),
       passed: [...this.#passed], receipts: [...this.#receipts],
       recovery: [...this.#recovery], revisions: [...this.#revisions],
     };
-    this.#db.prepare("INSERT OR REPLACE INTO hosted_game (id, checkpoint) VALUES (1, ?)").run(JSON.stringify(checkpoint));
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.#journal) {
+        this.#db.prepare(`
+          INSERT INTO turn_journal (turn, stage, journal) VALUES (?, ?, ?)
+          ON CONFLICT (turn) DO UPDATE SET stage = excluded.stage, journal = excluded.journal
+        `).run(this.#journal.turn, this.#journal.stage, JSON.stringify(this.#journal));
+      }
+      if (receipt) {
+        this.#db.prepare("INSERT INTO hosted_command_receipts VALUES (?, ?, ?, ?)")
+          .run(receipt.playerId, receipt.id, receipt.turn, receipt.digest);
+      }
+      this.#db.prepare("INSERT OR REPLACE INTO hosted_game (id, checkpoint) VALUES (1, ?)").run(JSON.stringify(checkpoint));
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  #collect(eligible: string[]) {
+    return this.#journal ??= {
+      turn: this.#turn, stage: "collected", inputs: [...this.#pending], eligible, deadline: this.#deadline,
+      startSeq: this.#store.read().at(-1)?.seq ?? 0,
+      pendingRollIds: this.#view().pendingRolls.map(({ rollId }) => rollId), steps: [], entries: [],
+    };
   }
 
   #playerToken(playerId: string) {
@@ -248,7 +318,7 @@ export class MultiplayerGame {
     const now = Date.now();
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
-      eligible: this.#phase === "waiting" ? this.#eligible(view) : [],
+      eligible: this.#phase === "waiting" ? this.#journal?.eligible ?? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
       readiness: view.party.map(({ id }) => ({
         playerId: id,
@@ -307,11 +377,30 @@ export class MultiplayerGame {
     return this.#phase === "finished";
   }
 
-  submit(token: string | undefined, turn: number, text: string) {
+  submit(token: string | undefined, turn: number, text: string, commandId?: string) {
     const events = this.#events();
     const view = this.#view(events);
     const player = this.#seat(token, view.party);
-    this.#accept(view, player.id, turn, text, events.at(-1)?.seq ?? 0);
+    const digest = createHash("sha256").update(text).digest("hex");
+    if (commandId) {
+      const prior = this.#commandReceipt(player.id, commandId);
+      if (prior) {
+        if (prior.turn !== turn || prior.input_digest !== digest) throw new GameError(409, "Command ID collision.");
+        return;
+      }
+    }
+    this.#accept(view, player.id, turn, text, events.at(-1)?.seq ?? 0, undefined,
+      commandId ? { playerId: player.id, id: commandId, turn, digest } : undefined);
+  }
+
+  #commandReceipt(playerId: string, commandId: string) {
+    const read = (db: DatabaseSync) => db.prepare(
+      "SELECT turn, input_digest FROM hosted_command_receipts WHERE player_id = ? AND command_id = ?",
+    ).get(playerId, commandId);
+    if (!this.#released) return read(this.#db);
+    const db = new DatabaseSync(this.path, { readOnly: true });
+    try { return read(db); }
+    finally { db.close(); }
   }
 
   message(token: string | undefined, input: TableMessage): SubmissionReceipt {
@@ -354,11 +443,11 @@ export class MultiplayerGame {
   }
 
   #accept(view: ReturnType<typeof d20Canon>, playerId: string, turn: number, text: string | undefined, afterRoll: number,
-    receipt?: { key: string; input: Submission }) {
+    receipt?: { key: string; input: Submission }, commandReceipt?: HostedCommandReceipt) {
     if (turn !== this.#turn || this.#phase !== "waiting") {
       throw new GameError(409, "That turn is not accepting actions. Poll state for the current turn.");
     }
-    const eligible = this.#eligible(view);
+    const eligible = this.#journal?.eligible ?? this.#eligible(view);
     if (!eligible.includes(playerId)) throw new GameError(409, "It is not your character's turn.");
     if (this.#ready(playerId)) throw new GameError(409, "Your action is already recorded.");
     if (this.#deadline !== null && this.#deadline <= Date.now()) {
@@ -373,10 +462,18 @@ export class MultiplayerGame {
     if (receipt) this.#receipts.set(receipt.key, receipt.input);
     const oldDeadline = this.#deadline;
     this.#deadline ??= Date.now() + this.#settings.timeoutMs;
+    const previousJournal = this.#journal;
+    const journal = this.#collect(eligible);
+    const { inputs, deadline } = journal;
+    journal.inputs = [...this.#pending];
+    journal.deadline = this.#deadline;
     try {
-      this.#save();
+      this.#save(commandReceipt);
     } catch (error) {
       this.#deadline = oldDeadline;
+      this.#journal = previousJournal;
+      journal.inputs = inputs;
+      journal.deadline = deadline;
       if (receipt) this.#receipts.delete(receipt.key);
       this.#passed.delete(playerId);
       if (this.#pending.delete(playerId)) this.#actions.pop();
@@ -421,7 +518,8 @@ export class MultiplayerGame {
 
   closeLobby() {
     if (this.#phase !== "lobby") throw new GameError(409, "Only an abandoned lobby can be closed.");
-    this.#finish("El anfitrión cerró la mesa.");
+    this.#phase = "finished";
+    this.#say("table", "El anfitrión cerró la mesa.");
     this.#save();
     this.#release();
     return { phase: this.#phase };
@@ -459,6 +557,11 @@ export class MultiplayerGame {
   }
 
   #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0) {
+    if (this.#journal && this.#phase === "resolving") {
+      const entries = this.#journal.entries;
+      entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text });
+      return;
+    }
     const entry = { cursor: this.#entries.length + 1, turn: this.#turn, seq, kind, playerId, text };
     this.#entries.push(entry);
     this.audit({ event: "narration", gameId: this.id, ...entry });
@@ -479,49 +582,70 @@ export class MultiplayerGame {
   }
 
   #resolve(mode: "play" | "interrupted" | "retryFromCanon" = "play", timedOut = false) {
+    const journal = this.#collect(this.#eligible(this.#view()));
     this.#clearTimer();
     if (timedOut) {
       const view = this.#view();
       if (!view.combat.active) {
-        const absent = view.party.filter(({ id }) => this.#eligible(view).includes(id) && !this.#ready(id));
+        const absent = view.party.filter(({ id }) => journal.eligible.includes(id) && !this.#ready(id));
         if (absent.length) this.#say("table", `Se agotó el tiempo de exploración. Sin respuesta: ${absent.map(({ name }) => name).join(", ")}.`);
       }
     }
     const startSeq = this.#store.read().at(-1)?.seq;
     const startCursor = this.#entries.length;
     this.#phase = "resolving";
-    if (mode !== "interrupted") this.#resolutionStartSeq = startSeq;
+    journal.stage = "planned";
     this.#save();
-    this.#work = (mode === "play" ? this.#play() : this.#advanceCombat(mode === "retryFromCanon")).then(() => {
-      const view = this.#view();
-      const ending = this.#ending(view, true);
-      if (ending) {
-        this.#finish(ending.text, ending.kind);
-      } else {
-        this.#phase = "waiting";
-        this.#turn++;
-        const hero = view.party.find(({ id }) => id === view.combat.currentActor);
-        if (hero) {
-          if (!view.pendingRolls.some(({ playerId }) => playerId === hero.id)) this.#say("dm", `¿Qué hacés, ${hero.name}?`, hero.id);
-          this.#arm();
-        }
-      }
-      this.#pending.clear();
-      this.#passed.clear();
-      this.#retryFromCanon = false;
-    }).catch(() => {
+    this.#work = (mode === "play" ? this.#play(journal) : this.#advanceCombat(mode === "retryFromCanon")).then(() => {
+      journal.stage = "committed";
+      journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
+      this.#save();
+      this.audit({ event: "turn_stage", gameId: this.id, turn: this.#turn, stage: journal.stage });
+      this.#closeTurn();
+    }, () => {
       this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
-      this.#phase = "retryable";
       // Never rerun player actions if the failed attempt already recorded any results.
-      this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq || this.#entries.length !== startCursor;
+      this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq
+        || this.#entries.length !== startCursor || journal.entries.length > 0;
       this.#say("table", this.#retryFromCanon
         ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
         : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
-    }).finally(() => {
-      this.#resolutionStartSeq = undefined;
-      this.#save();
-      if (this.finished) this.#release();
+      this.#phase = "retryable";
+      this.#publishRecaps(journal);
     });
+  }
+
+  #closeTurn() {
+    const journal = this.#journal!;
+    const view = this.#view();
+    const ending = this.#ending(view, true);
+    if (ending) {
+      this.#say(ending.kind, ending.text);
+      this.#phase = "finished";
+    } else {
+      this.#turn++;
+      const hero = view.party.find(({ id }) => id === view.combat.currentActor);
+      if (hero) {
+        if (!view.pendingRolls.some(({ playerId }) => playerId === hero.id)) this.#say("dm", `¿Qué hacés, ${hero.name}?`, hero.id);
+        this.#arm();
+      }
+      this.#phase = "waiting";
+    }
+    this.#pending.clear();
+    this.#passed.clear();
+    this.#retryFromCanon = false;
+    journal.stage = "narrated";
+    this.#publishRecaps(journal);
+    this.#journal = undefined;
+    if (this.finished) this.#release();
+  }
+
+  #publishRecaps(journal: Journal) {
+    const entries = journal.entries.splice(0);
+    this.#entries.push(...entries);
+    journal.recapCursor = this.#entries.length;
+    this.#save();
+    for (const entry of entries) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
   #ending({ party, sceneId }: Pick<ReturnType<MultiplayerGame["state"]>, "party" | "sceneId">, narrateOutcomes = false):
@@ -539,43 +663,61 @@ export class MultiplayerGame {
     if (this.#idleCombatTurns >= this.#settings.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
   }
 
-  #finish(text: string, kind: Entry["kind"] = "table") {
-    this.#phase = "finished";
-    this.#say(kind, text);
-  }
-
-  async #narrate(turn: DmTurn) {
+  async #narrate(turn: DmTurn, id: string) {
+    const journal = this.#journal!;
+    let step = journal.steps.find((step) => step.id === id);
+    if (step?.complete) return;
+    if (!step) {
+      step = { id, expectedSeq: this.#store.read().at(-1)?.seq ?? 0, input: turn, complete: false };
+      journal.steps.push(step);
+      this.#save();
+    }
+    turn = step.input;
     const playerId = "playerId" in turn ? turn.playerId : undefined;
     let recapAnchor: number | undefined;
     const narration = await this.#dm.turn({ ...turn, deferClosingNarration: true }, (call, result) => this.audit({
       event: "tool", gameId: this.id, turn: this.#turn, playerId, name: call.name,
       ok: result.ok, ...(result.ok && { seq: result.event?.seq }),
     }), (removed) => this.audit({ event: "narration_repair", gameId: this.id, turn: this.#turn, playerId, removed }),
-    (seq) => { recapAnchor = seq; });
+    (seq) => { recapAnchor = seq; }, { turn: this.#turn, id, expectedSeq: step.expectedSeq });
     if (narration) this.#say("dm", narration, playerId, recapAnchor);
+    step.complete = true;
+    journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
+    this.#publishRecaps(journal);
   }
 
-  async #play() {
+  async #play(journal: Journal) {
     const { combat } = this.#view();
     if (combat.active && combat.currentActor) {
       const id = combat.currentActor;
-      const text = this.#pending.get(id);
+      const text = journal.inputs.find(([playerId]) => playerId === id)?.[1];
       const passed = this.#passed.has(id);
       this.#idleCombatTurns = text || passed ? 0 : this.#idleCombatTurns + 1;
-      if (text) await this.#narrate({ playerId: id, text, mode: "combate", autoAdvanceCombat: true, manualRolls: this.#settings.manualRolls });
+      if (text) await this.#narrate({ playerId: id, text, mode: "combate", autoAdvanceCombat: true, manualRolls: this.#settings.manualRolls }, "players");
       else {
         this.#say("table", passed ? "El jugador pasó su turno." : "Se agotó el tiempo de este turno.", id);
         if (this.#idleCombatTurns >= this.#settings.size) return;
         const open = openRoll(replay(this.#store.read()), id);
-        if (open) this.#store.record({ type: "cancel_roll", rollId: open[0] }, this.#dm.context);
-        const events = this.#store.read();
-        resolveD20Tool("next_turn", {}, events, replay(events), this.#dm.campaign, this.id,
-          (command) => this.#store.record(command, this.#dm.context));
+        this.#store.transaction((record) => {
+          let index = 0;
+          let expectedSeq = journal.startSeq;
+          const apply: Parameters<typeof resolveD20Tool>[6] = (command) => {
+            const event = record(command, this.#dm.context, undefined, {
+              id: JSON.stringify(["turn", this.#turn, "timeout", index++]), expectedSeq,
+              step: { turn: this.#turn, id: "timeout" },
+            });
+            expectedSeq = event.seq;
+            return event;
+          };
+          if (open) apply({ type: "cancel_roll", rollId: open[0] });
+          const events = this.#store.read();
+          resolveD20Tool("next_turn", {}, events, replay(events), this.#dm.campaign, this.id, apply);
+        });
       }
     } else {
       this.#idleCombatTurns = 0;
-      const actions = Array.from(this.#pending, ([playerId, text]) => ({ playerId, text }));
-      if (actions.length && !this.#ending(this.#view())) await this.#narrate({ actions });
+      const actions = journal.inputs.map(([playerId, text]) => ({ playerId, text }));
+      if (actions.length && !this.#ending(this.#view())) await this.#narrate({ actions }, "players");
     }
     await this.#advanceCombat();
   }
@@ -586,8 +728,20 @@ export class MultiplayerGame {
       const state = replay(events);
       const view = this.#view(events, state);
       if (!this.#ending(view) && view.combat.active && view.combat.currentActor === null) {
-        resolveD20Tool("next_turn", {}, events, state, this.#dm.campaign, this.id,
-          (command) => this.#store.record(command, this.#dm.context));
+        const expectedSeq = events.at(-1)?.seq ?? 0;
+        this.#store.transaction((record) => {
+          let index = 0;
+          let previousSeq = expectedSeq;
+          resolveD20Tool("next_turn", {}, events, state, this.#dm.campaign, this.id, (command) => {
+            const event = record(command, this.#dm.context, undefined, {
+              id: JSON.stringify(["turn", this.#turn, "retry-opening", index++]),
+              expectedSeq: previousSeq,
+              step: { turn: this.#turn, id: "retry-opening" },
+            });
+            previousSeq = event.seq;
+            return event;
+          });
+        });
       }
     }
     for (let step = 0; ; step++) {
@@ -604,7 +758,7 @@ export class MultiplayerGame {
         text: monster
           ? "Dirigí solo el turno del monstruo actual con las herramientas. Si no hay objetivo a alcance, acercate a un héroe en pie usando su targetId."
           : "Este héroe no puede actuar. Narrá solo el resultado confirmado y pasá el turno.",
-      });
+      }, `combat:${this.#store.read().at(-1)?.seq ?? 0}`);
     }
   }
 }

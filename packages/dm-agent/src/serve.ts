@@ -36,6 +36,7 @@ POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /
 Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
+Supply an optional commandId (1–128 URL-safe characters) to safely retry the same action.
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
@@ -55,7 +56,10 @@ const joinInput = z.strictObject({
   job: z.enum(["guerrero", "asesino", "mago", "sanador"]),
   gender: z.enum(["femenino", "masculino", "neutro"]).optional(),
 });
-const actionInput = z.strictObject({ turn: tableTurn, text: actionText });
+const actionInput = z.strictObject({
+  turn: tableTurn, text: actionText,
+  commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
+});
 const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|retry|lobby|messages|recovery|recover|close))?$/;
@@ -237,8 +241,8 @@ export function createGameServer(model: DmModel, options: {
           return send(response, 201, game.join(name, job, gender));
         }
         if (route === "actions" && method === "POST") {
-          const { turn, text } = await body(request, actionInput);
-          game.submit(token, turn, text);
+          const { turn, text, commandId } = await body(request, actionInput);
+          game.submit(token, turn, text, commandId);
           return send(response, 202, { accepted: true, turn });
         }
         if (route === "retry" && method === "POST") {
