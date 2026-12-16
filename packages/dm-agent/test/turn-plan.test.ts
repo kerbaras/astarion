@@ -880,3 +880,63 @@ test("a hosted runtime 2 combat turn that times out hands the turn on and narrat
   assert.ok(timedOut > 0);
   assert.match(narration[timedOut + 1], /Sereno usa Golpe contra/);
 });
+
+test("new hosted games default to runtime 2 on the canon-demo kit with a fresh seed; legacy checkpoints still restore", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-default-runtime-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const model: DmModel = { async generate() { throw new Error("Unexpected model call"); } };
+  const hostToken = "test-host-token";
+  const start = async () => {
+    const srv = createGameServer(model, { audit() {}, dataDir: dir, timeoutMs: 30_000, hostToken });
+    await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
+    return { ...srv, base: `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}` };
+  };
+  const create = async (base: string, input: object) => {
+    const response = await fetch(`${base}/games`, {
+      method: "POST", body: JSON.stringify(input),
+      headers: { "content-type": "application/json", authorization: `Bearer ${hostToken}` },
+    });
+    assert.equal(response.status, 201);
+    return await response.json() as { gameId: string; runtime: number };
+  };
+  const header = (gameId: string) => {
+    const log = new SqliteCanonLog(join(dir, `${gameId}.sqlite`), undefined, { readOnly: true });
+    try {
+      const [first] = log.read();
+      assert.equal(first.type, "run_started");
+      return { ...first.payload, snapshot: textSnapshot(log) };
+    } finally {
+      log.close();
+    }
+  };
+
+  let srv = await start();
+  const first = await create(srv.base, { size: 2 });
+  const second = await create(srv.base, { size: 3 });
+  const legacy = await create(srv.base, { size: 2, runtime: 1 });
+  assert.deepEqual([first.runtime, second.runtime, legacy.runtime], [2, 2, 1]);
+  await srv.close();
+
+  const [a, b, old] = [first, second, legacy].map(({ gameId }) => header(gameId));
+  for (const run of [a, b]) {
+    assert.equal(run.runtimeVersion, CURRENT_RUNTIME_VERSION);
+    assert.equal(run.campaignId, "canon_demo");
+    assert.ok(run.snapshot.includes('"sceneWorld"'));
+  }
+  assert.notEqual(a.seed, b.seed);
+  assert.equal(old.runtimeVersion ?? LEGACY_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION);
+
+  srv = await start();
+  t.after(() => srv.close());
+  for (const { gameId, runtime } of [first, legacy]) {
+    const response = await fetch(`${srv.base}/games/${gameId}/join`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Ana", job: "guerrero" }),
+    });
+    assert.equal(response.status, 201, `rejoin runtime ${runtime}`);
+    const { token } = await response.json() as { token: string };
+    const state = await fetch(`${srv.base}/games/${gameId}?after=0`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(state.status, 200);
+    assert.equal(((await state.json()) as { phase: string }).phase, "lobby");
+  }
+});
