@@ -513,7 +513,9 @@ export class DmAgent {
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId,
           (command) => this.#record(record, command), opening, { manual: this.#rollers, declaration },
         ));
-        return this.#step || call.name === "rest" ? this.#atomic(actingHeroes(call), resolve) : resolve(this.canon.record.bind(this.canon));
+        // Moving is part of a combat action, not its completion.
+        const sealing = call.name === "combat_move" ? [] : actingHeroes(call);
+        return this.#step || call.name === "rest" ? this.#atomic(sealing, resolve) : resolve(this.canon.record.bind(this.canon));
       }
       if (!Object.hasOwn(catalog, call.name) || (d20 && call.name === "apply_damage")) {
         throw new Error("Herramienta desconocida");
@@ -558,6 +560,9 @@ export class DmAgent {
         case "move_party":
           if (d20 && state.sessions.get(this.context.sessionId)?.initiative.length) {
             throw new Error("No podés viajar durante un combate activo");
+          }
+          if (catalog.move_party.schema.parse(call.args).locationId === state.world.partyLocationId) {
+            throw new Error("El grupo ya está en esa ubicación");
           }
           return record({ type: name, ...catalog.move_party.schema.parse(call.args) });
         case "declare_fact": {

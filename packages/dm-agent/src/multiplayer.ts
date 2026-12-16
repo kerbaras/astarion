@@ -799,14 +799,12 @@ export class MultiplayerGame {
       this.#settle(work, (actionId) => ({ type: "reject_action", actionId, reason: "adventure_ended" }));
       return;
     }
-    // An unfinished step whose actions are all still open resumes under its own command IDs; once part of it is
-    // sealed, the rest runs as a new step so regenerated drafts never collide with recorded commands.
-    const open = new Set(work.map(({ actionId }) => actionId));
-    const resumed = journal.steps.find(({ complete, actions }) =>
-      !complete && actions?.length === open.size && actions.every(({ actionId }) => open.has(actionId)));
-    const id = resumed?.id ?? `players:${this.#store.read().at(-1)?.seq ?? 0}`;
+    // A regenerated draft need not match the failed one, so it runs as a new step from the current canon head:
+    // committed effects are in canon, and the DM sees them instead of applying them again.
+    const id = `players:${this.#store.read().at(-1)?.seq ?? 0}`;
     const { combat } = view;
-    if (!combat.active) {
+    // Until the opening round finishes there is no current actor: its declarations still belong to that shared round.
+    if (!combat.active || !combat.currentActor) {
       await this.#narrate({ actions: work.map(({ playerId, text }) => ({ playerId, text })) }, id, work);
       return;
     }

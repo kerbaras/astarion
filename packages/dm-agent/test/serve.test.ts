@@ -478,7 +478,7 @@ test("a failed combat pass publishes its notice before the retry error with stab
   assert.fail("No provider failure followed a combat pass");
 });
 
-test("retry after a mid-turn provider failure resumes the step without repeating committed effects", async (t) => {
+test("retry after a mid-turn provider failure does not repeat committed effects", async (t) => {
   let calls = 0;
   const travel = { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
   const firstServer = await setup(t, {
@@ -509,7 +509,7 @@ test("retry after a mid-turn provider failure resumes the step without repeating
     source.close();
   }
 
-  // The regenerated draft repeats the committed travel; its command ID returns the recorded event instead.
+  // The regenerated draft repeats the committed travel, which canon refuses because the party is already there.
   const resumed = () => {
     let attempt = 0;
     return { async generate() {
@@ -517,7 +517,7 @@ test("retry after a mid-turn provider failure resumes the step without repeating
       return ++attempt === 1 ? travel : { text: "[[hero_1]] y [[hero_2]] llegan al calabozo." };
     } } satisfies DmModel;
   };
-  // Game setup records the first party_moved; the regenerated travel is refused because the party is already there.
+  // Game setup records the first party_moved.
   const records = (dir: string) => {
     const log = new SqliteCanonLog(join(dir, file), d20Ruleset);
     try {
@@ -538,7 +538,29 @@ test("retry after a mid-turn provider failure resumes the step without repeating
   await restarted.stop();
   assert.deepEqual(records(firstServer.dataDir), ["party_moved", "party_moved", "action_resolved", "action_resolved"]);
 
-  await t.test("a crash during the retry resumes the same step without repeating committed effects", async (t) => {
+  await t.test("a regenerated draft that differs from the failed one runs after the committed effects", async (t) => {
+    const checkDir = tempGameDir();
+    t.after(() => rmSync(checkDir, { recursive: true, force: true }));
+    const copy = new DatabaseSync(snapshot, { readOnly: true });
+    try {
+      await backup(copy, join(checkDir, file));
+    } finally {
+      copy.close();
+    }
+    let attempt = 0;
+    const retry = await setup(t, { async generate() {
+      return ++attempt === 1
+        ? { calls: [{ id: "search", name: "request_check", args: { playerId: first.playerId, stat: "PER", dc: 12, reason: "Buscar la entrada" } }] }
+        : { text: "[[hero_1]] busca la entrada y [[hero_2]] la sigue." };
+    } }, 2_000, undefined, false, checkDir);
+    await retry.request(path + "/retry", 202, { turn: 1 }, second.token);
+    await poll(() => retry.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
+    assert.equal(retry.audit.filter(({ event, name, ok }) => event === "tool" && name === "request_check" && ok).length, 1);
+    await retry.stop();
+    assert.deepEqual(records(checkDir), ["party_moved", "party_moved", "action_resolved", "action_resolved"]);
+  });
+
+  await t.test("a crash during the retry does not repeat committed effects", async (t) => {
     const checkpoint = new DatabaseSync(snapshot);
     try {
       // Simulate the checkpoint at the start of /retry, before it can write anything else to canon.
@@ -647,6 +669,80 @@ test("retry starts the first initiative turn when the provider fails after the o
     log.close();
   }
   assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "attack" && ok).length, 1);
+});
+
+test("retry finishes declarations a failed step left open instead of dropping them", async (t) => {
+  let phase: "opening" | "retry" | "combat" = "opening";
+  let sharedCalls = 0;
+  let combatCalls = 0;
+  let mover: { id: string; zone: string } | undefined;
+  const received: unknown[] = [];
+  const { create, request, audit, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const input = JSON.parse((messages[0] as { text: string }).text);
+      if (phase === "combat" && mover && input.player?.id === mover.id) {
+        const zone = mover.zone === "lejos" ? "cerca" : mover.zone === "cerca" ? "lejos" : "cerca";
+        if (++combatCalls === 1) return { calls: [{ id: "move", name: "combat_move", args: { actorId: mover.id, action: "step", targetZone: zone } }] };
+        if (combatCalls === 2) throw new Error("OpenAI HTTP 503");
+        if (combatCalls === 3) return { calls: [{ id: "guard", name: "dodge", args: { actorId: mover.id } }] };
+        return { text: "[[" + mover.id + "]] se mueve y se pone en guardia." };
+      }
+      if (!input.actions) return { text: "El combate continúa." };
+      if (phase === "retry") {
+        received.push(input.actions);
+        return { text: "[[hero_2]] se agazapa detrás del carro." };
+      }
+      if (++sharedCalls === 2) return { text: "[[hero_1]] carga contra la reina." };
+      if (sharedCalls > 2) throw new Error("OpenAI HTTP 503");
+      return { calls: [
+        { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "approach", name: "combat_move", args: { actorId: "hero_1", action: "step", targetZone: "cuerpo_a_cuerpo" } },
+        { id: "charge", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
+      ] };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Voy al sur y cargo contra la reina con mi mandoble.", first.token);
+  await game.act(1, "Me escondo detrás del carro.", second.token);
+  const failed = await poll(() => game.state(), ({ phase }) => phase === "retryable");
+  assert.equal(failed.combat.active, true);
+  assert.equal(failed.combat.currentActor, null);
+
+  phase = "retry";
+  await request(`/games/${game.gameId}/retry`, 202, { turn: 1 }, first.token);
+  const resumed = await poll(() => game.state(), ({ turn }) => turn === 2);
+  assert.deepEqual(received, [[{ playerId: second.playerId, text: "Me escondo detrás del carro." }]]);
+  assert.ok(resumed.combat.currentActor);
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const records = log.read().flatMap((event) => event.type === "action_resolved" || event.type === "action_rejected"
+      ? [[event.type, event.payload.actionId]] : []);
+    assert.deepEqual(records, [["action_resolved", `turn-1-${first.playerId}`], ["action_resolved", `turn-1-${second.playerId}`]]);
+  } finally {
+    log.close();
+  }
+
+  await t.test("a combat move does not complete the action it precedes", async () => {
+    const hero = resumed.party.find(({ id }: { id: string }) => id === resumed.combat.currentActor);
+    mover = { id: hero.id, zone: hero.zone };
+    phase = "combat";
+    await game.act(2, "Me reacomodo y me pongo en guardia.", hero.id === first.playerId ? first.token : second.token);
+    await poll(() => game.state(), ({ phase }) => phase === "retryable");
+    await request(`/games/${game.gameId}/retry`, 202, { turn: 2 }, first.token);
+    await poll(() => game.state(), ({ turn }) => turn > 2);
+    const succeeded = (name: string) => audit.filter((event) => event.event === "tool" && event.name === name && event.ok).length;
+    assert.equal(succeeded("combat_move"), 2);
+    assert.equal(succeeded("dodge"), 1);
+    const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+    try {
+      assert.deepEqual(log.read().flatMap((event) => (event.type === "action_resolved" || event.type === "action_rejected")
+        && event.payload.actionId === `turn-2-${hero.id}` ? [event.type] : []), ["action_resolved"]);
+    } finally {
+      log.close();
+    }
+  });
 });
 
 test("hosted turns persist stages and step receipts and replay a command ID after a crash", async (t) => {
