@@ -221,6 +221,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
   const attackedThisTurn = new Set<string>();
   const actedThisRound = new Set<string>();
   const spentHeroActions = new Map<string, "action" | "help">();
+  const deferredStuns = new Set<string>();
   const completedMonsterTurns = new Set<string>();
   const dodging = new Set<string>();
   let engagements: [string, string][] = [];
@@ -252,6 +253,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
       attackedThisTurn.clear();
       actedThisRound.clear();
       spentHeroActions.clear();
+      deferredStuns.clear();
       completedMonsterTurns.clear();
       dodging.clear();
       engagements = [];
@@ -273,8 +275,12 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
         moved = false;
         deferredEngagementTarget = null;
         attackedThisTurn.clear();
-        if (outcome.losesAction && !monsters.has(next) && !spentHeroActions.has(next)) spentHeroActions.set(next, "action");
-        actionCount = outcome.losesAction || spentHeroActions.has(next) ? 1 : 0;
+        const spentHelping = spentHeroActions.get(next) === "help";
+        const deferredStun = deferredStuns.delete(next);
+        if (outcome.losesAction && (spentHelping || deferredStun)) deferredStuns.add(next);
+        const losesAction = outcome.losesAction || deferredStun;
+        if (losesAction && outcome.actor.actorKind === "character" && !spentHelping) spentHeroActions.set(next, "action");
+        actionCount = losesAction || spentHelping ? 1 : 0;
       } else if (outcome.kind === "moved") {
         moved = true;
         if (outcome.action === "step") {
@@ -298,7 +304,7 @@ function projectCombat(log: readonly CanonEvent[], sessionId: string) {
     }
   }
   return { order, monsters, currentActor: order.length ? currentActor : null, deathSave: order.length ? deathSave : null,
-    actionCount, moved, attackedThisTurn, actedThisRound, spentHeroActions, completedMonsterTurns, dodging, engagements, deferredEngagementTarget };
+    actionCount, moved, attackedThisTurn, actedThisRound, spentHeroActions, deferredStuns, completedMonsterTurns, dodging, engagements, deferredEngagementTarget };
 }
 
 export function engagedWith(engagements: readonly [string, string][], a: string, b: string) {
@@ -611,7 +617,8 @@ export function resolveD20Tool(
           if (helpedBy === playerId || !helper || !isStandingHero(helper) || (active && !combat.order.includes(helpedBy))) {
             throw new Error(`No puede ayudar en esta prueba: ${helpedBy}`);
           }
-          if (active && (combat.spentHeroActions.has(helpedBy) || helper.conditions.some(({ kind }) => kind === "aturdido"))) {
+          if (active && (combat.spentHeroActions.has(helpedBy) || combat.deferredStuns.has(helpedBy)
+            || helper.conditions.some(({ kind }) => kind === "aturdido"))) {
             throw new Error(`No le queda una acción para ayudar: ${helpedBy}`);
           }
         }

@@ -12,6 +12,7 @@ import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engin
 import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
+import { resolveD20Tool } from "../src/d20.js";
 import { guardNarration } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
@@ -789,6 +790,45 @@ test("combat Ayuda uses the helper's action but leaves their move and resets nex
     call("combat_move", { actorId: "lena", action: "step", targetZone: "lejos" }), next(), next()),
   ["No le quedan acciones en este turno", true, true, true]);
   assert.deepEqual(await turn("ana", "Empujo la roca con Lena.", check("ana", "lena")), [true]);
+});
+
+test("a stun after combat Ayuda costs the helper an additional action", () => {
+  using log = queenAtRange();
+  const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  const helper = { ...ana, id: "lena", name: "Lena" };
+  log.record({ type: "set_sheet", playerId: helper.id, sheet: helper }, context);
+  log.record({ type: "join_combat", id: helper.id, initiative: -2 }, context);
+  const run = (name: "request_check" | "next_turn" | "dodge", args: object = {}) => {
+    const events = log.read();
+    return resolveD20Tool(name, args, events, replay(events), d20Campaign, context.sessionId,
+      (command) => log.record(command, context));
+  };
+  const help = () => run("request_check", { playerId: "ana", helpedBy: helper.id, stat: "FUE", dc: 12, reason: "empujar la roca" });
+  const remaining = () => {
+    const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+    assert.equal(combat.currentActor, helper.id);
+    return combat.actionsRemaining;
+  };
+
+  assert.equal(help().event.type, "rule_resolved");
+  run("next_turn");
+  log.record({
+    type: "set_sheet", playerId: helper.id,
+    sheet: { ...helper, conditions: [{ kind: "aturdido", sourceId: "queen" }] },
+  }, context);
+  run("next_turn");
+  assert.equal(remaining(), 0);
+  assert.deepEqual(characterSheetSchema.parse(log.project().party.get(helper.id)?.sheet).conditions, []);
+  run("next_turn");
+  assert.throws(help, /No le queda una acción para ayudar/);
+  run("next_turn");
+  run("next_turn");
+  assert.equal(remaining(), 0);
+  assert.throws(() => run("dodge", { actorId: helper.id }), /No le quedan acciones/);
+  run("next_turn");
+  run("next_turn");
+  run("next_turn");
+  assert.equal(remaining(), 1);
 });
 
 test("an automatic downed turn narrates only the recorded death save and advances", async () => {
