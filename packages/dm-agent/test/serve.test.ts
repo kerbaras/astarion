@@ -326,6 +326,189 @@ test("hosted canon replays from SQLite and the same players can continue after r
   await restarted.stop();
 });
 
+test("a hosted provider failure keeps both accepted actions retryable after restart", async (t) => {
+  const received: unknown[] = [];
+  const model = (available: boolean): DmModel => ({
+    async generate(_system, messages) {
+      received.push(JSON.parse((messages[0] as { text: string }).text).actions);
+      if (!available) throw new Error("OpenAI HTTP 401");
+      return { text: "[[hero_1]] mira el sendero y [[hero_2]] lo acompaña." };
+    },
+  });
+  const firstServer = await setup(t, model(false));
+  const game = await firstServer.create(2);
+  const mora = await game.join("Mora", "asesino");
+  const ciro = await game.join("Ciro", "mago");
+  const initial = await game.state();
+  const actions = [
+    { playerId: mora.playerId, text: "Miro el sendero antes de avanzar." },
+    { playerId: ciro.playerId, text: "Acompaño a Mora." },
+  ];
+  await game.act(1, actions[0].text, mora.token);
+  await game.act(1, actions[1].text, ciro.token);
+  const failed = await poll(() => game.state(), () => firstServer.audit.some(({ event }) => event === "turn_error"));
+  assert.equal(failed.phase, "retryable");
+  assert.equal(failed.turn, 1);
+  assert.deepEqual(failed.submitted, actions.map(({ playerId }) => playerId));
+  assert.equal(failed.deadline, null);
+  assert.equal(failed.rollCursor, initial.rollCursor);
+  assert.deepEqual(received, [actions]);
+  await game.act(1, "No reemplaces mi acción.", mora.token, 409);
+  await firstServer.stop();
+
+  const restarted = await setup(t, model(true), 2_000, undefined, false, firstServer.dataDir);
+  const path = `/games/${game.gameId}`;
+  assert.deepEqual(await restarted.request(path, 200, undefined, hostToken), {
+    ...failed,
+    readiness: actions.map(({ playerId }) => ({ playerId, ready: true, present: false })),
+  });
+  await restarted.request(path + "/retry", 401, { turn: 1 });
+  await restarted.request(path + "/retry", 409, { turn: 2 }, mora.token);
+  await restarted.request(path + "/retry", 202, { turn: 1 }, mora.token);
+  const resolved = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
+  assert.equal(resolved.phase, "waiting");
+  assert.deepEqual(resolved.submitted, []);
+  assert.deepEqual(received, [actions, actions]);
+  assert.match(resolved.narration.at(-1).text, /Mora mira el sendero y Ciro/);
+  await restarted.request(path + "/retry", 409, { turn: 1 }, ciro.token);
+  await restarted.stop();
+});
+
+test("an exploration timeout notice does not prevent retrying a typed action after a provider failure", async (t) => {
+  const received: unknown[] = [];
+  const { create, request } = await setup(t, { async generate(_system, messages) {
+    received.push(JSON.parse((messages[0] as { text: string }).text).actions);
+    if (received.length === 1) throw new Error("OpenAI HTTP 503");
+    return { text: "[[hero_1]] escucha." };
+  } }, 100);
+  const game = await create(2);
+  const first = await game.join("Mira", "mago");
+  await game.join("Luz", "sanador");
+  const path = `/games/${game.gameId}`;
+  const input = { kind: "action", turn: 1, text: "Escucho.", inputId: "listen" };
+  const receipt = await request(path + "/messages", 202, input, first.token);
+  const failed = await poll(() => game.state(), ({ phase }) => phase === "retryable");
+  assert.deepEqual(failed.submitted, [first.playerId]);
+  assert.deepEqual(await request(path + "/messages", 202, input, first.token), receipt);
+  const { code } = await request(path + "/recovery", 201, {}, first.token);
+  const { token } = await request(path + "/recover", 200, { code });
+  await request(path + "/retry", 401, { turn: 1 }, first.token);
+  await request(path + "/retry", 202, { turn: 1 }, token);
+  const resolved = await poll(() => game.state(), ({ turn }) => turn === 2);
+  const action = [{ playerId: first.playerId, text: input.text }];
+  assert.deepEqual(received, [action, action]);
+  assert.equal(resolved.narration.filter(({ text }: { text: string }) => /Se agotó el tiempo de exploración/.test(text)).length, 1);
+});
+
+test("retry after a mid-turn provider failure does not repeat committed actions", async (t) => {
+  let calls = 0;
+  const firstServer = await setup(t, {
+    async generate() {
+      if (++calls === 1) {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      throw new Error("OpenAI HTTP 503");
+    },
+  });
+  const game = await firstServer.create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  await game.act(1, "Voy al calabozo.", first.token);
+  await game.act(1, "Voy con Irma.", second.token);
+  const failed = await poll(() => game.state(), () => firstServer.audit.some(({ event }) => event === "turn_error"));
+  assert.equal(failed.phase, "retryable");
+  assert.equal(failed.locationId, "southern_dungeon");
+  assert.deepEqual(failed.submitted, [first.playerId, second.playerId]);
+  await firstServer.stop();
+
+  const crashDir = tempGameDir();
+  t.after(() => rmSync(crashDir, { recursive: true, force: true }));
+  const file = `${game.gameId}.sqlite`;
+  const source = new DatabaseSync(join(firstServer.dataDir, file), { readOnly: true });
+  const snapshot = join(crashDir, file);
+  try {
+    await backup(source, snapshot);
+  } finally {
+    source.close();
+  }
+
+  const restarted = await setup(t, { async generate() {
+    calls++;
+    throw new Error("These actions must not be run twice");
+  } }, 2_000, undefined, false, firstServer.dataDir);
+  const path = `/games/${game.gameId}`;
+  await restarted.request(path + "/retry", 202, { turn: 1 }, second.token);
+  const resolved = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
+  assert.equal(resolved.locationId, failed.locationId);
+  assert.equal(resolved.rollCursor, failed.rollCursor);
+  assert.deepEqual(resolved.submitted, []);
+  assert.equal(calls, 2);
+
+  await t.test("a crash during a canon-only retry never repeats earlier committed actions", async (t) => {
+    const checkpoint = new DatabaseSync(snapshot);
+    try {
+      // Simulate the checkpoint at the start of /retry, before it can write anything else to canon.
+      checkpoint.prepare(`
+        UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'resolving', '$.resolutionStartSeq', ?)
+      `).run(failed.rollCursor);
+    } finally {
+      checkpoint.close();
+    }
+    const afterCrash = await setup(t, { async generate() {
+      calls++;
+      throw new Error("These actions must not be run twice");
+    } }, 2_000, undefined, false, crashDir);
+    const after = await poll(() => afterCrash.request(path, 200, undefined, hostToken), ({ phase }) => phase !== "resolving");
+    assert.equal(after.phase, "waiting");
+    assert.equal(after.turn, 2);
+    assert.equal(after.rollCursor, failed.rollCursor);
+    assert.deepEqual(after.submitted, []);
+    assert.equal(calls, 2);
+  });
+});
+
+test("retry starts the first initiative turn when the provider fails after the opening actions", async (t) => {
+  let sharedCalls = 0;
+  const { create, request, audit, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (!actions) return { text: "El combate continúa." };
+      if (++sharedCalls === 2) return { text: "[[hero_1]] carga y [[hero_2]] lanza un proyectil." };
+      if (sharedCalls > 2) throw new Error("OpenAI HTTP 503");
+      return { calls: [
+        { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "approach", name: "combat_move", args: { actorId: "hero_1", action: "step", targetZone: "cuerpo_a_cuerpo" } },
+        { id: "charge", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
+        { id: "spell", name: "use_skill", args: { actorId: "hero_2", skillId: "proyectil_arcano", targetId: "queen" } },
+      ] };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Voy al sur y cargo contra la reina con mi mandoble.", first.token);
+  await game.act(1, "Le lanzo proyectil arcano a la reina.", second.token);
+  const failed = await poll(() => game.state(), ({ phase }) => phase === "retryable");
+  assert.equal(failed.combat.active, true);
+  assert.equal(failed.combat.currentActor, null);
+  assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "attack" && ok).length, 1);
+
+  await request(`/games/${game.gameId}/retry`, 202, { turn: 1 }, first.token);
+  const resumed = await poll(() => game.state(), ({ turn }) => turn === 2);
+  const firstHero = failed.combat.initiative.find((id: string) => id === first.playerId || id === second.playerId);
+  assert.equal(resumed.combat.currentActor, firstHero);
+  assert.deepEqual(resumed.eligible, [firstHero]);
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const firstTurn = log.read().find(({ type }) => type === "turn_started");
+    assert.equal(firstTurn?.type, "turn_started");
+    assert.equal(firstTurn.payload.actor, failed.combat.initiative[0]);
+  } finally {
+    log.close();
+  }
+  assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "attack" && ok).length, 1);
+});
+
 for (const [scenario, committed, legacy, withoutTranscript] of [
   ["resolves both accepted actions before the first canon write", false, false],
   ["does not replay actions after a canon write", true, false],

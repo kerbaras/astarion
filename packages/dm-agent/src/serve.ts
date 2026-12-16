@@ -39,6 +39,8 @@ In exploration, the first action starts the deadline; the DM resolves all submit
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
+If phase is retryable, a joined player can POST /games/$GAME/retry with {"turn":1}
+(use the current turn) and their Bearer token. Do not resubmit the stored actions.
 Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
 When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
 Submit "/tirar" alone to let the table roll; pendingRolls lists the open rolls. A missed turn cancels its roll.
@@ -53,8 +55,9 @@ const joinInput = z.strictObject({
   gender: z.enum(["femenino", "masculino", "neutro"]).optional(),
 });
 const actionInput = z.strictObject({ turn: tableTurn, text: actionText });
+const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|lobby|messages|recovery|recover|close))?$/;
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|retry|lobby|messages|recovery|recover|close))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
@@ -234,6 +237,11 @@ export function createGameServer(model: DmModel, options: {
         if (route === "actions" && method === "POST") {
           const { turn, text } = await body(request, actionInput);
           game.submit(token, turn, text);
+          return send(response, 202, { accepted: true, turn });
+        }
+        if (route === "retry" && method === "POST") {
+          const { turn } = await body(request, retryInput);
+          game.retry(token, turn);
           return send(response, 202, { accepted: true, turn });
         }
         if (route === "messages" && method === "POST") {

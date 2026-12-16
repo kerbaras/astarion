@@ -46,13 +46,14 @@ type Checkpoint = {
   settings: Settings;
   tokenKey: string;
   turn: number;
-  phase: "lobby" | "waiting" | "resolving" | "finished";
+  phase: "lobby" | "waiting" | "resolving" | "retryable" | "finished";
   entries: Entry[];
   actions?: ActionEntry[];
   pending: [string, string][];
   resolutionStartSeq?: number;
   deadline: number | null;
   idleCombatTurns: number;
+  retryFromCanon?: boolean;
   passed?: string[];
   receipts?: [string, Submission][];
   recovery?: [string, Recovery][];
@@ -82,6 +83,7 @@ export class MultiplayerGame {
   #closing = false;
   #released = false;
   #idleCombatTurns = 0;
+  #retryFromCanon = false;
 
   constructor(
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
@@ -123,6 +125,7 @@ export class MultiplayerGame {
       }
       this.#deadline = saved?.deadline ?? null;
       this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
+      this.#retryFromCanon = saved?.retryFromCanon ?? false;
       this.#dm = new DmAgent(model, this.#store, campaign, context, d20Ruleset);
       if (create) {
         const setup = { ...context, actor: "setup" };
@@ -140,11 +143,15 @@ export class MultiplayerGame {
 
   resume() {
     if (this.#phase === "resolving") {
+      if (this.#retryFromCanon) {
+        this.#resolve("retryFromCanon");
+        return;
+      }
       // Older checkpoints can only prove there were no new writes if their last narration is at the canon head.
       const startSeq = this.#resolutionStartSeq ?? this.#entries.at(-1)?.seq;
       const interrupted = startSeq !== this.#store.read().at(-1)?.seq;
       if (interrupted) this.#pending.clear();
-      this.#resolve(interrupted);
+      this.#resolve(interrupted ? "interrupted" : "play");
     } else if (this.#phase === "waiting" && this.#deadline !== null) {
       if (this.#eligible(this.#view()).every((id) => this.#ready(id))) this.#resolve();
       else this.#arm(this.#deadline);
@@ -159,6 +166,7 @@ export class MultiplayerGame {
       entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
       deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
       resolutionStartSeq: this.#resolutionStartSeq,
+      ...(this.#retryFromCanon && { retryFromCanon: true }),
       passed: [...this.#passed], receipts: [...this.#receipts],
       recovery: [...this.#recovery], revisions: [...this.#revisions],
     };
@@ -323,7 +331,7 @@ export class MultiplayerGame {
     if (!eligible.includes(playerId)) throw new GameError(409, "It is not your character's turn.");
     if (this.#ready(playerId)) throw new GameError(409, "Your action is already recorded.");
     if (this.#deadline !== null && this.#deadline <= Date.now()) {
-      this.#resolve(false, true);
+      this.#resolve("play", true);
       throw new GameError(409, "That turn's deadline has passed.");
     }
     if (text === undefined) this.#passed.add(playerId);
@@ -388,6 +396,14 @@ export class MultiplayerGame {
     return { phase: this.#phase };
   }
 
+  retry(token: string | undefined, turn: number) {
+    this.#seat(token, this.#view(this.#events()).party);
+    if (turn !== this.#turn || this.#phase !== "retryable") {
+      throw new GameError(409, "That turn is not waiting to be retried. Poll state for the current turn.");
+    }
+    this.#resolve(this.#retryFromCanon ? "retryFromCanon" : "play");
+  }
+
   async close() {
     this.#closing = true;
     this.#clearTimer();
@@ -421,7 +437,7 @@ export class MultiplayerGame {
     if (this.#timer) return;
     this.#deadline = deadline;
     if (this.#closing) return;
-    this.#timer = setTimeout(() => this.#resolve(false, true), Math.max(0, deadline - Date.now()));
+    this.#timer = setTimeout(() => this.#resolve("play", true), Math.max(0, deadline - Date.now()));
     this.#timer.unref();
   }
 
@@ -431,7 +447,7 @@ export class MultiplayerGame {
     this.#deadline = null;
   }
 
-  #resolve(interrupted = false, timedOut = false) {
+  #resolve(mode: "play" | "interrupted" | "retryFromCanon" = "play", timedOut = false) {
     this.#clearTimer();
     if (timedOut) {
       const view = this.#view();
@@ -440,10 +456,12 @@ export class MultiplayerGame {
         if (absent.length) this.#say("table", `Se agotó el tiempo de exploración. Sin respuesta: ${absent.map(({ name }) => name).join(", ")}.`);
       }
     }
+    const startSeq = this.#store.read().at(-1)?.seq;
+    const startCursor = this.#entries.length;
     this.#phase = "resolving";
-    if (!interrupted) this.#resolutionStartSeq = this.#store.read().at(-1)?.seq;
+    if (mode !== "interrupted") this.#resolutionStartSeq = startSeq;
     this.#save();
-    this.#work = (interrupted ? this.#advanceCombat() : this.#play()).then(() => {
+    this.#work = (mode === "play" ? this.#play() : this.#advanceCombat(mode === "retryFromCanon")).then(() => {
       const view = this.#view();
       const ending = this.#ending(view, true);
       if (ending) {
@@ -457,12 +475,18 @@ export class MultiplayerGame {
           this.#arm();
         }
       }
-    }).catch(() => {
-      this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
-      this.#finish("No se pudo completar el turno. Consultá el último estado registrado.");
-    }).finally(() => {
       this.#pending.clear();
       this.#passed.clear();
+      this.#retryFromCanon = false;
+    }).catch(() => {
+      this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
+      this.#phase = "retryable";
+      // Never rerun player actions if the failed attempt already recorded any results.
+      this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq || this.#entries.length !== startCursor;
+      this.#say("table", this.#retryFromCanon
+        ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
+        : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
+    }).finally(() => {
       this.#resolutionStartSeq = undefined;
       this.#save();
       if (this.finished) this.#release();
@@ -525,7 +549,16 @@ export class MultiplayerGame {
     await this.#advanceCombat();
   }
 
-  async #advanceCombat() {
+  async #advanceCombat(retryOpening = false) {
+    if (retryOpening) {
+      const events = this.#store.read();
+      const state = replay(events);
+      const view = this.#view(events, state);
+      if (!this.#ending(view) && view.combat.active && view.combat.currentActor === null) {
+        resolveD20Tool("next_turn", {}, events, state, this.#dm.campaign, this.id,
+          (command) => this.#store.record(command, this.#dm.context));
+      }
+    }
     for (let step = 0; ; step++) {
       const view = this.#view();
       if (this.#ending(view)) return;

@@ -9,7 +9,7 @@ function element() {
   const listeners = new Map<string, (event: { preventDefault(): void }) => Promise<void>>();
   const button = { disabled: false };
   return {
-    hidden: true, textContent: "", className: "", value: "", scrollTop: 0, scrollHeight: 0,
+    hidden: true, disabled: false, textContent: "", className: "", value: "", scrollTop: 0, scrollHeight: 0,
     children: [] as { className: string; textContent: string }[],
     querySelector: () => button,
     addEventListener: (type: string, listener: (event: { preventDefault(): void }) => Promise<void>) => listeners.set(type, listener),
@@ -20,13 +20,14 @@ function element() {
 }
 
 async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1", now = () => Date.now()) {
-  const ids = ["unlock", "join", "action", "game", "log", "turn-order", "exploration", "turn-progress", "readiness", "countdown",
+  const ids = ["unlock", "join", "action", "retry", "game", "log", "turn-order", "exploration", "turn-progress", "readiness", "countdown",
     "status", "error", "seat", "password", "name", "job", "text", "recovery", "recovery-link", "ready"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
   const storage = new Map([["/games/example", JSON.stringify({ playerId, name: "Tomás", token: "test" })]]);
   const requests: { path: string; headers: Record<string, string> }[] = [];
   const submissions: Record<string, unknown>[] = [];
+  const posts: { path: string; body: string; authorization: string }[] = [];
   runInNewContext(gameScript, {
     document: { querySelector: (id: string) => elements.get(id), createElement: element },
     location: { pathname: "/play/example" },
@@ -39,6 +40,7 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
     async fetch(url: string, { headers, body }: { headers: Record<string, string>; body?: string }) {
       const path = url.slice("/games/example".length);
       requests.push({ path, headers: { ...headers } });
+      if (body) posts.push({ path, body, authorization: headers.Authorization });
       if (path === "/messages" && body) {
         submissions.push(JSON.parse(body));
         return { ok: true, json: async () => ({ accepted: true }) };
@@ -63,6 +65,7 @@ async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1"
   return {
     turnOrder, exploration: elements.get("#exploration")!, readiness: elements.get("#readiness")!, log, status, poll, elements,
     storage, requests, submissions,
+    posts, retry: elements.get("#retry")!, text: elements.get("#text")!,
   };
 }
 
@@ -72,6 +75,25 @@ const idle = {
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
   readiness: [{ playerId: "hero_1", ready: false, present: true }],
 };
+
+test("the browser retries the stored turn without asking for another action", async () => {
+  const failed = { ...idle, phase: "retryable", eligible: [], submitted: ["hero_1"] };
+  const next = { ...idle, turn: 2 };
+  const { posts, poll, retry, status, text } = await openGame(new Map<string, object>([
+    ["?after=0", failed], ["?after=0&afterRoll=0", failed], ["/retry", { accepted: true, turn: 1 }],
+    ["?after=0&afterRoll=4", next],
+  ]));
+  assert.equal(retry.hidden, false);
+  assert.equal(text.disabled, true);
+  assert.match(status.textContent, /Podés reintentar/);
+  await retry.click();
+  assert.deepEqual(posts, [{ path: "/retry", body: '{"turn":1}', authorization: "Bearer test" }]);
+  assert.equal(retry.hidden, true);
+  await poll();
+  assert.equal(retry.hidden, true);
+  assert.equal(text.disabled, false);
+  assert.match(status.textContent, /Turno 2 · Escribí tu acción/);
+});
 
 test("the browser submits actions and passes without secure-context crypto APIs", async () => {
   const page = await openGame(new Map([["?after=0", idle], ["?after=0&afterRoll=0", idle], ["?after=0&afterRoll=4", idle]]));

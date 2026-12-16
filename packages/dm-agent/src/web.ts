@@ -58,6 +58,7 @@ export const gamePage = `<!doctype html>
       <span id="countdown" role="timer"></span>
     </div>
     <p id="status" role="status"></p>
+    <button id="retry" type="button" hidden>Reintentar turno</button>
     <form id="action">
       <label for="text">Tu acción</label>
       <input id="text" required maxlength="1000" autocomplete="off" disabled>
@@ -79,6 +80,7 @@ function webClient() {
   const unlock = document.querySelector<HTMLFormElement>("#unlock")!;
   const join = document.querySelector<HTMLFormElement>("#join")!;
   const action = document.querySelector<HTMLFormElement>("#action")!;
+  const retry = document.querySelector<HTMLButtonElement>("#retry")!;
   const game = document.querySelector<HTMLElement>("#game")!;
   const log = document.querySelector<HTMLElement>("#log")!;
   const turnOrder = document.querySelector<HTMLElement>("#turn-order")!;
@@ -102,6 +104,7 @@ function webClient() {
   let rollCursor = 0;
   let actionCursor = 0;
   let turn: number | undefined;
+  let retryTurn: number | undefined;
   let pendingRollId: string | undefined;
   let lastInput: Submission | undefined;
   let sending = false;
@@ -161,6 +164,8 @@ function webClient() {
     action.querySelector("button")!.disabled = disabled;
     textInput.disabled = disabled;
     ready.disabled = disabled || pendingRollId !== undefined;
+    retry.hidden = retryTurn === undefined;
+    retry.disabled = sending;
   }
 
   function appendTranscript({ actions, narration, rollResults, party }: State, playerId: string) {
@@ -208,6 +213,7 @@ function webClient() {
       const confirmed = state.readiness.find((item) => item.playerId === playerId)?.ready;
       turn = state.eligible.includes(playerId) && !confirmed ? state.turn : undefined;
       pendingRollId = roll?.rollId;
+      retryTurn = state.phase === "retryable" ? state.turn : undefined;
       updateAction();
       const actor = [...state.party, ...state.combat.monsters].find(({ id }) => id === state.combat.currentActor);
       if (state.phase === "finished") {
@@ -218,13 +224,15 @@ function webClient() {
       }
       status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
         : state.phase === "resolving" ? "El DM está resolviendo las acciones…"
-          : turn !== undefined ? "Turno " + turn + " · " + (roll
-            ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
-            : "Escribí tu acción.")
-            : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
-              : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
+          : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
+            : turn !== undefined ? "Turno " + turn + " · " + (roll
+              ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
+              : "Escribí tu acción.")
+              : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
+                : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
     } catch (cause) {
       turn = undefined;
+      retryTurn = undefined;
       updateAction();
       progress.hidden = true;
       if (cause instanceof RequestError && cause.status === 401) {
@@ -366,6 +374,23 @@ function webClient() {
       recoveryLink.hidden = false;
     } catch (cause) {
       showError(cause);
+    }
+  });
+
+  retry.addEventListener("click", async () => {
+    if (!seat || retryTurn === undefined || sending) return;
+    sending = true;
+    updateAction();
+    error.textContent = "";
+    try {
+      await request("/retry", { turn: retryTurn }, seat.token);
+      retryTurn = undefined;
+      status.textContent = "El DM está resolviendo las acciones…";
+    } catch (cause) {
+      showError(cause);
+    } finally {
+      sending = false;
+      updateAction();
     }
   });
 }
