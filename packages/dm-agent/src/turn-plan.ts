@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, defeatedNpcInScene, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -16,6 +16,7 @@ export const TURN_PLAN_KINDS = [
   "travel",
   "check",
   "check_condition",
+  "search_body",
   "talk",
   "handoff",
   "help",
@@ -88,6 +89,7 @@ export const turnPlanIntentSchema = z.strictObject({
   supportAction: z.enum(["cover", "guard", "watch", "listen", "assist"]).optional(),
   helpedPlayerId: idSchema.optional(),
   npcId: idSchema.optional(),
+  bodyAction: z.enum(["inspect", "search", "take"]).optional(),
   dialogueKind: dialogueKindSchema.optional(),
   answerId: idSchema.optional(),
   clueId: idSchema.optional(),
@@ -246,6 +248,7 @@ Reglas estrictas:
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
 - Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo ("¿hay algo raro en el desagüe?", "¿el guardia parece nervioso?") es kind:"check" con la prueba de scene.checks que corresponda (o kind:"interact" si el jugador declara la transición). En cambio, una pregunta informativa sobre el estado visible de un mecanismo o qué impide abrir o cruzar un paso ("¿ya quedó abierta la compuerta?", "¿qué impide abrir la compuerta?") es kind:"scene_question" (o kind:"talk" si va dirigida a un PNJ presente), NUNCA un kind:"check" ni un kind:"interact" que el jugador no pidió. Si quiere mirar o acercarse a un feature de la escena sin prueba en scene.checks y sin declarar una transición, usá kind:"move_local" con targetId = id del feature (fuera de combate) para observarlo; nunca omitas la inspección de un jugador porque no haya prueba. Una pregunta a los compañeros es charla de mesa y no lleva intent.
 - Revisar si un aliado responde o respira es kind:"check_condition" con su targetId; no requiere herramienta, no cura ni estabiliza. Si declara también una curación, planificala por separado con la habilidad o consumible disponible; no inventes un tratamiento ni Esquivar.
+- Revisar, inspeccionar o saquear a un PNJ caído fuera de combate: usá kind:"search_body" con npcId de scene.bodies y bodyAction:"inspect", "search" o "take". «Reviso el cuerpo» es "search": si hay un solo cuerpo presente, usá ese npcId; si hay varios y no se identifica cuál, pedí aclaración. Buscar o inspeccionar no cambia la custodia y es válido aunque no haya objetos. Usá "take" solo si pide llevarse algo o saquear: incluí clueId de scene.props si pide un objeto específico que ese cuerpo tiene, y omitilo si pide saquear el cuerpo en general. No inventes objetos, no abras objetos ni reveles su contenido. No uses talk, check_condition, move_local ni handoff para registrar un cuerpo.
 - Posturas y apoyo: no omitas las declaraciones claras que no requieren tirar. Usá kind:"support" con supportAction:"cover" para cubrir al grupo, "guard" para montar guardia o mantenerse cerca protegiendo a alguien, "watch" para hacer de vigía, "listen" para ponerse a escuchar y "assist" para apoyar una maniobra sin una Ayuda autorizada. Conservá el detalle declarado en span. No son ataques, Esquivar ni maniobras que cambien el estado del lugar. En combate, "me cubro de los bastonazos" o esquivar para protegerse a sí mismo es kind:"defend".
 - Si alguien declara Esquivar y solo expresa que queda disponible, alerta o cerca para ayudar si hace falta, eso describe su postura al esquivar, no una segunda acción de support o help. Emití solo defend para la postura; conservá por separado cualquier movimiento que realmente haya declarado. No hagas depender Esquivar de ese movimiento salvo que el jugador lo haya condicionado.
   - "Me quedo cerca de Mara" o "me quedo junto a la reja con el mandoble listo" son "guard": incluí el targetId de Mara o el featureId de la reja. "Me pongo junto a Mara" sí declara un movimiento.
@@ -501,6 +504,8 @@ export function buildPlanContext(
         askClues,
       };
     }),
+    bodies: [...scene.npcs.values()].filter(({ id }) => defeatedNpcInScene(world, sessionId, scene.id, id))
+      .map(({ id, name }) => ({ id, name })),
     props: [...world.clues.keys()].flatMap((clueId) => {
       const prop = clueProp(world, sessionId, scene.id, clueId);
       return prop && (scene.npcs.has(prop.holderId) || sheets.has(prop.holderId)) ? [{ clueId, ...prop }] : [];
@@ -701,6 +706,16 @@ function clarificationIntentProblem(
     case "check_condition":
       return party.some(({ id }) => id === intent.targetId && id !== intent.actor)
         ? undefined : `La opción «${label}» requiere un aliado.`;
+    case "search_body": {
+      if (combat.active || hero.leftIn || hero.escapedTo || !intent.bodyAction || !scene?.bodies.some(({ id }) => id === intent.npcId)) {
+        return `La opción «${label}» requiere un cuerpo presente que se pueda revisar fuera de combate.`;
+      }
+      if (intent.bodyAction === "take" && intent.clueId && !scene.props.some(({ clueId, holderId, transferable }) =>
+        clueId === intent.clueId && holderId === intent.npcId && transferable)) {
+        return `La opción «${label}» requiere un objeto recuperable del cuerpo.`;
+      }
+      return undefined;
+    }
     case "stay":
       return `Quedarse es una respuesta explícita a un viaje, no una opción de aclaración («${label}»).`;
     case "travel": {
@@ -829,7 +844,7 @@ function optionSignature(intent: TurnPlanIntent): string {
     intent.kind, intent.targetId, intent.npcId, intent.dialogueKind, intent.clueId, intent.offerId,
     intent.featureId, intent.transitionId, intent.checkId, intent.routeId, intent.exitId,
     intent.destinationId, intent.abilityId, intent.itemId, intent.helpedPlayerId, intent.zone,
-    intent.moveAction, intent.restKind, intent.stuntSource, intent.question,
+    intent.moveAction, intent.restKind, intent.stuntSource, intent.question, intent.bodyAction,
   ]);
 }
 

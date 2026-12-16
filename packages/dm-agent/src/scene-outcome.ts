@@ -178,10 +178,15 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       return cluePayoff(state, event, event.payload.clueId, privatePayoffs);
     }
     case "clue_handed_off": {
-      const { clueId, fromId, toId, open } = event.payload;
+      const { clueId, fromId, toId, open, recovered } = event.payload;
       const prop = world?.clues.get(clueId)?.definition.prop;
       if (!prop) return undefined;
       const giver = nameOf(fromId);
+      if (recovered) {
+        if (mode === "recall") return beat(`Recuerdan cuando ${nameOf(toId)} recuperó ${prop.name} del cuerpo de ${giver}`);
+        const confirmedResult = sentence(`${nameOf(toId)} recupera ${prop.name} del cuerpo de ${giver}`);
+        return beat(confirmedResult, { confirmedResult });
+      }
       if (mode === "recall") return beat(`Recuerdan cuando ${giver} le entregó ${prop.name} a ${nameOf(toId)}`);
       const confirmedResult = sentence(open
         ? `${giver} abre ${prop.name} y se lo entrega a ${nameOf(toId)}`

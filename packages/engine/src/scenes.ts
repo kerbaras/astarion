@@ -26,7 +26,7 @@ type ClockState = NonNullable<Scene["clocks"]>[number] & {
   progress: number; advancedBy?: Provenance; filledBy?: Provenance;
 };
 type NpcState = Kit["npcs"][number] & {
-  disposition: string; changedBy?: Provenance; utterances: Utterance[];
+  disposition: string; changedBy?: Provenance & { sceneId: string }; utterances: Utterance[];
   relocations?: (Provenance & { location: { kind: "party" } | { kind: "scene"; id: string } })[];
 };
 type Consequence = Kit["complications"][number] & { clockId: string; triggeredBy: Provenance };
@@ -165,6 +165,12 @@ export function npcInScene(world: SceneWorld, sessionId: string, sceneId: string
   const present = location?.kind === "party" || (location?.kind === "scene"
     ? location.id === sceneId : world.scenes.get(sceneId)?.definition.npcIds.includes(npcId));
   return present ? npc : undefined;
+}
+
+export function defeatedNpcInScene(world: SceneWorld, sessionId: string, sceneId: string, npcId: string) {
+  const npc = npcInScene(world, sessionId, sceneId, npcId);
+  return npc?.disposition === DEFEATED_DISPOSITION && npc.changedBy?.sessionId === sessionId
+    && npc.changedBy.sceneId === sceneId ? npc : undefined;
 }
 
 export function effectiveNpcWant(world: SceneWorld, sessionId: string, npc: NpcState): string {
@@ -455,15 +461,18 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       break;
     }
     case "clue_handed_off": {
-      const { clueId, playerId, fromId, toId, open } = event.payload;
+      const { clueId, playerId, fromId, toId, open, recovered } = event.payload;
       const prop = clueProp(world, sessionId, sceneId, clueId);
       const activeNpc = (id: string) => {
         const npc = npcInScene(world, sessionId, sceneId, id);
         return npc && npc.disposition !== DEFEATED_DISPOSITION;
       };
+      const validTransfer = recovered
+        ? !open && !session.combat && !session.escapePositions?.has(playerId) && !session.leftBehind?.has(playerId)
+          && toId === playerId && defeatedNpcInScene(world, sessionId, sceneId, fromId)
+        : (fromId === playerId || activeNpc(fromId)) && (state.party.has(toId) || activeNpc(toId));
       if (!prop?.transferable || prop.holderId !== fromId || fromId === toId || (open && (!prop.openable || prop.open))
-        || !state.party.has(playerId) || !(fromId === playerId || activeNpc(fromId))
-        || !(state.party.has(toId) || activeNpc(toId))) {
+        || !state.party.has(playerId) || !validTransfer) {
         throw new Error(`Invalid prop handoff for clue ${clueId}`);
       }
       (world.clues.get(clueId)!.handoffs ??= []).push({ ...provenance, fromId, toId, ...(open && { open }) });
@@ -477,7 +486,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       if (event.type === "npc_disposition_changed") {
         if (npc.disposition !== event.payload.disposition) scene.progressSeq = seq;
         npc.disposition = event.payload.disposition;
-        npc.changedBy = provenance;
+        npc.changedBy = { ...provenance, sceneId };
         if (npc.disposition === DEFEATED_DISPOSITION && npcLocation(npc, sessionId)?.kind === "party") {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "scene", id: sceneId } });
         }
