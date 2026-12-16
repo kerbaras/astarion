@@ -9,7 +9,7 @@ import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitFlight, explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
 import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
-import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
+import { builtinActionTools, combatTools, consumesCombatAction, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { guardNarration, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
@@ -773,9 +773,10 @@ export class DmAgent {
           || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
-        const obstacle = spentItem && !records.length
-          ? describeRejection(`Character '${playerSheet!.id}' has no '${spentItem}' left`, canon20?.combat, true)
-          : unresolved && toldRefusal(unresolved, managedHero);
+        const obstacle = unresolved ? toldRefusal(unresolved, managedHero)
+          : spentItem && !records.some(({ outcome }) => consumesCombatAction(outcome.kind))
+            ? describeRejection(`Character '${playerSheet!.id}' has no '${spentItem}' left`, canon20?.combat, true)
+            : undefined;
         const arrivals = new Set<number>();
         const lines = new Array<string | undefined>(records.length);
         for (const { text, record } of resolvedManeuvers) {
