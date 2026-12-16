@@ -12,6 +12,7 @@ import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engin
 import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
+import { resolveD20Tool } from "../src/d20.js";
 import { guardNarration } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
@@ -743,6 +744,91 @@ test("a managed combat turn waits for the current hero's action and advances onc
   const check = log.read().find((event) => event.type === "rule_resolved" && event.payload.action === "check");
   assert.equal(check?.type, "rule_resolved");
   assert.equal(result, `${(check.payload.outcome as { success: boolean }).success ? "Superás" : "No superás"} la prueba. Examinás a tu adversaria.`);
+});
+
+test("combat Ayuda uses the helper's action but leaves their move and resets next round", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "guerrero",
+    stats: { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: ["atletismo", "percibir", "supervivencia"], startingWeapon: "mandoble",
+  }, rngDice(() => assert.fail("Character creation does not roll")));
+  assert.equal(created.kind, "character_created");
+  const heroes = [
+    created.character, { ...created.character, id: "beto", name: "Beto" }, { ...created.character, id: "lena", name: "Lena" },
+  ];
+  for (const sheet of heroes) log.record({ type: "set_sheet", playerId: sheet.id, sheet }, context);
+  const queen = createMonster("E", { id: "queen", name: "Reina Druida" });
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    ...heroes.map(({ id, stats }) => ({ id, isPlayer: true, agi: stats.AGI })),
+    { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+  ] } }, context);
+  log.record({ type: "start_combat", order: [...heroes.map(({ id }) => id), queen.id]
+    .map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: heroes[0] } } }, context);
+
+  const check = (playerId: string, helpedBy: string) => call("request_check",
+    { playerId, helpedBy, stat: "FUE", dc: 12, reason: "empujar la roca" });
+  const next = () => call("next_turn", {});
+  const turn = async (playerId: string, text: string, ...replies: Reply[]) => {
+    const dm = new DmAgent(new Script([...replies, say("el combate continúa.")]), log, d20Campaign, context, d20Ruleset);
+    const results: (true | string)[] = [];
+    await dm.turn({ playerId, text, mode: "combate" }, (_call, result) => results.push(result.ok || result.error));
+    return results;
+  };
+  assert.deepEqual(await turn("ana", "Esquivo.", call("dodge", { actorId: "ana" }), next()), [true, true]);
+  assert.deepEqual(await turn("beto", "Empujo la roca con ayuda.", check("beto", "ana"), check("beto", "lena"), next()),
+    ["No le queda una acción para ayudar: ana", true, true]);
+  const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(combat.currentActor, "lena");
+  assert.equal(combat.actionsRemaining, 0);
+  assert.equal(combat.actionSpentHelping, true);
+  assert.equal(combat.movementUsed, false);
+  assert.deepEqual(await turn("lena", "Esquivo y me alejo.", call("dodge", { actorId: "lena" }),
+    call("combat_move", { actorId: "lena", action: "step", targetZone: "lejos" }), next(), next()),
+  ["No le quedan acciones en este turno", true, true, true]);
+  assert.deepEqual(await turn("ana", "Empujo la roca con Lena.", check("ana", "lena")), [true]);
+});
+
+test("a stun after combat Ayuda costs the helper an additional action", () => {
+  using log = queenAtRange();
+  const ana = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  const helper = { ...ana, id: "lena", name: "Lena" };
+  log.record({ type: "set_sheet", playerId: helper.id, sheet: helper }, context);
+  log.record({ type: "join_combat", id: helper.id, initiative: -2 }, context);
+  const run = (name: "request_check" | "next_turn" | "dodge", args: object = {}) => {
+    const events = log.read();
+    return resolveD20Tool(name, args, events, replay(events), d20Campaign, context.sessionId,
+      (command) => log.record(command, context));
+  };
+  const help = () => run("request_check", { playerId: "ana", helpedBy: helper.id, stat: "FUE", dc: 12, reason: "empujar la roca" });
+  const remaining = () => {
+    const { combat } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+    assert.equal(combat.currentActor, helper.id);
+    return combat.actionsRemaining;
+  };
+
+  assert.equal(help().event.type, "rule_resolved");
+  run("next_turn");
+  log.record({
+    type: "set_sheet", playerId: helper.id,
+    sheet: { ...helper, conditions: [{ kind: "aturdido", sourceId: "queen" }] },
+  }, context);
+  run("next_turn");
+  assert.equal(remaining(), 0);
+  assert.deepEqual(characterSheetSchema.parse(log.project().party.get(helper.id)?.sheet).conditions, []);
+  run("next_turn");
+  assert.throws(help, /No le queda una acción para ayudar/);
+  run("next_turn");
+  run("next_turn");
+  assert.equal(remaining(), 0);
+  assert.throws(() => run("dodge", { actorId: helper.id }), /No le quedan acciones/);
+  run("next_turn");
+  run("next_turn");
+  run("next_turn");
+  assert.equal(remaining(), 1);
 });
 
 test("an automatic downed turn narrates only the recorded death save and advances", async () => {
