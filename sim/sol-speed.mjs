@@ -8,7 +8,9 @@ import { replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { openai, openrouter } from "@astarion/dm-agent/providers";
+import { withActionIntentCheck } from "../packages/dm-agent/dist/src/model.js";
 import { createGameServer } from "../packages/dm-agent/dist/src/serve.js";
+import { estimate, rates } from "./sol-speed-cost.mjs";
 
 const fixture = JSON.parse(await readFile(new URL("sol-speed-fixture.json", import.meta.url), "utf8"));
 const variants = [
@@ -25,6 +27,7 @@ const variants = [
     [`direct-${version.replace(".", "")}-${effort}${tier === "default" ? "" : "-priority"}`, "direct", version, effort, tier, .75],
   ))),
 ];
+const matrixBudget = variants.reduce((total, option) => total + option[5], 0);
 
 function diceAnswer(roll, d20) {
   const terms = [...roll.matchAll(/(\d+)d(\d+)/g)];
@@ -34,17 +37,42 @@ function diceAnswer(roll, d20) {
   )).join(" ");
 }
 
-function rates(version, tier) {
-  if (version === "terra") return [1, .05, 5];
-  if (tier === "ultrafast") return version === "6.1" ? [12, .6, 60] : [6, .3, 30];
-  if (tier === "priority" || tier === "fast") return [4, .2, 20];
-  assert.ok(["default", "auto", null, undefined].includes(tier), `Unknown tier: ${tier}`);
-  return [2, .1, 10];
-}
-
-function estimate([input, cached, output], usage) {
-  const cachedTokens = usage.prompt_tokens_details?.cached_tokens ?? 0;
-  return ((usage.prompt_tokens - cachedTokens) * input + cachedTokens * cached + usage.completion_tokens * output) / 1e6;
+function directBrain(key, model, effort, serviceTier) {
+  return withActionIntentCheck({
+    async generate(system, messages, tools) {
+      const response = await fetch("https://api.openai.com/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(45_000),
+        body: JSON.stringify({
+          model, instructions: system, service_tier: serviceTier, reasoning: { effort }, max_output_tokens: 4096,
+          store: false, include: ["reasoning.encrypted_content"],
+          input: messages.flatMap((message) => {
+            if (message.role === "assistant") return message.reply.providerData;
+            if (message.role === "user") return [{ role: "user", content: message.text }];
+            return [{ type: "function_call_output", call_id: message.call.id, output: JSON.stringify(message.result) }];
+          }),
+          ...(tools.length && { tools: tools.map((tool) => ({ ...tool, type: "function", strict: false })) }),
+        }),
+      });
+      if (!response.ok) throw new Error(`OpenAI Responses: HTTP ${response.status}`);
+      const data = await response.json();
+      const output = data.output ?? [];
+      if (output.some((item) => item.type === "message" && item.content.some(({ type }) => type === "refusal"))) {
+        throw new Error("OpenAI Responses refused the request");
+      }
+      return {
+        providerData: output.map(({ id, ...item }) => item.type === "reasoning" ? { id, ...item } : item),
+        calls: output.filter(({ type }) => type === "function_call").map(({ call_id: id, name, arguments: raw }) => {
+          let args;
+          try { args = JSON.parse(raw); } catch { args = null; }
+          return { id, name, args };
+        }),
+        text: output.filter(({ type }) => type === "message").flatMap(({ content }) =>
+          content.filter(({ type }) => type === "output_text").map(({ text }) => text)).join(""),
+      };
+    },
+  });
 }
 
 async function run([id, provider, version, effort, tier, budget], out) {
@@ -54,13 +82,14 @@ async function run([id, provider, version, effort, tier, budget], out) {
   };
   const brain = provider === "router"
     ? openrouter(key("OPENROUTER_API_KEY"), `openai/gpt-${version}-sol`, effort)
-    : openai(key("OPENAI_API_KEY"), `gpt-${version}-sol`, effort);
+    : directBrain(key("OPENAI_API_KEY"), `gpt-${version}-sol`, effort, tier);
   const narrator = openai(key("OPENAI_API_KEY"), "gpt-6.1-terra", "low");
   const nativeFetch = globalThis.fetch;
   let active, stage, spend = 0, nesting = 0;
   // Benchmark-local instrumentation: preserve the application adapters and their tool/intent behavior.
   globalThis.fetch = async (url, init) => {
-    if (!String(url).endsWith("/chat/completions")) return nativeFetch(url, init);
+    const responses = String(url).endsWith("/v1/responses");
+    if (!responses && !String(url).endsWith("/chat/completions")) return nativeFetch(url, init);
     assert.ok(active && stage, "Unexpected provider request outside a measured resolution");
     const call = { stage, at: performance.now() - active.start };
     active.calls.push(call);
@@ -72,11 +101,11 @@ async function run([id, provider, version, effort, tier, budget], out) {
     call.tools = body.tools?.length ?? 0;
     if (isBrain && provider === "router" && tier !== "auto") {
       body.provider = { only: [tier === "ultrafast" ? "openai/ultrafast" : "openai"], allow_fallbacks: false };
-    } else if (isBrain && provider === "direct") {
-      body.service_tier = tier;
     }
     const price = rates(targetVersion, targetTier);
-    const reserve = (Buffer.byteLength(JSON.stringify(body)) * price[0] + body.max_completion_tokens * price[2]) / 1e6;
+    const budgetBody = responses && { ...body, input: body.input.map(({ encrypted_content, ...item }) => item) };
+    const reserve = (Buffer.byteLength(JSON.stringify(budgetBody || body)) * price[0] * 1.25
+      + (body.max_completion_tokens ?? body.max_output_tokens) * price[2]) / 1e6;
     if (spend + reserve > budget) {
       call.error = "budget guard";
       throw new Error(call.error);
@@ -90,8 +119,11 @@ async function run([id, provider, version, effort, tier, budget], out) {
       call.tier = data.service_tier ?? null;
       if (data.error) call.error = data.error.message;
       if (data.usage) {
-        call.usage = data.usage;
-        call.cost = data.usage.cost ?? estimate(rates(targetVersion, call.tier ?? targetTier), data.usage);
+        call.usage = responses ? {
+          prompt_tokens: data.usage.input_tokens, prompt_tokens_details: data.usage.input_tokens_details,
+          completion_tokens: data.usage.output_tokens, completion_tokens_details: data.usage.output_tokens_details,
+        } : data.usage;
+        call.cost = data.usage.cost ?? estimate(rates(targetVersion, call.tier ?? targetTier), call.usage);
         spend += call.cost;
       }
       return new Response(JSON.stringify(data), { status: response.status, headers: response.headers });
@@ -241,13 +273,17 @@ if (variant === "--fixture-check") {
   for (const player of fixture.players) assert.match(player.improvise, new RegExp(player.movePattern, "iu"));
   assert.equal(diceAnswer("1d20 + 3 (INT)", 18), "/tirar 18");
   assert.equal(diceAnswer("2d6 + 1", 18), "/tirar 4 4");
-  assert.ok(variants.reduce((total, option) => total + option[5], 0) <= 15);
+  assert.equal(estimate(rates("6.2", "fast"), {
+    prompt_tokens: 3000, prompt_tokens_details: { cached_tokens: 1000, cache_write_tokens: 1000 },
+    completion_tokens: 100,
+  }), .0112);
+  assert.ok(matrixBudget <= 15);
   console.log(`Fixture: ${fixture.players.length} players, ${fixture.turnCap} turns, ${variants.length} variants`);
 } else {
-  assert.ok(out, "Usage: node sim/sol-speed.mjs <all|variant> <output-directory>");
+  assert.ok(out, "Usage: node sim/sol-speed.mjs <all|router|direct|variant> <output-directory>");
   await mkdir(out, { recursive: true, mode: 0o700 });
-  if (variant === "all") {
-    const queue = [...variants];
+  if (["all", "router", "direct"].includes(variant)) {
+    const queue = variants.filter(([, provider]) => variant === "all" || variant === provider);
     const jobs = Number(process.env.ASTARION_BENCH_JOBS ?? 3);
     assert.ok(Number.isInteger(jobs) && jobs > 0);
     const failures = [];
@@ -266,6 +302,8 @@ if (variant === "--fixture-check") {
   } else {
     const option = variants.find(([id]) => id === variant);
     assert.ok(option, `Unknown variant: ${variant}`);
-    await run(option, out);
+    const budget = Number(process.env.ASTARION_BENCH_VARIANT_BUDGET ?? option[5]);
+    assert.ok(Number.isFinite(budget) && budget > 0 && budget <= 15);
+    await run([...option.slice(0, -1), budget], out);
   }
 }
