@@ -26,6 +26,9 @@ test("naming an arriving NPC last does not authorize a shared departure", () => 
   const arrival = { npcId: "queen", path: ["ruin", "river"] };
   for (const draft of [
     "el grupo y [[queen]] salen de [[ruin]].",
+    "tras unos instantes, el grupo y [[queen]] salen de [[ruin]].",
+    "tras unos instantes, el grupo junto a [[queen]] parte de [[ruin]].",
+    "el grupo, acompañado por [[queen]] parte de [[ruin]].",
     "[[hero_1]], [[hero_2]] y [[queen]] abandonan [[ruin]].",
     "[[queen]] salen de [[ruin]].",
   ]) {
@@ -34,6 +37,17 @@ test("naming an arriving NPC last does not authorize a shared departure", () => 
   assert.deepEqual(checkTravelNarration(
     "entonces [[queen]] sale de [[ruin]].", locations, [], "river", arrival,
   ), { valid: true, covered: new Set() });
+});
+
+test("introductory prose does not hide the subject of a confirmed NPC departure", () => {
+  const arrival = { npcId: "queen", path: ["ruin", "river"] };
+  for (const draft of [
+    "tras unos instantes, [[queen]] parte de [[ruin]] y llega a [[river]].",
+    "por fin [[queen]] parte de [[ruin]] y llega a [[river]].",
+    "mientras el grupo espera, [[queen]] parte de [[ruin]].",
+  ]) {
+    assert.deepEqual(checkTravelNarration(draft, locations, [], "river", arrival), { valid: true, covered: new Set() }, draft);
+  }
 });
 
 test("travel claims must use the recorded origin and destination", () => {
