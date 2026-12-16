@@ -4,16 +4,18 @@ import { ARMORS, CONSUMABLES, JOBS, JOB_SKILLS, SKILL_LABELS, WEAPONS } from "@a
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { explorationContext } from "./exploration.js";
+import { tableKnowledge } from "./table-knowledge.js";
 import { routeNeed } from "./turn-plan.js";
 
 export function playerScene(state: Projection, sessionId: string, playerId: string, campaign?: CampaignPackage) {
   const scene = projectScene(state, sessionId);
   if (scene) {
+    const { authoredText } = tableKnowledge(state, sessionId, [playerId]);
     return {
       name: scene.name,
-      frame: scene.sensoryFrame,
+      frame: scene.sensoryFrame === undefined ? undefined : authoredText(scene.sensoryFrame),
       clues: [...scene.clues.values()].filter(({ discoveries }) =>
-        discoveries.some(({ recipients }) => recipients.includes(playerId))).map(({ fact }) => fact),
+        discoveries.some(({ recipients }) => recipients.includes(playerId))).map(({ fact }) => authoredText(fact)),
       options: [...new Set(scene.reachableExits.flatMap((route) => {
         const destination = !routeNeed(state, sessionId, route) && state.sceneWorld?.scenes.get(route.to);
         return destination ? [`Ir a ${destination.definition.name}`] : [];

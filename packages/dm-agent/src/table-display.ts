@@ -160,14 +160,15 @@ function fleeLines({ check, retaliation, actorId, carryId }: FleeOutcome, name: 
   return lines;
 }
 
-export function tableRollResults(events: readonly CanonEvent[], after: number, sessionId: string, { party, combat }: Table) {
+export function tableRollResults(events: readonly CanonEvent[], after: number, sessionId: string, { party, combat }: Table,
+  npcNameForText?: (id: string, name: string) => string) {
   const names = new Map([...party, ...combat.monsters].map(({ id, name }) => [id, name]));
   return events.flatMap((event) => {
     if (event.sessionId !== sessionId || (event.type !== "rule_resolved" && event.type !== "combat_fled")) return [];
     const outcome = event.payload.outcome as D20Outcome | StakesCheckOutcome | FleeOutcome;
     if (outcome.kind === "initiative_rolled") {
       for (const { id, monster } of initiativeProposalSchema.parse({ kind: "roll_initiative", ...event.payload.args }).combatants) {
-        if (monster) names.set(id, monster.name);
+        if (monster) names.set(id, npcNameForText?.(id, monster.name) ?? monster.name);
       }
     }
     if (event.seq <= after) return [];

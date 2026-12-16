@@ -1927,7 +1927,7 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   const facts = outcome.beats.map(({ fact }) => fact).join(" ");
   assert.equal(outcome.invitation?.choices.includes("Hablar con Sereno"), false);
   assert.match(facts, /Ana gana 25 XP/);
-  assert.match(facts, /Sereno queda fuera de combate/);
+  assert.match(facts, /Centinela queda fuera de combate/);
   assert.match(facts, /El combate termina: el grupo vence/);
 
   const search = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "search" }, "Reviso el cuerpo");
@@ -2355,7 +2355,10 @@ test("an NPC's repeated known answer confirms the canonical fact directly withou
 
 test("examining the same feature does not rediscover its unchanged options", async (t) => {
   const kit = sluiceKit();
-  kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.transitions!.push({
+  const yard = kit.kit.topologies[0].scenes[0];
+  const lantern = yard.features.find(({ id }) => id === "lantern")!;
+  yard.features = [lantern, ...yard.features.filter((feature) => feature !== lantern)];
+  lantern.transitions!.push({
     id: "dim", from: "lit", to: "unlit", action: "Apagar el farol",
   });
   const { store, ctx, state, play } = combatTable(t, 12, kit);
@@ -2367,7 +2370,7 @@ test("examining the same feature does not rediscover its unchanged options", asy
   assert.match(first.text, /Ahora pueden: Encender el farol/);
   const repeat = await narrate(inspect(), first.motifIds);
   assert.doesNotMatch(repeat.text, /Encender el farol/i);
-  const invited = await narrate(play("bea", { kind: "support", supportAction: "watch" }));
+  const invited = await narrate(play("bea", { kind: "scene_question" }, "¿Qué puedo hacer?"));
   assert.match(invited.text, /Encender el farol/i);
   assert.doesNotMatch((await narrate(inspect(), invited.motifIds)).text, /Encender el farol/i);
   await narrate(play("bea", { kind: "interact", featureId: "lantern", transitionId: "light" }));
@@ -2536,7 +2539,7 @@ test("fear explains the blocked approach and the declared carry that depended on
   assert.equal(store.read().some(({ type }) => type === "combat_fled"), false);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
   assert.deepEqual(outcome.beats.map(({ requiredText }) => requiredText), [
-    "el miedo hacia Sereno le impide acercarse a Bea",
+    "el miedo hacia centinela le impide acercarse a Bea",
     "no puede cargar a Bea para huir sin llegar antes a su zona",
   ]);
 });
@@ -3287,7 +3290,7 @@ test("a hosted runtime 2 combat turn that times out hands the turn on and narrat
   const { narration } = await hostedFight(t, { timeoutMs: 300, idle: 1 });
   const timedOut = narration.indexOf("Se agotó el tiempo de este turno.");
   assert.ok(timedOut > 0);
-  assert.match(narration[timedOut + 1], /Sereno usa Golpe contra/);
+  assert.match(narration[timedOut + 1], /Centinela usa Golpe contra/);
 });
 
 test("new hosted games default to runtime 2 on the canon-demo kit with a fresh seed; legacy checkpoints still restore", async (t) => {
@@ -3391,7 +3394,7 @@ test("an unmatched NPC question is left open without stock dialogue or an unrela
   assert.deepEqual(reply.payload.disclosures, []);
   const [beat] = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] }).beats;
   assert.equal(beat.quote, undefined);
-  assert.match(beat.fact, /Sereno deja la pregunta sin respuesta/i);
+  assert.match(beat.fact, /Centinela deja la pregunta sin respuesta/i);
   assert.equal(beat.price, undefined);
 
   play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" }, "Sereno, ¿qué te preocupa?");

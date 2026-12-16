@@ -1,0 +1,116 @@
+import type { Projection } from "@astarion/engine";
+import { parseAdventurePackage } from "@astarion/package-schema";
+
+type Npc = { name: string; archetype: string };
+
+function npcRole({ name, archetype }: Npc) {
+  return name.split(", ")[1]?.toLowerCase() ?? archetype.toLowerCase();
+}
+
+function nameForms(name: string) {
+  return [...new Set([name, name.split(", ")[0]])];
+}
+
+const phrase = (text: string) => new RegExp(
+  `(?<![\\p{L}\\p{N}])${text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}])`, "giu",
+);
+export const mentionsTableTerm = (text: string, term: string) => phrase(term).test(text);
+
+export function tableTermPattern(terms: readonly string[]) {
+  return new RegExp([...terms].sort((a, b) => b.length - a.length).map((term) => phrase(term).source).join("|"), "giu");
+}
+
+export const hiddenFeature = ({ state }: { state: string }) =>
+  /^(?:ocult[oa]s?|hidden|undiscovered|sin_descubrir)$/iu.test(state);
+
+export function tableKnowledge(state: Projection, sessionId: string, audience = [...state.party.keys()]) {
+  const world = state.sceneWorld;
+  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
+  const npcs = new Map([...(campaign?.schemaVersion === 2 ? campaign.kit.npcs.map((npc) => [npc.id, npc] as const) : []),
+    ...world?.npcs ?? []]);
+  const publicFacts: string[] = [];
+  const coversTable = (recipients: readonly string[]) => audience.every((id) => recipients.includes(id));
+  const known = new Set<string>();
+  for (const [id, npc] of world?.npcs ?? []) {
+    for (const line of npc.utterances) {
+      if (line.sessionId !== sessionId || !coversTable(line.recipients)
+        || (line.response?.kind === "refusal" && line.response.reason === "unknown")) continue;
+      known.add(id);
+      publicFacts.push(line.gist);
+    }
+  }
+  const publicClues = new Set<string>();
+  const disclosedFeatures = new Map<string, Set<string>>();
+  for (const [id, clue] of world?.clues ?? []) {
+    const recipients = clue.discoveries.filter((entry) => entry.sessionId === sessionId).flatMap((entry) => entry.recipients);
+    if (!recipients.length || !coversTable(recipients)) continue;
+    publicClues.add(id);
+    publicFacts.push(clue.definition.fact);
+    for (const discovery of clue.definition.discoveries) {
+      if (discovery.topologyId !== world?.topology.id || !("featureId" in discovery)) continue;
+      const features = disclosedFeatures.get(discovery.sceneId) ?? new Set<string>();
+      features.add(discovery.featureId);
+      disclosedFeatures.set(discovery.sceneId, features);
+    }
+  }
+  for (const [id, npc] of npcs) {
+    if (publicFacts.some((fact) => nameForms(npc.name).some((name) => phrase(name).test(fact)))) known.add(id);
+  }
+  const unnamed = [...npcs].filter(([id]) => !known.has(id)).map(([, npc]) => npc);
+  const heroNames = new Set([...state.party.values()].map(({ sheet }) => String(sheet.name).toLowerCase()));
+  const isHeroName = (name: string) => heroNames.has(name.toLowerCase());
+  const unnamedForms = unnamed.flatMap((npc) => nameForms(npc.name).map((name) => [name, npcRole(npc)] as const));
+  const hiddenTerms = new Set<string>();
+  for (const [sceneId, scene] of world?.scenes ?? []) {
+    const undisclosed = (feature: { id: string; state: string }) =>
+      hiddenFeature(feature) && !disclosedFeatures.get(sceneId)?.has(feature.id);
+    for (const feature of scene.features.values()) {
+      if (!undisclosed(feature)) continue;
+      hiddenTerms.add(feature.name);
+      hiddenTerms.add(feature.name.split(/\s+/u)[0]);
+    }
+    for (const { reason, target } of scene.definition.checks ?? []) {
+      const feature = target.type === "feature" && scene.features.get(target.featureId);
+      if ((feature && undisclosed(feature))
+        || (target.type === "clue" && !publicClues.has(target.clueId))) hiddenTerms.add(reason);
+    }
+  }
+  const replacements = [
+    ...unnamedForms,
+    ...[...hiddenTerms].map((term) => [term, "ese detalle"] as const),
+  ];
+  const byTerm = new Map(replacements.map(([from, to]) => [from.toLowerCase(), to]));
+  const authoredTerms = [...byTerm.keys()];
+  const authoredPattern = tableTermPattern(authoredTerms);
+  const attributedPattern = tableTermPattern([...authoredTerms, ...heroNames]);
+  const redact = (text: string, pattern: RegExp, preserveHeroes: boolean) => authoredTerms.length ? text.replace(pattern, (match, offset: number) => {
+    if (preserveHeroes && isHeroName(match)) return match;
+    const replacement = byTerm.get(match.toLowerCase());
+    if (!replacement) return match;
+    return offset === 0 && /^[\p{Lu}]/u.test(match)
+      ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
+  }) : text;
+  const authoredText = (text: string) => redact(text, authoredPattern, false);
+  const visibleText = (text: string) => redact(text, attributedPattern, true);
+  return {
+    knowsName: (id: string) => known.has(id),
+    mentionsName: (id: string, text: string) => {
+      const npc = npcs.get(id);
+      return npc && nameForms(npc.name).some((name) => mentionsTableTerm(text, name));
+    },
+    npcLabel: (id: string) => {
+      const npc = npcs.get(id);
+      return npc ? known.has(id) ? npc.name : npcRole(npc) : undefined;
+    },
+    npcNameForText: (id: string, name: string) => {
+      const npc = npcs.get(id);
+      return npc && !known.has(id) && isHeroName(name) ? npcRole(npc) : name;
+    },
+    withheldNames: unnamedForms.map(([name]) => name),
+    hiddenTerms: [...hiddenTerms],
+    publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))
+      ? "examinar el lugar" : authoredText(label),
+    authoredText,
+    visibleText,
+  };
+}

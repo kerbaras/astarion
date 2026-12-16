@@ -122,7 +122,7 @@
             "x": 0,
             "y": -8,
             "question": "¿Cómo cruzan el umbral de la Bóveda de Raíces hacia la cámara del portal?",
-            "sensoryFrame": "Raíces negras abrazan el arco de piedra del calabozo del sur. En el suelo del umbral una baldosa apenas desnivelada brilla junto a la reja de hierro que guarda la bajada.",
+            "sensoryFrame": "Raíces negras abrazan el arco de piedra del calabozo del sur. Por los barrotes húmedos de la reja se cuela una bocanada de aire frío.",
             "npcIds": ["vigia", "herbalista"],
             "features": [
               {
@@ -239,8 +239,8 @@
             "regionId": "southern_dungeon",
             "x": 0,
             "y": -12,
-            "question": "¿Enfrentan a la Reina Druida, negocian una tregua o invierten el sello del portal?",
-            "sensoryFrame": "En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida. La Reina Druida vigila las runas del suelo mientras la brecha tironea del aire frío.",
+            "question": "¿Qué hacen ante el arco de raíces?",
+            "sensoryFrame": "En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida. Una druida vigila las runas del suelo mientras la brecha tironea del aire frío.",
             "npcIds": ["queen", "herbalista"],
             "features": [
               {
@@ -267,7 +267,7 @@
             "pressureMoves": [
               { "id": "chispa_runa", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "La runa partida chisporrotea y levanta una ráfaga helada que apaga las chispas." },
               { "id": "pulso_arco", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El arco de raíces late más rápido y agrieta la piedra húmeda del borde." },
-              { "id": "escarcha_suelo", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "Una capa de escarcha trepa por las botas mientras la Reina exige una respuesta ya." }
+              { "id": "escarcha_suelo", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "Una capa de escarcha trepa por las botas mientras la druida exige una respuesta ya." }
             ],
             "checks": [
               {
@@ -402,8 +402,8 @@
             "regionId": "southern_dungeon",
             "x": 0,
             "y": -8,
-            "question": "¿Usan la prueba del mensajero con Mireya o desactivan la baldosa anegada?",
-            "sensoryFrame": "Un hilo de agua se cuela bajo el arco de raíces del calabozo del sur. La baldosa del umbral tiembla con cada goteo y la vigía escucha con la mano sobre la campana.",
+            "question": "¿Qué hacen en el umbral?",
+            "sensoryFrame": "Un hilo de agua se cuela bajo el arco de raíces del calabozo del sur. Del otro lado de la reja gotea la piedra; la vigía escucha con la mano sobre la campana.",
             "npcIds": ["vigia", "mensajero"],
             "features": [
               {
@@ -442,7 +442,7 @@
               { "id": "ecos_agua", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "El chapoteo rebota por la galería inundada y avisa hacia el fondo del calabozo." },
               { "id": "linterna_druida", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un reflejo pálido tiembla en el agua detrás de la reja; la guardia viene revisando el umbral." },
               { "id": "cuerno_galerias", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un cuerno corto resuena en la galería baja y las raíces del arco se cierran un palmo." },
-              { "id": "remolino_losa", "kind": "cue", "cue": "El agua gira sobre la baldosa del umbral y tapa por un instante la junta de piedra." }
+              { "id": "remolino_losa", "kind": "cue", "cue": "El agua gira sobre el umbral y se arremolina contra la piedra." }
             ],
             "checks": [
               {
@@ -474,8 +474,8 @@
             "regionId": "southern_dungeon",
             "x": 0,
             "y": -12,
-            "question": "¿Ayudan a la Reina Druida a contener la brecha, rescatan a Tomás o la enfrentan?",
-            "sensoryFrame": "El agua helada lame el borde del círculo de runas en el fondo del calabozo del sur. La Reina Druida sostiene el arco de raíces con esfuerzo mientras Tomás observa desde un pilar caído.",
+            "question": "¿Qué hacen ante el arco de raíces?",
+            "sensoryFrame": "El agua helada lame el círculo de runas. Una druida sostiene el arco de raíces con esfuerzo; un rastreador empapado observa desde un pilar caído.",
             "npcIds": ["queen", "rastreador"],
             "features": [
               {
@@ -501,7 +501,7 @@
             "pressureAfterTurns": 2,
             "pressureMoves": [
               { "id": "vapor_helado", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El agua que toca las runas hierve en vapor helado y oscurece el círculo." },
-              { "id": "temblor_pilar", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El pilar caído donde se afirma Tomás cruje bajo el tirón de la brecha." },
+              { "id": "temblor_pilar", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El pilar caído donde se afirma el rastreador cruje bajo el tirón de la brecha." },
               { "id": "zumbido_brecha", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El zumbido del portal tapa las voces y obliga a decidir antes de que ceda el sello." }
             ],
             "checks": [
@@ -548,7 +548,7 @@
           { "id": "forzar_paso_crecida", "from": "crossroads", "to": "boveda_de_raices", "method": "combat", "npcId": "herbalista", "requires": [] },
           { "id": "volver_encrucijada_alta", "from": "boveda_de_raices", "to": "crossroads", "method": "travel", "requires": [] },
           { "id": "asalto_boveda_inundada", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "combat", "npcId": "vigia", "requires": [] },
-          { "id": "entregar_sello_mensajero", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "social", "npcId": "vigia", "offerId": "salvoconducto_contencion", "requires": [], "crossing": "Avanzan por el borde firme de la baldosa anegada. El goteo se hace más hondo en la bajada, pero arriba la campana no suena." },
+          { "id": "entregar_sello_mensajero", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "social", "npcId": "vigia", "offerId": "salvoconducto_contencion", "requires": [], "crossing": "Avanzan por el borde firme del umbral anegado. El goteo se hace más hondo en la bajada, pero arriba la campana no suena." },
           { "id": "descifrar_baldosa_inundada", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "investigation", "clueId": "mecanismo_baldosa", "requires": [] },
           { "id": "colarse_por_reja", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "stealth", "featureId": "reja_boveda", "requires": [] },
           { "id": "arrastre_de_corriente", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "fail_forward", "requires": [] },
@@ -746,12 +746,12 @@
       }
     ],
     "complications": [
-      { "id": "patrulla_al_umbral", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "Suena la campana del sendero: Mireya cierra la cadena y exige explicaciones antes de dejar pasar." },
-      { "id": "reina_en_el_umbral", "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "cue": "La voz grave de la Reina Druida resuena desde el fondo del arco exigiendo quién forzó la Bóveda." },
+      { "id": "patrulla_al_umbral", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "Suena la campana del sendero: la vigía cierra la cadena y exige explicaciones antes de dejar pasar." },
+      { "id": "reina_en_el_umbral", "topologyId": "compuerta_seca", "sceneId": "boveda_de_raices", "cue": "La voz grave de la soberana del calabozo del sur resuena desde el fondo del arco exigiendo quién forzó la Bóveda." },
       { "id": "oleada_del_portal", "topologyId": "compuerta_seca", "sceneId": "camara_del_portal", "cue": "Una ráfaga helada brota del Portal del Sur y agita las raíces alrededor de las runas." },
       { "id": "niebla_de_esporas", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "Esporas pálidas bajan de los troncos y acortan la vista hasta la cadena." },
       { "id": "cadena_tensa", "topologyId": "compuerta_seca", "sceneId": "crossroads", "cue": "La cadena de hierro vibra con un tirón seco: alguien bajó hacia la Bóveda hace minutos." },
-      { "id": "paso_cortado_por_agua", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "El agua tapa el sendero bajo; solo quedan la pasarela alta o convencer a Lucho de mostrar su atajo." },
+      { "id": "paso_cortado_por_agua", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "El agua tapa el sendero bajo; solo quedan la pasarela alta o convencer al mensajero de mostrar su atajo." },
       { "id": "reina_en_boveda_inundada", "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "cue": "Dos exploradores druidas asoman tras la reja con lanzas bajas, todavía dispuestos a hablar si nadie ataca." },
       { "id": "colapso_de_la_brecha", "topologyId": "compuerta_inundada", "sceneId": "camara_del_portal", "cue": "El arco chispea y parte una losa del borde; el cierre de la brecha ya no admite demoras." },
       { "id": "tronco_atravesado", "topologyId": "compuerta_inundada", "sceneId": "crossroads", "cue": "Un tronco caído atasca el desagüe lateral y empuja el agua hacia los escalones." },
