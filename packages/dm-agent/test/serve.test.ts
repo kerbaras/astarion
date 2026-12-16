@@ -604,6 +604,60 @@ test("Peace seed 43: the introduced vigía answers Jaz in the next shared round 
     [{ name: "declare_fact", seq: 10 }]);
 });
 
+test("pacifist-rp: a successful Persuasion check gets a concrete answer from Reina Druida", async (t) => {
+  const question = "Reina, decime qué pequeño acto de bondad podría aliviar tu corazón";
+  const stalled = "[[hero_1]] logra ganarse la confianza de [[queen]], aunque todavía no se confirmó qué gesto le daría paz. [[hero_2]] escucha.";
+  const answer = "[[queen]] le responde a [[hero_1]]: «dejá que el bosque se recupere; pediles a los demás que no corten ramas vivas». [[hero_2]] escucha.";
+  const arrival = "[[hero_1]] y [[hero_2]] llegan a [[southern_dungeon]] y ven a [[queen]].";
+  const { create, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const prompt = messages[0];
+      assert.equal(prompt.role, "user");
+      if (prompt.role !== "user") throw new Error("Expected the round input");
+      const { canon } = JSON.parse(prompt.text);
+      if (canon.here === "crossroads") {
+        if (messages.some(({ role }) => role === "tool")) return { text: arrival };
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      if (messages.some(({ role }) => role === "tool")) return { text: stalled };
+      return { calls: [{ id: "persuasion", name: "request_check", args: {
+        playerId: "hero_1", skill: "persuadir", dc: 12, reason: "Lograr que la Reina Druida diga qué gesto le daría paz",
+      } }] };
+    },
+    narrator: {
+      async generate(system, messages) {
+        const context = JSON.stringify(messages);
+        if (!context.includes(question)) return { text: arrival };
+        const check = JSON.parse((messages[0] as { text: string }).text)
+          .find(({ tool }: { tool?: string }) => tool === "request_check")?.result.event?.payload.outcome;
+        if (check?.success && system.includes("prueba social exitosa")) return { text: answer };
+        return { text: stalled };
+      },
+    },
+  }, 2_000, undefined, false, undefined, 8);
+  const game = await create(2);
+  const sofi = await game.join("Sofi", "sanador", 201, "femenino");
+  const mateo = await game.join("Mateo", "mago");
+  await game.act(1, "Voy al calabozo por el sendero al sur.", sofi.token);
+  await game.act(1, "La acompaño.", mateo.token);
+  const arrived = await poll(game.state, ({ turn }) => turn === 2);
+  assert.equal(arrived.locationId, "southern_dungeon");
+
+  await game.act(2, question, sofi.token);
+  await game.act(2, "Me quedo escuchando, sin interrumpir.", mateo.token);
+  const resolved = await poll(() => game.state(arrived.cursor), ({ turn }) => turn === 3);
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`));
+  t.after(() => log.close());
+  const checks = log.read().flatMap(event => event.type === "rule_resolved" && event.payload.action === "check"
+    ? [event.payload.outcome as { skill: string; dc: number; total: number; success: boolean }] : []);
+  assert.deepEqual(checks.map(({ skill, dc, total, success }) => ({ skill, dc, total, success })),
+    [{ skill: "persuadir", dc: 12, total: 17, success: true }]);
+  assert.match(resolved.narration.find(({ kind }: { kind: string }) => kind === "dm").text,
+    /Reina Druida le responde a Sofi: «dejá que el bosque se recupere; pediles a los demás que no corten ramas vivas»/i);
+  assert.equal(resolved.combat.active, false);
+  assert.deepEqual(resolved.factions, arrived.factions);
+});
+
 test("a shared round resolves every submitted action before committing initiative", async (t) => {
   const roundInputs: unknown[] = [];
   const { create, audit } = await setup(t, {
