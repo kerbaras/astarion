@@ -85,7 +85,7 @@ export async function playTable(
   };
   try {
     const tableGame = game = new MultiplayerGame(models.dm, sessionId, options.path, (entry) => {
-      if (entry.event === "turn_error") {
+      if (entry.event === "turn_error" && entry.recovered !== true) {
         issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
       } else if (entry.event === "narration_fallback") {
         narrationFallbacks++;

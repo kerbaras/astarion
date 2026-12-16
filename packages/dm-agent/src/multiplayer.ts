@@ -19,7 +19,7 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { heldDepartures, pendingClarification, planTurn } from "./turn-plan.js";
+import { heldDepartures, pendingClarification, planTurn, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
@@ -106,6 +106,7 @@ type Journal = {
   /** Saved with the outcome narration, so a turn resumed after a crash never narrates the same beat again. */
   outcomeNarrated?: true;
   plan?: TurnPlan;
+  plannerFallback?: true;
   planResults?: IntentResult[];
   suspendedRollId?: string;
 };
@@ -876,15 +877,17 @@ export class MultiplayerGame {
           const open = openAction(afterState, playerId);
           return open && !openRoll(afterState, playerId) ? [{ actionId: open.actionId, playerId }] : [];
         });
-        this.#settle(toSettle, (actionId) => ({ type: "resolve_action", actionId }));
+        this.#settle(toSettle, (actionId) => journal.plannerFallback
+          ? { type: "reject_action", actionId, reason: "turn_advanced" }
+          : { type: "resolve_action", actionId });
       }
       journal.stage = "committed";
       journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
       this.#save();
       this.audit({ event: "turn_stage", gameId: this.id, turn: this.#turn, stage: journal.stage });
       this.#closeTurn();
-    }, () => {
-      this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
+    }, (error: unknown) => {
+      this.#auditTurnError(error);
       // After recorded results, retry resumes from canon: only accepted actions without a terminal record run again.
       this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq
         || this.#entries.length !== startCursor || journal.entries.length > 0;
@@ -893,6 +896,17 @@ export class MultiplayerGame {
         : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
       this.#phase = "retryable";
       this.#publishRecaps(journal);
+    });
+  }
+
+  #auditTurnError(error: unknown, recovered = false) {
+    this.audit({
+      event: "turn_error",
+      gameId: this.id,
+      turn: this.#turn,
+      error: error instanceof Error ? error.message : String(error),
+      ...(error instanceof TurnPlanRejectedError && { rejections: error.rejections }),
+      ...(recovered && { recovered }),
     });
   }
 
@@ -1032,6 +1046,7 @@ export class MultiplayerGame {
     const events = this.#store.read();
     const narration = await narrateTurnOutcome(this.#model, {
       state: replay(events), events, sessionId: this.id, execution, delivered: this.#delivered(),
+      plannerFallback: journal.plannerFallback,
     });
     if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn });
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds);
@@ -1159,17 +1174,24 @@ export class MultiplayerGame {
     let plan = journal.plan;
     if (!plan) {
       const previous = this.#previousTurn();
-      plan = await planTurn(this.#model, {
-        runId: this.id,
-        turn: this.#turn,
-        sessionId: this.id,
-        state,
-        events,
-        inputs,
-        mustAdvance,
-        heldDepartures: previous?.plan ? heldDepartures(previous.plan, previous.planResults ?? []) : [],
-        clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
-      });
+      try {
+        plan = await planTurn(this.#model, {
+          runId: this.id,
+          turn: this.#turn,
+          sessionId: this.id,
+          state,
+          events,
+          inputs,
+          mustAdvance,
+          heldDepartures: previous?.plan ? heldDepartures(previous.plan, previous.planResults ?? []) : [],
+          clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
+        });
+      } catch (error) {
+        if (!(error instanceof TurnPlanRejectedError)) throw error;
+        this.#auditTurnError(error, true);
+        journal.plannerFallback = true;
+        plan = { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [] };
+      }
     }
     if (journal.inboxInputs?.length) {
       const { consumedInputIds, decision } = plan;

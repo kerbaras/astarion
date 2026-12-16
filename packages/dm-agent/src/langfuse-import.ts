@@ -14,7 +14,7 @@ const auditEntry = z.discriminatedUnion("event", [
   entry.extend({ event: z.literal("action"), playerId: z.string(), text: z.string() }),
   entry.extend({ event: z.literal("tool"), name: z.string(), ok: z.boolean(), seq: z.int().optional() }),
   entry.extend({ event: z.literal("narration"), kind: z.enum(["dm", "table"]), text: z.string(), seq: z.int().optional() }),
-  entry.extend({ event: z.literal("turn_error") }),
+  entry.extend({ event: z.literal("turn_error"), recovered: z.boolean().optional() }),
 ]);
 
 type AuditTurn = {
@@ -72,7 +72,7 @@ function auditTraces(log: string, gameId: string, canon: ReadonlyMap<number, str
     trace.end = Math.max(trace.end, at);
     if (event.event === "action") actions.push({ playerId: event.playerId, text: event.text, at: timestamp });
     if (event.event === "narration") narration.push({ kind: event.kind, playerId, text: event.text, at: timestamp, seq: event.seq });
-    if (event.event === "turn_error") trace.failed = true;
+    if (event.event === "turn_error" && !event.recovered) trace.failed = true;
     if (event.event === "tool") {
       trace.observations.push({
         kind: "tool", name: event.name, callId: `audit-tool-${trace.observations.length + 1}`,

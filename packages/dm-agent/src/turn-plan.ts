@@ -266,6 +266,7 @@ Reglas estrictas:
 - combat.movementSpent indica que currentActor ya usó el movimiento de su turno de iniciativa. Si insiste en moverse, registrá lo que pidió para que el motor le explique el límite; no inventes una acción ni descartes otra acción independiente que sí declaró.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource para la maniobra improvisada. Asigná la transición al héroe que declara hacer la maniobra concreta; una intención general de ayudar o lograr el mismo objetivo no equivale a esa maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
+- Si varios héroes declaran hacer por su cuenta la misma maniobra directa disponible sin prueba, conservá los intentos kind:"interact" con el mismo transitionId explícito. El motor aplica el cambio una sola vez; no inventes otro paso ni una aclaración.
 - Ambigüedad genuina: usá clarification SOLO cuando una declaración tenga 2-4 lecturas distintas y TODAS sean ejecutables ahora mismo en canon. Cada entrada de options lleva { label, intent } con un intent distinto y ejecutable para ese seat (PNJ presente y no derrotado, transición cuyo from coincida con feature.state, prueba disponible, salida con open:true, objetivo existente). Si solo una lectura es ejecutable ahora (p. ej. una compuerta trabada solo admite calzar el pasador, no levantarla), ejecutala directamente sin preguntar. No inventes alternativas que el jugador no mencionó, ni pidas aclaración para un seat que ya viaja a otra escena en este turno. La mesa lee question y los label textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones e inspecciones independientes y claras del turno, incluso de otros seats y otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
 - Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
 
@@ -368,6 +369,7 @@ export function buildPlanContext(
   const world = state.sceneWorld;
   const session = state.sessions.get(sessionId);
   const combat = session?.combat;
+  const checks = scene ? world?.scenes.get(scene.id)?.definition.checks ?? [] : [];
   const sheets = projectCharacterSheets(state);
   const seatSet = new Set(inputs.map(({ seat }) => seat));
 
@@ -405,9 +407,12 @@ export function buildPlanContext(
       name: feature.name,
       state: feature.state,
       transitions: (feature.transitions ?? [])
-        .map(({ id, from, to, action }) => ({ id, from, to, action })),
+        .map(({ id, from, to, action }) => {
+          const gate = checks.find((check) => isCheckSuccessTransition(check, feature.id, id));
+          return { id, from, to, action, ...(gate && { requiresCheck: gate.id }) };
+        }),
     })),
-    checks: (world.scenes.get(scene.id)?.definition.checks ?? []).map((check) => ({
+    checks: checks.map((check) => ({
       id: check.id,
       target: check.target,
       stat: check.stat,
@@ -538,10 +543,12 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
   return JSON.parse(fenced);
 }
 
-function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: PlanContext["scene"]) {
+function competingFeatureAction(
+  intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], inputs: readonly TurnPlan["inputs"][number][],
+) {
   type Branch = { applied: Set<string>; rejected: Map<string, readonly RejectionCode[] | undefined> };
   const branches = new Map<string, Branch>();
-  const claims = new Map<string, TurnPlanIntent[]>();
+  const claims = new Map<string, { intent: TurnPlanIntent; direct: boolean }[]>();
   for (const intent of intents) {
     const applied = new Set([intent.id]);
     const rejected: Branch["rejected"] = new Map();
@@ -561,12 +568,16 @@ function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: PlanC
     const feature = scene?.features.find(({ id }) => id === featureId);
     if (!feature) continue;
     const available = feature.transitions.filter(({ from }) => from === feature.state);
-    const transitionId = source?.transitionId ?? intent.transitionId ?? (available.length === 1 ? available[0].id : undefined);
+    const explicitId = source?.transitionId ?? intent.transitionId;
+    const transitionId = explicitId ?? (available.length === 1 ? available[0].id : undefined);
     if (!transitionId) continue;
+    const direct = intent.kind === "interact" && applied.size === 1 && rejected.size === 0 && explicitId !== undefined
+      && available.some(({ id, requiresCheck }) => id === explicitId && !requiresCheck)
+      && inputs.some(({ seat, text }) => seat === intent.actor && text.includes(intent.span));
     const key = JSON.stringify([feature.id, transitionId]);
     const matching = claims.get(key) ?? [];
-    for (const prior of matching) {
-      if (prior.actor === intent.actor) continue;
+    for (const { intent: prior, direct: priorDirect } of matching) {
+      if (prior.actor === intent.actor || (direct && priorDirect)) continue;
       const priorBranch = branches.get(prior.id)!;
       if ([...priorBranch.rejected.keys()].some((id) => applied.has(id))
         || [...rejected].some(([id, codes]) => {
@@ -577,7 +588,7 @@ function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: PlanC
       return `Una misma maniobra de ${feature.name} figura para ${prior.actor} («${prior.span}») y ${intent.actor} («${intent.span}»). `
         + "Si son pasos distintos, indicá el transitionId de cada maniobra declarada. Si es una sola maniobra, asignala solo al héroe que dijo hacer el cambio, no al que lo apoya. Si no queda claro, preguntá.";
     }
-    matching.push(intent);
+    matching.push({ intent, direct });
     claims.set(key, matching);
   }
 }
@@ -870,6 +881,12 @@ function droppedIndependentInspection(
   return undefined;
 }
 
+export class TurnPlanRejectedError extends Error {
+  constructor(readonly rejections: readonly string[]) {
+    super(`No se pudo obtener un TurnPlan válido: ${rejections.at(-1)}`);
+  }
+}
+
 export async function planTurn(
   model: DmModel,
   params: {
@@ -890,7 +907,7 @@ export async function planTurn(
   const messages: Message[] = [{ role: "user", text: JSON.stringify(context) }];
   const inputIds = new Set(params.inputs.map(({ id }) => id));
 
-  let lastError = "El planificador no devolvió un TurnPlan válido.";
+  const rejections: string[] = [];
   for (let attempt = 0; attempt < 3; attempt++) {
     const reply = await withModelRole("brain", () =>
       model.generate(plannerInstructions, messages, planTools));
@@ -898,10 +915,11 @@ export async function planTurn(
     try {
       raw = extractDraftFromReply(reply);
     } catch (error) {
-      lastError = error instanceof Error ? error.message : "JSON inválido en TurnPlan";
+      const reason = error instanceof Error ? error.message : "JSON inválido en TurnPlan";
+      rejections.push(reason);
       messages.push({
         role: "user",
-        text: `El TurnPlan no se pudo parsear (${lastError}). Llamá a ${PLAN_TOOL_NAME} con un JSON válido que cumpla el esquema.`,
+        text: `El TurnPlan no se pudo parsear (${reason}). Llamá a ${PLAN_TOOL_NAME} con un JSON válido que cumpla el esquema.`,
       });
       continue;
     }
@@ -923,7 +941,7 @@ export async function planTurn(
           ? validateClarification(clarification, intents, beatInputs, context, params.state, params.sessionId)
           : undefined)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
-          ?? competingFeatureAction(intents, context.scene);
+          ?? competingFeatureAction(intents, context.scene, beatInputs);
       }
     }
     if (parsed.success && !problem) {
@@ -944,11 +962,12 @@ export async function planTurn(
         ...(clarification && { clarification }),
       });
     }
-    lastError = problem ?? lastError;
+    const reason = problem ?? "El planificador no devolvió un TurnPlan válido.";
+    rejections.push(reason);
     messages.push({
       role: "user",
-      text: `El TurnPlan anterior (${JSON.stringify(raw ?? {})}) falló la validación: ${lastError}. Corregilo y llamá a ${PLAN_TOOL_NAME}.`,
+      text: `El TurnPlan anterior (${JSON.stringify(raw ?? {})}) falló la validación: ${reason}. Corregilo y llamá a ${PLAN_TOOL_NAME}.`,
     });
   }
-  throw new Error(`No se pudo obtener un TurnPlan válido: ${lastError}`);
+  throw new TurnPlanRejectedError(rejections);
 }

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { replay } from "@astarion/engine";
+import { replay, resumeRule } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -615,6 +615,41 @@ test("two heroes lifting the same latch cannot silently open the gate", async (t
   assert.match(replies[1], /Una misma maniobra de Reja/);
 });
 
+test("the planner lets two declared attempts at the available seal inversion reach canon adjudication", async (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign);
+  store.record({ type: "resolve_stakes_check", playerId: "cai", checkId: "leer_sello", manual: true }, ctx);
+  const requested = store.read().at(-1)!;
+  assert.ok(requested.type === "roll_requested");
+  store.record({ type: "answer_roll", rollId: requested.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "cai" });
+  store.record(resumeRule(replay(store.read()), requested.payload.rollId), ctx);
+  const events = store.read();
+  const text = "Intento invertir el pulso del sello siguiendo la grieta que descifró Ivo.";
+  const inputs = [{ seat: "ana", text }, { seat: "bea", text }];
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: inputs.map(({ seat, text: span }) => ({
+          id: seat, actor: seat, span, kind: "interact", featureId: "sello_de_raices", transitionId: "invertir_sello",
+        })),
+      } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 19, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  const { results } = executeTurnPlan(planned, store, ctx);
+  assert.equal(calls, 1);
+  assert.deepEqual(results.map(({ status, rejection }) => [status, rejection?.code]), [
+    ["applied", undefined], ["rejected", "already_resolved"],
+  ]);
+  assert.match(results[1]?.rejection?.obstacle ?? "", /ya quedó hecha/);
+  assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned" ? [event.payload.transitionId] : []),
+    ["invertir_sello"]);
+});
+
 test("opposite branches can assign the same feature transition to different heroes", async (t) => {
   for (const succeeds of [true, false]) {
     await t.test(succeeds ? "primary applies" : "primary is rejected", async (t) => {
@@ -1116,6 +1151,64 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     },
   };
 }
+
+test("hosted runtime 2 commits a safe beat after three rejected plans and audits each reason", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-plan-exhausted-"));
+  const path = join(dir, "game.sqlite");
+  const audit: Record<string, unknown>[] = [];
+  let calls = 0;
+  let narrationCalls = 0;
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      if (!tools.length) {
+        narrationCalls++;
+        throw new Error("Narrator offline");
+      }
+      if (calls++ === 0) return { text: "{" };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "light", kind: "interact", actor: "hero_1", span: "Enciendo el farol", featureId: "lantern" }],
+        consumedInputIds: ["not-submitted"],
+      } }] };
+    },
+  };
+  let game = new MultiplayerGame(model, "exhausted", path, (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit(),
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "mago");
+  game.submit(ana.token, 1, "Enciendo el farol");
+  game.submit(bea.token, 1, "Miro la puerta");
+  const state = () => game.state(0, 0, 0, null);
+  for (let i = 0; i < 200 && state().phase === "resolving"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(state().phase, "waiting");
+  assert.equal(state().turn, 2);
+  assert.equal(calls, 3);
+  assert.equal(narrationCalls, 0);
+  assert.ok(state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "dm" && /reformular/i.test(text)));
+  const [failure] = audit.filter(({ event }) => event === "turn_error");
+  assert.equal(failure?.recovered, true);
+  assert.match(String(failure?.error), /TurnPlan válido/);
+  assert.equal((failure?.rejections as string[]).length, 3);
+  assert.match((failure?.rejections as string[])[2], /consumedInputIds/);
+  await game.close();
+  game = new MultiplayerGame(model, "exhausted", path, () => {});
+  game.resume();
+  assert.equal(state().turn, 2);
+  assert.equal(calls, 3);
+  const store = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+  try {
+    const events = store.read();
+    assert.equal(events.filter(({ type }) => type === "exploration_turn_completed").length, 1);
+    assert.equal(events.filter(({ type }) => type === "feature_transitioned").length, 0);
+    assert.equal(events.filter(({ type }) => type === "action_rejected").length, 2);
+  } finally {
+    store.close();
+  }
+});
 
 test("a downed hero cannot send a free-flow action outside combat", (t) => {
   const table = hostedBeats(t, () => ({ intents: [] }), 2);

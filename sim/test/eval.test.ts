@@ -281,6 +281,23 @@ test("a hosted turn error is reported without counting the round or scoring its 
     /0 completed round\(s\)/u);
 });
 
+test("evaluation continues after a recovered planner error", async (t) => {
+  const models = fixtureModels(2);
+  models.player.generate = async () => ({ text: "Voy con el grupo hacia el calabozo del sur." });
+  const dm = models.dm;
+  let brainCalls = 0;
+  models.dm = { ...dm, async generate(system, messages, tools) {
+    if (tools.some(({ name }) => name === "submit_turn_plan") && ++brainCalls <= 3) return { text: "{" };
+    return dm.generate(system, messages, tools);
+  } };
+  const config = options(t);
+  const table = await playTable(models, new EvalBudget(1), { ...config, runtime: 2, turns: 2, personas: [...config.personas] });
+  assert.deepEqual(table.issues, []);
+  assert.equal(table.outcome, "turn_limit");
+  assert.deepEqual(table.timings.map(({ turn }) => turn), [1, 2]);
+  assert.ok(table.transcript.some(({ turn, kind, text }) => turn === 1 && kind === "dm" && /reformular/i.test(text)));
+});
+
 for (const kind of ["dead_end", "exception"] as const) {
   test(`a player ${kind} leaves a reportable partial transcript`, async (t) => {
     const models = fixtureModels(1);

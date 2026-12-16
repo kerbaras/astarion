@@ -12,7 +12,7 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
-import { buildSceneOutcome, narrateSceneOutcome, withheldNames } from "./scene-outcome.js";
+import { buildSceneOutcome, narrateSceneOutcome, renderSceneOutcome, withheldNames } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
@@ -1216,7 +1216,8 @@ function adjudicateIntent(
         }
         if (feature.state === transition.to) {
           return {
-            result: reject(intent, "already_resolved", `${feature.name} ya está en estado ${transition.to}.`, state, sessionId),
+            result: reject(intent, "already_resolved", `${feature.name} ya está en estado ${transition.to}.`, state, sessionId,
+              `esa maniobra en ${feature.name} ya quedó hecha`),
           };
         }
         if (feature.state !== transition.from) {
@@ -1595,6 +1596,7 @@ export async function narrateTurnOutcome(
     sessionId: string;
     execution: PlanExecutionResult;
     delivered?: readonly string[];
+    plannerFallback?: boolean;
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
@@ -1615,7 +1617,11 @@ export async function narrateTurnOutcome(
   const privatePayoffs: PrivatePayoff[] = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
   if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
-  const narration = await narrateSceneOutcome(model, outcome, withheldNames(state, sessionId));
+  const narration = params.plannerFallback ? {
+    text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
+    motifIds: outcome.motifs.slice(0, 1).map(({ id }) => id),
+    fallback: false,
+  } : await narrateSceneOutcome(model, outcome, withheldNames(state, sessionId));
   return { ...narration, text: [...queryParts, narration.text, followUp].filter(Boolean).join("\n\n"),
     ...(privatePayoffs.length && { privatePayoffs }) };
 }
