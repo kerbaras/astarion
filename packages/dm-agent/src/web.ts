@@ -47,6 +47,7 @@ export const gamePage = `<!doctype html>
     <p id="turn-order" role="status" hidden></p>
     <div id="log" role="log" aria-label="Narración y tiradas de la mesa" tabindex="0"></div>
     <p id="status" role="status"></p>
+    <button id="retry" type="button" hidden>Reintentar turno</button>
     <form id="action">
       <label for="text">Tu acción</label>
       <input id="text" required maxlength="1000" autocomplete="off" disabled>
@@ -63,6 +64,7 @@ function webClient() {
   const unlock = document.querySelector<HTMLFormElement>("#unlock")!;
   const join = document.querySelector<HTMLFormElement>("#join")!;
   const action = document.querySelector<HTMLFormElement>("#action")!;
+  const retry = document.querySelector<HTMLButtonElement>("#retry")!;
   const game = document.querySelector<HTMLElement>("#game")!;
   const log = document.querySelector<HTMLElement>("#log")!;
   const turnOrder = document.querySelector<HTMLElement>("#turn-order")!;
@@ -78,6 +80,7 @@ function webClient() {
   let cursor = 0;
   let rollCursor = 0;
   let turn: number | undefined;
+  let retryTurn: number | undefined;
   let sentTurn: number | undefined;
   let sending = false;
 
@@ -110,6 +113,8 @@ function webClient() {
     const disabled = turn === undefined || turn === sentTurn || sending;
     action.querySelector("button")!.disabled = disabled;
     textInput.disabled = disabled;
+    retry.hidden = retryTurn === undefined;
+    retry.disabled = sending;
   }
 
   async function poll(playerId: string) {
@@ -133,6 +138,7 @@ function webClient() {
       turnOrder.hidden = !orderText;
       if (turnOrder.textContent !== orderText) turnOrder.textContent = orderText;
       turn = state.eligible.includes(playerId) && !state.submitted.includes(playerId) ? state.turn : undefined;
+      retryTurn = state.phase === "retryable" ? state.turn : undefined;
       updateAction();
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
       const actor = [...state.party, ...state.combat.monsters].find(({ id }) => id === state.combat.currentActor);
@@ -142,12 +148,14 @@ function webClient() {
       }
       status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
         : state.phase === "resolving" ? "El DM está resolviendo las acciones…"
-          : turn !== undefined && turn !== sentTurn ? "Turno " + turn + " · " + (roll
-            ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
-            : "Escribí tu acción.")
-            : "Turno " + state.turn + " · Esperando a " + (actor?.name ?? "la mesa") + "…";
+          : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
+            : turn !== undefined && turn !== sentTurn ? "Turno " + turn + " · " + (roll
+              ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
+              : "Escribí tu acción.")
+              : "Turno " + state.turn + " · Esperando a " + (actor?.name ?? "la mesa") + "…";
     } catch {
       turn = undefined;
+      retryTurn = undefined;
       updateAction();
       status.textContent = "Se perdió la conexión. Reintentando…";
     }
@@ -224,6 +232,23 @@ function webClient() {
       append("Vos › " + text, "player");
       textInput.value = "";
       status.textContent = "Acción recibida.";
+    } catch (cause) {
+      showError(cause);
+    } finally {
+      sending = false;
+      updateAction();
+    }
+  });
+
+  retry.addEventListener("click", async () => {
+    if (!seat || retryTurn === undefined || sending) return;
+    sending = true;
+    updateAction();
+    error.textContent = "";
+    try {
+      await request("/retry", { turn: retryTurn }, seat.token);
+      retryTurn = undefined;
+      status.textContent = "El DM está resolviendo las acciones…";
     } catch (cause) {
       showError(cause);
     } finally {

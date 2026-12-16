@@ -32,6 +32,8 @@ In exploration, the first action starts the deadline; the DM resolves all submit
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
+If phase is retryable, a joined player can POST /games/$GAME/retry with {"turn":1}
+(use the current turn) and their Bearer token. Do not resubmit the stored actions.
 Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
 When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
 Submit "/tirar" alone to let the table roll; pendingRolls lists the open rolls. A missed turn cancels its roll.
@@ -46,7 +48,8 @@ const joinInput = z.strictObject({
   gender: z.enum(["femenino", "masculino", "neutro"]).optional(),
 });
 const actionInput = z.strictObject({ turn: z.int().positive(), text: z.string().trim().min(1).max(1000) });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions))?$/;
+const retryInput = z.strictObject({ turn: z.int().positive() });
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|retry))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
@@ -216,6 +219,11 @@ export function createGameServer(model: DmModel, options: {
         if (route === "actions" && method === "POST") {
           const { turn, text } = await body(request, actionInput);
           game.submit(bearer(request), turn, text);
+          return send(response, 202, { accepted: true, turn });
+        }
+        if (route === "retry" && method === "POST") {
+          const { turn } = await body(request, retryInput);
+          game.retry(bearer(request), turn);
           return send(response, 202, { accepted: true, turn });
         }
       }

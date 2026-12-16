@@ -192,6 +192,85 @@ test("hosted canon replays from SQLite and the same players can continue after r
   await restarted.stop();
 });
 
+test("a hosted provider failure keeps both accepted actions retryable after restart", async (t) => {
+  const received: unknown[] = [];
+  const model = (available: boolean): DmModel => ({
+    async generate(_system, messages) {
+      received.push(JSON.parse((messages[0] as { text: string }).text).actions);
+      if (!available) throw new Error("OpenAI HTTP 401");
+      return { text: "[[hero_1]] mira el sendero y [[hero_2]] lo acompaña." };
+    },
+  });
+  const firstServer = await setup(t, model(false));
+  const game = await firstServer.create(2);
+  const mora = await game.join("Mora", "asesino");
+  const ciro = await game.join("Ciro", "mago");
+  const initial = await game.state();
+  const actions = [
+    { playerId: mora.playerId, text: "Miro el sendero antes de avanzar." },
+    { playerId: ciro.playerId, text: "Acompaño a Mora." },
+  ];
+  await game.act(1, actions[0].text, mora.token);
+  await game.act(1, actions[1].text, ciro.token);
+  const failed = await poll(() => game.state(), () => firstServer.audit.some(({ event }) => event === "turn_error"));
+  assert.equal(failed.phase, "retryable");
+  assert.equal(failed.turn, 1);
+  assert.deepEqual(failed.submitted, actions.map(({ playerId }) => playerId));
+  assert.equal(failed.deadline, null);
+  assert.equal(failed.rollCursor, initial.rollCursor);
+  assert.deepEqual(received, [actions]);
+  await game.act(1, "No reemplaces mi acción.", mora.token, 409);
+  await firstServer.stop();
+
+  const restarted = await setup(t, model(true), 2_000, undefined, false, firstServer.dataDir);
+  const path = `/games/${game.gameId}`;
+  assert.deepEqual(await restarted.request(path, 200), failed);
+  await restarted.request(path + "/retry", 401, { turn: 1 });
+  await restarted.request(path + "/retry", 409, { turn: 2 }, mora.token);
+  await restarted.request(path + "/retry", 202, { turn: 1 }, mora.token);
+  const resolved = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 2);
+  assert.equal(resolved.phase, "waiting");
+  assert.deepEqual(resolved.submitted, []);
+  assert.deepEqual(received, [actions, actions]);
+  assert.match(resolved.narration.at(-1).text, /Mora mira el sendero y Ciro/);
+  await restarted.request(path + "/retry", 409, { turn: 1 }, ciro.token);
+  await restarted.stop();
+});
+
+test("retry after a mid-turn provider failure does not repeat committed actions", async (t) => {
+  let calls = 0;
+  const firstServer = await setup(t, {
+    async generate() {
+      if (++calls === 1) {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      throw new Error("OpenAI HTTP 503");
+    },
+  });
+  const game = await firstServer.create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  await game.act(1, "Voy al calabozo.", first.token);
+  await game.act(1, "Voy con Irma.", second.token);
+  const failed = await poll(() => game.state(), () => firstServer.audit.some(({ event }) => event === "turn_error"));
+  assert.equal(failed.phase, "retryable");
+  assert.equal(failed.locationId, "southern_dungeon");
+  assert.deepEqual(failed.submitted, [first.playerId, second.playerId]);
+  await firstServer.stop();
+
+  const restarted = await setup(t, { async generate() {
+    calls++;
+    throw new Error("These actions must not be run twice");
+  } }, 2_000, undefined, false, firstServer.dataDir);
+  const path = `/games/${game.gameId}`;
+  await restarted.request(path + "/retry", 202, { turn: 1 }, second.token);
+  const resolved = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 2);
+  assert.equal(resolved.locationId, failed.locationId);
+  assert.equal(resolved.rollCursor, failed.rollCursor);
+  assert.deepEqual(resolved.submitted, []);
+  assert.equal(calls, 2);
+});
+
 test("host startup prints a fresh invite even after restoring eight unfinished lobbies", async (t) => {
   const first = await setup(t, { async generate() { throw new Error("Unexpected model call"); } });
   const restoredIds: string[] = [];

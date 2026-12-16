@@ -8,27 +8,31 @@ function element() {
   const listeners = new Map<string, (event: { preventDefault(): void }) => Promise<void>>();
   const button = { disabled: false };
   return {
-    hidden: true, textContent: "", className: "", value: "", scrollTop: 0, scrollHeight: 0,
+    hidden: true, disabled: false, textContent: "", className: "", value: "", scrollTop: 0, scrollHeight: 0,
     children: [] as { className: string; textContent: string }[],
     querySelector: () => button,
     addEventListener: (type: string, listener: (event: { preventDefault(): void }) => Promise<void>) => listeners.set(type, listener),
     submit: () => listeners.get("submit")!({ preventDefault() {} }),
+    click: () => listeners.get("click")!({ preventDefault() {} }),
     append(child: { className: string; textContent: string }) { this.children.push(child); },
   };
 }
 
 async function openGame(states: ReadonlyMap<string, object>) {
-  const ids = ["unlock", "join", "action", "game", "log", "turn-order", "status", "error", "seat", "password", "name", "job", "text"];
+  const ids = ["unlock", "join", "action", "retry", "game", "log", "turn-order", "status", "error", "seat", "password", "name", "job", "text"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
+  const posts: { path: string; body: string; authorization: string }[] = [];
   runInNewContext(gameScript, {
     document: { querySelector: (id: string) => elements.get(id), createElement: element },
     location: { pathname: "/play/example" },
     sessionStorage: { getItem: () => JSON.stringify({ playerId: "hero_1", name: "Tomás", token: "test" }) },
     window: { setTimeout: (poll: () => void) => scheduled.push(poll) },
     AbortSignal,
-    async fetch(url: string) {
-      const state = states.get(url.slice("/games/example".length));
+    async fetch(url: string, options: { method: string; body: string; headers: Record<string, string> }) {
+      const path = url.slice("/games/example".length);
+      if (options.method === "POST") posts.push({ path, body: options.body, authorization: options.headers.Authorization });
+      const state = states.get(path);
       return { ok: !!state, json: async () => state ?? { error: "Unexpected state request: " + url } };
     },
   });
@@ -44,7 +48,7 @@ async function openGame(states: ReadonlyMap<string, object>) {
   await elements.get("#unlock")!.submit();
   await setImmediate();
   assert.notEqual(status.textContent, "Se perdió la conexión. Reintentando…");
-  return { turnOrder, log, status, poll };
+  return { turnOrder, log, status, poll, posts, retry: elements.get("#retry")!, text: elements.get("#text")! };
 }
 
 const idle = {
@@ -52,6 +56,25 @@ const idle = {
   party: [{ id: "hero_1", name: "Tomás" }], combat: { monsters: [], currentActor: null },
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
 };
+
+test("the browser retries the stored turn without asking for another action", async () => {
+  const failed = { ...idle, phase: "retryable", eligible: [], submitted: ["hero_1"] };
+  const next = { ...idle, turn: 2 };
+  const { posts, poll, retry, status, text } = await openGame(new Map<string, object>([
+    ["?after=0", failed], ["?after=0&afterRoll=0", failed], ["/retry", { accepted: true, turn: 1 }],
+    ["?after=0&afterRoll=4", next],
+  ]));
+  assert.equal(retry.hidden, false);
+  assert.equal(text.disabled, true);
+  assert.match(status.textContent, /Podés reintentar/);
+  await retry.click();
+  assert.deepEqual(posts, [{ path: "/retry", body: '{"turn":1}', authorization: "Bearer test" }]);
+  assert.equal(retry.hidden, true);
+  await poll();
+  assert.equal(retry.hidden, true);
+  assert.equal(text.disabled, false);
+  assert.match(status.textContent, /Turno 2 · Escribí tu acción/);
+});
 
 test("the browser shows the instructions for a pending roll", async () => {
   const instructions = "Respondé /tirar con el total, incluido el modificador (entre 4 y 9), o /tirar solo para que tire la mesa.";

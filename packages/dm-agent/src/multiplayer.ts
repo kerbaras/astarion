@@ -37,11 +37,12 @@ type Checkpoint = {
   settings: Settings;
   tokenKey: string;
   turn: number;
-  phase: "lobby" | "waiting" | "resolving" | "finished";
+  phase: "lobby" | "waiting" | "resolving" | "retryable" | "finished";
   entries: Entry[];
   pending: [string, string][];
   deadline: number | null;
   idleCombatTurns: number;
+  retryFromCanon?: boolean;
 };
 
 export class MultiplayerGame {
@@ -59,6 +60,7 @@ export class MultiplayerGame {
   #work?: Promise<void>;
   #closing = false;
   #idleCombatTurns = 0;
+  #retryFromCanon = false;
 
   constructor(
     model: DmModel, readonly id: string, path: string, readonly audit: Audit,
@@ -85,6 +87,7 @@ export class MultiplayerGame {
       this.#pending = new Map(saved?.pending);
       this.#deadline = saved?.deadline ?? null;
       this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
+      this.#retryFromCanon = saved?.retryFromCanon ?? false;
       this.#dm = new DmAgent(model, this.#store, campaign, context, d20Ruleset);
       if (create) {
         const setup = { ...context, actor: "setup" };
@@ -115,6 +118,7 @@ export class MultiplayerGame {
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
       entries: this.#entries, pending: [...this.#pending], deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
+      ...(this.#retryFromCanon && { retryFromCanon: true }),
     };
     this.#db.prepare("INSERT OR REPLACE INTO hosted_game (id, checkpoint) VALUES (1, ?)").run(JSON.stringify(checkpoint));
   }
@@ -191,10 +195,15 @@ export class MultiplayerGame {
     return this.#phase === "finished";
   }
 
+  #player({ party }: Pick<ReturnType<typeof d20Canon>, "party">, token: string | undefined) {
+    const player = party.find(({ id }) => this.#playerToken(id) === token);
+    if (!player) throw new GameError(401, "Supply your player token as a Bearer credential.");
+    return player;
+  }
+
   submit(token: string | undefined, turn: number, text: string) {
     const view = this.#view();
-    const player = view.party.find(({ id }) => this.#playerToken(id) === token);
-    if (!player) throw new GameError(401, "Supply your player token as a Bearer credential.");
+    const player = this.#player(view, token);
     if (turn !== this.#turn || this.#phase !== "waiting") {
       throw new GameError(409, "That turn is not accepting actions. Poll state for the current turn.");
     }
@@ -208,6 +217,14 @@ export class MultiplayerGame {
       this.#arm();
       this.#save();
     }
+  }
+
+  retry(token: string | undefined, turn: number) {
+    this.#player(this.#view(), token);
+    if (turn !== this.#turn || this.#phase !== "retryable") {
+      throw new GameError(409, "That turn is not waiting to be retried. Poll state for the current turn.");
+    }
+    this.#resolve(this.#retryFromCanon);
   }
 
   async close() {
@@ -247,11 +264,13 @@ export class MultiplayerGame {
     this.#deadline = null;
   }
 
-  #resolve(interrupted = false) {
+  #resolve(fromCanon = false) {
+    const startSeq = this.#store.read().at(-1)?.seq;
+    const startCursor = this.#entries.length;
     this.#clearTimer();
     this.#phase = "resolving";
     this.#save();
-    this.#work = (interrupted ? this.#advanceCombat() : this.#play()).then(() => {
+    this.#work = (fromCanon ? this.#advanceCombat() : this.#play()).then(() => {
       const view = this.#view();
       const ending = this.#ending(view, true);
       if (ending) {
@@ -265,11 +284,17 @@ export class MultiplayerGame {
           this.#arm();
         }
       }
+      this.#pending.clear();
+      this.#retryFromCanon = false;
     }).catch(() => {
       this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
-      this.#finish("No se pudo completar el turno. Consultá el último estado registrado.");
+      this.#phase = "retryable";
+      // Never rerun player actions if the failed attempt already recorded any results.
+      this.#retryFromCanon = fromCanon || this.#store.read().at(-1)?.seq !== startSeq || this.#entries.length !== startCursor;
+      this.#say("table", this.#retryFromCanon
+        ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
+        : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
     }).finally(() => {
-      this.#pending.clear();
       this.#save();
     });
   }
