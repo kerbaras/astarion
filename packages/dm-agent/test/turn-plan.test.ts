@@ -1886,6 +1886,36 @@ test("a contested Huir resumed from a manual roll also moves the retreating part
   assert.ok(travel && resumed.results[0].eventSeqs.includes(travel.seq));
 });
 
+test("a retreat that leaves a downed ally behind or splits the party across exits does not move anyone", (t) => {
+  {
+    const { store, ctx, state, play, combat } = combatTable(t);
+    store.record({ type: "set_sheet", playerId: "bea", sheet: { ...makeSheet("bea", "Bea"), hp: 0, caido: true } }, ctx);
+    play("ana", { kind: "attack", targetId: "guard" });
+    assert.ok(combat());
+    while (combat()) {
+      const fled = play("ana", { kind: "flee", exitId: "enter_travel" }, "Huyo sola");
+      if (fled.results[0].status === "applied") break;
+    }
+    assert.equal(combat(), undefined);
+    assert.equal(store.read().some(({ type }) => type === "scene_traveled"), false, "Bea was left behind");
+    assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
+  }
+  {
+    const kit = sluiceKit();
+    kit.kit.topologies[0].routes.push({ id: "dash", from: "yard", to: "end", method: "travel", requires: [] });
+    const { store, ctx, state, play, combat } = combatTable(t, 12, kit);
+    for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+      store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: "lejos" } }, ctx);
+    }
+    play("bea", { kind: "attack", targetId: "guard" });
+    const exits: Record<string, string> = { ana: "enter_travel", bea: "dash" };
+    for (let i = 0; combat() && i < 10; i++) play(combat()!.actor!, { kind: "flee", exitId: exits[combat()!.actor!] });
+    assert.ok(store.read().some(({ type }) => type === "combat_fled"));
+    assert.equal(store.read().some(({ type }) => type === "scene_traveled"), false, "the party split across two exits");
+    assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
+  }
+});
+
 test("a hosted runtime 2 table drops talk queued before a fight and leaves the room after a full retreat", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-r2-retreat-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

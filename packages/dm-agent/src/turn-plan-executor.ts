@@ -1447,8 +1447,9 @@ function adjudicateIntent(
 type Adjudication = ReturnType<typeof adjudicateIntent>;
 
 /**
- * The Huir that took the last hero out ends the fight, so the whole party, carried allies included, leaves the scene
- * through that exit together; otherwise the table would still stand in the room it just escaped.
+ * The Huir that took the last hero out ends the fight. When every hero, carried allies included, escaped to the same
+ * place, the whole party arrives there together; otherwise the table would still stand in the room it just escaped.
+ * A party split across exits, or with someone left behind, stays put.
  */
 function followRetreat(
   event: CanonEvent, intentId: string, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
@@ -1456,6 +1457,8 @@ function followRetreat(
   if (event.type !== "combat_fled") return undefined;
   const { actorId, position } = event.payload.outcome as FleeOutcome;
   const state = read();
+  const escapes = state.sessions.get(sessionId)?.escapePositions;
+  if (![...state.party.keys()].every((id) => escapes?.get(id)?.destinationId === position.destinationId)) return undefined;
   const scene = projectScene(state, sessionId);
   const route = scene?.id === position.sceneId ? scene.reachableExits.find(({ id }) => id === position.exitId) : undefined;
   if (!scene || !route || routeNeed(state, sessionId, route)) return undefined;
