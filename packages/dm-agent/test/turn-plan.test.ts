@@ -16,7 +16,6 @@ import { d20Canon } from "../src/d20.js";
 import type { DmModel, Reply } from "../src/model.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { createGameServer } from "../src/serve.js";
-import { MultiplayerGame } from "../src/multiplayer.js";
 import { tableRollResults } from "../src/table-display.js";
 import {
   buildPlanContext,
