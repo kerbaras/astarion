@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { eventSchemaV2 } from "../src/events.js";
-import { propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
+import { projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet, D20Outcome, MonsterSheet } from "../src/rulesets/d20/index.js";
@@ -54,8 +54,11 @@ function enemy(id: string, agi: number, def: number, changes?: Partial<MonsterSh
   return { ...createMonster("E", { id, name: id, zone: "cuerpo_a_cuerpo" }), agi, def, ...changes };
 }
 
-function fight(options: { twoHeroes?: boolean; engaged?: MonsterSheet[]; afraid?: boolean; seed?: number; runtime2?: boolean } = {}) {
-  const { twoHeroes = false, engaged = [], afraid = false, seed = 17, runtime2 = false } = options;
+function fight(options: {
+  twoHeroes?: boolean; engaged?: MonsterSheet[]; afraid?: boolean; seed?: number; runtime2?: boolean; stunEnemy?: string;
+} = {}) {
+  const { engaged = [], afraid = false, seed = 17, runtime2 = false, stunEnemy } = options;
+  const twoHeroes = options.twoHeroes || Boolean(stunEnemy);
   const log: CanonEvent[] = startRun(kit, seed, ctx);
   if (runtime2) {
     const [run] = log;
@@ -71,7 +74,10 @@ function fight(options: { twoHeroes?: boolean; engaged?: MonsterSheet[]; afraid?
     return e;
   };
   const ana = hero("ana", afraid);
-  const bea = hero("bea");
+  const bea = { ...hero("bea"),
+    ...(engaged.length && !stunEnemy && { zone: "cerca" as const }),
+    ...(stunEnemy && { jobSkills: ["tajo_aturdidor"], mp: 3, maxMp: 3 }),
+  };
   const monsters = engaged.length ? engaged : [enemy("guard", 1, 12)];
   record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "opening" } });
   for (const sheet of twoHeroes ? [ana, bea] : [ana]) record({ type: "set_sheet", playerId: sheet.id, sheet });
@@ -84,24 +90,48 @@ function fight(options: { twoHeroes?: boolean; engaged?: MonsterSheet[]; afraid?
   } });
   record({ type: "start_combat", order: [
     { id: "ana", initiative: 30 },
-    ...(twoHeroes ? [{ id: "bea", initiative: 29 }] : []),
+    ...(twoHeroes && !stunEnemy ? [{ id: "bea", initiative: 29 }] : []),
     ...monsters.map(({ id }, i) => ({ id, initiative: 20 - i })),
+    ...(stunEnemy ? [{ id: "bea", initiative: 1 }] : []),
   ] });
-  // Establish canon engagements with the normal movement rule before the hero acts.
-  for (const sheet of engaged) {
-    record({ type: "resolve_rule", action: "move", args: { actor: { actorKind: "monster", sheet },
-      action: "step", targetZone: "cuerpo_a_cuerpo", engageTargetId: "ana" } });
-  }
-  record({ type: "next_turn" });
-
-  const flee = (actorId = "ana", exitId = "gate", helpedBy?: string, manual = false) =>
-    record({ type: "resolve_rule", action: "flee", args: { actorId, exitId, ...(helpedBy && { helpedBy }) },
-      ...(manual && { manual: [actorId] }) });
   const answer = (rollId: string, faces: number[]) => {
     record({ type: "answer_roll", rollId, answer: { faces } });
     return record(resumeRule(project(), rollId));
   };
-  return { log, record, project, flee, answer, ana, bea, monsters };
+  const next = () => {
+    const turn = record({ type: "next_turn" });
+    assert.equal(turn.type, "turn_started");
+    return record({ type: "resolve_rule", action: "start_turn", args: { actorId: turn.payload.actor } });
+  };
+  next();
+  if (engaged.length) {
+    if (twoHeroes && !stunEnemy) {
+      next();
+      record({ type: "move_local", sceneId: "yard", cause: { sourceId: "opening" }, actorId: "bea",
+        action: "step", targetZone: "cuerpo_a_cuerpo" });
+    }
+    for (const sheet of engaged) {
+      next();
+      record({ type: "move_local", sceneId: "yard", cause: { sourceId: "opening" }, actorId: sheet.id,
+        action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" });
+    }
+    if (stunEnemy) {
+      next();
+      let stun = record({ type: "resolve_rule", action: "act", args: { actorId: "bea",
+        targetId: stunEnemy, presetId: "tajo_aturdidor" }, manual: ["bea"] });
+      while (stun.type === "roll_requested") {
+        const { rollId, request } = stun.payload;
+        stun = answer(rollId, Array.from({ length: request.count }, () => request.sides === 20 ? 20 : 1));
+      }
+      assert.equal(stun.type, "rule_resolved");
+    }
+    next();
+  }
+
+  const flee = (actorId = "ana", exitId = "gate", helpedBy?: string, manual = false) =>
+    record({ type: "resolve_rule", action: "flee", args: { actorId, exitId, ...(helpedBy && { helpedBy }) },
+      ...(manual && { manual: [actorId] }) });
+  return { log, record, project, flee, answer, next, ana, bea, monsters };
 }
 
 type FleeResult = {
@@ -137,7 +167,10 @@ test("only a boss with a telegraphed stat-block restriction can block the exit",
 
 test("uncontested heroes escape independently without rolling, then retreat without rewards", () => {
   const game = fight({ twoHeroes: true });
+  game.record({ type: "move_local", sceneId: "yard", cause: { sourceId: "opening" }, actorId: "ana",
+    action: "step", targetZone: "cerca" });
   const before = game.project();
+  assert.equal(projectScene(before, ctx.sessionId)?.positions.get("ana"), "cerca");
   const first = game.flee("ana", "gate", undefined, true);
   assert.equal(first.type, "rule_resolved");
   assert.deepEqual(first.rng, []);
@@ -146,6 +179,7 @@ test("uncontested heroes escape independently without rolling, then retreat with
   const fled = game.project().sessions.get(ctx.sessionId)!;
   assert.equal(fled.sceneId, "yard");
   assert.deepEqual(fled.escapePositions?.get("ana"), { sceneId: "yard", exitId: "gate", destinationId: "road" });
+  assert.equal(projectScene(game.project(), ctx.sessionId)?.positions.has("ana"), false);
   assert.equal(fled.escapePositions?.has("bea"), false);
   assert.equal(fled.combat?.order.find(({ id }) => id === "ana")?.active, false);
   assert.equal(fled.combat?.order.find(({ id }) => id === "bea")?.active, true);
@@ -160,7 +194,7 @@ test("uncontested heroes escape independently without rolling, then retreat with
   assert.equal(after.sessions.get(ctx.sessionId)?.sceneId, "yard");
   assert.equal(after.nextDrawIndex, before.nextDrawIndex);
   assert.deepEqual(after.party, before.party);
-  assert.deepEqual(after.sessions.get(ctx.sessionId)?.escapeCombat?.monsters.get("guard"), game.monsters[0]);
+  assert.deepEqual(after.sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard"), game.monsters[0]);
   assert.deepEqual(replay(JSON.parse(JSON.stringify(game.log)), "pinned"), after);
 });
 
@@ -195,6 +229,9 @@ test("a hero already removed from combat does not prevent the last active hero f
 
 test("assisted escape uses AGI and selected enemy DEF, and consumes the helper's action", () => {
   const game = fight({ twoHeroes: true, engaged: [enemy("guard", 2, 15)] });
+  const before = game.project();
+  assert.equal(before.party.get("bea")?.sheet.zone, "cerca");
+  assert.equal(projectScene(before, ctx.sessionId)?.positions.get("bea"), "cuerpo_a_cuerpo");
   assert.throws(() => game.flee("ana", "gate", "ana", true), /ayud/i);
   const ask = game.flee("ana", "gate", "bea", true);
   assert.equal(ask.type, "roll_requested");
@@ -204,7 +241,7 @@ test("assisted escape uses AGI and selected enemy DEF, and consumes the helper's
   const result = outcome(game.answer(ask.payload.rollId, [2, 15]));
   assert.equal(result.escaped, true);
   assert.deepEqual([result.check?.dc, result.check?.helpedBy], [15, "bea"]);
-  assert.deepEqual(game.project().sessions.get(ctx.sessionId)?.escapeCombat?.engagements, []);
+  assert.deepEqual([...game.project().sceneWorld!.actions.get(ctx.sessionId)!.engagements], []);
   game.record({ type: "next_turn" });
   assert.throws(() => game.flee("bea"), /acci[oó]n/i);
 });
@@ -214,32 +251,25 @@ test("a stun costs the escape helper a separate action on their next available t
   const ask = game.flee("ana", "gate", "bea", true);
   assert.equal(ask.type, "roll_requested");
   assert.equal(outcome(game.answer(ask.payload.rollId, [2, 15])).escaped, true);
-  const stun = game.record({ type: "resolve_rule", action: "apply_condition", args: {
-    target: { actorKind: "character", sheet: game.bea }, condition: { kind: "aturdido", sourceId: "guard" },
+  game.record({ type: "set_sheet", playerId: "bea", sheet: { ...game.bea,
+    conditions: [{ kind: "aturdido", sourceId: "guard" }],
   } });
-  assert.equal(stun.type, "rule_resolved");
-  const stunned = stun.payload.outcome as Extract<D20Outcome, { kind: "condition_updated" }>;
-  let helper = stunned.target;
-  game.record({ type: "set_sheet", playerId: "bea", sheet: helper.sheet });
 
   const startHelperTurn = () => {
     const turn = game.record({ type: "next_turn" });
     assert.equal(turn.type, "turn_started");
     assert.equal(turn.payload.actor, "bea");
-    const start = game.record({ type: "resolve_rule", action: "start_turn", args: { actor: helper } });
+    const start = game.record({ type: "resolve_rule", action: "start_turn", args: { actorId: "bea" } });
     assert.equal(start.type, "rule_resolved");
-    const result = start.payload.outcome as Extract<D20Outcome, { kind: "turn_started" }>;
-    helper = result.actor;
-    game.record({ type: "set_sheet", playerId: "bea", sheet: helper.sheet });
-    return result;
+    return start.payload.outcome as Extract<D20Outcome, { kind: "turn_started" }>;
   };
 
   assert.equal(startHelperTurn().losesAction, true);
   assert.throws(() => game.flee("bea"), /acci[oó]n/i);
-  game.record({ type: "next_turn" }); // Guard's turn.
+  game.next(); // Guard's turn.
   assert.equal(startHelperTurn().losesAction, false);
   assert.throws(() => game.flee("bea"), /acci[oó]n/i);
-  game.record({ type: "next_turn" }); // Guard's next turn.
+  game.next(); // Guard's next turn.
   startHelperTurn();
   assert.equal(game.flee("bea").type, "combat_fled");
 });
@@ -266,7 +296,7 @@ test("failure spends the action, keeps engagement and grants one ordinary attack
   assert.equal(result.enemyId, "z_fast");
   assert.equal(result.retaliation?.attackerId, "z_fast");
   const state = game.project();
-  assert.deepEqual(state.sessions.get(ctx.sessionId)?.escapeCombat?.engagements,
+  assert.deepEqual([...state.sceneWorld!.actions.get(ctx.sessionId)!.engagements],
     [["slow", "ana"], ["z_fast", "ana"], ["a_fast", "ana"]]);
   assert.equal(state.sessions.get(ctx.sessionId)?.escapePositions?.has("ana") ?? false, false);
   assert.equal(state.party.get("ana")?.sheet.hp, result.retaliation?.target.sheet.hp);
@@ -275,8 +305,8 @@ test("failure spends the action, keeps engagement and grants one ordinary attack
 });
 
 test("failure cannot hand retaliation to a different enemy when the selected enemy cannot attack", () => {
-  const game = fight({ engaged: [
-    enemy("fast", 3, 17, { conditions: [{ kind: "aturdido", sourceId: "ana" }] }),
+  const game = fight({ stunEnemy: "fast", engaged: [
+    enemy("fast", 3, 17, { hp: 100, maxHp: 100 }),
     enemy("slow", 1, 12),
   ] });
   const ask = game.flee("ana", "gate", undefined, true);

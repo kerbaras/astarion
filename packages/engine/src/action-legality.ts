@@ -14,6 +14,7 @@ export type ActionState = {
   monsters: Map<string, MonsterSheet>;
   positions: Map<string, ZoneId>;
   engagements: Map<string, string>;
+  deferredEngagementTarget?: string;
   actions: number;
   moved: boolean;
   started: boolean;
@@ -128,7 +129,7 @@ function activeTarget(state: Projection, sessionId: string, id: string) {
   return target;
 }
 
-function engaged(local: ActionState, a: string, b: string) {
+export function engaged(local: ActionState, a: string, b: string) {
   return local.engagements.get(a) === b || local.engagements.get(b) === a;
 }
 
@@ -182,7 +183,7 @@ function saveCombatant(state: Projection, sessionId: string, actor: Combatant) {
   }
 }
 
-function clearEngagements(local: ActionState, id: string) {
+export function clearEngagements(local: ActionState, id: string) {
   for (const [from, to] of local.engagements) {
     if (from === id || to === id) local.engagements.delete(from);
   }
@@ -264,6 +265,7 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
     case "combat_started":
     case "turn_started": {
       const local = localActions(state, sessionId);
+      delete local.deferredEngagementTarget;
       local.actions = 0;
       local.moved = false;
       local.started = false;
