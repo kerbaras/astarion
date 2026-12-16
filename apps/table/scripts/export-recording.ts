@@ -6,6 +6,7 @@
 // Canon is replayed with the engine, read-only; narration and player text come
 // from the hosted checkpoint. Pacing is derived from text length because the
 // log stores order, not wall-clock time.
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -26,7 +27,7 @@ type Checkpoint = {
 type Trigger = { when: { location?: string; mentions?: string }; handout: Handout };
 type CheckOutcome = {
   kind: "check_resolved"; actorId: string; stat: string; skill: string | null; dc: number;
-  roll: { rolls: number[]; kept: number }; total: number; success: boolean;
+  roll: { mode: "normal" | "ventaja" | "desventaja"; kept: number }; total: number; success: boolean;
 };
 
 const { values } = parseArgs({ options: {
@@ -83,9 +84,8 @@ function project(state: Projection) {
   }
 }
 
-// Players' texts in order; matched to their accepted actions by position.
-const queued = new Map<string, string[]>();
-for (const { playerId, text } of checkpoint.actions) queued.set(playerId, [...(queued.get(playerId) ?? []), text]);
+// `action_accepted` records the hash of the text that opened the action; roll replies never match one.
+const texts = new Map(checkpoint.actions.map(({ text }) => [createHash("sha256").update(text).digest("hex"), text]));
 const narrations = [...checkpoint.entries].filter(({ kind }) => kind === "dm");
 
 const final = replay(canon);
@@ -106,18 +106,20 @@ for (let i = 0; i < canon.length; i++) {
     project(state);
   }
   if (event.type === "action_accepted") {
-    const { turn: actionTurn, playerId, actionId } = event.payload as { turn: number; playerId: string; actionId: string };
+    const { turn: actionTurn, playerId, actionId, input } = event.payload as { turn: number; playerId: string; actionId: string; input: string };
     setTurn(actionTurn);
-    const text = queued.get(playerId)?.shift();
+    const text = texts.get(input);
     if (text) push({ kind: "action", id: actionId, turn, playerId, text }, pace.action(text));
   }
   if (event.type === "rule_resolved") {
     const outcome = (event.payload as { outcome?: CheckOutcome }).outcome;
     if (outcome?.kind === "check_resolved") {
-      const label = outcome.skill ? `${SKILL_LABELS[outcome.skill as keyof typeof SKILL_LABELS]} · ${outcome.stat}` : outcome.stat;
+      const check = outcome.skill ? `${SKILL_LABELS[outcome.skill as keyof typeof SKILL_LABELS]} · ${outcome.stat}` : outcome.stat;
+      const { mode, kept } = outcome.roll;
+      const label = mode === "normal" ? check : `${check} · con ${mode}`;
       push({
         kind: "roll", id: `roll-${event.seq}`, turn, playerId: outcome.actorId, label, sides: 20,
-        rolls: outcome.roll.rolls, modifier: outcome.total - outcome.roll.kept, total: outcome.total,
+        rolls: [kept], modifier: outcome.total - kept, total: outcome.total,
         dc: outcome.dc, success: outcome.success,
       }, 1600);
     }
