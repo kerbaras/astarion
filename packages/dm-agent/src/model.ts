@@ -1,3 +1,5 @@
+import type { DmTracer } from "./observability.js";
+
 export type Tool = { name: string; description: string; parameters: object };
 export type ToolCall = { id: string; name: string; args: unknown };
 export type Reply = {
@@ -29,6 +31,7 @@ export interface DmModel {
   generate(system: string, messages: readonly Message[], tools: readonly Tool[]): Promise<Reply>;
   verifyActionIntent?(intent: ActionIntent): Promise<boolean>;
   narrator?: Pick<DmModel, "generate">;
+  observability?: DmTracer;
 }
 
 export function narrationContext(messages: readonly Message[]): Message[] {

@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
+import { configureLangfuse } from "./langfuse.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
 import { serve } from "./serve.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
@@ -72,6 +73,7 @@ async function main() {
     : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort);
   const { model } = brain;
   model.narrator = { generate: narrator.model.generate.bind(narrator.model) };
+  model.observability = configureLangfuse();
   if (action === "serve") {
     const port = Number(values.port ?? "8787");
     const timeout = Number(values["turn-timeout"] ?? "90");

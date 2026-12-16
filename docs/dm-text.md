@@ -35,6 +35,44 @@ vida y no queda nadie en pie de su lado, la partida termina en derrota (no
 significa que Ana haya muerto). El archivo se puede reproducir, pero para jugar
 otra partida hay que usar un archivo nuevo.
 
+## Observabilidad local con Langfuse
+
+Langfuse es opcional y está desactivado por defecto. El stack de Docker Compose
+expone solo la interfaz en `127.0.0.1:3000`; sus bases y colas no publican
+puertos. Generá secretos para el stack la primera vez y guardalos en un gestor
+de secretos (volvé a usar los mismos al reiniciarlo; no los guardes en Git):
+
+```sh
+for name in DB_PASSWORD SALT ENCRYPTION_KEY CLICKHOUSE_PASSWORD REDIS_PASSWORD MINIO_PASSWORD NEXTAUTH_SECRET; do
+  export "LANGFUSE_${name}=$(openssl rand -hex 32)"
+done
+docker compose -f config/langfuse.compose.yml up -d
+```
+
+Abrí [Langfuse local](http://127.0.0.1:3000), creá un usuario, una organización y
+un proyecto privado, y cargá sus claves de proyecto como `LANGFUSE_PUBLIC_KEY` y
+`LANGFUSE_SECRET_KEY` en el entorno. Con las claves de los proveedores ya cargadas:
+
+```sh
+LANGFUSE_HOST=http://127.0.0.1:3000 pnpm dm play --log partida.sqlite
+```
+
+El mismo entorno funciona con `pnpm dm serve`. Si faltan claves o el host no
+es loopback o una IPv4 de Tailscale, el DM avisa y sigue sin enviar trazas. Para
+acceder remotamente, usá un túnel privado por tailnet; no expongas la interfaz ni
+uses Langfuse Cloud. `--trace` sigue siendo solo la salida local de herramientas.
+
+En **Tracing**, abrí un turno `dm.turn` para ver las generaciones del director,
+del narrador y del verificador de intención, más las ejecuciones de herramientas.
+Cada generación incluye mensajes, respuesta, parámetros, latencia y tokens si el
+proveedor los informa. Desde una generación, abrí **Playground** para iterar sobre
+los mensajes: configurá una conexión al proveedor en Langfuse para volver a
+ejecutarlos. Los esquemas de herramientas quedan en los metadatos.
+
+Las trazas pueden contener acciones, narración y estado de la campaña: mantené
+privado el proyecto y sus volúmenes. No forman parte del canon, no se leen en
+`replay` y un fallo de exportación no interrumpe el turno.
+
 ## Prueba breve
 
 En un archivo nuevo, probá:
