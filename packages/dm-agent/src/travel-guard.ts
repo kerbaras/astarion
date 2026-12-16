@@ -15,6 +15,7 @@ const article = /^(?:el|la|los|las)\s+/u;
 const genericDestination = /^(?:(?:el|la|los|las|su)\s+)?(?:calabozo|mazmorra|destino|lugar|entrada|umbral|portal|cueva|gruta|cripta|templo|ruinas|fortaleza|torre|santuario|boveda|campamento|aldea|pueblo|ciudad|posada|taberna|camara|sala|recinto)(?![\p{L}\p{N}_-])/u;
 const partyArrivalSubject = /(?:\[\[[^\]]+\]\]|\b(?:el grupo|la partida|los heroes|las heroinas|la compania|el equipo)\b)/u;
 const pluralArrivalVerb = /\b(?:han llegado|habian llegado|(?:lleg|alcanz|entr|ingres|avanz|cruz)(?:an|aron))\b/u;
+const proDropLead = /(?:^|,|\b(?:y|e|pero|luego|entonces|despues|al fin|finalmente|pronto))\s*$/u;
 const nonActual = /\b(?:si|no|casi)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const temporal = /\b(?:cuando|cuando por fin|apenas|antes de que|despues de que)(?:\s+(?!y\b|pero\b)\p{L}+){0,5}\s+$/u;
 const pastTravel = /\b(?:(?:abandon|dej|intern|adentr|encamin|desplaz|lleg|alcanz|entr|ingres|avanz|cruz)(?:o|aron)|(?:sal|part|emprend)(?:io|ieron)|(?:han?|habian?) llegado)\b/u;
@@ -54,7 +55,8 @@ export function checkTravelNarration(
         const location = locationAt(targetText);
         if (!location) {
           if (kind === "to" && travel.length === 1 && genericDestination.test(targetText)
-            && (pattern === insideDestination || pluralArrivalVerb.test(match[0]) || partyArrivalSubject.test(lead))) {
+            && (pattern === insideDestination || partyArrivalSubject.test(lead)
+              || (pluralArrivalVerb.test(match[0]) && proDropLead.test(lead)))) {
             covered.add(travel[0].record);
           }
           continue;

@@ -122,6 +122,8 @@ test("a generic destination arrival covers a single committed move without dupli
   for (const draft of [
     "la niebla entra en el calabozo.",
     "el viento llega a la entrada.",
+    "los cuervos llegan al calabozo.",
+    "unas sombras entran en la mazmorra.",
     "el grupo llega a un acuerdo.",
     "si el grupo llega al calabozo, podrá descansar.",
   ]) {
