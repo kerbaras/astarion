@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { cryptoRandom, rollDice } from "../src/dice/dice.ts";
+import { ShakeDetector } from "../src/dice/shake.ts";
+
+describe("rollDice", () => {
+  it("adds the modifier to every die", () => {
+    const faces = [19, 0];
+    const roll = rollDice(20, 2, 3, () => faces.shift()!);
+    expect(roll).toEqual({ sides: 20, rolls: [20, 1], modifier: 3, total: 24 });
+  });
+
+  it("rejects impossible dice", () => {
+    expect(() => rollDice(1)).toThrow(RangeError);
+    expect(() => rollDice(20, 0)).toThrow(RangeError);
+  });
+
+  it("draws every face of a d20 uniformly enough", () => {
+    const counts = new Array(20).fill(0);
+    for (let i = 0; i < 20_000; i++) counts[cryptoRandom(20)]++;
+    for (const count of counts) expect(count).toBeGreaterThan(800);
+  });
+});
+
+describe("ShakeDetector", () => {
+  it("fires on three alternating jolts inside the window", () => {
+    const detector = new ShakeDetector();
+    expect(detector.sample(18, 0, 0, 0)).toBe(false);
+    expect(detector.sample(-17, 0, 0, 150)).toBe(false);
+    expect(detector.sample(19, 0, 0, 300)).toBe(true);
+  });
+
+  it("ignores walking-strength motion and same-direction bumps", () => {
+    const detector = new ShakeDetector();
+    for (let at = 0; at < 2000; at += 100) expect(detector.sample(at % 200 ? 6 : -6, 3, 2, at)).toBe(false);
+    expect(detector.sample(20, 0, 0, 2100)).toBe(false);
+    expect(detector.sample(20, 0, 0, 2200)).toBe(false);
+    expect(detector.sample(20, 0, 0, 2300)).toBe(false);
+  });
+
+  it("waits out the cooldown before firing again", () => {
+    const detector = new ShakeDetector({ cooldownMs: 1000 });
+    [18, -18, 18].forEach((x, i) => detector.sample(x, 0, 0, i * 100));
+    expect([18, -18, 18].map((x, i) => detector.sample(x, 0, 0, 400 + i * 100))).toEqual([false, false, false]);
+    expect([18, -18, 18].map((x, i) => detector.sample(x, 0, 0, 1300 + i * 100))).toEqual([false, false, true]);
+  });
+});
