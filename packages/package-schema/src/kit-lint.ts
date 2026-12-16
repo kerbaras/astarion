@@ -160,12 +160,9 @@ export function lintAdventureKit(kit: Kit): string[] {
               }
               break;
             }
-            case "clock": {
-              if (reference(clocks, ref.clockId, label, "clock") && edge?.type === "clock" && edge.amount > clocks.get(ref.clockId)!.segments) {
-                issues.push(`${label} cannot advance clock ${ref.clockId} by ${edge.amount}`);
-              }
+            case "clock":
+              reference(clocks, ref.clockId, label, "clock");
               break;
-            }
             case "npc":
               reference(new Set(scene.npcIds), ref.npcId, label, "local NPC");
               if (edge?.type === "npc" && edge.from === edge.disposition) issues.push(`${label} has a trivial disposition edge`);
@@ -176,6 +173,26 @@ export function lintAdventureKit(kit: Kit): string[] {
                   && (route.method === "ask" ? route.npcId : route.featureId) === edge.sourceId)));
               if (!found) issues.push(`${label} references a clue without a matching local discovery: ${ref.clueId}`);
               break;
+            }
+          }
+        }
+        const outcomes = {
+          success: check.success,
+          failure: check.failure,
+          natural20: [...check.success, ...check.natural20],
+          natural1: [...check.failure, ...check.natural1],
+        };
+        for (const [outcome, effects] of Object.entries(outcomes)) {
+          const totals = new Map<string, number>();
+          for (const effect of effects) {
+            if (effect.type === "clock") {
+              totals.set(effect.clockId, (totals.get(effect.clockId) ?? 0) + effect.amount);
+            }
+          }
+          for (const [clockId, total] of totals) {
+            const clock = clocks.get(clockId);
+            if (clock && total > clock.segments) {
+              issues.push(`${label} outcome ${outcome} advances clock ${clockId} by ${total}, exceeding its ${clock.segments} segments`);
             }
           }
         }

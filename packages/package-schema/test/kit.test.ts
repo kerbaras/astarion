@@ -69,6 +69,20 @@ test("rejects unsupported d20 stat and skill names in authored checks", () => {
   }
 });
 
+test("rejects the summed clock advances of an outcome, including critical add-ons", () => {
+  const { input, scene, check } = kitWithCheck();
+  const tick = { type: "clock", clockId: "bell", amount: 1 } as const;
+  check.success.push(tick);
+  check.natural20.push(tick);
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+  check.failure.push(tick, tick);
+  assert.throws(() => parseAdventurePackage(input), /outcome failure advances clock bell by 3, exceeding its 2 segments/);
+  check.failure.pop();
+  assert.throws(() => parseAdventurePackage(input), /outcome natural1 advances clock bell by 3, exceeding its 2 segments/);
+  scene.clocks![0].segments = 3;
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});
+
 test("parses a v2 kit with three independent ways to meet its objective", () => {
   assert.equal(parseAdventurePackage(kit()).schemaVersion, 2);
   assert.match(JSON.stringify(adventurePackageJsonSchema), /"const":2/);
