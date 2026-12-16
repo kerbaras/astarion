@@ -195,6 +195,12 @@ export function clueProp(world: SceneWorld, sessionId: string, sceneId: string, 
 }
 
 /** Engine-side scene view. Audience filtering and adjudication of each exit's method belong to callers. */
+/** The party members with the table: everyone but the heroes a retreat left behind in another scene. */
+export function presentHeroes(state: Projection, sessionId: string): string[] {
+  const left = state.sessions.get(sessionId)?.leftBehind;
+  return [...state.party.keys()].filter((id) => !left?.has(id));
+}
+
 export function projectScene(state: Projection, sessionId: string) {
   const world = state.sceneWorld;
   const sceneId = state.sessions.get(sessionId)?.sceneId;
@@ -379,14 +385,22 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       if (event.type === "scene_traveled") {
         if (session.combat) throw new Error("Cannot travel during combat");
         const { actorIds } = event.payload;
-        if (actorIds.length !== state.party.size || actorIds.some((id) => !state.party.has(id))) {
-          throw new Error("Travel requires explicit participation by the whole party");
+        const present = presentHeroes(state, sessionId);
+        const escaped = present.filter((id) => session.escapePositions?.get(id)?.exitId === routeId);
+        const travelers = new Set(actorIds);
+        const exactly = (ids: readonly string[]) => travelers.size === actorIds.length && ids.length === actorIds.length
+          && ids.every((id) => travelers.has(id));
+        if (!exactly(present) && !(escaped.length && exactly(escaped))) {
+          throw new Error("Travel requires explicit participation by every hero present, or by those who escaped through that exit");
         }
         const route = reachableExits(world, visits, sceneId).find(({ id }) => id === routeId);
         if (!route) throw new Error(`Route ${routeId} is not a reachable exit from ${sceneId}`);
         const blocker = routeBlocker(world, sessionId, route);
         if (blocker) throw new Error(`Route ${routeId} is not open: ${blocker}`);
         destinationId = route.to;
+        for (const id of present) if (!travelers.has(id)) (session.leftBehind ??= new Map()).set(id, sceneId);
+        for (const [id, at] of session.leftBehind ?? []) if (at === destinationId) session.leftBehind!.delete(id);
+        if (!session.leftBehind?.size) delete session.leftBehind;
         delete session.escapePositions;
       }
       if (!last) {

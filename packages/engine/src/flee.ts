@@ -27,6 +27,8 @@ type EscapeCombat = {
 export type EscapeState = {
   escapeCombat?: EscapeCombat;
   escapePositions?: Map<string, EscapePosition>;
+  /** Heroes a retreat left behind, by the scene they stay in until the table arrives there again. */
+  leftBehind?: Map<string, string>;
 };
 
 export type FleeOutcome = {

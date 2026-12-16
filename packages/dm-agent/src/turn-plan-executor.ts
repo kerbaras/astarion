@@ -1,11 +1,11 @@
-import { clueProp, dealStruck, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
-import { advanceCombat, DEFEATED, hostileTargets, openEncounter } from "./combat-driver.js";
+import { advanceCombat, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import type { CanonStore } from "./index.js";
@@ -957,7 +957,7 @@ function adjudicateIntent(
             ),
           };
         }
-        const actorIds = [...sheets.keys()];
+        const actorIds = presentHeroes(state, sessionId).filter((id) => sheets.has(id));
         const travelEvent = recordIdempotent({
           type: "travel",
           sceneId: scene.id,
@@ -1469,7 +1469,7 @@ type Adjudication = ReturnType<typeof adjudicateIntent>;
 /**
  * The Huir that took the last hero out ends the fight. When every hero, carried allies included, escaped to the same
  * place, the whole party arrives there together; otherwise the table would still stand in the room it just escaped.
- * A party split across exits, or with someone left behind, stays put.
+ * A party split across exits stays put; one that left a fallen hero behind moves once the fight ends.
  */
 function followRetreat(
   event: CanonEvent, intentId: string, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
@@ -1479,12 +1479,8 @@ function followRetreat(
   const state = read();
   const escapes = state.sessions.get(sessionId)?.escapePositions;
   if (![...state.party.keys()].every((id) => escapes?.get(id)?.destinationId === position.destinationId)) return undefined;
-  const scene = projectScene(state, sessionId);
-  const route = scene?.id === position.sceneId ? scene.reachableExits.find(({ id }) => id === position.exitId) : undefined;
-  if (!scene || !route || routeNeed(state, sessionId, route)) return undefined;
-  return recordIdempotent({
-    type: "travel", sceneId: scene.id, routeId: route.id, actorIds: [...state.party.keys()], cause: { sourceId: actorId },
-  }, intentId, "retreat-travel");
+  const travel = retreatTravel(state, sessionId, actorId);
+  return travel && recordIdempotent(travel, intentId, "retreat-travel");
 }
 
 /**

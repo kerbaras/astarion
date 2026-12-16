@@ -171,10 +171,14 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!target) return undefined;
       const escorts = mode === "live" && world ? escortedNpcs(world, sessionId, event.seq).map(({ name }) => name) : [];
       const together = escorts.length ? `junto a ${listed(escorts)}` : undefined;
-      const carry = mode === "live" ? partyCarry(stateAt(state, events, event.seq), sessionId) : undefined;
-      const arrival = carry
+      const travelers = event.type === "scene_traveled" ? event.payload.actorIds : undefined;
+      const then = mode === "live" ? stateAt(state, events, event.seq) : undefined;
+      const carry = then && partyCarry(then, sessionId, travelers);
+      const reached = carry
         ? carry.arrival(target.name, together)
         : `El grupo llega a ${target.name}${together ? ` ${together}` : ""}`;
+      const behind = then && event.type === "scene_traveled" ? leftBehind(then, sessionId, event.payload.sceneId) : undefined;
+      const arrival = behind ? `${sentence(reached)} ${behind}` : reached;
       const requiredText = carry
         ? `${carry.clause}${together ? ` ${together}` : ""}`
         : together;
@@ -318,11 +322,26 @@ function stateAt(state: Projection, events: readonly CanonEvent[] | undefined, s
   return replay(events.filter((event) => event.seq <= seq));
 }
 
-function partyCarry(state: Projection, sessionId: string) {
+/** Who a retreat left in the scene the table just departed, from the projection right after the travel. */
+function leftBehind(state: Projection, sessionId: string, sceneId: string) {
+  const nameOf = names(state, sessionId);
+  const left = [...state.sessions.get(sessionId)?.leftBehind ?? []].filter(([, at]) => at === sceneId).map(([id]) => id);
+  const scene = state.sceneWorld?.scenes.get(sceneId)?.definition.name;
+  if (!left.length || !scene) return undefined;
+  const downed = left.every((id) => {
+    const sheet = state.party.get(id)?.sheet as { hp?: number; caido?: boolean } | undefined;
+    return (typeof sheet?.hp === "number" && sheet.hp <= 0) || Boolean(sheet?.caido);
+  });
+  const condition = downed ? ` ${left.length > 1 ? "inconscientes" : "inconsciente"}` : "";
+  return `${listed(left.map(nameOf))} ${left.length > 1 ? "quedan" : "queda"}${condition} en ${scene}`;
+}
+
+function partyCarry(state: Projection, sessionId: string, travelers?: readonly string[]) {
   const nameOf = names(state, sessionId);
   const standing: string[] = [];
   const downed: string[] = [];
   for (const [id, entry] of state.party) {
+    if (travelers && !travelers.includes(id)) continue;
     const sheet = entry.sheet as { hp?: number; caido?: boolean } | undefined;
     const isDown = (typeof sheet?.hp === "number" && sheet.hp <= 0) || Boolean(sheet?.caido);
     (isDown ? downed : standing).push(nameOf(id));

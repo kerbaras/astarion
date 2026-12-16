@@ -645,7 +645,7 @@ test("movement is local to one actor or explicit route travel, and Feature stunt
     assert.throws(() => record(stunt), /forced/);
     record({ type: "enter_scene", sceneId: "inside", routeId: "search", cause });
     const travel = { type: "travel", sceneId: "inside", cause, routeId: "back" };
-    assert.throws(() => record({ ...travel, actorIds: ["ana"] }), /whole party/);
+    assert.throws(() => record({ ...travel, actorIds: ["ana"] }), /every hero present/);
     record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }] });
     assert.throws(() => record({ ...travel, actorIds: ["ana", "bea"] }), /during combat/);
     record({ type: "end_combat", reason: "ended" });

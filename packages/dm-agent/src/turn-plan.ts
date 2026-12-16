@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, inspirationBalance, isCheckSuccessTransition, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -248,6 +248,7 @@ Reglas estrictas:
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador dice que va o sigue a otro ("voy con Ana", "la seguimos", "vamos"), aunque también haga otra cosa antes de salir; nunca para un héroe cuyo jugador declaró otra cosa sin decir que va. heldDepartures son los viajes que el turno anterior dejó esperando al grupo: si un jugador dice que va o sigue a ese líder ("voy con Ana", "vamos con ella"), usá la routeId de ese líder aunque haya varias salidas abiertas.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
+- Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
 - Ante una propuesta de viaje, "me quedo acá" o "no voy" es una respuesta concreta: consumí ese mensaje y emití kind:"stay" con el span textual, aunque el jugador haga otra cosa en el lugar. No es indecisión: no vuelvas a pedir que elijan entre salir y quedarse. Si ese mismo jugador se corrige explícitamente después, usá solo su última decisión.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
   - Un saludo de despedida o un agradecimiento al salir ("Gracias, Nerea") es "farewell", separado de travel y antes de salir. No es una petición, una prueba ni "part", que cambia una escolta.
@@ -280,6 +281,15 @@ export function projectCharacterSheets(state: Projection): Map<string, Character
 }
 
 type Route = NonNullable<Projection["sceneWorld"]>["topology"]["routes"][number];
+
+/** The heroes the Director may invite to act: those with the table and still standing. */
+export function spotlightSeats(state: Projection, sessionId: string): string[] {
+  const sheets = projectCharacterSheets(state);
+  return presentHeroes(state, sessionId).filter((id) => {
+    const hero = sheets.get(id);
+    return hero && hero.hp > 0 && !hero.caido;
+  });
+}
 
 /** The scene a travel intent heads for, by its destination or its route. */
 export function travelDestination(state: Projection, { destinationId, routeId }: Pick<TurnPlanIntent, "destinationId" | "routeId">) {
@@ -354,6 +364,12 @@ export function routeNeed(state: Projection, sessionId: string, route: Route): s
   }
 }
 
+/** Where a retreat left this hero, by scene name, while the table is elsewhere. */
+function leftIn(state: Projection, sessionId: string, heroId: string): string | null {
+  const sceneId = state.sessions.get(sessionId)?.leftBehind?.get(heroId);
+  return sceneId === undefined ? null : state.sceneWorld?.scenes.get(sceneId)?.definition.name ?? sceneId;
+}
+
 export type PlanContext = ReturnType<typeof buildPlanContext>;
 
 export function buildPlanContext(
@@ -385,6 +401,7 @@ export function buildPlanContext(
     zone: scene?.positions.get(hero.id) ?? hero.zone,
     caido: hero.caido,
     escapedTo: session?.escapePositions?.get(hero.id)?.destinationId ?? null,
+    leftIn: leftIn(state, sessionId, hero.id),
     conditions: hero.conditions.map(({ kind }) => kind),
     weapons: hero.inventory.weapons.map((id) => ({ id, name: WEAPONS[id].name, range: WEAPONS[id].maxRange })),
     jobSkills: hero.jobSkills.flatMap((id) => {
