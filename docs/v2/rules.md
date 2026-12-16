@@ -11,8 +11,9 @@ Status: tuned in phase 2 against the simulated sweep targets at the bottom. Ever
 | DC | 8 | 12 | 16 | 20 | 24 |
 
 - **Ventaja / Desventaja:** roll 2d20, keep the higher / lower. They cancel; never stack.
-- **20 natural:** success plus a bonus (crit in combat). **1 natural:** fail forward: the attempt fails *and* the DM adds a complication; nobody dies to a 1 outside combat.
+- **20 natural:** any legal Prueba succeeds with a bonus, regardless of total. It does not make an impossible action rollable. Attacks use their own crit rule. **1 natural:** fail forward: the attempt fails *and* the DM adds a complication; nobody dies to a 1 outside combat.
 - **Ayuda:** another character who can plausibly help grants Ventaja and shares the consequences.
+- **Inspiración ([redesign](redesign.md)):** On a failed Prueba with real stakes, gain one token without avoiding the consequence. Trivial, refused and repeated attempts at the same unchanged intent earn none. Hold at most one per hero (tune in sims); spend it before a later Prueba or Atacar roll for Ventaja. Show the balance on the sheet. Inspiración and natural-20 auto-success are separate package/table options, on by default and pinned for each new redesign run.
 - The engine rolls; the player taps to roll on their screen.
 
 ## Character
@@ -41,6 +42,7 @@ At levels 3, 6 and 9 each job picks one new skill from a list of three (12 per j
 - **Initiative:** d20 + AGI once at the start; order is fixed and shown on every screen. Ties: higher AGI, then players first.
 - **Zones, not a grid** (voice-friendly): each combatant is *Cuerpo a cuerpo* with someone, *Cerca*, or *Lejos*. Moving one step is free once per turn.
 - **Turn:** one move + one action: Atacar, Habilidad, Usar objeto, Ayudar, Esconderse, Huir, or anything else the DM accepts as a Prueba.
+- **Huir ([redesign](redesign.md), default for new redesign runs):** Spend an action to flee through a reachable connected exit, not just to change zones. With no engaged enemy, leave combat without rolling. Otherwise make a Prueba de AGI (Ayuda applies) against the DEF of the engaged enemy with highest AGI (ties: initiative order, then stable ID). On success, leave initiative and engagements and end at the exit; on failure, stay engaged and that enemy gets one free attack. Each hero resolves their own escape. When all heroes escape, combat ends with no XP or loot, enemies keep their state, and pursuit or a clock may advance. A boss can block escape only if its stat block says so and the restriction is telegraphed.
 - **Attack:** d20 + FUE (melee) / AGI (ranged, finesse) / INT (magic) + Rango ≥ target DEF. Damage: weapon die + the same stat. Crit (20 natural): double the dice.
 - **Conditions (4):** Derribado (attacks against it have Ventaja; standing up costs the move), Aturdido (loses its next action), Envenenado (Desventaja on attacks; 1d4 at start of turn), Asustado (cannot approach the source; Desventaja on Pruebas).
 - **0 HP:** *Caído*. At the start of each of its turns it rolls d20: 10+ is a success, 3 successes stabilizes, 3 failures is death. Any healing or a Medicina Prueba (Media) wakes it with 1 HP. Death is possible but never silent: the DM warns at the second failure.

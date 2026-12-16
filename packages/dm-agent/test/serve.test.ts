@@ -4,12 +4,13 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { DmModel } from "../src/index.js";
 import { createGameServer } from "../src/serve.js";
@@ -191,6 +192,87 @@ test("hosted canon replays from SQLite and the same players can continue after r
   assert.equal(after.phase, "waiting");
   await restarted.stop();
 });
+
+for (const [scenario, committed, legacy] of [
+  ["resolves both accepted actions before the first canon write", false, false],
+  ["does not replay actions after a canon write", true, false],
+  ["recovers a legacy checkpoint at the last narrated sequence", false, true],
+] as const) {
+  test(`host restart ${scenario}`, async (t) => {
+    let unblock!: () => void;
+    const blocked = new Promise<void>((resolve) => { unblock = resolve; });
+    let calls = 0;
+    const firstServer = await setup(t, { async generate() {
+      if (++calls === 1 && committed) {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      await blocked;
+      return { text: "La mesa se detiene." };
+    } });
+    const game = await firstServer.create(2);
+    const first = await game.join("Irma", "guerrero");
+    const second = await game.join("Amira", "mago");
+    const actions = [
+      { playerId: first.playerId, text: "Voy al calabozo." },
+      { playerId: second.playerId, text: "Voy con Irma." },
+    ];
+    const before = await game.state();
+    const crashDir = tempGameDir();
+    t.after(() => rmSync(crashDir, { recursive: true, force: true }));
+    try {
+      await game.act(1, actions[0].text, first.token);
+      await game.act(1, actions[1].text, second.token);
+      const resolving = await poll(() => game.state(), () => calls === (committed ? 2 : 1));
+      assert.equal(resolving.phase, "resolving");
+      assert.equal(resolving.turn, 1);
+      assert.equal(resolving.cursor, before.cursor);
+      assert.equal(resolving.rollCursor, before.rollCursor + Number(committed));
+      assert.deepEqual(resolving.submitted, actions.map(({ playerId }) => playerId));
+
+      // Copy the durable state of the stalled host, before graceful shutdown can finish the turn.
+      const file = `${game.gameId}.sqlite`;
+      const snapshot = join(crashDir, file);
+      const db = new DatabaseSync(join(firstServer.dataDir, file), { readOnly: true });
+      try {
+        await backup(db, snapshot);
+      } finally {
+        db.close();
+      }
+      if (legacy) {
+        const older = new DatabaseSync(snapshot);
+        try {
+          older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.resolutionStartSeq')");
+        } finally {
+          older.close();
+        }
+      }
+    } finally {
+      unblock();
+      await firstServer.stop();
+    }
+
+    const resumedActions: unknown[] = [];
+    const restarted = await setup(t, { async generate(_system, messages) {
+      const input = messages[0];
+      assert.equal(input.role, "user");
+      resumedActions.push(JSON.parse(input.text).actions);
+      if (resumedActions.length === 1) {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      return { text: "[[hero_1]] y [[hero_2]] llegan al calabozo." };
+    } }, 15_000, undefined, false, crashDir);
+    const path = `/games/${game.gameId}?after=${before.cursor}`;
+    const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 2);
+    assert.deepEqual(resumedActions, committed ? [] : [actions, actions]);
+    assert.equal(after.phase, "waiting");
+    assert.equal(after.rollCursor, before.rollCursor + 1);
+    assert.equal(after.locationId, "southern_dungeon");
+    assert.deepEqual(after.submitted, []);
+    assert.equal(after.narration.length, committed ? 0 : 1);
+    if (!committed) assert.equal(after.narration[0].turn, 1);
+    await restarted.stop();
+  });
+}
 
 test("host startup prints a fresh invite even after restoring eight unfinished lobbies", async (t) => {
   const first = await setup(t, { async generate() { throw new Error("Unexpected model call"); } });
@@ -473,6 +555,69 @@ test("shared travel narration rejects repeated previous paragraphs, leaked headi
   assert.match(narration, /^Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo/);
 });
 
+test("seed 42: the southern dungeon is reached on arrival and gives the party a way forward", async (t) => {
+  const brainContext: string[] = [];
+  const narratorContext: string[] = [];
+  const { create, audit } = await setup(t, {
+    narrator: {
+      async generate(_system, messages) {
+        if (messages[0].role === "user") narratorContext.push(messages[0].text);
+        return { text: "[[hero_1]] y [[hero_2]] observan." };
+      },
+    },
+    async generate(_system, messages, tools) {
+      const first = messages[0];
+      const { actions } = JSON.parse(first.role === "user" ? first.text : "{}");
+      if (first.role === "user" && messages.length === 1) brainContext.push(first.text);
+      if (tools.length && messages.length === 1 && actions?.[0].text === "Empezamos a caminar hacia el calabozo") {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      if (tools.length && messages.length === 1 && actions?.[0].text === "Ahhhhhh, ok le tiro proyectil arcano a la reina") {
+        return { calls: [{ id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } }] };
+      }
+      return { text: actions ? "[[hero_1]] y [[hero_2]] observan." : "la pelea continúa." };
+    },
+  });
+  const game = await create(2);
+  const matii = await game.join("Matii", "mago");
+  const maskeman = await game.join("Maskeman", "sanador");
+  const initial = await game.state();
+  const round = async (turn: number, mage: string, healer: string) => {
+    await game.act(turn, mage, matii.token);
+    await game.act(turn, healer, maskeman.token);
+    return poll(() => game.state(), (state) => state.turn > turn);
+  };
+
+  const arrival = await round(1, "Empezamos a caminar hacia el calabozo", "Preparo mi cetro y lanzo un conjuro de clarividencia para inspeccionar el área");
+  assert.equal(arrival.locationId, "southern_dungeon");
+  assert.equal(arrival.sceneId, "crossroads");
+  assert.equal(arrival.combat.active, false);
+  assert.match(arrival.exploration ?? "", /Puerta del Musgo.*es el calabozo del sur/i);
+  assert.match(arrival.exploration, /Objetivo: Derrotar a Reina Druida/i);
+  assert.match(arrival.exploration, /Salidas: Encrucijada/i);
+  assert.match(arrival.exploration, /iniciar el combate.*atacar a Reina Druida/i);
+  assert.doesNotMatch(arrival.exploration, /encontrar el calabozo/i);
+  assert.match(initial.exploration, /Objetivo: Encontrar el calabozo del sur.*Salidas: Puerta del Musgo/i);
+  assert.doesNotMatch(initial.exploration, /iniciar el combate/i);
+  const arrivalUpdate = JSON.parse(narratorContext[0]).find(({ tool }: { tool?: string }) => tool === "move_party").result.exploration;
+  assert.equal(arrivalUpdate.location.id, "southern_dungeon");
+  assert.deepEqual(arrivalUpdate.goals.map(({ completed }: { completed: boolean }) => completed), [true, false]);
+
+  const entry = await round(2, "Entro al calabozo", "Hablame reina druida, dime algo");
+  const direction = await round(3, "¿Qué estoy haciendo acá? ¿Cuál es mi misión?", "-Matii, cuidado con el dragon!");
+  assert.equal(direction.locationId, arrival.locationId);
+  assert.equal(entry.exploration, arrival.exploration);
+  assert.equal(direction.exploration, arrival.exploration);
+  assert.equal(direction.combat.active, false);
+  assert.deepEqual(JSON.parse(brainContext[1]).canon.exploration, arrivalUpdate);
+  assert.equal(audit.filter(({ event, name }) => event === "tool" && name === "move_party").length, 1);
+
+  const opening = await round(4, "Ahhhhhh, ok le tiro proyectil arcano a la reina", "Derroto a la reina druida");
+  assert.equal(opening.combat.active, true);
+  assert.equal(opening.exploration, null);
+  assert.ok(audit.some(({ event, name, ok, seq }) => event === "tool" && name === "start_combat" && ok && seq));
+});
+
 test("shared narration keeps hypothetical combat openings about named characters", async (t) => {
   const { create } = await setup(t, {
     async generate(_system, _messages, tools) {
@@ -551,6 +696,111 @@ test("shared narration cannot announce combat before the engine starts it", asyn
   assert.ok(audit.some(({ event, turn, name, ok, seq }) => event === "tool" && turn === 3
     && name === "start_combat" && ok && seq));
   assert.match(opening.narration.find(({ turn }: { turn: number }) => turn === 3).text, /El enfrentamiento estalla:/);
+});
+
+test("Peace seed 43: the introduced vigía answers Jaz in the next shared round without changing canon", async (t) => {
+  const question = "Gracias chicos, mejor ir con cuidado. Vigía, disculpá, ¿usted sabe quién está a cargo del calabozo ese que está al sur? ¿Se puede pasar así nomás o hay que pedir permiso?";
+  const stalled = "[[hero_2]] le consulta a [[vigia]] por el camino, pero todavía no hay respuesta. [[hero_1]] e [[hero_3]] escuchan. ¿qué quieren hacer mientras esperan la respuesta de la vigía?";
+  const answer = "[[vigia]] le contesta a [[hero_2]]: «yo no doy permiso para entrar; el sendero al calabozo sale hacia el sur». [[hero_1]] e [[hero_3]] la escuchan.";
+  const introduction = "en [[crossroads]] está [[vigia]]. [[hero_1]], [[hero_2]] e [[hero_3]] se acercan. ¿qué quieren preguntarle?";
+  const { create, audit } = await setup(t, {
+    async generate(system, messages) {
+      const prompt = messages[0];
+      assert.equal(prompt.role, "user");
+      if (prompt.role !== "user") throw new Error("Expected the round input");
+      const { actions, canon } = JSON.parse(prompt.text);
+      if (actions.some(({ text }: { text: string }) => text === question)) {
+        assert.ok(canon.npcs.some(({ id, alive, locationId }: { id: string; alive: boolean; locationId: string }) =>
+          id === "vigia" && alive && locationId === canon.here));
+        return { text: system.includes("respondé en el mismo turno") ? answer : stalled };
+      }
+      if (messages.some(({ role }) => role === "tool")) return { text: introduction };
+      return { calls: [{ id: "watcher", name: "declare_fact", args: {
+        id: "vigia", name: "Vigía del Cruce", kind: "npc", locationId: "crossroads",
+      } }] };
+    },
+    narrator: {
+      async generate(_system, messages) {
+        const context = JSON.stringify(messages);
+        if (!context.includes(question)) return { text: introduction };
+        return { text: context.includes("conservá la respuesta o negativa del PNJ") && context.includes(answer)
+          ? answer : stalled };
+      },
+    },
+  }, 2_000, undefined, false, undefined, 43);
+  const game = await create(3);
+  const rolo = await game.join("Rolo", "guerrero");
+  const jaz = await game.join("Jaz", "mago");
+  const ines = await game.join("Inés", "sanador");
+  await game.act(1, "Busco a alguien que conozca el camino al sur.", rolo.token);
+  await game.act(1, "Me acerco a preguntar si el camino es seguro.", jaz.token);
+  await game.act(1, "Los acompaño.", ines.token);
+  const introduced = await poll(game.state, ({ turn }) => turn === 2);
+  assert.match(introduced.narration.at(-1).text, /Vigía del Cruce.*¿Qué quieren preguntarle\?/s);
+
+  await game.act(2, "Escucho lo que diga.", rolo.token);
+  await game.act(2, question, jaz.token);
+  await game.act(2, "Me quedo al lado de Jaz y escucho.", ines.token);
+  const resolved = await poll(() => game.state(introduced.cursor), ({ turn }) => turn === 3);
+  assert.match(resolved.narration[0].text, /Vigía del Cruce le contesta a Jaz: «yo no doy permiso para entrar; el sendero al calabozo sale hacia el sur»/i);
+  assert.equal(resolved.locationId, "crossroads");
+  assert.equal(resolved.combat.active, false);
+  assert.deepEqual(audit.filter(({ event, ok }) => event === "tool" && ok).map(({ name, seq }) => ({ name, seq })),
+    [{ name: "declare_fact", seq: 10 }]);
+});
+
+test("pacifist-rp: a successful Persuasion check gets a concrete answer from Reina Druida", async (t) => {
+  const question = "Reina, decime qué pequeño acto de bondad podría aliviar tu corazón";
+  const stalled = "[[hero_1]] logra ganarse la confianza de [[queen]], aunque todavía no se confirmó qué gesto le daría paz. [[hero_2]] escucha.";
+  const answer = "[[queen]] le responde a [[hero_1]]: «dejá que el bosque se recupere; pediles a los demás que no corten ramas vivas». [[hero_2]] escucha.";
+  const arrival = "[[hero_1]] y [[hero_2]] llegan a [[southern_dungeon]] y ven a [[queen]].";
+  const { create, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const prompt = messages[0];
+      assert.equal(prompt.role, "user");
+      if (prompt.role !== "user") throw new Error("Expected the round input");
+      const { canon } = JSON.parse(prompt.text);
+      if (canon.here === "crossroads") {
+        if (messages.some(({ role }) => role === "tool")) return { text: arrival };
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      if (messages.some(({ role }) => role === "tool")) return { text: stalled };
+      return { calls: [{ id: "persuasion", name: "request_check", args: {
+        playerId: "hero_1", skill: "persuadir", dc: 12, reason: "Lograr que la Reina Druida diga qué gesto le daría paz",
+      } }] };
+    },
+    narrator: {
+      async generate(system, messages) {
+        const context = JSON.stringify(messages);
+        if (!context.includes(question)) return { text: arrival };
+        const check = JSON.parse((messages[0] as { text: string }).text)
+          .find(({ tool }: { tool?: string }) => tool === "request_check")?.result.event?.payload.outcome;
+        if (check?.success && system.includes("prueba social exitosa")) return { text: answer };
+        return { text: stalled };
+      },
+    },
+  }, 2_000, undefined, false, undefined, 8);
+  const game = await create(2);
+  const sofi = await game.join("Sofi", "sanador", 201, "femenino");
+  const mateo = await game.join("Mateo", "mago");
+  await game.act(1, "Voy al calabozo por el sendero al sur.", sofi.token);
+  await game.act(1, "La acompaño.", mateo.token);
+  const arrived = await poll(game.state, ({ turn }) => turn === 2);
+  assert.equal(arrived.locationId, "southern_dungeon");
+
+  await game.act(2, question, sofi.token);
+  await game.act(2, "Me quedo escuchando, sin interrumpir.", mateo.token);
+  const resolved = await poll(() => game.state(arrived.cursor), ({ turn }) => turn === 3);
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`));
+  t.after(() => log.close());
+  const checks = log.read().flatMap(event => event.type === "rule_resolved" && event.payload.action === "check"
+    ? [event.payload.outcome as { skill: string; dc: number; total: number; success: boolean }] : []);
+  assert.deepEqual(checks.map(({ skill, dc, total, success }) => ({ skill, dc, total, success })),
+    [{ skill: "persuadir", dc: 12, total: 17, success: true }]);
+  assert.match(resolved.narration.find(({ kind }: { kind: string }) => kind === "dm").text,
+    /Reina Druida le responde a Sofi: «dejá que el bosque se recupere; pediles a los demás que no corten ramas vivas»/i);
+  assert.equal(resolved.combat.active, false);
+  assert.deepEqual(resolved.factions, arrived.factions);
 });
 
 test("a shared round resolves every submitted action before committing initiative", async (t) => {
@@ -1528,6 +1778,48 @@ test("the hosted seed-44 victory tells the T18 rewards and faction consequence",
   assert.match(ending.text, /portal/i);
   for (const hero of ["Tomás", "Lena", "Mira"]) assert.match(ending.text, new RegExp(`${hero} recibe 25 XP y 1 moneda\\.`, "u"));
   assert.match(ending.text, /La facción Druidas se vuelve hostil hacia el grupo\./u);
+});
+
+test("Push seed 43 T8: a coordinated three-hero door push rolls with Ayuda", async (t) => {
+  const reason = "Forzar la puerta con el empujón coordinado de los tres héroes";
+  const declarations = [
+    "¡Basta de vueltas, a la cuenta de tres metemos los tres un empujón con todo lo que tenemos! Yo me pongo bien firme, ¿están listos?",
+    "Dale, me pongo al lado de Rolo y empujo con el hombro, pero mantengo la maza a mano por si se abre de golpe y sale alguien, ¿listos?",
+    "Me guardo el bastón y sumo las dos manos al esfuerzo.",
+  ];
+  const { create, dataDir, stop, audit } = await setup(t, {
+    async generate(_system, messages) {
+      const prompt = messages[0];
+      if (messages.length !== 1 || prompt.role !== "user") {
+        return { text: "Rolo, Jaz e Inés empujan juntos la puerta." };
+      }
+      const check = { playerId: "hero_1", stat: "FUE", skill: "atletismo", dc: 12, reason };
+      return { calls: [
+        { id: "self", name: "request_check", args: { ...check, helpedBy: "hero_1" } },
+        { id: "absent", name: "request_check", args: { ...check, helpedBy: "absent" } },
+        { id: "push", name: "request_check", args: { ...check, helpedBy: "hero_2" } },
+      ] };
+    },
+  }, 5_000, undefined, false, undefined, 43);
+  const game = await create(3);
+  const seats = [await game.join("Rolo", "guerrero"), await game.join("Jaz", "sanador"), await game.join("Inés", "mago")];
+  for (const [i, seat] of seats.entries()) await game.act(1, declarations[i], seat.token);
+  await poll(() => game.state(), ({ turn, phase }) => turn === 2 || phase === "finished");
+  assert.deepEqual(audit.filter(({ event, name }) => event === "tool" && name === "request_check")
+    .map(({ ok }) => ok), [false, false, true]);
+  await stop();
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const push = log.read().find((event) => event.type === "rule_resolved" && event.payload.args.reason === reason);
+    assert.ok(push?.type === "rule_resolved", "The group push should produce a canonical check");
+    const outcome = push.payload.outcome as CheckOutcome;
+    assert.equal(outcome.helpedBy, seats[1].playerId);
+    assert.equal(outcome.roll.mode, "ventaja");
+    assert.equal(outcome.roll.rolls.length, 2);
+    assert.equal(outcome.roll.kept, Math.max(...outcome.roll.rolls));
+  } finally {
+    log.close();
+  }
 });
 
 test("a hosted hero with manual rolls answers the DM's roll request with /tirar", async (t) => {

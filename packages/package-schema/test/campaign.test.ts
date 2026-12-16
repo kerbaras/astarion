@@ -32,3 +32,14 @@ test("linter rejects bad slot tables and consequence references", () => {
   assert.throws(() => parseCampaignPackage(input), /Unknown NPC or faction in consequence/);
   assert.throws(() => parseCampaignPackage(input), /Unknown NPC in entry condition for beat gate/);
 });
+
+test("linter validates typed exploration objectives without requiring them", () => {
+  const input = parseCampaignPackage(campaign);
+  const [entry] = input.spine.acts[0].chapters[0].beats;
+  entry.goals = ["Talk to the villagers"];
+  assert.doesNotThrow(() => parseCampaignPackage(input));
+  entry.goals.push({ type: "visit_location", locationId: "unknown_location", description: "the dungeon" },
+    { type: "defeat_npc", npcId: "unknown_npc" });
+  assert.throws(() => parseCampaignPackage(input), /Unknown location in goal for beat crossroads: unknown_location/);
+  assert.throws(() => parseCampaignPackage(input), /Unknown NPC in goal for beat crossroads: unknown_npc/);
+});

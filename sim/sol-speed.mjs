@@ -120,6 +120,7 @@ async function run([id, provider, version, effort, tier, budget], out) {
   const model = {
     generate: measured("brain", brain.generate),
     verifyActionIntent: measured("intent", brain.verifyActionIntent.bind(brain)),
+    verifyTravelIntent: measured("intent", brain.verifyTravelIntent.bind(brain)),
     narrator: { generate: measured("narrator", narrator.generate) },
   };
   const dataDir = join(out, `${id}.games`);
