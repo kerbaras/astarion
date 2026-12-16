@@ -209,11 +209,11 @@ export class MultiplayerGame {
 
   async #narrate(turn: DmTurn) {
     const playerId = "playerId" in turn ? turn.playerId : undefined;
-    const narration = await this.#dm.turn(turn, (call, result) => this.audit({
+    const narration = await this.#dm.turn({ ...turn, deferClosingNarration: true }, (call, result) => this.audit({
       event: "tool", gameId: this.id, turn: this.#turn, playerId, name: call.name,
       ok: result.ok, ...(result.ok && { seq: result.event?.seq }),
     }), (removed) => this.audit({ event: "narration_repair", gameId: this.id, turn: this.#turn, playerId, removed }));
-    this.#say("dm", narration, playerId);
+    if (narration) this.#say("dm", narration, playerId);
   }
 
   async #play() {

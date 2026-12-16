@@ -1566,6 +1566,25 @@ test("a killing blow answered with /tirar is narrated as combat", async () => {
   assert.match(narration, /daño|cae|derrot/);
 });
 
+test("a hosted killing blow answered with /tirar leaves the epilogue to the table", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52, 1);
+  const model = new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }),
+    say("entre las raíces se abre el portal. ¿qué vas a hacer, [[ana]]?"),
+  ]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({
+    ...player, mode: "combate", text, manualRolls: true, autoAdvanceCombat: true, deferClosingNarration: true,
+  });
+  assert.match(await turn("Ataco a la reina."), /roll\(1d20/);
+  assert.match(await turn("/tirar 20"), /roll\(\d+d\d+/);
+  const narration = await turn("/tirar");
+  assert.equal(log.project().sessions.get(context.sessionId)?.sceneId, "gate");
+  assert.match(narration, /puntos de daño/);
+  assert.doesNotMatch(narration, /portal|[¿?]/i);
+  assert.equal(model.replies.length, 1);
+});
+
 test("a check answered with /tirar tells the model what the hero attempted", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const prompts: string[] = [];
