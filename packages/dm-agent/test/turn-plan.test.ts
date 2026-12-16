@@ -432,7 +432,7 @@ test("a companion whose own first step fails does not count as going, and a hero
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
 });
 
-test("heroes who take different open routes to the same scene still leave together", (t) => {
+test("heroes who pick different open routes to the same scene are asked which way the party goes", (t) => {
   const { store, ctx } = setupStore(t);
   store.record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "door",
     recipients: ["bea"], cause: { sourceId: "setup" } }, { ...ctx, actor: "setup" });
@@ -446,9 +446,9 @@ test("heroes who take different open routes to the same scene still leave togeth
       { id: "t2", kind: "travel", actor: "bea", span: "entro por el pestillo", routeId: "search" },
     ],
   }, store, ctx, { manualRolls: false });
-  assert.deepEqual(execution.results.map(({ intentId, status }) => [intentId, status]), [["t1", "applied"], ["t2", "applied"]]);
-  assert.equal(store.read().filter((event) => event.type === "scene_traveled").length, 1);
-  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
+  assert.deepEqual(execution.results.map(({ intentId, rejection }) => [intentId, rejection?.code]), [["t1", "party_split"], ["t2", "party_split"]]);
+  assert.equal(store.read().filter((event) => event.type === "scene_traveled").length, 0);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "yard");
 });
 
 test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {
