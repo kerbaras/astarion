@@ -29,6 +29,7 @@ export function answerQuery(sheet: QuerySheet, question: string): string {
   }
 
   const skillList = /\b(?:habilidades|hechizos|conjuros)\b/.test(text);
+  const wantsTraining = /\b(?:entrenad[oa]s?|entrenamientos?)\b/.test(text);
   const wantsRange = /\b(?:alcance|distancia|rango de ataque)\b/.test(text);
   const known = sheet.jobSkills.map((id) => JOB_SKILLS[id]).filter(Boolean);
   const named = known.filter(({ name }) => ` ${text} `.includes(` ${words(name)} `));
@@ -37,16 +38,18 @@ export function answerQuery(sheet: QuerySheet, question: string): string {
     return `${skill.name}: ${skill.mpCost} PM${range ? `, alcance ${ranges[range]}` : ""}. ${skill.summary}`;
   };
   if (named.length) answers.push(...named.map(skillDetail));
-  else if (skillList) {
+  else if (skillList && !wantsTraining) {
     answers.push(known.length ? `Conocés estas habilidades de profesión: ${list.format(known.map(({ name }) => name))}.`
       : "No tenés habilidades de profesión anotadas.");
     if (wantsRange || wantsCost) answers.push(...known.map(skillDetail));
-    if (sheet.trainedSkills.length) {
-      answers.push(`Tenés entrenamiento en ${list.format(sheet.trainedSkills.map((skill) => SKILL_LABELS[skill]))}.`);
-    }
   } else if (wantsRange && /\b(?:arma|ataque)\b/.test(text)) {
     const attack = sheet.abilities.find(({ id }) => id === "atacar");
     if (attack?.range) answers.push(`${attack.name} tiene alcance ${ranges[attack.range]}.`);
+  }
+  if (wantsTraining || (skillList && !named.length && sheet.trainedSkills.length)) {
+    answers.push(sheet.trainedSkills.length
+      ? `Tenés entrenamiento en ${list.format(sheet.trainedSkills.map((skill) => SKILL_LABELS[skill]))}.`
+      : "No tenés habilidades entrenadas anotadas.");
   }
 
   if (/\b(?:acciones?|movimientos?|mover(?:me|se)?)\b/.test(text) && /\b(?:turno|combate)\b/.test(text)) {

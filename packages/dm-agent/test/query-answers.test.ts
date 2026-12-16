@@ -26,3 +26,8 @@ test("a question about the cost of known skills includes their mana costs withou
   assert.match(answer, /Curar: 1 PM/);
   assert.match(answer, /Llama sagrada: 2 PM/);
 });
+
+test("training questions list the trained skills without requiring a profession skill question", () => {
+  assert.equal(answerQuery(sheet, "¿En qué estoy entrenado?"), "Tenés entrenamiento en Medicina, Persuadir y Percibir.");
+  assert.match(answerQuery({ ...sheet, trainedSkills: [] }, "¿En qué estoy entrenada?"), /No tenés habilidades entrenadas/);
+});
