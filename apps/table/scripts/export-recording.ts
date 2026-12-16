@@ -21,7 +21,7 @@ import { tableSheet } from "../src/protocol/engine-sheet.ts";
 
 type Canon = { seq: number; type: string; actor: string; payload: Record<string, unknown> };
 type Checkpoint = {
-  entries: { turn: number; seq: number; kind: string; text: string }[];
+  entries: { turn: number; seq: number; kind: string; text: string; recipients?: readonly string[] }[];
   actions: { playerId: string; text: string }[];
 };
 type Trigger = { when: { location?: string; mentions?: string }; handout: Handout };
@@ -86,7 +86,7 @@ function project(state: Projection) {
 
 // `action_accepted` records the hash of the text that opened the action; roll replies never match one.
 const texts = new Map(checkpoint.actions.map(({ text }) => [createHash("sha256").update(text).digest("hex"), text]));
-const narrations = [...checkpoint.entries].filter(({ kind }) => kind === "dm");
+const narrations = checkpoint.entries.filter(({ kind, recipients }) => kind === "dm" && !recipients);
 
 const final = replay(canon);
 push({ kind: "seats", seats: [...final.party.values()].map(({ sheet }) => {
