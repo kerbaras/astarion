@@ -893,8 +893,10 @@ export async function planTurn(
     if (!parsed.success) {
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
-      const { clarification, consumedInputIds, intents } = parsed.data;
-      if (consumedInputIds?.some((id) => !inputIds.has(id))) {
+      const { clarification, consumedInputIds, decision, intents } = parsed.data;
+      if (consumedInputIds?.length === 0 && decision !== "wait") {
+        problem = 'Usá decision:"wait" en vez de avanzar sin consumir mensajes. Si mustAdvance es true, incluí los IDs que vas a resolver.';
+      } else if (consumedInputIds?.some((id) => !inputIds.has(id))) {
         problem = "consumedInputIds solo puede incluir IDs de los mensajes recibidos.";
       } else {
         const beatInputs = consumedInputIds?.length

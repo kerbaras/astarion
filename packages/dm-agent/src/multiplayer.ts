@@ -1102,9 +1102,10 @@ export class MultiplayerGame {
     const mustAdvance = Boolean(journal.timedOut || view.combat.active);
     if (!inputs.length) return "done";
 
-    if (!journal.plan) {
+    let plan = journal.plan;
+    if (!plan) {
       const previous = this.#previousTurn();
-      const plan = await planTurn(this.#model, {
+      plan = await planTurn(this.#model, {
         runId: this.id,
         turn: this.#turn,
         sessionId: this.id,
@@ -1115,11 +1116,21 @@ export class MultiplayerGame {
         heldDepartures: previous?.plan ? heldDepartures(previous.plan, previous.planResults ?? []) : [],
         clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
       });
-      if (plan.decision === "wait" && !mustAdvance && journal.inboxInputs?.length && !journal.inputs.length) return "held";
-      if (plan.consumedInputIds !== undefined && journal.inboxInputs?.length) {
-        const consumed = new Set(plan.consumedInputIds);
+    }
+    if (journal.inboxInputs?.length) {
+      const { consumedInputIds, decision } = plan;
+      const emptySelection = consumedInputIds?.length === 0;
+      if (!mustAdvance && !journal.inputs.length && (decision === "wait" || emptySelection)) return "held";
+      if (emptySelection && mustAdvance) {
+        plan.inputs = [];
+        plan.intents = [];
+        plan.clarification = undefined;
+      } else if (consumedInputIds !== undefined) {
+        const consumed = new Set(consumedInputIds);
         plan.inputs = plan.inputs.filter(({ id }) => id === undefined || consumed.has(id));
       }
+    }
+    if (!journal.plan) {
       journal.plan = plan;
       journal.stage = "planned";
       this.#save(undefined, journal.inboxInputs?.length ? (record) => {
@@ -1133,7 +1144,7 @@ export class MultiplayerGame {
       });
     }
 
-    const execution = this.#executePlan(journal, journal.plan);
+    const execution = this.#executePlan(journal, plan);
     journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
 
     if (execution.pendingRoll) {
@@ -1153,8 +1164,16 @@ export class MultiplayerGame {
   }
 
   #previousTurn(): Journal | undefined {
-    const row = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(this.#turn - 1);
-    return row ? JSON.parse(String(row.journal)) as Journal : undefined;
+    const lookup = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?");
+    for (let turn = this.#turn - 1; turn > 0; turn--) {
+      const row = lookup.get(turn);
+      if (!row) return undefined;
+      const previous = JSON.parse(String(row.journal)) as Journal;
+      if (!(previous.inboxInputs?.length && previous.plan?.consumedInputIds?.length === 0 && !previous.plan.inputs.length)) {
+        return previous;
+      }
+    }
+    return undefined;
   }
 
   /**

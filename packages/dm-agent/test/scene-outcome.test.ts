@@ -1040,7 +1040,10 @@ test("a numbered clarification reply uses that player's previous options after a
   assert.deepEqual(contexts[2], [{ id: "m4", seat: "hero_1", text: "1" }]);
 });
 
-type BeatContext = { inputs: { id: string; seat: string; text: string }[]; mustAdvance: boolean };
+type BeatContext = {
+  inputs: { id: string; seat: string; text: string; clarification?: { originalText: string; selectedReading?: string } }[];
+  mustAdvance: boolean;
+};
 
 function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | Promise<object>, size: number, timeoutMs = 30_000) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-beats-"));
@@ -1142,31 +1145,57 @@ test("hosted runtime 2 groups multiple messages in order and leaves unchosen and
   assert.deepEqual(table.state().submitted, []);
 });
 
-test("an explicit empty selection applies no inputs and preserves every message for the next beat", async (t) => {
-  let decide = true;
-  const table = hostedBeats(t, () => {
-    if (!decide) return { intents: [] };
-    decide = false;
-    return { decision: "advance", consumedInputIds: [], intents: [
-      { id: "light", kind: "interact", actor: "hero_1", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
-    ] };
-  }, 2);
+test("an explicit empty selection defers actions and clarifications without losing buffered replies", async (t) => {
+  const originalText = "Le pregunto por la reja.";
+  const question = "¿A quién le preguntás?";
+  const readings = ["A Ilse", "Al Sereno"];
+  const deferredQuestion = "¿Qué farol encendés?";
+  let triedAdvance = false;
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].id === "m1") return { intents: [], clarification: { seat: "hero_1", question, readings } };
+    if (inputs.some(({ id }) => id === "m5")) return { intents: [] };
+    const decision = triedAdvance ? "wait" : "advance";
+    triedAdvance = true;
+    return {
+      decision, consumedInputIds: [],
+      intents: [{ id: "light", kind: "interact", actor: "hero_2", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }],
+      clarification: { seat: "hero_2", question: deferredQuestion, readings: ["El de hierro", "El de madera"] },
+    };
+  }, 2, 400);
   const ana = table.join("Ana");
   const bea = table.join("Bea");
-  table.action(ana, "a", "Enciendo el farol");
-  table.action(bea, "b", "Miro la reja");
+  table.action(ana, "ask", originalText);
+  table.action(bea, "wait", "Escucho.");
   await table.until(({ turn }) => turn === 2);
+  const before = table.state();
+  assert.ok(before.narration.some(({ text }) => text.includes(question)));
+  table.action(ana, "a", "1");
+  table.action(bea, "b", "Enciendo el farol");
+  await table.until(({ phase }) => phase === "waiting");
+  assert.equal(table.state().turn, 2);
+  assert.equal(table.state().cursor, before.cursor);
+  assert.equal(table.state().rollCursor, before.rollCursor);
+  assert.equal(table.seen.length, 3, "the planner repaired its attempt to advance without consuming a message");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.seen[3].mustAdvance, true);
+  assert.ok(!table.state().narration.some(({ text }) => text.includes(deferredQuestion)));
   assert.deepEqual(table.state().submitted, ["hero_1", "hero_2"]);
   const store = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
   try {
-    assert.equal(store.read().some(({ type }) => type === "feature_transitioned" || type === "action_accepted"), false);
+    const events = store.read().filter(({ seq }) => seq > before.rollCursor);
+    assert.equal(events.some(({ type }) => type === "feature_transitioned" || type === "action_accepted"), false);
+    const participation = events.find((event) => event.type === "exploration_turn_completed");
+    assert.equal(participation?.payload.turn, 2);
+    assert.deepEqual(participation?.payload.actedIds, []);
   } finally {
     store.close();
   }
-  table.action(ana, "c", "Me acerco a la reja");
-  await table.until(({ turn }) => turn === 3);
-  assert.deepEqual(table.seen[1].inputs.slice(0, 2), table.seen[0].inputs);
-  assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m1", "m2", "m3"]);
+  table.action(bea, "c", "Me acerco a la reja");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen[4].inputs.slice(0, 2), table.seen[1].inputs);
+  assert.deepEqual(table.seen[4].inputs.map(({ id }) => id), ["m3", "m4", "m5"]);
+  assert.equal(table.seen[4].inputs[0].clarification?.originalText, originalText);
+  assert.equal(table.seen[4].inputs[0].clarification?.selectedReading, "A Ilse");
   assert.deepEqual(table.state().submitted, []);
 });
 
