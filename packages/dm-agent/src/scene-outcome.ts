@@ -1,0 +1,369 @@
+import { isCheckSuccessTransition, projectScene } from "@astarion/engine";
+import type { CanonEvent, Projection } from "@astarion/engine";
+import { parseAdventurePackage } from "@astarion/package-schema";
+import { z } from "zod";
+import type { DmModel, Message, Reply } from "./model.js";
+import { withModelRole } from "./observability.js";
+import type { PlanExecutionResult } from "./turn-plan-executor.js";
+import { projectCharacterSheets } from "./turn-plan.js";
+
+type Npc = { id: string; name: string; archetype: string; voice: string };
+export type OutcomeBeat = {
+  ref: string;
+  kind: "event" | "utterance" | "rejected" | "pending" | "result";
+  fact: string;
+  numbers: number[];
+  npc?: Npc;
+  quote?: string;
+  disclosures?: string[];
+  alternatives?: string[];
+  frame?: string;
+};
+/** The sealed, audience-safe result of one turn: the only thing the narrator may render. */
+export type SceneOutcome = {
+  scene: { name: string; question: string; frame?: string } | null;
+  party: string[];
+  beats: OutcomeBeat[];
+  motifs: { id: string; text: string }[];
+  recentImagery: string[];
+  callbacks: { ref: string; fact: string }[];
+  invitation: { question: string; choices: string[] } | null;
+};
+export type Narration = { text: string; motifIds: string[]; fallback: boolean };
+
+const OFFERED_MOTIFS = 3;
+const OFFERED_CALLBACKS = 3;
+const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
+const numbersIn = (text: string) => [...text.matchAll(/\d+/gu)].map(([n]) => Number(n));
+const sentence = (text: string) => /[.!?»]$/u.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+
+function names(state: Projection, sessionId: string) {
+  const sheets = projectCharacterSheets(state);
+  const monsters = state.sceneWorld?.actions.get(sessionId)?.monsters;
+  return (id: string) => sheets.get(id)?.name ?? monsters?.get(id)?.name ?? state.sceneWorld?.npcs.get(id)?.name ?? id;
+}
+
+const MECHANICAL_NUMBERS = new Set(["faces", "rolls", "kept", "total", "dc", "targetDef", "damage", "amount", "mpSpent"]);
+function engineNumbers(value: unknown, out: number[] = []): number[] {
+  if (Array.isArray(value)) for (const item of value) engineNumbers(item, out);
+  else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      if (MECHANICAL_NUMBERS.has(key) && typeof item === "number") out.push(item);
+      else if (key === "faces" || key === "rolls" || key === "roll" || key === "damageRolls") engineNumbers(item, out);
+    }
+  }
+  return out;
+}
+
+/** Renders one committed canon event as a fact the table may hear, or nothing when it is not material. */
+function describe(event: CanonEvent, state: Projection, sessionId: string): Omit<OutcomeBeat, "ref"> | undefined {
+  const world = state.sceneWorld;
+  const nameOf = names(state, sessionId);
+  const party = [...state.party.keys()];
+  const heardByAll = (recipients: readonly string[]) => party.every((id) => recipients.includes(id));
+  const sceneDef = (id: string) => world?.scenes.get(id)?.definition;
+  const clueFact = (id: string) => world?.clues.get(id)?.definition.fact;
+  const beat = (fact: string, extra: Partial<OutcomeBeat> = {}) => ({ kind: "event" as const, fact: sentence(fact), numbers: numbersIn(fact), ...extra });
+  switch (event.type) {
+    case "npc_utterance": {
+      const npc = world?.npcs.get(event.payload.npcId);
+      if (!npc) return undefined;
+      const { gist, disclosures, recipients } = event.payload;
+      if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
+      const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
+      return {
+        kind: "utterance", fact: `${npc.name}: «${gist.trim()}»`, numbers: numbersIn(gist),
+        npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice }, quote: gist.trim(),
+        ...(facts.length && { disclosures: facts }),
+      };
+    }
+    case "clue_revealed": {
+      const fact = clueFact(event.payload.clueId);
+      if (!fact || !heardByAll(event.payload.recipients)) return undefined;
+      return beat(`Descubren: ${fact}`);
+    }
+    case "feature_transitioned": {
+      const feature = sceneDef(event.payload.sceneId)?.features.find(({ id }) => id === event.payload.featureId);
+      const transition = feature?.transitions?.find(({ id }) => id === event.payload.transitionId);
+      if (!feature || !transition) return undefined;
+      return beat(`${nameOf(event.payload.actorId ?? event.payload.cause.sourceId)}: ${transition.action} (${feature.name})`);
+    }
+    case "scene_traveled":
+    case "scene_entered": {
+      if (event.payload.cause.sourceId === "setup") return undefined;
+      const route = world?.topology.routes.find(({ id }) => id === event.payload.routeId);
+      const target = sceneDef(event.type === "scene_traveled" ? route?.to ?? "" : event.payload.sceneId);
+      if (!target) return undefined;
+      return beat(`El grupo llega a ${target.name}`, target.sensoryFrame && !target.terminal ? { frame: target.sensoryFrame } : {});
+    }
+    case "local_moved":
+      return beat(`${nameOf(event.payload.actorId)} se mueve dentro de la escena`);
+    case "clock_advanced": {
+      const clock = sceneDef(event.payload.sceneId)?.clocks?.find(({ id }) => id === event.payload.clockId);
+      return clock && beat(`${clock.name} avanza: ${clock.signal}`);
+    }
+    case "npc_disposition_changed": {
+      const npc = world?.npcs.get(event.payload.npcId);
+      return npc && beat(`${npc.name} cambia de actitud`);
+    }
+    case "check_help_declared":
+      return beat(`${nameOf(event.actor)} ayuda a ${nameOf(event.payload.playerId)}`);
+    case "combat_fled":
+      return beat("El grupo logra huir del combate");
+    case "rule_resolved": {
+      const outcome = event.payload.outcome as Record<string, unknown>;
+      const actor = nameOf(String(outcome.actorId ?? event.actor));
+      let fact: string | undefined;
+      if (outcome.kind === "stakes_check_resolved") {
+        const effects = !heardByAll(outcome.participants as string[]) ? [] : (outcome.effects as { type: string; clueId?: string }[])
+          .flatMap((edge) => edge.type === "clue" && edge.clueId && clueFact(edge.clueId) ? [`Descubren: ${clueFact(edge.clueId)}`] : []);
+        fact = [`${actor} ${outcome.success ? "logra" : "no logra"}: ${String(outcome.reason)} (${Number(outcome.total)} contra CD ${Number(outcome.dc)})`,
+          ...effects].map(sentence).join(" ");
+      } else if (outcome.kind === "attack_resolved") {
+        const target = nameOf(String(outcome.targetId));
+        fact = `${nameOf(String(outcome.attackerId))} ${outcome.hit ? "impacta a" : "falla contra"} ${target} (${Number(outcome.total)} contra defensa ${Number(outcome.targetDef)}${outcome.hit ? `, ${Number(outcome.damage)} de daño` : ""})${outcome.targetDowned ? `; ${target} cae` : ""}`;
+      }
+      if (!fact) return undefined;
+      return { kind: "event", fact: sentence(fact), numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])] };
+    }
+    default:
+      return undefined;
+  }
+}
+
+function invitationFor(state: Projection, sessionId: string): SceneOutcome["invitation"] {
+  const scene = projectScene(state, sessionId);
+  if (!scene || scene.terminal || state.sessions.get(sessionId)?.combat) return null;
+  const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
+  const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
+  const choices = [
+    ...scene.reachableExits.filter(({ method }) => method === "travel").map(({ to }) => `Ir hacia ${sceneName(to)}`),
+    ...[...scene.features.values()].flatMap(({ id, state: current, transitions }) =>
+      (transitions ?? []).filter(({ from }) => from === current).map((transition) =>
+        checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
+    ...[...scene.npcs.values()].map(({ name }) => `Hablar con ${name}`),
+  ];
+  return { question: scene.question, choices: choices.slice(0, 4) };
+}
+
+function pinnedKit(state: Projection) {
+  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
+  return campaign?.schemaVersion === 2 ? campaign.kit : undefined;
+}
+
+function palettes(state: Projection, regionId: string | undefined) {
+  const kit = pinnedKit(state);
+  if (!kit) return { local: [], all: new Map<string, string>() };
+  const all = new Map<string, string>(kit.palettes.flatMap(({ id, details }) => details.map((text, i) => [`${id}#${i}`, text] as const)));
+  const local = kit.palettes.filter((palette) => palette.regionId === regionId);
+  const depth = Math.max(0, ...local.map(({ details }) => details.length));
+  const rotation = Array.from({ length: depth }, (_, i) => local.flatMap(({ id, details }) =>
+    details[i] === undefined ? [] : [{ id: `${id}#${i}`, text: details[i] }])).flat();
+  return { local: rotation, all };
+}
+
+/** Fresh palette details first, round-robin across the region's palettes; then the least recently delivered. */
+function offerMotifs(state: Projection, regionId: string | undefined, delivered: readonly string[]) {
+  const { local, all } = palettes(state, regionId);
+  const lastDelivery = (id: string) => delivered.lastIndexOf(id);
+  const fresh = local.filter(({ id }) => lastDelivery(id) < 0);
+  const stale = local.filter(({ id }) => lastDelivery(id) >= 0).sort((a, b) => lastDelivery(a.id) - lastDelivery(b.id));
+  const recentImagery = delivered.filter((id) => all.has(id)).slice(-OFFERED_MOTIFS).map((id) => all.get(id)!);
+  return { motifs: [...fresh, ...stale].slice(0, OFFERED_MOTIFS), recentImagery };
+}
+
+/** Earlier public canon the table already heard, most relevant to the current scene first. */
+function callbackCandidates(events: readonly CanonEvent[], state: Projection, sessionId: string, exclude: ReadonlySet<string>) {
+  const scene = projectScene(state, sessionId);
+  const present = new Set(scene?.npcs.keys());
+  return events.flatMap((event) => {
+    const ref = `callback:e${event.seq}`;
+    if (event.sessionId !== sessionId || exclude.has(ref) || exclude.has(`e${event.seq}`)) return [];
+    const told = describe(event, state, sessionId);
+    if (!told || (event.type === "rule_resolved" && !told.fact.includes("Descubren"))) return [];
+    const payload = event.payload as { sceneId?: string; npcId?: string };
+    const relevance = Number(payload.npcId !== undefined && present.has(payload.npcId)) + Number(payload.sceneId === scene?.id);
+    return [{ ref, fact: told.fact, seq: event.seq, relevance }];
+  }).sort((a, b) => b.relevance - a.relevance || b.seq - a.seq);
+}
+
+export function buildSceneOutcome(params: {
+  events: readonly CanonEvent[];
+  state: Projection;
+  sessionId: string;
+  execution: PlanExecutionResult;
+  delivered: readonly string[];
+}): SceneOutcome {
+  const { events, state, sessionId, execution, delivered } = params;
+  const bySeq = new Map(events.map((event) => [event.seq, event]));
+  const nameOf = names(state, sessionId);
+  const beats: OutcomeBeat[] = [];
+  const told = new Set<number>();
+  for (const result of execution.results) {
+    if (result.kind === "query" || result.status === "not_chosen") continue;
+    const ref = `r:${result.intentId}`;
+    if (result.status === "rejected" && result.rejection) {
+      const alternatives = result.rejection.alternatives.slice(0, 3);
+      const fact = sentence(`${nameOf(result.actor)}: ${result.rejection.message}`);
+      beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...alternatives].join(" ")), alternatives });
+      continue;
+    }
+    if (result.status === "awaiting_roll") {
+      const pending = execution.pendingRoll?.intentId === result.intentId ? execution.pendingRoll : undefined;
+      if (pending) {
+        const fact = `${nameOf(pending.playerId)} tira ${pending.roll} (${pending.label}).`;
+        beats.push({ ref, kind: "pending", fact, numbers: numbersIn(fact) });
+      }
+      continue;
+    }
+    const before = beats.length;
+    for (const seq of result.eventSeqs) {
+      const event = bySeq.get(seq);
+      const beat = event && !told.has(seq) ? describe(event, state, sessionId) : undefined;
+      told.add(seq);
+      if (beat) beats.push({ ref: `e${seq}`, ...beat });
+    }
+    if (beats.length === before && result.summary) {
+      beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
+    }
+  }
+  const scene = projectScene(state, sessionId);
+  const exclude = new Set([...delivered, ...beats.map(({ ref }) => ref)]);
+  const first = Math.min(...told);
+  return {
+    scene: scene ? { name: scene.name, question: scene.question, ...(scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
+    party: [...projectCharacterSheets(state).values()].map(({ name }) => name),
+    beats,
+    ...offerMotifs(state, scene?.regionId, delivered),
+    callbacks: callbackCandidates(events.filter(({ seq }) => seq < first), state, sessionId, exclude)
+      .slice(0, OFFERED_CALLBACKS).map(({ ref, fact }) => ({ ref, fact })),
+    invitation: execution.pendingRoll ? null : invitationFor(state, sessionId),
+  };
+}
+
+/** Names of kit NPCs the table has not met in this session; prose must never mention them. */
+export function withheldNames(state: Projection, sessionId: string): string[] {
+  const world = state.sceneWorld;
+  if (!world) return [];
+  const sceneIds = new Set([state.sessions.get(sessionId)?.sceneId, ...(world.visits.get(sessionId) ?? []).map(({ sceneId }) => sceneId)]);
+  const met = new Set([...sceneIds].flatMap((id) => id ? world.scenes.get(id)?.definition.npcIds ?? [] : []));
+  const npcs = new Map([...pinnedKit(state)?.npcs ?? [], ...world.npcs.values()].map((npc) => [npc.id, npc.name]));
+  return [...npcs].filter(([id]) => !met.has(id)).map(([, name]) => name);
+}
+
+/** Deterministic recap of the outcome with concrete choices; used when the narrator cannot be trusted. */
+export function renderSceneOutcome(outcome: SceneOutcome): string {
+  const motif = outcome.motifs[0];
+  return [
+    motif && sentence(motif.text),
+    ...outcome.beats.map(({ fact, frame, alternatives }) => [
+      fact, frame, alternatives?.length && `Alternativas: ${alternatives.join("; ")}.`,
+    ].filter(Boolean).join(" ")),
+    outcome.invitation && `${outcome.invitation.question} Opciones: ${outcome.invitation.choices.join("; ")}.`,
+  ].filter(Boolean).join(" ");
+}
+
+/** Resume recap from visible canon: where the party is, the latest relevant choices and the open question. */
+export function sessionRecap(events: readonly CanonEvent[], state: Projection, sessionId: string): string | undefined {
+  const scene = projectScene(state, sessionId);
+  if (!scene || scene.terminal) return undefined;
+  const choices = callbackCandidates(events, state, sessionId, new Set()).slice(0, 2).sort((a, b) => a.seq - b.seq);
+  const thread = [...scene.clocks.values()].find(({ progress, segments }) => progress > 0 && progress < segments);
+  const invitation = invitationFor(state, sessionId);
+  return [
+    `Hasta acá: están en ${scene.name}.`,
+    ...choices.map(({ fact }) => fact),
+    thread && sentence(`${thread.name}: ${thread.signal}`),
+    invitation ? `${invitation.question} Opciones: ${invitation.choices.join("; ")}.` : scene.question,
+  ].filter(Boolean).join(" ");
+}
+
+const line = z.string().trim().min(1).max(600);
+const narrationSchema = z.strictObject({
+  ambience: z.strictObject({ motifId: z.string(), text: line }).nullable(),
+  beats: z.array(z.strictObject({ ref: z.string(), text: line })),
+  callback: z.strictObject({ ref: z.string(), text: line }).nullable(),
+  invitation: line.nullable(),
+});
+type NarrationDraft = z.infer<typeof narrationSchema>;
+
+/** Outcome check: coverage, order, supported numbers, dialogue only from canon, offered motifs/callbacks, visibility. */
+export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: readonly string[] = []): string[] {
+  const parsed = narrationSchema.safeParse(raw);
+  if (!parsed.success) return [`Formato inválido: ${parsed.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ")}`];
+  const draft = parsed.data;
+  const problems: string[] = [];
+  const expected = outcome.beats.map(({ ref }) => ref);
+  const got = draft.beats.map(({ ref }) => ref);
+  const missing = expected.filter((ref) => !got.includes(ref));
+  const unknown = got.filter((ref) => !expected.includes(ref));
+  if (missing.length) problems.push(`Faltan resultados: ${missing.join(", ")}`);
+  if (unknown.length) problems.push(`Referencias desconocidas: ${unknown.join(", ")}`);
+  if (new Set(got).size !== got.length) problems.push("Cada resultado se cuenta una sola vez");
+  if (!missing.length && !unknown.length && got.join() !== expected.join()) problems.push(`El orden debe ser ${expected.join(", ")}`);
+  const unsupported = (text: string, allowed: readonly number[]) => numbersIn(text).filter((n) => !allowed.includes(n));
+  for (const { ref, text } of draft.beats) {
+    const beat = outcome.beats.find((candidate) => candidate.ref === ref);
+    if (!beat) continue;
+    const invented = unsupported(text, beat.numbers);
+    if (invented.length) problems.push(`${ref}: números no confirmados (${invented.join(", ")})`);
+    if (beat.kind === "utterance" && !dialogueMark.test(text)) problems.push(`${ref}: falta la réplica de ${beat.npc?.name} entre «»`);
+    if (beat.kind !== "utterance" && dialogueMark.test(text)) problems.push(`${ref}: diálogo que no figura en el outcome`);
+  }
+  if (draft.ambience && !outcome.motifs.some(({ id }) => id === draft.ambience!.motifId)) problems.push(`Motivo no ofrecido: ${draft.ambience.motifId}`);
+  if (draft.callback && !outcome.callbacks.some(({ ref }) => ref === draft.callback!.ref)) problems.push(`Callback no ofrecido: ${draft.callback.ref}`);
+  if (draft.invitation && !outcome.invitation) problems.push("No invites a actuar: no hay decisión abierta");
+  for (const [label, text] of [["ambience", draft.ambience?.text], ["callback", draft.callback?.text], ["invitation", draft.invitation]] as const) {
+    if (text && numbersIn(text).length) problems.push(`${label}: sin cifras fuera de los resultados`);
+    if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
+  }
+  const prose = [draft.ambience?.text, ...draft.beats.map(({ text }) => text), draft.callback?.text, draft.invitation].join(" ").toLowerCase();
+  for (const name of withheld) if (prose.includes(name.toLowerCase())) problems.push(`Menciona a alguien que la mesa no conoce: ${name}`);
+  return problems;
+}
+
+const { $schema: _dialect, ...draftShape } = z.toJSONSchema(narrationSchema, { target: "draft-7", io: "input" });
+
+const narratorInstructions = `Sos la voz narradora de Astarion, una mesa de rol de fantasía oscura contada en español rioplatense con voseo.
+Narrá como una gran mesa de actual play: presente, cinematográfica, sensorial, con consecuencias claras y PNJ que suenan distintos entre sí. Nunca copies personajes, frases ni tramas ajenas.
+Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregues tiradas, daño, curación, pistas, promesas, PNJ ni cambios de estado, y no repitas mecánica que no esté en el outcome.
+Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
+- beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
+- Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
+- rejected: el obstáculo en la ficción y una de sus alternatives, sin asumir que la eligieron. pending: nombrá la tirada pendiente.
+- ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
+- callback: una oración que recuerde uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null.
+- invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices; si es null, null.
+Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
+
+function draftFrom(reply: Reply): unknown {
+  const text = reply.text?.trim() ?? "";
+  return JSON.parse(/```(?:json)?\s*([\s\S]*?)```/u.exec(text)?.[1] ?? text);
+}
+
+const assemble = ({ ambience, beats, callback, invitation }: NarrationDraft) =>
+  [ambience?.text, ...beats.map(({ text }) => text), callback?.text, invitation].filter(Boolean).map((text) => sentence(text!)).join(" ");
+
+/** Tool-less JSON draft plus one repair against the same outcome, then the deterministic recap. Never reruns mechanics. */
+export async function narrateSceneOutcome(model: DmModel, outcome: SceneOutcome, withheld: readonly string[]): Promise<Narration> {
+  const narrator = model.narrator ?? model;
+  const messages: Message[] = [{ role: "user", text: JSON.stringify(outcome) }];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, []));
+      const raw = draftFrom(reply);
+      const problems = checkNarration(outcome, raw, withheld);
+      if (!problems.length) {
+        const draft = narrationSchema.parse(raw);
+        return { text: assemble(draft), motifIds: [draft.ambience?.motifId, draft.callback?.ref].filter((id) => id !== undefined), fallback: false };
+      }
+      messages.push(
+        { role: "assistant", reply },
+        { role: "user", text: `El borrador no pasó el control del outcome: ${problems.join("; ")}. Corregilo contra el mismo outcome y respondé solo con el JSON.` },
+      );
+    } catch {
+      // A provider or parse failure spends this attempt; the outcome stays sealed.
+    }
+  }
+  return { text: renderSceneOutcome(outcome), motifIds: outcome.motifs.slice(0, 1).map(({ id }) => id), fallback: true };
+}

@@ -1,0 +1,322 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { replay } from "@astarion/engine";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
+import type { DmModel, Message, Reply, Tool } from "../src/model.js";
+import { MultiplayerGame } from "../src/multiplayer.js";
+import { buildSceneOutcome, checkNarration, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
+import type { SceneOutcome } from "../src/scene-outcome.js";
+import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
+
+const SECRET = "La reina duerme bajo el dique";
+
+function kit(): CampaignPackageV2 {
+  return {
+    schemaVersion: 2, id: "voices_kit", title: "Las voces del dique",
+    ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
+    language: "es", toneNotes: ["Rioplatense voseo"], contentToAvoid: [],
+    kit: {
+      regions: [{ id: "south", name: "Sur" }],
+      topologies: [{
+        id: "dique", entrySceneId: "yard",
+        scenes: [
+          {
+            id: "yard", name: "Patio del dique", regionId: "south", x: 0, y: 0,
+            sensoryFrame: "El agua golpea la reja oxidada.", question: "¿Cómo cruzan el dique?",
+            npcIds: ["guard", "herbalist"],
+            features: [
+              { id: "lantern", name: "Farol del patio", initialState: "unlit", states: ["unlit", "lit"],
+                transitions: [{ id: "light", from: "unlit", to: "lit", action: "Encender el farol" }] },
+              { id: "door", name: "Puerta trabada", initialState: "locked", states: ["locked"] },
+            ],
+          },
+          {
+            id: "inside", name: "Sala de cadenas", regionId: "south", x: 0, y: -1,
+            sensoryFrame: "Cadenas húmedas cuelgan sobre el canal negro.", question: "¿Qué hacen ahora?",
+            npcIds: ["guard"], features: [],
+          },
+          {
+            id: "end", name: "Salida del dique", regionId: "south", x: 0, y: -2, terminal: true,
+            sensoryFrame: "El paso hacia el valle queda despejado.", question: "¿Qué hacen ahora?", npcIds: [], features: [],
+          },
+        ],
+        routes: [
+          { id: "fight", from: "yard", to: "inside", method: "combat", npcId: "guard", requires: [] },
+          { id: "bargain", from: "yard", to: "inside", method: "social", npcId: "guard", offerId: "proof", requires: [] },
+          { id: "search", from: "yard", to: "inside", method: "investigation", clueId: "latch", requires: [] },
+          { id: "walk", from: "yard", to: "inside", method: "travel", requires: [] },
+          { id: "finish", from: "inside", to: "end", method: "travel", requires: [] },
+        ],
+      }],
+      npcs: [
+        { id: "guard", name: "Sereno", archetype: "Centinela", want: "Cuidar el dique", fear: "La crecida",
+          boundary: "No abro la brecha sin garantía.", voice: "Seco y cortante; voseo breve.",
+          offers: [{ id: "proof", terms: "Probar que el dique aguanta", cost: "Esperar la ronda" }] },
+        { id: "herbalist", name: "Ilse", archetype: "Herbolaria", want: "Juntar musgo", fear: "El fuego",
+          boundary: "No hablo de la reina.", voice: "Serena y susurrada; imágenes de savia.", offers: [] },
+        { id: "queen", name: "Reina Ceniza", archetype: "Tirana", want: "Dormir", fear: "El sol",
+          boundary: "Nada.", voice: "Grave.", offers: [] },
+      ],
+      clues: [
+        { id: "latch", fact: "Un pestillo oculto abre la reja",
+          discoveries: [{ topologyId: "dique", sceneId: "yard", npcId: "herbalist", method: "ask",
+            answer: "Bajo el musgo hay un pestillo, tocalo despacio." }] },
+        { id: "secret", fact: SECRET,
+          discoveries: [{ topologyId: "dique", sceneId: "yard", featureId: "door", method: "inspect" }] },
+      ],
+      objectives: [{ id: "cross", topologyId: "dique", goal: "Cruzar el dique", routeIds: ["fight", "bargain", "search"] }],
+      complications: [], twists: [], bosses: [],
+      palettes: [
+        { id: "lluvia", regionId: "south", details: ["Llovizna sobre la reja oxidada", "Charcos con reflejos de farol"] },
+        { id: "ceniza", regionId: "south", details: ["Ceniza tibia flotando en el aire", "Olor a hierro mojado"] },
+      ],
+    },
+  };
+}
+
+function sheet(id: string, name: string): CharacterSheet {
+  return {
+    id, name, job: "guerrero", weapon: "mandoble", armor: "ninguna",
+    stats: { FUE: 3, VIT: 2, AGI: 1, PER: 0, INT: -1 }, trainedSkills: ["atletismo"], jobSkills: [],
+    level: 1, xp: 0, hp: 10, maxHp: 10, mp: 1, maxMp: 1,
+    inventory: { weapons: ["mandoble"], armors: [], coins: 5, consumables: { pocion_vida: 1, pocion_mana: 0 } },
+    conditions: [], caido: false, zone: "cerca",
+    deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+  };
+}
+
+function setup(t: TestContext) {
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  const init = { ...ctx, actor: "setup" };
+  store.initialize(kit(), 7, init);
+  store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, init);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: sheet("ana", "Ana") }, init);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: sheet("bea", "Bea") }, init);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: sheet("cai", "Caio") }, init);
+  return { store, ctx };
+}
+
+function plan(store: SqliteCanonLog, turn: number, intents: TurnPlanIntent[]): TurnPlan {
+  return {
+    runId: "run_1", turn, sequence: store.read().at(-1)!.seq,
+    inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+  };
+}
+
+function play(store: SqliteCanonLog, ctx: { sessionId: string; actor: string }, turn: number, intents: TurnPlanIntent[], delivered: string[] = []) {
+  const execution = executeTurnPlan(plan(store, turn, intents), store, ctx, { manualRolls: false });
+  const events = store.read();
+  return { execution, outcome: buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered }) };
+}
+
+const firstTurn: TurnPlanIntent[] = [
+  { id: "l1", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  { id: "d1", kind: "talk", actor: "ana", span: "Le pregunto a Ilse", npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
+  { id: "g1", kind: "talk", actor: "cai", span: "Le pido paso al Sereno", npcId: "guard", dialogueKind: "refusal_boundary" },
+  { id: "x1", kind: "travel", actor: "ana", span: "Salto a la salida", routeId: "finish" },
+];
+
+/** A draft that satisfies the outcome check, as a well-behaved narrator would write it. */
+function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" | "invitation">) {
+  return {
+    ambience: outcome.motifs[0] ? { motifId: outcome.motifs[0].id, text: `${outcome.motifs[0].text}, lenta.` } : null,
+    beats: outcome.beats.map((beat) => ({
+      ref: beat.ref,
+      text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : "La escena responde sin apuro.",
+    })),
+    callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
+    invitation: outcome.invitation ? "¿Qué hacen ahora?" : null,
+  };
+}
+
+function narratorReturning(...drafts: (object | Error)[]) {
+  const seen: { tools: string[]; messages: readonly Message[] }[] = [];
+  const model: DmModel = {
+    async generate(_system: string, messages: readonly Message[], tools: readonly Tool[]): Promise<Reply> {
+      seen.push({ tools: tools.map(({ name }) => name), messages });
+      const draft = drafts[Math.min(seen.length - 1, drafts.length - 1)];
+      if (draft instanceof Error) throw draft;
+      return { text: JSON.stringify(draft) };
+    },
+  };
+  return { model, seen };
+}
+
+test("SceneOutcome holds committed gameplay and canonical dialogue in order, with voices and no hidden canon", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, firstTurn);
+  const seqs = execution.results.flatMap(({ eventSeqs }) => eventSeqs);
+  assert.deepEqual(outcome.beats.map(({ ref }) => ref), [`e${seqs[0]}`, `e${seqs[1]}`, `e${seqs[2]}`, "r:x1"]);
+  const [lantern, ilse, sereno, rejected] = outcome.beats;
+  assert.match(lantern.fact, /Bea.*Encender el farol/);
+  assert.equal(ilse.quote, "Bajo el musgo hay un pestillo, tocalo despacio.");
+  assert.deepEqual(ilse.disclosures, ["Un pestillo oculto abre la reja"]);
+  assert.equal(ilse.npc?.voice, "Serena y susurrada; imágenes de savia.");
+  assert.equal(sereno.quote, "No abro la brecha sin garantía.");
+  assert.equal(sereno.npc?.voice, "Seco y cortante; voseo breve.");
+  assert.equal(rejected.kind, "rejected");
+  assert.ok(rejected.alternatives?.length);
+  assert.deepEqual(outcome.motifs.map(({ id }) => id), ["lluvia#0", "ceniza#0", "lluvia#1"]);
+  assert.equal(outcome.invitation?.question, "¿Cómo cruzan el dique?");
+  assert.ok(outcome.invitation?.choices.some((choice) => /Sala de cadenas/.test(choice)));
+  const wire = JSON.stringify(outcome);
+  assert.doesNotMatch(wire, new RegExp(SECRET));
+  assert.doesNotMatch(wire, /Reina Ceniza|Grave\./);
+
+  const fallback = renderSceneOutcome(outcome);
+  assert.match(fallback, /Ilse: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
+  assert.match(fallback, /Sereno: «No abro la brecha sin garantía\.»/);
+  assert.ok(fallback.indexOf("Encender el farol") < fallback.indexOf("Ilse") && fallback.indexOf("Ilse") < fallback.indexOf("Sereno"));
+  assert.match(fallback, /Opciones: .*Sala de cadenas/);
+});
+
+test("outcome check rejects missing, reordered, invented-number, invented-dialogue and hidden-name drafts", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, firstTurn);
+  const withheld = withheldNames(replay(store.read(), d20Ruleset), ctx.sessionId);
+  assert.deepEqual(withheld, ["Reina Ceniza"]);
+  const good = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, good, withheld), []);
+  const broken = (patch: (draft: typeof good) => void) => {
+    const draft = structuredClone(good);
+    patch(draft);
+    return checkNarration(outcome, draft, withheld);
+  };
+  assert.ok(broken((d) => { d.beats.pop(); }).length, "missing outcome");
+  assert.ok(broken((d) => { d.beats.reverse(); }).length, "wrong order");
+  assert.ok(broken((d) => { d.beats.push({ ...d.beats[0] }); }).length, "duplicate outcome");
+  assert.ok(broken((d) => { d.beats[0].text = "Bea enciende el farol y gana 7 de vida."; }).length, "invented number");
+  assert.ok(broken((d) => { d.beats[0].text = "El farol prende. «Pasen», dice alguien."; }).length, "dialogue outside an utterance");
+  assert.ok(broken((d) => { d.beats[1].text = "Ilse asiente en silencio."; }).length, "utterance without voice");
+  assert.ok(broken((d) => { d.beats[3].text = "La Reina Ceniza bloquea el paso."; }).length, "hidden NPC");
+  assert.ok(broken((d) => { d.ambience = { motifId: "inventado#9", text: "Truenos." }; }).length, "unknown motif");
+});
+
+test("narrator gets one repair against the same outcome, then a deterministic recap; it never gets tools", async (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, firstTurn);
+  const events = store.read();
+  const params = { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] };
+  const outcome = buildSceneOutcome(params);
+
+  const repaired = narratorReturning({ ...goodDraft(outcome), beats: [] }, goodDraft(outcome));
+  const accepted = await narrateTurnOutcome(repaired.model, params);
+  assert.equal(repaired.seen.length, 2);
+  assert.deepEqual(repaired.seen.map(({ tools }) => tools), [[], []]);
+  assert.match(JSON.stringify(repaired.seen[1].messages.at(-1)), /falta|Faltan|orden/i);
+  assert.equal(accepted.fallback, false);
+  assert.match(accepted.text, /^Llovizna sobre la reja oxidada, lenta\./);
+  assert.match(accepted.text, /«Bajo el musgo hay un pestillo, tocalo despacio\.»/);
+  assert.deepEqual(accepted.motifIds, ["lluvia#0"]);
+
+  const failing = narratorReturning(new Error("provider down"));
+  const fallback = await narrateTurnOutcome(failing.model, params);
+  assert.equal(failing.seen.length, 2);
+  assert.equal(fallback.fallback, true);
+  assert.equal(fallback.text, renderSceneOutcome(outcome));
+  assert.deepEqual(fallback.motifIds, ["lluvia#0"]);
+
+  const stubborn = narratorReturning({ ...goodDraft(outcome), callback: { ref: "callback:e999", text: "Recordás algo." } });
+  assert.equal((await narrateTurnOutcome(stubborn.model, params)).fallback, true);
+  assert.equal(stubborn.seen.length, 2);
+});
+
+test("delivered motifs and callbacks are not repeated, and callbacks recall earlier committed dialogue", (t) => {
+  const { store, ctx } = setup(t);
+  const first = play(store, ctx, 1, firstTurn);
+  const utterance = first.outcome.beats[1].ref;
+  const second = play(store, ctx, 2, [
+    { id: "w1", kind: "travel", actor: "ana", span: "Cruzamos a la sala", routeId: "walk" },
+  ], ["lluvia#0"]);
+  assert.equal(second.outcome.beats[0].frame, "Cadenas húmedas cuelgan sobre el canal negro.");
+  assert.deepEqual(second.outcome.motifs.map(({ id }) => id), ["ceniza#0", "lluvia#1", "ceniza#1"]);
+  assert.ok(second.outcome.callbacks.some(({ ref, fact }) => ref === `callback:${utterance}` && /Ilse/.test(fact)));
+  const third = play(store, ctx, 3, [
+    { id: "w2", kind: "travel", actor: "ana", span: "Salimos", routeId: "finish" },
+  ], ["lluvia#0", "ceniza#0", `callback:${utterance}`]);
+  assert.ok(!third.outcome.callbacks.some(({ ref }) => ref === `callback:${utterance}`));
+  assert.equal(third.outcome.invitation, null, "no prompt after a terminal scene");
+});
+
+test("session recap names the scene, the last committed choices and the open question", (t) => {
+  const { store, ctx } = setup(t);
+  play(store, ctx, 1, firstTurn);
+  const events = store.read();
+  const recap = sessionRecap(events, replay(events, d20Ruleset), ctx.sessionId);
+  assert.match(recap ?? "", /^Hasta acá: están en Patio del dique\./);
+  assert.match(recap ?? "", /Sereno: «No abro la brecha sin garantía\.»/);
+  assert.match(recap ?? "", /¿Cómo cruzan el dique\? Opciones: /);
+  assert.doesNotMatch(recap ?? "", new RegExp(SECRET));
+});
+
+test("hosted runtime 2 narrates from SceneOutcome, keeps motifs across restart, recaps once on resume and falls back on narrator failure", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-w5-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  const offered: string[][] = [];
+  let narratorDown = false;
+  const model: DmModel = {
+    async generate(_system, messages, tools): Promise<Reply> {
+      const payload = JSON.parse((messages[0] as { text: string }).text) as Record<string, unknown>;
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        const inputs = payload.inputs as { seat: string; text: string }[];
+        const intents = inputs.map(({ seat, text }, i) => text.includes("Ilse")
+          ? { id: `i${i}`, kind: "talk", actor: seat, span: text, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" }
+          : text.includes("farol")
+            ? { id: `i${i}`, kind: "interact", actor: seat, span: text, featureId: "lantern", transitionId: "light" }
+            : { id: `i${i}`, kind: "travel", actor: seat, span: text, routeId: "walk" });
+        return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: intents.slice(0, 2) } }] };
+      }
+      const outcome = payload as unknown as SceneOutcome;
+      offered.push(outcome.motifs.map(({ id }) => id));
+      if (narratorDown) throw new Error("narrator offline");
+      return { text: JSON.stringify(goodDraft(outcome)) };
+    },
+  };
+  const audit = () => {};
+  const waitTurn = async (game: MultiplayerGame, turn: number) => {
+    for (let i = 0; i < 200 && game.state(0, 0, 0, null).turn < turn; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(game.state(0, 0, 0, null).turn, turn);
+  };
+  let game = new MultiplayerGame(model, "w5", path, audit, { size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 3, kitCampaign: kit() });
+  const ana = game.join("Ana", "guerrero", "femenino");
+  const bea = game.join("Bea", "sanador", "femenino");
+  game.submit(ana.token, 1, "Le pregunto a Ilse por la reja");
+  game.submit(bea.token, 1, "Enciendo el farol");
+  await waitTurn(game, 2);
+  const turnOne = game.state(0, 0, 0, null).narration.filter(({ kind, turn }) => kind === "dm" && turn === 1).at(-1)!;
+  assert.match(turnOne.text, /^Llovizna sobre la reja oxidada/);
+  assert.match(turnOne.text, /Ilse baja la voz: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
+  assert.ok(!("motifs" in turnOne), "delivered motif ids stay server-side");
+
+  for (let restart = 0; restart < 2; restart++) {
+    await game.close();
+    game = new MultiplayerGame(model, "w5", path, audit);
+    game.resume();
+  }
+  t.after(async () => { await game.close(); });
+  const recaps = game.state(0, 0, 0, null).narration.filter(({ text }) => text.startsWith("Hasta acá:"));
+  assert.equal(recaps.length, 1, "resume recaps once per canon head");
+  assert.match(recaps[0].text, /Ilse: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
+
+  narratorDown = true;
+  game.submit(ana.token, 2, "Cruzamos a la sala");
+  game.submit(bea.token, 2, "Voy con Ana");
+  await waitTurn(game, 3);
+  assert.deepEqual(offered[0], ["lluvia#0", "ceniza#0", "lluvia#1"]);
+  assert.equal(offered.at(-1)![0], "ceniza#0", "motifs delivered before the restart are not offered again");
+  const turnTwo = game.state(0, 0, 0, null).narration.filter(({ kind, turn }) => kind === "dm" && turn === 2).at(-1)!;
+  assert.match(turnTwo.text, /^Ceniza tibia flotando en el aire\./);
+  assert.match(turnTwo.text, /Sala de cadenas/);
+  assert.match(turnTwo.text, /Opciones: /);
+});

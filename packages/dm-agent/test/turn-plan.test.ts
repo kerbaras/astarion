@@ -387,10 +387,11 @@ test("manual roll continuation suspends TurnPlan and resumes from persisted roll
   };
   const prose = await narrateTurnOutcome(narrator, {
     state: replay(store.read(), d20Ruleset),
+    events: store.read(),
     sessionId: ctx.sessionId,
     execution: resumed,
   });
-  assert.match(prose, /Ana/);
+  assert.match(prose.text, /Ana/);
 });
 
 test("hosted runtime 2 server selector, queries, manual roll continuation across restart, and runtime-1 isolation", async (t) => {

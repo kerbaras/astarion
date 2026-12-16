@@ -19,7 +19,9 @@ import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from ".
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
 import { planTurn } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
+import { sessionRecap } from "./scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
+import type { PlanExecutionResult } from "./turn-plan-executor.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
 const starters: Record<JobId, Starter> = {
@@ -45,7 +47,8 @@ export class GameError extends Error {
 }
 
 export type Audit = (event: Record<string, unknown>) => void;
-type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string };
+/** `motifs` records delivered palette, callback and recap ids so restarts do not repeat imagery; it stays server-side. */
+type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[] };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type TableView = ReturnType<typeof d20Canon>;
 type Recovery = { digest: string; expires: number };
@@ -224,6 +227,7 @@ export class MultiplayerGame {
   }
 
   resume() {
+    if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
     if (this.#phase === "resolving") {
       if (this.#journal?.stage === "committed") {
         this.#closeTurn();
@@ -424,7 +428,7 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      cursor: this.#entries.length, narration: this.#entries.slice(cursor),
+      cursor: this.#entries.length, narration: this.#entries.slice(cursor).map(({ motifs: _, ...entry }) => entry),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
@@ -664,13 +668,14 @@ export class MultiplayerGame {
       : party.filter(({ hp }) => hp > 0).map(({ id }) => id);
   }
 
-  #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0) {
+  #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = []) {
+    const delivered = motifs.length ? { motifs } : {};
     if (this.#journal && this.#phase === "resolving") {
       const entries = this.#journal.entries;
-      entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text });
+      entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered });
       return;
     }
-    const entry = { cursor: this.#entries.length + 1, turn: this.#turn, seq, kind, playerId, text };
+    const entry = { cursor: this.#entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered };
     this.#entries.push(entry);
     this.audit({ event: "narration", gameId: this.id, ...entry });
   }
@@ -850,6 +855,30 @@ export class MultiplayerGame {
     this.#publishRecaps(journal);
   }
 
+  #delivered() {
+    return [...this.#entries, ...this.#journal?.entries ?? []].flatMap(({ motifs }) => motifs ?? []);
+  }
+
+  async #narrateOutcome(execution: PlanExecutionResult) {
+    const events = this.#store.read();
+    const narration = await narrateTurnOutcome(this.#model, {
+      state: replay(events), events, sessionId: this.id, execution, delivered: this.#delivered(),
+    });
+    if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn });
+    if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds);
+  }
+
+  /** Recaps visible canon once per canon head when a runtime-2 table resumes between turns. */
+  #recap() {
+    const events = this.#store.read();
+    const marker = `recap:${events.at(-1)?.seq ?? 0}`;
+    if (this.#delivered().includes(marker)) return;
+    const recap = sessionRecap(events, replay(events), this.id);
+    if (!recap) return;
+    this.#say("dm", recap, undefined, undefined, [marker]);
+    this.#save();
+  }
+
   async #playRuntime2(journal: Journal): Promise<"done" | "awaiting_roll"> {
     const events = this.#store.read();
     const state = replay(events);
@@ -911,12 +940,7 @@ export class MultiplayerGame {
           return "awaiting_roll";
         }
         journal.suspendedRollId = undefined;
-        const narration = await narrateTurnOutcome(this.#model, {
-          state: replay(this.#store.read()),
-          sessionId: this.id,
-          execution,
-        });
-        if (narration) this.#say("dm", narration);
+        await this.#narrateOutcome(execution);
         this.#publishRecaps(journal);
         return "done";
       }
@@ -984,12 +1008,7 @@ export class MultiplayerGame {
       return "awaiting_roll";
     }
 
-    const narration = await narrateTurnOutcome(this.#model, {
-      state: replay(this.#store.read()),
-      sessionId: this.id,
-      execution,
-    });
-    if (narration) this.#say("dm", narration);
+    await this.#narrateOutcome(execution);
     this.#publishRecaps(journal);
     return "done";
   }
