@@ -95,17 +95,23 @@ export function bindStakesCheck(
   };
 }
 
-function applyEffects(state: Projection, binding: Binding, scope: Scope, participants: string[], effects: Edge[]) {
+function applyEffects(
+  state: Projection, binding: Binding, scope: Scope, participants: string[], effects: Edge[],
+  satisfiedSideEffects?: ReadonlyMap<Edge, string>,
+) {
   const world = state.sceneWorld!;
   const scene = world.scenes.get(binding.sceneId)!;
   const start = scene.consequences.length;
   const base = { ...scope, rng: [] };
   const location = { sceneId: binding.sceneId, cause: { sourceId: binding.checkId } };
+  const applied: Edge[] = [];
   for (const effect of effects) {
     let event: SceneEvent;
     switch (effect.type) {
       case "feature": {
         const { featureId, transitionId } = effect;
+        const destination = satisfiedSideEffects?.get(effect);
+        if (destination !== undefined && scene.features.get(featureId)?.state === destination) continue;
         event = { ...base, type: "feature_transitioned", payload: { ...location, featureId, transitionId } };
         break;
       }
@@ -131,14 +137,19 @@ function applyEffects(state: Projection, binding: Binding, scope: Scope, partici
       }
     }
     applySceneEvent(state, event);
+    applied.push(effect);
   }
-  return scene.consequences.slice(start).map(({ id }) => id);
+  return {
+    effects: applied,
+    skipped: effects.length - applied.length,
+    complicationIds: scene.consequences.slice(start).map(({ id }) => id),
+  };
 }
 
 export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope): Ruleset {
   const binding = bindingSchema.parse(rule.args);
   const { checkId, playerId, helpSeq } = binding;
-  const { world, definition, sceneId, visitSeq } = sceneCheck(state, scope.sessionId, checkId);
+  const { world, scene, definition, sceneId, visitSeq } = sceneCheck(state, scope.sessionId, checkId);
   if (binding.sessionId !== scope.sessionId || binding.sceneId !== sceneId || binding.visitSeq !== visitSeq
     || binding.targetState !== targetState(world, binding, definition.target)) {
     throw new Error("The check belongs to a different scene or its target has changed");
@@ -177,17 +188,27 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
     kind: "check", character, stat: definition.stat, skill: definition.skill, difficulty: definition.dc,
     helpedBy: help?.actor,
   });
+  const { target, success: onSuccess, failure: onFailure, natural20, natural1 } = definition;
+  const satisfiedSideEffects = new Map<Edge, string>();
+  for (const effect of [...onSuccess, ...onFailure, ...natural20, ...natural1]) {
+    if (effect.type !== "feature" || (target.type === "feature" && target.featureId === effect.featureId)) continue;
+    const feature = scene.features.get(effect.featureId);
+    const transition = feature?.transitions?.find(({ id }) => id === effect.transitionId);
+    if (transition && feature?.state === transition.to) satisfiedSideEffects.set(effect, transition.to);
+  }
   const prepare = (effects: Edge[]) => {
     const draft = { ...state, sceneWorld: structuredClone(world), sessions: new Map(state.sessions) };
-    const complicationIds = applyEffects(draft, binding, scope, participants, effects);
-    return { effects, complicationIds, world: draft.sceneWorld! };
+    return { ...applyEffects(draft, binding, scope, participants, effects, satisfiedSideEffects), world: draft.sceneWorld! };
   };
-  const success = prepare(definition.success);
-  const failure = prepare(definition.failure);
-  if (isDeepStrictEqual(success.world, failure.world)) throw new Error("Check has no meaningful stakes");
-  const nat20 = prepare([...definition.success, ...definition.natural20]);
-  const nat1 = prepare([...definition.failure, ...definition.natural1]);
-  if (isDeepStrictEqual(success.world, nat20.world) || isDeepStrictEqual(failure.world, nat1.world)) {
+  const success = prepare(onSuccess);
+  const failure = prepare(onFailure);
+  if (!success.effects.length || !failure.effects.length || isDeepStrictEqual(success.world, failure.world)) {
+    throw new Error("Check has no meaningful stakes");
+  }
+  const nat20 = prepare([...onSuccess, ...natural20]);
+  const nat1 = prepare([...onFailure, ...natural1]);
+  if ((nat20.skipped === success.skipped && isDeepStrictEqual(success.world, nat20.world))
+    || (nat1.skipped === failure.skipped && isDeepStrictEqual(failure.world, nat1.world))) {
     throw new Error("Check has no meaningful critical stakes");
   }
   return {

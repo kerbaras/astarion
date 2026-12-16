@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { applyActionEvent, usesActionPolicy } from "./action-legality.js";
 import { eventSchemaV1, eventSchemaV2, eventSchemaV3 } from "./events.js";
 import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
 import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
@@ -24,6 +25,8 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
   switch (event.type) {
     case "scene_entered":
     case "scene_exited":
+    case "local_moved":
+    case "scene_traveled":
     case "feature_transitioned":
     case "clue_revealed":
     case "npc_disposition_changed":
@@ -35,7 +38,7 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
     case "roll_requested":
       return applyEventV1(state, event, event.payload.pending.action === STAKES_CHECK
         ? stakesRuleset(state, event.payload.pending, event)
-        : isFleeRule(state, event.payload.pending.action) ? ruleset ?? d20Ruleset : ruleset);
+        : ruleset ?? (isFleeRule(state, event.payload.pending.action) || usesActionPolicy(event.payload.pending) ? d20Ruleset : undefined));
     case "combat_fled":
     case "rule_resolved":
       if (event.type === "rule_resolved" && event.payload.action === STAKES_CHECK) {
@@ -55,8 +58,9 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
     case "scene_set":
       throw new Error("Adventure kits require authored scene entry and exit");
   }
-  applyEventV1(state, event, ruleset);
+  applyEventV1(state, event, ruleset ?? (event.type === "rule_resolved" && usesActionPolicy(event.payload) ? d20Ruleset : undefined));
   applyEscapeCombat(state, event);
+  applyActionEvent(state, event);
 }
 
 export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number, CanonReducer>([

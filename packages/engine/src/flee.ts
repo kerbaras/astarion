@@ -1,5 +1,6 @@
 import { idSchema } from "@astarion/package-schema";
 import { z } from "zod";
+import { applyTurnStun, clearEngagements, engaged, localActions, spendAction, usesActionPolicy } from "./action-legality.js";
 import type { Dice } from "./dice.js";
 import type { CanonEvent, RuleRequest } from "./events.js";
 import { CURRENT_RUNTIME_VERSION, SCENE_RUNTIME_VERSION } from "./package-pin.js";
@@ -10,8 +11,8 @@ import { combatDistance, isActorIncapacitated, resolveAttack } from "./rulesets/
 import type { AttackOutcome } from "./rulesets/d20/combat.js";
 import { D20_RULESET_ID } from "./rulesets/d20/constants.js";
 import type { D20Outcome } from "./rulesets/d20/index.js";
-import { characterSheetSchema, initiativeProposalSchema } from "./rulesets/d20/schemas.js";
-import type { Combatant, MonsterSheet } from "./rulesets/d20/schemas.js";
+import { characterSheetSchema } from "./rulesets/d20/schemas.js";
+import type { Combatant } from "./rulesets/d20/schemas.js";
 import { projectScene } from "./scenes.js";
 import { leaveCombat } from "./turns.js";
 
@@ -19,12 +20,6 @@ const fleeArgsSchema = z.strictObject({ actorId: idSchema, exitId: idSchema, hel
 
 type EscapePosition = { sceneId: string; exitId: string; destinationId: string };
 type EscapeCombat = {
-  monsters: Map<string, MonsterSheet>;
-  engagements: [string, string][];
-  deferredTarget: string | null;
-  round: number;
-  spent: Map<string, "action" | "help">;
-  deferredStuns: Set<string>;
   dodging: Set<string>;
 };
 
@@ -66,14 +61,19 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
   const session = state.sessions.get(sessionId);
   const turn = session?.combat;
   const fight = session?.escapeCombat;
+  const local = localActions(state, sessionId);
   const active = (id: string) => turn?.order.some((entry) => entry.active && entry.id === id);
-  const hero = (id: string) => characterSheetSchema.safeParse(state.party.get(id)?.sheet).data;
+  const zone = (id: string, base: Combatant["sheet"]["zone"]) => local.positions.get(id) ?? base;
+  const hero = (id: string) => {
+    const sheet = characterSheetSchema.safeParse(state.party.get(id)?.sheet).data;
+    return sheet && { ...sheet, zone: zone(id, sheet.zone) };
+  };
   const sheet = hero(actorId);
   if (!turn || !fight || !sheet || turn.actor !== actorId || !active(actorId)) {
     throw new Error("Huir requiere el turno de un héroe que siga en combate");
   }
   const actor = { actorKind: "character", sheet } as const;
-  if (!isStanding(actor) || hasStun(actor) || fight.spent.has(actorId) || fight.deferredStuns.has(actorId)) {
+  if (!isStanding(actor) || hasStun(actor) || local.actions.has(actorId) || local.deferredStuns.has(actorId)) {
     throw new Error("No le queda una acción para huir");
   }
   if (rule.manual?.some((id) => id !== actorId)) throw new Error("Solo el héroe puede tirar su prueba de Huir");
@@ -89,16 +89,15 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
   if (!scene || !exit) throw new Error("Esa salida no está disponible desde esta escena");
 
   const enemies = turn.order.flatMap(({ id, active }, order) => {
-    const enemy = fight.monsters.get(id);
-    return active && enemy && enemy.hp > 0 ? [{ enemy, order }] : [];
+    const enemy = local.monsters.get(id);
+    return active && enemy && enemy.hp > 0 ? [{ enemy: { ...enemy, zone: zone(id, enemy.zone) }, order }] : [];
   });
   for (const { enemy } of enemies) {
     const restriction = enemy.isBoss ? enemy.escapeRestriction : undefined;
     if (restriction?.exitIds.includes(exitId)) throw new Error(`Salida bloqueada: ${restriction.cue}`);
   }
 
-  const engaged = (a: string, b: string) => fight.engagements.some((pair) => pair.includes(a) && pair.includes(b));
-  const enemy = enemies.filter(({ enemy }) => engaged(actorId, enemy.id))
+  const enemy = enemies.filter(({ enemy }) => engaged(local, actorId, enemy.id))
     .sort((a, b) => b.enemy.agi - a.enemy.agi || a.order - b.order
       || (a.enemy.id < b.enemy.id ? -1 : a.enemy.id > b.enemy.id ? 1 : 0))[0]?.enemy;
 
@@ -106,8 +105,8 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
     const helper = hero(helpedBy);
     const assisting = helper ? { actorKind: "character", sheet: helper } as const : null;
     if (!enemy || helpedBy === actorId || !active(helpedBy) || !assisting || !isStanding(assisting)
-      || hasStun(assisting) || fight.spent.has(helpedBy) || fight.deferredStuns.has(helpedBy)
-      || (assisting.sheet.zone !== sheet.zone && !engaged(helpedBy, enemy.id))) {
+      || hasStun(assisting) || local.actions.has(helpedBy) || local.deferredStuns.has(helpedBy)
+      || (assisting.sheet.zone !== sheet.zone && !engaged(local, helpedBy, enemy.id))) {
       throw new Error("Ese héroe no puede ayudar en esta huida");
     }
   }
@@ -118,7 +117,7 @@ export function resolveFlee(state: Projection, sessionId: string, rule: RuleRequ
   let attackBlocked = false;
   if (!escaped && enemy) {
     const attacker = { actorKind: "monster", sheet: enemy } as const;
-    const inMelee = fight.deferredTarget !== actorId;
+    const inMelee = local.deferredEngagementTarget !== actorId;
     attackBlocked = hasStun(attacker) || combatDistance(enemy.zone, sheet.zone, inMelee) !== 0;
     if (!attackBlocked) {
       retaliation = resolveAttack({ kind: "attack", attacker, target: actor, engaged: inMelee,
@@ -136,15 +135,21 @@ export function applyFlee(state: Projection, event: RuleEvent) {
   const result = event.payload.outcome as FleeOutcome;
   if ((event.type === "combat_fled") !== result.retreated) throw new Error("Retreat event does not match the escape");
   const session = state.sessions.get(event.sessionId)!;
-  const fight = session.escapeCombat!;
+  const local = localActions(state, event.sessionId);
   const { actorId, check, position, retaliation } = result;
-  fight.spent.set(actorId, "action");
-  if (check?.helpedBy) fight.spent.set(check.helpedBy, "help");
-  if (retaliation) state.party.get(actorId)!.sheet = retaliation.target.sheet;
+  spendAction(local, actorId);
+  if (check?.helpedBy) spendAction(local, check.helpedBy, true);
+  if (retaliation) {
+    const player = state.party.get(actorId)!;
+    player.sheet = { ...retaliation.target.sheet, zone: characterSheetSchema.parse(player.sheet).zone };
+  }
   if (!result.escaped) return;
   (session.escapePositions ??= new Map()).set(actorId, position);
-  fight.engagements = fight.engagements.filter((pair) => !pair.includes(actorId));
+  clearEngagements(local, actorId);
+  local.positions.delete(actorId);
   if (result.retreated) {
+    local.engagements.clear();
+    delete local.deferredEngagementTarget;
     delete session.combat;
     session.initiative = [];
   } else {
@@ -164,72 +169,58 @@ export function applyEscapeCombat(state: Projection, event: Exclude<CanonEvent, 
     session.initiative = session.initiative.filter((id) => !session.escapePositions?.has(id));
   }
   if (event.type === "rule_resolved" && event.payload.action === "roll_initiative") {
-    const initiative = initiativeProposalSchema.parse({ kind: "roll_initiative", ...event.payload.args });
-    session.escapeCombat = {
-      monsters: new Map(initiative.combatants.flatMap(({ monster }) => monster ? [[monster.id, monster]] : [])),
-      engagements: [], deferredTarget: null, round: 1, spent: new Map(), deferredStuns: new Set(), dodging: new Set(),
-    };
+    session.escapeCombat = { dodging: new Set() };
   }
   const fight = session.escapeCombat;
   if (!fight || !session.combat) return;
   if (event.type === "turn_started") {
-    if (event.payload.round !== fight.round) {
-      fight.spent.clear();
-      fight.round = event.payload.round;
-    }
     fight.dodging.delete(event.payload.actor);
-    fight.deferredTarget = null;
-  } else if (event.type === "combatant_left") {
-    fight.engagements = fight.engagements.filter((pair) => !pair.includes(event.payload.id));
   } else if (event.type === "rule_resolved") {
     const outcome = event.payload.outcome as D20Outcome;
+    const local = localActions(state, event.sessionId);
     const update = (actor?: Combatant | null) => {
-      if (actor?.actorKind === "monster") fight.monsters.set(actor.sheet.id, actor.sheet);
+      if (actor?.actorKind === "monster" && !usesActionPolicy(event.payload)) local.monsters.set(actor.sheet.id, actor.sheet);
     };
     switch (outcome.kind) {
       case "moved":
         update(outcome.actor);
         if (outcome.action === "step") {
           const id = outcome.actor.sheet.id;
-          fight.engagements = fight.engagements.filter((pair) => !pair.includes(id));
+          clearEngagements(local, id);
           if (outcome.engageTargetId) {
-            fight.engagements.push([id, outcome.engageTargetId]);
-            if (outcome.deferredEngagement) fight.deferredTarget = outcome.engageTargetId;
+            local.engagements.set(id, outcome.engageTargetId);
+            if (outcome.deferredEngagement) local.deferredEngagementTarget = outcome.engageTargetId;
           }
         }
         break;
       case "turn_started": {
         update(outcome.actor);
-        const id = outcome.actor.sheet.id;
-        const spentHelping = fight.spent.get(id) === "help";
-        const deferredStun = fight.deferredStuns.delete(id);
-        if (outcome.losesAction && (spentHelping || deferredStun)) fight.deferredStuns.add(id);
-        if ((outcome.losesAction || deferredStun) && !spentHelping) fight.spent.set(id, "action");
+        if (!usesActionPolicy(event.payload)) applyTurnStun(local, outcome.actor.sheet.id, outcome.losesAction);
         break;
       }
       case "condition_updated": update(outcome.target); break;
       case "attack_resolved":
         update(outcome.target);
-        if (outcome.special) fight.monsters.set(outcome.attackerId, outcome.special.attacker);
-        fight.spent.set(outcome.attackerId, "action");
+        if (outcome.special) local.monsters.set(outcome.attackerId, outcome.special.attacker);
+        spendAction(local, outcome.attackerId);
         break;
       case "acted":
         update(outcome.actor);
         update(outcome.target);
-        fight.spent.set(outcome.actor.sheet.id, "action");
-        if (outcome.check?.helpedBy) fight.spent.set(outcome.check.helpedBy, "help");
+        if (!usesActionPolicy(event.payload)) spendAction(local, outcome.actor.sheet.id);
+        if (outcome.check?.helpedBy) spendAction(local, outcome.check.helpedBy, true);
         break;
       case "check_resolved":
-        fight.spent.set(outcome.actorId, "action");
-        if (outcome.helpedBy) fight.spent.set(outcome.helpedBy, "help");
+        spendAction(local, outcome.actorId);
+        if (outcome.helpedBy) spendAction(local, outcome.helpedBy, true);
         break;
       case "dodged":
         fight.dodging.add(outcome.actorId);
-        fight.spent.set(outcome.actorId, "action");
+        spendAction(local, outcome.actorId);
         break;
-      case "skill_used": update(outcome.target); fight.spent.set(outcome.actor.id, "action"); break;
-      case "item_used": fight.spent.set(outcome.actor.id, "action"); break;
-      case "medicina_revive_resolved": fight.spent.set(outcome.check.actorId, "action"); break;
+      case "skill_used": update(outcome.target); spendAction(local, outcome.actor.id); break;
+      case "item_used": spendAction(local, outcome.actor.id); break;
+      case "medicina_revive_resolved": spendAction(local, outcome.check.actorId); break;
     }
   }
 }

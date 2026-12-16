@@ -105,7 +105,7 @@ export function builtinPresets(actor: Combatant): Preset[] {
   const strike = (name: string): Preset => ({
     ...ATACAR,
     name,
-    range: actor.actorKind === "character" ? "weapon" : "cuerpo_a_cuerpo",
+    range: actor.actorKind === "character" ? "weapon" : actor.sheet.attackRange ?? "cuerpo_a_cuerpo",
   });
   if (actor.actorKind === "monster") return [strike("Golpe")];
   const skills = actor.sheet.jobSkills.flatMap((id) => SKILL_EFFECTS[id] ? [skillPreset(id, SKILL_EFFECTS[id])] : []);

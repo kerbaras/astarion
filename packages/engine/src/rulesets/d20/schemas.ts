@@ -104,6 +104,7 @@ export const monsterSheetSchema = z.strictObject({
   attackBonus: z.int(),
   damageDice: diceSpecSchema,
   damageBonus: z.int(),
+  attackRange: zoneIdSchema.optional(),
   actionsPerRound: z.int().positive(),
   xp: z.int().nonnegative(),
   traits: z.array(z.string().min(1)).max(2),

@@ -1,4 +1,5 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
+import { validateActionCommand } from "./action-legality.js";
 import { commandSchema, eventSchemaV1, eventSchemaV3, worldGeneratedSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
 import { isFleeRule } from "./flee.js";
@@ -19,6 +20,7 @@ export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
   CanonEvent, Command, EventContext, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
+export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { isActionRecord, openAction } from "./projections.js";
 export type { ActionRecord, Projection } from "./projections.js";
 export type { RollRecord } from "./rolls.js";
@@ -97,6 +99,7 @@ export function propose(
   }
   const reducer = reducerFor(log[0]);
   const command = commandSchema.parse(input);
+  validateActionCommand(state, command, context.sessionId);
   const { type, ...payload } = command;
   const envelope = { ...context, seq: state.seq + 1, rng: [] };
   const resolve = (rule: RuleRequest) => {
@@ -127,6 +130,12 @@ export function propose(
       case "enter_scene": return { ...envelope, type: "scene_entered", payload };
       case "exit_scene": return { ...envelope, type: "scene_exited", payload };
       case "transition_feature": return { ...envelope, type: "feature_transitioned", payload };
+      case "stunt": return { ...envelope, type: "feature_transitioned", payload: {
+        sceneId: command.sceneId, cause: command.cause, featureId: command.source.id,
+        transitionId: command.transitionId, actorId: command.actorId,
+      } };
+      case "move_local": return { ...envelope, type: "local_moved", payload };
+      case "travel": return { ...envelope, type: "scene_traveled", payload };
       case "reveal_clue": return { ...envelope, type: "clue_revealed", payload };
       case "change_npc_disposition": return { ...envelope, type: "npc_disposition_changed", payload };
       case "record_npc_utterance": return { ...envelope, type: "npc_utterance", payload };
