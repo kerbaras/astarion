@@ -295,6 +295,21 @@ test("seed 44: improvising with a health potion checks stock before rolling and 
   assert.equal(result.target.sheet.hp, 1);
 });
 
+test("narrative improvisation spends a potion only when the maneuver uses it up", () => {
+  const potion = { id: "maniobra", name: "Verter la poción de vida", target: "self", effects: [] } as const;
+  for (const name of [potion.name, "Desechar una poción de vida", "Romper el frasco de la poción de vida", "Bebo mi poción de vida"]) {
+    assert.deepEqual(priceImprovisation({ ...potion, name, effects: [] }).cost, [{ stat: "item:pocion_vida", amount: 1 }], name);
+  }
+  for (const name of ["Mostrar la poción de vida", "Sostengo la poción de vida", "No vierto la poción de vida",
+    "Rompo el sello y sostengo la poción de vida"]) {
+    assert.equal(priceImprovisation({ ...potion, name, effects: [] }).cost, undefined, name);
+  }
+  assert.equal(priceImprovisation({ ...potion, effects: [] }, undefined, 4).cost, undefined);
+  assert.deepEqual(priceImprovisation({
+    ...potion, name: "Vierto la poción", requiredItems: ["pocion_mana"], effects: [],
+  }).cost, [{ stat: "item:pocion_mana", amount: 1 }]);
+});
+
 test("a generic potion name does not add a health potion to a specific mana potion cost", () => {
   const potion = improvised({ id: "beber_pocion", name: "beber poción" });
   const mana = "pocion_mana";

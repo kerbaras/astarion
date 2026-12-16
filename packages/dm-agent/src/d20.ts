@@ -2,7 +2,7 @@ import { isActionRecord, joinCombat, replay, resumeRule, startCombat } from "@as
 import type { CanonEvent, Combat, Command, Projection } from "@astarion/engine";
 import {
   builtinPreset, builtinPresets, characterSheetSchema, combatDistance, conditionIdSchema, consumableIdSchema, createMonster, d20Ruleset,
-  DIFFICULTIES, difficultyIdSchema, improvisationReferences, improvisationSchema, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, priceImprovisation, skillIdSchema, statIdSchema,
+  DIFFICULTIES, difficultyIdSchema, improvisationReferences, improvisationSchema, improvisationSpending, improvisationTierSchema, initiativeProposalSchema, JOB_SKILLS, monsterRankIdSchema, monsterSheetSchema, presetIdSchema, priceImprovisation, skillIdSchema, statIdSchema,
   WEAPONS, zoneIdSchema,
 } from "@astarion/engine/rulesets/d20";
 import type {
@@ -57,12 +57,15 @@ export function toImprovisation(
     ...(condition ? [{ kind: "condition" as const, condition }] : []),
   ];
   if (!effects.length && !allowNarrative) throw new Error("Elegí al menos un efecto: damage, healing o condition");
-  const { items, skills } = improvisationReferences(declaration ?? "", {
-    genericPotion: !preset.itemId && ![preset.id, preset.name].some((text) =>
-      improvisationReferences(text, { genericPotion: false }).items.length),
-  });
+  const namedItems = [...new Set([preset.id, preset.name].flatMap((text) =>
+    improvisationReferences(text, { genericPotion: false }).items))];
+  const genericPotion = !preset.itemId && !namedItems.length;
+  const { items, skills } = improvisationReferences(declaration ?? "", { genericPotion });
+  const spent = allowNarrative && !effects.length && !preset.itemId
+    ? improvisationSpending(declaration ?? "", genericPotion ? "pocion_vida" : namedItems.length === 1 && namedItems[0]) : [];
   return improvisationSchema.parse({
     ...preset,
+    ...(spent.length === 1 && { itemId: spent[0] }),
     ...(items.length && { requiredItems: items }),
     ...(skills.length && { requiredSkills: skills }),
     ...(roll === "attack" && { roll: { kind: "attack", stat: stat ?? "weapon" } }),

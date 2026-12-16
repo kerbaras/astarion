@@ -697,6 +697,20 @@ test("showing a potion requires stock but does not consume it; spending it does"
   assert.equal(run(3, "Le muestro la poción de vida al sereno", show).status, "rejected");
 });
 
+test("a literal potion discard spends stock even when the plan omits both itemId and the potion name", (t) => {
+  const { store, ctx } = setupStore(t);
+  const span = "Vierto la poción de vida en el suelo";
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: span }],
+    intents: [{ id: "discard", kind: "improvise", actor: "ana", span,
+      improvisation: { id: "verter", name: "Verter el contenido al suelo", target: "self", roll: "none" } }],
+  }, store, ctx);
+  assert.equal(execution.results[0].status, "applied");
+  const sheet = replay(store.read(), "pinned").party.get("ana")!.sheet as CharacterSheet;
+  assert.equal(sheet.inventory.consumables.pocion_vida, 0);
+});
+
 test("exploration cover, guard, watch and listen each get a result without inventing a check", (t) => {
   const { store, ctx } = setupStore(t);
   const cases = [
