@@ -15,6 +15,7 @@ import { advanceCombat, openEncounter } from "../src/combat-driver.js";
 import { d20Canon } from "../src/d20.js";
 import type { DmModel, Reply } from "../src/model.js";
 import { createGameServer } from "../src/serve.js";
+import { tableRollResults } from "../src/table-display.js";
 import {
   buildPlanContext,
   planTurn,
@@ -191,10 +192,10 @@ function setupStore(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   return { store, ctx };
 }
 
-test("closed catalog enforces exact 14 kinds and Brain planner exposes only submit_turn_plan", async (t) => {
+test("closed catalog enforces exact 15 kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "move_local", "travel",
-    "check", "talk", "help", "flee", "interact", "query", "defend", "rest",
+    "check", "talk", "help", "flee", "interact", "query", "defend", "rest", "support",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",
@@ -245,6 +246,51 @@ test("closed catalog enforces exact 14 kinds and Brain planner exposes only subm
   assert.equal(plan.intents.length, 2);
   assert.equal(plan.intents[0].kind, "query");
   assert.equal(plan.intents[1].kind, "check");
+});
+
+test("exploration cover, guard, watch and listen each get a result without inventing a check", (t) => {
+  const { store, ctx } = setupStore(t);
+  const cases = [
+    ["cover", "Me quedo cubriéndolos con el mandoble listo", /cubr/],
+    ["guard", "Me quedo de guardia en la reja", /guardia/],
+    ["watch", "Vigilo el sendero", /vigila/],
+    ["listen", "Escucho si alguien se acerca", /escucha/],
+  ] as const;
+  for (const [i, [supportAction, span, expected]] of cases.entries()) {
+    const intent = turnPlanIntentSchema.parse({ id: "support", actor: "ana", kind: "support", supportAction, span });
+    const execution = executeTurnPlan({
+      runId: ctx.sessionId, turn: i + 1, sequence: store.read().at(-1)!.seq,
+      inputs: [{ seat: "ana", text: span }], intents: [intent],
+    }, store, ctx);
+    assert.equal(execution.results[0].status, "applied");
+    const state = replay(store.read(), d20Ruleset);
+    const outcome = buildSceneOutcome({ events: store.read(), state, sessionId: ctx.sessionId, execution, delivered: [] });
+    assert.match(outcome.beats.map(({ fact }) => fact).join(" "), expected);
+  }
+  assert.equal(store.read().some(({ type }) => type === "rule_resolved" || type === "roll_requested"), false);
+});
+
+test("two helpers both participate in one authored check and both appear in the roll feed", (t) => {
+  const { store, ctx } = setupStore(t);
+  store.record({ type: "set_sheet", playerId: "cora", sheet: makeSheet("cora", "Cora") }, ctx);
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: ["ana", "bea", "cora"].map((seat) => ({ seat, text: "Trabajamos en la puerta" })),
+    intents: [
+      ...["bea", "cora"].map((actor): TurnPlanIntent => ({
+        id: actor, actor, kind: "help", span: "Sostengo la hoja", checkId: "force_door", helpedPlayerId: "ana",
+      })),
+      { id: "force", kind: "check", actor: "ana", span: "Fuerzo la puerta", checkId: "force_door" },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied", "applied"]);
+  const events = store.read();
+  const checks = events.filter((event) => event.type === "rule_resolved");
+  assert.equal(checks.length, 1);
+  assert.deepEqual((checks[0].payload.outcome as { participants: string[] }).participants, ["ana", "bea", "cora"]);
+  const lines = tableRollResults(events, 0, ctx.sessionId, d20Canon(replay(events, d20Ruleset), events, ctx.sessionId));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].text, /2d20.*ayuda de Bea y Cora/);
 });
 
 test("executor enforces movement + primary action budget, read-only queries, and typed rejections", (t) => {
@@ -1329,6 +1375,74 @@ test("a planned Huir carries the named ally through the exit and narrates both n
   assert.ok(outcome.beats.some(({ fact }) => fact.includes(`${carrierName} logra escapar`) && fact.includes(`llevando a ${allyName}`)));
 });
 
+test("combat positioning beside an ally does not engage and leaves the declared dodge available", (t) => {
+  const { store, ctx, state, play, combat, rules } = combatTable(t);
+  play("bea", { kind: "attack", targetId: "guard" });
+  const actor = combat()!.actor!;
+  const ally = actor === "ana" ? "bea" : "ana";
+  const span = "Me pongo al lado de mi aliada y esquivo";
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 2, sequence: state().seq, inputs: [{ seat: actor, text: span }],
+    intents: [
+      { id: "step", actor, kind: "move_local", targetId: ally, span: "Me pongo al lado de mi aliada" },
+      { id: "dodge", actor, kind: "defend", span: "esquivo", dependsOn: ["step"] },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  assert.equal(rules("dodge").length, 1);
+  assert.ok(!state().sceneWorld?.actions.get(ctx.sessionId)?.engagements.has(actor));
+});
+
+test("a step toward a distant enemy moves one band without engaging", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: "lejos" } }, ctx);
+  }
+  play("bea", { kind: "attack", targetId: "guard" });
+  const actor = combat()!.actor!;
+  const execution = play(actor, { kind: "move_local", targetId: "guard", zone: "cerca" }, "Corro un tramo hacia el Sereno");
+  assert.equal(execution.results[0].status, "applied", JSON.stringify(execution.results[0].rejection));
+  assert.equal(projectScene(state(), ctx.sessionId)?.positions.get(actor), "cerca");
+  assert.ok(!state().sceneWorld?.actions.get(ctx.sessionId)?.engagements.has(actor));
+  const head = state().seq;
+  const repeated = executeTurnPlan(execution.plan, store, ctx);
+  assert.deepEqual(repeated.results, execution.results);
+  assert.equal(state().seq, head, "replaying the plan does not take a second step");
+});
+
+test("the roll feed shows contested Huir while carrying an ally, and the free counterattack only on failure", (t) => {
+  for (const die of [1, 20]) {
+    const { store, ctx, state, play, combat } = combatTable(t);
+    for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+      store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: "cuerpo_a_cuerpo" } }, ctx);
+    }
+    play("bea", { kind: "attack", targetId: "guard" });
+    const actor = combat()!.actor!;
+    const carryId = actor === "ana" ? "bea" : "ana";
+    const actorName = actor === "ana" ? "Ana" : "Bea";
+    const allyName = carryId === "ana" ? "Ana" : "Bea";
+    store.record({ type: "move_local", sceneId: "yard", actorId: actor, action: "step",
+      targetZone: "cuerpo_a_cuerpo", targetId: "guard", cause: { sourceId: actor } }, ctx);
+    store.record({ type: "set_sheet", playerId: carryId, sheet: {
+      ...makeSheet(carryId, allyName), hp: 0, caido: true, zone: "cuerpo_a_cuerpo",
+    } }, ctx);
+    const requested = store.record({ type: "resolve_rule", action: "flee", manual: [actor],
+      args: { actorId: actor, exitId: "enter_travel", carryId } }, ctx);
+    assert.equal(requested.type, "roll_requested");
+    store.record({ type: "answer_roll", rollId: requested.payload.rollId, answer: { faces: [die] } }, { ...ctx, actor });
+    const event = store.record(resumeRule(state(), requested.payload.rollId), ctx);
+    assert.equal(event.type, die === 1 ? "rule_resolved" : "combat_fled");
+    const events = store.read();
+    const table = d20Canon(state(), events, ctx.sessionId);
+    const lines = tableRollResults(events, requested.seq, ctx.sessionId, table);
+    assert.equal(lines.length, die === 1 ? 2 : 1);
+    assert.ok(lines.every(({ seq }) => seq === event.seq));
+    assert.match(lines[0].text, new RegExp(`${actorName} · Huir.*${allyName}.*vs CD.*${die === 1 ? "fallo" : "éxito"}`));
+    if (die === 1) assert.match(lines[1].text, new RegExp(`Sereno · Contraataque contra ${actorName}.*vs DEF`));
+    assert.deepEqual(tableRollResults(events, event.seq, ctx.sessionId, table), []);
+  }
+});
+
 test("Inspiración spent on an attack grants Ventaja once through the sourced act", (t) => {
   const { state, play, combat, rules } = combatTable(t, 30);
   play("ana", { kind: "check", checkId: "force_door" });
@@ -1564,6 +1678,24 @@ function socialKit() {
 
 const utterances = (store: SqliteCanonLog) => store.read()
   .filter((event): event is Extract<CanonEvent, { type: "npc_utterance" }> => event.type === "npc_utterance");
+
+test("a farewell gets an acknowledgment before travel, not a refusal or an escort change", (t) => {
+  const { store, ctx } = setupStore(t);
+  const intent = turnPlanIntentSchema.parse({
+    id: "bye", kind: "talk", dialogueKind: "farewell", npcId: "guard", actor: "ana", span: "Gracias, Sereno",
+  });
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Me voy a la sala. Gracias, Sereno." }],
+    intents: [
+      { id: "go", kind: "travel", routeId: "enter_travel", actor: "ana", span: "Me voy a la sala" },
+      intent,
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ intentId, status }) => [intentId, status]), [["bye", "applied"], ["go", "applied"]]);
+  assert.deepEqual(utterances(store).map(({ payload }) => payload.response?.kind), ["farewell"]);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
+});
 
 test("an unmatched NPC question gets a spoken refusal, not an unrelated offer", (t) => {
   const { store, state, ctx, play } = combatTable(t);

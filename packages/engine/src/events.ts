@@ -128,6 +128,7 @@ const dialogueResponse = z.union([
   z.strictObject({ kind: z.literal("deal"), offerId: idSchema, escort: z.literal(true).optional() }),
   z.strictObject({ kind: z.literal("escort") }),
   z.strictObject({ kind: z.literal("part") }),
+  z.strictObject({ kind: z.literal("farewell") }),
   z.strictObject({ kind: z.literal("acknowledge"), offerId: idSchema }),
   z.strictObject({ kind: z.literal("offer"), offerId: idSchema }),
   z.strictObject({ kind: z.literal("agenda") }),
@@ -155,6 +156,7 @@ const declareCheckHelp = z.strictObject({
 });
 const resolveStakesCheck = z.strictObject({
   ...checkParticipant, manual: z.boolean().optional(), helpSeq: z.int().positive().optional(),
+  helpSeqs: z.array(z.int().positive()).min(2).optional(),
   inspiration: z.literal(true).optional(),
 });
 

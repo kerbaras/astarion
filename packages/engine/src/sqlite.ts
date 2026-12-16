@@ -95,6 +95,12 @@ export class SqliteCanonLog {
     return this.transaction((record) => record(command, context, ruleset, identity));
   }
 
+  committedCommand(sessionId: string, id: string): CanonEvent | undefined {
+    const receipt = this.#db.prepare("SELECT event_seq FROM command_receipts WHERE session_id = ? AND command_id = ?")
+      .get(sessionId, id);
+    return receipt && this.read().find(({ seq }) => seq === receipt.event_seq);
+  }
+
   /** Use the provided recorder for synchronous writes that must commit together. */
   transaction<T>(operation: (record: SqliteCanonLog["record"]) => T): T {
     return this.#transaction(() => operation((command, context, ruleset = this.#ruleset, identity) =>

@@ -126,6 +126,7 @@ const d20Tools = describeTools({ ...catalog, ...combatTools,
 export interface CanonStore {
   read(): readonly CanonEvent[];
   record(command: Command, context: EventContext, ruleset?: Ruleset, identity?: CommandIdentity): CanonEvent;
+  committedCommand?(sessionId: string, id: string): CanonEvent | undefined;
   transaction?<T>(operation: (record: CanonStore["record"]) => T): T;
 }
 

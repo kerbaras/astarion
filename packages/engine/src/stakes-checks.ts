@@ -19,6 +19,7 @@ export const STAKES_CHECK = "stakes_check";
 const bindingSchema = z.strictObject({
   playerId: idSchema, checkId: idSchema, sceneId: idSchema, sessionId: idSchema,
   visitSeq: z.int().positive(), targetState: z.string(), helpSeq: z.int().positive().optional(),
+  helpSeqs: z.array(z.int().positive()).min(2).optional(),
 });
 type Binding = z.infer<typeof bindingSchema>;
 type Edge = StakesCheckDefinition["success"][number];
@@ -112,7 +113,7 @@ export function bindStakesCheck(
   state: Projection, command: Extract<Command, { type: "resolve_stakes_check" }>, context: EventContext,
 ): RuleRequest {
   const { sessionId } = context;
-  const { playerId, checkId, helpSeq, manual, inspiration } = command;
+  const { playerId, checkId, helpSeq, helpSeqs, manual, inspiration } = command;
   const { world, definition, sceneId, visitSeq } = sceneCheck(state, sessionId, checkId);
   return {
     action: STAKES_CHECK,
@@ -120,6 +121,7 @@ export function bindStakesCheck(
       sessionId, sceneId, visitSeq, playerId, checkId,
       targetState: targetState(world, { sceneId, sessionId }, definition.target),
       ...(helpSeq !== undefined && { helpSeq }),
+      ...(helpSeqs !== undefined && { helpSeqs }),
     },
     ...(manual && { manual: [playerId] }),
     ...(inspiration && { inspiration }),
@@ -202,7 +204,9 @@ export function stakesCheckBlocker(state: Projection, context: EventContext, pla
 
 export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope): Ruleset {
   const binding = bindingSchema.parse(rule.args);
-  const { checkId, playerId, helpSeq } = binding;
+  const { checkId, playerId, helpSeq, helpSeqs } = binding;
+  if (helpSeq !== undefined && helpSeqs !== undefined) throw new Error("Conflicting help declarations");
+  const sequences = helpSeqs ?? (helpSeq === undefined ? [] : [helpSeq]);
   const current = sceneCheck(state, scope.sessionId, checkId);
   const { world, scene, definition, sceneId, visitSeq } = current;
   if (!matchesCheckBinding(binding, scope.sessionId, current)) {
@@ -221,8 +225,8 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
     }
     // Another hero, newly declared Ayuda or progress since the miss (a clue, a feature, an NPC) changes the attempt.
     if (previous.playerId === playerId && previous.targetState === binding.targetState && !progressSince(seq)
-      && (helpSeq === undefined || previous.helpSeq !== undefined)) {
-      throw new Error(previous.helpSeq === undefined
+      && (!sequences.length || previous.helpSeq !== undefined || previous.helpSeqs !== undefined)) {
+      throw new Error(previous.helpSeq === undefined && previous.helpSeqs === undefined
         ? "Cannot retry the same unchanged check without new Ayuda"
         : "Cannot retry the same unchanged check");
     }
@@ -242,14 +246,18 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   }
   const character = standingHero(state, playerId);
   if (!character) throw new Error(`Hero ${playerId} cannot attempt this check`);
-  const help = helpSeq === undefined ? undefined : world.checkHelp.get(helpSeq);
-  if (helpSeq !== undefined && (!help || help.sessionId !== scope.sessionId || help.visitSeq !== visitSeq
-    || help.targetState !== binding.targetState || help.payload.checkId !== checkId || help.payload.playerId !== playerId
-    || !standingHero(state, help.actor))) throw new Error("No valid help declaration for this check");
-  const participants = help ? [playerId, help.actor] : [playerId];
+  const helpers = sequences.map((seq) => {
+    const help = world.checkHelp.get(seq);
+    if (!help || help.sessionId !== scope.sessionId || help.visitSeq !== visitSeq
+      || help.targetState !== binding.targetState || help.payload.checkId !== checkId || help.payload.playerId !== playerId
+      || !standingHero(state, help.actor)) throw new Error("No valid help declaration for this check");
+    return help.actor;
+  });
+  if (new Set(helpers).size !== helpers.length) throw new Error("A hero cannot help twice on the same check");
+  const participants = [playerId, ...helpers];
   const proposal = checkProposalSchema.parse({
     kind: "check", character, stat: definition.stat, skill: definition.skill, difficulty: definition.dc,
-    helpedBy: help?.actor, ...(rule.inspiration && { advantage: true }),
+    helpedBy: helpers[0], ...(rule.inspiration && { advantage: true }),
   });
   const { target, success: onSuccess, failure: onFailure, natural20, natural1 } = definition;
   const satisfiedSideEffects = new Map<Edge, string>();
