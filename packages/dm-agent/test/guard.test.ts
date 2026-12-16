@@ -171,6 +171,8 @@ test("guard rejects leaked section headings while keeping dialogue introductions
     "resumen de la ronda:\n[[hero_1]] observa la entrada.",
     "## escena\n[[hero_1]] observa la entrada.",
     "**resultado de las acciones:**\n[[hero_1]] observa la entrada.",
+    "diálogo:\n\n«nadie pasa.»\n[[hero_1]] observa la entrada.",
+    "notas:\n\n«nadie pasa.»\n[[hero_1]] observa la entrada.",
   ]) {
     assert.match(guard(draft).error ?? "", /encabezad/i, draft);
   }

@@ -22,7 +22,7 @@ const FEM_DEFINITE = "la|esta|esa|aquella";
 
 const markdownHeading = /^\s*#{1,6}\s+\S/m;
 const boldHeadingLine = /^\s*(?:\*\*|__)[^*\n_]+(?:\*\*|__)\s*:?\s*$/m;
-const sectionHeadingPrefix = /^\s*(?:resultados?(?:\s+de\s+(?:las?\s+)?acciones?)?|acciones?(?:\s+del?\s+(?:grupo|turno|ronda))?|resumen(?:\s+de\s+(?:la\s+)?(?:ronda|escena|turno))?|escena|narraci[oó]n|desenlace|consecuencias?|resoluci[oó]n(?:\s+de\s+(?:las?\s+)?acciones?)?|estado(?:\s+actual)?|situaci[oó]n(?:\s+actual)?|turno(?:\s+\d+)?|ronda(?:\s+\d+)?|combate|exploraci[oó]n)\s*:/imu;
+const sectionHeadingPrefix = /^\s*(?:resultados?(?:\s+de\s+(?:las?\s+)?acciones?)?|acciones?(?:\s+del?\s+(?:grupo|turno|ronda))?|resumen(?:\s+de\s+(?:la\s+)?(?:ronda|escena|turno))?|escena|narraci[oó]n|di[aá]logo|desenlace|consecuencias?|resoluci[oó]n(?:\s+de\s+(?:las?\s+)?acciones?)?|estado(?:\s+actual)?|situaci[oó]n(?:\s+actual)?|turno(?:\s+\d+)?|ronda(?:\s+\d+)?|combate|exploraci[oó]n)\s*:/imu;
 const dialogueLineStart = /^\s*[«“"—"]/u;
 
 function hasLeakedHeading(text: string): boolean {
@@ -32,7 +32,7 @@ function hasLeakedHeading(text: string): boolean {
     const trimmed = lines[i].trim();
     if (!trimmed.endsWith(":")) continue;
     const next = lines.slice(i + 1).find((line) => line.trim().length > 0);
-    if (next !== undefined && dialogueLineStart.test(next)) continue;
+    if (trimmed.split(/\s+/).length >= 2 && next !== undefined && dialogueLineStart.test(next)) continue;
     return true;
   }
   return false;
