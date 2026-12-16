@@ -543,20 +543,16 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
   return JSON.parse(fenced);
 }
 
-function declaresOwnTransition(input: string, span: string, action: string): boolean {
-  const sentenceBreak = /[.!?;\n]/u;
-  const [start] = span.split(sentenceBreak, 1);
-  if (!input.includes(span) || !input.split(sentenceBreak).some((sentence) => sentence.trimStart().startsWith(start))) return false;
-  const infinitive = /^([\p{L}]+(?:ar|er|ir))\b/iu.exec(action)?.[1]?.toLowerCase();
-  if (!infinitive) return false;
-  const declaration = span.toLowerCase().replace(/^yo\s+/u, "");
-  const intended = /^(?:intento|quiero|voy a|trato de)\s+([\p{L}]+)/u.exec(declaration)?.[1];
-  if (intended) return intended === infinitive;
-  return /^[\p{L}]+/u.exec(declaration)?.[0] === `${infinitive.slice(0, -2)}o`;
+function independentTransitionSpan(input: string, span: string, otherHeroes: readonly string[]): boolean {
+  if (/\b(?:mientras|para\s+que)\b/iu.test(span)) return false;
+  const declaration = span.replace(/^[¿¡]+/u, "").toLowerCase().replace(/\s+/gu, " ");
+  if (otherHeroes.some((name) => declaration.startsWith(`${name.toLowerCase()} `))) return false;
+  return [...input.matchAll(/(?:^|[.!?;\n])\s*/gu)].some(({ 0: boundary, index }) =>
+    input.startsWith(span, index + boundary.length));
 }
 
 function competingFeatureAction(
-  intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], inputs: readonly TurnPlan["inputs"][number][],
+  intents: readonly TurnPlanIntent[], { scene, party }: PlanContext, inputs: readonly TurnPlan["inputs"][number][],
 ) {
   type Branch = { applied: Set<string>; rejected: Map<string, readonly RejectionCode[] | undefined> };
   const branches = new Map<string, Branch>();
@@ -583,9 +579,10 @@ function competingFeatureAction(
     const explicitId = source?.transitionId ?? intent.transitionId;
     const transitionId = explicitId ?? (available.length === 1 ? available[0].id : undefined);
     if (!transitionId) continue;
-    const transition = available.find(({ id, requiresCheck }) => id === explicitId && !requiresCheck);
-    const direct = intent.kind === "interact" && applied.size === 1 && rejected.size === 0 && transition !== undefined
-      && inputs.some(({ seat, text }) => seat === intent.actor && declaresOwnTransition(text, intent.span, transition.action));
+    const direct = intent.kind === "interact" && applied.size === 1 && rejected.size === 0
+      && available.some(({ id, requiresCheck }) => id === explicitId && !requiresCheck)
+      && inputs.some(({ seat, text }) => seat === intent.actor && independentTransitionSpan(text, intent.span,
+        party.filter(({ id }) => id !== seat).map(({ name }) => name)));
     const key = JSON.stringify([feature.id, transitionId]);
     const matching = claims.get(key) ?? [];
     for (const { intent: prior, direct: priorDirect } of matching) {
@@ -953,7 +950,7 @@ export async function planTurn(
           ? validateClarification(clarification, intents, beatInputs, context, params.state, params.sessionId)
           : undefined)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
-          ?? competingFeatureAction(intents, context.scene, beatInputs);
+          ?? competingFeatureAction(intents, context, beatInputs);
       }
     }
     if (parsed.success && !problem) {
