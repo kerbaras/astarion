@@ -2,7 +2,7 @@ import { projectScene } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
-import type { DmModel, Message, Reply, Tool } from "./model.js";
+import type { DmModel, Message, Reply } from "./model.js";
 import { withModelRole } from "./observability.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { projectCharacterSheets } from "./turn-plan.js";
@@ -33,7 +33,6 @@ export type Narration = { text: string; motifIds: string[]; fallback: boolean };
 
 const OFFERED_MOTIFS = 3;
 const OFFERED_CALLBACKS = 3;
-const NARRATION_TOOL = "render_narration";
 const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 const numbersIn = (text: string) => [...text.matchAll(/\d+/gu)].map(([n]) => Number(n));
 const sentence = (text: string) => /[.!?»]$/u.test(text.trim()) ? text.trim() : `${text.trim()}.`;
@@ -321,44 +320,35 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
   return problems;
 }
 
-const narrationTools: readonly Tool[] = [(() => {
-  const { $schema: _dialect, ...parameters } = z.toJSONSchema(narrationSchema, { target: "draft-7", io: "input" });
-  return {
-    name: NARRATION_TOOL,
-    description: "Devolvé la narración del SceneOutcome sellado. Solo renderiza: no cambia el estado del juego.",
-    parameters,
-  };
-})()];
+const { $schema: _dialect, ...draftShape } = z.toJSONSchema(narrationSchema, { target: "draft-7", io: "input" });
 
 const narratorInstructions = `Sos la voz narradora de Astarion, una mesa de rol de fantasía oscura contada en español rioplatense con voseo.
 Narrá como una gran mesa de actual play: presente, cinematográfica, sensorial, con consecuencias claras y PNJ que suenan distintos entre sí. Nunca copies personajes, frases ni tramas ajenas.
 Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregues tiradas, daño, curación, pistas, promesas, PNJ ni cambios de estado, y no repitas mecánica que no esté en el outcome.
-Llamá a ${NARRATION_TOOL} con:
+Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - rejected: el obstáculo en la ficción y una de sus alternatives, sin asumir que la eligieron. pending: nombrá la tirada pendiente.
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
 - callback: una oración que recuerde uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null.
 - invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices; si es null, null.
-Sin encabezados, listas, ids ni nombres de mecánicas internas.`;
+Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 
 function draftFrom(reply: Reply): unknown {
-  const call = reply.calls?.find(({ name }) => name === NARRATION_TOOL);
-  if (call) return call.args;
-  const text = reply.text?.trim();
-  return text ? JSON.parse(/```(?:json)?\s*([\s\S]*?)```/u.exec(text)?.[1] ?? text) : undefined;
+  const text = reply.text?.trim() ?? "";
+  return JSON.parse(/```(?:json)?\s*([\s\S]*?)```/u.exec(text)?.[1] ?? text);
 }
 
 const assemble = ({ ambience, beats, callback, invitation }: NarrationDraft) =>
   [ambience?.text, ...beats.map(({ text }) => text), callback?.text, invitation].filter(Boolean).map((text) => sentence(text!)).join(" ");
 
-/** One draft plus one repair against the same outcome, then the deterministic recap. Never reruns mechanics. */
+/** Tool-less JSON draft plus one repair against the same outcome, then the deterministic recap. Never reruns mechanics. */
 export async function narrateSceneOutcome(model: DmModel, outcome: SceneOutcome, withheld: readonly string[]): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messages: Message[] = [{ role: "user", text: JSON.stringify(outcome) }];
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, narrationTools));
+      const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, []));
       const raw = draftFrom(reply);
       const problems = checkNarration(outcome, raw, withheld);
       if (!problems.length) {
@@ -366,8 +356,8 @@ export async function narrateSceneOutcome(model: DmModel, outcome: SceneOutcome,
         return { text: assemble(draft), motifIds: [draft.ambience?.motifId, draft.callback?.ref].filter((id) => id !== undefined), fallback: false };
       }
       messages.push(
-        { role: "assistant", reply: { text: reply.text ?? "" } },
-        { role: "user", text: `El borrador no pasó el control del outcome: ${problems.join("; ")}. Corregilo contra el mismo outcome y llamá a ${NARRATION_TOOL}.` },
+        { role: "assistant", reply },
+        { role: "user", text: `El borrador no pasó el control del outcome: ${problems.join("; ")}. Corregilo contra el mismo outcome y respondé solo con el JSON.` },
       );
     } catch {
       // A provider or parse failure spends this attempt; the outcome stays sealed.

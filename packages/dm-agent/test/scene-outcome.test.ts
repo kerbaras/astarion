@@ -146,7 +146,7 @@ function narratorReturning(...drafts: (object | Error)[]) {
       seen.push({ tools: tools.map(({ name }) => name), messages });
       const draft = drafts[Math.min(seen.length - 1, drafts.length - 1)];
       if (draft instanceof Error) throw draft;
-      return { text: "", calls: [{ id: `n${seen.length}`, name: "render_narration", args: draft }] };
+      return { text: JSON.stringify(draft) };
     },
   };
   return { model, seen };
@@ -202,7 +202,7 @@ test("outcome check rejects missing, reordered, invented-number, invented-dialog
   assert.ok(broken((d) => { d.ambience = { motifId: "inventado#9", text: "Truenos." }; }).length, "unknown motif");
 });
 
-test("narrator gets one repair against the same outcome, then a deterministic recap; it never gets mutation tools", async (t) => {
+test("narrator gets one repair against the same outcome, then a deterministic recap; it never gets tools", async (t) => {
   const { store, ctx } = setup(t);
   const { execution } = play(store, ctx, 1, firstTurn);
   const events = store.read();
@@ -212,7 +212,7 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   const repaired = narratorReturning({ ...goodDraft(outcome), beats: [] }, goodDraft(outcome));
   const accepted = await narrateTurnOutcome(repaired.model, params);
   assert.equal(repaired.seen.length, 2);
-  assert.deepEqual(repaired.seen.map(({ tools }) => tools), [["render_narration"], ["render_narration"]]);
+  assert.deepEqual(repaired.seen.map(({ tools }) => tools), [[], []]);
   assert.match(JSON.stringify(repaired.seen[1].messages.at(-1)), /falta|Faltan|orden/i);
   assert.equal(accepted.fallback, false);
   assert.match(accepted.text, /^Llovizna sobre la reja oxidada, lenta\./);
@@ -280,7 +280,7 @@ test("hosted runtime 2 narrates from SceneOutcome, keeps motifs across restart, 
       const outcome = payload as unknown as SceneOutcome;
       offered.push(outcome.motifs.map(({ id }) => id));
       if (narratorDown) throw new Error("narrator offline");
-      return { text: "", calls: [{ id: "narrate", name: "render_narration", args: goodDraft(outcome) }] };
+      return { text: JSON.stringify(goodDraft(outcome)) };
     },
   };
   const audit = () => {};
