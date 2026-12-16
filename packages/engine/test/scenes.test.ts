@@ -63,12 +63,13 @@ function kit(): CampaignPackageV2 {
 }
 
 function stakesFixture(t: TestContext, dc = 30,
-  options?: "success" | "failure" | "natural20" | "success_and_natural20" | { segments: number; failureAmount: number }) {
+  options?: "success" | "failure" | "natural20" | "success_and_natural20" | { segments: number; failureAmount: number; clockOnSuccess?: boolean }) {
   const sideEffect = typeof options === "string" ? options : undefined;
   const pressure = typeof options === "object" ? options : undefined;
   const door = { type: "feature", featureId: "door" };
   const release = { type: "feature", featureId: "brace", transitionId: "release" };
   const clock = { type: "clock", clockId: "alarm", amount: 1 };
+  const forceDoor = { ...door, transitionId: "force" };
   const authored = kit();
   const yard = authored.kit.topologies[0].scenes[0];
   yard.features[0].transitions!.push({
@@ -89,9 +90,9 @@ function stakesFixture(t: TestContext, dc = 30,
     checks: [{
       id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
       help: "I brace the door",
-      success: [{ ...door, transitionId: "force" },
+      success: pressure?.clockOnSuccess ? [clock] : [forceDoor,
         ...(sideEffect === "success" || sideEffect === "success_and_natural20" ? [release] : [])],
-      failure: sideEffect === "failure" ? [release] : [{ ...clock, amount: pressure?.failureAmount ?? 1 }],
+      failure: pressure?.clockOnSuccess ? [forceDoor] : sideEffect === "failure" ? [release] : [{ ...clock, amount: pressure?.failureAmount ?? 1 }],
       natural20: sideEffect === "natural20" || sideEffect === "success_and_natural20" ? [release]
         : [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
       natural1: [clock],
@@ -253,17 +254,21 @@ test("natural 1 commits both the failure and its authorized complication", (t) =
   assert.equal(scene().consequences[0]?.triggeredBy.seq, resolved.seq);
 });
 
+function runStalledTurns(record: ReturnType<typeof stakesFixture>["record"]) {
+  for (let turn = 1; turn <= 4; turn++) {
+    const event = record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+      seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+    assert.equal(event.rng.length, turn % 2 === 0 ? 1 : 0);
+  }
+}
+
 for (const scenario of [
   { name: "a full clock leaves the success branch playable", segments: 2, failureAmount: 1, dc: 10, die: 12 },
   { name: "a near-full clock clamps only the overflowing failure effects", segments: 3, failureAmount: 2, dc: 30, die: 1 },
 ]) {
   test(`Director pressure: ${scenario.name}`, (t) => {
     const { log, record, scene, check, reply } = stakesFixture(t, scenario.dc, scenario);
-    for (let turn = 1; turn <= 4; turn++) {
-      const event = record({ type: "complete_exploration_turn", sceneId: "yard", turn,
-        seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
-      assert.equal(event.rng.length, turn % 2 === 0 ? 1 : 0);
-    }
+    runStalledTurns(record);
     assert.equal(scene().clocks.get("alarm")?.progress, 2);
     const priorFill = scene().clocks.get("alarm")?.filledBy?.seq;
     const resolved = reply(check(), [scenario.die]);
@@ -279,6 +284,15 @@ for (const scenario of [
     assert.deepEqual(replay(log.read(), "pinned"), log.project());
   });
 }
+
+test("Director pressure: a full clock cannot be the only success effect of a check", (t) => {
+  const { log, record, scene, check } = stakesFixture(t, 10, { segments: 2, failureAmount: 1, clockOnSuccess: true });
+  runStalledTurns(record);
+  assert.equal(scene().clocks.get("alarm")?.progress, 2);
+  const before = log.read();
+  assert.throws(() => check(), /no meaningful success stakes/);
+  assert.deepEqual(log.read(), before);
+});
 
 test("unbound or impossible checks are rejected without offering dice", (t) => {
   const { log, record, check } = stakesFixture(t);

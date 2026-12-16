@@ -213,6 +213,7 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
     return { ...applyEffects(draft, binding, scope, participants, effects, satisfiedSideEffects), world: draft.sceneWorld! };
   };
   const success = prepare(onSuccess);
+  if (!success.effects.length && success.skippedClocks) throw new Error("Check has no meaningful success stakes");
   const failure = prepare(onFailure);
   if (!success.effects.length || (!failure.effects.length && !failure.skippedClocks) || isDeepStrictEqual(success.world, failure.world)) {
     throw new Error("Check has no meaningful stakes");
