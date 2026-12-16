@@ -99,6 +99,7 @@ function legalAlternatives(state: Projection, sessionId: string, actorId: string
 }
 
 function classifyError(message: string): RejectionCode {
+  if (message === "Already moved this turn") return "movement_budget_exhausted";
   const lower = message.toLowerCase();
   if (lower.includes("not enough mp") || lower.includes("maná") || lower.includes("mana")) return "insufficient_mp";
   if (lower.includes("missing") || lower.includes("poción") || lower.includes("consumible") || lower.includes("inventario")) return "missing_item";
@@ -398,6 +399,7 @@ export function executeTurnPlan(
 
   // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
   const submittingSeats = new Set(plan.inputs.map(({ seat }) => seat));
+  const independent = (intent: TurnPlanIntent) => !intent.fallbackFor && !intent.dependsOn?.length;
   for (const intent of departureLast(plan.intents)) {
     if (resultsById.has(intent.id)) continue;
 
@@ -462,6 +464,17 @@ export function executeTurnPlan(
         "En combate, la Ayuda solo sirve para la huida de un aliado en este mismo turno.", state, context.sessionId);
       results.push(rejected);
       resultsById.set(intent.id, rejected);
+      continue;
+    }
+
+    if (intent.kind === "support" && state.sessions.get(context.sessionId)?.combat && independent(intent)
+      && plan.intents.some((other) => other.kind === "defend" && other.actor === intent.actor && independent(other))
+      && !plan.intents.some(({ dependsOn, fallbackFor }) => dependsOn?.includes(intent.id) || fallbackFor?.intentId === intent.id)) {
+      const skipped: IntentResult = {
+        intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "not_chosen", eventSeqs: [], spentAction: false,
+      };
+      results.push(skipped);
+      resultsById.set(intent.id, skipped);
       continue;
     }
 

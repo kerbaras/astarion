@@ -1550,6 +1550,59 @@ test("checking Mara's breathing reports her condition without suggesting dodge o
   assert.match(results[0].summary ?? "", /Mara.*inconsciente/);
 });
 
+test("a short rescue step and subsequent movement refusal tell the hero how to finish the turn", (t) => {
+  const { store, ctx, play, state, combat, rules } = positionedCombat(t, {
+    zone: "cuerpo_a_cuerpo", allyZone: "lejos", engaged: false,
+  });
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Mara"), zone: "lejos", hp: 0, caido: true,
+  } }, ctx);
+  const text = "Me muevo junto a Mara y trato de huir cargándola";
+  const attempt = (turn: number) => executeTurnPlan({
+    runId: ctx.sessionId, turn, sequence: state().seq, inputs: [{ seat: "ana", text }],
+    intents: [
+      { id: "step", actor: "ana", kind: "move_local", targetId: "bea", span: "Me muevo junto a Mara" },
+      { id: "carry", actor: "ana", kind: "flee", exitId: "enter_travel", carryId: "bea",
+        span: "trato de huir cargándola", dependsOn: ["step"] },
+    ],
+  }, store, ctx);
+  const first = attempt(100);
+  const retry = attempt(101);
+  assert.equal(first.results[0].status, "applied");
+  assert.equal(first.results[1].rejection?.code, "out_of_range");
+  assert.equal(retry.results[0].rejection?.code, "movement_budget_exhausted");
+  assert.equal(combat()?.actor, "ana");
+  for (const execution of [first, retry]) {
+    const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+    const guidance = outcome.beats.find(({ confirmedResult }) => confirmedResult?.includes("Pasar turno"));
+    assert.match(guidance?.fact ?? "", /Ana.*movimiento.*Esquivar.*Pasar turno/u);
+    const draft = {
+      ambience: null, callback: null, invitation: null,
+      beats: outcome.beats.map(({ ref, fact }) => ({ ref, text: ref === guidance?.ref ? "¿Qué hacés?" : fact })),
+    };
+    assert.ok(checkNarration(outcome, draft).some((problem) => problem.includes(guidance!.fact)));
+  }
+  assert.equal(play("ana", { kind: "defend" }, "Uso Esquivar").results[0].status, "applied");
+  assert.equal(rules("dodge").length, 1);
+  assert.ok(store.read().some((event) => event.type === "turn_started" && event.seq > rules("dodge")[0].seq));
+});
+
+test("readiness to support an ally does not spend the explicitly declared Dodge", (t) => {
+  const { store, ctx, state, rules } = positionedCombat(t, { engaged: false });
+  const text = "Me mantengo disponible para ayudar a Mara a salir y uso Esquivar.";
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq, inputs: [{ seat: "ana", text }],
+    intents: [
+      { id: "support", actor: "ana", kind: "support", supportAction: "assist", targetId: "bea",
+        span: "Me mantengo disponible para ayudar a Mara a salir" },
+      { id: "dodge", actor: "ana", kind: "defend", span: "uso Esquivar" },
+    ],
+  }, store, ctx);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "support")?.spentAction, false);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "dodge")?.status, "applied");
+  assert.equal(rules("dodge").length, 1);
+});
+
 test("a carry range failure cannot be reclassified by the ally's name", (t) => {
   const { store, ctx, play, state } = positionedCombat(t, { allyZone: "lejos", engaged: false });
   store.record({ type: "set_sheet", playerId: "bea", sheet: {

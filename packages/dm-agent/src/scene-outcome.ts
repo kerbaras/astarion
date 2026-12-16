@@ -613,6 +613,22 @@ export function buildSceneOutcome(params: {
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(obstacle && { requiredText: obstacle }) });
   }
+  const combat = state.sessions.get(sessionId)?.combat;
+  const fight = state.sceneWorld?.actions.get(sessionId);
+  const actor = combat?.actor;
+  if (actor && fight?.started && fight.moved && !execution.pendingRoll
+    && !execution.combatSeqs?.some((seq) => bySeq.get(seq)?.type === "turn_started")
+    && execution.results.some(({ actor: seat, rejection }) => seat === actor
+      && (rejection?.code === "movement_budget_exhausted" || rejection?.code === "out_of_range"))) {
+    const hero = projectCharacterSheets(state).get(actor);
+    if (hero && hero.hp > 0 && !hero.caido && !hero.deathSaves.dead) {
+      const available = (fight.actions.get(actor)?.used ?? 0) === 0 && !fight.deferredStuns.has(actor);
+      const fact = available
+        ? `${hero.name}, ya usaste tu movimiento de este turno; todavía podés usar tu acción para Esquivar o elegir Pasar turno.`
+        : `${hero.name}, ya usaste tu movimiento de este turno; elegí Pasar turno para ceder la iniciativa.`;
+      beats.push({ ref: "combat:finish-turn", ...eventBeat(fact, { confirmedResult: fact }) });
+    }
+  }
   const scene = projectScene(state, sessionId);
   const exclude = new Set([...delivered, ...beats.map(({ ref }) => ref)]);
   const first = Math.min(...told);
