@@ -30,11 +30,22 @@ export function verifyReplay(path: string, recorded?: Projection): Projection {
 
 type Narration = { narration: string; lastSeq: number };
 
-export function verifyCanon(log: readonly CanonEvent[], narrations: readonly Narration[], sessionId: string) {
+export function verifyCanon(log: readonly CanonEvent[], narrations: readonly Narration[], sessionId: string, auditedFallbacks = 0) {
   const contradictions: string[] = [];
   const incomplete: string[] = [];
-  const fallbacks = narrations.filter(({ narration }) => narration.startsWith("No tengo una narración válida")).length;
+  const state = replay(log);
+  const fallbacks = state.sceneWorld ? auditedFallbacks
+    : narrations.filter(({ narration }) => narration.startsWith("No tengo una narración válida")).length;
   if (fallbacks) contradictions.push(`${fallbacks} fallbacks del guard de narración`);
+
+  const combatActions = log.filter((event) => event.type === "rule_resolved"
+    && ["attack", "use_skill"].includes(event.payload.action)).length;
+  const combats = log.filter((event) => event.type === "combat_ended"
+    || (event.type === "initiative_set" && !event.payload.order.length)).length;
+  if (state.sceneWorld) {
+    const checks = log.filter((event) => event.type === "rule_resolved" && event.payload.action === "stakes_check").length;
+    return { checks, combatActions, combats, contradictions, incomplete, fallbacks };
+  }
 
   const locationEvent = log.find((event) => event.type === "location_instantiated" && event.payload.id === "southern_dungeon");
   const death = log.find((event) => event.type === "npc_killed" && event.payload.npcId === "queen");
@@ -78,11 +89,6 @@ export function verifyCanon(log: readonly CanonEvent[], narrations: readonly Nar
     || (event.type === "party_moved" && event.payload.locationId === "southern_dungeon"));
   const checks = log.slice(0, explorationEnd === -1 ? log.length : explorationEnd)
     .filter((event) => event.type === "rule_resolved" && event.payload.action === "check").length;
-  const combatActions = log.filter((event) => event.type === "rule_resolved"
-    && ["attack", "use_skill"].includes(event.payload.action)).length;
-  const combats = log.filter((event) => event.type === "combat_ended"
-    || (event.type === "initiative_set" && !event.payload.order.length)).length;
-  const state = replay(log);
   if (!checks) incomplete.push("No hubo pruebas d20 antes del viaje al calabozo o del combate");
   if (!combatActions || !combats) incomplete.push("No se completó un combate d20");
   if (!state.world.locations.get("southern_dungeon")?.visited) incomplete.push("No se visitó el calabozo");

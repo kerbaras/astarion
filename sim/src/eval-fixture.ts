@@ -10,18 +10,39 @@ const actions = [
 const arrival = "el grupo deja atrás el cruce de caminos y llega a [[southern_dungeon]]. "
   + "[[hero_1]] guía al grupo, [[hero_2]] recorre el umbral con la mirada y [[hero_3]] escucha un golpeteo de ramas. ¿inspeccionan la entrada?";
 
-export function fixtureModels() {
+export function fixtureModels(runtime: 1 | 2) {
   let moved = false;
   let action = 0;
   const dm: DmModel = {
-    async generate(_system, _messages, tools) {
+    async generate(_system, messages, tools) {
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        const message = messages[0];
+        if (message.role !== "user") throw new Error("Invalid fixture plan request");
+        const { inputs }: { inputs: { seat: string; text: string }[] } = JSON.parse(message.text);
+        return { calls: [{ id: "travel", name: "submit_turn_plan", args: {
+          intents: inputs.map(({ seat, text }, i) => ({
+            id: `travel_${i}`, kind: "travel", actor: seat, span: text, routeId: "bajar_al_umbral",
+          })),
+        } }] };
+      }
       if (tools.length && !moved) {
         moved = true;
         return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
       }
       return { text: arrival };
     },
-    narrator: { async generate() { return { text: arrival }; } },
+    narrator: { async generate(_system, messages) {
+      if (runtime === 1) return { text: arrival };
+      const message = messages[0];
+      if (message.role !== "user") throw new Error("Invalid fixture narration request");
+      const { beats, invitation }: {
+        beats: { ref: string; fact: string; frame?: string }[]; invitation: { question: string } | null;
+      } = JSON.parse(message.text);
+      return { text: JSON.stringify({
+        beats: beats.map(({ ref, fact, frame }) => ({ ref, text: frame ? `${fact}. ${frame}` : fact })),
+        ambience: null, callback: null, invitation: invitation?.question ?? null,
+      }) };
+    } },
   };
   const player: DmModel = {
     async generate(system) {

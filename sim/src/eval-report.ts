@@ -6,6 +6,7 @@ import type { EvalBudget } from "./eval-budget.js";
 export type EvalReport = {
   mode: "live" | "fixture";
   seed: number;
+  runtime: TableResult["runtime"];
   modelPolicy: Record<string, string>;
   outcome: TableResult["outcome"];
   seats: TableResult["seats"];
@@ -24,7 +25,7 @@ export function markdown(report: EvalReport) {
   const { review, spend } = report;
   const lines = [
     "# Astarion playtest evaluation", "",
-    `**${report.mode}** · seed ${report.seed} · ${report.outcome} · ${report.timings.length} completed round(s)`,
+    `**${report.mode}** · runtime ${report.runtime} · seed ${report.seed} · ${report.outcome} · ${report.timings.length} completed round(s)`,
     `Seats: ${report.seats.map(({ name, persona }) => `${name} (${persona})`).join(", ")}`,
     `Models: ${Object.entries(report.modelPolicy).map(([role, policy]) => `${role}: ${policy}`).join("; ")}`, "",
     "## Scorecard (1–5)", "",

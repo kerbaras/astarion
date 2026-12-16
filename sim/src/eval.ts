@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -17,18 +18,20 @@ async function main() {
   const { values } = parseArgs({ options: {
     live: { type: "boolean" }, "out-dir": { type: "string" }, "cap-usd": { type: "string", default: "10" },
     turns: { type: "string" }, seed: { type: "string" }, personas: { type: "string" }, "timeout-ms": { type: "string" },
+    runtime: { type: "string", default: "2" },
   } });
   const live = values.live === true;
   const dir = values["out-dir"];
   const turns = Number(values.turns ?? (live ? "6" : "1"));
-  const seed = Number(values.seed ?? "42");
+  const runtime = values.runtime === "1" ? 1 : 2;
+  const seed = values.seed === undefined ? (live ? randomInt(2 ** 48 - 1) : runtime === 1 ? 42 : 43) : Number(values.seed);
   const timeoutMs = Number(values["timeout-ms"] ?? "180000");
   const personas = (values.personas ?? "cautious,social,beginner").split(",");
-  if (!dir || !Number.isSafeInteger(turns) || turns < 1 || turns > 30
+  if (!dir || !["1", "2"].includes(values.runtime) || !Number.isSafeInteger(turns) || turns < 1 || turns > 30
     || !Number.isSafeInteger(seed) || seed < 0 || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000
     || personas.length < 2 || personas.length > 4 || personas.some((name) => !Object.hasOwn(personaStyles, name))
     || (!live && (values.personas !== undefined || values.turns !== undefined || values.seed !== undefined))) {
-    throw new Error("Usage: pnpm sim:eval --out-dir <new dir> [--live [--cap-usd 10] [--turns 6] [--seed 42] [--personas cautious,social,beginner] [--timeout-ms 180000]]");
+    throw new Error("Usage: pnpm sim:eval --out-dir <new dir> [--runtime 1|2] [--live [--cap-usd 10] [--turns 6] [--seed N] [--personas cautious,social,beginner] [--timeout-ms 180000]]");
   }
   const budget = new EvalBudget(Number(values["cap-usd"]));
   const key = process.env.OPENAI_API_KEY;
@@ -43,16 +46,16 @@ async function main() {
     },
     player: openai(key!, terra, "medium", budget.intercept("player", terra)),
     judge: openai(key!, terra, "medium", budget.intercept("judge", terra)),
-  } : fixtureModels();
+  } : fixtureModels(runtime);
   mkdirSync(dir, { mode: 0o700 });
   let tick = 0;
   const table = await playTable(models, budget, {
-    path: join(dir, "game.sqlite"), seed, turns, personas: personas as Persona[], timeoutMs,
+    path: join(dir, "game.sqlite"), seed, runtime, turns, personas: personas as Persona[], timeoutMs,
     ...(live ? {} : { now: () => tick++ }),
   });
   const review = await reviewTable(table, models.judge, models.player, budget, timeoutMs);
   const report: EvalReport = {
-    mode: live ? "live" : "fixture", seed, modelPolicy, outcome: table.outcome, seats: table.seats,
+    mode: live ? "live" : "fixture", seed, runtime: table.runtime, modelPolicy, outcome: table.outcome, seats: table.seats,
     canon: table.canon, timings: table.timings, transcript: table.transcript, review, spend: budget.report(),
   };
   writeFileSync(join(dir, "report.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });

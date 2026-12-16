@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { DmModel } from "@astarion/dm-agent";
+import { resolvePinnedCampaign } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import type { EvalBudget } from "./eval-budget.js";
 import { evalIssue } from "./eval-table.js";
@@ -36,13 +37,22 @@ export function segmentScenes(lines: readonly Line[], events: readonly CanonEven
   let beat = "opening";
   let combat = false;
   let cursor = 0;
+  const header = events[0];
+  const topologyId = header?.type === "run_started" && "topologyId" in header.payload ? header.payload.topologyId : undefined;
+  const campaign = topologyId === undefined ? undefined : resolvePinnedCampaign(header);
+  let routes = campaign?.schemaVersion === 2 ? campaign.kit.topologies.find(({ id }) => id === topologyId)?.routes : undefined;
   for (const line of lines) {
     while (cursor < events.length && events[cursor].seq <= line.seq) {
       const event = events[cursor++];
       if (event.type === "party_moved") location = event.payload.locationId;
+      else if (event.type === "world_generated") routes = event.payload.topology.routes;
+      else if (event.type === "scene_entered") location = event.payload.sceneId;
+      else if (event.type === "scene_traveled") {
+        location = routes?.find(({ id, from }) => id === event.payload.routeId && from === event.payload.sceneId)?.to ?? location;
+      }
       else if (event.type === "scene_set") beat = event.payload.sceneId;
       else if (event.type === "combat_started") combat = true;
-      else if (event.type === "combat_ended") combat = false;
+      else if (event.type === "combat_ended" || event.type === "combat_fled") combat = false;
     }
     const last = scenes.at(-1);
     if (last && last.location === location && last.beat === beat && last.combat === combat) last.lines.push(line);
@@ -68,11 +78,16 @@ function evidence(row: Record<string, unknown>, refs: ReadonlySet<string>): Evid
   return { refs: [...new Set<string>(row.refs)], finding: phrase(row.finding) };
 }
 
-function canonEvidence(events: readonly CanonEvent[]) {
+function canonEvidence(events: readonly CanonEvent[], partyIds: readonly string[]) {
   return events.flatMap((event) => {
+    if (event.type === "npc_utterance") {
+      const { recipients } = event.payload;
+      if (!partyIds.length || !partyIds.every((id) => recipients.includes(id))) return [];
+    }
     switch (event.type) {
       case "party_moved": case "rule_resolved": case "npc_killed": case "combat_started":
-      case "combat_ended": case "scene_set": case "fact_declared": case "xp_granted":
+      case "combat_ended": case "scene_set": case "scene_entered": case "scene_traveled":
+      case "fact_declared": case "xp_granted": case "npc_utterance":
         return [{ seq: event.seq, type: event.type, payload: event.payload }];
       default: return [];
     }
@@ -103,6 +118,7 @@ export async function reviewTable(
   const comparisons: Comparison[] = [];
   const issues = [...table.issues];
   const scenes = segmentScenes(table.transcript, table.events);
+  const partyIds = [...new Set(table.events.flatMap((event) => event.type === "sheet_set" ? [event.payload.playerId] : []))];
   const debriefs: { name: string; text: string }[] = [];
   let scores: Scores | null = null;
   const turn = table.transcript.at(-1)?.turn ?? 0;
@@ -138,7 +154,7 @@ CR2-style handling or what to retain",gap:true/false,finding:"missed opportunity
 If there was no NPC or roll, don't invent one; state whether there was a real opportunity. Use earlier lines
 only for callback context; refs must be in this scene. The top-level keys must be the supplied axis names.`, {
           axes, scene, lines, earlier: table.transcript.slice(0, table.transcript.indexOf(lines[0])),
-          canon: canonEvidence(table.events.filter(({ seq }) => seq >= start && seq <= end)), rules,
+          canon: canonEvidence(table.events.filter(({ seq }) => seq >= start && seq <= end), partyIds), rules,
         }));
         const differences = Object.fromEntries(Object.keys(axes).map((axis) => {
           const item = object(row[axis]);
@@ -152,7 +168,7 @@ only for callback context; refs must be in this scene. The top-level keys must b
 2=frequent issues, 3=mixed, 4=mostly strong, 5=consistently strong). For each return { score, refs:[line IDs],
 finding:"reason citing observable evidence and limitations" }. Do not invent untested rules coverage.
 The top-level keys must be the supplied categories. The harness scores speed separately; do not score cost.`, {
-        rubric, rules, transcript: table.transcript, canon: canonEvidence(table.events), debriefs,
+        rubric, rules, transcript: table.transcript, canon: canonEvidence(table.events, partyIds), debriefs,
         contradictions: table.canon?.contradictions,
       }));
       const refs = new Set(table.transcript.map(({ ref }) => ref));
