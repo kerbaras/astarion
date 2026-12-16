@@ -702,3 +702,15 @@ img { display: block; max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Cormorant only ships old-style figures; numbers that must read at a glance use Inter. */
+.stat-value,
+.facts strong,
+.count,
+.purse strong,
+.tray-result strong { font-family: var(--sans); font-weight: 650; letter-spacing: -0.02em; }
+.stat-value { font-size: 22px; }
+.facts strong,
+.purse strong { font-size: 19px; }
+.count { font-size: 16px; }
+.tray-result strong { font-size: 40px; }
