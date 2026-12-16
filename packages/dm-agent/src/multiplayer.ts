@@ -596,6 +596,7 @@ export class MultiplayerGame {
 
   #freeFlow(view: TableView & { pendingRolls: { playerId: string }[] }, playerId: string) {
     return this.#runtimeVersion === 2 && !view.combat.active
+      && this.#eligible(view).includes(playerId)
       && !view.pendingRolls.some((roll) => roll.playerId === playerId)
       && (this.#phase === "waiting" || this.#phase === "resolving");
   }

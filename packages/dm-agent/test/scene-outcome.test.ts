@@ -1064,7 +1064,7 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     rmSync(dir, { recursive: true, force: true });
   });
   return {
-    seen, state,
+    seen, state, path, sessionId,
     join: (name: string) => game.join(name, "guerrero").token,
     action: (token: string, inputId: string, text: string, turn = state().turn) => game.message(token, { kind: "action", turn, inputId, text }),
     player: (token: string) => game.playerState(0, 0, 0, token),
@@ -1080,6 +1080,27 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     },
   };
 }
+
+test("a downed hero cannot send a free-flow action outside combat", (t) => {
+  const table = hostedBeats(t, () => ({ intents: [] }), 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  const { panels: { character } } = table.player(ana);
+  const store = new SqliteCanonLog(table.path, d20Ruleset);
+  try {
+    store.record({ type: "set_sheet", playerId: character.id, sheet: { ...character, hp: 0, caido: true } },
+      { sessionId: table.sessionId, actor: "dm" });
+  } finally {
+    store.close();
+  }
+  assert.equal(table.state().combat.active, false);
+  assert.equal(table.player(ana).panels.character.hp, 0);
+  assert.equal(table.player(ana).freeFlow, false);
+  assert.equal(table.player(ana).canAct, false);
+  assert.throws(() => table.action(ana, "downed", "Enciendo el farol"), { status: 409, message: "It is not your character's turn." });
+  assert.deepEqual(table.state().actions, []);
+  assert.equal(table.player(bea).freeFlow, true);
+});
 
 test("hosted runtime 2 groups multiple messages in order and leaves unchosen and in-flight messages for the next beat", async (t) => {
   let release!: () => void;
