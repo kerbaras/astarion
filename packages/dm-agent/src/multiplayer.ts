@@ -951,7 +951,8 @@ export class MultiplayerGame {
     }
 
     if (view.combat.active && view.combat.currentActor) {
-      const id = view.combat.currentActor;
+      // The seat this turn was opened for; after a restart mid-handoff the engine may already be on the next actor.
+      const id = journal.eligible.length === 1 ? journal.eligible[0] : view.combat.currentActor;
       const text = journal.inputs.find(([playerId]) => playerId === id)?.[1];
       const passed = this.#passed.has(id);
       this.#idleCombatTurns = text || passed ? 0 : this.#idleCombatTurns + 1;
@@ -966,7 +967,7 @@ export class MultiplayerGame {
           step: { turn: this.#turn, id: "combat" },
         });
         const read = () => replay(this.#store.read());
-        record({ type: "next_turn" }, `pass-${read().seq}`);
+        if (view.combat.currentActor === id) record({ type: "next_turn" }, `pass-${read().seq}`);
         const combatSeqs = advanceCombat(read, this.id, record).map(({ seq }) => seq);
         if (combatSeqs.length) {
           await this.#narrateOutcome({
