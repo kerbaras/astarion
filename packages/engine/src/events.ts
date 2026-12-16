@@ -79,6 +79,12 @@ const resolveRule = z.strictObject({
 });
 const answerRoll = z.strictObject({ rollId: idSchema, answer: rollAnswerSchema.optional() });
 const cancelRoll = z.strictObject({ rollId: idSchema });
+const acceptAction = z.strictObject({
+  actionId: idSchema, turn: z.int().positive(), playerId: idSchema, input: z.string().regex(/^[0-9a-f]{64}$/),
+});
+const resolveAction = z.strictObject({ actionId: idSchema });
+export const actionRejectionReasons = ["adventure_ended", "roll_cancelled", "turn_advanced"] as const;
+const rejectAction = z.strictObject({ actionId: idSchema, reason: z.enum(actionRejectionReasons) });
 const sheetSchema = z.unknown()
   .refine((value) => !hasProtoKey(value), { message: "Sheet must not contain a __proto__ key" })
   .pipe(z.record(z.string(), z.json()));
@@ -150,6 +156,9 @@ export const commandSchema = z.discriminatedUnion("type", [
   resolveRule.omit({ revision: true }).extend({ type: z.literal("resolve_rule") }),
   answerRoll.extend({ type: z.literal("answer_roll") }),
   cancelRoll.extend({ type: z.literal("cancel_roll") }),
+  acceptAction.extend({ type: z.literal("accept_action") }),
+  resolveAction.extend({ type: z.literal("resolve_action") }),
+  rejectAction.extend({ type: z.literal("reject_action") }),
 ]);
 
 const commonEvents = [
@@ -188,6 +197,9 @@ const commonEvents = [
     payload: z.strictObject({ rollId: idSchema, by: z.enum(["player", "engine"]), answer: rollAnswerSchema }),
   }),
   z.strictObject({ ...envelope, type: z.literal("roll_cancelled"), payload: cancelRoll }),
+  z.strictObject({ ...envelope, type: z.literal("action_accepted"), payload: acceptAction }),
+  z.strictObject({ ...envelope, type: z.literal("action_resolved"), payload: resolveAction }),
+  z.strictObject({ ...envelope, type: z.literal("action_rejected"), payload: rejectAction }),
 ] as const;
 
 export const eventSchemaV1 = z.discriminatedUnion("type", [

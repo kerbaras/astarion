@@ -282,7 +282,8 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.deepEqual(view.eligible, ["hero_1", "hero_2"]);
   assert.ok(view.deadline > Date.now());
   assert.equal(view.actionCursor, 1);
-  assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor }]);
+  // The action's own acceptance record is the canon head; it saw every roll before it.
+  assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor - 1 }]);
   assert.deepEqual((await (await player("?afterAction=1", password, undefined, token)).json()).actions, []);
 });
 
@@ -380,7 +381,8 @@ test("a hosted provider failure keeps both accepted actions retryable after rest
   assert.equal(failed.turn, 1);
   assert.deepEqual(failed.submitted, actions.map(({ playerId }) => playerId));
   assert.equal(failed.deadline, null);
-  assert.equal(failed.rollCursor, initial.rollCursor);
+  // Canon holds only the two acceptance records: nothing of the failed attempt committed.
+  assert.equal(failed.rollCursor, initial.rollCursor + actions.length);
   assert.deepEqual(received, [actions]);
   await game.act(1, "No reemplaces mi acción.", mora.token, 409);
   await firstServer.stop();
@@ -476,13 +478,12 @@ test("a failed combat pass publishes its notice before the retry error with stab
   assert.fail("No provider failure followed a combat pass");
 });
 
-test("retry after a mid-turn provider failure does not repeat committed actions", async (t) => {
+test("retry after a mid-turn provider failure resumes the step without repeating committed effects", async (t) => {
   let calls = 0;
+  const travel = { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
   const firstServer = await setup(t, {
     async generate() {
-      if (++calls === 1) {
-        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
-      }
+      if (++calls === 1) return travel;
       throw new Error("OpenAI HTTP 503");
     },
   });
@@ -508,19 +509,36 @@ test("retry after a mid-turn provider failure does not repeat committed actions"
     source.close();
   }
 
-  const restarted = await setup(t, { async generate() {
-    calls++;
-    throw new Error("These actions must not be run twice");
-  } }, 2_000, undefined, false, firstServer.dataDir);
+  // The regenerated draft repeats the committed travel; its command ID returns the recorded event instead.
+  const resumed = () => {
+    let attempt = 0;
+    return { async generate() {
+      calls++;
+      return ++attempt === 1 ? travel : { text: "[[hero_1]] y [[hero_2]] llegan al calabozo." };
+    } } satisfies DmModel;
+  };
+  // Game setup records the first party_moved; the regenerated travel is refused because the party is already there.
+  const records = (dir: string) => {
+    const log = new SqliteCanonLog(join(dir, file), d20Ruleset);
+    try {
+      return log.read().flatMap(({ type }) =>
+        type === "party_moved" || type === "action_resolved" || type === "action_rejected" ? [type] : []);
+    } finally {
+      log.close();
+    }
+  };
+  const restarted = await setup(t, resumed(), 2_000, undefined, false, firstServer.dataDir);
   const path = `/games/${game.gameId}`;
   await restarted.request(path + "/retry", 202, { turn: 1 }, second.token);
   const resolved = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
   assert.equal(resolved.locationId, failed.locationId);
-  assert.equal(resolved.rollCursor, failed.rollCursor);
+  assert.equal(resolved.rollCursor, failed.rollCursor + 2);
   assert.deepEqual(resolved.submitted, []);
-  assert.equal(calls, 2);
+  assert.equal(calls, 4);
+  await restarted.stop();
+  assert.deepEqual(records(firstServer.dataDir), ["party_moved", "party_moved", "action_resolved", "action_resolved"]);
 
-  await t.test("a crash during a canon-only retry never repeats earlier committed actions", async (t) => {
+  await t.test("a crash during the retry resumes the same step without repeating committed effects", async (t) => {
     const checkpoint = new DatabaseSync(snapshot);
     try {
       // Simulate the checkpoint at the start of /retry, before it can write anything else to canon.
@@ -530,17 +548,63 @@ test("retry after a mid-turn provider failure does not repeat committed actions"
     } finally {
       checkpoint.close();
     }
-    const afterCrash = await setup(t, { async generate() {
-      calls++;
-      throw new Error("These actions must not be run twice");
-    } }, 2_000, undefined, false, crashDir);
+    const afterCrash = await setup(t, resumed(), 2_000, undefined, false, crashDir);
     const after = await poll(() => afterCrash.request(path, 200, undefined, hostToken), ({ phase }) => phase !== "resolving");
     assert.equal(after.phase, "waiting");
     assert.equal(after.turn, 2);
-    assert.equal(after.rollCursor, failed.rollCursor);
+    assert.equal(after.rollCursor, failed.rollCursor + 2);
     assert.deepEqual(after.submitted, []);
-    assert.equal(calls, 2);
+    assert.equal(calls, 6);
+    await afterCrash.stop();
+    assert.deepEqual(records(crashDir), ["party_moved", "party_moved", "action_resolved", "action_resolved"]);
   });
+});
+
+test("retry after a provider failure mid-round completes only the outstanding accepted action", async (t) => {
+  let calls = 0;
+  const firstServer = await setup(t, {
+    async generate(_system, messages) {
+      if (++calls > 1) throw new Error("OpenAI HTTP 503");
+      const [{ playerId }] = JSON.parse((messages[0] as { text: string }).text).actions;
+      return { calls: [{ id: "search", name: "request_check", args: { playerId, stat: "PER", dc: 12, reason: "Revisar el sendero" } }] };
+    },
+  });
+  const game = await firstServer.create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  await game.act(1, "Reviso el sendero.", first.token);
+  await game.act(1, "Abro el cofre del carro.", second.token);
+  const failed = await poll(() => game.state(), () => firstServer.audit.some(({ event }) => event === "turn_error"));
+  assert.equal(failed.phase, "retryable");
+  await firstServer.stop();
+
+  const received: unknown[] = [];
+  const restarted = await setup(t, { async generate(_system, messages) {
+    const input = JSON.parse((messages[0] as { text: string }).text);
+    if (input.actions) received.push(input.actions);
+    return { text: "[[hero_2]] abre el cofre." };
+  } }, 2_000, undefined, false, firstServer.dataDir);
+  const path = `/games/${game.gameId}`;
+  await restarted.request(path + "/retry", 202, { turn: 1 }, second.token);
+  await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
+  assert.deepEqual(received, [[{ playerId: second.playerId, text: "Abro el cofre del carro." }]]);
+  await restarted.stop();
+
+  const log = new SqliteCanonLog(join(firstServer.dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const events = log.read();
+    const checks = events.filter((event) => event.type === "rule_resolved" && event.payload.action === "check");
+    assert.equal(checks.length, 1);
+    const records = events.flatMap((event) => event.type === "action_accepted" || event.type === "action_resolved"
+      ? [[event.type, event.payload.actionId] as const] : []);
+    const ids = records.filter(([type]) => type === "action_accepted").map(([, id]) => id);
+    assert.equal(ids.length, 2);
+    assert.deepEqual(records.filter(([type]) => type === "action_resolved").map(([, id]) => id).sort(), [...ids].sort());
+    const check = events.indexOf(checks[0]);
+    assert.equal(events[check + 1]?.type, "action_resolved");
+  } finally {
+    log.close();
+  }
 });
 
 test("retry starts the first initiative turn when the provider fails after the opening actions", async (t) => {
@@ -623,12 +687,13 @@ test("hosted turns persist stages and step receipts and replay a command ID afte
     await firstServer.stop();
   }
   let replayCalls = 0;
-  const restarted = await setup(t, { async generate() { replayCalls++; return { text: "No se debe narrar otra vez." }; } },
+  const restarted = await setup(t, { async generate() { replayCalls++; return { text: "[[hero_1]] y [[hero_2]] llegan al calabozo." }; } },
     15_000, undefined, false, crashDir);
   const path = `/games/${game.gameId}`;
   const after = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
-  assert.equal(after.rollCursor, canonHead);
-  assert.equal(replayCalls, 0);
+  // The unfinished step resumes for its two open actions and seals both; the committed travel is not repeated.
+  assert.equal(after.rollCursor, canonHead + 2);
+  assert.equal(replayCalls, 1);
   assert.equal(after.locationId, "southern_dungeon");
   assert.deepEqual(await restarted.request(actionPath, 202, input, first.token), { accepted: true, turn: 1 });
   await restarted.request(actionPath, 409, { ...input, text: "Espero." }, first.token);
@@ -688,7 +753,7 @@ test("restart publishes a committed recap at the same cursor without calling the
 
 for (const [scenario, committed, legacy, withoutTranscript] of [
   ["resolves both accepted actions before the first canon write", false, false],
-  ["does not replay actions after a canon write", true, false],
+  ["resumes accepted actions without repeating a canon write", true, false],
   ["recovers a legacy checkpoint at the last narrated sequence", false, true, true],
   ["keeps accepted lines from a checkpoint without a transcript after a canon write", true, false, true],
 ] as const) {
@@ -711,7 +776,10 @@ for (const [scenario, committed, legacy, withoutTranscript] of [
       { playerId: second.playerId, text: "Voy con Irma." },
     ];
     const before = await game.state();
-    const transcript = actions.map((action) => ({ ...action, afterNarration: before.cursor, afterRoll: before.rollCursor }));
+    // Each action saw the canon head before its own acceptance record.
+    const transcript = actions.map((action, index) => ({ ...action, afterNarration: before.cursor, afterRoll: before.rollCursor + index }));
+    // A checkpoint without a transcript rebuilds every line at the turn's start.
+    const rebuilt = withoutTranscript ? transcript.map((action) => ({ ...action, afterRoll: before.rollCursor })) : transcript;
     const crashDir = tempGameDir();
     t.after(() => rmSync(crashDir, { recursive: true, force: true }));
     try {
@@ -721,7 +789,7 @@ for (const [scenario, committed, legacy, withoutTranscript] of [
       assert.equal(resolving.phase, "resolving");
       assert.equal(resolving.turn, 1);
       assert.equal(resolving.cursor, before.cursor);
-      assert.equal(resolving.rollCursor, before.rollCursor + Number(committed));
+      assert.equal(resolving.rollCursor, before.rollCursor + actions.length + Number(committed));
       assert.deepEqual(resolving.submitted, actions.map(({ playerId }) => playerId));
       assert.deepEqual(resolving.actions, transcript);
 
@@ -763,20 +831,22 @@ for (const [scenario, committed, legacy, withoutTranscript] of [
     } }, 15_000, undefined, false, crashDir);
     const path = `/games/${game.gameId}?after=${before.cursor}`;
     const after = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 2);
-    assert.deepEqual(resumedActions, committed ? [] : [actions, actions]);
+    // Both accepted actions stay open until the step ends, so the restart resumes them; a committed travel
+    // command returns its recorded event instead of moving the party again.
+    assert.deepEqual(resumedActions, [actions, actions]);
     assert.equal(after.phase, "waiting");
-    assert.equal(after.rollCursor, before.rollCursor + 1);
+    assert.equal(after.rollCursor, before.rollCursor + 2 * actions.length + 1);
     assert.equal(after.locationId, "southern_dungeon");
     assert.deepEqual(after.submitted, []);
     assert.equal(after.actionCursor, transcript.length);
-    assert.deepEqual(after.actions, transcript);
-    assert.equal(after.narration.length, committed ? 0 : 1);
-    if (!committed) assert.equal(after.narration[0].turn, 1);
+    assert.deepEqual(after.actions, rebuilt);
+    assert.equal(after.narration.length, 1);
+    assert.equal(after.narration[0].turn, 1);
     await restarted.stop();
     if (withoutTranscript) {
       const reopened = await setup(t, { async generate() { throw new Error("Unexpected model call"); } },
         15_000, undefined, false, crashDir);
-      assert.deepEqual((await reopened.request(path, 200, undefined, hostToken)).actions, transcript);
+      assert.deepEqual((await reopened.request(path, 200, undefined, hostToken)).actions, rebuilt);
       await reopened.stop();
     }
   });
@@ -1005,8 +1075,9 @@ test("three seats share actions and incremental narration without sharing player
     { playerId: second.playerId, text: "Miro hacia el sur." },
   ]]);
   assert.deepEqual(resolved.narration, [{
+    // The recap commits with its three actions' terminal records, which follow it in canon.
     cursor: 2, turn: 1, kind: "dm", text: "Irma busca huellas, Amira mira al sur y Beto escucha.",
-    seq: resolved.rollCursor,
+    seq: resolved.rollCursor - 3,
   }]);
   assert.deepEqual(resolved.submitted, []);
   assert.deepEqual((await game.state(resolved.cursor)).narration, []);
@@ -1028,8 +1099,9 @@ test("an idle player cannot block an exploration round", async (t) => {
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
   assert.deepEqual(resolved.narration, [
-    { cursor: 2, turn: 1, kind: "table", text: "Se agotó el tiempo de exploración. Sin respuesta: Irma.", seq: resolved.rollCursor },
-    { cursor: 3, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor },
+    // Beto's action is resolved after the recap that serves it.
+    { cursor: 2, turn: 1, kind: "table", text: "Se agotó el tiempo de exploración. Sin respuesta: Irma.", seq: resolved.rollCursor - 1 },
+    { cursor: 3, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor - 1 },
   ]);
   assert.deepEqual(resolved.actions, [{ playerId: active.playerId, text: "Busco huellas.", afterNarration: 1, afterRoll: 7 }]);
 });
@@ -1112,7 +1184,7 @@ for (const scenario of [
   const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
   assert.equal(resolved.locationId, scenario.move ? "southern_dungeon" : "crossroads");
   assert.deepEqual(audit.filter(({ event, name }) => event === "tool" && name === "move_party")
-    .map(({ ok, seq }) => ({ ok, seq })), scenario.move ? [{ ok: true, seq: 10 }] : []);
+    .map(({ ok, seq }) => ({ ok, seq })), scenario.move ? [{ ok: true, seq: 13 }] : []);
   const narration = resolved.narration[0].text;
   assert.match(narration, scenario.expected);
   if (scenario.forbidden) assert.doesNotMatch(narration, scenario.forbidden);
@@ -1360,7 +1432,7 @@ test("Peace seed 43: the introduced vigía answers Jaz in the next shared round 
   assert.equal(resolved.locationId, "crossroads");
   assert.equal(resolved.combat.active, false);
   assert.deepEqual(audit.filter(({ event, ok }) => event === "tool" && ok).map(({ name, seq }) => ({ name, seq })),
-    [{ name: "declare_fact", seq: 10 }]);
+    [{ name: "declare_fact", seq: 13 }]);
 });
 
 test("pacifist-rp: a successful Persuasion check gets a concrete answer from Reina Druida", async (t) => {
@@ -2008,7 +2080,8 @@ test("the hosted table delivers recorded status and lets the same hero take thei
   const checked = await poll(() => game.state(opened.cursor, opened.rollCursor), ({ turn }) => turn === 3);
   assert.equal(checked.combat.currentActor, active.playerId);
   assert.equal(checked.combat.actionsRemaining, opened.combat.actionsRemaining);
-  assert.equal(checked.rollCursor, opened.rollCursor);
+  // Only the status question's own acceptance and resolution records were written.
+  assert.equal(checked.rollCursor, opened.rollCursor + 2);
   assert.deepEqual(checked.eligible, [active.playerId]);
   const answer = checked.narration.find(({ playerId, text }: { playerId?: string; text: string }) =>
     playerId === active.playerId && text.startsWith("Tenés"));
@@ -2199,7 +2272,7 @@ test("the terminal beat cannot be reached while the Queen lives", async (t) => {
     .map(({ ok }) => ok), [false]);
   assert.deepEqual(next.narration.slice(1).filter(({ kind }: { kind: string }) => kind === "dm"), [{
     cursor: 2, turn: 1, kind: "dm", text: "Irma y Beto no pueden llegar al final de la aventura.",
-    seq: next.rollCursor,
+    seq: next.rollCursor - 2,
   }]);
 });
 

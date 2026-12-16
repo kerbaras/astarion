@@ -19,7 +19,8 @@ export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
   CanonEvent, Command, EventContext, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
-export type { Projection } from "./projections.js";
+export { isActionRecord, openAction } from "./projections.js";
+export type { ActionRecord, Projection } from "./projections.js";
 export type { RollRecord } from "./rolls.js";
 export type { JsonValue, Ruleset } from "./ruleset.js";
 export { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
@@ -173,6 +174,9 @@ export function propose(
         };
       }
       case "cancel_roll": return { ...envelope, type: "roll_cancelled", payload };
+      case "accept_action": return { ...envelope, type: "action_accepted", payload };
+      case "resolve_action": return { ...envelope, type: "action_resolved", payload };
+      case "reject_action": return { ...envelope, type: "action_rejected", payload };
       case "roll_dice": {
         const { count, sides } = command;
         const rng = Array.from({ length: count }, (_, i) => draw(state.run.seed, state.nextDrawIndex + i, sides));

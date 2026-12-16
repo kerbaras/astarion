@@ -25,6 +25,11 @@ type QuestFlag = Extract<CanonEvent, { type: "quest_set" }>["payload"]["flag"];
 type TableValue = Snapshot["tables"][number]["entries"][number]["value"];
 type Fact = Extract<CanonEvent, { type: "fact_declared" }>["payload"];
 type RuleResult = Extract<CanonEvent, { type: "rule_resolved" }>["payload"];
+/** A player's accepted submission; `accepted` stays open until one terminal record seals it. */
+export type ActionRecord = Extract<CanonEvent, { type: "action_accepted" }>["payload"] & {
+  seq: number;
+  status: "accepted" | "resolved" | "rejected";
+};
 
 export type Projection = {
   run: Snapshot;
@@ -47,7 +52,18 @@ export type Projection = {
   tableResults: { seq: number; tableId: string; entryIndex: number; value: TableValue }[];
   ruleResults: { seq: number; result: RuleResult }[];
   rolls: Map<string, RollRecord>;
+  actions: Map<string, ActionRecord>;
 };
+
+/** The player's accepted action that has no terminal record yet. */
+/** Action records are table bookkeeping: they change no game state the narration describes. */
+export function isActionRecord({ type }: CanonEvent): boolean {
+  return type === "action_accepted" || type === "action_resolved" || type === "action_rejected";
+}
+
+export function openAction(state: Projection, playerId: string): ActionRecord | undefined {
+  return [...state.actions.values()].find((action) => action.playerId === playerId && action.status === "accepted");
+}
 
 export function initialStateV1(event: RunStarted): Projection {
   const run = event.payload;
@@ -70,6 +86,7 @@ export function initialStateV1(event: RunStarted): Projection {
     tableResults: [],
     ruleResults: [],
     rolls: new Map(),
+    actions: new Map(),
   };
 }
 
@@ -200,6 +217,23 @@ export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunSt
         }
       }
       Object.assign(roll, { status: "answered", by, result: acceptAnswer(roll.request, answer) });
+      break;
+    }
+    case "action_accepted": {
+      const { actionId, playerId } = event.payload;
+      if (state.actions.has(actionId)) throw new Error(`Action ${actionId} was already accepted`);
+      if (!state.party.has(playerId)) throw new Error(`Unknown player: ${playerId}`);
+      if (openAction(state, playerId)) {
+        throw new Error(`Player ${playerId} already has an open action`);
+      }
+      state.actions.set(actionId, { ...event.payload, seq: event.seq, status: "accepted" });
+      break;
+    }
+    case "action_resolved":
+    case "action_rejected": {
+      const action = state.actions.get(event.payload.actionId);
+      if (action?.status !== "accepted") throw new Error(`Action ${event.payload.actionId} is not open`);
+      action.status = event.type === "action_resolved" ? "resolved" : "rejected";
       break;
     }
     case "roll_cancelled": {

@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { formatRoll, openRoll, replay } from "@astarion/engine";
+import { formatRoll, openAction, openRoll, replay } from "@astarion/engine";
+import type { Command, Projection } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -63,6 +64,8 @@ type Checkpoint = {
   recovery?: [string, Recovery][];
   revisions?: [string, number][];
 };
+type CanonRecord = SqliteCanonLog["record"];
+type OutstandingAction = { actionId: string; playerId: string; text: string };
 type Journal = {
   turn: number;
   stage: "collected" | "planned" | "committed" | "narrated";
@@ -72,7 +75,10 @@ type Journal = {
   startSeq: number;
   recoveringLegacyCommit?: true;
   pendingRollIds: string[];
-  steps: { id: string; expectedSeq: number; input: DmTurn; complete: boolean }[];
+  steps: {
+    id: string; expectedSeq: number; input: DmTurn; complete: boolean;
+    actions?: { actionId: string; playerId: string }[];
+  }[];
   entries: Entry[];
   recapCursor?: number;
 };
@@ -138,7 +144,7 @@ export class MultiplayerGame {
       this.#tokenKey = saved?.tokenKey ?? randomBytes(32).toString("hex");
       this.#turn = saved?.turn ?? 1;
       this.#phase = saved?.phase ?? "lobby";
-      this.#store = store = new SqliteCanonLog(path, d20Ruleset, { readOnly: this.finished });
+      this.#store = store = new SqliteCanonLog(this.#db, d20Ruleset, { readOnly: this.finished });
       const campaign = create ? loadDemoCampaign() : restoreDemoCampaign(this.#store.read());
       this.#entries = saved?.entries ?? [];
       this.#pending = new Map(saved?.pending);
@@ -209,7 +215,8 @@ export class MultiplayerGame {
     }
   }
 
-  #save(receipt?: HostedCommandReceipt) {
+  /** Persists the checkpoint, committing any `canon` writes in the same transaction. */
+  #save(receipt?: HostedCommandReceipt, canon?: (record: CanonRecord) => void) {
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
       entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
@@ -218,8 +225,7 @@ export class MultiplayerGame {
       passed: [...this.#passed], receipts: [...this.#receipts],
       recovery: [...this.#recovery], revisions: [...this.#revisions],
     };
-    this.#db.exec("BEGIN IMMEDIATE");
-    try {
+    const write = () => {
       if (this.#journal) {
         this.#db.prepare(`
           INSERT INTO turn_journal (turn, stage, journal) VALUES (?, ?, ?)
@@ -231,10 +237,48 @@ export class MultiplayerGame {
           .run(receipt.playerId, receipt.id, receipt.turn, receipt.digest);
       }
       this.#db.prepare("INSERT OR REPLACE INTO hosted_game (id, checkpoint) VALUES (1, ?)").run(JSON.stringify(checkpoint));
+    };
+    if (canon) {
+      this.#store.transaction((record) => {
+        canon(record);
+        write();
+      });
+      return;
+    }
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      write();
       this.#db.exec("COMMIT");
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
+    }
+  }
+
+  /** Records `action_accepted` unless the player's open action, waiting on their roll, continues with this input. */
+  #acceptAction(record: CanonRecord, state: Projection, playerId: string, text: string) {
+    const actionId = `turn-${this.#turn}-${playerId}`;
+    if (openAction(state, playerId) || state.actions.has(actionId)) return;
+    record({
+      type: "accept_action", actionId, turn: this.#turn, playerId, input: createHash("sha256").update(text).digest("hex"),
+    }, { ...this.#dm.context, actor: playerId });
+  }
+
+  /** Accepted actions without a terminal record, minus those already waiting on a roll requested this turn. */
+  #outstanding(journal: Journal): OutstandingAction[] {
+    const state = replay(this.#store.read());
+    return journal.inputs.flatMap(([playerId, text]) => {
+      const action = openAction(state, playerId);
+      const roll = openRoll(state, playerId);
+      return action && (!roll || roll[1].seq <= journal.startSeq) ? [{ actionId: action.actionId, playerId, text }] : [];
+    });
+  }
+
+  #settle(actions: readonly { actionId: string }[], command: (actionId: string) => Command) {
+    if (actions.length) {
+      this.#save(undefined, (record) => {
+        for (const { actionId } of actions) record(command(actionId), this.#dm.context);
+      });
     }
   }
 
@@ -448,6 +492,7 @@ export class MultiplayerGame {
 
   #accept(view: ReturnType<typeof d20Canon>, playerId: string, turn: number, text: string | undefined, afterRoll: number,
     receipt?: { key: string; input: Submission }, commandReceipt?: HostedCommandReceipt) {
+    let accepted: ((record: CanonRecord) => void) | undefined;
     if (turn !== this.#turn || this.#phase !== "waiting") {
       throw new GameError(409, "That turn is not accepting actions. Poll state for the current turn.");
     }
@@ -460,6 +505,7 @@ export class MultiplayerGame {
     }
     if (text === undefined) this.#passed.add(playerId);
     else {
+      accepted = (record) => this.#acceptAction(record, replay(this.#store.read()), playerId, text);
       this.#pending.set(playerId, text);
       this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
     }
@@ -472,7 +518,7 @@ export class MultiplayerGame {
     journal.inputs = [...this.#pending];
     journal.deadline = this.#deadline;
     try {
-      this.#save(commandReceipt);
+      this.#save(commandReceipt, accepted);
     } catch (error) {
       this.#deadline = oldDeadline;
       this.#journal = previousJournal;
@@ -599,8 +645,12 @@ export class MultiplayerGame {
     const startCursor = this.#entries.length;
     this.#phase = "resolving";
     journal.stage = "planned";
-    this.#save();
-    this.#work = (mode === "play" ? this.#play(journal) : this.#advanceCombat(mode === "retryFromCanon")).then(() => {
+    // Checkpoints from before action records still hold unaccepted inputs; nothing of this attempt has committed yet.
+    this.#save(undefined, mode === "play" ? (record) => {
+      for (const [playerId, text] of journal.inputs) this.#acceptAction(record, replay(this.#store.read()), playerId, text);
+    } : undefined);
+    this.#work = (mode === "play" ? this.#play(journal)
+      : this.#resolveActions(journal).then(() => this.#advanceCombat(mode === "retryFromCanon"))).then(() => {
       journal.stage = "committed";
       journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
       this.#save();
@@ -608,7 +658,7 @@ export class MultiplayerGame {
       this.#closeTurn();
     }, () => {
       this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
-      // Never rerun player actions if the failed attempt already recorded any results.
+      // After recorded results, retry resumes from canon: only accepted actions without a terminal record run again.
       this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq
         || this.#entries.length !== startCursor || journal.entries.length > 0;
       this.#say("table", this.#retryFromCanon
@@ -667,12 +717,15 @@ export class MultiplayerGame {
     if (this.#idleCombatTurns >= this.#settings.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
   }
 
-  async #narrate(turn: DmTurn, id: string) {
+  async #narrate(turn: DmTurn, id: string, actions: readonly OutstandingAction[] = []) {
     const journal = this.#journal!;
     let step = journal.steps.find((step) => step.id === id);
     if (step?.complete) return;
     if (!step) {
-      step = { id, expectedSeq: this.#store.read().at(-1)?.seq ?? 0, input: turn, complete: false };
+      step = {
+        id, expectedSeq: this.#store.read().at(-1)?.seq ?? 0, input: turn, complete: false,
+        ...(actions.length && { actions: actions.map(({ actionId, playerId }) => ({ actionId, playerId })) }),
+      };
       journal.steps.push(step);
       this.#save();
     }
@@ -683,9 +736,17 @@ export class MultiplayerGame {
       event: "tool", gameId: this.id, turn: this.#turn, playerId, name: call.name,
       ok: result.ok, ...(result.ok && { seq: result.event?.seq }),
     }), (removed) => this.audit({ event: "narration_repair", gameId: this.id, turn: this.#turn, playerId, removed }),
-    (seq) => { recapAnchor = seq; }, { turn: this.#turn, id, expectedSeq: step.expectedSeq });
+    (seq) => { recapAnchor = seq; }, {
+      turn: this.#turn, id, expectedSeq: step.expectedSeq, actions: step.actions,
+      settled: [...replay(this.#store.read()).actions.values()]
+        .filter((action) => action.turn === this.#turn && action.status !== "accepted").map((action) => action.playerId),
+    });
     if (narration) this.#say("dm", narration, playerId, recapAnchor);
     step.complete = true;
+    // Actions the step served without an effect of their own, such as talk or shared travel, end with the step.
+    const state = replay(this.#store.read());
+    this.#settle((step.actions ?? []).filter(({ actionId, playerId }) =>
+      openAction(state, playerId)?.actionId === actionId && !openRoll(state, playerId)), (actionId) => ({ type: "resolve_action", actionId }));
     journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
     this.#publishRecaps(journal);
   }
@@ -697,7 +758,7 @@ export class MultiplayerGame {
       const text = journal.inputs.find(([playerId]) => playerId === id)?.[1];
       const passed = this.#passed.has(id);
       this.#idleCombatTurns = text || passed ? 0 : this.#idleCombatTurns + 1;
-      if (text) await this.#narrate({ playerId: id, text, mode: "combate", autoAdvanceCombat: true, manualRolls: this.#settings.manualRolls }, "players");
+      if (text) await this.#resolveActions(journal);
       else {
         this.#say("table", passed ? "El jugador pasó su turno." : "Se agotó el tiempo de este turno.", id);
         if (this.#idleCombatTurns >= this.#settings.size) return;
@@ -713,17 +774,48 @@ export class MultiplayerGame {
             expectedSeq = event.seq;
             return event;
           };
-          if (open) apply({ type: "cancel_roll", rollId: open[0] });
+          if (open) {
+            apply({ type: "cancel_roll", rollId: open[0] });
+            const action = openAction(replay(this.#store.read()), id);
+            if (action) apply({ type: "reject_action", actionId: action.actionId, reason: "roll_cancelled" });
+          }
           const events = this.#store.read();
           resolveD20Tool("next_turn", {}, events, replay(events), this.#dm.campaign, this.id, apply);
         });
       }
     } else {
       this.#idleCombatTurns = 0;
-      const actions = journal.inputs.map(([playerId, text]) => ({ playerId, text }));
-      if (actions.length && !this.#ending(this.#view())) await this.#narrate({ actions }, "players");
+      await this.#resolveActions(journal);
     }
     await this.#advanceCombat();
+  }
+
+  /** Runs the turn's outstanding accepted actions in submission order; terminal ones are never run again. */
+  async #resolveActions(journal: Journal) {
+    const work = this.#outstanding(journal);
+    if (!work.length) return;
+    const view = this.#view();
+    if (this.#ending(view)) {
+      this.#settle(work, (actionId) => ({ type: "reject_action", actionId, reason: "adventure_ended" }));
+      return;
+    }
+    // An unfinished step whose actions are all still open resumes under its own command IDs; once part of it is
+    // sealed, the rest runs as a new step so regenerated drafts never collide with recorded commands.
+    const open = new Set(work.map(({ actionId }) => actionId));
+    const resumed = journal.steps.find(({ complete, actions }) =>
+      !complete && actions?.length === open.size && actions.every(({ actionId }) => open.has(actionId)));
+    const id = resumed?.id ?? `players:${this.#store.read().at(-1)?.seq ?? 0}`;
+    const { combat } = view;
+    if (!combat.active) {
+      await this.#narrate({ actions: work.map(({ playerId, text }) => ({ playerId, text })) }, id, work);
+      return;
+    }
+    const current = work.filter(({ playerId }) => playerId === combat.currentActor);
+    this.#settle(work.filter((action) => !current.includes(action)),
+      (actionId) => ({ type: "reject_action", actionId, reason: "turn_advanced" }));
+    for (const { playerId, text } of current) {
+      await this.#narrate({ playerId, text, mode: "combate", autoAdvanceCombat: true, manualRolls: this.#settings.manualRolls }, id, current);
+    }
   }
 
   async #advanceCombat(retryOpening = false) {

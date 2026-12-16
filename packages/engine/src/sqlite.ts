@@ -22,11 +22,14 @@ function orderedJson(value: unknown): string {
 
 export class SqliteCanonLog {
   readonly #db: DatabaseSync;
+  readonly #ownsDb: boolean;
   readonly #ruleset?: Ruleset;
 
-  constructor(path: string, ruleset?: Ruleset, { readOnly = false } = {}) {
+  /** Pass an open connection to commit canon writes in the same transactions as the caller's own tables. */
+  constructor(path: string | DatabaseSync, ruleset?: Ruleset, { readOnly = false } = {}) {
     this.#ruleset = ruleset;
-    this.#db = new DatabaseSync(path, { readOnly });
+    this.#ownsDb = typeof path === "string";
+    this.#db = typeof path === "string" ? new DatabaseSync(path, { readOnly }) : path;
     if (readOnly) return;
     try {
       this.#db.exec(`
@@ -55,7 +58,7 @@ export class SqliteCanonLog {
         ) STRICT;
       `);
     } catch (error) {
-      this.#db.close();
+      this.close();
       throw error;
     }
   }
@@ -142,6 +145,6 @@ export class SqliteCanonLog {
   }
 
   close(): void {
-    this.#db.close();
+    if (this.#ownsDb) this.#db.close();
   }
 }

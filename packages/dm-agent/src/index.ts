@@ -1,4 +1,4 @@
-import { formatRoll, openRoll, replay } from "@astarion/engine";
+import { formatRoll, isActionRecord, openAction, openRoll, replay } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection, RollRequest, Ruleset } from "@astarion/engine";
 import { characterSheetSchema, combatDistance, CONSUMABLES, improvisationReferences, isHostileJobSkill, JOB_LABELS, JOB_SKILLS, SKILL_EFFECTS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
@@ -321,11 +321,28 @@ function entities(state: Projection, monsters: NarrationEntity[] = []): Map<stri
   ]);
 }
 
+/** Accepted player actions a committed step serves, and heroes whose actions this turn are already terminal. */
+export type StepActions = {
+  actions?: readonly { actionId: string; playerId: string }[];
+  settled?: readonly string[];
+};
+
+/** The heroes a tool call acts for: its effects belong to their accepted actions. */
+function actingHeroes({ name, args }: ToolCall): string[] {
+  const input = args as Record<string, unknown>;
+  const keys = name === "request_check" ? ["playerId", "helpedBy"] : name === "rest" ? ["playerId"]
+    : name === "attack" ? ["attackerId"] : name === "medicina_revive" ? ["healerId"] : ["actorId"];
+  return keys.flatMap((key) => typeof input[key] === "string" ? [input[key]] : []);
+}
+
 export class DmAgent {
   #previousNarration?: string;
   #recentAmbience: string[] = [];
   #rollers: readonly string[] = [];
-  #step?: { turn: number; id: string; nextCommand: number; expectedSeq: number };
+  #step?: {
+    turn: number; id: string; nextCommand: number; expectedSeq: number;
+    actions: ReadonlyMap<string, string>; settled: ReadonlySet<string>;
+  };
 
   constructor(
     readonly model: DmModel,
@@ -353,10 +370,27 @@ export class DmAgent {
     return event;
   }
 
-  #atomic<T>(operation: (record: CanonStore["record"]) => T): T {
+  /**
+   * Commits a tool call's effects together with the terminal record of each acting hero's action, unless the
+   * action now waits on that hero's roll. Later effects of the same action in this step stay allowed.
+   */
+  #atomic<T>(heroes: readonly string[], operation: (record: CanonStore["record"]) => T): T {
     const seq = this.#step?.expectedSeq;
     try {
-      return this.#transaction(operation);
+      return this.#transaction((record) => {
+        const step = this.#step;
+        const first = step?.nextCommand;
+        const result = operation(record);
+        if (!step || step.nextCommand === first) return result;
+        const state = replay(this.canon.read());
+        for (const hero of heroes) {
+          const actionId = step.actions.get(hero);
+          if (actionId && openAction(state, hero)?.actionId === actionId && !openRoll(state, hero)) {
+            this.#record(record, { type: "resolve_action", actionId });
+          }
+        }
+        return result;
+      });
     } catch (error) {
       if (this.#step && seq !== undefined) this.#step.expectedSeq = seq;
       throw error;
@@ -431,7 +465,7 @@ export class DmAgent {
     const call = { id: rollId, name: pending.action, args: pending.args };
     const result = observeTool(call, (): ToolResult => {
       try {
-        return this.#atomic((record) => {
+        return this.#atomic([request.roller], (record) => {
           this.#record(record, { type: "answer_roll", rollId, ...(answer && { answer }) });
           const log = this.canon.read();
           return this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
@@ -453,6 +487,8 @@ export class DmAgent {
       const log = this.canon.read();
       const state = replay(log);
       const d20 = usesD20(this.ruleset);
+      const settled = actingHeroes(call).find((hero) => this.#step?.settled.has(hero));
+      if (settled) throw new Error(`La acción de ${settled} ya quedó resuelta en este turno; no la repitas`);
       const requireActiveAdventure = () => {
         if (d20 && isSoloDefeated(state, this.context.sessionId)) throw new Error("La partida terminó en derrota");
         if (this.#beat(state)?.terminal) throw new Error("La aventura ya terminó");
@@ -477,7 +513,7 @@ export class DmAgent {
           call.name as CombatToolName, call.args, log, state, this.campaign, this.context.sessionId,
           (command) => this.#record(record, command), opening, { manual: this.#rollers, declaration },
         ));
-        return this.#step || call.name === "rest" ? this.#atomic(resolve) : resolve(this.canon.record.bind(this.canon));
+        return this.#step || call.name === "rest" ? this.#atomic(actingHeroes(call), resolve) : resolve(this.canon.record.bind(this.canon));
       }
       if (!Object.hasOwn(catalog, call.name) || (d20 && call.name === "apply_damage")) {
         throw new Error("Herramienta desconocida");
@@ -501,7 +537,7 @@ export class DmAgent {
           return { ok: true as const, event, ...(value !== undefined && { value }),
             ...(updatesExploration && { exploration: explorationContext(this.campaign, projected, this.context.sessionId, d20) }) };
         };
-        return this.#step ? this.#atomic(apply) : apply(this.canon.record.bind(this.canon));
+        return this.#step ? this.#atomic(actingHeroes(call), apply) : apply(this.canon.record.bind(this.canon));
       };
       switch (name) {
         case "look_up": {
@@ -568,7 +604,7 @@ export class DmAgent {
 
   async turn(
     turn: DmTurn, trace?: Trace, onNarrationRepair?: (removed: number) => void, onRecapAnchor?: (seq: number) => void,
-    step?: { turn: number; id: string; expectedSeq: number },
+    step?: { turn: number; id: string; expectedSeq: number } & StepActions,
   ): Promise<string> {
     const observability = this.model.observability;
     const play = async () => {
@@ -576,7 +612,11 @@ export class DmAgent {
       const narration = await this.#playTurn(turn, reports, trace, onNarrationRepair, onRecapAnchor);
       return [...Array.from(reports.values()).flatMap((answers) => [...answers]), narration].filter(Boolean).join(" ");
     };
-    this.#step = step && { ...step, nextCommand: 0 };
+    this.#step = step && {
+      turn: step.turn, id: step.id, expectedSeq: step.expectedSeq, nextCommand: 0,
+      actions: new Map(step.actions?.map(({ actionId, playerId }) => [playerId, actionId])),
+      settled: new Set(step.settled),
+    };
     try {
       return await (observability ? observability.turn(this.context.sessionId, turn, play) : play());
     } finally {
@@ -653,6 +693,7 @@ export class DmAgent {
         facts: [...world.facts.values()], quests: [...world.quests],
         ...canon20,
         recentEvents: (d20 ? log.filter(({ type }) => type !== "rule_resolved" && type !== "sheet_set") : log)
+          .filter((event) => !isActionRecord(event))
           .slice(-20).filter(({ type }) => type !== "run_started")
           .map(({ seq, type, payload }) => ({ seq, type, payload })),
       },

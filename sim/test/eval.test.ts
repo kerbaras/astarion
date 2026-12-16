@@ -126,7 +126,7 @@ test("the evaluation transcript shows the public dice result once, between the a
   assert.deepEqual(table.transcript.filter(({ turn }) => turn === 1).map(({ kind }) => kind),
     ["dm", "player", "player", "roll", "dm"]);
   assert.deepEqual(table.transcript.filter(({ kind }) => kind === "roll"), [{
-    ref: "L4", seq: 8, turn: 1, kind: "roll", speaker: "Dados", text: "Kael · Prueba de PER: 1d20: 8 = 8 vs CD 12 → fallo",
+    ref: "L4", seq: 10, turn: 1, kind: "roll", speaker: "Dados", text: "Kael · Prueba de PER: 1d20: 8 = 8 vs CD 12 → fallo",
   }]);
 });
 
