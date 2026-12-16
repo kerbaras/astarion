@@ -951,7 +951,7 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
 
 function hasRetractionCue(text: string, scene: PlanContext["scene"]): boolean {
   const objects: string[] = [];
-  for (const clause of text.split(/[\p{P}\n]+/u)) {
+  for (const clause of text.replace(/…|\.{3,}/gu, " ").split(/[\p{P}\n]+/u)) {
     const words = declarationWords(clause);
     if (/\b(?:cancelo|cancelamos|mejor no|olvida(?:lo|la)|olviden(?:lo|la)|me arrepiento|no (?:uso|usar|lanzo|lanzar|conjuro|conjurar))\b/u
       .test(words) || words === "eso no") return true;

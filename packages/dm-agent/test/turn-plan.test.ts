@@ -385,6 +385,8 @@ for (const [cue, text, intents] of [
   ["as a standalone no", "Uso Curar, no, esperá", []],
   ["after the named object", "Uso Curar. Curar no.", []],
   ["after a pronoun", "Uso Curar. Eso no.", []],
+  ["across an ellipsis", "Uso Curar. Mejor… no.", []],
+  ["across three dots", "Uso Curar. Mejor... no.", []],
 ] as const) {
   test(`the planner handles a retraction cue ${cue} without coverage retries`, async (t) => {
     const { store, ctx } = setupStore(t);
