@@ -731,6 +731,28 @@ test("Inspiración spent on an attack grants Ventaja once through the sourced ac
   assert.equal(inspirationBalance(state(), "ana"), 0);
 });
 
+test("Defend makes the next enemy attack roll with Desventaja, and a non-engine primary action still ends the turn", (t) => {
+  const { store, ctx, play, combat, rules } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), hp: 40, maxHp: 40 } }, { ...ctx, actor: "setup" });
+  }
+  play("bea", { kind: "attack", targetId: "guard" });
+  const hero = combat()!.actor!;
+  const defended = play(hero, { kind: "defend" });
+  assert.equal(defended.results[0].status, "applied", JSON.stringify(defended.results[0].rejection));
+  const dodge = rules("dodge");
+  assert.equal(dodge.length, 1);
+
+  const lighter = combat()!.actor!;
+  const lit = play(lighter, { kind: "interact", featureId: "lantern", transitionId: "light" });
+  assert.equal(lit.results[0].status, "applied", JSON.stringify(lit.results[0].rejection));
+  const strikes = rules("act").filter(({ seq, payload }) => seq > dodge[0].seq && payload.args.actorId === "guard");
+  assert.ok(strikes.length > 0, "the turn passes to the enemy after the lantern is lit");
+  assert.equal(strikes[0].payload.args.targetId, hero);
+  assert.equal((strikes[0].payload.outcome as { attack: { roll: { mode: string } } }).attack.roll.mode, "desventaja");
+  assert.notEqual(combat()?.actor, lighter, "the turn passes after the hero spends their action");
+});
+
 test("Huir ends the fight hero by hero with no XP while the NPC keeps its state", (t) => {
   const { state, play, combat, store, ctx } = combatTable(t);
   for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {

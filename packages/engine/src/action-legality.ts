@@ -51,7 +51,7 @@ export function isSourcedAction(rule: RuleRequest): boolean {
 }
 
 export function usesActionPolicy(rule: RuleRequest): boolean {
-  return isSourcedAction(rule) || (rule.action === "start_turn" && Object.hasOwn(rule.args, "actorId"));
+  return isSourcedAction(rule) || ((rule.action === "start_turn" || rule.action === "dodge") && Object.hasOwn(rule.args, "actorId"));
 }
 
 export function isCheckSuccessTransition({ target, success }: StakesCheckDefinition, featureId: string, transitionId: string) {
@@ -67,7 +67,7 @@ export function validateActionCommand(state: Projection, command: Command, sessi
     if (legacyActions.has(command.action) || (command.action === "act" && !isSourcedAction(command))) {
       throw new Error("Adventure kits require canonical act, stunt or move_local commands");
     }
-    if (command.action === "start_turn") startTurnArgs.parse(command.args);
+    if (command.action === "start_turn" || command.action === "dodge") startTurnArgs.parse(command.args);
   }
   if (command.type === "next_turn") {
     const combat = state.sessions.get(sessionId)?.combat;
@@ -156,6 +156,11 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
     if (localActions(state, sessionId).started) throw new Error("Combat turn effects already resolved");
     return { action: rule.action, args: { actor: combatant(state, sessionId, actorId) } };
   }
+  if (rule.action === "dodge") {
+    const { actorId } = startTurnArgs.parse(rule.args);
+    if (!state.sessions.get(sessionId)?.combat) throw new Error("Dodging requires active combat");
+    return { action: rule.action, args: { actor: ready(state, sessionId, actorId, "action") } };
+  }
   const input = rule.action === "stunt" ? stuntArgs.parse(rule.args) : actArgs.parse(rule.args);
   const source = "source" in input ? input.source : undefined;
   const { actorId, targetId, stat } = input;
@@ -184,7 +189,10 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const notActed = target && combat && combat.order.findIndex(({ id }) => id === target.sheet.id)
     > combat.order.findIndex(({ id }) => id === actorId);
   const args: Record<string, JsonValue> = {
-    actor, preset, ...(stat && { stat }), ...(rule.inspiration && { advantage: true }), ...(target && {
+    actor, preset, ...(stat && { stat }), ...(rule.inspiration && { advantage: true }),
+    ...(preset.roll?.kind === "attack" && target && state.sessions.get(sessionId)?.escapeCombat?.dodging.has(target.sheet.id)
+      && { disadvantage: true }),
+    ...(target && {
       target, engaged: engaged(local, actorId, target.sheet.id), unseenOrFlanked: Boolean(flanked || notActed),
     }),
   };
