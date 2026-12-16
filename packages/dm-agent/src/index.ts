@@ -11,6 +11,7 @@ import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
+import { explorationContext } from "./exploration.js";
 import { guardNarration, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
@@ -25,6 +26,7 @@ export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
 
 type CheckedNarration = GuardedNarration & { departed?: boolean };
+const combatActionTools = new Set(["act", "improvise", "request_check", "attack", "dodge", "use_skill", "use_item", "medicina_revive"]);
 
 const instructions = `Sos quien dirige una aventura de rol. Narrá en español rioplatense, con voseo.
 El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
@@ -32,8 +34,12 @@ Usá herramientas para proponer acciones y esperá sus resultados. No inventes t
 Si el jugador dice que va a otro lugar conectado, usá move_party primero, antes de proponer acciones ahí.
 Rodear o explorar el lugar actual es movimiento local, incluso si el grupo indica un rumbo: resolvelo ahí o explicá el límite sin usar move_party.
 En el mapa, un valor y menor queda más al sur. No confundas una pregunta por el camino con una orden de moverse.
+En exploración, usá exploration (o su actualización más reciente) para ubicar al grupo y ofrecer un próximo paso concreto. location.identity identifica el lugar actual; exits son todos los destinos conectados, no los hitos del argumento. Si quieren entrar al lugar donde ya están, aclaralo y ofrecé una acción allí o una salida real: no inventes otro destino, permiso ni prueba para llegar. No vuelvas a asignar objetivos marcados completed. encounterTargets son adversarios de un objetivo presentes aquí: explicá que un ataque deliberado puede abrir el combate, pero no lo inicies por la llegada, una pregunta o una sugerencia.
 No cambies el mapa ni las actitudes de las facciones. Si hubo una muerte confirmada por el árbitro, registrala con kill_npc.
 Para inventar un PNJ con nombre o un detalle con nombre de un lugar, primero usá declare_fact.
+Si un jugador le hace una pregunta directa a un PNJ presente en la escena (también a uno recién declarado), respondé en el mismo turno desde ese PNJ: da una respuesta concreta según lo que sabe, o mostrá que no sabe o que se niega a contestar. No te limites a repetir la pregunta ni a pedir que esperen.
+El diálogo, incluso una negativa, no necesita una herramienta si no cambia el estado del mundo. No contradigas el canon ni reveles información que el PNJ no compartiría. Si hace falta una prueba para obtener la respuesta, usá request_check con el PNJ y el objetivo de la pregunta en reason; no inventes su resultado.
+Tras una prueba social exitosa para que un PNJ hable, narrá en el mismo turno qué responde el PNJ al objetivo de la prueba. Ganarse su confianza no es la respuesta: no dejes la pregunta pendiente ni pidas otra tirada para lo mismo. El éxito no permite cambiar el canon ni garantiza que el PNJ sepa algo que desconoce.
 Cuando registres un hecho nuevo, incluilo en la narración como [[id]], sin traducir ni sustituir el nombre.
 Cada nombre propio (incluyendo héroes, lugares, PNJ, facciones y detalles) se escribe SOLO como [[id]] en la narración.
 No escribas los nombres propios literalmente, no inventes IDs y no menciones entidades muertas por nombre.
@@ -48,6 +54,7 @@ No anuncies el inicio del combate ni la iniciativa antes de que el motor confirm
 Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso largo solo en un lugar seguro.
 Si le toca a un monstruo, dirigí su turno con combat_move y act con atacar. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
+En combate cada héroe tiene un movimiento y una acción por turno. Si el jugador combina moverse con más de una acción en el mismo turno, resolvé el movimiento si corresponde y ejecutá la acción declarada que sea legal y esté al alcance desde la posición resultante (revisá el alcance en abilities y priorizá act antes que improvise); no quemes el turno con una acción fuera de alcance ni fusiones dos acciones en una improvisación.
 Usá act solo si una habilidad de abilities ejecuta la maniobra declarada con el mismo medio y objetivo. Si no hay una que encaje, usá improvise: mantené la maniobra y su objetivo, elegí la tirada y los efectos disponibles más fieles, y dejá los números al motor. Por ejemplo, arrojar ceniza para cegar a una rival es una improvisación contra esa rival, no un ataque de arma ni una curación. Si la maniobra se va a repetir, registrala con register_ability.
 Nunca uses improvise para eludir una habilidad rechazada, un objeto agotado o faltante, ni un costo que el héroe no pueda pagar. Explicá qué falta y dejá que el jugador elija otra maniobra.
 Si pide esquivar o defenderse, usá dodge. Quedarse a distancia, quedarse en el lugar o atacar sin moverse no autoriza combat_move.
@@ -129,7 +136,8 @@ export type DmTurn = (AddressedTurn | {
   actions: readonly { playerId: string; text: string }[];
 }) & { deferClosingNarration?: boolean };
 
-type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
+type ToolResult = { ok: true; event?: CanonEvent; value?: unknown; exploration?: ReturnType<typeof explorationContext> }
+  | { ok: false; error: string };
 type Trace = (call: ToolCall, result: ToolResult) => void;
 
 const spanishHomographs = new Set([
@@ -437,14 +445,19 @@ export class DmAgent {
       if (name !== "look_up") requireActiveAdventure();
       const record = (command: Command): ToolResult => {
         const event = append(command);
-        const projected = replay(this.canon.read());
+        let projected = replay(this.canon.read());
         if (event.type === "npc_killed" && !projected.sessions.get(this.context.sessionId)?.initiative.length) {
           const ending = completedEnding(this.campaign, projected, this.context.sessionId, [event.payload.npcId]);
-          if (ending) append({ type: "set_scene", sceneId: ending.id });
+          if (ending) {
+            append({ type: "set_scene", sceneId: ending.id });
+            projected = replay(this.canon.read());
+          }
         }
         const value = event.type === "npc_killed" ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude }))
           : event.type === "table_rolled" ? projected.tableResults.find(({ seq }) => seq === event.seq)?.value : undefined;
-        return { ok: true, event, ...(value !== undefined && { value }) };
+        const updatesExploration = event.type === "party_moved" || event.type === "scene_set" || event.type === "npc_killed";
+        return { ok: true, event, ...(value !== undefined && { value }),
+          ...(updatesExploration && { exploration: explorationContext(this.campaign, projected, this.context.sessionId, d20) }) };
       };
       switch (name) {
         case "look_up": {
@@ -564,6 +577,8 @@ export class DmAgent {
       return d20Canon(replay(latest), latest, this.context.sessionId, this.campaign);
     };
     const narrationEntities = () => this.#narrationEntities();
+    const explorationAt = (projection: Projection) => explorationContext(this.campaign, projection, this.context.sessionId, d20);
+    const beat = this.#beat(state);
     const managed = managedActor
       ? "\nLa mesa anuncia el próximo turno: no digas a quién le toca, no hagas preguntas ni llames next_turn. No narres acciones que todavía no resolvió una herramienta."
         + (managedMonster ? "\nVos controlás al monstruo del turno. Elegí su objetivo y resolvé sus ataques o su movimiento con herramientas; no delegues la decisión a la mesa." : "")
@@ -573,7 +588,8 @@ export class DmAgent {
     })}`;
     const messages: Message[] = [{ role: "user", text: JSON.stringify({
       canon: {
-        beat: this.#beat(state), here: world.partyLocationId,
+        beat: beat && { id: beat.id, name: beat.name, entryConditions: beat.entryConditions, exits: beat.exits, failForward: beat.failForward, terminal: beat.terminal },
+        here: world.partyLocationId, exploration: explorationAt(state),
         travel: state.run.travel, map: [...world.locations.values()],
         npcs: [...world.npcs.values()].map(({ secrets: _secrets, ...npc }) => npc),
         factions: [...world.factions.values()].map(({ id, name, attitude }) => ({ id, name, attitude })),
@@ -665,8 +681,13 @@ export class DmAgent {
     }
     let monsterAttackAttempted = false;
     let lookedUpCanon = false;
+    const resolvedSocialCheck = () => records.some(({ outcome }) =>
+      outcome.kind === "check_resolved" && outcome.success
+      && (outcome.skill === "persuadir" || outcome.skill === "enganar" || outcome.skill === "intimidar"));
     const answersCombatQuestion = () => Boolean(this.model.narrator) && narratesCombat() && !managedMonster
-      && (lookedUpCanon || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
+      && (lookedUpCanon || resolvedSocialCheck()
+        || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
+    const recapsOpeningRefusals = () => openingRefusals.size > 0 && answersCombatQuestion();
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
       if (call.name === "look_up" && result.ok) lookedUpCanon = true;
@@ -781,7 +802,7 @@ export class DmAgent {
           if (combatNarration || travel || recoveryBeforeInitiative) lines[record] = text;
         }
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
-        const refusals = strictRecap || !keptDraft
+        const refusals = strictRecap || !keptDraft || recapsOpeningRefusals()
           ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
         narration = [...(combatNarration ? turnStartLines : []), flight === "compound" && flightRefusal, ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
@@ -816,6 +837,29 @@ export class DmAgent {
     };
     const declared = new Set<string>();
     const sharedActors = actions && new Set(actions.map(({ playerId }) => playerId));
+    const hasOtherOutcome = (id: string) => records.some(({ outcome }) => {
+      switch (outcome.kind) {
+        case "check_resolved":
+        case "dodged":
+          return outcome.actorId === id;
+        case "medicina_revive_resolved":
+          return outcome.check.actorId === id;
+        case "attack_resolved":
+          return outcome.attackerId === id;
+        case "acted":
+        case "moved":
+          return outcome.actor.sheet.id === id;
+        case "item_used":
+        case "skill_used":
+          return outcome.actor.id === id;
+        case "rested":
+          return outcome.character.id === id;
+        default:
+          return false;
+      }
+    });
+    const requiredSharedActors = () => recapsOpeningRefusals() && sharedActors
+      ? new Set([...sharedActors].filter((id) => !openingRefusals.has(id) || hasOtherOutcome(id))) : sharedActors;
     const rejections = new Map<string, string>();
     const checkNarration = (text: string, strictRecap = false): CheckedNarration => {
       const draft = managedActor || pendingCombat || opening ? withoutTurnPrompts(text) : text;
@@ -851,7 +895,7 @@ export class DmAgent {
         const location = partyLocation ? ` en [[${partyLocation}]]` : "";
         return { error: `El grupo está${location}. Narrá solo viajes confirmados por move_party; distinguí las intenciones de los hechos.` };
       }
-      const guarded = guardNarration(draft, narrationEntities(), declared, sharedActors, combatContext);
+      const guarded = guardNarration(draft, narrationEntities(), declared, requiredSharedActors(), combatContext);
       if (guarded.text !== undefined && repeatsPreviousNarration(guarded.text, this.#previousNarration)) {
         return { error: "No repitas párrafos ni oraciones de la narración anterior; narrá solo lo nuevo de este turno." };
       }
@@ -1101,7 +1145,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const cached = intentDecisions.get(key);
       if (cached !== undefined) return cached;
       const actor = combatNow().party.find(({ id }) => id === actorId);
-      const maneuver = improvisation ?? actor?.abilities.find(({ id }) => id === abilityId);
+      const ability = actor?.abilities.find(({ id }) => id === abilityId);
+      const maneuver = improvisation ?? (ability && { id: ability.id, name: ability.name });
       if (!actor || !maneuver) return true;
       const target = targetId ? { id: targetId, name: nameOf(targetId) } : undefined;
       let matches: boolean;
@@ -1133,7 +1178,10 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         message.role === "assistant" && narratorDrafts.has(message.reply)
           ? { role: "user", text: `Borrador de narración: ${message.reply.text ?? ""}` }
           : message) : context;
-      return fallback ?? this.model.generate(prompt, brainContext, []);
+      const brainPrompt = recapsOpeningRefusals()
+        ? `${prompt}\nNo narres las maniobras rechazadas en la apertura: la mesa ya anuncia esos rechazos. Omití a un héroe solo si su única acción fue la maniobra rechazada; narrá sus otros resultados, incluida la respuesta del PNJ tras una prueba social exitosa.`
+        : prompt;
+      return fallback ?? this.model.generate(brainPrompt, brainContext, []);
     };
     for (let round = 0; round <= toolRounds; round++) {
       if (round === toolRounds) {
@@ -1225,21 +1273,35 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             if (result.ok && result.event?.type === "roll_requested") return this.#rollPrompt(result.event.payload);
           }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
+          const combatAction = combatActionTools.has(call.name);
           if (result.ok) {
             unresolvedManeuvers.delete(call.name);
+            if (managedHero && combatAction) {
+              for (const name of [...unresolvedManeuvers.keys()]) {
+                if (combatActionTools.has(name)) unresolvedManeuvers.delete(name);
+              }
+            }
             messages.push({ role: "tool", call: proposed, result });
           } else {
             if (call.name === "use_skill" && result.error !== intentMismatch) {
               const skill = combatTools.use_skill.schema.safeParse(call.args).data;
               if (skill) refusedSkills.push({ ...skill, error: result.error });
             }
-            const obstacle = describeRejection(result.error, d20 ? combatNow().combat : undefined, managedHero);
+            const combat = d20 ? combatNow().combat : undefined;
+            const obstacle = describeRejection(result.error, combat, managedHero);
             rejections.set(result.error, obstacle);
             if (isUnexplainedRefusal(obstacle)) unexplainedRefusal = true;
-            if (result.error !== intentMismatch && Object.hasOwn(combatTools, call.name)) unresolvedManeuvers.set(call.name, obstacle);
+            const actionLeft = Boolean(managedHero && combatAction && combat && combat.currentActor === managedActor && combat.actionsRemaining > 0);
+            if (result.error !== intentMismatch && Object.hasOwn(combatTools, call.name)
+              && !(managedHero && combatAction && combat && combat.actionsRemaining === 0)) {
+              unresolvedManeuvers.set(call.name, obstacle);
+            }
+            const midTurnObstacle = actionLeft
+              ? `${describeRejection(result.error, combat, false)} Todavía queda una acción en este turno: si el jugador declaró otra maniobra legal y al alcance desde su posición actual, resolvela ahora con herramientas.`
+              : obstacle;
             const retry = result.error === intentMismatch
               ? `${intentMismatch} Conservá la maniobra y el objetivo declarados; si no hay una habilidad que encaje, usá improvise.`
-              : call.name === "improvise" ? improviseRetry(call.args, result.error) ?? obstacle : obstacle;
+              : call.name === "improvise" ? improviseRetry(call.args, result.error) ?? midTurnObstacle : midTurnObstacle;
             messages.push({ role: "tool", call: proposed, result: { ok: false, error: retry } });
           }
         }
@@ -1264,7 +1326,9 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           actionReminder = true;
           const reminder = answersCombatQuestion()
             ? "Si el jugador también declaró una acción de combate, resolvela con herramientas antes de responder. Si solo hizo una pregunta, respondela sin inventar acciones."
-            : "Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado.";
+            : unresolvedManeuvers.size
+              ? "La maniobra anterior fue rechazada, pero todavía queda la acción de este turno. Si el jugador declaró otra maniobra legal y al alcance desde su posición actual, resolvela ahora con herramientas antes de narrar."
+              : "Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado.";
           messages.push({ role: "user", text: `Todavía quedan acciones para este actor. Movimiento usado: ${combat.movementUsed ? "sí" : "no"}. ${reminder}` });
           continue;
         }
@@ -1273,7 +1337,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       if (managedHero && unresolvedManeuvers.size && !records.length) return completeTurn("");
       if (!narrationOnly && narrator && !answersCombatQuestion()) {
         const narrated = await narrate(system, [...messages, {
-          role: "user", text: "Narrá el resultado confirmado; no propongas acciones ni des por hecho el borrador.",
+          role: "user", text: "Narrá los resultados confirmados de las herramientas; no propongas acciones nuevas ni des por hechos los cambios de estado del borrador. Si el borrador resuelve una pregunta directa, conservá la respuesta o negativa del PNJ que sea coherente con el canon.",
         }], reply);
         if (narrated.calls?.length) break;
         if (narrated !== reply) messages.push({ role: "assistant", reply: narrated });
@@ -1292,13 +1356,13 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           ? "Sos editor de una narración de rol en español rioplatense. Conservá el resultado de cada acción en una escena breve de texto plano en tercera persona, nunca desde la voz de un personaje jugador. No inventes acciones ni resultados."
           : "Sos editor de una narración de rol en español rioplatense. Devolvé una única frase breve de texto plano. No inventes, cambies ni agregues acciones ni resultados; omití lo que no puedas reescribir sin errores.";
         const draft = revised.text ?? reply.text ?? "";
-        const required = [...declared, ...(sharedActors ?? [])].map((id) => `[[${id}]]`).join(", ");
+        const required = [...declared, ...(requiredSharedActors() ?? [])].map((id) => `[[${id}]]`).join(", ");
         let problem = checked.error;
         for (let attempt = 0; attempt < 2; attempt++) {
           const priorContext = this.#previousNarration && problem?.includes("narración anterior")
             ? `\nNarración anterior (no la repitas): ${this.#previousNarration}`
             : "";
-          const clean = await narrate(repairSystem, [{
+          const clean = await narrate(`${repairSystem} Si un PNJ respondió o se negó a responder, conservá esa reacción en lugar de dejar la pregunta pendiente.`, [{
             role: "user",
             text: `Reescribí el borrador sin nombres propios, siglas ni números. ${required ? `Conservá exactamente estas referencias obligatorias: ${required}.` : "No uses corchetes ni referencias."} Borrador: ${draft}\nProblema: ${problem}${priorContext}`,
           }]);

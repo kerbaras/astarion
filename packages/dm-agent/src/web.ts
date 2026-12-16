@@ -14,7 +14,7 @@ export const gamePage = `<!doctype html>
   label { display: block; margin-top: .5rem; }
   input, select, button { font: inherit; padding: .45rem .7rem; margin: .25rem 0; max-width: 100%; }
   input { width: 26rem; box-sizing: border-box; }
-  #turn-order { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .2rem solid #d7dea1; background: #202631; color: #d7dea1; overflow-wrap: anywhere; }
+  #turn-order, #exploration { margin: 0 0 .75rem; padding: .5rem .75rem; border-left: .2rem solid #d7dea1; background: #202631; color: #d7dea1; overflow-wrap: anywhere; }
   #log { height: min(45vh, 26rem); overflow: auto; overflow-wrap: anywhere; }
   #log p { white-space: pre-wrap; }
   .dm { color: #b7deff; }
@@ -49,6 +49,7 @@ export const gamePage = `<!doctype html>
   <section id="game" hidden>
     <p id="seat"></p>
     <p id="turn-order" role="status" hidden></p>
+    <p id="exploration" role="status" hidden></p>
     <div id="log" role="log" aria-label="Narración, acciones y tiradas de la mesa" tabindex="0"></div>
     <div id="turn-progress" hidden>
       <strong id="readiness" role="status"></strong>
@@ -74,6 +75,7 @@ function webClient() {
   const game = document.querySelector<HTMLElement>("#game")!;
   const log = document.querySelector<HTMLElement>("#log")!;
   const turnOrder = document.querySelector<HTMLElement>("#turn-order")!;
+  const exploration = document.querySelector<HTMLElement>("#exploration")!;
   const progress = document.querySelector<HTMLElement>("#turn-progress")!;
   const readiness = document.querySelector<HTMLElement>("#readiness")!;
   const countdown = document.querySelector<HTMLElement>("#countdown")!;
@@ -179,6 +181,9 @@ function webClient() {
       const orderText = state.turnOrder?.text ?? "";
       turnOrder.hidden = !orderText;
       if (turnOrder.textContent !== orderText) turnOrder.textContent = orderText;
+      const explorationText = state.exploration ?? "";
+      exploration.hidden = !explorationText;
+      if (exploration.textContent !== explorationText) exploration.textContent = explorationText;
       updateProgress(state);
       turn = state.eligible.includes(playerId) && !state.submitted.includes(playerId) ? state.turn : undefined;
       updateAction();
