@@ -1583,7 +1583,9 @@ test("an answered roll rolls back if the consuming rule cannot be saved", async 
   assert.equal(reopened.read().at(-1)?.type, "roll_requested");
   assert.equal(reopened.project().rolls.get(rollId)?.status, "pending");
   setCanonWriteFault(path, null);
-  const dm = new DmAgent(new Script([say("empujás la roca."), check()]), reopened, d20Campaign, context, d20Ruleset);
+  const dm = new DmAgent(new Script([
+    say("empujás la roca."), call("next_turn", {}), call("next_turn", {}), check(),
+  ]), reopened, d20Campaign, context, d20Ruleset);
   await dm.turn(answer);
   assert.equal(reopened.project().rolls.get(rollId)?.status, "consumed");
   await dm.turn(checkTurn);
