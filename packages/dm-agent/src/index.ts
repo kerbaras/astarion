@@ -1117,14 +1117,15 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       messages.push({ role: "assistant", reply });
       if (reply.calls?.length) {
         if (narrationOnly) break;
-        const statusCalls = d20 ? reply.calls.filter(({ name }) => name === "report_status") : [];
-        for (const call of statusCalls) {
-          const result = reportStatus(call);
-          trace?.(call, result);
-          messages.push({ role: "tool", call, result });
-        }
+        let rollPrompt: string | undefined;
         for (const proposed of reply.calls) {
-          if (d20 && proposed.name === "report_status") continue;
+          if (d20 && proposed.name === "report_status") {
+            const result = reportStatus(proposed);
+            trace?.(proposed, result);
+            messages.push({ role: "tool", call: proposed, result });
+            continue;
+          }
+          if (rollPrompt) continue;
           const call = d20 ? routeAct(proposed) : proposed;
           if (call.name !== "look_up" && call.name !== "next_turn") proposedAction = true;
           const combatMove = requestedZone && call.name === "combat_move" ? combatTools.combat_move.schema.safeParse(call.args).data : undefined;
@@ -1184,7 +1185,10 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
               result = this.#execute(call, confirmedDeath, actingPlayers);
             }
             if (!result.ok || preparedManeuvers.at(-1)?.call !== call) reportResult(call, result);
-            if (result.ok && result.event?.type === "roll_requested") return this.#rollPrompt(result.event.payload);
+            if (result.ok && result.event?.type === "roll_requested") {
+              rollPrompt = this.#rollPrompt(result.event.payload);
+              continue;
+            }
           }
           if (result.ok && result.event?.type === "fact_declared") declared.add(result.event.payload.id);
           if (result.ok) {
@@ -1201,6 +1205,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
             messages.push({ role: "tool", call: proposed, result: { ok: false, error: retry } });
           }
         }
+        if (rollPrompt) return rollPrompt;
         continue;
       }
       if (!narrationOnly) {

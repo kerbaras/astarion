@@ -1651,6 +1651,25 @@ test("a read-only status turn also delivers the brain's guarded location answer"
   assert.equal(narrator.prompts.length, 0);
 });
 
+test("a status report in the same batch reads health at its position relative to a rest", async () => {
+  for (const restFirst of [true, false]) {
+    using log = guerrerosAtTheQueen(5);
+    const before = characterSheetSchema.parse(log.project().party.get("beto")?.sheet);
+    const rest = { id: "rest", name: "rest", args: { playerId: "beto", restKind: "corto" } };
+    const status = { id: "status", name: "report_status", args: { heroId: "beto", fields: ["hp"] } };
+    const model = new Script([{ calls: restFirst ? [rest, status] : [status, rest] }, say("descansás.")]);
+    const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+      ...player, playerId: "beto", text: restFirst
+        ? "Hago un descanso corto y después decime cuánta vida tengo."
+        : "Decime cuánta vida tengo y después hago un descanso corto.",
+    });
+    const after = characterSheetSchema.parse(log.project().party.get("beto")?.sheet);
+    assert.ok(after.hp > before.hp);
+    assert.ok(resolvedRule(log, "rest"));
+    assert.match(narration, new RegExp(`^Tenés ${restFirst ? after.hp : before.hp} de ${before.maxHp} puntos de vida\\.`, "u"));
+  }
+});
+
 test("a paraphrased status question and a declared attack deliver both the grounded answer and the action", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo");
   const [{ mp, maxMp }] = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).party;
