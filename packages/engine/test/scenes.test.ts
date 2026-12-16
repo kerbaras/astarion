@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { projectScene, replay, startRun } from "../src/index.js";
-import type { SceneCommand } from "../src/index.js";
+import { projectScene, replay, resumeRule, startRun } from "../src/index.js";
+import type { Command, SceneCommand } from "../src/index.js";
+import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 
 const context = { sessionId: "first", actor: "dm" };
@@ -58,6 +60,106 @@ function kit(): CampaignPackageV2 {
     },
   };
 }
+
+function stakesFixture(t: TestContext) {
+  const door = { type: "feature", featureId: "door" };
+  const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
+  const authored = kit();
+  Object.assign(authored.kit.topologies[0].scenes[0], {
+    checks: [{
+      id: "force_door", target: door, stat: "FUE", dc: 30, reason: "Force the jammed door",
+      help: "Brace the door together",
+      success: [{ ...door, transitionId: "force" }], failure,
+      natural20: [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
+      natural1: failure,
+    }],
+  });
+  const log = new SqliteCanonLog(":memory:");
+  t.after(() => log.close());
+  const record = (command: unknown, actor = context.actor, sessionId = context.sessionId) =>
+    log.record(command as Command, { actor, sessionId });
+  log.initialize(authored, 12, context);
+  record({ type: "enter_scene", sceneId: "yard", cause });
+  for (const id of ["ana", "bea"]) {
+    const sheet: CharacterSheet = {
+      id, name: id, job: "guerrero", weapon: "mandoble", armor: "ninguna",
+      stats: { FUE: 3, VIT: 2, AGI: 1, PER: 0, INT: -1 },
+      trainedSkills: [], jobSkills: [], level: 1, xp: 0, hp: 10, maxHp: 10, mp: 1, maxMp: 1,
+      inventory: { weapons: [], armors: [], coins: 0, consumables: { pocion_vida: 0, pocion_mana: 0 } },
+      conditions: [], caido: false, zone: "cerca",
+      deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+    };
+    record({ type: "set_sheet", playerId: id, sheet });
+  }
+  const check = (extra: Record<string, unknown> = {}) => record({
+    type: "resolve_stakes_check", checkId: "force_door", playerId: "ana", manual: true, ...extra,
+  });
+  const help = (actor = "bea") => record({
+    type: "declare_check_help", checkId: "force_door", playerId: "ana", participation: "I brace the door",
+  }, actor);
+  const reply = (roll: ReturnType<typeof check>, faces: number[]) => {
+    assert.equal(roll.type, "roll_requested");
+    const { rollId } = roll.payload;
+    record({ type: "answer_roll", rollId, answer: { faces } }, "ana");
+    return record(resumeRule(log.project(), rollId));
+  };
+  return { log, record, check, help, reply, scene: () => projectScene(log.project(), context.sessionId)! };
+}
+
+test("stakes check commits a failed consequence and disallows an unchanged retry", (t) => {
+  const { log, check, reply, scene } = stakesFixture(t);
+  const resolved = reply(check(), [7]);
+  assert.equal(resolved.type, "rule_resolved");
+  assert.equal(scene().features.get("door")?.state, "locked");
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+  assert.equal(scene().clocks.get("alarm")?.advancedBy?.seq, resolved.seq);
+  const before = log.read();
+  assert.throws(() => check({ playerId: "bea" }), /unchanged/);
+  assert.deepEqual(log.read(), before);
+});
+
+test("kept natural 20 passes below DC with its bonus and only declared Ayuda", (t) => {
+  const { log, check, help, reply, scene, record } = stakesFixture(t);
+  assert.throws(() => help("ana"), /help/);
+  assert.throws(() => help("absent"), /help/);
+  assert.throws(() => check({ helpSeq: 999 }), /help/);
+  const declared = help();
+  const offer = check({ helpSeq: declared.seq });
+  assert.equal(offer.type, "roll_requested");
+  assert.equal(offer.payload.request.count, 2);
+  assert.throws(() => record({ type: "answer_roll", rollId: offer.payload.rollId, answer: { faces: [8, 20] } }, "bea"), /owner/);
+  const resolved = reply(offer, [8, 20]);
+  assert.equal(resolved.type, "rule_resolved");
+  assert.equal(scene().features.get("door")?.state, "forced");
+  assert.equal(scene().features.get("door")?.changedBy?.seq, resolved.seq);
+  assert.deepEqual(scene().clues.get("latch")?.discoveries[0].recipients, ["ana", "bea"]);
+  assert.equal(scene().clocks.get("alarm")?.progress, 0);
+  const { outcome } = resolved.payload;
+  assert.ok(outcome && typeof outcome === "object" && !Array.isArray(outcome));
+  assert.equal(outcome.helpedBy, "bea");
+  assert.equal(outcome.success, true);
+  const tampered = [...log.read().slice(0, -1), {
+    ...resolved, payload: { ...resolved.payload, outcome: { ...outcome, success: false } },
+  }];
+  assert.throws(() => replay(tampered), /replay mismatch/);
+});
+
+test("natural 1 commits both the failure and its authorized complication", (t) => {
+  const { check, reply, scene } = stakesFixture(t);
+  const resolved = reply(check(), [1]);
+  assert.equal(scene().features.get("door")?.state, "locked");
+  assert.equal(scene().clocks.get("alarm")?.progress, 2);
+  assert.equal(scene().consequences[0]?.triggeredBy.seq, resolved.seq);
+});
+
+test("unbound or impossible checks are rejected without offering dice", (t) => {
+  const { log, record, check } = stakesFixture(t);
+  assert.throws(() => check({ checkId: "tie_moss" }), /authored check/);
+  record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "force", cause });
+  const before = log.read();
+  assert.throws(() => check(), /Cannot apply transition/);
+  assert.deepEqual(log.read(), before);
+});
 
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-scenes-"));
