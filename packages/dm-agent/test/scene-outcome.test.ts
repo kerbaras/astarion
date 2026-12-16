@@ -1597,7 +1597,7 @@ test("runtime 2 refuses a combat move sent after its own turn timed out but keep
   try {
     await table.until(({ combat, phase }) => phase === "resolving" && combat.active && combat.currentActor !== "hero_1");
     assert.equal(table.state().turn, missed);
-    assert.equal(table.player(ana).canAside, true);
+    assert.equal(table.player(ana).canAside, false);
     assert.throws(() => table.action(ana, "flee", "Cargo a Bea y huyo hacia la Bóveda.", missed),
       { status: 409, message: /deadline has passed/ });
     assert.throws(() => table.submit(ana, "Huyo hacia la Bóveda.", "legacy-flee"), { status: 409, message: /deadline has passed/ });
@@ -1607,6 +1607,7 @@ test("runtime 2 refuses a combat move sent after its own turn timed out but keep
   await table.until(({ turn, phase }) => turn > missed && phase === "waiting");
   assert.notEqual(table.state().combat.currentActor, "hero_1");
   assert.throws(() => table.action(ana, "stale", "Huyo hacia la Bóveda.", missed), { status: 409, message: /deadline has passed/ });
+  assert.equal(table.player(ana).canAside, true);
   assert.deepEqual(table.action(ana, "aside", "¡Aguantá, Bea!"),
     { accepted: true, kind: "action", turn: table.state().turn, inputId: "aside" });
   assert.deepEqual(table.state().actions.map(({ text }) => text), ["Miro el jardín.", "Espero.", "¡Aguantá, Bea!"]);

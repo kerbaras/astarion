@@ -642,7 +642,7 @@ export class MultiplayerGame {
   #canAside(view: TableView & { pendingRolls: { playerId: string }[] }, playerId: string) {
     return this.#runtimeVersion === 2 && view.combat.active && playerId !== view.combat.currentActor
       && !view.pendingRolls.some((roll) => roll.playerId === playerId)
-      && (this.#phase === "waiting" || this.#phase === "resolving");
+      && (this.#phase === "waiting" || this.#phase === "resolving") && !this.#missedCombatTurn(playerId, this.#turn);
   }
 
   #recordAside(playerId: string, text: string, afterRoll: number,
