@@ -942,6 +942,32 @@ export class MultiplayerGame {
     const events = this.#store.read();
     const view = this.#view(events);
     const ending = this.#ending(view, true);
+    if (this.#runtimeVersion === 2 && this.#inbox.length) {
+      const beatEvents = events.filter(({ seq, sessionId }) => seq > journal.startSeq && sessionId === this.id);
+      const sceneChanged = beatEvents.some(({ type }) => type === "scene_traveled" || type === "scene_entered");
+      const combatBoundary = beatEvents.some(({ type }) => type === "combat_started" || type === "combat_ended");
+      const eligible = new Set(view.party.filter(({ hp }) => hp > 0).map(({ id }) => id));
+      const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
+      const chosen = journal.plan?.consumedInputIds;
+      const lateFrom = (inbox: InboxMessage[]) => new Set(inbox.filter(({ id, playerId }) =>
+        !seen.has(id) && journal.absent?.includes(playerId)).map(({ playerId }) => playerId));
+      const late = ending ? new Set<string>() : lateFrom(this.#inbox);
+      this.#inbox = this.#inbox.flatMap((message) => {
+        if (!eligible.has(message.playerId)
+          || ((sceneChanged || message.sceneId !== undefined) && message.sceneId !== view.sceneId)
+          || (combatBoundary && (message.turn ?? journal.turn) <= journal.turn)) return [];
+        if (!seen.has(message.id)) return [message];
+        if (message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
+        return [{ ...message, carriedOver: true }];
+      });
+      const kept = ending ? new Set<string>() : lateFrom(this.#inbox);
+      const names = (keep: boolean) => view.party.filter(({ id }) => late.has(id) && kept.has(id) === keep)
+        .map(({ name }) => name).join(", ");
+      if (names(true)) this.#say("table", `Mensajes llegados después del cierre; quedan para esta ronda: ${names(true)}.`);
+      if (names(false)) {
+        this.#say("table", `Mensajes llegados después del cierre que ya no aplican tras el cambio de situación; repítanlos si siguen en pie: ${names(false)}.`);
+      }
+    }
     if (ending) {
       if (!(this.#runtimeVersion === 2 && ending.kind === "dm" && journal.outcomeNarrated)) this.#say(ending.kind, ending.text);
       this.#phase = "finished";
@@ -956,33 +982,6 @@ export class MultiplayerGame {
     }
     this.#pending.clear();
     this.#passed.clear();
-    const lateNotes: string[] = [];
-    if (this.#runtimeVersion === 2 && this.#inbox.length) {
-      const beatEvents = events.filter(({ seq, sessionId }) => seq > journal.startSeq && sessionId === this.id);
-      const sceneChanged = beatEvents.some(({ type }) => type === "scene_traveled" || type === "scene_entered");
-      const combatBoundary = beatEvents.some(({ type }) => type === "combat_started" || type === "combat_ended");
-      const eligible = new Set(view.party.filter(({ hp }) => hp > 0).map(({ id }) => id));
-      const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
-      const chosen = journal.plan?.consumedInputIds;
-      const lateFrom = (inbox: InboxMessage[]) => new Set(inbox.filter(({ id, playerId }) =>
-        !seen.has(id) && journal.absent?.includes(playerId)).map(({ playerId }) => playerId));
-      const late = lateFrom(this.#inbox);
-      this.#inbox = this.#inbox.flatMap((message) => {
-        if (!eligible.has(message.playerId)
-          || ((sceneChanged || message.sceneId !== undefined) && message.sceneId !== view.sceneId)
-          || (combatBoundary && (message.turn ?? journal.turn) <= journal.turn)) return [];
-        if (!seen.has(message.id)) return [message];
-        if (message.carriedOver || chosen === undefined || chosen.includes(message.id)) return [];
-        return [{ ...message, carriedOver: true }];
-      });
-      const kept = lateFrom(this.#inbox);
-      const names = (keep: boolean) => view.party.filter(({ id }) => late.has(id) && kept.has(id) === keep)
-        .map(({ name }) => name).join(", ");
-      if (names(true)) lateNotes.push(`Mensajes llegados después del cierre; quedan para esta ronda: ${names(true)}.`);
-      if (names(false)) {
-        lateNotes.push(`Mensajes llegados después del cierre que ya no aplican tras el cambio de situación; repítanlos si siguen en pie: ${names(false)}.`);
-      }
-    }
     if (this.#phase === "waiting" && !view.combat.active && this.#inbox.length) {
       for (const { playerId, text } of this.#inbox) this.#pending.set(playerId, text);
       this.#arm();
@@ -990,7 +989,6 @@ export class MultiplayerGame {
     this.#retryFromCanon = false;
     journal.stage = "narrated";
     this.#publishRecaps(journal);
-    if (this.#phase === "waiting") for (const note of lateNotes) this.#say("table", note);
     this.#journal = undefined;
     if (this.finished) this.#release();
   }
