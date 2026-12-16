@@ -1171,6 +1171,43 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
   };
 }
 
+test("a numbered clarification choice survives a recovered planner turn and restart", async (t) => {
+  const originalText = "Le pregunto cómo abrir la reja";
+  const question = "¿A quién le preguntás?";
+  const intent = { id: "ask", kind: "talk", actor: "hero_1", span: originalText, npcId: "herbalist",
+    dialogueKind: "answer", clueId: "latch" };
+  let attempts = 0;
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].text === originalText) return { intents: [], clarification: {
+      seat: "hero_1", question,
+      options: [{ label: "A Ilse", intent }, { label: "Al Sereno", intent: {
+        ...intent, id: "ask_guard", npcId: "guard", dialogueKind: "agenda", clueId: undefined,
+      } }],
+    } };
+    if (++attempts <= 3) return { intents: "invalid" };
+    return { intents: inputs[0].clarification?.selectedReading === "A Ilse" ? [intent] : [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  const submit = (text: string, turn: number) => {
+    table.submit(ana, text, `ana-${turn}`);
+    table.submit(bea, "Espero", `bea-${turn}`);
+  };
+  submit(originalText, 1);
+  await table.until(({ turn }) => turn === 2);
+  submit("1", 2);
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.seen[1].inputs[0].clarification?.selectedReading, "A Ilse");
+  await table.restart();
+  submit("1", 3);
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.seen[4].inputs[0].clarification?.selectedReading, "A Ilse");
+  assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 3 && text.includes("Bajo el musgo hay un pestillo")));
+  submit("1", 4);
+  await table.until(({ turn }) => turn === 5);
+  assert.equal(table.seen[5].inputs[0].clarification, undefined);
+});
+
 test("hosted runtime 2 commits a safe beat after three rejected plans and audits each reason", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-plan-exhausted-"));
   const path = join(dir, "game.sqlite");

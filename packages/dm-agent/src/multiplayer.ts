@@ -1245,6 +1245,7 @@ export class MultiplayerGame {
       const row = lookup.get(turn);
       if (!row) return undefined;
       const previous = JSON.parse(String(row.journal)) as Journal;
+      if (previous.plannerFallback) continue;
       if (!(previous.inboxInputs?.length && previous.plan?.consumedInputIds?.length === 0 && !previous.plan.inputs.length)) {
         return previous;
       }
