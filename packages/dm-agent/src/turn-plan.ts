@@ -905,11 +905,14 @@ function declarationWords(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-type ExplicitAction = { span: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string };
+type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string };
 const declarationSeparator = /[.!;…\n]+/u;
 
-function namedSkill(object: string) {
-  const name = object.replace(/^(?:el|la|un|una|mi) /u, "").replace(/^(?:habilidad|hechizo) (?:de )?/u, "");
+function declarationObject(object: string): string {
+  return object.replace(/^(?:el|la|un|una|mi) /u, "").replace(/^(?:habilidad|hechizo) (?:de )?/u, "");
+}
+
+function namedSkill(name: string) {
   return Object.values(JOB_SKILLS).find((skill) =>
     [skill.id, skill.name].some((label) => `${name} `.startsWith(`${declarationWords(label)} `)));
 }
@@ -921,8 +924,9 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
     const words = declarationWords(span.replace(/^\s*no\s*,\s*/iu, "")).replace(/^(?:intento|quiero|voy a) /u, "");
     const resource = /^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (.+)$/u.exec(words)?.[1];
     if (resource) {
-      const skill = namedSkill(resource);
-      if (skill) declarations.push({ span, kind: "skill", id: skill.id });
+      const object = declarationObject(resource);
+      const skill = namedSkill(object);
+      if (skill) declarations.push({ span, object, kind: "skill", id: skill.id });
       continue;
     }
     const [verb, ...rest] = words.split(" ");
@@ -936,18 +940,25 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
     }).map((transition) => ({ feature, transition })));
     if (matches.length === 1) {
       const { feature, transition } = matches[0];
+      const object = declarationObject(target);
       declarations.push(transition.requiresCheck
-        ? { span, kind: "check", id: transition.requiresCheck }
-        : { span, kind: "interact", id: transition.id, featureId: feature.id });
+        ? { span, object, kind: "check", id: transition.requiresCheck }
+        : { span, object, kind: "interact", id: transition.id, featureId: feature.id });
     }
   }
   return declarations;
 }
 
 function hasRetractionCue(text: string, scene: PlanContext["scene"]): boolean {
-  if (text.split(/[\p{P}\n]+/u).some((clause) =>
-    /\b(?:cancelo|cancelamos|mejor no|olvida(?:lo|la)|olviden(?:lo|la)|me arrepiento|no (?:uso|usar|lanzo|lanzar|conjuro|conjurar))\b/u
-      .test(declarationWords(clause)))) return true;
+  const objects: string[] = [];
+  for (const clause of text.split(/[\p{P}\n]+/u)) {
+    const words = declarationWords(clause);
+    if (/\b(?:cancelo|cancelamos|mejor no|olvida(?:lo|la)|olviden(?:lo|la)|me arrepiento|no (?:uso|usar|lanzo|lanzar|conjuro|conjurar))\b/u
+      .test(words) || words === "eso no") return true;
+    const negated = /^(.+) no$/u.exec(words)?.[1];
+    if (negated && objects.some((object) => (object + " ").startsWith(declarationObject(negated) + " "))) return true;
+    objects.push(...explicitDeclarations(clause, scene).map(({ object }) => object));
+  }
   for (const { index } of text.matchAll(/\bno\s*,/giu)) {
     const prior = text.slice(0, index).trim().split(declarationSeparator).filter((span) => span.trim()).at(-1);
     if (prior && explicitDeclarations(prior, scene).length) return true;
