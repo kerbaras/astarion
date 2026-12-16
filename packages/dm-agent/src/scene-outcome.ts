@@ -115,20 +115,25 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!npc) return undefined;
       const { gist, disclosures, recipients, response } = event.payload;
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
-      if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell")) return undefined;
+      if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell"
+        || (response?.kind === "refusal" && response.reason === "unknown"))) return undefined;
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
       if (response?.kind === "deal" || response?.kind === "acknowledge") {
         const terms = sentence(gist);
-        const cost = npc.offers.find(({ id }) => id === response.offerId)?.cost;
-        const commitment = cost ? ` Compromiso acordado: ${sentence(cost)}` : "";
+        const offer = npc.offers.find(({ id }) => id === response.offerId);
+        const cost = offer?.cost;
         if (mode === "recall") {
-          return beat(`Recuerdan el trato sellado con ${npc.name}. Términos acordados: ${terms}${commitment}`, { settled: true });
+          const recall = `Recuerdan el trato con ${npc.name}`;
+          return beat(offer?.seal ? recall : `${recall}: ${terms}${cost ? ` A cambio, les toca ${sentence(cost)}` : ""}`, { settled: true });
         }
         const joined = npc.relocations?.some(({ seq, sessionId: id, location }) =>
           seq === event.seq && id === sessionId && location.kind === "party");
-        const quote = `${response.kind === "deal" ? "Trato hecho." : "Ya está acordado."} ${terms}`
+        const agreement = response.kind === "deal" ? "Trato hecho." : "Ya está acordado.";
+        const quote = (offer?.seal
+          ? (response.kind === "deal" ? offer.seal : agreement)
+          : `${agreement} ${terms}${cost ? ` A cambio, les toca ${sentence(cost)}` : ""}`)
           + (joined ? " Voy con ustedes." : "");
-        const fact = `${npc.name}: «${quote}»${commitment}`;
+        const fact = `${npc.name}: «${quote}»`;
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote, settled: true,
           npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice },
@@ -146,6 +151,17 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     }
     case "clue_revealed": {
       return cluePayoff(state, event, event.payload.clueId, privatePayoffs);
+    }
+    case "clue_handed_off": {
+      const { clueId, fromId, toId, open } = event.payload;
+      const prop = world?.clues.get(clueId)?.definition.prop;
+      if (!prop) return undefined;
+      const giver = nameOf(fromId);
+      if (mode === "recall") return beat(`Recuerdan cuando ${giver} le entregó ${prop.name} a ${nameOf(toId)}`);
+      const confirmedResult = sentence(open
+        ? `${giver} abre ${prop.name} y se lo entrega a ${nameOf(toId)}`
+        : `${giver} le entrega ${prop.name} a ${nameOf(toId)}`);
+      return beat(confirmedResult, { confirmedResult });
     }
     case "feature_transitioned": {
       const { sceneId, featureId, transitionId, actorId, cause } = event.payload;
@@ -476,6 +492,16 @@ function refusalLine(kind: IntentResult["kind"], { code, message, obstacle }: In
   return code === "rule_rejected" && /inspiraci[oó]n/i.test(message) ? "no queda Inspiración para gastar" : REFUSALS[code];
 }
 
+const questionText = (span: string) => span.match(/¿[^¿?]+\?/u)?.[0] ?? span;
+const questionKey = (span: string) => questionText(span).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+function scopedRefusal(beat: OutcomeBeat, question: string): OutcomeBeat {
+  if (beat.kind !== "utterance" || !beat.npc) return beat;
+  const quote = `No sé la respuesta a “${question}”.`;
+  const fact = `${beat.npc.name}: «${quote}»`;
+  return { ...beat, quote, fact, numbers: numbersIn(fact), confirmedResult: fact };
+}
+
 export function buildSceneOutcome(params: {
   events: readonly CanonEvent[];
   state: Projection;
@@ -486,6 +512,22 @@ export function buildSceneOutcome(params: {
 }): SceneOutcome {
   const { events, state, sessionId, execution, delivered, privatePayoffs } = params;
   const bySeq = new Map(events.map((event) => [event.seq, event]));
+  const intents = new Map(execution.plan.intents.map((intent) => [intent.id, intent]));
+  const answers = new Map<string, Set<string>>();
+  for (const result of execution.results) {
+    if (result.status !== "applied") continue;
+    for (const seq of result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]) {
+      const event = bySeq.get(seq);
+      if (event?.type !== "npc_utterance") continue;
+      const { npcId, response } = event.payload;
+      if (response?.kind !== "answer" && response?.kind !== "known" && response?.kind !== "identity"
+        && response?.kind !== "agenda" && response?.kind !== "fear") continue;
+      const questions = answers.get(npcId) ?? new Set<string>();
+      const span = intents.get(result.intentId)?.span;
+      if (span) questions.add(questionKey(span));
+      answers.set(npcId, questions);
+    }
+  }
   const nameOf = names(state, sessionId);
   const beats: OutcomeBeat[] = [];
   const told = new Set<number>();
@@ -518,10 +560,25 @@ export function buildSceneOutcome(params: {
       repeated.add(result.repeatOf);
     }
     const before = beats.length;
+    let suppressed = false;
     for (const seq of result.eventSeqs) {
       const event = bySeq.get(seq);
       if (event && !told.has(seq)) {
-        if (result.kind === "move_local" && event.type === "local_moved" && result.summary) {
+        const utterance = event.type === "npc_utterance" ? event.payload : undefined;
+        if (utterance?.response?.kind === "refusal" && utterance.response.reason === "unknown") {
+          const intent = intents.get(result.intentId);
+          const span = intent?.span;
+          const question = intent?.dialogueKind === "refusal_unknown" && span
+            && execution.plan.inputs.some(({ seat, text }) => seat === result.actor && text.includes(span))
+            ? questionText(span) : undefined;
+          const answered = answers.get(utterance.npcId);
+          if (answered && (!question || answered.has(questionKey(question)))) {
+            suppressed = true;
+          } else {
+            const reply = tell(event, state, sessionId, privatePayoffs, events);
+            beats.push(...(question ? reply.map((beat) => scopedRefusal(beat, question)) : reply));
+          }
+        } else if (result.kind === "move_local" && event.type === "local_moved" && result.summary) {
           beats.push({ ref: `e${seq}`, ...eventBeat(result.summary) });
         } else {
           beats.push(...tell(event, state, sessionId, privatePayoffs, events));
@@ -530,7 +587,7 @@ export function buildSceneOutcome(params: {
       told.add(seq);
     }
     if (result.deferredAttack) beats.push({ ref, ...eventBeat(result.deferredAttack, { requiredText: result.deferredAttack }) });
-    if (beats.length === before && result.summary) {
+    if (beats.length === before && !suppressed && result.summary) {
       beats.push({ ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
   }
@@ -681,7 +738,7 @@ Recibís un SceneOutcome que el motor ya selló: es la única verdad. No agregue
 Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draftShape)}
 - beats: exactamente uno por cada outcome.beats, en el mismo orden y con su ref. Contá su fact con imagen y consecuencia en 1 o 2 oraciones. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna.
 - Si un beat trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas) dentro de la acción o consecuencia, no como diálogo. No lo reemplaces por una alusión vaga.
-- Si un beat trae confirmedResult, usá exactamente esa oración como texto completo del beat: es una maniobra consumada, no un intento.
+- Si un beat trae confirmedResult, usá exactamente ese texto como beat completo, incluso si es una réplica que identifica una pregunta sin responder.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
 - Tiradas: si el fact trae «total contra CD», decí de quién es la tirada, el número y si alcanza. Los cambios vienen en sus propios beats; contá cada consecuencia solo en su beat, no la adelantes en la tirada ni la repitas después.

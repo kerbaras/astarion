@@ -915,13 +915,15 @@ export class MultiplayerGame {
     if (journal.suspendedRollId && journal.plan) {
       const pending = state.rolls.get(journal.suspendedRollId);
       const reply = pending ? journal.inputs.find(([playerId]) => playerId === pending.request.roller)?.[1] : undefined;
-      if (!pending || (pending.status !== "pending" && pending.status !== "answered")) {
-        journal.suspendedRollId = undefined;
-      } else if (pending.status === "pending" && reply === undefined) {
-        this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
-        this.#store.record({ type: "cancel_roll", rollId: journal.suspendedRollId }, this.#context);
+      if (pending && (pending.status === "cancelled" || (pending.status === "pending" && reply === undefined))) {
+        if (pending.status === "pending") {
+          const rollId = journal.suspendedRollId;
+          this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
+          this.#save(undefined, (record) => record({ type: "cancel_roll", rollId }, this.#context));
+        }
         const afterCancel = replay(this.#store.read());
-        const appliedActors = new Set((journal.planResults ?? []).filter((r) => r.status === "applied").map((r) => r.actor));
+        const results = (journal.planResults ?? []).filter((r) => r.status === "applied");
+        const appliedActors = new Set(results.map((r) => r.actor));
         const openActions = [...afterCancel.party.keys()].flatMap((playerId) => {
           const open = openAction(afterCancel, playerId);
           return open ? [{ actionId: open.actionId, playerId }] : [];
@@ -934,8 +936,11 @@ export class MultiplayerGame {
           openActions.filter(({ playerId }) => !appliedActors.has(playerId) || playerId === pending.request.roller),
           (actionId) => ({ type: "reject_action", actionId, reason: "roll_cancelled" }),
         );
+        if (results.length) await this.#narrateOutcome({ plan: journal.plan, results, committedSeqs: results.flatMap((r) => r.eventSeqs) });
         journal.suspendedRollId = undefined;
         return "done";
+      } else if (!pending || (pending.status !== "pending" && pending.status !== "answered")) {
+        journal.suspendedRollId = undefined;
       } else {
         let parsedAnswer: ReturnType<typeof parseRollAnswer> | undefined;
         if (pending.status === "pending" && reply !== undefined) {

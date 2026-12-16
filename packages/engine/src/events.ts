@@ -122,9 +122,14 @@ const stuntFeature = z.strictObject({
 const revealClue = z.strictObject({
   ...sceneScope, clueId: idSchema, method: z.enum(["inspect", "trigger", "ask"]), sourceId: idSchema, recipients,
 });
+const handoffClue = z.strictObject({
+  ...sceneScope, clueId: idSchema, playerId: idSchema, fromId: idSchema, toId: idSchema, open: z.literal(true).optional(),
+});
 const changeNpcDisposition = z.strictObject({ ...sceneScope, npcId: idSchema, disposition: idSchema });
 const dialogueResponse = z.union([
   z.strictObject({ kind: z.literal("answer"), clueId: idSchema }),
+  z.strictObject({ kind: z.literal("identity") }),
+  z.strictObject({ kind: z.literal("known"), answerId: idSchema }),
   z.strictObject({ kind: z.literal("refusal"), reason: z.literal("boundary") }),
   z.strictObject({ kind: z.literal("refusal"), reason: z.literal("gated"), clueId: idSchema }),
   z.strictObject({ kind: z.literal("refusal"), reason: z.literal("unknown") }),
@@ -185,6 +190,7 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
   exitScene.extend({ type: z.literal("exit_scene") }),
   transitionFeature.extend({ type: z.literal("transition_feature") }),
   revealClue.extend({ type: z.literal("reveal_clue") }),
+  handoffClue.extend({ type: z.literal("handoff_clue") }),
   changeNpcDisposition.extend({ type: z.literal("change_npc_disposition") }),
   recordNpcUtterance.extend({ type: z.literal("record_npc_utterance") }),
   npcDialogue.extend({ type: z.literal("npc_dialogue") }),
@@ -275,6 +281,7 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("local_moved"), payload: localMove }),
   z.strictObject({ ...envelope, type: z.literal("scene_traveled"), payload: travel }),
   z.strictObject({ ...envelope, type: z.literal("clue_revealed"), payload: revealClue }),
+  z.strictObject({ ...envelope, type: z.literal("clue_handed_off"), payload: handoffClue }),
   z.strictObject({ ...envelope, type: z.literal("npc_disposition_changed"), payload: changeNpcDisposition }),
   z.strictObject({
     ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance.extend({

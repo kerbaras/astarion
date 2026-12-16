@@ -567,6 +567,10 @@
         "fear": "Que la compuerta ceda y los Druidas la culpen de la fuga.",
         "boundary": "No deja pasar a nadie con armas levantadas ni cede ante amenazas.",
         "voice": "Seca y cortante; habla en voseo breve y mide cada paso.",
+        "answers": [
+          { "id": "debajo_del_umbral", "topic": "Qué hay en la bajada, tras la reja, o qué custodia", "line": "Esa bajada va al calabozo del sur y a la Cámara del Portal. La losa floja junto a la reja llama a la guardia: no la pises." },
+          { "id": "buscar_a_tomas", "topic": "Dónde buscar a Tomás", "line": "Lo vi bajar hacia la Cámara del Portal. Si lo vas a buscar, empezá por la reja de la Bóveda." }
+        ],
         "offers": [
           {
             "id": "promesa_rastreador",
@@ -575,8 +579,9 @@
           },
           {
             "id": "salvoconducto_contencion",
-            "terms": "Si traés el tubo sellado del mensajero, te escolto hasta la cámara sin tocar la campana.",
-            "cost": "Entregar el tubo cerrado y avanzar sin armas desenvainadas."
+            "terms": "Si me entregás el tubo del mensajero con su sello de corteza, te escolto hasta la cámara sin tocar la campana.",
+            "cost": "Entregar el tubo con el sello reconocible y avanzar sin armas desenvainadas.",
+            "seal": "Conozco ese sello. Dejen las armas en las vainas y síganme; la campana no va a sonar."
           }
         ]
       },
@@ -588,17 +593,23 @@
         "fear": "Que la brecha seque el monte y deje a los Druidas sin refugio.",
         "boundary": "Jamás ayuda a quien lastime a un druida desarmado o queme las raíces.",
         "voice": "Serena y susurrada; mezcla imágenes de savia, salitre y hierro frío.",
+        "answers": [
+          { "id": "quien_es_la_reina", "topic": "Quién es la Reina Druida o qué papel tiene", "line": "Es quien gobierna a los Druidas del Sur. La vas a encontrar en la Cámara del Portal, tratando de contener la brecha." },
+          { "id": "que_hay_abajo", "topic": "Qué hay abajo de la Encrucijada, en la Bóveda o detrás de la reja", "line": "Bajo la Bóveda está el calabozo del sur. Las raíces rodean el camino hasta la Cámara del Portal; ahí es donde la tierra se abrió." }
+        ],
         "offers": [
           {
             "id": "salvoconducto_raices",
             "terms": "Les muestro qué raíces no pisar para cruzar la Bóveda sin despertar a la guardia.",
-            "cost": "Mostrar una pista verificable de la Encrucijada o la Bóveda y jurar no quemar las raíces ni herir druidas desarmados."
+            "cost": "Mostrar una pista verificable de la Encrucijada o la Bóveda y jurar no quemar las raíces ni herir druidas desarmados.",
+            "seal": "Eso me alcanza. Las raíces y los que bajen las armas quedan a salvo, entonces. Miren dónde piso; les muestro por dónde cruzar."
           }
         ]
       },
       {
         "id": "mensajero",
         "name": "Lucho, el Mensajero",
+        "introduction": "Lucho. Soy el mensajero, che.",
         "archetype": "Correo nervioso",
         "want": "Entregar el tubo sellado de corteza y salir vivo de la hondonada.",
         "fear": "Quedar atrapado entre la crecida y una patrulla que lo tome por traidor.",
@@ -608,7 +619,8 @@
           {
             "id": "paso_del_mensajero",
             "terms": "Los guío por la pasarela alta y abro la carta si me cubren hasta la Bóveda.",
-            "cost": "Avanzar juntos y no abandonarlo si suena la alerta."
+            "cost": "Avanzar juntos y no abandonarlo si suena la alerta.",
+            "seal": "Bueno, che. Por la pasarela alta. Si suena la alerta, no me dejen atrás. En la Bóveda les abro la carta."
           }
         ]
       },
@@ -636,16 +648,21 @@
         "fear": "Perder el control de la brecha y condenar a los Druidas.",
         "boundary": "No entrega el sello sin un compromiso verificable; si muere, los Druidas quedan hostiles.",
         "voice": "Grave, pausada y autoritaria en voseo antiguo; nunca grita cuando amenaza.",
+        "answers": [
+          { "id": "sostener_las_runas", "topic": "Cómo sostener las runas exteriores o estabilizar el sello, qué tocar y qué no", "line": "Busquen la runa que cede al pie del arco. Que uno sostenga el glifo exterior mientras el otro traza el cierre sobre esa grieta. No rompan el arco; de la brecha me ocupo yo." }
+        ],
         "offers": [
           {
             "id": "tregua_del_sello",
             "terms": "Estabilicen el arco conmigo y crucen en paz hacia los Bosques del Sur.",
-            "cost": "Jurar silencio sobre la llave de la Bóveda y entregar un tributo de prueba."
+            "cost": "Jurar silencio sobre la llave de la Bóveda y entregar un tributo de prueba.",
+            "seal": "Acepto su palabra y su tributo. La llave queda entre nosotros. Vengan al arco; cuando esté firme, podrán cruzar en paz."
           },
           {
             "id": "alianza_de_contencion",
             "terms": "Sostengan las runas exteriores mientras yo contengo la brecha; después salen libres.",
-            "cost": "Asumir el riesgo del cierre del sello y respetar la soberanía druida sobre el calabozo."
+            "cost": "Asumir el riesgo del cierre del sello y respetar la soberanía druida sobre el calabozo.",
+            "seal": "Bien. Ustedes sostienen las runas; yo contengo la brecha. El calabozo sigue siendo nuestro, y cuando cerremos el sello, salen libres."
           }
         ]
       }
@@ -673,6 +690,12 @@
       {
         "id": "carta_de_contencion",
         "fact": "El tubo sellado prueba que la Reina Druida intenta contener la brecha, no invadir la Encrucijada.",
+        "prop": {
+          "name": "el tubo de corteza con la carta",
+          "holderNpcId": "mensajero",
+          "openable": true,
+          "releases": [{ "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices" }]
+        },
         "discoveries": [
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "mensajero", "stakes": "Presionar a Lucho de más lo hace retroceder hacia el agua.", "answer": "—Mirá el sello de corteza, che: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },
           { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "mensajero", "stakes": "Ya a salvo en la Bóveda, Lucho abre el tubo sellado.", "answer": "—Mirá el sello de corteza, che: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },

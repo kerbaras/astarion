@@ -192,10 +192,10 @@ function setupStore(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   return { store, ctx };
 }
 
-test("closed catalog enforces exact 15 kinds and Brain planner exposes only submit_turn_plan", async (t) => {
+test("closed catalog enforces exact 16 kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "move_local", "travel",
-    "check", "talk", "help", "flee", "interact", "query", "defend", "rest", "support",
+    "check", "talk", "handoff", "help", "flee", "interact", "query", "defend", "rest", "support",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",

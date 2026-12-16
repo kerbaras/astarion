@@ -32,6 +32,7 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
     case "scene_traveled":
     case "feature_transitioned":
     case "clue_revealed":
+    case "clue_handed_off":
     case "npc_disposition_changed":
     case "npc_utterance":
     case "clock_advanced":

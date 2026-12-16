@@ -42,7 +42,7 @@ export type { Combat, TurnEntry } from "./turns.js";
 export { openRoll } from "./rolls.js";
 export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, resolvePinnedCampaign } from "./package-pin.js";
 export { reducerRegistry, replay } from "./replay.js";
-export { DEFEATED_DISPOSITION, dealStruck, escortedNpcs, objectiveOutcome, projectScene, routeBlocker } from "./scenes.js";
+export { DEFEATED_DISPOSITION, clueProp, dealStruck, escortedNpcs, objectiveOutcome, projectScene, routeBlocker } from "./scenes.js";
 export { stakesCheckBlocker } from "./stakes-checks.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
 
@@ -156,6 +156,7 @@ export function propose(
       case "move_local": return { ...envelope, type: "local_moved", payload };
       case "travel": return { ...envelope, type: "scene_traveled", payload };
       case "reveal_clue": return { ...envelope, type: "clue_revealed", payload };
+      case "handoff_clue": return { ...envelope, type: "clue_handed_off", payload };
       case "change_npc_disposition": return { ...envelope, type: "npc_disposition_changed", payload };
       case "record_npc_utterance": return { ...envelope, type: "npc_utterance", payload };
       case "npc_dialogue": {

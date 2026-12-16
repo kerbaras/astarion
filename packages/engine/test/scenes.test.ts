@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { openAction, projectDirector, projectScene, propose, routeBlocker, replay, resumeRule, rngDice, startRun } from "../src/index.js";
-import { DEFAULT_CHECK_OPTIONS, inspirationBalance, pinnedCheckOptions } from "../src/index.js";
+import { clueProp, DEFAULT_CHECK_OPTIONS, inspirationBalance, pinnedCheckOptions } from "../src/index.js";
 import type { CanonEvent, CheckOptions, Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
@@ -65,7 +65,7 @@ function kit(): CampaignPackageV2 {
 
 function stakesFixture(t: TestContext, dc = 30,
   options?: "success" | "failure" | "natural20" | "success_and_natural20" | { segments: number; failureAmount: number; clockOnSuccess?: boolean },
-  run: { secondCheck?: boolean; checks?: Partial<CheckOptions> } = {}) {
+  run: { secondCheck?: boolean; checks?: Partial<CheckOptions>; prop?: true } = {}) {
   const sideEffect = typeof options === "string" ? options : undefined;
   const pressure = typeof options === "object" ? options : undefined;
   const door = { type: "feature", featureId: "door" };
@@ -74,6 +74,9 @@ function stakesFixture(t: TestContext, dc = 30,
   const forceDoor = { ...door, transitionId: "force" };
   const authored = kit();
   const yard = authored.kit.topologies[0].scenes[0];
+  if (run.prop) authored.kit.clues[0].prop = {
+    name: "the latch", holderNpcId: "guard", releases: [{ topologyId: "sluice", sceneId: "yard" }],
+  };
   yard.features[0].transitions!.push({
     id: "unlatch", from: "locked", to: "open", action: "Release the latch",
   });
@@ -376,6 +379,23 @@ test("Director pressure respects another session's open check during combat", (t
   assert.equal((resolved.payload.outcome as { success: boolean }).success, true);
   assert.equal(scene().clocks.get("alarm")?.filledBy?.seq, resolved.seq);
   assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
+test("a prop handoff does not reopen an unchanged check or reset Director pressure", (t) => {
+  const { log, record, check, reply } = stakesFixture(t, 30, { segments: 4, failureAmount: 1 }, { prop: true });
+  const turn = (n: number) => record({
+    type: "complete_exploration_turn", sceneId: "yard", turn: n,
+    seatIds: ["ana", "bea"], actedIds: ["ana"], passedIds: ["bea"],
+  });
+  reply(check(), [6]);
+  assert.throws(() => check(), /unchanged/);
+  assert.deepEqual(turn(1).rng, []);
+  record({ type: "handoff_clue", sceneId: "yard", cause, clueId: "latch", playerId: "ana", fromId: "guard", toId: "ana" });
+  assert.equal(clueProp(log.project().sceneWorld!, context.sessionId, "yard", "latch")?.holderId, "ana");
+  assert.throws(() => check(), /unchanged/);
+  const pressure = turn(2);
+  assert.equal(pressure.type, "exploration_turn_completed");
+  assert.ok(pressure.payload.pressureMoveId);
 });
 
 test("unbound or impossible checks are rejected without offering dice", (t) => {
