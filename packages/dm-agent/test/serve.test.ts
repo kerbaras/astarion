@@ -143,6 +143,9 @@ test("the invite page reveals no game data and every browser game endpoint requi
   assert.equal((await player("/actions", undefined, { turn: 1, text: "Escucho." }, token)).status, 401);
   assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." })).status, 401);
   assert.equal((await player("/actions", password, { turn: 1, text: "Escucho." }, token)).status, 202);
+  assert.deepEqual(audit.filter(({ event }) => event === "request").map(({ route, status }) => [route, status]), [
+    ["state", 404], ["join", 201], ["join", 201], ["state", 200], ["actions", 401], ["actions", 202],
+  ]);
   assert.doesNotMatch(JSON.stringify(audit), new RegExp(`${password}|${hostToken}|${token}`));
 });
 

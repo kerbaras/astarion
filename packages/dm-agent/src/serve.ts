@@ -161,6 +161,7 @@ export function createGameServer(model: DmModel, options: {
     const method = request.method;
     let route = "unknown";
     let gameId: string | undefined;
+    let auditRequest = !passwordDigest;
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
       if (passwordDigest && method === "GET") {
@@ -190,6 +191,7 @@ export function createGameServer(model: DmModel, options: {
           if (typeof password !== "string" || !timingSafeEqual(passwordDigest, digest(password))) {
             throw new GameError(401, "Contraseña de la mesa incorrecta.");
           }
+          auditRequest = true;
         }
         gameId = match[1];
         route = match[2] ?? "state";
@@ -217,7 +219,7 @@ export function createGameServer(model: DmModel, options: {
       else send(response, 500, { error: "The server could not process the request." });
     } finally {
       request.resume();
-      audit({ event: "request", method, route, gameId, status: response.statusCode });
+      if (auditRequest) audit({ event: "request", method, route, gameId, status: response.statusCode });
     }
   });
   server.requestTimeout = 15_000;
