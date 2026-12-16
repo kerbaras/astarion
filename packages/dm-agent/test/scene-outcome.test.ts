@@ -1258,3 +1258,46 @@ test("table chatter naming a feature during another seat's clarification is not 
   assert.equal(planned.intents.length, 0);
   assert.equal(planned.clarification?.seat, "ana");
 });
+
+test("a sheet query for another seat does not mask their dropped independent feature inspection", async (t) => {
+  const { store, ctx } = setup(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  let calls = 0;
+  const model: DmModel = {
+    async generate() {
+      calls++;
+      const beaIntents = calls === 1
+        ? [{ id: "q1", kind: "query", actor: "bea", span: "¿Cuántos PV tengo?", question: "¿Cuántos PV tengo?" }]
+        : [
+          { id: "q1", kind: "query", actor: "bea", span: "¿Cuántos PV tengo?", question: "¿Cuántos PV tengo?" },
+          { id: "m1", kind: "move_local", actor: "bea", span: "Me acerco al farol del patio a revisarlo", targetId: "lantern" },
+        ];
+      return {
+        calls: [{
+          id: "plan", name: "submit_turn_plan", args: {
+            intents: beaIntents,
+            clarification: {
+              seat: "ana", question: "¿A quién le hablás?",
+              options: [
+                { label: "Al Sereno", intent: { id: "o1", kind: "talk", actor: "ana", span: "Hablo al Sereno", npcId: "guard", dialogueKind: "agenda" } },
+                { label: "A Ilse", intent: { id: "o2", kind: "talk", actor: "ana", span: "Hablo a Ilse", npcId: "herbalist", dialogueKind: "agenda" } },
+              ],
+            },
+          },
+        }],
+      };
+    },
+  };
+  const planned = await planTurn(model, {
+    runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events,
+    inputs: [
+      { seat: "ana", text: "Le hablo" },
+      { seat: "bea", text: "¿Cuántos PV tengo? Me acerco al farol del patio a revisarlo" },
+    ],
+  });
+  assert.equal(calls, 2);
+  assert.equal(planned.intents.length, 2);
+  assert.equal(planned.intents[1]?.kind, "move_local");
+  assert.equal(planned.intents[1]?.targetId, "lantern");
+});

@@ -797,7 +797,7 @@ function droppedIndependentInspection(
   }));
   for (const input of inputs) {
     if (input.seat === clarification.seat) continue;
-    if (intents.some(({ actor }) => actor === input.seat)) continue;
+    if (intents.some(({ actor, kind }) => actor === input.seat && kind !== "query")) continue;
     if (!declaresFeatureAction(input.text)) continue;
     const tokens = significantTokens(input.text);
     const matched = featureTokens.find(({ tokens: ft }) => [...ft].some((word) => tokens.has(word)));
