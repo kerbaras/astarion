@@ -106,7 +106,7 @@ export class MultiplayerGame {
     if (this.#phase === "resolving") {
       // Some tool calls may already be in canon. Continue without running the same actions twice.
       this.#pending.clear();
-      this.#resolve(true);
+      this.#resolve("interrupted");
     } else if (this.#phase === "waiting" && this.#deadline !== null) {
       this.#arm(this.#deadline);
     } else if (this.#phase === "lobby") {
@@ -224,7 +224,7 @@ export class MultiplayerGame {
     if (turn !== this.#turn || this.#phase !== "retryable") {
       throw new GameError(409, "That turn is not waiting to be retried. Poll state for the current turn.");
     }
-    this.#resolve(this.#retryFromCanon);
+    this.#resolve(this.#retryFromCanon ? "retryFromCanon" : "play");
   }
 
   async close() {
@@ -264,13 +264,13 @@ export class MultiplayerGame {
     this.#deadline = null;
   }
 
-  #resolve(fromCanon = false) {
+  #resolve(mode: "play" | "interrupted" | "retryFromCanon" = "play") {
     const startSeq = this.#store.read().at(-1)?.seq;
     const startCursor = this.#entries.length;
     this.#clearTimer();
     this.#phase = "resolving";
     this.#save();
-    this.#work = (fromCanon ? this.#advanceCombat() : this.#play()).then(() => {
+    this.#work = (mode === "play" ? this.#play() : this.#advanceCombat(mode === "retryFromCanon")).then(() => {
       const view = this.#view();
       const ending = this.#ending(view, true);
       if (ending) {
@@ -290,7 +290,7 @@ export class MultiplayerGame {
       this.audit({ event: "turn_error", gameId: this.id, turn: this.#turn });
       this.#phase = "retryable";
       // Never rerun player actions if the failed attempt already recorded any results.
-      this.#retryFromCanon = fromCanon || this.#store.read().at(-1)?.seq !== startSeq || this.#entries.length !== startCursor;
+      this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq || this.#entries.length !== startCursor;
       this.#say("table", this.#retryFromCanon
         ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
         : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
@@ -354,7 +354,16 @@ export class MultiplayerGame {
     await this.#advanceCombat();
   }
 
-  async #advanceCombat() {
+  async #advanceCombat(retryOpening = false) {
+    if (retryOpening) {
+      const events = this.#store.read();
+      const state = replay(events);
+      const view = this.#view(events, state);
+      if (!this.#ending(view) && view.combat.active && view.combat.currentActor === null) {
+        resolveD20Tool("next_turn", {}, events, state, this.#dm.campaign, this.id,
+          (command) => this.#store.record(command, this.#dm.context));
+      }
+    }
     for (let step = 0; ; step++) {
       const view = this.#view();
       if (this.#ending(view)) return;

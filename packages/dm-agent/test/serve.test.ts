@@ -271,6 +271,48 @@ test("retry after a mid-turn provider failure does not repeat committed actions"
   assert.equal(calls, 2);
 });
 
+test("retry starts the first initiative turn when the provider fails after the opening actions", async (t) => {
+  let sharedCalls = 0;
+  const { create, request, audit, dataDir } = await setup(t, {
+    async generate(_system, messages) {
+      const { actions } = JSON.parse((messages[0] as { text: string }).text);
+      if (!actions) return { text: "El combate continúa." };
+      if (++sharedCalls === 2) return { text: "[[hero_1]] carga y [[hero_2]] lanza un proyectil." };
+      if (sharedCalls > 2) throw new Error("OpenAI HTTP 503");
+      return { calls: [
+        { id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } },
+        { id: "approach", name: "combat_move", args: { actorId: "hero_1", action: "step", targetZone: "cuerpo_a_cuerpo" } },
+        { id: "charge", name: "attack", args: { attackerId: "hero_1", targetId: "queen" } },
+        { id: "spell", name: "use_skill", args: { actorId: "hero_2", skillId: "proyectil_arcano", targetId: "queen" } },
+      ] };
+    },
+  });
+  const game = await create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Voy al sur y cargo contra la reina con mi mandoble.", first.token);
+  await game.act(1, "Le lanzo proyectil arcano a la reina.", second.token);
+  const failed = await poll(() => game.state(), ({ phase }) => phase === "retryable");
+  assert.equal(failed.combat.active, true);
+  assert.equal(failed.combat.currentActor, null);
+  assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "attack" && ok).length, 1);
+
+  await request(`/games/${game.gameId}/retry`, 202, { turn: 1 }, first.token);
+  const resumed = await poll(() => game.state(), ({ turn }) => turn === 2);
+  const firstHero = failed.combat.initiative.find((id: string) => id === first.playerId || id === second.playerId);
+  assert.equal(resumed.combat.currentActor, firstHero);
+  assert.deepEqual(resumed.eligible, [firstHero]);
+  const log = new SqliteCanonLog(join(dataDir, `${game.gameId}.sqlite`), d20Ruleset);
+  try {
+    const firstTurn = log.read().find(({ type }) => type === "turn_started");
+    assert.equal(firstTurn?.type, "turn_started");
+    assert.equal(firstTurn.payload.actor, failed.combat.initiative[0]);
+  } finally {
+    log.close();
+  }
+  assert.equal(audit.filter(({ event, name, ok }) => event === "tool" && name === "attack" && ok).length, 1);
+});
+
 test("host startup prints a fresh invite even after restoring eight unfinished lobbies", async (t) => {
   const first = await setup(t, { async generate() { throw new Error("Unexpected model call"); } });
   const restoredIds: string[] = [];
