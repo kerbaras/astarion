@@ -1,6 +1,6 @@
 import { BookOpen, Backpack, ChevronLeft, Map as MapIcon, ScrollText, UserRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Handout, Seat } from "../protocol/table";
 import type { TableSource } from "../sources/source";
 import { useTable } from "../hooks/useTable";
@@ -54,6 +54,8 @@ export function Table({ seat, source, onLeave }: Props) {
   useEffect(() => {
     if (tab === "mapas") seenHandouts.current = state.handouts.length;
   }, [tab, state.handouts.length]);
+
+  const dismissToast = useCallback(() => setToast(null), []);
 
   const open = (handout: Handout) => {
     setToast(null);
@@ -120,7 +122,7 @@ export function Table({ seat, source, onLeave }: Props) {
         ))}
       </nav>
 
-      {toast && <HandoutToast handout={toast} onOpen={() => open(toast)} onDismiss={() => setToast(null)} />}
+      {toast && <HandoutToast handout={toast} onOpen={() => open(toast)} onDismiss={dismissToast} />}
       {viewing && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
       {dice && (
         <DiceTray
