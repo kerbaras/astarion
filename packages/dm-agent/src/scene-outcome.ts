@@ -61,7 +61,7 @@ function engineNumbers(value: unknown, out: number[] = []): number[] {
 }
 
 /** Renders one committed canon event as a fact the table may hear, or nothing when it is not material. */
-function describe(event: CanonEvent, state: Projection, sessionId: string): Omit<OutcomeBeat, "ref"> | undefined {
+function describe(event: CanonEvent, state: Projection, sessionId: string, mode: "live" | "recall" = "live"): Omit<OutcomeBeat, "ref"> | undefined {
   const world = state.sceneWorld;
   const nameOf = names(state, sessionId);
   const party = [...state.party.keys()];
@@ -77,9 +77,14 @@ function describe(event: CanonEvent, state: Projection, sessionId: string): Omit
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
       if (response?.kind === "deal" || response?.kind === "acknowledge") {
-        const quote = `${response.kind === "deal" ? "Trato hecho." : "Ya está acordado."} ${sentence(gist)}`;
+        const terms = sentence(gist);
         const cost = npc.offers.find(({ id }) => id === response.offerId)?.cost;
-        const fact = `${npc.name}: «${quote}»${cost ? ` Compromiso acordado: ${sentence(cost)}` : ""}`;
+        const commitment = cost ? ` Compromiso acordado: ${sentence(cost)}` : "";
+        if (mode === "recall") {
+          return beat(`Recuerdan el trato sellado con ${npc.name}. Términos acordados: ${terms}${commitment}`, { settled: true });
+        }
+        const quote = `${response.kind === "deal" ? "Trato hecho." : "Ya está acordado."} ${terms}`;
+        const fact = `${npc.name}: «${quote}»${commitment}`;
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote, settled: true,
           npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice },
@@ -288,7 +293,7 @@ function callbackCandidates(events: readonly CanonEvent[], state: Projection, se
     if (event.sessionId !== sessionId || exclude.has(ref) || exclude.has(`e${event.seq}`)) return [];
     if (event.type === "npc_utterance" && event.payload.response?.kind === "offer"
       && dealStruck(state.sceneWorld?.npcs.get(event.payload.npcId), sessionId, event.payload.response.offerId)) return [];
-    const told = describe(event, state, sessionId);
+    const told = describe(event, state, sessionId, "recall");
     if (!told || (event.type === "rule_resolved" && !told.fact.includes("Descubren"))) return [];
     const payload = event.payload as { sceneId?: string; npcId?: string };
     const relevance = Number(payload.npcId !== undefined && present.has(payload.npcId)) + Number(payload.sceneId === scene?.id);
@@ -524,7 +529,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Tiradas: si el fact trae «total contra CD», cantala como en una mesa en vivo: decí el número, si alcanza, y después qué cambió.
 - rejected: una sola oración en la ficción para todos los nombrados (ya vienen agrupados) y una de sus alternatives, sin asumir que la eligieron; nunca menciones reglas, pasos ni planes. pending: nombrá la tirada pendiente.
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
-- callback: recordá uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null. Si no trae settled, usá una sola oración.
+- callback: recordá uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null. El fact de un callback settled ya está contado como recuerdo, no como diálogo actual. Para los demás, usá una sola oración.
 - invitation: si outcome.invitation existe, una pregunta breve que invite a actuar con sus choices; si es null, null.
 Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 
