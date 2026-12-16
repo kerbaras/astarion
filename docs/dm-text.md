@@ -18,8 +18,11 @@ podés fijar una ruta sin fallback con `--openrouter-provider <ruta>` (por ejemp
 Para jugar con Gemini 3.1 Flash-Lite en ambos roles, usá `--provider gemini`
 y `GEMINI_API_KEY`. Si indicás `--provider` o `--model`, el narrador usa el
 mismo modelo que el director salvo que indiques `--narrator-model` o
-`ASTARION_NARRATOR_MODEL`. `--model` sin proveedor selecciona un modelo Gemini;
-`--narrator-provider` permite elegir otro proveedor para un narrador explícito.
+`ASTARION_NARRATOR_MODEL`. `--model` sin proveedor selecciona un modelo Gemini.
+Un narrador explícito hereda el proveedor del director si no indicás
+`--narrator-provider`. Si usabas un ID de OpenRouter para el narrador con el
+director predeterminado, agregá `--narrator-provider openrouter` y configurá
+`OPENROUTER_API_KEY`.
 
 `--seed` fija la semilla de un archivo nuevo. Reabrí el mismo archivo para
 seguir jugando. El replay no llama al modelo y vuelve a calcular los resultados
