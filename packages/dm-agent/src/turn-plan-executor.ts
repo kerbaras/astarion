@@ -1,7 +1,7 @@
 import { clueProp, dealStruck, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
-  builtinPresets, CombatRangeError, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
+  builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
@@ -452,8 +452,11 @@ export function executeTurnPlan(
       const failedDep = intent.dependsOn.map((id) => resultsById.get(id))
         .find((dep) => dep?.status !== "applied");
       if (failedDep !== undefined || intent.dependsOn.some((id) => !resultsById.has(id))) {
+        const carryObstacle = intent.kind === "flee" && intent.carryId && failedDep?.status === "rejected"
+          ? `no puede cargar a ${resolveCombatant(state, context.sessionId, intent.carryId)?.sheet.name ?? "su aliado"} para huir sin llegar antes a su zona`
+          : undefined;
         const depResult: IntentResult = failedDep?.status === "rejected"
-          ? reject(intent, "dependency_not_met", "El paso previo requerido no se aplicó.", state, context.sessionId)
+          ? reject(intent, "dependency_not_met", "El paso previo requerido no se aplicó.", state, context.sessionId, carryObstacle)
           : {
             intentId: intent.id,
             kind: intent.kind,
@@ -1271,10 +1274,14 @@ function adjudicateIntent(
       }
 
       case "flee": {
-        if (!inCombat) {
-          return { result: reject(intent, "combat_restriction", "Huir solo aplica durante un combate activo.", state, sessionId) };
-        }
         const exitId = intent.exitId ?? intent.routeId;
+        if (!inCombat) {
+          const destination = travelDestination(state, { destinationId: intent.destinationId, routeId: exitId });
+          const obstacle = scene && (scene.id === destination || scene.id === exitId)
+            ? `el combate ya terminó y ya están en ${scene.name}; no hace falta huir`
+            : "no hay ningún combate activo acá; no hace falta huir";
+          return { result: reject(intent, "combat_restriction", "Huir solo aplica durante un combate activo.", state, sessionId, obstacle) };
+        }
         if (!exitId) {
           return { result: reject(intent, "route_unavailable", "Indicá una salida conectada para huir.", state, sessionId) };
         }
@@ -1357,8 +1364,12 @@ function adjudicateIntent(
         }
         const itemId = parsedItem.data;
         if ((hero.inventory.consumables[itemId] ?? 0) <= 0) {
+          const target = intent.targetId && intent.targetId !== hero.id ? sheets.get(intent.targetId) : undefined;
+          const standing = target && !target.caido && !target.deathSaves.dead && target.hp > 0
+            ? `; ${target.name} ya está en pie con ${target.hp}/${target.maxHp} PV` : "";
+          const obstacle = `no le queda ${CONSUMABLES[itemId].name} en el morral${standing}`;
           return {
-            result: reject(intent, "missing_item", `No te queda ${itemId} en el inventario.`, state, sessionId),
+            result: reject(intent, "missing_item", `No te queda ${itemId} en el inventario.`, state, sessionId, obstacle),
           };
         }
         return adjudicateAct(intent, itemId, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
@@ -1498,6 +1509,14 @@ function adjudicateIntent(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (intent.kind === "move_local" && message === "An Asustado combatant cannot approach the source of fear") {
+      const actor = resolveCombatant(state, sessionId, intent.actor);
+      const sourceId = actor?.sheet.conditions.find(({ kind }) => kind === "asustado")?.sourceId;
+      const source = sourceId ? resolveCombatant(state, sessionId, sourceId)?.sheet.name : undefined;
+      const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId)?.sheet.name : undefined;
+      const obstacle = `el miedo${source ? ` hacia ${source}` : ""} le impide ${target ? `acercarse a ${target}` : "avanzar"}`;
+      return { result: reject(intent, "combat_restriction", message, state, sessionId, obstacle) };
+    }
     if (error instanceof CombatRangeError) return { result: rejectRange(intent, error, state, sessionId) };
     if (error instanceof FleeCarryOutOfRangeError) {
       return { result: reject(intent, "out_of_range", message, state, sessionId, message) };
@@ -1564,7 +1583,9 @@ function adjudicateAct(
     const turn = current.sessions.get(sessionId)?.combat?.actor;
     if (turn !== hero.id) {
       const first = turn ? projectCharacterSheets(current).get(turn)?.name : undefined;
-      const deferredAttack = turn && presetId === "atacar" ? `${hero.name} podrá atacar cuando llegue su turno` : undefined;
+      const deferredAttack = !turn ? undefined : presetId === "atacar"
+        ? `${hero.name} podrá atacar cuando llegue su turno`
+        : `${hero.name} todavía no lanza ${preset.name}; podrá usarlo cuando llegue su turno`;
       return {
         result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: opening,

@@ -1483,6 +1483,46 @@ function combatTable(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   return { store, ctx, state, play, combat, rules, executions };
 }
 
+test("an opening spell stays uncast when initiative gives another hero the turn", (t) => {
+  const { store, ctx, state, play, combat, rules } = combatTable(t);
+  const caster = makeSheet("bea", "Bea");
+  store.record({ type: "set_sheet", playerId: caster.id, sheet: {
+    ...caster, jobSkills: ["proyectil_arcano"], mp: 3, maxMp: 3, stats: { ...caster.stats, AGI: -1 },
+  } }, ctx);
+
+  const execution = play("bea", { kind: "skill", abilityId: "proyectil_arcano", targetId: "guard" },
+    "Uso Proyectil arcano sobre el Sereno");
+  assert.equal(combat()?.actor, "ana");
+  assert.equal(execution.results[0].spentAction, false);
+  assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
+  assert.equal(state().party.get("bea")?.sheet.mp, 3);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ requiredText }) =>
+    requiredText === "Bea todavía no lanza Proyectil arcano; podrá usarlo cuando llegue su turno"));
+});
+
+test("a spent potion names the item and uses the ally's canonical standing state", (t) => {
+  const { store, ctx, state, play, rules } = combatTable(t);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Bea"), hp: 0, caido: true,
+  } }, ctx);
+  const potion = { kind: "item", itemId: "pocion_vida", targetId: "bea" } as const;
+  assert.equal(play("ana", potion).results[0].status, "applied");
+  assert.equal(state().party.get("bea")?.sheet.hp, 1);
+
+  const execution = play("ana", potion, "Uso una poción de vida sobre Bea inconsciente");
+  assert.equal(execution.results[0].rejection?.code, "missing_item");
+  assert.equal(rules("act").length, 1);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.equal(outcome.beats[0].requiredText, "no le queda Poción de vida en el morral; Bea ya está en pie con 1/10 PV");
+
+  assert.equal(play("ana", { ...potion, targetId: "ana" }).results[0].rejection?.obstacle, "no le queda Poción de vida en el morral");
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Bea"), hp: 0, caido: true,
+  } }, ctx);
+  assert.equal(play("ana", potion).results[0].rejection?.obstacle, "no le queda Poción de vida en el morral");
+});
+
 test("attacking a present NPC opens initiative and the fight runs to victory with sourced attacks, skills and items", (t) => {
   const { store, ctx, state, play, combat, rules, executions } = combatTable(t);
   store.record({ type: "set_sheet", playerId: "ana", sheet: { ...makeSheet("ana", "Ana"), jobSkills: ["embestida"], mp: 3, maxMp: 3 } },
@@ -1871,6 +1911,34 @@ function positionedCombat(t: TestContext, {
   assert.equal(position("bea"), allyZone);
   return { ...table, fight, position };
 }
+
+test("fear explains the blocked approach and the declared carry that depended on it", (t) => {
+  const { store, ctx, state, combat, position } = positionedCombat(t, { allyZone: "cuerpo_a_cuerpo", engaged: false });
+  store.record({ type: "set_sheet", playerId: "ana", sheet: {
+    ...makeSheet("ana", "Ana"), conditions: [{ kind: "asustado", sourceId: "guard" }],
+  } }, ctx);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Bea"), zone: "cuerpo_a_cuerpo", hp: 0, caido: true,
+  } }, ctx);
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: "ana", text: "Me acerco a Bea y uso Huir cargándola" }],
+    intents: [
+      { id: "step", actor: "ana", kind: "move_local", targetId: "bea", span: "Me acerco a Bea" },
+      { id: "carry", actor: "ana", kind: "flee", exitId: "enter_travel", carryId: "bea",
+        span: "uso Huir cargándola", dependsOn: ["step"] },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ rejection }) => rejection?.code), ["combat_restriction", "dependency_not_met"]);
+  assert.equal(position("ana"), "cerca");
+  assert.equal(combat()?.actor, "ana");
+  assert.equal(store.read().some(({ type }) => type === "combat_fled"), false);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.deepEqual(outcome.beats.map(({ requiredText }) => requiredText), [
+    "el miedo hacia Sereno le impide acercarse a Bea",
+    "no puede cargar a Bea para huir sin llegar antes a su zona",
+  ]);
+});
 
 test("an out-of-range carry names Mara and points to the movement that would help", (t) => {
   const { store, ctx, play, state } = positionedCombat(t, { allyZone: "lejos", engaged: false });

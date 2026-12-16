@@ -336,6 +336,35 @@ test("delivered motifs and callbacks are not repeated, and callbacks recall earl
   assert.equal(third.outcome.invitation, null, "no prompt after a terminal scene");
 });
 
+test("Huir outside combat explains whether the party is already at the declared destination", (t) => {
+  const { store, ctx } = setup(t);
+  play(store, ctx, 1, [{ id: "cross", kind: "travel", actor: "ana", span: "Cruzo a la sala", routeId: "walk" }]);
+  const flee = { id: "flee", kind: "flee", actor: "ana", span: "Uso Huir", carryId: "bea" } as const;
+  for (const [index, destination, obstacle] of [
+    [0, { exitId: "walk" }, "el combate ya terminó y ya están en Sala de cadenas; no hace falta huir"],
+    [1, { destinationId: "inside" }, "el combate ya terminó y ya están en Sala de cadenas; no hace falta huir"],
+    [2, { exitId: "inside" }, "el combate ya terminó y ya están en Sala de cadenas; no hace falta huir"],
+    [3, { exitId: "finish" }, "no hay ningún combate activo acá; no hace falta huir"],
+    [4, {}, "no hay ningún combate activo acá; no hace falta huir"],
+  ] as const) {
+    const { execution, outcome } = play(store, ctx, index + 2, [{ ...flee, ...destination }]);
+    assert.equal(execution.results[0].rejection?.code, "combat_restriction");
+    assert.deepEqual(outcome.beats.map(({ requiredText }) => requiredText), [obstacle]);
+  }
+  assert.equal(store.read().some(({ type }) => type === "combat_fled"), false);
+});
+
+test("a refusal-only turn offers no scene callbacks, but a later substantive turn still can", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome: first } = play(store, ctx, 1, [firstTurn[0]]);
+  const flee = { id: "flee", kind: "flee", actor: "ana", span: "Uso Huir", exitId: "walk" } as const;
+  const { outcome: refused } = play(store, ctx, 2, [flee]);
+  assert.deepEqual(refused.beats.map(({ kind }) => kind), ["rejected"]);
+  assert.deepEqual(refused.callbacks, []);
+  const { outcome: mixed } = play(store, ctx, 3, [flee, firstTurn[1]]);
+  assert.ok(mixed.callbacks.some(({ ref }) => ref === `callback:${first.beats[0].ref}`));
+});
+
 test("callbacks cannot reopen a sealed deal or change its agreed price", async (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "guard")!.offers[0].cost = "Esperar 2 rondas";
