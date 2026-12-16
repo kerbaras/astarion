@@ -796,9 +796,10 @@ export function buildSceneOutcome(params: {
           const need = needs.every(Boolean) ? needs[0] : undefined;
           const target = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
           const route = routes[0];
-          if (need && !destinations?.has(destination)) blocked.add(destination);
+          const hasOpenRoute = destinations?.has(destination);
+          if (need && !hasOpenRoute) blocked.add(destination);
           obstacle = need && route?.method === "social"
-            ? `falta acordar el salvoconducto con ${nameOf(route.npcId)} para llegar a ${target}`
+            ? `falta acordar el salvoconducto con ${nameOf(route.npcId)} ${hasOpenRoute ? "para cruzar con su escolta" : `para llegar a ${target}`}`
             : `el cruce hacia ${target} no se concreta${need ? `: falta ${need}` : ""}`;
         }
         if (!obstacle) continue;

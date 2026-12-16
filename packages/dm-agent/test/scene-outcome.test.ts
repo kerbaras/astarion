@@ -2919,22 +2919,33 @@ test("a refused gate maneuver does not hide another hero's conditional crossing"
   assert.ok(outcome.invitation?.choices.includes("Ir hacia Bóveda de Raíces"));
 });
 
-test("a handed-off prop does not hide the still-unsealed passage behind a generic dependency", (t) => {
-  const campaign = kit();
-  campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
-  const { store, ctx } = setup(t, campaign);
-  const { outcome } = play(store, ctx, 1, [
-    { id: "cover", kind: "support", actor: "ana", span: "Cubro a Bea", supportAction: "cover", targetId: "bea" },
-    { id: "handoff", kind: "handoff", actor: "bea", span: "Ilse, entregale el estuche al Sereno", clueId: "latch", fromId: "herbalist", targetId: "guard" },
-    { id: "deal", kind: "talk", actor: "ana", span: "Sereno, danos salvoconducto", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
-    ...["bea", "cai"].map((actor): TurnPlanIntent => (
-      { id: `go_${actor}`, kind: "travel", actor, span: "Voy si nos da paso", routeId: "bargain", dependsOn: ["deal"] }
-    )),
-  ]);
-  const text = renderSceneOutcome(outcome);
-  assert.match(text, /Ilse le entrega el estuche de hierro a Sereno.*falta.*salvoconducto.*Sereno.*Sala de cadenas/isu);
-  assert.doesNotMatch(text, /queda en el aire/u);
-});
+for (const { openRoute, obstacle } of [
+  { openRoute: false, obstacle: "falta acordar el salvoconducto con Sereno para llegar a Sala de cadenas" },
+  { openRoute: true, obstacle: "falta acordar el salvoconducto con Sereno para cruzar con su escolta" },
+]) {
+  test(`a handed-off prop does not hide the missing safe conduct (${openRoute ? "open alternate route" : "no open route"})`, (t) => {
+    const campaign = kit();
+    const topology = campaign.kit.topologies[0];
+    if (!openRoute) topology.routes = topology.routes.filter(({ id }) => id !== "walk");
+    campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
+    const { store, ctx } = setup(t, campaign);
+    const { execution, outcome } = play(store, ctx, 1, [
+      { id: "cover", kind: "support", actor: "ana", span: "Cubro a Bea", supportAction: "cover", targetId: "bea" },
+      { id: "handoff", kind: "handoff", actor: "bea", span: "Ilse, entregale el estuche al Sereno", clueId: "latch", fromId: "herbalist", targetId: "guard" },
+      { id: "deal", kind: "talk", actor: "ana", span: "Sereno, danos salvoconducto", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
+      ...["bea", "cai"].map((actor): TurnPlanIntent => (
+        { id: `go_${actor}`, kind: "travel", actor, span: "Voy si nos da paso", routeId: "bargain", dependsOn: ["deal"] }
+      )),
+    ]);
+    assert.equal(execution.results.find(({ intentId }) => intentId === "go_bea")?.rejection?.code, "dependency_not_met");
+    assert.equal(outcome.beats.find(({ ref }) => ref === "r:go_bea")?.requiredText, obstacle);
+    assert.equal(outcome.invitation?.choices.includes("Ir hacia Sala de cadenas"), openRoute);
+    const text = renderSceneOutcome(outcome);
+    assert.ok(text.includes("Ilse le entrega el estuche de hierro a Sereno"));
+    assert.ok(text.includes(obstacle));
+    assert.doesNotMatch(text, /queda en el aire/u);
+  });
+}
 
 test("a party wipe closes the outcome even though the scene has open exits", (t) => {
   const { store, ctx } = setup(t);
