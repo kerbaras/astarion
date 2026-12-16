@@ -26,6 +26,9 @@ export type OutcomeBeat = {
   frame?: string;
   requiredText?: string;
   confirmedResult?: string;
+  featureResult?: { actor: string; feature: string; action: string };
+  unansweredBy?: string;
+  occupiedActors?: string[];
   complicationCue?: true;
   notMoved?: string[];
 };
@@ -78,8 +81,9 @@ function featurePayoff(state: Projection, sceneId: string, featureId: string, tr
   const feature = state.sceneWorld?.scenes.get(sceneId)?.definition.features.find(({ id }) => id === featureId);
   const transition = feature?.transitions?.find(({ id }) => id === transitionId);
   if (!feature || !transition) return undefined;
-  const confirmedResult = sentence(`${actor} logra completar la maniobra: ${transition.action} (${feature.name})`);
-  return eventBeat(confirmedResult, { confirmedResult });
+  const action = transition.action;
+  return eventBeat(`${actor} consigue ${action.charAt(0).toLowerCase()}${action.slice(1)}`,
+    { featureResult: { actor, feature: feature.name, action } });
 }
 
 function cluePayoff(state: Projection, event: CanonEvent, clueId: string, privatePayoffs?: PrivatePayoff[]) {
@@ -627,7 +631,7 @@ function tell(
 }
 
 const REFUSALS: Record<IntentRejection["code"], string> = {
-  action_budget_exhausted: "ya usó su acción en ese momento",
+  action_budget_exhausted: "no llega a hacer las dos cosas a la vez",
   movement_budget_exhausted: "el movimiento de este turno ya está hecho",
   insufficient_mp: "no queda energía mágica para eso",
   missing_item: "en el morral no queda lo que hace falta",
@@ -661,12 +665,10 @@ function refusalLine(kind: IntentResult["kind"], { code, message, obstacle }: In
 const questionText = (span: string) => span.match(/¿[^¿?]+\?/u)?.[0] ?? span;
 const questionKey = (span: string) => questionText(span).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-function scopedRefusal(beat: OutcomeBeat, question: string): OutcomeBeat {
+function unansweredQuestion(beat: OutcomeBeat): OutcomeBeat {
   if (beat.kind !== "utterance" || !beat.npc) return beat;
-  const topic = question.replace(/^¿|[?]$/gu, "").trim();
-  const fact = sentence(`${beat.npc.name} no aclara ${topic.charAt(0).toLowerCase()}${topic.slice(1)}`);
-  const { ref } = beat;
-  return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
+  const { ref, npc } = beat;
+  return { ref, ...eventBeat(`${npc.name} deja la pregunta sin respuesta`, { unansweredBy: npc.name }) };
 }
 
 const QUESTION_STOPWORDS = new Set([
@@ -865,14 +867,10 @@ export function buildSceneOutcome(params: {
       const destination = intent && result.kind === "travel" ? travelDestination(state, intent) : undefined;
       let obstacle = result.rejection.obstacle ?? (intent && sameScene
         ? featureObstacle(state, sessionId, intent, result.rejection.code) : undefined);
-      if (!obstacle && result.rejection.code === "action_budget_exhausted" && intent) {
-        if (intent.kind === "support" && intent.supportAction === "cover") {
-          const target = intent.targetId && (state.party.has(intent.targetId) || scene?.npcs.has(intent.targetId)) && nameOf(intent.targetId);
-          obstacle = `no llega a cubrir ${target ? `a ${target}` : "al grupo"} porque ya usó su acción`;
-        } else if (execution.plan.inputs.some(({ seat, text }) => seat === result.actor && text.includes(intent.span))) {
-          const attempted = intent.span.replace(/[«»“”"]/gu, "").replace(/^—\s*/u, "").trim();
-          if (attempted) obstacle = `ya usó su acción y no puede hacer también lo que propuso (${attempted})`;
-        }
+      if (!obstacle && result.rejection.code === "action_budget_exhausted"
+        && intent?.kind === "support" && intent.supportAction === "cover") {
+        const target = intent.targetId && (state.party.has(intent.targetId) || scene?.npcs.has(intent.targetId)) && nameOf(intent.targetId);
+        obstacle = `no llega a cubrir ${target ? `a ${target}` : "al grupo"} mientras se ocupa de lo anterior`;
       }
       if (result.rejection.code === "dependency_not_met") {
         if (!obstacle && scene && destination && destination !== scene.id) {
@@ -946,7 +944,7 @@ export function buildSceneOutcome(params: {
             suppressed = true;
           } else {
             const reply = tell(event, state, sessionId, privatePayoffs, events);
-            beats.push(...reply.map((beat) => scopedRefusal(beat, question ?? "lo que le preguntaron")));
+            beats.push(...reply.map(unansweredQuestion));
           }
         } else if (result.kind === "move_local" && event.type === "local_moved" && result.summary) {
           beats.push({ ref: `e${seq}`, ...eventBeat(result.summary) });
@@ -986,7 +984,8 @@ export function buildSceneOutcome(params: {
         beats.splice(before, 0, { ref: `${ref}:speaker`, ...eventBeat(fact, { confirmedResult: fact }) });
       }
       for (const beat of actionBeats) {
-        if (beat.kind !== "utterance" && !beat.requiredText && !beat.confirmedResult) beat.confirmedResult = beat.fact;
+        if (beat.kind !== "utterance" && !beat.requiredText && !beat.confirmedResult
+          && !beat.featureResult && !beat.unansweredBy) beat.confirmedResult = beat.fact;
       }
     }
   }
@@ -997,10 +996,12 @@ export function buildSceneOutcome(params: {
   }
   const blockedChoices = new Set([...blocked].map((id) => `Viajar a ${state.sceneWorld?.scenes.get(id)?.definition.name ?? id}`));
   for (const [cause, { ref, actors, alternatives, obstacle, spent }] of refusals) {
-    const fact = sentence(`${listed(actors.map(nameOf))}: ${cause}`);
+    const actorNames = actors.map(nameOf);
+    const refusal = spent && actorNames.length > 1 ? cause.replace(/^no llega\b/u, "no llegan") : cause;
+    const fact = sentence(`${listed(actorNames)}${spent ? " " : ": "}${refusal}`);
     const options = [...new Set(alternatives)].filter((choice) => !blockedChoices.has(choice) && !mootChecks.has(choice)).slice(0, 3);
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
-      ...(spent ? { requiredText: fact } : obstacle && { requiredText: obstacle }) });
+      ...(spent ? { occupiedActors: actorNames } : obstacle && { requiredText: obstacle }) });
   }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);
@@ -1199,6 +1200,23 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (beat.confirmedResult && text.toLowerCase() !== beat.confirmedResult.toLowerCase()) {
       problems.push(`${ref}: falta el resultado confirmado: ${beat.confirmedResult}`);
     }
+    if (beat.featureResult) {
+      const { actor, feature, action } = beat.featureResult;
+      const words = contentWords(feature + " " + action).map(stem);
+      const onlyAttempted = /\b(?:intenta(?:n|ron)?|intentó|trata(?:n|ron)? de|trató de|no (?:logra|consigue|puede)n?|sin (?:lograr|conseguir))\b/iu.test(text);
+      const unchanged = /\b(?:sigue[n]? (?:cerrad[oa]s?|apagad[oa]s?|igual(?:es)?|sin cambios)|no (?:cede[n]?|se mueve[n]?)|nada cambia)\b/iu.test(text);
+      if (onlyAttempted || unchanged || !mentionsPhrase(text, actor)
+        || (words.length && !contentWords(text).map(stem).some((word) => words.includes(word)))) {
+        problems.push(`${ref}: falta el resultado confirmado: ${actor} completa «${action}» en ${feature}; contalo con tus palabras`);
+      }
+    }
+    if (beat.unansweredBy && !mentionsPhrase(text, beat.unansweredBy.split(",")[0])) {
+      problems.push(`${ref}: nombrá a ${beat.unansweredBy}, que deja la pregunta sin respuesta`);
+    }
+    if (beat.occupiedActors && (beat.occupiedActors.some((name) => !mentionsPhrase(text, name))
+      || !/\b(?:no|sin|ni)\b/iu.test(text))) {
+      problems.push(`${ref}: nombrá a ${listed(beat.occupiedActors)} y dejá claro que no llega a hacer lo segundo`);
+    }
     if (beat.kind === "utterance" && !dialogueMark.test(text)) problems.push(`${ref}: falta la réplica de ${beat.npc?.name} entre «»`);
     checkSettledText(beat, text);
     if (beat.kind !== "utterance" && dialogueMark.test(text)) problems.push(`${ref}: diálogo que no figura en el outcome`);
@@ -1279,6 +1297,8 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Si un beat trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas) dentro de la acción o consecuencia, no como diálogo. No lo reemplaces por una alusión vaga.
 - Si un beat trae notMoved, esas personas no viajaron: nombrá solo a quienes sí llegaron y nunca acredites movimiento ni llegada a quienes figuran en notMoved (ni uses «el grupo» como si hubieran llegado todos).
 - Si un beat trae confirmedResult, usá exactamente ese texto como beat completo.
+- featureResult: contá con tus palabras quién completó la maniobra y qué cambió; no copies un rótulo ni lo cuentes como si todavía quedara por hacer.
+- unansweredBy: contá que ese PNJ no responde la pregunta, sin repetir la declaración del jugador ni inventar una respuesta. occupiedActors: contá en la ficción que están ocupados con lo anterior y no llegan a hacer lo segundo. Si el fact no dice qué era lo segundo, no lo inventes. No menciones el presupuesto de acciones.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
 - Tiradas: si el fact trae «total contra CD», decí de quién es la tirada, el número y si alcanza. Los cambios vienen en sus propios beats; contá cada consecuencia solo en su beat, no la adelantes en la tirada ni la repitas después.

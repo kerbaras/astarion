@@ -162,7 +162,8 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
     ambience: outcome.motifs[0] ? { motifId: outcome.motifs[0].id, text: `${outcome.motifs[0].text}, lenta.` } : null,
     beats: outcome.beats.map((beat) => ({
       ref: beat.ref,
-      text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.confirmedResult ?? beat.requiredText ?? "La escena responde sin apuro.",
+      text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.confirmedResult ?? beat.requiredText
+        ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro."),
     })),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
     invitation: outcome.invitation?.addressedTo ? `¿${outcome.invitation.addressedTo}, qué hacés ahora?`
@@ -189,7 +190,7 @@ test("SceneOutcome holds committed gameplay and canonical dialogue in order, wit
   const seqs = execution.results.flatMap(({ eventSeqs }) => eventSeqs);
   assert.deepEqual(outcome.beats.map(({ ref }) => ref), [`e${seqs[0]}`, `e${seqs[1]}`, `e${seqs[2]}`, "r:x1"]);
   const [lantern, ilse, sereno, rejected] = outcome.beats;
-  assert.match(lantern.fact, /Bea.*Encender el farol/);
+  assert.match(lantern.fact, /Bea.*encender el farol/i);
   assert.equal(ilse.quote, "Bajo el musgo hay un pestillo, tocalo despacio.");
   assert.deepEqual(ilse.disclosures, ["Un pestillo oculto abre la reja"]);
   assert.equal(ilse.npc?.voice, "Serena y susurrada; imágenes de savia.");
@@ -207,7 +208,7 @@ test("SceneOutcome holds committed gameplay and canonical dialogue in order, wit
   const fallback = renderSceneOutcome(outcome);
   assert.match(fallback, /Ilse: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
   assert.match(fallback, /Sereno: «No abro la brecha sin garantía\.»/);
-  assert.ok(fallback.indexOf("Encender el farol") < fallback.indexOf("Ilse") && fallback.indexOf("Ilse") < fallback.indexOf("Sereno"));
+  assert.ok(fallback.indexOf("encender el farol") < fallback.indexOf("Ilse") && fallback.indexOf("Ilse") < fallback.indexOf("Sereno"));
   assert.match(fallback, /Opciones: .*Sala de cadenas/);
 });
 
@@ -303,7 +304,7 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   assert.deepEqual(repaired.seen.map(({ tools }) => tools), [[], []]);
   assert.match(JSON.stringify(repaired.seen[1].messages.at(-1)), /falta|Faltan|orden/i);
   assert.equal(accepted.fallback, false);
-  assert.match(accepted.text, /^Bea .*Encender el farol/u);
+  assert.match(accepted.text, /^Bea .*encender el farol/iu);
   assert.match(accepted.text, /«Bajo el musgo hay un pestillo, tocalo despacio\.»/);
   assert.deepEqual(accepted.motifIds, []);
 
@@ -399,12 +400,99 @@ test("an introduction and a practical answer use NPC knowledge without revealing
   assert.equal(replay(store.read(), d20Ruleset).sceneWorld!.clues.get("latch")!.discoveries.length, 0);
 });
 
+test("a completed feature allows natural narration and a natural deterministic recap", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [firstTurn[0]]);
+  const draft = goodDraft(outcome);
+  draft.beats[0].text = "Bea prende el farol.";
+  const narrated = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(narrated.fallback, false);
+  assert.match(narrated.text, /Bea prende el farol/);
+  draft.beats[0].text = "Ana prende el farol.";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+  for (const text of [
+    "Bea toca el farol, pero la tapa sigue cerrada.",
+    "Bea empuja el farol, pero no cede.",
+    "Bea empuja el farol, pero no se mueve.",
+    "Bea toca el farol y nada cambia.",
+  ]) {
+    draft.beats[0].text = text;
+    assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/, text);
+  }
+  const recap = await narrateSceneOutcome(narratorReturning(new Error("offline")).model, outcome, []);
+  assert.equal(recap.fallback, true);
+  assert.match(recap.text, /Bea consigue encender el farol/i);
+  assert.doesNotMatch(recap.text, /completar la maniobra|\(Farol del patio\)/i);
+});
+
+test("an indirect question yields an audible NPC non-answer without pasting the player's words", async (t) => {
+  const { store, ctx } = setup(t);
+  const span = "Le pregunto a Sereno si reconoce el sello del tubo";
+  const { outcome } = play(store, ctx, 1, [
+    { id: "q", kind: "talk", actor: "ana", span, npcId: "guard", dialogueKind: "refusal_unknown" },
+  ]);
+  const draft = goodDraft(outcome);
+  draft.beats[0].text = "Sereno deja la pregunta en el aire.";
+  const narrated = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(narrated.fallback, false);
+  assert.match(narrated.text, /Sereno deja la pregunta en el aire/);
+  assert.equal(outcome.beats[0].disclosures, undefined);
+  assert.doesNotMatch(JSON.stringify(outcome.beats), /le pregunto/i);
+  const recap = await narrateSceneOutcome(narratorReturning(new Error("offline")).model, outcome, []);
+  assert.equal(recap.fallback, true);
+  assert.match(recap.text, /Sereno deja la pregunta sin respuesta/);
+  assert.doesNotMatch(recap.text, /le pregunto/i);
+});
+
+test("one message's two informational questions share a talk action but a separate maneuver still costs an action", (t) => {
+  const { store, ctx } = setup(t);
+  const first = "¿Qué querés proteger?";
+  const second = "¿Qué te preocupa?";
+  const third = "Enciendo el farol";
+  const intents: TurnPlanIntent[] = [
+    { id: "want", kind: "talk", actor: "bea", span: first, npcId: "guard", dialogueKind: "agenda" },
+    { id: "fear", kind: "talk", actor: "bea", span: second, npcId: "guard", dialogueKind: "fear" },
+    { ...firstTurn[0], span: third },
+  ];
+  const execution = executeTurnPlan({
+    ...plan(store, 1, intents), inputs: [{ seat: "bea", text: `${first} ${second} ${third}` }],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ status, spentAction, rejection }) => [status, spentAction, rejection?.code]), [
+    ["applied", true, undefined], ["applied", false, undefined], ["rejected", false, "action_budget_exhausted"],
+  ]);
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(renderSceneOutcome(outcome), /Cuidar el dique.*La crecida/is);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /ya usó su acción|Enciendo el farol/i);
+  const draft = goodDraft(outcome);
+  draft.beats.at(-1)!.text = "Bea sigue pendiente de Sereno y no alcanza a prender el farol.";
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.beats.at(-1)!.text = "Bea prende el farol.";
+  assert.match(checkNarration(outcome, draft).join(), /no llega a hacer lo segundo/);
+
+  const secondTable = setup(t);
+  const separate = executeTurnPlan(plan(secondTable.store, 1, intents.slice(0, 2)), secondTable.store, secondTable.ctx, { manualRolls: false });
+  assert.equal(separate.results[1].rejection?.code, "action_budget_exhausted");
+
+  const followUpTable = setup(t);
+  const thirdQuestion = "¿Cómo podemos ayudar?";
+  const anotherQuestion: TurnPlanIntent = { id: "answer", kind: "talk", actor: "bea", span: thirdQuestion,
+    npcId: "guard", dialogueKind: "refusal_unknown" };
+  const followUp = executeTurnPlan({
+    ...plan(followUpTable.store, 1, [...intents.slice(0, 2), anotherQuestion]),
+    inputs: [{ seat: "bea", text: `${first} ${second}` }, { seat: "bea", text: `${first} ${thirdQuestion}` }],
+  }, followUpTable.store, followUpTable.ctx, { manualRolls: false });
+  assert.deepEqual(followUp.results.map(({ status, spentAction, rejection }) => [status, spentAction, rejection?.code]), [
+    ["applied", true, undefined], ["applied", false, undefined], ["rejected", false, "action_budget_exhausted"],
+  ]);
+});
+
 test("an unknown answer stays audible now but is not offered as a callback", (t) => {
   const { store, ctx } = setup(t);
   const first = play(store, ctx, 1, [
     { id: "q", kind: "talk", actor: "ana", span: "¿Quién construyó el dique?", npcId: "guard", dialogueKind: "refusal_unknown" },
   ]);
-  assert.match(first.outcome.beats[0].fact, /no aclara quién construyó el dique/i);
+  assert.match(first.outcome.beats[0].fact, /Sereno deja la pregunta sin respuesta/i);
   assert.doesNotMatch(renderSceneOutcome(first.outcome), /No sé/);
   const { outcome } = play(store, ctx, 2, [
     { id: "w", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" },
@@ -421,7 +509,7 @@ test("a grounded NPC answer suppresses a generic refusal but keeps a separate un
       { id: "name", kind: "talk", actor: "ana", span: "¿Cómo te llamás?", npcId: "guard", dialogueKind: "identity" },
     ]);
     assert.deepEqual(outcome.beats.map(({ quote }) => quote), [undefined, "Me llamo Sereno."]);
-    assert.match(outcome.beats[0].fact, /no aclara quién construyó el dique/i);
+    assert.match(outcome.beats[0].fact, /Sereno deja la pregunta sin respuesta/i);
     const draft = goodDraft(outcome);
     assert.deepEqual(checkNarration(outcome, draft), []);
     draft.beats[0].text = "Sereno: «No sé lo suficiente de eso para contestarte.»";
@@ -439,7 +527,7 @@ test("the Queen answers the state of the portal without repeating a generic refu
   ]);
   const rendered = renderSceneOutcome(outcome);
   assert.match(rendered, /la runa partida.*brecha/i);
-  assert.doesNotMatch(rendered, /no sé|no aclara/i);
+  assert.doesNotMatch(rendered, /no sé|no aclara|deja la pregunta sin respuesta/i);
   assert.deepEqual(outcome.motifs, []);
   assert.match(rendered, /^Reina Druida:/u);
 });
@@ -778,8 +866,8 @@ test("a contested feature transition goes back to the planner before the helper 
   const execution = executeTurnPlan(planned, store, ctx);
   const after = store.read();
   const text = renderSceneOutcome(buildSceneOutcome({ events: after, state: replay(after), sessionId: ctx.sessionId, execution, delivered: [] }));
-  assert.match(text, /Bea logra completar la maniobra: Encender el farol/);
-  assert.doesNotMatch(text, /Ana logra completar|nada cambió/);
+  assert.match(text, /Bea consigue encender el farol/);
+  assert.doesNotMatch(text, /Ana consigue encender|nada cambió/);
   assert.match(seen[1], /maniobra|transici[oó]n/iu);
 });
 
@@ -1082,15 +1170,29 @@ test("a stakes check calls its roll aloud and tells every committed clock tick, 
 
 test("committed payoff: a repeatable check tells its Feature result, not just the attempt", async (t) => {
   const { store, ctx } = setup(t, checkKit());
-  const { execution } = play(store, ctx, 1, [
+  const { execution, outcome } = play(store, ctx, 1, [
     { id: "t1", kind: "check", actor: "ana", span: "Trepar hasta el farol", checkId: "trepar" },
   ]);
   const events = store.read();
   const state = replay(events, d20Ruleset);
   assert.equal(state.sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+
+  const draft = goodDraft(outcome);
+  const [roll, payoff] = outcome.beats;
+  const total = /\((\d+) contra CD 1/.exec(roll.fact)?.[1];
+  assert.ok(total, roll.fact);
+  assert.equal(payoff.featureResult?.actor, "Ana");
+  draft.beats[0].text = `A Ana le basta con un ${total} en la tirada para alcanzar el farol.`;
+  draft.beats[1].text = "Ana prende el farol.";
+  const natural = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(natural.fallback, false);
+  assert.match(natural.text, /para alcanzar el farol\. Ana prende el farol\./);
+  assert.doesNotMatch(natural.text, /logra completar la maniobra/i);
+
   const { model } = narratorReturning(new Error("provider down"));
   const narration = await narrateTurnOutcome(model, { events, state, sessionId: ctx.sessionId, execution });
-  assert.match(narration.text, /Encender el farol.*Farol del patio/);
+  assert.match(narration.text, /Ana consigue encender el farol/);
+  assert.doesNotMatch(narration.text, /logra completar la maniobra/i);
 });
 
 test("committed payoff: the natural 20 tells both Feature transitions, including disarming the tile", async (t) => {
@@ -1128,7 +1230,7 @@ test("committed payoff: the natural 20 tells both Feature transitions, including
   assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/);
   const { model } = narratorReturning(new Error("provider down"));
   const narration = await narrateTurnOutcome(model, { events, state, sessionId: ctx.sessionId, execution });
-  assert.match(narration.text, /Ubicar el pasador bajo la baldosa.*Calzar el pasador para dejar muda la campana/);
+  assert.match(narration.text, /Ubicar el pasador bajo la baldosa.*Calzar el pasador para dejar muda la campana/i);
 });
 
 test("committed payoff: a Director clock fill tells its complication once, on the filling turn", async (t) => {
@@ -2873,7 +2975,7 @@ test("a blocked gate names the current maneuver while keeping the open trail to 
     { id: "pin", kind: "interact", actor: "bea", span: "Calzo el pasador", featureId: "compuerta_lateral", transitionId: "aflojar_pasador" },
     ...travel,
   ]);
-  assert.match(renderSceneOutcome(after.outcome), /Bea logra completar la maniobra: Calzar el pasador.*falta levantar la compuerta/isu);
+  assert.match(renderSceneOutcome(after.outcome), /Bea consigue calzar el pasador.*falta levantar la compuerta/isu);
   assert.match(after.outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /levantar la compuerta sin hacer sonar la cadena/iu);
 });
 
@@ -2897,8 +2999,14 @@ test("a budget refusal anchors what the hero actually did", (t) => {
     { id: "cover", kind: "support", actor: "bea", span: "Cubro a Ana", supportAction: "cover", targetId: "ana" },
   ]);
   const refused = cover.outcome.beats.find(({ kind }) => kind === "rejected");
-  assert.match(refused?.requiredText ?? "", /cubrir a Ana.*acción/u);
+  assert.match(refused?.fact ?? "", /cubrir a Ana.*se ocupa de lo anterior/u);
   assert.doesNotMatch(renderSceneOutcome(cover.outcome), /no llega a hacer otra cosa/u);
+  const draft = goodDraft(cover.outcome);
+  const coverLine = draft.beats.find(({ ref }) => ref === refused?.ref)!;
+  coverLine.text = "Bea sigue con Sereno, sin poder cubrir a Ana.";
+  assert.deepEqual(checkNarration(cover.outcome, draft), []);
+  coverLine.text = "Bea se pone delante de Ana y la cubre.";
+  assert.match(checkNarration(cover.outcome, draft).join(), /no llega a hacer lo segundo/);
 });
 
 test("a refused gate maneuver does not hide another hero's conditional crossing", (t) => {

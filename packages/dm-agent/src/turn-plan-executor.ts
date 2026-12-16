@@ -263,6 +263,19 @@ function freeNpcReply(state: Projection, sessionId: string, response: DialogueRe
   return Boolean(world && session?.sceneId && !session.combat && clueProp(world, sessionId, session.sceneId, response.clueId));
 }
 
+function informationalTalk(intent: TurnPlanIntent): boolean {
+  return intent.kind === "talk" && (intent.dialogueKind === undefined
+    ? intent.span.includes("?")
+    : ["answer", "identity", "known", "agenda", "fear", "refusal_gated", "refusal_unknown"].includes(intent.dialogueKind));
+}
+
+function sharesTalkAction(first: TurnPlanIntent, second: TurnPlanIntent, inputs: TurnPlan["inputs"]): boolean {
+  if (!first.npcId || first.npcId !== second.npcId || !informationalTalk(first) || !informationalTalk(second)
+    || first.span.includes(second.span) || second.span.includes(first.span)) return false;
+  const source = inputs.find(({ seat, text }) => seat === first.actor && text.includes(first.span));
+  return source?.text.includes(second.span) ?? false;
+}
+
 function isEngaged(state: Projection, sessionId: string, a: string, b: string): boolean {
   const fight = state.sceneWorld?.actions.get(sessionId);
   if (!fight) return false;
@@ -384,6 +397,11 @@ export function executeTurnPlan(
   // 2. Reconstruct per-actor budget & help declarations from prior results + current projection
   const initialState = replay(store.read(), d20Ruleset);
   const actionSpent = new Set<string>();
+  const spendingIntents = new Map<string, TurnPlanIntent>();
+  const spendAction = (actor: string, intent: TurnPlanIntent | undefined) => {
+    actionSpent.add(actor);
+    if (intent) spendingIntents.set(actor, intent);
+  };
   const movementUsed = new Set<string>();
   const spendsMovement = (result: IntentResult) => result.kind === "move_local" &&
     (result.eventSeqs.length > 0 || plan.intents.find(({ id }) => id === result.intentId)?.moveAction !== "disengage");
@@ -401,7 +419,7 @@ export function executeTurnPlan(
   for (const r of results) {
     if (r.status === "applied" || r.status === "awaiting_roll") {
       if (spendsMovement(r)) movementUsed.add(r.actor);
-      if (r.spentAction) actionSpent.add(r.actor);
+      if (r.spentAction) spendAction(r.actor, plan.intents.find(({ id }) => id === r.intentId));
     }
     const help = r.kind === "help" && r.status === "applied" && r.eventSeqs.length
       ? plan.intents.find(({ id }) => id === r.intentId) : undefined;
@@ -511,7 +529,10 @@ export function executeTurnPlan(
     const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
     const freeReply = intent.kind === "talk" && intent.npcId
       && freeNpcReply(state, context.sessionId, npcReply(state, context.sessionId, intent.npcId, intent, heard));
-    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && actionSpent.has(intent.actor)) {
+    const priorAction = spendingIntents.get(intent.actor);
+    const sameTalk = priorAction && !state.sessions.get(context.sessionId)?.combat
+      && sharesTalkAction(priorAction, intent, plan.inputs);
+    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !sameTalk && actionSpent.has(intent.actor)) {
       const rejected = reject(
         intent,
         "action_budget_exhausted",
@@ -549,12 +570,13 @@ export function executeTurnPlan(
       heard,
     );
 
+    if (sameTalk) outcome.result.spentAction = false;
     results.push(outcome.result);
     resultsById.set(intent.id, outcome.result);
 
     if (outcome.result.status === "applied" || outcome.result.status === "awaiting_roll") {
       if (spendsMovement(outcome.result)) movementUsed.add(intent.actor);
-      if (outcome.result.spentAction) actionSpent.add(intent.actor);
+      if (outcome.result.spentAction) spendAction(intent.actor, intent);
     }
 
     if (outcome.pendingRollEvent) {

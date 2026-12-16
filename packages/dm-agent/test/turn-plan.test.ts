@@ -671,7 +671,7 @@ test("one hero's travel waits for the table: in-place actions resolve first and 
 
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: held, delivered: [] });
   assert.deepEqual(outcome.beats.map(({ kind, fact }) => [kind, fact]), [
-    ["event", "Bea logra completar la maniobra: Encender el farol (Farol del patio)."],
+    ["event", "Bea consigue encender el farol."],
     ["rejected", "Ana: rumbo a Sala de cadenas, falta saber si Bea va también."],
   ]);
   assert.equal(outcome.invitation?.question, "¿Van con Ana hacia Sala de cadenas?");
@@ -727,7 +727,7 @@ test("heroes who all say they go travel once together, after the in-place action
     events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
   });
   assert.deepEqual(outcome.beats.map(({ fact }) => fact), [
-    "Ana logra completar la maniobra: Encender el farol (Farol del patio).",
+    "Ana consigue encender el farol.",
     "El grupo llega a Sala de cadenas.",
   ]);
 });
@@ -2796,7 +2796,7 @@ test("an unmatched NPC question is left open without stock dialogue or an unrela
   assert.deepEqual(reply.payload.disclosures, []);
   const [beat] = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] }).beats;
   assert.equal(beat.quote, undefined);
-  assert.match(beat.fact, /Sereno no aclara quién construyó este dique/i);
+  assert.match(beat.fact, /Sereno deja la pregunta sin respuesta/i);
   assert.equal(beat.price, undefined);
 
   play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" }, "Sereno, ¿qué te preocupa?");
