@@ -31,9 +31,11 @@ const matrixBudget = variants.reduce((total, option) => total + option[5], 0);
 function diceAnswer(roll, d20) {
   const terms = [...roll.matchAll(/(\d+)d(\d+)/g)];
   assert.ok(terms.length, `Unrecognized dice expression: ${roll}`);
-  return "/tirar " + terms.flatMap(([, count, faces]) => Array.from({ length: +count }, () =>
+  const dice = terms.flatMap(([, count, faces]) => Array.from({ length: +count }, () =>
     +faces === 20 ? d20 : Math.min(+faces, fixture.otherDice),
-  )).join(" ");
+  ));
+  const modifier = [...roll.matchAll(/ ([+-]) (\d+) \(/g)].reduce((sum, [, sign, value]) => sum + (sign === "-" ? -value : +value), 0);
+  return "/tirar " + (dice.length === 1 ? dice[0] + modifier : dice.join(" "));
 }
 
 async function run([id, provider, version, effort, tier, budget], out) {
@@ -235,7 +237,7 @@ if (variant === "--fixture-check") {
   assert.equal(fixture.campaign, "canon-demo");
   assert.equal(fixture.players.length, new Set(fixture.players.map(({ improvise }) => improvise)).size);
   for (const player of fixture.players) assert.match(player.improvise, new RegExp(player.movePattern, "iu"));
-  assert.equal(diceAnswer("1d20 + 3 (INT)", 18), "/tirar 18");
+  assert.equal(diceAnswer("1d20 + 3 (INT)", 18), "/tirar 21");
   assert.equal(diceAnswer("2d6 + 1", 18), "/tirar 4 4");
   assert.equal(estimate(rates("6.2", "fast"), {
     prompt_tokens: 3000, prompt_tokens_details: { cached_tokens: 1000, cache_write_tokens: 1000 },

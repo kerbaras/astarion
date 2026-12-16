@@ -67,13 +67,13 @@ test("play displays a manual check once its dice and outcome are recorded, witho
   const model = "data:text/javascript," + encodeURIComponent(source);
   const play = spawnSync(process.execPath, ["--import", model, cli, "play", "--log", ":memory:", "--provider", "gemini"], {
     env: { GEMINI_API_KEY: "test" },
-    encoding: "utf8", input: "Busco huellas.\n/tirar 20\n/salir\n", timeout: 5000,
+    encoding: "utf8", input: "Busco huellas.\n/tirar 21\n/salir\n", timeout: 5000,
   });
   assert.equal(play.status, 0, play.stderr);
   const rolls = play.stdout.split("\n").filter((line) => line.startsWith("[tirada]"));
   assert.equal(rolls.length, 1, play.stdout);
   assert.match(rolls[0], /^\[tirada\] Ana · Prueba de Supervivencia: 1d20: 20.* \(20 natural\) vs CD 12 → éxito$/);
-  assert.ok(play.stdout.indexOf(rolls[0]) > play.stdout.indexOf("Ana> /tirar 20"));
+  assert.ok(play.stdout.indexOf(rolls[0]) > play.stdout.indexOf("Ana> /tirar 21"));
 });
 
 test("--openrouter-provider pins the OpenRouter route and rejects non-OpenRouter providers", () => {
