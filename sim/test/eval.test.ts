@@ -167,6 +167,34 @@ test("the party retreat recap and subsequent exploration leave the combat segmen
   assert.ok(scenes[2].lines.some(({ kind }) => kind === "player"));
 });
 
+test("scene and scorecard judges receive the NPC offer committed during a negotiation", async (t) => {
+  const models = fixtureModels(2);
+  models.player.generate = async () => ({ text: "¿Qué pedís para dejarnos pasar, Mireya?" });
+  models.dm.generate = async (_system, [message]) => {
+    assert.equal(message.role, "user");
+    const { inputs: [{ seat: actor, text: span }] } = JSON.parse(message.text);
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{
+      id: "offer", kind: "talk", actor, span, npcId: "vigia", dialogueKind: "offer", offerId: "promesa_rastreador",
+    }] } }] };
+  };
+  const budget = new EvalBudget(1);
+  const table = await playTable(models, budget, { ...options(t), seed: 43, personas: ["cautious", "social"] });
+  assert.deepEqual(table.issues, []);
+  const offer = table.events.find((event) => event.type === "npc_utterance");
+  assert.ok(offer);
+  assert.deepEqual(offer.payload.response, { kind: "offer", offerId: "promesa_rastreador" });
+  const judge = t.mock.method(models.judge, "generate");
+  const review = await reviewTable(table, models.judge, models.player, budget, 1000);
+  assert.deepEqual(review.issues, []);
+  assert.equal(judge.mock.calls.length, 2);
+  for (const { arguments: [, [message]] } of judge.mock.calls) {
+    assert.ok(message.role === "user");
+    const { canon } = JSON.parse(message.text);
+    assert.deepEqual(canon.find(({ type }: { type: string }) => type === "npc_utterance"),
+      { seq: offer.seq, type: offer.type, payload: offer.payload });
+  }
+});
+
 test("sim:eval reports runtime 2 by default and accepts --runtime 1", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-eval-cli-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
