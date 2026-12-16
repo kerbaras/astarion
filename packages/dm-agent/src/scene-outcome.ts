@@ -1158,12 +1158,16 @@ function creditsUnmovedHero(text: string, name: string): boolean {
     `\\b${ARRIVAL_VERB}\\b[^.!?;]*\\b(?:con|junto\\s+a|acompañad[oa]s?\\s+(?:de|por))\\s+(?:[\\p{L}\\p{N}]+(?:,\\s*|\\s+[ye]\\s+)){0,3}${nameRe}`,
     "iu",
   );
+  const carriedMoves = new RegExp(
+    `\\b${ARRIVAL_VERB}\\b[^.!?;]*\\b(?:cargando|llevando|arrastrando|trayendo)(?:\\s+(?:en\\s+brazos|a\\s+cuestas|consigo))?\\s+(?:a|con)\\s+(?:[\\p{L}\\p{N}]+(?:,\\s*|\\s+[ye]\\s+)){0,3}${nameRe}`,
+    "iu",
+  );
   const seenReturning = new RegExp(
     `\\b(?:ve|ven|mira|miran|observa|observan)\\s+(?:llegar|volver|regresar|entrar|cruzar|avanzar|bajar|subir)\\s+a\\s+(?:[\\p{L}\\p{N}]+(?:,\\s*|\\s+[ye]\\s+)){0,3}${nameRe}`,
     "iu",
   );
   return text.split(CLAUSE_SPLIT).some((clause) =>
-    subjectMoves.test(clause) || accompaniedMoves.test(clause) || seenReturning.test(clause));
+    subjectMoves.test(clause) || accompaniedMoves.test(clause) || carriedMoves.test(clause) || seenReturning.test(clause));
 }
 
 /** Outcome check: coverage, order, supported numbers, dialogue only from canon, offered motifs/callbacks, visibility. */
