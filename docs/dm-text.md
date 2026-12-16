@@ -82,6 +82,7 @@ directorio privado: también guarda los datos para reanudar las mesas. Al
 reiniciar con el mismo directorio, siguen funcionando los IDs y tokens de
 jugadores. Si se interrumpe una resolución, se conserva el canon ya escrito
 sin volver a ejecutar las acciones de ese turno.
+Solo un servidor puede usar el directorio a la vez.
 
 ```sh
 pnpm dm replay --log "playtest.jsonl.games/${GAME}.sqlite"

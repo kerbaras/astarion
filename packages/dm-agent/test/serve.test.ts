@@ -122,7 +122,7 @@ test("hosted canon replays from SQLite and the same players can continue after r
   const before = await game.state();
   await firstServer.stop();
 
-  assert.deepEqual(readdirSync(dataDir), [`${game.gameId}.sqlite`]);
+  assert.deepEqual(readdirSync(dataDir).filter((name) => name !== ".host.lock"), [`${game.gameId}.sqlite`]);
   const { stdout } = await promisify(execFile)(process.execPath, [
     new URL("../src/cli.js", import.meta.url).pathname, "replay", "--log", join(dataDir, `${game.gameId}.sqlite`),
   ]);
@@ -138,6 +138,24 @@ test("hosted canon replays from SQLite and the same players can continue after r
   const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 3);
   assert.equal(after.phase, "waiting");
   await restarted.stop();
+});
+
+test("another process cannot restore hosted games while their server owns the data directory", async (t) => {
+  const model: DmModel = { async generate() { throw new Error("Unexpected model call"); } };
+  const first = await setup(t, model);
+  const game = await first.create(2);
+  const second = () => promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+    import { createGameServer } from ${JSON.stringify(new URL("../src/serve.js", import.meta.url).href)};
+    const host = createGameServer({}, {
+      dataDir: process.argv[1], seed: 42, timeoutMs: 2000, hostToken: "test", audit() {},
+    });
+    await new Promise((resolve) => host.server.listen(0, "127.0.0.1", resolve));
+    await host.close();
+  `, first.dataDir]);
+  await assert.rejects(second(), /Hosted data directory is already in use/);
+  assert.equal((await game.state()).phase, "lobby");
+  await first.stop();
+  await second();
 });
 
 test("three seats share actions and incremental narration without sharing player credentials", async (t) => {
