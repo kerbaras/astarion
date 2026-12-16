@@ -12,13 +12,17 @@ const help = "Podés preguntar por tus puntos de vida o maná, tus habilidades y
 
 export function answerQuery(sheet: QuerySheet, question: string): string {
   const text = words(question);
-  const ownStatus = /\b(?:tengo|me quedan?|me resta[n]?|mi[s]?|estoy)\b/.test(text)
+  const wantsCost = /\b(?:costos?|cuesta[n]?|gasta[n]?)\b/.test(text);
+  const ownStatus = /\b(?:tengo|me quedan?|me restan?|como estoy)\b/.test(text)
+    || /\bmis? (?:puntos de )?(?:pv|hp|vida|pm|mp|mana|estado)\b/.test(text)
     || /^(?:pv|hp|vida|pm|mp|mana|estado|pv y pm|vida y mana)$/.test(text);
   const health = /\b(?:pv|hp|vida)\b/.test(text);
   const mana = /\b(?:pm|mp|mana)\b/.test(text);
   const answers: string[] = [];
-  if ((health || mana) && !ownStatus) return "No puedo dar los puntos de vida o maná de otro personaje. Preguntame por los tuyos.";
-  if (ownStatus) {
+  if (!wantsCost && (health || mana) && !ownStatus) {
+    return "No puedo dar los puntos de vida o maná de otro personaje. Preguntame por los tuyos.";
+  }
+  if (!wantsCost && ownStatus) {
     const general = /\b(?:estado|como estoy)\b/.test(text);
     if (health || general) answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
     if (mana || general) answers.push(`Tenés ${sheet.mp} de ${sheet.maxMp} puntos de maná.`);
