@@ -1373,9 +1373,10 @@ function adjudicateIntent(
         const itemId = parsedItem.data;
         if ((hero.inventory.consumables[itemId] ?? 0) <= 0) {
           const target = intent.targetId && intent.targetId !== hero.id ? sheets.get(intent.targetId) : undefined;
-          const standing = target && !target.caido && !target.deathSaves.dead && target.hp > 0
-            ? `; ${target.name} ya está en pie con ${target.hp}/${target.maxHp} PV` : "";
-          const obstacle = `no le queda ${CONSUMABLES[itemId].name} en el morral${standing}`;
+          const prone = target?.conditions.some(({ kind }) => kind === "derribado");
+          const allyState = target && !target.caido && !target.deathSaves.dead && target.hp > 0
+            ? `; ${target.name} ya está ${prone ? "consciente" : "en pie"} con ${target.hp}/${target.maxHp} PV` : "";
+          const obstacle = `no le queda ${CONSUMABLES[itemId].name} en el morral${allyState}`;
           return {
             result: reject(intent, "missing_item", `No te queda ${itemId} en el inventario.`, state, sessionId, obstacle),
           };
