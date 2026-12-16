@@ -1394,6 +1394,52 @@ const torch = {
 const resolvedRule = (log: { read(): readonly CanonEvent[] }, action: string) =>
   log.read().find((entry) => entry.type === "rule_resolved" && entry.payload.action === action);
 
+const refusedOpening = call("improvise", {
+  actorId: "tomas", targetId: "queen", id: "quemar_raices", name: "Quemar raíces", target: "enemy", roll: "none",
+});
+const facingTheQueen = {
+  actions: [{ playerId: "tomas", text: "Intento prender fuego a las raíces." }, { playerId: "beto", text: "Me mantengo alerta." }],
+};
+
+test("a refused improvisation in a shared combat opening is narrated only in-story", async () => {
+  using log = guerrerosAtTheQueen();
+  const model = new Script([
+    refusedOpening, say(""),
+    say("[[tomas]] no logra encender las raíces húmedas. [[beto]] se mantiene alerta."),
+  ]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset)
+    .turn(facingTheQueen, (tool, result) => results.push([tool.name, result.ok]));
+
+  assert.deepEqual(results, [["start_combat", true], ["improvise", false], ["next_turn", true]]);
+  assert.match(narration, /^Tomás no logra encender las raíces húmedas\. Beto se mantiene alerta\. El enfrentamiento estalla:/);
+  assert.doesNotMatch(narration, /maniobra de|no encontrás una oportunidad|podés intentar otra táctica/i);
+});
+
+test("a refused opening improvisation has an in-story fallback when the draft echoes boilerplate", async () => {
+  using log = guerrerosAtTheQueen();
+  const echo = say("maniobra de [[tomas]]: no encontrás una oportunidad para esa maniobra. podés intentar otra táctica. [[beto]] se mantiene alerta.");
+  const model = new Script([refusedOpening, say(""), echo, echo, echo, echo]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn(facingTheQueen);
+
+  assert.match(narration, /^Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/);
+  assert.doesNotMatch(narration, /maniobra de|no encontrás una oportunidad|podés intentar otra táctica/i);
+});
+
+test("a shared combat opening leaves the announcement to the initiative line", async () => {
+  using log = guerrerosAtTheQueen();
+  const scene = "[[tomas]] arroja la antorcha contra la [[queen]]. [[beto]] se mantiene alerta.";
+  const model = new Script([
+    call("improvise", { actorId: "tomas", targetId: "queen", ...torch, range: "lejos" }),
+    say(""), say(`${scene} el enfrentamiento ha comenzado.`), say(scene),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn(facingTheQueen);
+
+  assert.ok(resolvedRule(log, "improvise"));
+  assert.match(narration, /Beto se mantiene alerta\. El enfrentamiento estalla: .+ toma la delantera/);
+  assert.equal(narration.match(/el enfrentamiento (?:ha comenzado|estalla)/gi)?.length, 1, narration);
+});
+
 test("the model acts through act and improvise instead of per-kind action tools", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const model = new Script([call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }), say("golpeás.")]);
