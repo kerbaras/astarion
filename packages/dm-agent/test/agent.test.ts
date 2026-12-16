@@ -320,6 +320,7 @@ test("shared persuasion stalls escalate in fiction and bring the threat into can
   const narratorContext = JSON.parse(narrationInput.text) as { input?: string }[];
   const arrivalCanon = JSON.parse(narratorContext[0].input!);
   assert.equal(arrivalCanon.canon.npcs.find(({ id }: { id: string }) => id === queen.id).locationId, "crossroads");
+  assert.deepEqual(arrivalCanon.canon.exploration.encounterTargets, [{ id: queen.id, name: queen.name }]);
   assert.ok(narratorContext.some(({ input }) => input?.includes("npc_arrived")));
   assert.ok(arrival.includes(queen.name), arrival);
   assert.doesNotMatch(arrival, /sendero.*está despejado|ruido de ramas/iu);

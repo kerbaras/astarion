@@ -581,6 +581,8 @@ export class DmAgent {
     };
     const narrationEntities = () => this.#narrationEntities();
     const explorationAt = (projection: Projection) => explorationContext(this.campaign, projection, this.context.sessionId, d20);
+    const visibleBeat = ({ id, name, entryConditions, exits, failForward, terminal }: NonNullable<ReturnType<typeof findBeat>>) =>
+      ({ id, name, entryConditions, exits, failForward, terminal });
     const beat = this.#beat(state);
     const managed = managedActor
       ? "\nLa mesa anuncia el próximo turno: no digas a quién le toca, no hagas preguntas ni llames next_turn. No narres acciones que todavía no resolvió una herramienta."
@@ -591,7 +593,7 @@ export class DmAgent {
     })}`;
     const turnContext = {
       canon: {
-        beat: beat && { id: beat.id, name: beat.name, entryConditions: beat.entryConditions, exits: beat.exits, failForward: beat.failForward, terminal: beat.terminal },
+        beat: beat && visibleBeat(beat),
         here: world.partyLocationId, exploration: explorationAt(state),
         travel: state.run.travel, map: [...world.locations.values()],
         npcs: [...world.npcs.values()].map(({ secrets: _secrets, ...npc }) => npc),
@@ -821,13 +823,15 @@ export class DmAgent {
         const here = arrival.path.at(-1)!;
         turnContext.canon.npcs = turnContext.canon.npcs.map((npc) =>
           npc.id === arrival.npcId ? { ...npc, locationId: here, appeared: true } : npc);
+        turnContext.canon.exploration = explorationAt(replay([...latest, event]));
         messages[0] = { role: "user", text: JSON.stringify(turnContext) };
         declared.add(arrival.npcId);
         if (arrival.path.length > 1) declared.add(here);
         direction = `Actualización del canon, posterior a las acciones y al borrador: [[${arrival.npcId}]] está ahora en [[${here}]], físicamente a la vista del grupo. Narrá su aparición en ese lugar, no una pista, un rumor ni una elección. No des por iniciado un combate. Evento canónico: ${JSON.stringify(event)}.`;
       } else if (stage === "arrival" && failForward) {
         const event = this.canon.record({ type: "set_scene", sceneId: failForward.id }, this.context, this.ruleset);
-        turnContext.canon.beat = failForward;
+        turnContext.canon.beat = visibleBeat(failForward);
+        turnContext.canon.exploration = explorationAt(replay([...latest, event]));
         messages[0] = { role: "user", text: JSON.stringify(turnContext) };
         stalled = false;
         direction = `Narrá el cambio al hito de salida confirmado, sin inventar cómo actuaron los héroes. Hito: ${JSON.stringify(failForward)}. Evento canónico: ${JSON.stringify(event)}.`;
