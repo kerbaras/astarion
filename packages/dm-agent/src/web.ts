@@ -117,10 +117,16 @@ function webClient() {
       const state = await request<State>("?after=" + cursor + "&afterRoll=" + rollCursor);
       cursor = state.cursor;
       rollCursor = state.rollCursor;
+      const { rollResults } = state;
+      let nextRoll = 0;
       for (const entry of state.narration) {
+        const seq = entry.seq ?? 0;
+        while (nextRoll < rollResults.length && rollResults[nextRoll].seq <= seq) {
+          append("Dados › " + rollResults[nextRoll++].text, "roll");
+        }
         append((entry.kind === "dm" ? "DM › " : "Mesa › ") + entry.text, entry.kind);
       }
-      for (const { text } of state.rollResults) {
+      for (const { text } of rollResults.slice(nextRoll)) {
         append("Dados › " + text, "roll");
       }
       const orderText = state.turnOrder?.text ?? "";

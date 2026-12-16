@@ -311,6 +311,7 @@ test("three seats share actions and incremental narration without sharing player
   ]]);
   assert.deepEqual(resolved.narration, [{
     cursor: 2, turn: 1, kind: "dm", text: "Irma busca huellas, Amira mira al sur y Beto escucha.",
+    seq: resolved.rollCursor,
   }]);
   assert.deepEqual(resolved.submitted, []);
   assert.deepEqual((await game.state(resolved.cursor)).narration, []);
@@ -331,7 +332,7 @@ test("an idle player cannot block an exploration round", async (t) => {
   const resolved = await poll(() => game.state(1), ({ turn }) => turn === 2);
   assert.equal(resolved.deadline, null);
   assert.deepEqual(resolved.eligible, [idle.playerId, active.playerId]);
-  assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando." }]);
+  assert.deepEqual(resolved.narration, [{ cursor: 2, turn: 1, kind: "dm", text: "Beto sigue explorando.", seq: resolved.rollCursor }]);
 });
 
 for (const scenario of [
@@ -870,6 +871,13 @@ test("healing and potions resolve when another hero opens combat first", async (
     "Lena · Poción de vida sobre Lena: 2d4: [4, 3] = 7 + 2 → +9 PV, sin efecto: Lena ya tiene 10/10 PV",
     "Mira · Curar sobre Tomás: 2d6: [3, 2] = 5 + 3 → +8 PV, sin efecto: Tomás ya tiene 14/14 PV",
   ]);
+  const prompt = resolved.narration.at(-1);
+  assert.equal(prompt.text, "¿Qué hacés, Lena?");
+  assert.equal(prompt.seq, resolved.rollCursor);
+  assert.ok(resolved.rollResults.every(({ seq }: { seq: number }) => seq <= prompt.seq));
+  const reloaded = await game.state();
+  assert.deepEqual(reloaded.narration.slice(1), resolved.narration);
+  assert.ok(reloaded.narration[0].seq < resolved.rollResults[0].seq);
   assert.deepEqual((await game.state(resolved.cursor, resolved.rollCursor)).rollResults, []);
 });
 
@@ -1198,6 +1206,7 @@ test("the terminal beat cannot be reached while the Queen lives", async (t) => {
     .map(({ ok }) => ok), [false]);
   assert.deepEqual(next.narration.slice(1).filter(({ kind }: { kind: string }) => kind === "dm"), [{
     cursor: 2, turn: 1, kind: "dm", text: "Irma y Beto no pueden llegar al final de la aventura.",
+    seq: next.rollCursor,
   }]);
 });
 

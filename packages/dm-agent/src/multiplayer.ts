@@ -30,7 +30,7 @@ export class GameError extends Error {
 }
 
 export type Audit = (event: Record<string, unknown>) => void;
-type Entry = { cursor: number; turn: number; kind: "dm" | "table"; playerId?: string; text: string };
+type Entry = { cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string };
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean };
 type Checkpoint = {
   settings: Settings;
@@ -227,7 +227,8 @@ export class MultiplayerGame {
   }
 
   #say(kind: Entry["kind"], text: string, playerId?: string) {
-    const entry = { cursor: this.#entries.length + 1, turn: this.#turn, kind, playerId, text };
+    const seq = this.#store.read().at(-1)?.seq ?? 0;
+    const entry = { cursor: this.#entries.length + 1, turn: this.#turn, seq, kind, playerId, text };
     this.#entries.push(entry);
     this.audit({ event: "narration", gameId: this.id, ...entry });
   }
