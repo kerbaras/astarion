@@ -487,3 +487,17 @@ test("being down explains existing incapacity but doesn't ground a new restraint
   assert.equal(filterCombatProse(`${inability} ${restraint}`, { records: [], combatants: [tomas] }).text, inability);
   assert.equal(filterCombatProse(inability, { records: [], combatants: [{ ...tomas, downed: false }] }).text, "");
 });
+
+test("a rest only covers the recorded hero, duration and recovery", () => {
+  const beto = { id: "beto", name: "Beto" };
+  const outcome = (hpRecovered: number, mpRecovered: number) => event({
+    kind: "rested", restKind: "corto", character: beto, hpRecovered, mpRecovered,
+  } as D20Outcome);
+  const check = (draft: string, records = [outcome(5, 1)]) => filterCombatProse(draft, { records, combatants: [beto] });
+  const rest = "[[beto]] hace un descanso corto";
+  assert.deepEqual([...check(`${rest} y recupera 5 de vida y 1 de energía mágica.`).covered], [0]);
+  assert.deepEqual([...check(`${rest}.`, [outcome(0, 0)]).covered], [0]);
+  assert.equal(check(`${rest} y recupera 6 de vida y 1 de energía mágica.`).text, "");
+  assert.equal(check(`${rest} y recupera 5 de vida.`).text, "");
+  assert.equal(check(`${rest}.`, []).text, "");
+});

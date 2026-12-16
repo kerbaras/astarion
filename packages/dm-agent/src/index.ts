@@ -687,12 +687,14 @@ export class DmAgent {
         const lines = records.map(describeRecord);
         const firstCovered = lines.findIndex((_line, index) => covered?.has(index));
         const anchor = firstCovered < 0 ? lines.length : firstCovered;
-        narration = [
+        const lastCovered = Math.max(-1, ...(covered ?? []));
+        const gapped = lines.some((_line, index) => index > anchor && index < lastCovered && !covered?.has(index));
+        const recap = gapped ? lines : [
           ...lines.slice(0, anchor),
           narration,
           ...lines.slice(anchor).filter((_line, index) => !covered?.has(index + anchor)),
-          telegraphLine(),
-        ].filter(Boolean).join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
+        ];
+        narration = [...recap, telegraphLine()].filter(Boolean).join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
         const obstacle = unresolved && toldRefusal(unresolved, managedHero);
@@ -1118,12 +1120,15 @@ Separá el ambiente sensorial de los efectos mecánicos. Omití cifras, cantidad
         if (narrationOnly && !records.length) return completeTurn("");
         return narrateCombatTurn();
       }
-      if (managedActor && !actionReminder && !narrationOnly && !answersCombatQuestion()) {
+      if (managedActor && !actionReminder && !narrationOnly) {
         const { combat, party } = combatNow();
         const hero = party.find(({ id }) => id === managedActor);
         if (combat.currentActor === managedActor && combat.actionsRemaining > 0 && !hero?.caido) {
           actionReminder = true;
-          messages.push({ role: "user", text: `Todavía quedan acciones para este actor. Movimiento usado: ${combat.movementUsed ? "sí" : "no"}. Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado.` });
+          const reminder = answersCombatQuestion()
+            ? "Si el jugador también declaró una acción de combate, resolvela con herramientas antes de responder. Si solo hizo una pregunta, respondela sin inventar acciones."
+            : "Resolvé la acción solicitada con herramientas antes de narrar; no inventes un resultado.";
+          messages.push({ role: "user", text: `Todavía quedan acciones para este actor. Movimiento usado: ${combat.movementUsed ? "sí" : "no"}. ${reminder}` });
           continue;
         }
       }

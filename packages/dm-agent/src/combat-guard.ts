@@ -77,6 +77,8 @@ const lingeringWounds = /\b(?:sus heridas son graves|la gravedad de sus heridas|
 const newRecovery = /\breciente recuperacion\b/u;
 const casting = /\b(?:canaliz\w*|(?:lanz|conjur)\w* (?:\w+ ){0,3}(?:magia|conjuro|hechizo)|magia .* se disipa)\b/u;
 const healing = /\b(?:san[ao]\w*|cur[ao]\w*|recuper\w*|restaur\w*) (?:\d+ (?:puntos? )?(?:de )?)?(?:vida|salud|hp|pv)\b/u;
+const restAction = /^(?:(\[\[[a-z][a-z0-9_-]*\]\])\s+)?(?:descans(a|as)|(?:hac(e|es)|tom(a|as)) un descanso)(?:\s+(corto|largo))?\b/u;
+const restRecovery = /^(?:(\d+) (?:puntos? )?de |(?:parte de )?(?:su |tu |la )?)?(vida|salud|energia magica)$/u;
 const dodge = /\b(?:esquiv\w*|se pone en guardia|te pones en guardia|se prepara para defenderse)\b/u;
 const conditions: readonly [ConditionId, RegExp][] = [
   ["derribado", /\b(?:derrib\w*|tumb\w*|(?:cae|caes|caen|queda|quedas|quedan) (?:de rodillas|al suelo|en el suelo|boca (?:arriba|abajo)))\b/u],
@@ -103,6 +105,7 @@ const quotedSentenceAndTail = /^(.+[.!?…][»”"'’)\]]+)\s+(\S.*)$/su;
 
 export function filterCombatProse(draft: string, { addressedId, partyTravelers = [], combatants: state = [], records }: CombatNarrationContext) {
   const outcomes = records.map(({ outcome }) => outcome);
+  const rests = outcomes.flatMap((outcome, index) => outcome.kind === "rested" ? [{ outcome, index }] : []);
   const arrivals = outcomes.flatMap((outcome, index) =>
     outcome.kind === "party_moved" ? [{ locationId: outcome.locationId, index }] : []);
   const attacks = outcomes.flatMap((outcome, index): { attack: RecordedAttack; index: number }[] =>
@@ -199,6 +202,30 @@ export function filterCombatProse(draft: string, { addressedId, partyTravelers =
   };
   const keep = (segment: string) => {
     const line = canonical(segment);
+    const rest = restAction.exec(line);
+    if (rest) {
+      const [, subject, restsVerb, makesVerb, takesVerb, kind] = rest;
+      const id = subject?.slice(2, -2) ?? ((restsVerb ?? makesVerb ?? takesVerb)?.endsWith("s") ? addressedId : undefined);
+      const tail = line.slice(rest[0].length).replace(/[.!?…]+$/u, "");
+      const recovery = /^ y recuperas? (.+)$/u.exec(tail);
+      if (tail && !recovery) return false;
+      const claims = new Map<string, number | undefined>();
+      for (const phrase of recovery?.[1].split(" y ") ?? []) {
+        const claim = restRecovery.exec(phrase);
+        if (!claim) return false;
+        const resource = claim[2] === "energia magica" ? "mp" : "hp";
+        if (claims.has(resource)) return false;
+        claims.set(resource, claim[1] === undefined ? undefined : Number(claim[1]));
+      }
+      const matches = (resource: string, recovered: number) => recovered > 0
+        ? claims.has(resource) && (claims.get(resource) === undefined || claims.get(resource) === recovered)
+        : !claims.has(resource);
+      const matched = rests.find(({ outcome, index }) => !covered.has(index) && outcome.character.id === id
+        && (!kind || outcome.restKind === kind) && matches("hp", outcome.hpRecovered) && matches("mp", outcome.mpRecovered));
+      if (!matched) return false;
+      covered.add(matched.index);
+      return true;
+    }
     const movementClaim = line.replace(generalCombatPressure, "").replace(attemptedMovement, "").replace(stepBlocked, "")
       .replace(/\bzona (?:mas )?alejad[ao]\b/gu, "");
     if (zoneLabel.test(line) || deathSave.test(line) || movementDenied.test(line.replace(generalCombatPressure, ""))) return false;

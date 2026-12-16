@@ -1441,10 +1441,26 @@ test("the shared combat opening reports a hero's preceding rest to the narrator 
   assert.match(narration, /Beto hace un descanso corto y recupera 5 de vida y 1 de energía mágica.*El enfrentamiento estalla:/u);
 });
 
+test("the shared opening does not repeat a rest whose recovery the narrator already described", async () => {
+  using log = guerrerosAtTheQueen(5);
+  const brain = new Script([
+    call("rest", { playerId: "beto", restKind: "corto" }),
+    call("start_combat", { participants: ["tomas", "beto", "queen"] }), say(""),
+  ]);
+  const narrator = new Script([say("[[beto]] hace un descanso corto y recupera parte de su vida. [[tomas]] desafía a la soberana.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset).turn({
+    actions: [{ playerId: "beto", text: "Hago un descanso corto." }, { playerId: "tomas", text: "Desafío a la reina." }],
+  });
+  assert.ok(resolvedRule(log, "rest"));
+  assert.match(narration, /Beto hace un descanso corto y recupera parte de su vida\./u);
+  assert.equal(narration.match(/descanso corto/gu)?.length, 1, narration);
+});
+
 test("a combat lookup keeps the brain's guarded answer without handing the transcript to the narrator", async () => {
   using log = queenAtRange();
   const brain = new Script([
     call("look_up", { id: "druids" }),
+    say("los [[druids]] mantienen una actitud neutral hacia el grupo."),
     say("los [[druids]] mantienen una actitud neutral hacia el grupo."),
   ]);
   const narrator = new Script([say("las ramas crujen.")]);
@@ -1455,9 +1471,24 @@ test("a combat lookup keeps the brain's guarded answer without handing the trans
   assert.equal(narrator.prompts.length, 0);
 });
 
+test("a combat lookup does not skip the attack declared alongside the question", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo");
+  const answer = say("los [[druids]] mantienen una actitud neutral hacia el grupo.");
+  const brain = new Script([
+    call("look_up", { id: "druids" }), answer,
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }), answer,
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Qué piensan los druidas del grupo? Ataco a la Reina Druida con mi mandoble." });
+  assert.ok(resolvedRule(log, "attack"));
+  assert.match(narration, /Los Druidas mantienen una actitud neutral hacia el grupo\./u);
+  assert.equal(narrator.prompts.length, 0);
+});
+
 test("an observation question without a combat maneuver keeps the brain's guarded answer", async () => {
   using log = queenAtRange();
-  const brain = new Script([say("estás en [[southern_dungeon]].")]);
+  const brain = new Script([say("estás en [[southern_dungeon]]."), say("estás en [[southern_dungeon]].")]);
   const narrator = new Script([say("las ramas crujen.")]);
   const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
     .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿En qué lugar estoy?" });
@@ -1467,7 +1498,7 @@ test("an observation question without a combat maneuver keeps the brain's guarde
 
 test("a combat question with no valid brain answer does not fall through to generic flavor", async () => {
   using log = queenAtRange();
-  const brain = new Script([call("look_up", { id: "missing" }), say(""), say(""), say(""), say("")]);
+  const brain = new Script([call("look_up", { id: "missing" }), say(""), say(""), say(""), say(""), say("")]);
   const narrator = new Script([say("las ramas crujen.")]);
   const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
     .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿En qué lugar estoy?" });
@@ -1586,6 +1617,28 @@ test("the monster narrator receives automatic attacks and a provider failure pre
   assert.equal(drafts.length, 1);
   assert.equal(drafts[0].match(/Reina Druida ataca a Ana/gu)?.length, 3);
   assert.equal(narration.match(/Reina Druida ataca a Ana/gu)?.length, 3);
+});
+
+test("a monster recap falls back to chronological records when covered actions straddle an omitted attack", async () => {
+  using log = queenAtRange("cerca", "cerca", 44);
+  const brain = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
+    call("improvise", {
+      actorId: "queen", targetId: "ana", id: "zarzas_magicas", name: "Zarzas mágicas",
+      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+    }),
+    call("dodge", { actorId: "queen" }),
+    say("la reina se prepara."),
+  ]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const narrator = new Script([say("[[queen]] retrocede. crujen las ramas. [[queen]] se pone en guardia.")]);
+  Object.assign(brain, { narrator });
+  const narration = await dm.turn({ playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno." });
+  assert.match(JSON.stringify(narrator.prompts[0].messages), /Reina Druida se aleja.*Zarzas mágicas.*Reina Druida se prepara para esquivar/u);
+  assert.match(narration, /Reina Druida se aleja\..*«Zarzas mágicas».*Reina Druida se prepara para esquivar\./u);
+  assert.doesNotMatch(narration, /crujen las ramas/iu);
 });
 
 test("seed 44 T17 keeps a successful check and flavor without stabilizing Tomás", async () => {
