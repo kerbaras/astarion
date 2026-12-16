@@ -323,7 +323,7 @@ test("one hero's travel waits for the table: in-place actions resolve first and 
 
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: held, delivered: [] });
   assert.deepEqual(outcome.beats.map(({ kind, fact }) => [kind, fact]), [
-    ["event", "Bea: Encender el farol (Farol del patio)."],
+    ["event", "Bea logra completar la maniobra: Encender el farol (Farol del patio)."],
     ["rejected", "Ana: rumbo a Sala de cadenas, falta saber si Bea va también."],
   ]);
   assert.equal(outcome.invitation?.question, "¿Van con Ana hacia Sala de cadenas?");
@@ -378,7 +378,10 @@ test("heroes who all say they go travel once together, after the in-place action
   const outcome = buildSceneOutcome({
     events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
   });
-  assert.deepEqual(outcome.beats.map(({ fact }) => fact), ["Ana: Encender el farol (Farol del patio).", "El grupo llega a Sala de cadenas."]);
+  assert.deepEqual(outcome.beats.map(({ fact }) => fact), [
+    "Ana logra completar la maniobra: Encender el farol (Farol del patio).",
+    "El grupo llega a Sala de cadenas.",
+  ]);
 });
 
 test("a companion whose own first step fails does not count as going, and a hero's fallback for a closed route keeps its place", (t) => {
