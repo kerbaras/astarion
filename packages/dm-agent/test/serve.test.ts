@@ -1386,7 +1386,7 @@ test("the hosted seed-44 victory tells the T18 rewards and faction consequence",
   assert.equal(ending.kind, "dm");
   assert.match(ending.text, /portal/i);
   for (const hero of ["Tomás", "Lena", "Mira"]) assert.match(ending.text, new RegExp(`${hero} recibe 25 XP y 1 moneda\\.`, "u"));
-  assert.match(ending.text, /Druidas pasa a tener una actitud hostil hacia el grupo\./u);
+  assert.match(ending.text, /La facción Druidas se vuelve hostil hacia el grupo\./u);
 });
 
 test("a hosted hero with manual rolls answers the DM's roll request with /tirar", async (t) => {

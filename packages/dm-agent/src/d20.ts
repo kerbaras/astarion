@@ -375,7 +375,7 @@ export function describeVictoryOutcomes(log: readonly CanonEvent[], sessionId: s
   const attitudes = { friendly: "amistosa", neutral: "neutral", hostile: "hostil" };
   for (const [id, { name, attitude }] of after.world.factions) {
     if (before.world.factions.get(id)?.attitude !== attitude) {
-      lines.push(`${name} pasa a tener una actitud ${attitudes[attitude]} hacia el grupo.`);
+      lines.push(`La facción ${name} se vuelve ${attitudes[attitude]} hacia el grupo.`);
     }
   }
   return lines;
