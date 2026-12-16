@@ -11,7 +11,7 @@ function privateOrigin(value?: string): string | undefined {
       || url.pathname !== "/" || url.search || url.hash) return;
     const ip = isIP(url.hostname) === 4 ? url.hostname.split(".").map(Number) : [];
     const tailnet = ip.length === 4 && ip[0] === 100 && ip[1] >= 64 && ip[1] <= 127;
-    const serviceName = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(url.hostname);
+    const serviceName = /^[a-z0-9_-]+$/.test(url.hostname);
     if (serviceName || url.hostname === "[::1]" || ip[0] === 127 || tailnet) return url.origin;
   } catch { /* Invalid origin. */ }
 }

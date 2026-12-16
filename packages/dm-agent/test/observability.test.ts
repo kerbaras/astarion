@@ -42,9 +42,13 @@ test("Langfuse is off by default and rejects incomplete or public endpoints", (t
   assert.ok(!warnings.join().includes(env.LANGFUSE_SECRET_KEY));
 });
 
-test("Langfuse accepts a single-label Docker Compose hostname", () => {
-  const tracer = configureLangfuse({ ...env, LANGFUSE_HOST: "http://web:3000" }, (warning) => assert.fail(warning));
-  assert.ok(tracer);
+test("Langfuse accepts single-label Docker Compose hostnames", () => {
+  for (const hostname of ["web", "langfuse_web", "2langfuse", "langfuse-web"]) {
+    const tracer = configureLangfuse(
+      { ...env, LANGFUSE_HOST: `http://${hostname}:3000` }, (warning) => assert.fail(warning),
+    );
+    assert.ok(tracer, hostname);
+  }
 });
 
 test("Langfuse exports the turn, model iterations and tool span without changing replay", { timeout: 5000 }, async (t) => {
