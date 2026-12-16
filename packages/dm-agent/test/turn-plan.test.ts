@@ -751,6 +751,9 @@ test("Defend makes the next enemy attack roll with Desventaja, and a non-engine 
   assert.equal(strikes[0].payload.args.targetId, hero);
   assert.equal((strikes[0].payload.outcome as { attack: { roll: { mode: string } } }).attack.roll.mode, "desventaja");
   assert.notEqual(combat()?.actor, lighter, "the turn passes after the hero spends their action");
+  const helper = combat()!.actor!;
+  play(helper, { kind: "help", helpedPlayerId: helper === "ana" ? "bea" : "ana", participation: "Cubro su flanco" });
+  assert.notEqual(combat()?.actor, helper, "Help spends the turn too");
 });
 
 test("an action taken in exploration does not cost the hero their first combat turn", (t) => {

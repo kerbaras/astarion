@@ -465,8 +465,9 @@ export function executeTurnPlan(
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
   const turnStart = store.read()
     .filter((event) => event.type === "turn_started" && event.payload.actor === turnActor).at(-1)?.seq ?? Infinity;
-  const handOff = results.some((r) => r.actor === turnActor && r.spentAction && r.status === "applied"
-    && r.eventSeqs.some((seq) => seq > turnStart)) ? turnActor : undefined;
+  // Only a plan made during this combat turn spends it; exploration plans and plans replayed after initiative wrapped do not.
+  const handOff = plan.sequence >= turnStart
+    && results.some((r) => r.actor === turnActor && r.spentAction && r.status === "applied") ? turnActor : undefined;
   const enemyTurns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff });
   combatSeqs.push(...enemyTurns.map(({ seq }) => seq));
   return { plan, results, committedSeqs, combatSeqs };
