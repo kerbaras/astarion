@@ -838,7 +838,9 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
           break;
         }
         if (reply.calls?.length) continue;
-        const checked = checkNarration(combatNarratorProse(reply.text ?? "", Boolean(addressedHeroId)), true);
+        const text = reply.text ?? "";
+        if (!text.trim()) return completeTurn(fallback);
+        const checked = checkNarration(combatNarratorProse(text, Boolean(addressedHeroId)), true);
         if (checked.text !== undefined || checked.removed) {
           return completeTurn([fallback, checked.text].filter(Boolean).join(" "), checked, true);
         }

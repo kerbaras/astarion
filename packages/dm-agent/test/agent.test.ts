@@ -1605,6 +1605,18 @@ test("seed 42 T6 tells the recorded Embestida hit and knockdown once", async () 
   assert.equal(narration, "Usás «Embestida» contra Reina Druida y le causás 10 puntos de daño. Reina Druida cae al suelo. El eco resuena entre las raíces.");
 });
 
+test("empty combat atmosphere keeps the recorded outcome without retrying", async () => {
+  using log = queenAtRange();
+  const brain = new Script([call("dodge", { actorId: "ana" }), say("")]);
+  const narrator = new Script([say(" "), say("el aire huele a musgo.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Me pongo en guardia." });
+
+  assert.ok(resolvedRule(log, "dodge"));
+  assert.equal(narrator.prompts.length, 1);
+  assert.equal(narration, "Te preparás para esquivar.");
+});
+
 test("the combat narrator sees the Queen's settled retreat and improvised attack, not the brain's draft", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
