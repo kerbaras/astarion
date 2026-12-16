@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { projectScene, propose, replay, resumeRule, startRun } from "../src/index.js";
+import { projectScene, propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { Command, NpcDialogueCommand, SceneCommand } from "../src/index.js";
+import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 
@@ -193,6 +194,98 @@ test("cancelling an answered roll cannot be used to fish for new dice", (t) => {
   assert.equal(scene().clocks.get("alarm")?.progress, 1);
   assert.throws(() => check(), /unchanged/);
   assert.equal(log.project().nextDrawIndex, 0);
+});
+
+function legalityFixture(attackRange?: "cerca") {
+  const log = new SqliteCanonLog(":memory:", d20Ruleset);
+  log.initialize(kit(), 12, context);
+  const record = (command: Record<string, unknown>) => log.record(command as Command, context);
+  record({ type: "enter_scene", sceneId: "yard", cause });
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "mago",
+    stats: { FUE: 3, INT: 2, VIT: 1, AGI: 0, PER: -1 },
+    trainedSkills: ["medicina", "sigilo", "percibir"], startingWeapon: "baston",
+    consumables: { pocion_vida: 0, pocion_mana: 1 },
+  }, rngDice(() => 1));
+  assert.equal(created.kind, "character_created");
+  const hero = { ...created.character, zone: "cerca", mp: 0 };
+  const monster = createMonster("E", { id: "guard", name: "Guard", zone: "cerca", attackRange });
+  record({ type: "set_sheet", playerId: "ana", sheet: hero });
+  record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "guard", agi: monster.agi, isPlayer: false, monster },
+  ] } });
+  return { log, record, hero, monster };
+}
+
+test("redesign action authorization uses canonical ownership, cost and range before dice", () => {
+  const { log, record, hero } = legalityFixture();
+  try {
+    record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] });
+    record({ type: "next_turn" });
+    const before = log.project();
+    const request = (action: string, args: object) => record({ type: "resolve_rule", action, args, manual: ["ana"] });
+    assert.throws(() => request("stunt", { actorId: "ana", targetId: "guard", source: { kind: "skill", id: hero.jobSkills[0] } }), /Not enough MP/);
+    assert.throws(() => request("stunt", { actorId: "ana", targetId: "ana", source: { kind: "skill", id: "curar" } }), /source/i);
+    assert.throws(() => request("stunt", { actorId: "ana", targetId: "ana", source: { kind: "item", id: "pocion_vida" } }), /no 'pocion_vida' left/);
+    assert.throws(() => request("act", { actorId: "ana", targetId: "guard", presetId: "atacar" }), /out of range/);
+    assert.throws(() => request("act", { actorId: "ana", targetId: "guard", presetId: "atacar", ranged: true }), /ranged/);
+    assert.throws(() => request("improvise", {}), /stunt/);
+    assert.throws(() => request("check", { kind: "improvise" }), /override/);
+    assert.equal(log.project().seq, before.seq);
+    assert.equal(log.project().nextDrawIndex, before.nextDrawIndex);
+    assert.equal(log.project().rolls.size, 0);
+    record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "guard" });
+    const roll = request("act", { actorId: "ana", targetId: "guard", presetId: "atacar" });
+    assert.equal(roll.type, "roll_requested");
+    record({ type: "answer_roll", rollId: roll.payload.rollId, answer: { faces: [1] } });
+    record({ type: "resolve_rule", action: "act", args: roll.payload.pending.args, manual: ["ana"], rolls: [roll.payload.rollId] });
+    assert.throws(() => request("stunt", { actorId: "ana", targetId: "guard", source: { kind: "weapon", id: "baston" } }), /No combat actions/);
+    assert.equal(replay(log.read(), "pinned").rolls.get(roll.payload.rollId)?.status, "consumed");
+  } finally { log.close(); }
+});
+
+test("monster attacks use recorded stat-block range, not a proposed exemption", () => {
+  for (const attackRange of [undefined, "cerca"] as const) {
+    const { log, record } = legalityFixture(attackRange);
+    try {
+      record({ type: "start_combat", order: [{ id: "guard", initiative: 12 }, { id: "ana", initiative: 10 }] });
+      record({ type: "next_turn" });
+      const attack = () => record({ type: "resolve_rule", action: "stunt",
+        args: { actorId: "guard", targetId: "ana", source: { kind: "monster", id: "guard" } } });
+      if (attackRange) assert.equal(attack().type, "rule_resolved");
+      else assert.throws(attack, /out of range/);
+    } finally { log.close(); }
+  }
+});
+
+test("movement is local to one actor or explicit route travel, and Feature stunts use reachable authored transitions", () => {
+  const { log, record, hero } = legalityFixture();
+  try {
+    record({ type: "set_sheet", playerId: "bea", sheet: { ...hero, id: "bea", name: "Bea" } });
+    const move = { type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step" };
+    const stunt = { type: "stunt", sceneId: "yard", cause, actorId: "ana", source: { kind: "feature", id: "door" }, transitionId: "force" };
+    const potion = { type: "resolve_rule", action: "stunt", args: { actorId: "ana", targetId: "ana",
+      source: { kind: "item", id: "pocion_mana" } } };
+    assert.equal(record(potion).type, "rule_resolved");
+    assert.throws(() => record(potion), /no 'pocion_mana' left/);
+    assert.throws(() => record(stunt), /out of range/);
+    record({ ...move, targetZone: "cuerpo_a_cuerpo" });
+    const view = projectScene(log.project(), context.sessionId)!;
+    assert.equal(view.id, "yard");
+    assert.deepEqual([...view.positions], [["ana", "cuerpo_a_cuerpo"]]);
+    assert.equal(log.project().world.partyLocationId, null);
+    assert.equal(record(stunt).type, "feature_transitioned");
+    assert.equal(projectScene(log.project(), context.sessionId)!.features.get("door")?.state, "forced");
+    assert.throws(() => record(stunt), /forced/);
+    record({ type: "enter_scene", sceneId: "inside", routeId: "search", cause });
+    const travel = { type: "travel", sceneId: "inside", cause, routeId: "back" };
+    assert.throws(() => record({ ...travel, actorIds: ["ana"] }), /whole party/);
+    record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }] });
+    assert.throws(() => record({ ...travel, actorIds: ["ana", "bea"] }), /during combat/);
+    record({ type: "end_combat", reason: "ended" });
+    record({ ...travel, actorIds: ["ana", "bea"] });
+    assert.equal(projectScene(replay(log.read(), "pinned"), context.sessionId)?.id, "yard");
+  } finally { log.close(); }
 });
 
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {

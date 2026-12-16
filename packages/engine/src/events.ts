@@ -4,6 +4,7 @@ import {
 import { z } from "zod";
 import { rollAnswerSchema, rollRequestSchema } from "./dice.js";
 import { drawSchema, seedSchema } from "./rng.js";
+import { zoneIdSchema } from "./rulesets/d20/schemas.js";
 import {
   endCombatSchema, joinCombatSchema, leaveCombatSchema, nextTurnSchema, startCombatSchema, turnStartedSchema,
 } from "./turns.js";
@@ -105,6 +106,14 @@ const recipients = z.array(idSchema).min(1).refine((ids) => new Set(ids).size ==
 const enterScene = z.strictObject({ ...sceneScope, routeId: idSchema.optional() });
 const exitScene = z.strictObject(sceneScope);
 const transitionFeature = z.strictObject({ ...sceneScope, featureId: idSchema, transitionId: idSchema });
+const localMoveFields = { ...sceneScope, actorId: idSchema };
+const stepLocal = z.strictObject({ ...localMoveFields, action: z.literal("step"), targetZone: zoneIdSchema, targetId: idSchema.optional() });
+const standLocal = z.strictObject({ ...localMoveFields, action: z.literal("stand_up") });
+const localMove = z.discriminatedUnion("action", [stepLocal, standLocal]);
+const travel = z.strictObject({ ...sceneScope, routeId: idSchema, actorIds: recipients });
+const stuntFeature = z.strictObject({
+  ...sceneScope, actorId: idSchema, source: z.strictObject({ kind: z.literal("feature"), id: idSchema }), transitionId: idSchema,
+});
 const revealClue = z.strictObject({
   ...sceneScope, clueId: idSchema, method: z.enum(["inspect", "trigger", "ask"]), sourceId: idSchema, recipients,
 });
@@ -129,6 +138,11 @@ const resolveStakesCheck = z.strictObject({
 });
 
 export const sceneCommandSchema = z.discriminatedUnion("type", [
+  z.discriminatedUnion("action", [
+    stepLocal.extend({ type: z.literal("move_local") }), standLocal.extend({ type: z.literal("move_local") }),
+  ]),
+  travel.extend({ type: z.literal("travel") }),
+  stuntFeature.extend({ type: z.literal("stunt") }),
   enterScene.extend({ type: z.literal("enter_scene") }),
   exitScene.extend({ type: z.literal("exit_scene") }),
   transitionFeature.extend({ type: z.literal("transition_feature") }),
@@ -217,7 +231,9 @@ export const eventSchemaV1 = z.discriminatedUnion("type", [
 export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("scene_entered"), payload: enterScene }),
   z.strictObject({ ...envelope, type: z.literal("scene_exited"), payload: exitScene }),
-  z.strictObject({ ...envelope, type: z.literal("feature_transitioned"), payload: transitionFeature }),
+  z.strictObject({ ...envelope, type: z.literal("feature_transitioned"), payload: transitionFeature.extend({ actorId: idSchema.optional() }) }),
+  z.strictObject({ ...envelope, type: z.literal("local_moved"), payload: localMove }),
+  z.strictObject({ ...envelope, type: z.literal("scene_traveled"), payload: travel }),
   z.strictObject({ ...envelope, type: z.literal("clue_revealed"), payload: revealClue }),
   z.strictObject({ ...envelope, type: z.literal("npc_disposition_changed"), payload: changeNpcDisposition }),
   z.strictObject({

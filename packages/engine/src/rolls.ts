@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { authorizeRule } from "./action-legality.js";
 import { rollRequestSchema } from "./dice.js";
 import type { Dice, RollRequest, RolledDice } from "./dice.js";
 import type { RuleRequest } from "./events.js";
@@ -50,6 +51,7 @@ export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rul
     throw new Error("No matching ruleset is configured");
   }
   const answered = answeredRolls(state, rule);
+  const { action, args } = authorizeRule(state, sessionId, rule);
   const manual = new Set(rule.manual ?? []);
   const rng: Draw[] = [];
   let used = 0;
@@ -74,7 +76,7 @@ export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rul
   let outcome: JsonValue;
   try {
     outcome = isFleeRule(state, rule.action) ? resolveFlee(state, sessionId, rule, dice)
-      : ruleset.resolve({ action: rule.action, args: rule.args }, dice, rule.revision ?? 0);
+      : ruleset.resolve({ action, args }, dice, rule.revision ?? 0);
   } catch (error) {
     if (error instanceof RollNeeded) return { kind: "roll_needed", request: error.request };
     throw error;

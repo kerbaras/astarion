@@ -259,6 +259,7 @@ export function createMonster(
     traits?: string[];
     telegraphedSpecial?: string | null;
     zone?: MonsterSheet["zone"];
+    attackRange?: MonsterSheet["attackRange"];
   },
 ): MonsterSheet {
   const spec = MONSTER_RANKS[rank];
@@ -281,6 +282,7 @@ export function createMonster(
     attackBonus,
     damageDice,
     damageBonus,
+    ...(options.attackRange && { attackRange: options.attackRange }),
     actionsPerRound,
     xp: spec.xp,
     traits: (options.traits ?? []).slice(0, 2),

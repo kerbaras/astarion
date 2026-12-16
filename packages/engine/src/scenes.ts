@@ -1,5 +1,7 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { applyLocalMove, authorizeFeatureStunt } from "./action-legality.js";
+import type { ActionState } from "./action-legality.js";
 import type { SceneEvent, EventV2, NpcDialogueCommand } from "./events.js";
 import { initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
@@ -37,6 +39,7 @@ export type SceneWorld = {
   complications: Map<string, Kit["complications"][number]>;
   visits: Map<string, Visit[]>;
   checkHelp: Map<number, Extract<EventV2, { type: "check_help_declared" }> & { visitSeq: number; targetState: string }>;
+  actions: Map<string, ActionState>;
 };
 
 export function initialStateV2(event: KitRun): Projection {
@@ -65,6 +68,7 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
     complications: new Map(kit.complications.map((complication) => [complication.id, complication])),
     visits: new Map(),
     checkHelp: new Map(),
+    actions: new Map(),
   };
 }
 
@@ -97,6 +101,7 @@ export function projectScene(state: Projection, sessionId: string) {
       return local.length ? [[definition.id, { fact: definition.fact, discoveries: local }] as const] : [];
     })),
     reachableExits: reachableExits(world, visits, scene.definition.id),
+    positions: new Map(world.actions.get(sessionId)?.positions),
   };
 }
 
@@ -172,37 +177,54 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
     throw new Error(`Scene ${sceneId} is not the active scene for session ${sessionId}`);
   }
   switch (event.type) {
+    case "scene_traveled":
     case "scene_entered": {
       const { routeId } = event.payload;
+      let destinationId = sceneId;
+      if (event.type === "scene_traveled") {
+        if (session.combat) throw new Error("Cannot travel during combat");
+        const { actorIds } = event.payload;
+        if (actorIds.length !== state.party.size || actorIds.some((id) => !state.party.has(id))) {
+          throw new Error("Travel requires explicit participation by the whole party");
+        }
+        const route = reachableExits(world, visits, sceneId).find(({ id, method }) => id === routeId && method === "travel");
+        if (!route) throw new Error(`Route ${routeId} is not a reachable travel exit from ${sceneId}`);
+        destinationId = route.to;
+      }
       if (!last) {
         if (sceneId !== world.topology.entrySceneId || routeId !== undefined) {
           throw new Error(`Session must start at entry scene ${world.topology.entrySceneId}`);
         }
       } else if (routeId !== undefined) {
-        if (!reachableExits(world, visits, last.sceneId).some((route) => route.id === routeId && route.to === sceneId)) {
-          throw new Error(`Route ${routeId} is not a reachable exit from ${last.sceneId} to ${sceneId}`);
+        if (!reachableExits(world, visits, last.sceneId).some((route) => route.id === routeId && route.to === destinationId)) {
+          throw new Error(`Route ${routeId} is not a reachable exit from ${last.sceneId} to ${destinationId}`);
         }
       } else if (last.sceneId !== sceneId || !last.exited) {
         throw new Error("Scene entry requires a reachable exit or re-entry into the last exited scene");
       }
       if (last && !last.exited) last.exited = provenance;
-      visits.push({ sceneId, ...(routeId !== undefined && { routeId }), entered: provenance });
+      visits.push({ sceneId: destinationId, ...(routeId !== undefined && { routeId }), entered: provenance });
       world.visits.set(sessionId, visits);
-      session.sceneId = sceneId;
+      if (last?.sceneId !== destinationId) world.actions.delete(sessionId);
+      session.sceneId = destinationId;
       break;
     }
+    case "local_moved":
+      applyLocalMove(state, event);
+      break;
     case "scene_exited":
       last!.exited = provenance;
       session.sceneId = null;
       break;
     case "feature_transitioned": {
-      const { featureId, transitionId } = event.payload;
+      const { featureId, transitionId, actorId } = event.payload;
       const feature = scene.features.get(featureId);
       const transition = feature?.transitions?.find(({ id }) => id === transitionId);
       if (!feature || !transition) throw new Error(`Unknown transition ${transitionId} for Feature ${featureId}`);
       if (feature.state !== transition.from) {
         throw new Error(`Cannot apply transition ${transitionId} from Feature state ${feature.state}`);
       }
+      if (actorId !== undefined) authorizeFeatureStunt(state, sessionId, actorId, feature.zone);
       feature.state = transition.to;
       feature.changedBy = provenance;
       break;
