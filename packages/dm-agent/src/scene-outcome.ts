@@ -177,8 +177,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const reached = carry
         ? carry.arrival(target.name, together)
         : `El grupo llega a ${target.name}${together ? ` ${together}` : ""}`;
-      const behind = then && event.type === "scene_traveled" ? leftBehind(then, sessionId, event.payload.sceneId) : undefined;
-      const arrival = behind ? `${sentence(reached)} ${behind}` : reached;
+      const traveled = then && event.type === "scene_traveled";
+      const behind = traveled ? leftBehind(then, sessionId, event.payload.sceneId, "queda", "quedan") : undefined;
+      const found = traveled && route
+        ? leftBehind(stateAt(state, events, event.seq - 1), sessionId, route.to, "sigue", "siguen")
+        : undefined;
+      const arrival = [reached, behind, found].filter(Boolean).map((part) => sentence(part!)).join(" ");
       const requiredText = carry
         ? `${carry.clause}${together ? ` ${together}` : ""}`
         : together;
@@ -322,8 +326,8 @@ function stateAt(state: Projection, events: readonly CanonEvent[] | undefined, s
   return replay(events.filter((event) => event.seq <= seq));
 }
 
-/** Who a retreat left in the scene the table just departed, from the projection right after the travel. */
-function leftBehind(state: Projection, sessionId: string, sceneId: string) {
+/** Who a retreat left behind in a scene, as one clause: "Ivo queda inconsciente en la Cámara del Portal". */
+function leftBehind(state: Projection, sessionId: string, sceneId: string, verb: string, plural: string) {
   const nameOf = names(state, sessionId);
   const left = [...state.sessions.get(sessionId)?.leftBehind ?? []].filter(([, at]) => at === sceneId).map(([id]) => id);
   const scene = state.sceneWorld?.scenes.get(sceneId)?.definition.name;
@@ -333,7 +337,7 @@ function leftBehind(state: Projection, sessionId: string, sceneId: string) {
     return (typeof sheet?.hp === "number" && sheet.hp <= 0) || Boolean(sheet?.caido);
   });
   const condition = downed ? ` ${left.length > 1 ? "inconscientes" : "inconsciente"}` : "";
-  return `${listed(left.map(nameOf))} ${left.length > 1 ? "quedan" : "queda"}${condition} en ${scene}`;
+  return `${listed(left.map(nameOf))} ${left.length > 1 ? plural : verb}${condition} en ${scene}`;
 }
 
 function partyCarry(state: Projection, sessionId: string, travelers?: readonly string[]) {

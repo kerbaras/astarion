@@ -1467,19 +1467,16 @@ function adjudicateIntent(
 type Adjudication = ReturnType<typeof adjudicateIntent>;
 
 /**
- * The Huir that took the last hero out ends the fight. When every hero, carried allies included, escaped to the same
- * place, the whole party arrives there together; otherwise the table would still stand in the room it just escaped.
- * A party split across exits stays put; one that left a fallen hero behind moves once the fight ends.
+ * The Huir that took the last hero out ends the fight, and the heroes who escaped, carried allies included, arrive
+ * where they fled; otherwise the table would still stand in the room it just escaped. Anyone who did not get out
+ * stays behind there. A party split across exits stays put.
  */
 function followRetreat(
   event: CanonEvent, intentId: string, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
 ): CanonEvent | undefined {
   if (event.type !== "combat_fled") return undefined;
-  const { actorId, position } = event.payload.outcome as FleeOutcome;
-  const state = read();
-  const escapes = state.sessions.get(sessionId)?.escapePositions;
-  if (![...state.party.keys()].every((id) => escapes?.get(id)?.destinationId === position.destinationId)) return undefined;
-  const travel = retreatTravel(state, sessionId, actorId);
+  const { actorId } = event.payload.outcome as FleeOutcome;
+  const travel = retreatTravel(read(), sessionId, actorId);
   return travel && recordIdempotent(travel, intentId, "retreat-travel");
 }
 

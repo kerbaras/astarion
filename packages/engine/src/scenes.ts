@@ -194,13 +194,13 @@ export function clueProp(world: SceneWorld, sessionId: string, sceneId: string, 
   };
 }
 
-/** Engine-side scene view. Audience filtering and adjudication of each exit's method belong to callers. */
 /** The party members with the table: everyone but the heroes a retreat left behind in another scene. */
 export function presentHeroes(state: Projection, sessionId: string): string[] {
   const left = state.sessions.get(sessionId)?.leftBehind;
   return [...state.party.keys()].filter((id) => !left?.has(id));
 }
 
+/** Engine-side scene view. Audience filtering and adjudication of each exit's method belong to callers. */
 export function projectScene(state: Projection, sessionId: string) {
   const world = state.sceneWorld;
   const sceneId = state.sessions.get(sessionId)?.sceneId;

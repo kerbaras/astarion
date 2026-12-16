@@ -1968,6 +1968,9 @@ test("a partial Huir retreat takes the escaped heroes out, leaves the fallen beh
   assert.equal(back.results[0].status, "applied", JSON.stringify(back.results[0].rejection));
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
   assert.deepEqual(buildPlanContext(state(), store.read(), ctx.sessionId, []).party.map(({ leftIn }) => leftIn), [null, null, null]);
+  const reunion = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: back, delivered: [] });
+  assert.ok(reunion.beats.some(({ fact }) => fact.includes(`${leftName} sigue inconsciente en Patio de la compuerta`)),
+    JSON.stringify(reunion.beats.map(({ fact }) => fact)));
   const out = play(carrier, { kind: "travel", routeId: "enter_travel" }, "Salimos todos");
   assert.equal(out.results[0].status, "applied", JSON.stringify(out.results[0].rejection));
   const onward = play(carrier, { kind: "travel", routeId: "walk" }, "Seguimos hasta el final");
@@ -1976,6 +1979,26 @@ test("a partial Huir retreat takes the escaped heroes out, leaves the fallen beh
     ["back", [carrier, carryId].sort()], ["enter_travel", ["ana", "bea", "cai"]], ["walk", ["ana", "bea", "cai"]],
   ]);
   assert.equal(projectScene(state(), ctx.sessionId)?.terminal, true, "the reunited party can still reach the ending");
+});
+
+test("the last hero standing carries one ally out by Huir and leaves a hero who fell before the fight in the room", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: "lejos" } }, ctx);
+  }
+  store.record({ type: "set_sheet", playerId: "cai", sheet: { ...makeSheet("cai", "Caro"), zone: "lejos", hp: 0, caido: true } }, ctx);
+  play("bea", { kind: "attack", targetId: "guard" });
+  const carrier = combat()!.actor!;
+  const { carryId } = downedBeside(store, ctx, state, carrier);
+  const fled = play(carrier, { kind: "flee", exitId: "enter_travel", carryId }, "Cargo a mi aliada y huyo");
+  assert.equal(fled.results[0].status, "applied", JSON.stringify(fled.results[0].rejection));
+  assert.ok(store.read().some(({ type }) => type === "combat_fled"));
+  const travels = store.read().filter((event): event is Extract<CanonEvent, { type: "scene_traveled" }> =>
+    event.type === "scene_traveled").map(({ payload }) => [payload.routeId, [...payload.actorIds].sort()]);
+  assert.deepEqual(travels, [["enter_travel", [carrier, carryId].sort()]]);
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  assert.deepEqual(buildPlanContext(state(), store.read(), ctx.sessionId, []).party.find(({ id }) => id === "cai")?.leftIn,
+    "Patio de la compuerta");
 });
 
 test("the spotlight only goes to heroes standing in the scene", (t) => {
