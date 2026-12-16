@@ -198,7 +198,7 @@ test("the Brain sees the ordered stream and returns a beat decision with known m
   const events = store.read();
   const inputs = [
     { id: "m1", seat: "ana", text: "Quiero entrar." },
-    { id: "m2", seat: "bea", text: "¿Por dónde?" },
+    { id: "m2", seat: "bea", text: "En el próximo momento reviso el farol." },
     { id: "m3", seat: "ana", text: "Por esa puerta." },
   ];
   const options = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs };
@@ -219,7 +219,10 @@ test("the Brain sees the ordered stream and returns a beat decision with known m
       return { calls: [{ id: "advance", name: "submit_turn_plan", args: {
         decision: "advance", intents: [],
         consumedInputIds: ++attempts === 1 ? ["not-received"] : ["m1", "m3"],
-        clarification: { seat: "ana", question: "¿Por cuál puerta?", readings: ["La de hierro", "La de madera"] },
+        clarification: { seat: "ana", question: "¿A qué te acercás?", options: [
+          { label: "A la puerta", intent: { id: "door", actor: "ana", kind: "move_local", span: "Por esa puerta.", targetId: "door" } },
+          { label: "Al farol", intent: { id: "lantern", actor: "ana", kind: "move_local", span: "Por esa puerta.", targetId: "lantern" } },
+        ] },
       } }] };
     },
   }, { ...options, mustAdvance: true });

@@ -1148,18 +1148,24 @@ test("hosted runtime 2 groups multiple messages in order and leaves unchosen and
 test("an explicit empty selection defers actions and clarifications without losing buffered replies", async (t) => {
   const originalText = "Le pregunto por la reja.";
   const question = "¿A quién le preguntás?";
-  const readings = ["A Ilse", "Al Sereno"];
-  const deferredQuestion = "¿Qué farol encendés?";
+  const options = [
+    { label: "A Ilse", intent: { id: "o1", kind: "talk", actor: "hero_1", span: originalText, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" } },
+    { label: "Al Sereno", intent: { id: "o2", kind: "talk", actor: "hero_1", span: originalText, npcId: "guard", dialogueKind: "agenda" } },
+  ];
+  const deferredQuestion = "¿Qué hacés con el farol?";
   let triedAdvance = false;
   const table = hostedBeats(t, ({ inputs }) => {
-    if (inputs[0].id === "m1") return { intents: [], clarification: { seat: "hero_1", question, readings } };
+    if (inputs[0].id === "m1") return { intents: [], clarification: { seat: "hero_1", question, options } };
     if (inputs.some(({ id }) => id === "m5")) return { intents: [] };
     const decision = triedAdvance ? "wait" : "advance";
     triedAdvance = true;
     return {
       decision, consumedInputIds: [],
       intents: [{ id: "light", kind: "interact", actor: "hero_2", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }],
-      clarification: { seat: "hero_2", question: deferredQuestion, readings: ["El de hierro", "El de madera"] },
+      clarification: { seat: "hero_2", question: deferredQuestion, options: [
+        { label: "Lo enciendo", intent: { id: "o1", kind: "interact", actor: "hero_2", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" } },
+        { label: "Me acerco", intent: { id: "o2", kind: "move_local", actor: "hero_2", span: "Enciendo el farol", targetId: "lantern" } },
+      ] },
     };
   }, 2, 400);
   const ana = table.join("Ana");

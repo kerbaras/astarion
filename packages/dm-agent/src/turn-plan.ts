@@ -922,8 +922,8 @@ export async function planTurn(
         sequence: context.sequence,
         inputs: [...params.inputs],
         intents: parsed.data.intents,
-        decision: parsed.data.decision,
-        consumedInputIds: parsed.data.consumedInputIds,
+        ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),
+        ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
       });
     }
