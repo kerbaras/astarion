@@ -1,4 +1,4 @@
-import { dealStruck, inspirationBalance, isCheckSuccessTransition, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, inspirationBalance, isCheckSuccessTransition, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -16,6 +16,7 @@ export const TURN_PLAN_KINDS = [
   "travel",
   "check",
   "talk",
+  "handoff",
   "help",
   "flee",
   "interact",
@@ -51,7 +52,7 @@ export type RejectionCode = (typeof REJECTION_CODES)[number];
 
 const zoneSchema = z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]);
 const statSchema = z.enum(["FUE", "AGI", "PER", "VIT", "INT"]);
-const dialogueKindSchema = z.enum(["answer", "agenda", "fear", "refusal_boundary", "refusal_gated", "refusal_unknown", "offer", "deal", "acknowledge", "escort", "part", "threat", "plea", "banter", "farewell"]);
+const dialogueKindSchema = z.enum(["answer", "identity", "known", "agenda", "fear", "refusal_boundary", "refusal_gated", "refusal_unknown", "offer", "deal", "acknowledge", "escort", "part", "threat", "plea", "banter", "farewell"]);
 
 export const stuntSourceSchema = z.strictObject({
   kind: z.enum(["skill", "item", "feature"]),
@@ -83,7 +84,10 @@ export const turnPlanIntentSchema = z.strictObject({
   helpedPlayerId: idSchema.optional(),
   npcId: idSchema.optional(),
   dialogueKind: dialogueKindSchema.optional(),
+  answerId: idSchema.optional(),
   clueId: idSchema.optional(),
+  fromId: idSchema.optional(),
+  openProp: z.literal(true).optional(),
   offerId: idSchema.optional(),
   escort: z.literal(true).optional(),
   routeId: idSchema.optional(),
@@ -230,8 +234,10 @@ Reglas estrictas:
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
   - Un saludo de despedida o un agradecimiento al salir ("Gracias, Nerea") es "farewell", separado de travel y antes de salir. No es una petición, una prueba ni "part", que cambia una escolta.
-  - Preguntas y entregas: "answer" con clueId para una pista que responde la pregunta o cumple una entrega/revelación prometida (p. ej. abrir una carta tras una escolta) y tiene gate abierto; "refusal_gated" con clueId si esa pista tiene gate cerrado; "agenda" si pregunta por want, "fear" si pregunta por fear, "refusal_boundary" si lo pedido cruza boundary y "refusal_unknown" si no hay respuesta en canon. "banter" es charla sin una pregunta concreta. No inventes una pista ni uses otra pista o el boundary para esquivar la pregunta.
-  - Negociación: "offer" con offerId solo si los términos responden a lo que el jugador plantea (pide ayuda, paso o algo que el PNJ controla, ofrece sus propios términos antes de pelear, o falta entregar algo que el trato exige en el acto). "deal" con offerId solo si acepta explícitamente y cumple lo que debe entregar o mostrar en el acto; para un compromiso futuro (p. ej. escoltar al PNJ) alcanza con comprometerse. Si offers[].status es "struck", ese trato sigue vigente: usá "acknowledge" con offerId si preguntan por el trato, por lo pactado o vuelven a aceptar; nunca lo vuelvas a ofrecer, sellar o condicionar. "proposed" significa que se propuso pero aún no se selló.
+  - Preguntas: "identity" si le preguntan su nombre; "known" con answerId de answers si pregunta por ese tema (p. ej. detalles prácticos de sus términos o del lugar que custodia); "answer" con clueId para una pista pertinente con gate abierto, "refusal_gated" con clueId si su gate está cerrado, "agenda" si pregunta por want, "fear" si pregunta por fear y "refusal_boundary" si cruza boundary. "refusal_unknown" es el último recurso cuando ninguna de esas respuestas encaja. "banter" es charla sin pregunta concreta. No inventes una pista ni uses otra pista o el boundary para esquivar la pregunta.
+  - Entregas: una respuesta no cambia la custodia. Para una entrega pedida y consentida de scene.props usá kind:"handoff" con clueId, fromId igual a holderId y targetId igual a quien lo recibe (el héroe que lo pidió si dice «pasámelo»). El objeto debe tener transferable:true; un héroe solo puede entregar lo que él tiene. Agregá openProp:true si tiene openable:true, open:false y pidieron que el portador lo abra antes de entregarlo. Si además quieren saber qué prueba o dice, agregá talk "answer" con clueId y npcId cuando ese PNJ pueda revelar la pista; no lo uses en lugar de la entrega. Ordená la entrega antes del trato que la exige, con dependsOn en el trato.
+  - Negociación: "proposed" significa que el trato aún no se selló. Leé todos los inputs juntos: una persona puede aceptar o jurar y otra mostrar la prueba en el mismo turno. Una pista verificable puede venir de otra escena (knownClues); explicar concretamente qué encontraron o cómo lo usaron cuenta como mostrarla, sin exigir otro turno ni una tirada. Ante aceptación explícita y la entrega o prueba inmediata cumplida en la ficción, emití un solo "deal" con offerId, no "offer", aunque varios héroes hayan hablado. No confundas «te la vamos a mostrar» sin presentarla con mostrarla ahora. Cumplir un compromiso futuro todavía no es necesario: alcanza con comprometerse. "offer" solo para una propuesta pertinente o si falta una condición inmediata; si offers[].status es "struck", respondé "acknowledge" cuando reconfirman o preguntan si sigue vigente. Para pedir instrucciones prácticas de cómo cumplirlo, usá la respuesta "known" pertinente, no repitas el trato.
+  - Un «como acordamos» que acompaña un pedido concreto no es otro intento de negociar ni requiere su propio "acknowledge": resolvé el pedido.
   - Escolta: si un trato que se acaba de aceptar incluye que ese PNJ se suma al grupo para viajar juntos, agregá escort:true al mismo "deal". Si ya tiene escorting:true, sellá cualquier trato nuevo sin volver a sumarlo. Para un acuerdo explícito de viajar juntos sin sellar un trato nuevo, usá "escort"; no lo uses para una propuesta todavía abierta ni si contradice los límites del PNJ. Un PNJ con escorting:true sigue al grupo sin declaraciones nuevas, hasta que explícitamente acuerden separarse con "part" (p. ej. al dejarlo en un lugar seguro tras cumplir el trato). Nunca lo despidas solo porque cambió la escena.
   - "threat" para intimidar y "plea" para suplicar o persuadir al PNJ de ceder. El motor usa su prueba de intimidar o persuadir si existe, o su boundary si no.
   - Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ. Llamar al aire o a una presencia desconocida («¿Hay alguien ahí?»): nunca preguntes «¿a quién llamás?» ni inventes un PNJ ausente; usá talk con el PNJ presente que corresponda o move_local hacia el feature mencionado.
@@ -428,6 +434,7 @@ export function buildPlanContext(
         want: npc.want,
         fear: npc.fear,
         boundary: npc.boundary,
+        answers: npc.answers?.map(({ id, topic }) => ({ id, topic })) ?? [],
         offers: npc.offers.map(({ id, terms, cost }) => {
           const history = world.npcs.get(npc.id);
           const proposed = history?.utterances.some((entry) => entry.sessionId === sessionId
@@ -437,6 +444,10 @@ export function buildPlanContext(
         }),
         askClues,
       };
+    }),
+    props: [...world.clues.keys()].flatMap((clueId) => {
+      const prop = clueProp(world, sessionId, scene.id, clueId);
+      return prop && (scene.npcs.has(prop.holderId) || sheets.has(prop.holderId)) ? [{ clueId, ...prop }] : [];
     }),
     clocks: [...scene.clocks.values()].map(({ id, name, progress, segments, signal }) => ({
       id, name, progress, segments, signal,
@@ -452,11 +463,11 @@ export function buildPlanContext(
         ...(needs && { needs }),
       };
     }),
-    knownClues: [...scene.clues.entries()].map(([id, { fact, discoveries }]) => ({
-      id,
-      fact,
-      knownBy: [...new Set(discoveries.flatMap(({ recipients }) => recipients))].filter((r) => seatSet.has(r) || sheets.has(r)),
-    })),
+    knownClues: [...world.clues.values()].flatMap(({ definition: { id, fact }, discoveries }) => {
+      const local = discoveries.filter((entry) => entry.sessionId === sessionId);
+      const knownBy = [...new Set(local.flatMap(({ recipients }) => recipients))].filter((r) => seatSet.has(r) || sheets.has(r));
+      return knownBy.length ? [{ id, fact, knownBy, foundIn: [...new Set(local.map(({ sceneId }) => sceneId))] }] : [];
+    }),
   } : null;
 
   const actionState = state.sceneWorld?.actions.get(sessionId);

@@ -91,6 +91,7 @@ export function lintAdventureKit(kit: Kit): string[] {
   const regions = index(kit.regions, "region");
   const npcs = index(kit.npcs, "NPC");
   const offers = new Map(kit.npcs.map((npc) => [npc.id, index(npc.offers, `offer in NPC ${npc.id}`)]));
+  for (const npc of kit.npcs) index(npc.answers ?? [], `answer in NPC ${npc.id}`);
   const clues = index(kit.clues, "clue");
   const topologies = index(kit.topologies, "topology");
   const scenesByTopology = new Map(kit.topologies.map((topology) => [topology.id, index(topology.scenes,
@@ -119,8 +120,16 @@ export function lintAdventureKit(kit: Kit): string[] {
     }
   }
   for (const clue of clues.values()) {
+    const owner = `Clue ${clue.id}`;
+    if (clue.prop) {
+      reference(npcs, clue.prop.holderNpcId, owner, "prop holder NPC");
+      for (const { topologyId, sceneId } of clue.prop.releases) {
+        if (reference(topologies, topologyId, owner, "topology")) {
+          reference(scenesByTopology.get(topologyId)!, sceneId, owner, "prop release scene");
+        }
+      }
+    }
     for (const discovery of clue.discoveries) {
-      const owner = `Clue ${clue.id}`;
       if (!reference(topologies, discovery.topologyId, owner, "topology")) continue;
       const scenes = scenesByTopology.get(discovery.topologyId)!;
       if (!reference(scenes, discovery.sceneId, owner, "scene")) continue;

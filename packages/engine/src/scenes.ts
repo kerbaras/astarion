@@ -19,6 +19,7 @@ type Discovery = Pick<Extract<SceneEvent, { type: "clue_revealed" }>["payload"],
   & Provenance & { sceneId: string };
 type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients" | "response">
   & Provenance & { sceneId: string };
+type Handoff = Pick<Extract<SceneEvent, { type: "clue_handed_off" }>["payload"], "toId" | "open"> & Provenance;
 type AskRoute = Extract<Kit["clues"][number]["discoveries"][number], { method: "ask" }>;
 type FeatureState = Scene["features"][number] & { state: string; changedBy?: Provenance };
 type ClockState = NonNullable<Scene["clocks"]>[number] & {
@@ -43,7 +44,7 @@ export type SceneWorld = {
   topology: Topology;
   scenes: Map<string, SceneState>;
   npcs: Map<string, NpcState>;
-  clues: Map<string, { definition: Kit["clues"][number]; discoveries: Discovery[] }>;
+  clues: Map<string, { definition: Kit["clues"][number]; discoveries: Discovery[]; handoffs?: Handoff[] }>;
   complications: Map<string, Kit["complications"][number]>;
   visits: Map<string, Visit[]>;
   checkHelp: Map<number, Extract<EventV2, { type: "check_help_declared" }> & { visitSeq: number; targetState: string }>;
@@ -165,6 +166,21 @@ export function escortedNpcs(world: SceneWorld, sessionId: string, throughSeq = 
   return [...world.npcs.values()].filter((npc) => npcLocation(npc, sessionId, throughSeq)?.kind === "party");
 }
 
+export function clueProp(world: SceneWorld, sessionId: string, sceneId: string, clueId: string) {
+  const clue = world.clues.get(clueId);
+  const prop = clue?.definition.prop;
+  const releases = prop?.releases.filter(({ topologyId }) => topologyId === world.topology.id);
+  if (!prop || !releases?.length) return;
+  const handoffs = clue?.handoffs?.filter((entry) => entry.sessionId === sessionId) ?? [];
+  return {
+    name: prop.name,
+    holderId: handoffs.at(-1)?.toId ?? prop.holderNpcId,
+    openable: prop.openable === true,
+    open: handoffs.some((entry) => entry.open),
+    transferable: handoffs.length > 0 || releases.some((release) => release.sceneId === sceneId),
+  };
+}
+
 /** Engine-side scene view. Audience filtering and adjudication of each exit's method belong to callers. */
 export function projectScene(state: Projection, sessionId: string) {
   const world = state.sceneWorld;
@@ -269,6 +285,14 @@ export function resolveNpcDialogue(
   }
   if (response.kind === "fear") {
     return { gist: npc.fear, disclosures: [] };
+  }
+  if (response.kind === "identity") {
+    return { gist: npc.introduction ?? `Me llamo ${npc.name}.`, disclosures: [] };
+  }
+  if (response.kind === "known") {
+    const answer = npc.answers?.find(({ id }) => id === response.answerId);
+    if (!answer) throw new Error(`NPC ${npcId} has no answer ${response.answerId}`);
+    return { gist: answer.line, disclosures: [] };
   }
   if (response.kind === "deal" || response.kind === "offer" || response.kind === "acknowledge") {
     const offer = npc.offers.find(({ id }) => id === response.offerId);
@@ -400,6 +424,22 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       const { clueId, method, sourceId, recipients } = event.payload;
       const discovery = { ...provenance, sceneId, method, sourceId, recipients };
       recordDiscovery(discoveryFor(world, scene, clueId, discovery), discovery, scene);
+      break;
+    }
+    case "clue_handed_off": {
+      const { clueId, playerId, fromId, toId, open } = event.payload;
+      const prop = clueProp(world, sessionId, sceneId, clueId);
+      const activeNpc = (id: string) => {
+        const npc = npcInScene(world, sessionId, sceneId, id);
+        return npc && npc.disposition !== DEFEATED_DISPOSITION;
+      };
+      if (!prop?.transferable || prop.holderId !== fromId || fromId === toId || (open && (!prop.openable || prop.open))
+        || !state.party.has(playerId) || !(fromId === playerId || activeNpc(fromId))
+        || !(state.party.has(toId) || activeNpc(toId))) {
+        throw new Error(`Invalid prop handoff for clue ${clueId}`);
+      }
+      (world.clues.get(clueId)!.handoffs ??= []).push({ ...provenance, toId, ...(open && { open }) });
+      scene.progressSeq = seq;
       break;
     }
     case "npc_disposition_changed":

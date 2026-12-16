@@ -305,9 +305,107 @@ test("callbacks cannot reopen a sealed deal or change its agreed price", async (
     const events = store.read();
     const narrated = await narrateTurnOutcome(model, { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
     assert.equal(narrated.fallback, false);
-    assert.match(narrated.text, /Recuerdan el trato sellado con Sereno\. Términos acordados: Probar que el dique aguanta\. Compromiso acordado: Esperar 2 rondas\./);
+    assert.match(narrated.text, /Recuerdan el trato con Sereno: Probar que el dique aguanta\. A cambio, les toca Esperar 2 rondas\./);
     assert.doesNotMatch(narrated.text, /Sereno: «/);
   }
+});
+
+test("an introduction and a practical answer use NPC knowledge without revealing a clue", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs[0].answers = [{ id: "sluice", topic: "Cómo probar el dique", line: "Poné el oído contra la piedra, lejos de la reja." }];
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "name", kind: "talk", actor: "ana", span: "¿Cómo te llamás?", npcId: "guard", dialogueKind: "identity" },
+    { id: "how", kind: "talk", actor: "bea", span: "¿Cómo probamos el dique?", npcId: "guard", dialogueKind: "known", answerId: "sluice" },
+  ]);
+  assert.deepEqual(outcome.beats.map(({ quote }) => quote), ["Me llamo Sereno.", "Poné el oído contra la piedra, lejos de la reja."]);
+  assert.equal(replay(store.read(), d20Ruleset).sceneWorld!.clues.get("latch")!.discoveries.length, 0);
+});
+
+test("an unknown answer stays audible now but is not offered as a callback", (t) => {
+  const { store, ctx } = setup(t);
+  const first = play(store, ctx, 1, [
+    { id: "q", kind: "talk", actor: "ana", span: "¿Quién construyó el dique?", npcId: "guard", dialogueKind: "refusal_unknown" },
+  ]);
+  assert.match(first.outcome.beats[0].quote ?? "", /No sé/);
+  const { outcome } = play(store, ctx, 2, [
+    { id: "w", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" },
+  ]);
+  assert.ok(!outcome.callbacks.some(({ ref }) => ref === `callback:${first.outcome.beats[0].ref}`));
+});
+
+test("an authored prop changes custody and the public outcome must show each handoff", (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la llave de hierro", holderNpcId: "herbalist", releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const { store, ctx } = setup(t, campaign);
+  const hand = (turn: number, from: string, to: string, openProp?: true) => play(store, ctx, turn, [{
+    id: "hand", kind: "handoff", actor: "ana", span: "Pasá la llave", clueId: "latch", fromId: from, targetId: to,
+    ...(openProp && { openProp }),
+  }]);
+  assert.equal(hand(1, "herbalist", "ana", true).execution.results[0].status, "rejected", "a solid prop cannot open");
+  const first = hand(2, "herbalist", "ana");
+  assert.equal(first.execution.results[0].status, "applied");
+  assert.equal(first.outcome.beats[0].confirmedResult, "Ilse le entrega la llave de hierro a Ana.");
+  assert.match(checkNarration(first.outcome, { ...goodDraft(first.outcome), beats: [{ ref: first.outcome.beats[0].ref, text: "Ilse le muestra la llave a Ana." }] }).join(" "), /resultado confirmado/);
+  assert.equal(hand(3, "herbalist", "guard").execution.results[0].status, "rejected", "Ilse no longer has it");
+  assert.equal(hand(4, "ana", "guard").outcome.beats[0].confirmedResult, "Ana le entrega la llave de hierro a Sereno.");
+});
+
+test("a sealed deal acknowledges acceptance in an authored voice instead of reading a contract", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs[0].offers[0].seal = "Bueno. Me quedo acá hasta que pase la ronda; después probamos el dique.";
+  const { store, ctx } = setup(t, campaign);
+  play(store, ctx, 1, [{ id: "o", kind: "talk", actor: "ana", span: "¿Qué proponés?", npcId: "guard", dialogueKind: "offer", offerId: "proof" }]);
+  const { outcome } = play(store, ctx, 2, [{ id: "d", kind: "talk", actor: "bea", span: "Aceptamos, nos quedamos a esperar.", npcId: "guard", dialogueKind: "deal", offerId: "proof" }]);
+  assert.equal(outcome.beats[0].quote, "Bueno. Me quedo acá hasta que pase la ronda; después probamos el dique.");
+  assert.doesNotMatch(outcome.beats[0].fact, /Compromiso acordado/);
+  const after = play(store, ctx, 3, [{ id: "w", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" }]);
+  assert.ok(after.outcome.callbacks.some(({ fact }) => fact === "Recuerdan el trato con Sereno."));
+});
+
+test("acknowledging a settled promise does not crowd out opening, delivering and reading its prop", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs[1].offers.push({ id: "show", terms: "Te voy a mostrar el pestillo", cost: "No toques las ramas" });
+  campaign.kit.clues[0].prop = { name: "el estuche de hierro", holderNpcId: "herbalist", openable: true, releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const { store, ctx } = setup(t, campaign);
+  play(store, ctx, 1, [{ id: "deal", kind: "talk", actor: "ana", span: "Acepto", npcId: "herbalist", dialogueKind: "deal", offerId: "show" }]);
+  const { execution, outcome } = play(store, ctx, 2, [
+    { id: "ack", kind: "talk", actor: "ana", span: "Como quedamos", npcId: "herbalist", dialogueKind: "acknowledge", offerId: "show" },
+    { id: "hand", kind: "handoff", actor: "ana", span: "Abrí el estuche y pasámelo", clueId: "latch", fromId: "herbalist", targetId: "ana", openProp: true },
+    { id: "read", kind: "talk", actor: "ana", span: "Quiero ver qué dice", npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
+  ]);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied", "applied"]);
+  assert.equal(outcome.beats[1].confirmedResult, "Ilse abre el estuche de hierro y se lo entrega a Ana.");
+  assert.deepEqual(outcome.beats[2].disclosures, ["Un pestillo oculto abre la reja"]);
+});
+
+test("the planner can match one player's acceptance with another player's proof from a prior scene", async (t) => {
+  const { store, ctx } = setup(t);
+  play(store, ctx, 1, [
+    { id: "ask", kind: "talk", actor: "bea", span: "¿Cómo pasamos sin la llave?", npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
+  ]);
+  play(store, ctx, 2, [{ id: "walk", kind: "travel", actor: "ana", span: "Cruzamos a la otra sala", routeId: "walk" }]);
+  play(store, ctx, 3, [{ id: "offer", kind: "talk", actor: "ana", span: "¿Qué proponés?", npcId: "guard", dialogueKind: "offer", offerId: "proof" }]);
+  const inputs = [{ seat: "ana", text: "Aceptamos el trato." }, { seat: "bea", text: "Mirá, descubrimos el pestillo bajo el musgo." }];
+  const events = store.read();
+  const model: DmModel = {
+    async generate(system, [message]) {
+      assert.equal(message.role, "user");
+      const { scene } = JSON.parse(message.text!);
+      assert.match(system, /una persona puede aceptar o jurar y otra mostrar la prueba/);
+      assert.deepEqual(scene.knownClues, [{
+        id: "latch", fact: "Un pestillo oculto abre la reja", knownBy: ["bea", "ana", "cai"], foundIn: ["yard"],
+      }]);
+      assert.equal(scene.npcs[0].offers[0].status, "proposed");
+      return { text: JSON.stringify({ intents: [{
+        id: "seal", kind: "talk", actor: "ana", span: inputs[0].text, npcId: "guard", dialogueKind: "deal", offerId: "proof",
+      }] }), calls: [] };
+    },
+  };
+  const accepted = await planTurn(model, { runId: ctx.sessionId, sessionId: ctx.sessionId, turn: 4, state: replay(events, d20Ruleset), events, inputs });
+  assert.equal(executeTurnPlan(accepted, store, ctx, { manualRolls: false }).results[0].status, "applied");
+  const event = store.read().filter((entry) => entry.type === "npc_utterance").at(-1);
+  assert.deepEqual(event?.payload.response, { kind: "deal", offerId: "proof" });
 });
 
 test("session recap names the scene, the last committed choices and the open question", (t) => {

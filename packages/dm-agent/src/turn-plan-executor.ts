@@ -234,6 +234,7 @@ const responseKey = (response: DialogueResponse) => [
   "reason" in response ? response.reason : "",
   "clueId" in response ? response.clueId : "",
   "offerId" in response ? response.offerId : "",
+  "answerId" in response ? response.answerId : "",
 ].join(":");
 
 function npcReply(state: Projection, sessionId: string, npcId: string, intent: TurnPlanIntent, heard: (seq: number) => boolean): DialogueResponse {
@@ -244,6 +245,8 @@ function npcReply(state: Projection, sessionId: string, npcId: string, intent: T
     return mode === "deal" && intent.escort ? { kind: "deal", offerId, escort: true } : { kind: mode, offerId };
   }
   if (mode === "escort" || mode === "part" || mode === "farewell") return { kind: mode };
+  if (mode === "identity") return { kind: "identity" };
+  if (mode === "known" && intent.answerId) return { kind: "known", answerId: intent.answerId };
   if (mode === "refusal_boundary" || mode === "threat" || mode === "plea") return { kind: "refusal", reason: "boundary" };
   if (mode === "refusal_gated" && clueId) return { kind: "refusal", reason: "gated", clueId };
   if ((mode === "answer" || !mode) && clueId) return { kind: "answer", clueId };
@@ -471,8 +474,10 @@ export function executeTurnPlan(
       resultsById.set(intent.id, rejected);
       continue;
     }
-    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !(intent.kind === "talk" && intent.dialogueKind === "farewell")
-      && actionSpent.has(intent.actor)) {
+    const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
+    const casualReply = intent.kind === "talk" && (intent.dialogueKind === "farewell" || (intent.npcId
+      && npcReply(state, context.sessionId, intent.npcId, intent, heard).kind === "acknowledge"));
+    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !casualReply && actionSpent.has(intent.actor)) {
       const rejected = reject(
         intent,
         "action_budget_exhausted",
@@ -507,7 +512,7 @@ export function executeTurnPlan(
       answeredQueries,
       read,
       combatSeqs,
-      (seq) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq)),
+      heard,
     );
 
     results.push(outcome.result);
@@ -949,6 +954,23 @@ function adjudicateIntent(
         };
       }
 
+      case "handoff": {
+        if (!scene || !intent.clueId || !intent.fromId || !intent.targetId) {
+          return { result: reject(intent, "invalid_target", "Faltan el objeto o las personas de la entrega.", state, sessionId) };
+        }
+        const event = recordIdempotent({
+          type: "handoff_clue", sceneId: scene.id, clueId: intent.clueId, playerId: intent.actor,
+          fromId: intent.fromId, toId: intent.targetId, ...(intent.openProp && { open: true }),
+          cause: { sourceId: intent.actor },
+        }, intent.id, "handoff");
+        return {
+          result: {
+            intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [event.seq],
+            summary: "El objeto cambia de manos.", spentAction: false,
+          },
+        };
+      }
+
       case "talk": {
         if (!scene) {
           return { result: reject(intent, "invalid_target", "No hay una escena activa para dialogar.", state, sessionId) };
@@ -1019,7 +1041,7 @@ function adjudicateIntent(
             status: "applied",
             eventSeqs: [event.seq],
             summary: summarizeRuleOutcome(event),
-            spentAction: mode !== "farewell",
+            spentAction: response.kind !== "farewell" && response.kind !== "acknowledge",
           },
         };
       }

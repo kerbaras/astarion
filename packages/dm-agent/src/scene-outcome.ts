@@ -115,20 +115,25 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!npc) return undefined;
       const { gist, disclosures, recipients, response } = event.payload;
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
-      if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell")) return undefined;
+      if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell"
+        || (response?.kind === "refusal" && response.reason === "unknown"))) return undefined;
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
       if (response?.kind === "deal" || response?.kind === "acknowledge") {
         const terms = sentence(gist);
-        const cost = npc.offers.find(({ id }) => id === response.offerId)?.cost;
-        const commitment = cost ? ` Compromiso acordado: ${sentence(cost)}` : "";
+        const offer = npc.offers.find(({ id }) => id === response.offerId);
+        const cost = offer?.cost;
         if (mode === "recall") {
-          return beat(`Recuerdan el trato sellado con ${npc.name}. Términos acordados: ${terms}${commitment}`, { settled: true });
+          const recall = `Recuerdan el trato con ${npc.name}`;
+          return beat(offer?.seal ? recall : `${recall}: ${terms}${cost ? ` A cambio, les toca ${sentence(cost)}` : ""}`, { settled: true });
         }
         const joined = npc.relocations?.some(({ seq, sessionId: id, location }) =>
           seq === event.seq && id === sessionId && location.kind === "party");
-        const quote = `${response.kind === "deal" ? "Trato hecho." : "Ya está acordado."} ${terms}`
+        const agreement = response.kind === "deal" ? "Trato hecho." : "Ya está acordado.";
+        const quote = (offer?.seal
+          ? (response.kind === "deal" ? offer.seal : agreement)
+          : `${agreement} ${terms}${cost ? ` A cambio, les toca ${sentence(cost)}` : ""}`)
           + (joined ? " Voy con ustedes." : "");
-        const fact = `${npc.name}: «${quote}»${commitment}`;
+        const fact = `${npc.name}: «${quote}»`;
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote, settled: true,
           npc: { id: npc.id, name: npc.name, archetype: npc.archetype, voice: npc.voice },
@@ -146,6 +151,17 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     }
     case "clue_revealed": {
       return cluePayoff(state, event, event.payload.clueId, privatePayoffs);
+    }
+    case "clue_handed_off": {
+      const { clueId, fromId, toId, open } = event.payload;
+      const prop = world?.clues.get(clueId)?.definition.prop;
+      if (!prop) return undefined;
+      const giver = nameOf(fromId);
+      if (mode === "recall") return beat(`Recuerdan cuando ${giver} le entregó ${prop.name} a ${nameOf(toId)}`);
+      const confirmedResult = sentence(open
+        ? `${giver} abre ${prop.name} y se lo entrega a ${nameOf(toId)}`
+        : `${giver} le entrega ${prop.name} a ${nameOf(toId)}`);
+      return beat(confirmedResult, { confirmedResult });
     }
     case "feature_transitioned": {
       const { sceneId, featureId, transitionId, actorId, cause } = event.payload;

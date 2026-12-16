@@ -59,11 +59,17 @@ export const kitTopologySchema = z.strictObject({
 });
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, fear: text, boundary: text, voice: text,
-  offers: z.array(z.strictObject({ ...identified, terms: text, cost: text })),
+  introduction: text.optional(),
+  answers: z.array(z.strictObject({ ...identified, topic: text, line: text })).optional(),
+  offers: z.array(z.strictObject({ ...identified, terms: text, cost: text, seal: text.optional() })),
 });
 const discovery = { topologyId: idSchema, sceneId: idSchema };
 const clueSchema = z.strictObject({
-  ...identified, fact: text, discoveries: z.array(z.discriminatedUnion("method", [
+  ...identified, fact: text,
+  prop: z.strictObject({
+    name: text, holderNpcId: idSchema, releases: z.array(z.strictObject(discovery)).min(1), openable: z.literal(true).optional(),
+  }).optional(),
+  discoveries: z.array(z.discriminatedUnion("method", [
     z.strictObject({ ...discovery, method: z.literal("inspect"), featureId: idSchema, stakes: text.optional() }),
     z.strictObject({ ...discovery, method: z.literal("trigger"), featureId: idSchema, stakes: text.optional() }),
     z.strictObject({

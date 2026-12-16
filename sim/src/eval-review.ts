@@ -87,7 +87,7 @@ function canonEvidence(events: readonly CanonEvent[], partyIds: readonly string[
     switch (event.type) {
       case "party_moved": case "rule_resolved": case "npc_killed": case "combat_started":
       case "combat_ended": case "scene_set": case "scene_entered": case "scene_traveled":
-      case "fact_declared": case "xp_granted": case "npc_utterance":
+      case "fact_declared": case "xp_granted": case "npc_utterance": case "clue_handed_off":
         return [{ seq: event.seq, type: event.type, payload: event.payload }];
       default: return [];
     }
