@@ -247,7 +247,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
       {viewing && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
       {dice && (
         <DiceTray
-          request={request}
+          request={dice.preset ? undefined : request}
           preset={dice.preset}
           sheet={sheet}
           motion={motion}
