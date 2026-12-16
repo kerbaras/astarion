@@ -1289,6 +1289,7 @@ export class MultiplayerGame {
     // An arrival turn is not a stalled turn in the destination: its count starts with the next turn there.
     if ((state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0) > journal.startSeq) return [];
     const seatIds = spotlightSeats(state, this.id);
+    if (!seatIds.length) return [];
     const actedIds = [...new Set(execution.results
       .filter(({ kind, status }) => kind !== "query" && status !== "not_chosen").map(({ actor }) => actor))]
       .filter((id) => seatIds.includes(id));
