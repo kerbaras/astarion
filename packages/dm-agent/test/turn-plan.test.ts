@@ -229,6 +229,35 @@ test("a beat cannot consume authored transitions as observation or unrelated dia
   assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.features.get("seal")?.state, "closed");
 });
 
+test("shortened and paraphrased feature declarations cannot be consumed as improvisations", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "seal", name: "Sello", initialState: "read", states: ["read", "closed"],
+    transitions: [{ id: "invert", from: "read", to: "closed", action: "Invertir el pulso del sello para estabilizar el portal" }],
+  });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const events = store.read();
+  for (const text of ["Intento invertir el pulso del sello", "Invierto el pulso", "Invierto ese pulso del sello con cuidado", "Invierto el pulso del sello"]) {
+    let attempts = 0;
+    const plan = await planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{
+          id: "seal", actor: "ana", span: text,
+          ...(attempts++ === 0 ? { kind: "improvise", improvisation: {
+            id: "invertir_pulso", name: "Invertir el pulso del sello", target: "self", roll: "none",
+          } } : { kind: "interact", featureId: "seal", transitionId: "invert" }),
+        }] } }] };
+      },
+    }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
+    assert.equal(attempts, 2, text);
+    assert.equal(plan.intents[0].transitionId, "invert");
+    if (text === "Invierto el pulso del sello") {
+      assert.equal(executeTurnPlan(plan, store, ctx).results[0].status, "applied");
+      assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.features.get("seal")?.state, "closed");
+    }
+  }
+});
+
 for (const staleGuard of [false, true]) {
   test(staleGuard ? "a carried-over guard cannot spend the action of a fresh declared skill"
     : "a beat cannot skip a declared skill in favour of another hero's dialogue", async (t) => {

@@ -978,7 +978,7 @@ export function declarationContains(text: string, span: string): boolean {
   return Boolean(words) && ` ${declarationWords(text)} `.includes(` ${words} `);
 }
 
-type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string; featurePrefixOnly?: boolean };
+type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string; addsAction?: boolean };
 const declarationSeparator = /[.!;…\n]+/u;
 
 function declarationObject(object: string): string {
@@ -988,6 +988,22 @@ function declarationObject(object: string): string {
 function namedSkill(name: string) {
   return Object.values(JOB_SKILLS).find((skill) =>
     [skill.id, skill.name].some((label) => `${name} `.startsWith(`${declarationWords(label)} `)));
+}
+
+function declaresFeatureVerb(verb: string, infinitive: string) {
+  if (!/(?:ar|er|ir)$/u.test(infinitive)) return false;
+  const stem = infinitive.slice(0, -2);
+  return verb === infinitive || verb === `${stem}o`
+    || verb === `${stem.replace(/e([^aeiou]*)$/u, "ie$1")}o`
+    || verb === `${stem.replace(/o([^aeiou]*)$/u, "ue$1")}o`;
+}
+
+function featureObject(words: string) {
+  return words.replace(/^(?:el|la|los|las|un|una|unos|unas|mi|su|ese|esa) /u, "");
+}
+
+function addsCoordinatedAction(rest: string) {
+  return /^(?: y | e | luego | despues )(?:tambien |ademas )?(?:(?:(?:se|me|te|le|les) )?(?:lo|la|los|las) \p{L}+|\p{L}+(?:o|ar|er|ir) (?:a|al|hacia|contra|el|la|los|las|un|una) \S)/u.test(rest);
 }
 
 function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
@@ -1003,21 +1019,23 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
       continue;
     }
     const [verb, ...rest] = words.split(" ");
-    const target = rest.join(" ");
-    const matches = (scene?.features ?? []).flatMap((feature) => feature.transitions.filter(({ action }) => {
+    const target = featureObject(rest.join(" "));
+    const matches = (scene?.features ?? []).flatMap((feature) => feature.transitions.flatMap((transition) => {
+      const { action } = transition;
       const [infinitive, ...label] = declarationWords(action).split(" ");
-      if (!/(?:ar|er|ir)$/u.test(infinitive) || !label.length) return false;
-      const phrase = label.slice(0, 4).join(" ");
-      return (verb === infinitive || verb === `${infinitive.slice(0, -2)}o`)
-        && ` ${target} `.startsWith(` ${phrase} `);
-    }).map((transition) => ({ feature, transition })));
+      if (!label.length || !declaresFeatureVerb(verb, infinitive)) return [];
+      const phrase = featureObject(label.slice(0, 4).join(" "));
+      if (!target || (!`${target} `.startsWith(`${phrase} `) && !`${phrase} `.startsWith(`${target} `))) return [];
+      const full = featureObject(label.join(" "));
+      const matched = `${target} `.startsWith(`${full} `) ? full : phrase;
+      return [{ feature, transition, addsAction: addsCoordinatedAction(target.slice(matched.length)) }];
+    }));
     if (matches.length === 1) {
-      const { feature, transition } = matches[0];
+      const { feature, transition, addsAction } = matches[0];
       const object = declarationObject(target);
-      const featurePrefixOnly = target !== declarationWords(transition.action).split(" ").slice(1).join(" ");
       declarations.push(transition.requiresCheck
-        ? { span, object, kind: "check", id: transition.requiresCheck, featurePrefixOnly }
-        : { span, object, kind: "interact", id: transition.id, featureId: feature.id, featurePrefixOnly });
+        ? { span, object, kind: "check", id: transition.requiresCheck, addsAction }
+        : { span, object, kind: "interact", id: transition.id, featureId: feature.id, addsAction });
     }
   }
   return declarations;
@@ -1075,7 +1093,7 @@ function declaredActionProblem(
     if (retracting.has(seat) || (carriedOver && freshActors.has(seat))) continue;
     for (const action of actions) {
       const matches = (intent: TurnPlanIntent) => intent.actor === seat && (
-        (action.featurePrefixOnly && intent.kind === "improvise" && declarationWords(intent.span) === declarationWords(action.span))
+        (action.addsAction && intent.kind === "improvise" && declarationWords(intent.span) === declarationWords(action.span))
         || (intent.kind === action.kind && (intent.kind === "skill" ? intent.abilityId === action.id
           : intent.kind === "check" ? intent.checkId === action.id
             : intent.featureId === action.featureId && intent.transitionId === action.id)));
