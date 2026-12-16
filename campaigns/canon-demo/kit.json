@@ -145,7 +145,7 @@
               {
                 "id": "la_reina_se_entera",
                 "name": "La Reina se entera",
-                "segments": 3,
+                "segments": 4,
                 "signal": "Un cuerno bajo retumba entre las raíces; los druidas del interior cierran filas.",
                 "onFillComplicationId": "reina_en_el_umbral"
               }
