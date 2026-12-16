@@ -110,7 +110,7 @@ export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswe
     if (value) setAnswer(value);
     if (await onSubmit(value)) onClose();
   };
-  const fromPhone = () => void roll(manual ? answer.trim() || makeRollAnswer(request) : undefined);
+  const fromPhone = () => void roll(manual ? makeRollAnswer(request) : undefined);
   useShake(motion.state === "on" && !sending, fromPhone);
   useEffect(() => {
     if (autoRoll && !didAutoRoll.current) {
@@ -133,7 +133,7 @@ export function HostedRollTray({ request, manual, motion, autoRoll, initialAnswe
         </form>
       )}
       <div className="sheet-actions">
-        {manual && <button type="button" className="ghost" disabled={sending} onClick={() => void roll(makeRollAnswer(request))}><DieGlyph sides={request.dice.sides} /> Tirar con el teléfono</button>}
+        {manual && <button type="button" className="ghost" disabled={sending} onClick={fromPhone}><DieGlyph sides={request.dice.sides} /> Tirar con el teléfono</button>}
         <button type="button" className={manual ? "ghost" : "cta"} disabled={sending} onClick={() => void roll()}>Tirar en la mesa</button>
       </div>
       {motion.state === "ask" && <button type="button" className="ghost" onClick={motion.enable}>Activar agitar para tirar</button>}
