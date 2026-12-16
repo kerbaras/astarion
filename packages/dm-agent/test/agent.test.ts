@@ -1710,6 +1710,21 @@ test("seed 42 combat atmosphere doesn't keep returning to the damp earth", async
   assert.match(systems[3], /Estas imágenes ya se usaron: \["el aire húmedo roza tu piel\.","flota un olor a tierra y musgo\."\]/u);
 });
 
+test("atmosphere the guard cut is not held against later turns", async () => {
+  using log = queenAtRange();
+  const brain = new Script([1, 2].flatMap(() => [call("dodge", { actorId: "ana" }), say("")]));
+  const narrator = new Script([say("[[queen]] cae al suelo. el eco resuena entre las raíces."), say("el suelo tiembla bajo tus pies.")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const guard = { ...player, mode: "combate", autoAdvanceCombat: true, text: "Me pongo en guardia." } as const;
+  const first = await dm.turn(guard);
+  log.record({ type: "next_turn" }, context);
+  const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: hero } } }, context);
+
+  assert.equal(first, "Te preparás para esquivar. El eco resuena entre las raíces.");
+  assert.equal(await dm.turn(guard), "Te preparás para esquivar. El suelo tiembla bajo tus pies.");
+});
+
 test("the combat narrator sees the Queen's settled retreat and improvised attack, not the brain's draft", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);

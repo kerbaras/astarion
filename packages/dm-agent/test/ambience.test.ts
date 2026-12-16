@@ -17,8 +17,8 @@ const macMiniAmbience = [
 function tell(drafts: readonly string[]) {
   let recent: string[] = [];
   return drafts.map((draft) => {
-    const { text, kept } = freshAmbience(draft, recent);
-    recent = rememberAmbience(recent, kept);
+    const { text } = freshAmbience(draft, recent);
+    recent = rememberAmbience(recent, text);
     return text;
   });
 }
@@ -56,6 +56,6 @@ test("entity references are not treated as repeated images", () => {
 });
 
 test("the table keeps only the most recent atmosphere", () => {
-  const recent = rememberAmbience(["uno.", "dos.", "tres.", "cuatro.", "cinco."], ["seis.", "siete."]);
+  const recent = rememberAmbience(["uno.", "dos.", "tres.", "cuatro.", "cinco."], "seis. siete.");
   assert.deepEqual(recent, ["dos.", "tres.", "cuatro.", "cinco.", "seis.", "siete."]);
 });

@@ -31,6 +31,6 @@ export function freshAmbience(text: string, recent: readonly string[]) {
   return { text: kept.join(" "), kept, repeated };
 }
 
-export function rememberAmbience(recent: readonly string[], told: readonly string[]): string[] {
-  return [...recent, ...told].slice(-RECENT_AMBIENCE);
+export function rememberAmbience(recent: readonly string[], told: string): string[] {
+  return [...recent, ...sentences(told)].slice(-RECENT_AMBIENCE);
 }
