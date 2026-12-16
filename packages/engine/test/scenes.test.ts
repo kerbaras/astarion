@@ -62,18 +62,25 @@ function kit(): CampaignPackageV2 {
   };
 }
 
-function stakesFixture(t: TestContext, dc = 30) {
+function stakesFixture(t: TestContext, dc = 30, successSideEffect = false) {
   const door = { type: "feature", featureId: "door" };
   const failure = [{ type: "clock", clockId: "alarm", amount: 1 }];
   const authored = kit();
-  authored.kit.topologies[0].scenes[0].features[0].transitions!.push({
+  const yard = authored.kit.topologies[0].scenes[0];
+  yard.features[0].transitions!.push({
     id: "unlatch", from: "locked", to: "open", action: "Release the latch",
   });
-  Object.assign(authored.kit.topologies[0].scenes[0], {
+  if (successSideEffect) yard.features.push({
+    id: "brace", name: "Brace", initialState: "set", states: ["set", "loose"],
+    transitions: [{ id: "release", from: "set", to: "loose", action: "Release the brace" }],
+  });
+  Object.assign(yard, {
     checks: [{
       id: "force_door", target: door, stat: "FUE", dc, reason: "Force the jammed door",
       help: "I brace the door",
-      success: [{ ...door, transitionId: "force" }], failure,
+      success: [{ ...door, transitionId: "force" },
+        ...(successSideEffect ? [{ type: "feature", featureId: "brace", transitionId: "release" }] : [])],
+      failure,
       natural20: [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }],
       natural1: failure,
     }],
@@ -123,6 +130,19 @@ test("a check-gated Feature transition cannot be committed directly", (t) => {
   assert.equal(scene().features.get("door")?.state, "locked");
   reply(check(), [20]);
   assert.equal(scene().features.get("door")?.state, "forced");
+});
+
+test("a Feature transition that is an exploration check side effect remains a combat stunt", (t) => {
+  const { check, log, record, scene } = stakesFixture(t, 30, true);
+  record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }] });
+  record({ type: "next_turn" });
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } }, context, d20Ruleset);
+  record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo" });
+  assert.throws(() => check(), /not an active combat/);
+  assert.equal(record({ type: "stunt", sceneId: "yard", cause, actorId: "ana",
+    source: { kind: "feature", id: "brace" }, transitionId: "release" }).type, "feature_transitioned");
+  assert.equal(scene().features.get("brace")?.state, "loose");
+  assert.equal(scene().features.get("door")?.state, "locked");
 });
 
 test("stakes check commits a failed consequence and disallows an unchanged retry", (t) => {

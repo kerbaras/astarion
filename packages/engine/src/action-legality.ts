@@ -69,9 +69,10 @@ export function validateActionCommand(state: Projection, command: Command, sessi
   if (command.type === "stunt" || command.type === "transition_feature") {
     const featureId = command.type === "stunt" ? command.source.id : command.featureId;
     const checks = state.sceneWorld.scenes.get(command.sceneId)?.definition.checks;
-    const gate = checks?.find(({ success, failure, natural20, natural1 }) =>
-      [success, failure, natural20, natural1].some((edges) => edges.some((edge) =>
-        edge.type === "feature" && edge.featureId === featureId && edge.transitionId === command.transitionId)));
+    const gate = checks?.find(({ target, success }) =>
+      target.type === "feature" && target.featureId === featureId
+      && success.some((edge) => edge.type === "feature" && edge.featureId === featureId
+        && edge.transitionId === command.transitionId));
     if (gate) throw new Error(`Feature transition ${command.transitionId} requires authored check ${gate.id}`);
   }
   if ((command.type === "enter_scene" || command.type === "exit_scene") && state.sessions.get(sessionId)?.combat) {
