@@ -1218,6 +1218,7 @@ export class MultiplayerGame {
     let plan = journal.plan;
     if (!plan) {
       const previous = this.#previousTurn();
+      const departure = previous && !previous.plan && !previous.combatActor ? this.#previousTurn(true) : previous;
       try {
         plan = await planTurn(this.#model, {
           runId: this.id,
@@ -1227,7 +1228,7 @@ export class MultiplayerGame {
           events,
           inputs,
           mustAdvance,
-          heldDepartures: previous?.plan ? heldDepartures(previous.plan, previous.planResults ?? []) : [],
+          heldDepartures: departure?.plan ? heldDepartures(departure.plan, departure.planResults ?? [], state, this.id) : [],
           clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
         });
       } catch (error) {
@@ -1283,13 +1284,14 @@ export class MultiplayerGame {
     return "awaiting_roll" as const;
   }
 
-  #previousTurn(): Journal | undefined {
+  #previousTurn(skipEmptyExploration = false): Journal | undefined {
     const lookup = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?");
     for (let turn = this.#turn - 1; turn > 0; turn--) {
       const row = lookup.get(turn);
       if (!row) return undefined;
       const previous = JSON.parse(String(row.journal)) as Journal;
       if (previous.plannerFallback) continue;
+      if (skipEmptyExploration && !previous.plan && !previous.combatActor) continue;
       if (!(previous.inboxInputs?.length && previous.plan?.consumedInputIds?.length === 0 && !previous.plan.inputs.length)) {
         return previous;
       }

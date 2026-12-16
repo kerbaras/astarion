@@ -1497,10 +1497,12 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
   const path = join(dir, "game.sqlite");
   const sessionId = "beats";
   const seen: BeatContext[] = [];
+  const outcomes: SceneOutcome[] = [];
   const model: DmModel = {
     async generate(_system, messages, tools) {
       const payload = JSON.parse((messages[0] as { text: string }).text);
       if (!tools.some(({ name }) => name === "submit_turn_plan")) {
+        outcomes.push(payload);
         await beforeNarrating?.();
         return { text: JSON.stringify(goodDraft(payload)) };
       }
@@ -1517,9 +1519,10 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     rmSync(dir, { recursive: true, force: true });
   });
   return {
-    seen, state, path, sessionId,
+    seen, outcomes, state, path, sessionId,
     join: (name: string) => game.join(name, "guerrero").token,
     action: (token: string, inputId: string, text: string, turn = state().turn) => game.message(token, { kind: "action", turn, inputId, text }),
+    ready: (token: string, inputId: string) => game.message(token, { kind: "ready", turn: state().turn, inputId }),
     submit: (token: string, text: string, commandId: string) => game.submit(token, state().turn, text, commandId),
     player: (token: string) => game.playerState(0, 0, 0, token),
     retry: (token: string) => game.retry(token, state().turn),
@@ -1791,6 +1794,85 @@ test("standalone cheers cannot give travel consent, but explicit follow-ups can"
   table.action(mara, "go-again", "Cruzo a la sala de cadenas.");
   table.action(ivo, "follow", "Voy con Mara.");
   table.action(noa, "follow", "Voy a la sala con el grupo.");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.state().sceneId, "inside");
+});
+
+test("hosted route consent counts from any seat and is not asked for again", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.filter(({ text }) => text.startsWith("Voy")).map(({ seat, text }) =>
+      ({ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" })),
+  }), 3);
+  const mara = table.join("Mara");
+  const ivo = table.join("Ivo");
+  const noa = table.join("Noa");
+  const beat = (maraText: string, ivoText: string, noaText: string) => {
+    table.action(mara, `mara-${table.state().turn}`, maraText);
+    table.action(ivo, `ivo-${table.state().turn}`, ivoText);
+    table.action(noa, `noa-${table.state().turn}`, noaText);
+  };
+  beat("Voy hacia la sala de cadenas.", "Voy con Mara.", "Escucho.");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
+  assert.match(table.outcomes[0].invitation?.question ?? "", /¿Van con Mara/u);
+  await table.restart();
+
+  beat("Me ajusto la capa.", "Voy hacia la sala de cadenas, ya lo dije.", "Escucho el agua.");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.outcomes[1].invitation?.addressedTo, "Noa");
+  assert.match(table.outcomes[1].invitation?.question ?? "", /¿Van con Ivo/u);
+
+  beat("Miro mi farol.", "Me ajusto la capa.", "Voy con Ivo.");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "inside");
+  assert.doesNotMatch(table.outcomes[2].invitation?.question ?? "", /¿Van con/u);
+});
+
+test("an exploration beat with only passes preserves pending travel consent", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.filter(({ text }) => text.startsWith("Voy")).map(({ seat, text }) =>
+      ({ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" })),
+  }), 2);
+  const mara = table.join("Mara");
+  const noa = table.join("Noa");
+  table.action(mara, "propose", "Voy hacia la sala de cadenas.");
+  table.action(noa, "listen", "Escucho.");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
+
+  table.ready(mara, "pass-mara");
+  table.ready(noa, "pass-noa");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.seen.length, 1);
+
+  table.action(mara, "pack", "Acomodo la mochila.");
+  table.action(noa, "follow", "Voy con Mara a la sala de cadenas.");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "inside");
+});
+
+test("a blocked fallback does not erase consent for the pending primary route", async (t) => {
+  const primary = "Voy hacia la sala de cadenas por el sendero.";
+  const fallback = "Si no, cruzo con el Sereno.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.flatMap(({ seat, text }) => text.includes(primary) ? [
+      { id: "primary", kind: "travel", actor: seat, span: primary, routeId: "walk" },
+      { id: "backup", kind: "travel", actor: seat, span: fallback, routeId: "bargain",
+        fallbackFor: { intentId: "primary", onRejection: ["party_split"] } },
+    ] : text.startsWith("Voy") ? [
+      { id: "follow", kind: "travel", actor: seat, span: text, routeId: "walk" },
+    ] : []),
+  }), 2);
+  const mara = table.join("Mara");
+  const noa = table.join("Noa");
+  table.action(mara, "propose", `${primary} ${fallback}`);
+  table.action(noa, "listen", "Escucho.");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
+  assert.ok(table.outcomes[0].beats.some(({ ref, fact }) => ref === "r:backup" && /falta cerrar el trato/u.test(fact)));
+
+  table.action(mara, "pack", "Acomodo la mochila.");
+  table.action(noa, "follow", "Voy con Mara por el sendero.");
   await table.until(({ turn }) => turn === 3);
   assert.equal(table.state().sceneId, "inside");
 });

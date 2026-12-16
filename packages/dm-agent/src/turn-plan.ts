@@ -166,12 +166,16 @@ const planInputSchema = z.strictObject({
   id: z.string().min(1).optional(), seat: idSchema, text: z.string().trim().min(1).max(1000), carriedOver: z.boolean().optional(),
 });
 
+const heldDepartureSchema = z.strictObject({ actor: idSchema, routeId: idSchema, destinationId: idSchema });
+type HeldDeparture = z.infer<typeof heldDepartureSchema>;
+
 export const turnPlanSchema = z.strictObject({
   runId: z.string().min(1),
   turn: z.int().positive(),
   sequence: z.int().nonnegative(),
   inputs: z.array(planInputSchema),
   intents: z.array(turnPlanIntentSchema).max(24),
+  heldDepartures: z.array(heldDepartureSchema).optional(),
   clarification: clarificationSchema.optional(),
   decision: z.enum(["advance", "wait"]).optional(),
   consumedInputIds: z.array(z.string().min(1)).optional(),
@@ -184,6 +188,7 @@ export type IntentRejection = {
   message: string;
   alternatives: string[];
   obstacle?: string;
+  waitingFor?: string[];
 };
 
 export type IntentResult = {
@@ -251,7 +256,8 @@ Reglas estrictas:
   - "Me quedo cerca de Mara" o "me quedo junto a la reja con el mandoble listo" son "guard": incluí el targetId de Mara o el featureId de la reja. "Me pongo junto a Mara" sí declara un movimiento.
 - Posición en combate: si dice que se pone junto a un aliado o que avanza un tramo hacia un enemigo, usá kind:"move_local", moveAction:"step" y targetId como referencia (zone opcional; sin zone, el motor da un paso hacia esa referencia). Esto no traba combate, incluso en la misma zona. Solo si explícitamente busca trabarse cuerpo a cuerpo con un enemigo, usá moveAction:"engage" con ese targetId. Si se queda donde ya está para cubrir o vigilar, es support, no un movimiento obligatorio.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
-- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión. heldDepartures son los viajes que el turno anterior dejó esperando al grupo: si un jugador dice que va o sigue a ese líder ("voy con Ana", "vamos con ella"), usá la routeId de ese líder aunque haya varias salidas abiertas.
+- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
+- Consentimiento de viaje: tomá la decisión explícita de cada jugador aunque la pregunta se haya dirigido a otro, incluida una reafirmación como «Voy hacia la Bóveda, ya lo dije». heldDepartures contiene el consentimiento ya dado para una salida pendiente. No lo pidas otra vez ni repitas intents de beats anteriores. Si un jugador nuevo dice que va con alguien de heldDepartures, usá la routeId de esa persona aunque haya varias salidas abiertas. Si nombra el destino sin elegir camino y hay una sola ruta pendiente hacia allí, usá esa routeId.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
 - Ante una propuesta de viaje, "me quedo acá" o "no voy" es una respuesta concreta: consumí ese mensaje y emití kind:"stay" con el span textual, aunque el jugador haga otra cosa en el lugar. No es indecisión: no vuelvas a pedir que elijan entre salir y quedarse. Si ese mismo jugador se corrige explícitamente después, usá solo su última decisión.
@@ -304,8 +310,6 @@ export function travelDestination(state: Projection, { destinationId, routeId }:
   return destinationId ?? state.sceneWorld?.topology.routes.find(({ id }) => id === routeId)?.to;
 }
 
-export type HeldDeparture = Pick<TurnPlanIntent, "actor" | "routeId" | "destinationId">;
-
 type PendingClarification = Clarification & { originalText: string; plannedSpans: string[] };
 
 export function pendingClarification(plan: TurnPlan): PendingClarification | undefined {
@@ -341,12 +345,26 @@ function clarificationContext(
   };
 }
 
-/** The travels a turn left waiting for the table, so a later "voy con Ana" can follow the way Ana chose. */
-export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[]): HeldDeparture[] {
-  return results.flatMap(({ intentId, rejection }) => {
-    const travel = rejection?.code === "party_split" ? plan.intents.find(({ id }) => id === intentId) : undefined;
-    return travel ? [{ actor: travel.actor, routeId: travel.routeId, destinationId: travel.destinationId }] : [];
-  });
+/** Consent for the pending departure, not an action to replay on a later beat. */
+export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[], state: Projection, sessionId: string): HeldDeparture[] {
+  if (state.sessions.get(sessionId)?.combat || results.some(({ kind, status, rejection }) =>
+    ((kind === "travel" || kind === "stay") && status === "applied") || rejection?.code === "party_stayed")) return [];
+
+  const scene = projectScene(state, sessionId);
+  const heroes = new Set(spotlightSeats(state, sessionId));
+  const held = new Map((plan.heldDepartures ?? []).map((departure) => [departure.actor, departure]));
+  for (const result of results) {
+    if (result.kind !== "travel" || result.status !== "rejected") continue;
+    const travel = plan.intents.find(({ id }) => id === result.intentId);
+    if (travel?.fallbackFor && result.rejection?.code !== "party_split") continue;
+    held.delete(result.actor);
+    if (!travel || result.rejection?.code !== "party_split") continue;
+    const exit = scene?.reachableExits.find((route) => (travel.routeId ? route.id === travel.routeId : route.to === travel.destinationId)
+      && !routeNeed(state, sessionId, route));
+    if (exit) held.set(result.actor, { actor: result.actor, routeId: exit.id, destinationId: exit.to });
+  }
+  return [...held.values()].filter(({ actor, routeId }) => heroes.has(actor)
+    && scene?.reachableExits.some((route) => route.id === routeId && !routeNeed(state, sessionId, route)));
 }
 
 /** What the fiction still asks before the party can take an authored route, or undefined once the engine opens it. */
@@ -1138,6 +1156,7 @@ export async function planTurn(
         sequence: context.sequence,
         inputs: [...params.inputs],
         intents: parsed.data.intents,
+        ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),
         ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
