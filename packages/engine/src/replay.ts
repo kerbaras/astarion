@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { eventSchemaV1, eventSchemaV2, eventSchemaV3 } from "./events.js";
 import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
+import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
 import { CURRENT_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, verifyPackagePin } from "./package-pin.js";
 import { applyEventV1, initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
@@ -33,20 +34,29 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
       return declareCheckHelp(state, event);
     case "roll_requested":
       return applyEventV1(state, event, event.payload.pending.action === STAKES_CHECK
-        ? stakesRuleset(state, event.payload.pending, event) : ruleset);
+        ? stakesRuleset(state, event.payload.pending, event)
+        : isFleeRule(state, event.payload.pending.action) ? ruleset ?? d20Ruleset : ruleset);
+    case "combat_fled":
     case "rule_resolved":
-      if (event.payload.action !== STAKES_CHECK) return applyEventV1(state, event, ruleset);
-      applyEventV1(state, event, stakesRuleset(state, event.payload, event));
-      return applyStakesOutcome(state, event);
+      if (event.type === "rule_resolved" && event.payload.action === STAKES_CHECK) {
+        applyEventV1(state, event, stakesRuleset(state, event.payload, event));
+        return applyStakesOutcome(state, event);
+      }
+      if (isFleeRule(state, event.payload.action)) {
+        applyEventV1(state, event, ruleset ?? d20Ruleset);
+        return applyFlee(state, event);
+      }
+      if (event.type === "combat_fled") throw new Error("Huir requires an adventure kit using d20");
+      break;
     case "roll_answered":
     case "roll_cancelled":
       authorizeStakesRoll(state, event);
       return applyEventV1(state, event, ruleset);
     case "scene_set":
       throw new Error("Adventure kits require authored scene entry and exit");
-    default:
-      return applyEventV1(state, event, ruleset);
   }
+  applyEventV1(state, event, ruleset);
+  applyEscapeCombat(state, event);
 }
 
 export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number, CanonReducer>([

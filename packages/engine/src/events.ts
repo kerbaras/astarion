@@ -206,9 +206,11 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("clock_advanced"), payload: advanceClock }),
 ]);
 const checkHelpEvent = z.strictObject({ ...envelope, type: z.literal("check_help_declared"), payload: declareCheckHelp });
+const combatFledEvent = z.strictObject({ ...envelope, type: z.literal("combat_fled"),
+  payload: resolveRule.extend({ action: z.literal("flee"), outcome: safeJson }) });
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
-  checkHelpEvent, ...commonEvents, ...sceneEventSchema.options,
+  checkHelpEvent, combatFledEvent, ...commonEvents, ...sceneEventSchema.options,
 ]);
 export const worldGeneratedSchema = z.strictObject({
   ...envelope, type: z.literal("world_generated"),
@@ -219,7 +221,7 @@ export const worldGeneratedSchema = z.strictObject({
 });
 export const eventSchemaV3 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: generatedSnapshotSchema }),
-  worldGeneratedSchema, checkHelpEvent, ...commonEvents, ...sceneEventSchema.options,
+  worldGeneratedSchema, checkHelpEvent, combatFledEvent, ...commonEvents, ...sceneEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;

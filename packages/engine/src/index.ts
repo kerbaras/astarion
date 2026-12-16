@@ -1,6 +1,7 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { commandSchema, eventSchemaV1, eventSchemaV3, worldGeneratedSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
+import { isFleeRule } from "./flee.js";
 import { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, hashCampaignPackage } from "./package-pin.js";
 import { createLocation, drawTable } from "./projections.js";
 import type { Projection } from "./projections.js";
@@ -99,14 +100,17 @@ export function propose(
   const envelope = { ...context, seq: state.seq + 1, rng: [] };
   const resolve = (rule: RuleRequest) => {
     const verifier = rule.action === STAKES_CHECK ? stakesRuleset(state, rule, envelope) : ruleset;
-    const resolution = resolveRule(state, verifier, rule);
+    const resolution = resolveRule(state, verifier, rule, context.sessionId);
     if (resolution.kind === "roll_needed") {
       return {
         ...envelope, type: "roll_requested",
         payload: { rollId: `roll-${envelope.seq}`, request: resolution.request, pending: rule },
       };
     }
-    return { ...envelope, type: "rule_resolved", payload: { ...rule, outcome: resolution.outcome }, rng: resolution.rng };
+    const outcome = resolution.outcome;
+    const retreated = isFleeRule(state, rule.action) && outcome !== null && typeof outcome === "object"
+      && "retreated" in outcome && outcome.retreated === true;
+    return { ...envelope, type: retreated ? "combat_fled" : "rule_resolved", payload: { ...rule, outcome }, rng: resolution.rng };
   };
   const candidate = (() => {
     switch (type) {
