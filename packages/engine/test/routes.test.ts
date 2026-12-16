@@ -122,6 +122,10 @@ test("an objective requiring a promised handoff stays unachieved until that payo
   try {
     assert.equal(withoutHandoff.log.project().sceneWorld?.topology.id, "compuerta_inundada");
     withoutHandoff.record({
+      type: "npc_dialogue", sceneId: "crossroads", npcId: "herbalista", recipients: ["ana"],
+      response: { kind: "answer", clueId: "carta_de_contencion" }, cause,
+    });
+    withoutHandoff.record({
       type: "npc_dialogue", sceneId: "crossroads", npcId: "mensajero", recipients: ["ana"],
       response: { kind: "deal", offerId: "paso_del_mensajero", escort: true }, cause,
     });

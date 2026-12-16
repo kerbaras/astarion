@@ -129,7 +129,8 @@ export function dealStruck(npc: NpcState | undefined, sessionId: string, offerId
 
 function objectiveRequirementsMet(world: SceneWorld, sessionId: string, objective: NonNullable<SceneWorld["objective"]>) {
   return (objective.requires ?? []).every((req) =>
-    world.clues.get(req.clueId)?.discoveries.some((entry) => entry.sessionId === sessionId) ?? false);
+    world.clues.get(req.clueId)?.discoveries.some((entry) =>
+      entry.sessionId === sessionId && (!req.sourceId || entry.sourceId === req.sourceId)) ?? false);
 }
 
 /** The authored route that brought this session into a terminal scene and whether it fulfils the run's objective. */

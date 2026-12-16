@@ -715,7 +715,7 @@
         "topologyId": "compuerta_inundada",
         "goal": "Llevar la prueba del mensajero hasta la Cámara del Portal y cerrar o cruzar el umbral.",
         "routeIds": ["abatir_reina_inundada", "aliarse_con_reina", "cerrar_brecha_por_runas", "evacuar_con_rastreador"],
-        "requires": [{ "type": "clue", "clueId": "carta_de_contencion" }]
+        "requires": [{ "type": "clue", "clueId": "carta_de_contencion", "sourceId": "mensajero" }]
       }
     ],
     "complications": [

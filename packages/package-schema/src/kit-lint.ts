@@ -270,7 +270,9 @@ export function lintAdventureKit(kit: Kit): string[] {
       const objectiveOwner = `Objective ${objective.id}`;
       for (const req of objective.requires ?? []) {
         if (req.type === "clue" && reference(clues, req.clueId, objectiveOwner, "required clue")) {
-          if (!clues.get(req.clueId)!.discoveries.some(({ topologyId, sceneId }) => topologyId === id && reachedScenes.has(sceneId))) {
+          if (!clues.get(req.clueId)!.discoveries.some((discovery) =>
+            discovery.topologyId === id && reachedScenes.has(discovery.sceneId)
+            && (!req.sourceId || (discovery.method === "ask" ? discovery.npcId : discovery.featureId) === req.sourceId))) {
             issues.push(`${objectiveOwner} requires clue ${req.clueId} with no reachable discovery in topology ${id}`);
           }
         }
