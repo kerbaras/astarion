@@ -196,6 +196,13 @@ for (const scenario of [
     expected: /^El grupo abandona la Encrucijada y se interna por el sendero del sur\. Ya dentro de Puerta del Musgo, Tomás examina la piedra, Lena observa las raíces y Mira escucha\.$/,
   },
   {
+    name: "a generic destination arrival does not prepend a duplicate arrival line",
+    move: true,
+    draft: "tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua. [[hero_1]] cubre el umbral, [[hero_2]] despeja la bruma y [[hero_3]] vigila el perímetro.",
+    expected: /^Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua\. Tomás cubre el umbral, Lena despeja la bruma y Mira vigila el perímetro\.$/,
+    forbidden: /El grupo llega a Puerta del Musgo/,
+  },
+  {
     name: "direction and intent without a move",
     move: false,
     draft: "[[hero_1]] señala el camino a [[southern_dungeon]]. [[hero_2]] y [[hero_3]] quieren ir al sur.",
@@ -230,6 +237,57 @@ for (const scenario of [
   const narration = resolved.narration[0].text;
   assert.match(narration, scenario.expected);
   if (scenario.forbidden) assert.doesNotMatch(narration, scenario.forbidden);
+});
+
+test("shared travel narration rejects repeated previous paragraphs, leaked headings and duplicate arrival", async (t) => {
+  const repeatedOpening = "[[hero_1]] se coloca al frente, con el mandoble desenvainado y el cuerpo tenso, mientras [[hero_2]] golpea el suelo con su bastón, invocando una ráfaga de aire que comienza a arremolinarse, dispersando los vapores más densos de la niebla. [[hero_3]] se mantiene atenta, flanqueando a sus compañeros y vigilando que ninguna otra trampa de enredaderas los sorprenda mientras el grupo se abre paso.";
+  const t2Draft = `${repeatedOpening}\n\ncon la visibilidad recuperada gracias al esfuerzo conjunto, el camino hacia el sur queda libre.\n\n¿desean avanzar hacia la [[southern_dungeon]]?`;
+  const t3BadDraft = `${repeatedOpening}\n\ntras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua casi devorada por la vegetación.\n\nresultado de las acciones:\n\n[[hero_1]] se planta firme frente al umbral.\n\n[[hero_2]] despeja por completo la entrada.\n\n[[hero_3]] recorre con la mirada el perímetro inmediato.`;
+  const t3RepeatedOnlyDraft = `${repeatedOpening}\n\ntras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua casi devorada por la vegetación.\n\n[[hero_1]] se planta firme frente al umbral, [[hero_2]] despeja la entrada y [[hero_3]] recorre el perímetro.`;
+  const t3CleanDraft = "tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo, una estructura de piedra antigua casi devorada por la vegetación. [[hero_1]] se planta firme frente al umbral, [[hero_2]] despeja la entrada y [[hero_3]] recorre el perímetro.";
+  let turn1Calls = 0;
+  let turn2Drafts = 0;
+  const { create } = await setup(t, {
+    async generate(_system, messages, tools) {
+      const first = messages[0].role === "user" && messages[0].text.startsWith("{")
+        ? JSON.parse(messages[0].text) as { canon: { here: string }; previousNarration?: string }
+        : undefined;
+      if (first && !first.previousNarration) {
+        turn1Calls++;
+        return { text: t2Draft };
+      }
+      if (messages.length === 1 && tools.length) {
+        return { calls: [{ id: "travel", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+      }
+      turn2Drafts++;
+      if (turn2Drafts === 1) return { text: t3BadDraft };
+      if (turn2Drafts === 2) return { text: t3RepeatedOnlyDraft };
+      return { text: t3CleanDraft };
+    },
+  });
+  const game = await create(3);
+  const tomas = await game.join("Tomás", "guerrero");
+  const lena = await game.join("Lena", "mago");
+  const mira = await game.join("Mira", "sanador");
+  await game.act(1, "Avanzo entre la niebla hacia el sur.", tomas.token);
+  await game.act(1, "Despejo la niebla con el bastón.", lena.token);
+  await game.act(1, "Vigilo las trampas.", mira.token);
+  const afterT2 = await poll(() => game.state(1), ({ turn }) => turn === 2);
+  assert.equal(turn1Calls, 1);
+  assert.equal(afterT2.locationId, "crossroads");
+
+  const cursor = afterT2.narration.at(-1)!.cursor;
+  await game.act(2, "Avanzo hacia el sur para entrar en el calabozo.", tomas.token);
+  await game.act(2, "Vamos directo hacia la Puerta del Musgo.", lena.token);
+  await game.act(2, "Avanzo con paso firme hacia el calabozo.", mira.token);
+  const afterT3 = await poll(() => game.state(cursor), ({ turn }) => turn === 3);
+  assert.equal(afterT3.locationId, "southern_dungeon");
+  const narration = afterT3.narration[0].text;
+  assert.equal(turn2Drafts, 3);
+  assert.doesNotMatch(narration, /El grupo llega a Puerta del Musgo/);
+  assert.doesNotMatch(narration, /dispersando los vapores más densos de la niebla/);
+  assert.doesNotMatch(narration, /Resultado de las acciones:/i);
+  assert.match(narration, /^Tras dejar atrás el cruce de caminos, el grupo llega ante la entrada del calabozo/);
 });
 
 test("shared narration keeps hypothetical combat openings about named characters", async (t) => {
