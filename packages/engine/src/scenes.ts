@@ -439,7 +439,6 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         throw new Error(`Invalid prop handoff for clue ${clueId}`);
       }
       (world.clues.get(clueId)!.handoffs ??= []).push({ ...provenance, toId, ...(open && { open }) });
-      scene.progressSeq = seq;
       break;
     }
     case "npc_disposition_changed":
