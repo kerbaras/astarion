@@ -137,15 +137,16 @@ test("old improvised potion rolls replay, but new commands enforce stock", () =>
       d20Ruleset.resolve(input, dice, 0),
   };
   const { log, record } = run(44);
+  const improvisation = {
+    id: "asistir", name: "Dar la poción de vida", target: "ally",
+    effects: [{ kind: "healing", to: "target", tier: "leve" }],
+  };
   const potion: Extract<Command, { type: "resolve_rule" }> = {
     type: "resolve_rule", action: "improvise", manual: ["valen"],
     args: {
       actor: { actorKind: "character", sheet: valen },
       target: { actorKind: "character", sheet: { ...valen, id: "rolo", hp: 0, caido: true } },
-      improvisation: {
-        id: "asistir", name: "Dar la poción de vida", target: "ally",
-        effects: [{ kind: "healing", to: "target", tier: "leve" }],
-      },
+      improvisation,
     },
   };
   const previous = propose(log, potion, ctx, oldRuleset);
@@ -164,9 +165,10 @@ test("old improvised potion rolls replay, but new commands enforce stock", () =>
   const stocked = {
     ...valen, inventory: { ...valen.inventory, consumables: { ...valen.inventory.consumables, pocion_vida: 1 } },
   };
-  const current = record({ ...potion, args: { ...potion.args, actor: { actorKind: "character", sheet: stocked } } });
+  const current = record({ ...potion, args: { ...potion.args, actor: { actorKind: "character", sheet: stocked },
+    improvisation: { ...improvisation, consumedItemIds: ["pocion_vida"] } } });
   assert.equal(current.type, "roll_requested");
-  assert.equal(current.payload.pending.revision, 5);
+  assert.equal(current.payload.pending.revision, 6);
   record({ type: "answer_roll", rollId: current.payload.rollId, answer: { faces: [3] } });
   const currentResult = record(resumeRule(replay(log, d20Ruleset), current.payload.rollId));
   assert.equal(currentResult.type, "rule_resolved");

@@ -119,7 +119,8 @@ export const BUILTIN_PRESET_IDS: ReadonlySet<string> = new Set([
 const DAMAGE = { leve: "1d4", media: "@weapon + @stat", grave: "@weapon + 1d6 + @stat" } as const;
 const HEALING = { leve: "1d4", media: "1d6 + @stat", grave: "2d6 + @stat" } as const;
 const GRAVE_MP = 2;
-export const improvisationRevision = 5;
+export const improvisationRevision = 6;
+export const registeredPresetRevision = 5;
 
 const actionWords = (text: string) => text.normalize("NFD").toLowerCase().replace(/\p{M}/gu, "")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -165,7 +166,7 @@ export function improvisationReferences(text: string, { genericPotion = true, re
 const spendVerb = /^(?:(?:intento|quiero|voy a) )?(?:verter|vierto|vaci(?:ar|o)|derram(?:ar|o)|tir(?:ar|o)|arroj(?:ar|o)|desech(?:ar|o)|descart(?:ar|o)|destru(?:ir|yo)|romp(?:er|o)|aplast(?:ar|o)|quem(?:ar|o)|gast(?:ar|o)|consum(?:ir|o)|beb(?:er|o)|tom(?:ar|o)|us(?:ar|o)|pour(?: out)?|discard|destroy|break|drink|spend|use) /u;
 const potionObject = /^(?:(?:el|la|un|una|mi|the|a|my) )*(?:(?:frasco|contenido) de (?:(?:la|una|mi) )*)?(pocion(?: (?:de )?(?:vida|mana))?|(?:health|mana) potion|potion(?: (?:health|mana))?)\b/u;
 
-export function improvisationSpending(text: string, genericItem: ConsumableId | false): ConsumableId[] {
+function revision5Spending(text: string, genericItem: ConsumableId | false): ConsumableId[] {
   return [...new Set(text.split(/[,.;:!?\n]/u).flatMap((clause) => actionWords(clause).split(/ (?:y|and) /u))
     .flatMap((clause) => {
       const verb = clause.match(spendVerb)?.[0];
@@ -177,7 +178,10 @@ export function improvisationSpending(text: string, genericItem: ConsumableId | 
 }
 
 function improvisationCosts(input: Improvisation, actor: Combatant | undefined, revision: number) {
-  const explicitItems = [...(input.itemId ? [input.itemId] : []), ...(input.requiredItems ?? [])];
+  const explicitItems = [
+    ...(revision >= 6 ? input.consumedItemIds ?? [] : input.itemId ? [input.itemId] : []),
+    ...(input.requiredItems ?? []),
+  ];
   const specificItems = [input.name, input.id].flatMap((text) => improvisationReferences(text, { genericPotion: false, revision }).items);
   const options = { genericPotion: revision === 1 || !(explicitItems.length || specificItems.length), revision };
   const name = improvisationReferences(input.name, options);
@@ -224,12 +228,14 @@ export function priceImprovisation(input: Improvisation, actor?: Combatant, revi
     return { when: onSuccess, to: "target", stat: "hp", op: "sub", value: DAMAGE[effect.tier] };
   });
   let spentItems = dependencies.items;
-  if (revision >= 4 && !effects.length) {
+  if (revision >= 6) {
+    spentItems = input.consumedItemIds ?? [];
+  } else if (revision >= 4 && !effects.length) {
     const genericItem = dependencies.items.length === 1 && dependencies.items[0];
-    const inferred = revision >= 5 ? [input.name, input.id].flatMap((text) => improvisationSpending(text, genericItem)) : [];
+    const inferred = revision === 5 ? [input.name, input.id].flatMap((text) => revision5Spending(text, genericItem)) : [];
     spentItems = dependencies.items.filter((id) => id === input.itemId || inferred.includes(id));
   }
-  if (revision >= 4 && !effects.length && actor) {
+  if ((revision >= 6 || (revision >= 4 && !effects.length)) && actor) {
     for (const item of dependencies.items) {
       if (actor.actorKind !== "character" || !actor.sheet.inventory.consumables[item]) {
         throw new Error(`Character '${actor.sheet.id}' has no '${item}' left`);

@@ -218,6 +218,7 @@ export const improvisationSchema = z.strictObject({
   id: presetIdSchema,
   name: z.string().trim().min(1).max(60),
   itemId: consumableIdSchema.optional(),
+  consumedItemIds: z.array(consumableIdSchema).optional(),
   requiredItems: z.array(consumableIdSchema).min(1).max(CONSUMABLE_IDS.length).optional(),
   requiredSkills: z.array(z.string().refine((id) => Object.hasOwn(JOB_SKILLS, id))).min(1).optional(),
   target: presetTargetSchema,

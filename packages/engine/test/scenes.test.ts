@@ -514,7 +514,7 @@ test("scene-world improvisation uses canonical sheets, range, costs and the comb
     assert.equal(log.project().seq, before.seq);
     assert.equal(log.project().nextDrawIndex, before.nextDrawIndex);
     record({ type: "move_local", sceneId: "yard", cause, actorId: "ana", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "guard" });
-    assert.throws(() => request({ improvisation: { ...improvisation, itemId: "pocion_vida" } }), /no 'pocion_vida' left/);
+    assert.throws(() => request({ improvisation: { ...improvisation, consumedItemIds: ["pocion_vida"] } }), /no 'pocion_vida' left/);
     const roll = request();
     assert.equal(roll.type, "roll_requested");
     record({ type: "answer_roll", rollId: roll.payload.rollId, answer: { faces: [20] } });

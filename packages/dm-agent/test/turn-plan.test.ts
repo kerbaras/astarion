@@ -698,25 +698,33 @@ test("showing a potion requires stock but does not consume it; spending it does"
   const show = { id: "mostrar_pocion", name: "Mostrar la poción de vida", target: "any", roll: "none" } as const;
   assert.equal(run(1, "Le muestro la poción de vida al sereno", show).status, "applied");
   assert.equal(stock(), 1);
-  assert.equal(run(2, "Vierto la poción de vida en el suelo", {
-    ...show, id: "verter_pocion", name: "Verter la poción de vida", target: "self", itemId: "pocion_vida",
+  assert.equal(run(2, "Uso la poción de vida como pisapapeles", {
+    ...show, id: "pisapapeles", name: "Usar la poción de vida como pisapapeles", target: "self",
+  }).status, "applied");
+  assert.equal(stock(), 1);
+  assert.equal(run(3, "Vierto la poción de vida en el suelo", {
+    ...show, id: "verter_pocion", name: "Verter la poción de vida", target: "self", consumedItemIds: ["pocion_vida"],
   }).status, "applied");
   assert.equal(stock(), 0);
-  assert.equal(run(3, "Le muestro la poción de vida al sereno", show).status, "rejected");
+  assert.equal(run(4, "Le muestro la poción de vida al sereno", show).status, "rejected");
 });
 
-test("a literal potion discard spends stock even when the plan omits both itemId and the potion name", (t) => {
+test("an improvisation deducts both potions when both are listed as consumed", (t) => {
   const { store, ctx } = setupStore(t);
-  const span = "Vierto la poción de vida en el suelo";
+  const hero = makeSheet("ana", "Ana");
+  hero.inventory.consumables.pocion_mana = 1;
+  store.record({ type: "set_sheet", playerId: "ana", sheet: hero }, ctx);
+  const span = "Verter ambas pociones";
   const execution = executeTurnPlan({
     runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
     inputs: [{ seat: "ana", text: span }],
     intents: [{ id: "discard", kind: "improvise", actor: "ana", span,
-      improvisation: { id: "verter", name: "Verter el contenido al suelo", target: "self", roll: "none" } }],
+      improvisation: { id: "verter", name: span, target: "self", roll: "none",
+        consumedItemIds: ["pocion_vida", "pocion_mana"] } }],
   }, store, ctx);
   assert.equal(execution.results[0].status, "applied");
   const sheet = replay(store.read(), "pinned").party.get("ana")!.sheet as CharacterSheet;
-  assert.equal(sheet.inventory.consumables.pocion_vida, 0);
+  assert.deepEqual(sheet.inventory.consumables, { pocion_vida: 0, pocion_mana: 0 });
 });
 
 test("exploration cover, guard, watch and listen each get a result without inventing a check", (t) => {
@@ -1874,7 +1882,7 @@ test("unaffordable hostile improvisations do not start combat or roll initiative
   const mana = play("ana", { kind: "improvise", targetId: "guard", improvisation: { ...base, condition: "aturdido" } });
   assert.match(mana.results[0].rejection?.message ?? "", /Not enough MP/);
   const item = play("ana", { kind: "improvise", targetId: "guard",
-    improvisation: { ...base, damage: "leve", itemId: "pocion_mana" } });
+    improvisation: { ...base, damage: "leve", consumedItemIds: ["pocion_mana"] } });
   assert.match(item.results[0].rejection?.message ?? "", /no 'pocion_mana' left/);
   assert.equal(combat(), undefined);
   assert.equal(rules("roll_initiative").length, 0);
