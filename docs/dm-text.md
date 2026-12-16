@@ -8,7 +8,7 @@ pnpm dm play --log partida.sqlite --trace
 pnpm dm replay --log partida.sqlite
 ```
 
-Tanto `play` como `serve` usan por defecto Sol (`openai/gpt-6.1-sol`, razonamiento
+`play`, `serve` y `host` usan por defecto Sol (`openai/gpt-6.1-sol`, razonamiento
 `medium`, con `OPENROUTER_API_KEY`) como director y Terra (`gpt-6.1-terra`,
 razonamiento `low`, con `OPENAI_API_KEY`) como narrador sin herramientas.
 Para jugar con Gemini 3.1 Flash-Lite en ambos roles, usá `--provider gemini`
@@ -56,6 +56,39 @@ referencia y referencias a PNJ muertos, y pide correcciones sin herramientas.
 No es una comprobación semántica de cada frase: las declaraciones solo admiten
 un PNJ o detalle nuevo, con nombre y ubicación, sin posibilidad de reescribir
 campos existentes. No incluye chat web, voz ni simulación de jugadores.
+
+## Demo web para dos
+
+1. Instalá las dependencias con Node 22 y `pnpm install --frozen-lockfile`.
+   En la máquina anfitriona, configurá las claves de modelo y ejecutá:
+
+   ```sh
+   pnpm dm host --log demo.jsonl
+   # Alternativa con GEMINI_API_KEY:
+   pnpm dm host --log demo.jsonl --provider gemini
+   ```
+
+2. El juego abre una mesa nueva y escucha solo en `127.0.0.1:8787`. Para probar
+   en esa máquina, abrí la invitación impresa. Para jugar desde otra máquina,
+   ejecutá `ngrok http 8787` en otra terminal (requiere configurar ngrok).
+   Agregá la ruta `/play/game_…` impresa al origen **HTTPS** de ngrok y
+   compartí ese enlace. Si ya conocés el origen, pasalo al host con
+   `--public-url https://tu-tunel` para que imprima el enlace completo.
+3. Compartí la contraseña impresa **por separado**. También la podés fijar
+   con `ASTARION_GAME_PASSWORD` (12–128 caracteres ASCII visibles, sin
+   espacios). Usá la contraseña aleatoria del host o una propia igual de
+   fuerte. No compartas claves de modelo ni `ASTARION_HOST_TOKEN`.
+4. Cada jugador abre el enlace en su propio navegador, desbloquea la mesa y
+   elige un nombre y una clase. Cuando aparezca «Escribí tu acción», escribí
+   lo que hace tu personaje y enviá el mensaje. La narración se actualiza
+   sola; si hay una tirada pendiente, usá `/tirar 14` (el resultado de tus
+   dados) o `/tirar` para que tire la mesa. Para recargar, mantené la misma
+   pestaña y volvé a ingresar la contraseña.
+
+Al terminar, cerrá el túnel y el host con Ctrl+C. Mantené privados
+`demo.jsonl` y `demo.jsonl.games/`: guardan el registro y el canon de la mesa.
+No publiques el puerto local directamente ni expongas `pnpm dm serve` por
+ngrok: ese modo conserva la API de playtest sin contraseña de jugador.
 
 ## Playtest multijugador por HTTP
 
