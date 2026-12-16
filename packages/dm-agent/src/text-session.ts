@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { CURRENT_RUNTIME_VERSION, replay, resolvePinnedCampaign } from "@astarion/engine";
+import { LEGACY_RUNTIME_VERSION, replay, resolvePinnedCampaign } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
@@ -31,12 +31,12 @@ export function restoreDemoCampaign(events: readonly CanonEvent[]) {
   if (header?.type !== "run_started" || header.payload.campaignId !== "canon_demo") {
     throw new Error("El archivo no corresponde a canon-demo");
   }
-  if (!usesD20(header.payload.ruleset) || (header.payload.runtimeVersion ?? 1) !== CURRENT_RUNTIME_VERSION) {
+  if (!usesD20(header.payload.ruleset) || (header.payload.runtimeVersion ?? 1) !== LEGACY_RUNTIME_VERSION) {
     throw new Error("El archivo no usa esta versión de d20. Usá replay para leerlo o elegí un archivo nuevo para jugar.");
   }
   const campaign = resolvePinnedCampaign(header)
     ?? parseCampaignPackage(JSON.parse(readFileSync(legacyCampaignFile, "utf8")));
-  if (campaign.id !== header.payload.campaignId || !usesD20(campaign.ruleset)) {
+  if (campaign.schemaVersion !== 1 || campaign.id !== header.payload.campaignId || !usesD20(campaign.ruleset)) {
     throw new Error("El paquete de campaña no corresponde a la partida guardada.");
   }
   return campaign;
