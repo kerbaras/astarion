@@ -49,7 +49,7 @@ const routeSchema = z.discriminatedUnion("method", [
   z.strictObject({ ...route, method: z.literal("investigation"), clueId: idSchema }),
   z.strictObject({ ...route, method: z.literal("stealth"), featureId: idSchema }),
 ]);
-const topologySchema = z.strictObject({
+export const kitTopologySchema = z.strictObject({
   ...identified, entrySceneId: idSchema, scenes: z.array(sceneSchema).min(1), routes: z.array(routeSchema),
 });
 const npcSchema = z.strictObject({
@@ -73,7 +73,7 @@ export const campaignPackageV2Schema = z.strictObject({
   language: text, toneNotes: z.array(text), contentToAvoid: z.array(text),
   kit: z.strictObject({
     regions: z.array(z.strictObject(named)).min(1),
-    topologies: z.array(topologySchema).min(1),
+    topologies: z.array(kitTopologySchema).min(1),
     npcs: z.array(npcSchema),
     clues: z.array(clueSchema),
     objectives: z.array(objectiveSchema).min(1),

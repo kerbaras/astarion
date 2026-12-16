@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { projectScene, replay, resumeRule, startRun } from "../src/index.js";
+import { projectScene, propose, replay, resumeRule, startRun } from "../src/index.js";
 import type { Command, SceneCommand } from "../src/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -204,7 +204,7 @@ test("scene state, discoveries, scoped dialogue and clock consequences survive a
   const scene = () => projectScene(log.project(), context.sessionId)!;
   try {
     log.initialize(kit(), 12, context);
-    assert.equal(log.project().run.runtimeVersion, 2);
+    assert.equal(log.project().run.runtimeVersion, 3);
     assert.equal(scene(), undefined);
     assert.throws(() => record({ type: "enter_scene", sceneId: "inside" }), /entry scene/);
     record({ type: "enter_scene", sceneId: "yard" });
@@ -273,20 +273,143 @@ test("scene state, discoveries, scoped dialogue and clock consequences survive a
   }
 });
 
-test("pins the chosen topology without selecting a generated world", () => {
+function seededKit() {
   const input = kit();
   const other = structuredClone(input.kit.topologies[0]);
-  other.id = "other";
+  other.id = "ridge";
   other.scenes[0].clocks = [];
+  other.scenes[0].npcIds = ["courier"];
+  other.scenes[0].features.push({ id: "ledge", name: "Ledge", initialState: "clear", states: ["clear"] });
+  other.routes = [
+    { id: "challenge", from: "yard", to: "inside", method: "combat", npcId: "courier", requires: [] },
+    { id: "escort", from: "yard", to: "inside", method: "social", npcId: "courier", offerId: "passage", requires: [] },
+    { id: "climb", from: "yard", to: "inside", method: "stealth", featureId: "ledge", requires: [] },
+    ...other.routes.filter(({ id }) => id === "walk" || id === "back"),
+  ];
   input.kit.topologies.push(other);
-  input.kit.clues[0].discoveries.push({ topologyId: "other", sceneId: "yard", featureId: "door", method: "inspect" });
-  input.kit.objectives.push({ id: "other_entry", topologyId: "other", goal: "Get inside", routeIds: ["fight", "talk", "search"] });
-  assert.throws(() => startRun(input, 12, context), /Choose a topology/);
+  input.kit.npcs.push({ id: "courier", name: "Courier", archetype: "Messenger", want: "Deliver a warning",
+    fear: "Being followed", boundary: "No fighting on the ridge", voice: "Hushed",
+    offers: [{ id: "passage", terms: "Escort me past the ridge", cost: "Travel together" }] });
+  input.kit.objectives.push(
+    { id: "seal_breach", topologyId: "sluice", goal: "Seal the breach before the water rises", routeIds: ["fight", "talk", "search"] },
+    { id: "warning", topologyId: "ridge", goal: "Deliver the warning", routeIds: ["challenge", "escort", "climb"] },
+    { id: "rescue_lookout", topologyId: "ridge", goal: "Bring back the missing lookout", routeIds: ["challenge", "escort", "climb"] },
+  );
+  input.kit.clues.push({ id: "tracks", fact: "Boot prints lead back from the ridge",
+    discoveries: [{ topologyId: "ridge", sceneId: "yard", featureId: "ledge", method: "inspect" }] });
+  input.kit.twists.push(
+    { id: "hidden_entrance", topologyId: "sluice", clueId: "latch", description: "The guard uses the latch" },
+    { id: "inside_job", topologyId: "sluice", clueId: "latch", description: "Someone opened the latch from inside" },
+    { id: "double_back", topologyId: "ridge", clueId: "tracks", description: "The lookout doubled back to warn the village" },
+    { id: "false_trail", topologyId: "ridge", clueId: "tracks", description: "The tracks were left to lure pursuers away" },
+  );
+  input.kit.complications.push(
+    { id: "rising_water", topologyId: "sluice", sceneId: "yard", cue: "Water reaches the first step" },
+    { id: "jammed_winch", topologyId: "sluice", sceneId: "yard", cue: "The winch stops halfway" },
+    { id: "rockfall", topologyId: "ridge", sceneId: "yard", cue: "Loose stones tumble down the slope" },
+    { id: "approaching_patrol", topologyId: "ridge", sceneId: "yard", cue: "Lanterns appear above the ledge" },
+  );
+  input.kit.bosses.push({ id: "ridge_boss", npcId: "courier", motive: "Keep the warning secret",
+    tactics: [{ cue: "Backs away", tactic: "Withdraws along the ridge" }] });
+  input.kit.palettes.push({ id: "rain", regionId: "south", details: ["Rain on stone"] },
+    { id: "wind", regionId: "south", details: ["Wind through reeds"] },
+    { id: "fog", regionId: "south", details: ["Fog pooling around the rocks"] });
+  return input;
+}
+
+test("explicit topology selection still works and legacy kit headers still replay", () => {
+  const input = seededKit();
   assert.throws(() => startRun(input, 12, context, { topologyId: "missing" }), /Unknown topology/);
-  const [run] = startRun(input, 12, context, { topologyId: "other" });
+  const events = startRun(input, 12, context, { topologyId: "ridge" });
+  const [run] = events;
   assert.equal(run.type, "run_started");
-  assert.equal(run.payload.runtimeVersion, 2);
-  assert.equal(run.payload.topologyId, "other");
-  assert.equal(replay([run]).sceneWorld?.topology.id, "other");
-  assert.throws(() => replay([{ ...run, payload: { ...run.payload, topologyId: "missing" } }]), /Unknown topology/);
+  assert.equal(run.payload.runtimeVersion, 3);
+  assert.equal(replay(events).sceneWorld?.topology.id, "ridge");
+  const legacy = { ...run, payload: { ...run.payload, runtimeVersion: 2, topologyId: "ridge" } };
+  assert.equal(replay([legacy]).sceneWorld?.topology.id, "ridge");
+  assert.equal(propose([legacy], { type: "enter_scene", sceneId: "yard", cause }, context).seq, 2);
+  assert.throws(() => replay([{ ...legacy, payload: { ...legacy.payload, topologyId: "missing" } }]), /Unknown topology/);
+});
+
+test("seed matrix: pinned decision graphs vary and same-seed canon replays byte-identically", (t) => {
+  const kit = seededKit();
+  const matrix = [0, 1, 2, 3, 4, 5, 6, 7].map((seed) => {
+    const [header, world, ...rest] = startRun(kit, seed, context);
+    const events = [header, world];
+    assert.deepEqual(events.map(({ type }) => type), ["run_started", "world_generated"]);
+    assert.deepEqual(rest, []);
+    assert.equal(world.type, "world_generated");
+    const same = startRun(structuredClone(kit), seed, context);
+    assert.equal(JSON.stringify(events), JSON.stringify(same));
+    const state = replay(JSON.parse(JSON.stringify(events)));
+    assert.deepEqual(state, replay(same));
+    const topology = state.sceneWorld!.topology;
+    const enter = propose(events, { type: "enter_scene", sceneId: topology.entrySceneId, cause }, context);
+    const scene = projectScene(replay([...events, enter]), context.sessionId)!;
+    const noncombat = scene.reachableExits.filter(({ method }) => method === "social" || method === "investigation" || method === "stealth");
+    assert.equal(noncombat.length, 2);
+    const travel = propose([...events, enter], { type: "enter_scene", sceneId: noncombat[0].to,
+      routeId: noncombat[0].id, cause }, context);
+    assert.equal(projectScene(replay([...events, enter, travel]), context.sessionId)?.id, noncombat[0].to);
+    const roll = propose(events, { type: "roll_dice", count: 1, sides: 6 }, context);
+    assert.equal(roll.rng[0].index, events[1].rng.length);
+    const { objectiveId, twistId, bossId, paletteIds, complicationIds } = world.payload;
+    assert.equal(kit.kit.objectives.find(({ id }) => id === objectiveId)?.topologyId, topology.id);
+    assert.equal(kit.kit.twists.find(({ id }) => id === twistId)?.topologyId, topology.id);
+    assert.deepEqual(state.generatedWorld, world.payload);
+    assert.deepEqual([...state.sceneWorld!.npcs.keys()].sort(), [...world.payload.npcIds].sort());
+    assert.equal(bossId, topology.id === "ridge" ? "ridge_boss" : undefined);
+    assert.equal(complicationIds.includes("bell"), topology.id === "sluice");
+    const optionalComplications = complicationIds.filter((id) => id !== "bell");
+    assert.equal(optionalComplications.length, 1);
+    const [complication] = optionalComplications;
+    assert.equal(kit.kit.complications.find(({ id }) => id === complication)?.topologyId, topology.id);
+    assert.equal(paletteIds.length, 1);
+    return { seed, runtime: state.run.runtimeVersion, hash: state.run.packageHash, topology: topology.id,
+      objective: objectiveId, twist: twistId, complication, exits: scene.reachableExits.map(({ id }) => id),
+      npcs: [...scene.npcs.keys()], boss: bossId ?? null, palette: paletteIds[0],
+      draws: world.rng.length, replay: "byte-identical" };
+  });
+  assert.equal(new Set(matrix.map(({ topology }) => topology)).size, 2);
+  const signatures = matrix.map(({ topology, objective, twist, complication, palette }) =>
+    JSON.stringify([topology, objective, twist, complication, palette]));
+  assert.equal(new Set(signatures).size, matrix.length);
+  const choices = ["objective", "twist", "complication", "palette"] as const;
+  for (const topology of ["sluice", "ridge"]) {
+    const rows = matrix.filter((row) => row.topology === topology);
+    for (const key of choices) assert.ok(new Set(rows.map((row) => row[key])).size >= 2, `${topology}: ${key} varies`);
+  }
+  for (const row of matrix) t.diagnostic(JSON.stringify(row));
+});
+
+test("replay rejects missing, duplicated or tampered world generation", () => {
+  const [run, world] = startRun(seededKit(), 1, context);
+  assert.equal(world.type, "world_generated");
+  assert.throws(() => replay([run]), /missing world_generated/);
+  assert.throws(() => replay([run, world, { ...world, seq: 3 }]), /must be the second event/);
+  assert.throws(() => replay([run, { ...world, payload: { ...world.payload, objectiveId: "other" } }]), /pinned kit and draws/);
+  const [first, ...remaining] = world.rng;
+  assert.throws(() => replay([run, { ...world, rng: [{ ...first, value: first.value + 1 }, ...remaining] }]), /RNG replay mismatch/);
+});
+
+test("invalid kit combinations fail deterministically without initializing canon", () => {
+  const input = seededKit();
+  const ridge = input.kit.topologies[1];
+  ridge.routes.find(({ id }) => id === "escort")!.requires = ["challenge"];
+  const log = new SqliteCanonLog(":memory:");
+  try {
+    const errors = [1, 1].map((seed) => {
+      let message = "";
+      assert.throws(() => log.initialize(input, seed, context), (error: Error) => {
+        message = error.message;
+        return /seed 1/.test(message) && /Objective warning needs a playable social path without combat/.test(message);
+      });
+      assert.deepEqual(log.read(), []);
+      return message;
+    });
+    assert.equal(errors[0], errors[1]);
+    assert.equal(log.initialize(seededKit(), 1, context).length, 2);
+  } finally {
+    log.close();
+  }
 });

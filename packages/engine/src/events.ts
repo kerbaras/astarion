@@ -1,5 +1,5 @@
 import {
-  consequenceSchema, factionSchema, idSchema, locationSchema, npcSchema, rulesetRefSchema, slotSchema, tableSchema,
+  consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcSchema, rulesetRefSchema, slotSchema, tableSchema,
 } from "@astarion/package-schema";
 import { z } from "zod";
 import { rollAnswerSchema, rollRequestSchema } from "./dice.js";
@@ -44,6 +44,9 @@ const kitSnapshotSchema = z.strictObject({
   packageHash: z.hash("sha256"), campaignPackage: z.json(), topologyId: idSchema,
   locations: z.tuple([]), travel: z.tuple([]), slots: z.tuple([]), tables: z.tuple([]),
   factions: z.tuple([]), npcs: z.tuple([]), consequences: z.tuple([]),
+});
+const generatedSnapshotSchema = kitSnapshotSchema.extend({
+  runtimeVersion: z.literal(3), topologyId: idSchema.optional(),
 });
 
 const moveParty = z.strictObject({ locationId: idSchema });
@@ -193,10 +196,21 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance }),
   z.strictObject({ ...envelope, type: z.literal("clock_advanced"), payload: advanceClock }),
 ]);
+const checkHelpEvent = z.strictObject({ ...envelope, type: z.literal("check_help_declared"), payload: declareCheckHelp });
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
-  z.strictObject({ ...envelope, type: z.literal("check_help_declared"), payload: declareCheckHelp }),
-  ...commonEvents, ...sceneEventSchema.options,
+  checkHelpEvent, ...commonEvents, ...sceneEventSchema.options,
+]);
+export const worldGeneratedSchema = z.strictObject({
+  ...envelope, type: z.literal("world_generated"),
+  payload: z.strictObject({
+    topology: kitTopologySchema, objectiveId: idSchema, twistId: idSchema.optional(), bossId: idSchema.optional(),
+    paletteIds: z.array(idSchema), npcIds: z.array(idSchema), clueIds: z.array(idSchema), complicationIds: z.array(idSchema),
+  }),
+});
+export const eventSchemaV3 = z.discriminatedUnion("type", [
+  z.strictObject({ ...envelope, type: z.literal("run_started"), payload: generatedSnapshotSchema }),
+  worldGeneratedSchema, checkHelpEvent, ...commonEvents, ...sceneEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
@@ -204,7 +218,9 @@ export type SceneCommand = z.infer<typeof sceneCommandSchema>;
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
 export type EventV1 = z.infer<typeof eventSchemaV1>;
 export type EventV2 = z.infer<typeof eventSchemaV2>;
-export type CanonEvent = EventV1 | EventV2;
+export type EventV3 = z.infer<typeof eventSchemaV3>;
+export type WorldGenerated = z.infer<typeof worldGeneratedSchema>;
+export type CanonEvent = EventV1 | EventV2 | EventV3;
 export type RunStarted = Extract<CanonEvent, { type: "run_started" }>;
 export type RuleRequest = z.infer<typeof resolveRule>;
 export type EventContext = Pick<CanonEvent, "sessionId" | "actor">;

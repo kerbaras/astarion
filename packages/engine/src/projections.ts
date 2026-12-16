@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { locationTemplateSchema } from "@astarion/package-schema";
-import type { CanonEvent, RunStarted } from "./events.js";
+import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
 import { acceptAnswer } from "./dice.js";
 import { draw } from "./rng.js";
 import type { Draw } from "./rng.js";
@@ -41,6 +41,7 @@ export type Projection = {
   party: Map<string, Player>;
   sessions: Map<string, Session>;
   sceneWorld?: SceneWorld;
+  generatedWorld?: WorldGenerated["payload"];
   dice: DiceRoll[];
   tableResults: { seq: number; tableId: string; entryIndex: number; value: TableValue }[];
   ruleResults: { seq: number; result: RuleResult }[];
@@ -86,7 +87,7 @@ export function createLocation(run: Snapshot, slot: Snapshot["slots"][number], i
   return { rng, location: { ...coordinates, ...locationTemplateSchema.parse(value) } };
 }
 
-export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunStarted>, ruleset?: Ruleset) {
+export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunStarted | WorldGenerated>, ruleset?: Ruleset) {
   const { run, world } = state;
   let expectedDraws: Draw[] = [];
   if (event.type !== "location_instantiated" && state.nextSlotIndex !== run.slots.length) {
