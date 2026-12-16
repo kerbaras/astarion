@@ -844,7 +844,9 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
   assert.deepEqual(results, [true, false, true, true]);
 });
 
-function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42) {
+function queenAtRange(
+  heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42, queenHp?: number,
+) {
   const log = disposableD20Log();
   log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
@@ -855,7 +857,10 @@ function queenAtRange(heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca",
   }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
   const hero = { ...created.character, zone: heroZone };
-  const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone });
+  const queen = {
+    ...createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone }),
+    ...(queenHp && { hp: queenHp }),
+  };
   log.record({ type: "set_sheet", playerId: hero.id, sheet: hero }, context);
   log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
     { id: hero.id, isPlayer: true, agi: hero.stats.AGI },
@@ -1500,4 +1505,19 @@ test("/tirar without an open roll is answered before the model runs", async () =
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const dm = new DmAgent(new Script([]), log, d20Campaign, context, d20Ruleset);
   assert.equal(await dm.turn({ ...player, mode: "combate", text: "/tirar 12", manualRolls: true }), "No hay ninguna tirada pendiente.");
+});
+
+test("a killing blow answered with /tirar is narrated as combat", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52, 1);
+  const dm = new DmAgent(new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen" }),
+    ...Array.from({ length: 4 }, () => say("La batalla termina.")),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  await turn("Ataco a la reina.");
+  await turn("/tirar 20");
+  const narration = await turn("/tirar");
+  assert.equal(log.read().some((event) => event.type === "combat_ended"), true);
+  assert.match(narration, /Reina Druida/);
+  assert.match(narration, /daño|cae|derrot/);
 });

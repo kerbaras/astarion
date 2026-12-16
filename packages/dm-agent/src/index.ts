@@ -457,7 +457,8 @@ export class DmAgent {
     const managedActor = addressed?.autoAdvanceCombat ? canon20?.combat.currentActor : undefined;
     const managedMonster = canon20?.combat.monsters.find(({ id }) => id === managedActor);
     const managedHero = Boolean(managedActor && !managedMonster);
-    const ongoingCombat = Boolean(canon20?.combat.active);
+    const answeredEnd = answered?.result.ok && (answered.result.value as { ended?: unknown } | undefined)?.ended;
+    const ongoingCombat = Boolean(canon20?.combat.active || answeredEnd);
     const willTelegraph = managedMonster && !managedMonster.specialReady && managedMonster.telegraphedSpecial;
     const playerIntent = managedActor && playerSheet?.id === managedActor
       ? addressed!.text.toLowerCase().trim() : "";
