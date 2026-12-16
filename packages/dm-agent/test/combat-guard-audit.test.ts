@@ -128,6 +128,13 @@ test("a generic failed retreat keeps the subject of the following dodge prose", 
   assert.equal(filterCombatProse(draft, { addressedId: "hero_3", combatants: actors, records: [dodge("hero_3")] }).text, draft);
 });
 
+test("a strict combat recap keeps rising dust but drops an uncovered stand-up", () => {
+  const context = { strictRecap: true, addressedId: "hero_3", combatants: actors, records: [] };
+  const atmosphere = "el viento levanta polvo. se levanta polvo entre las raíces. se levanta la niebla.";
+  const draft = `te levantás. se levanta del suelo. se levanta despacio. se incorpora. ${atmosphere}`;
+  assert.equal(filterCombatProse(draft, context).text, atmosphere);
+});
+
 test("a hero's recorded retreat cannot cover a retreat attributed to the Queen", () => {
   const context = { addressedId: "hero_3", combatants: actors, records: [moves[2]] };
   for (const claim of ["la reina da un paso atrás.", "la reina retrocede.", "la [[queen]] da un paso atrás."]) {
