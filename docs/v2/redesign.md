@@ -10,13 +10,14 @@ This supersedes the DM turn and narration design in [design.md](design.md) and r
 
 Aim for the *experience* of actual play: an NPC with a reason to say no, room for the players to surprise the GM, a set piece with changing stakes, and the pleasure of hearing an earlier choice come back. Don't reproduce anyone's characters, lines, voices, plots, or show's pacing. A private friend table also needs room to think, ask rules questions and take breaks.
 
-Use Critical Role campaign 2, Dimension 20, Ginny Di, Puffin Forest and Reddit/YouTube GM advice as references. Adapt techniques, not scripts or rules. The studies draw on selected episodes, transcripts and creator interviews; examples are qualitative, not estimates of what every table wants.
+Use Critical Role campaign 2, Dimension 20, Ginny Di, Puffin Forest and Reddit/YouTube GM advice as references. Adapt techniques, not scripts; change rules only with Kerb's approval. The studies draw on selected episodes, transcripts and creator interviews; examples are qualitative, not estimates of what every table wants.
 
 | Technique to study | Mechanism in this design | Status |
 | --- | --- | --- |
 | Distinct NPC agendas and voices | Wants, fears, boundaries, knowledge gates and direct replies; change the price, access, disclosure or deal, not just the mood | [Critical Role 2 study][cr2] T5–T6; [Dimension 20 study][d20-study] §7; [Ginny Di study][ginny] §4 |
 | Player-driven spotlight | Named handoffs, pass option, elective backstory hooks, and a player can describe the finish without changing it | [Critical Role 2 study][cr2] T9–T11, T16; [Dimension 20 study][d20-study] §5; [Ginny Di study][ginny] §8 |
 | Consequences that stick | Call the check as soon as intent is clear; the roll pays out an authored discovery, costs time or changes the world | [Critical Role 2 study][cr2] T1–T4; [Dimension 20 study][d20-study] §3; [Ginny Di study][ginny] §2 |
+| A small reward for taking a real risk | A failed check can earn Inspiración for a later roll without cancelling the setback; a natural 20 passes any legal check by default | [Dimension 20 study][d20-study] §3, adapted with Kerb's approval |
 | Set pieces with escalating stakes | Seed changing arena, NPC wants and visible boss threats, not a forced sequence | [Dimension 20 study][d20-study] §§2, 6 |
 | Recurring NPCs and callbacks | Stable NPC and fact IDs, past disclosures and promises in scene context; start minor contacts with a small canon card | [Dimension 20 study][d20-study] §2; [Ginny Di study][ginny] smaller techniques (minor contacts: **lower confidence**, index/comments only) |
 | Improvisation that rewards player ideas | Source-preserving stunts, clarify intent when needed, and reply “yes” or “no” with a consequence or legal alternative | [Dimension 20 study][d20-study] §4; [Critical Role 2 study][cr2] T13; [Ginny Di study][ginny] §1 |
@@ -107,6 +108,12 @@ Offer a villain's terms and stakes before combat when their agenda permits it; a
 ## 4. Checks with stakes, not checks for everything
 
 Every check binds a canonical target (Feature, NPC, clue, clock or rules-owned contest), difficulty source, and permissible success/failure transitions before dice. Engine validates that those outcomes are possible. Success applies its transition; failure makes something happen (cost, clock tick or complication), not necessarily granting success. Natural 1/20 adds an explicit authorized complication/bonus, not an unrendered boolean. Preserve engine-owned die math and the chosen roll source.
+
+**Natural 20 always passes a legal check by default**, including stakes-bound checks. This preserves the baseline in [rules.md](rules.md) and `packages/engine/src/rulesets/d20/checks.ts:resolveCheck`: a kept natural 20 applies the success transition regardless of the total and renders its authorized bonus. It never makes an impossible action rollable. If a package/table opts out, use the normal total-versus-DC test on a natural 20; that toggle does not change attack crits or natural-1 behavior.
+
+**Inspiración is on by default.** A hero earns one token when their check with real stakes fails; trivial, rejected and repeated attempts at the same unchanged intent never award one. Start with a cap of one held token per hero; simulate a cap of two before tuning. Spend a token before rolling to grant Ventaja on a later check or attack, subject to normal cancellation and non-stacking. The failed check still applies its stated consequence.
+
+Expose the balance on the sheet. Commit `token_granted` or `token_spent` keyed by action ID, atomically with the failed result or the acceptance of the later roll's spend. A rejected action doesn't spend a token; a retry or reconnect never grants or spends twice. Resolve both package/table toggles at run creation and pin them with the ruleset; defaults apply to new runs only.
 
 If there's no uncertain, consequential outcome, don't roll: tie luminous moss to a staff, or explain why it can't be done with what they have. If a check discovers the tile, mark it found; if forcing the door succeeds, change its state or yield the specified usable alternate route. Don't present a successful check as “still unconfirmed.” No reroll of the same unchanged attempt just to fish for a result.
 
@@ -215,6 +222,7 @@ Extend `sim/` from scripted/solo sweeps to persona tables (aggressive, cautious,
 | Replay and delivery | 100% projection and dice equality; inject crash/provider failure at every boundary, including after a partial commit and after publishing a recap. No duplicate effects or lost acknowledged work. Old logs replay unchanged. |
 | Uniqueness | Compare opening decision graphs across fixed seeds: topology and viable routes, sources of help/opposition, objective/outcomes and boss behavior. Ignore names, prose, RNG rolls and cosmetic differences. Include a seed pair with different viable routes and a distinct objective or alliance, and verify those differences in play; same seed and pinned inputs match exactly. |
 | Immersion and comfort | Sample transcripts for intelligible NPC replies, remembered choices, varied relevant imagery, spotlight without pressure, accurate rolls and actionable setbacks. Check with persona debriefs and a private human pilot, not the narrator grading itself. |
+| Actual-play comparison | For every final game transcript, ask “How would Critical Role have played this?” Compare each key scene side by side with a plausible CR2-style handling grounded in the [Critical Role 2 study][cr2]: NPC voice and agenda, roll calls and their payoffs, spotlight, callbacks, and pace. Record gaps as findings with a transcript reference and the missed opportunity. Compare techniques under the same rules and state; don't imitate performers or assume the cast's choices. |
 
 Actual-play exercises: interview a reluctant NPC, resolve an accepted negotiation into a changed term, play an alarm-driven set piece, and return to an NPC after a long detour. In each, check whether players can tell what changed and choose what happens next without knowing the authored solution. Rehearse a quiet player passing a spotlight and an optional finish while the rest of the table remains informed.
 
@@ -236,21 +244,22 @@ Parallelize by the contracts below, not by stacking unrelated diffs. Define jour
 | 2 | W1 | Engine version pin and legacy readers | — | Pin package/runtime; old logs replay; define reducer registry. |
 | 3 | W1 | Command IDs and turn journal | — | Deduplicate engine commands and persist turn stages and step receipts in SQLite; test stage recovery. |
 | 4 | W2 | Durable per-action completion records | 2, 3 | Record accepted and terminal action IDs in canon. Inject a provider error after the first of several actions; retry/restart completes only outstanding actions with no duplicate effects. |
-| 5 | W1 | Typed table protocol and seat lifecycle | — | Private API, NFC, reconnect, readiness/deadline/timeout, cleanup and lobby close; bridge old resolver until #12. |
+| 5 | W1 | Typed table protocol and seat lifecycle | — | Private API, NFC, reconnect, readiness/deadline/timeout, cleanup and lobby close; bridge old resolver until #14. |
 | 6 | W2 | Scene, Feature, NPC and clock reducers | 1, 2 | Durable puzzle state, dispositions, clues, clocks and scene-local projections, including reachable exits. |
 | 7 | W3 | Stakes-bound checks and Ayuda | 6 | Canonical outcomes for pass/fail/critical, no trivial rolls, validated help. |
 | 8 | W3 | Action legality, sourced stunts and movement scopes | 2, 6 | Cost/range legality for source; local vs travel. Core preset authorization can start after 2; Feature sources and local movement need 6. |
 | 9 | W3 | Huir escape resolution | 2, 6 | Use existing check/roll and attack rules with scene exits; test assisted, uncontested and failed escapes, independent hero exits, and replayable retreat without victory rewards. |
 | 10 | W3 | Director pressure, clocks and spotlight | 6 | Scene progresses without waiting for a hostile declaration; seeded test clock, pause/decline controls. |
 | 11 | W3 | Seeded run generation from kits | 1, 2, 6 | Pin selected world, reject deterministic invalid combinations; seed matrix. |
-| 12 | W4 | Brain TurnPlan, closed catalog and runtime integration | 3, 4, 5, 7, 8, 9, 13, 14 | Ordered movement/action/fallback, budget and typed outcomes; wire journal, queries, dialogue and roll continuation. |
-| 13 | W3 | Canonical NPC dialogue | 6 | Validate knowledge/reveal/refusal and commit utterance; can test via typed fixture before brain integration. |
-| 14 | W2 | Query path from projection | 5 | Out-of-turn player-visible status, skills and rules; mixed input integration in #12. |
-| 15 | W5 | Narrator on SceneOutcome | 12, 13 | Committed gameplay and dialogue only; reliable recap, distinct ambience and callback memory, narrator failure fallback. |
-| 16 | W4 | Convert canon-demo into a v2 kit | 1, 10, 11 | Author against schema in W2; merge after seeded and director fixture proof. End-to-end verified with #12/#15. |
-| 17 | W1 | Persona eval, structural diff, crash and cost harness | — | Rubric and deterministic fixtures can start now; integrate real stage, action and seed hooks after 3/4/11, run full evaluation on converted kit. |
+| 12 | W3 | Canonical NPC dialogue | 6 | Validate knowledge/reveal/refusal and commit utterance; can test via typed fixture before brain integration. |
+| 13 | W2 | Query path from projection | 5 | Out-of-turn player-visible status, skills and rules; mixed input integration in #14. |
+| 14 | W4 | Brain TurnPlan, closed catalog and runtime integration | 3, 4, 5, 7, 8, 9, 12, 13 | Ordered movement/action/fallback, budget and typed outcomes; wire journal, queries, dialogue and roll continuation. |
+| 15 | W5 | Narrator on SceneOutcome | 12, 14 | Committed gameplay and dialogue only; reliable recap, distinct ambience and callback memory, narrator failure fallback. |
+| 16 | W4 | Convert canon-demo into a v2 kit | 1, 10, 11 | Author against schema in W2; merge after seeded and director fixture proof. End-to-end verified with #14/#15. |
+| 17 | W1 | Persona eval, structural diff, crash and cost harness | — | Start with the rubric, CR2 transcript comparison and deterministic fixtures; integrate stage, action and seed hooks after 3/4/11; run full evaluation on the converted kit. |
 | 18 | W3 | Browser scene and sheet panels | 5, 6 | Show visible scene, clues, sheet and options only; no new authority or secret leakage. |
-| 19 | W6 | Remove old live improvise and guard stack/v1 prompt | 15, 16, 17; parity | Retire replaced code, retain replay adapters and private history; preserve applicable old regressions. |
+| 19 | W5 | Inspiración and pinned check options | 7, 14, 18 | Pin both defaults; verify natural 20 passes all legal checks when enabled. Exercise a qualifying miss, visible balance, later Ventaja, cap, and duplicate-safe replay; reject attempts to farm tokens. |
+| 20 | W6 | Remove old live improvise and guard stack/v1 prompt | 15, 16, 17, 19; parity | Retire replaced code, retain replay adapters and private history; preserve applicable old regressions. |
 
 Review runtime adoption in a private pilot before flipping the default. A PR merging a substrate is not proof that the player-visible replacement is complete.
 
@@ -258,22 +267,20 @@ Review runtime adoption in a private pilot before flipping the default. A PR mer
 
 | High/Medium cluster | Evidence | Pieces |
 | --- | --- | --- |
-| Rules misuse and spatial scope | Free MP potion/revive/stuns, boss melee at Cerca, Huir swallowed, local circling travelled globally, missing Ventaja on Push s20 | 7, 8, 9, 12 |
-| Checks and dialogue without outcomes | Bóveda success s24/25/28; vigía never answers; Queen forgets; moss over-rolled | 6, 7, 13, 15 |
+| Rules misuse and spatial scope | Free MP potion/revive/stuns, boss melee at Cerca, Huir swallowed, local circling travelled globally, missing Ventaja on Push s20 | 7, 8, 9, 14 |
+| Checks and dialogue without outcomes | Bóveda success s24/25/28; vigía never answers; Queen forgets; moss over-rolled; natural-20 bonus not legible | 6, 7, 12, 15, 19 |
 | Pacing | Puerta del Musgo “enter” loop; 0/4 non-aggressive tables reached a beat | 1, 6, 10, 11, 16, 17 |
-| Protocol and legibility | Ignored meta/spells, swallowed extra action, wrong multi-action choice, unclear refusal, roll parser and auto/manual asymmetry, stun result omitted | 5, 7, 12, 14, 15, 18 |
+| Protocol and legibility | Ignored meta/spells, swallowed extra action, wrong multi-action choice, unclear refusal, roll parser and auto/manual asymmetry, stun result omitted | 5, 7, 13, 14, 15, 18 |
 | Table recovery and coordination | Lost accepted actions after partial resolution, provider dead end, rejoin/ready gaps and silent AFK, duplicate names, retained SQLite handles | 3, 4, 5, 17 |
 | Repeated sensory imagery | Seven of eight Mac combat recaps reused damp-earth/moss imagery | 11, 15, 16 |
 
 Keep bridge patches independently useful: #63 Ayuda, #64 local travel guard, #68 boss range, #72 waiting-table readiness and #73 roll feedback. Merged PR #65 explains why Huir is unavailable in the legacy runtime; piece #9 replaces that bridge for new runs. PR #70 adds provider retry; piece #4 completes recovery after partial action resolution. #71's restart fix and #66's medium defaults already landed at the research snapshot. Reuse their regression cases.
 
-#57's prompt/table affordances can land now; scenes, director and browser projection (pieces #6/#10/#18) supersede the hand-written exploration context. #67's NPC-answer prompt gets replaced by canonical utterances (#13/#15). #69's successful-check language and hedge guard get replaced by a resolved transition and outcome narration (#7/#15). Do not duplicate these patches in the design implementation.
+#57's prompt/table affordances can land now; scenes, director and browser projection (pieces #6/#10/#18) supersede the hand-written exploration context. #67's NPC-answer prompt gets replaced by canonical utterances (#12/#15). #69's successful-check language and hedge guard get replaced by a resolved transition and outcome narration (#7/#15). Do not duplicate these patches in the design implementation.
 
 ## Decisions for Kerb
 
-1. **Converted kit content and tone.** Default: keep an original dark-fantasy gate, Rioplatense voseo and the southern-dungeon/hostile-Druidas canon regressions; add negotiation, investigation and rising pressure rather than another mandatory fight. Alternative: a lighter frontier mystery with the same engine and safety boundaries. Agree on tone and lines/veils before the private human pilot; use original content, not borrowed show or Solo Leveling IP.
-2. **Failure reward token (Dimension 20).** Default OFF. Optional package/table rule, resolved and pinned at run creation. If approved, record a bounded token grant on a qualifying failed roll and a separate legal spend on a later check. Cap per hero and per scene; no repeat awards for the same intent. Decide qualifying checks, spend/balance and carryover with Kerb before implementing the economy. Failure still has a real consequence without tokens.
-3. **Universal natural-20 override (Dimension 20).** Default OFF as a new package/table toggle: defer to the pinned ruleset, do not impose new semantics. [rules.md](rules.md) and `packages/engine/src/rulesets/d20/checks.ts:resolveCheck` *already* auto-succeed on natural 20 in the approved d20 checks. Preserve that baseline and make the bonus explicit. An opt-in universal override would only be relevant to a future approved check policy without that behavior; it never makes an impossible action rollable. Turning existing d20 behavior off is a separate rules change requiring Kerb.
+**Converted kit content and tone.** Default: keep an original dark-fantasy gate, Rioplatense voseo and the southern-dungeon/hostile-Druidas canon regressions; add negotiation, investigation and rising pressure rather than another mandatory fight. Alternative: a lighter frontier mystery with the same engine and safety boundaries. Agree on tone and lines/veils before the private human pilot; use original content, not borrowed show or Solo Leveling IP.
 
 [scenario]: https://kerbaras.devinenterprise.com/attachments/6572a430-9c0e-426d-9dfd-d661a8514426/scenario-report.md
 [behavior]: https://kerbaras.devinenterprise.com/attachments/d74a0414-2e2b-422a-acfa-46b980c891b6/behavior-playtest-report.md

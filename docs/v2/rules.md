@@ -11,8 +11,9 @@ Status: tuned in phase 2 against the simulated sweep targets at the bottom. Ever
 | DC | 8 | 12 | 16 | 20 | 24 |
 
 - **Ventaja / Desventaja:** roll 2d20, keep the higher / lower. They cancel; never stack.
-- **20 natural:** success plus a bonus (crit in combat). **1 natural:** fail forward: the attempt fails *and* the DM adds a complication; nobody dies to a 1 outside combat.
+- **20 natural:** any legal Prueba succeeds with a bonus, regardless of total. It does not make an impossible action rollable. Attacks use their own crit rule. **1 natural:** fail forward: the attempt fails *and* the DM adds a complication; nobody dies to a 1 outside combat.
 - **Ayuda:** another character who can plausibly help grants Ventaja and shares the consequences.
+- **Inspiración ([redesign](redesign.md)):** On a failed Prueba with real stakes, gain one token without avoiding the consequence. Trivial, refused and repeated attempts at the same unchanged intent earn none. Hold at most one per hero (tune in sims); spend it before a later Prueba or Atacar roll for Ventaja. Show the balance on the sheet. Inspiración and natural-20 auto-success are separate package/table options, on by default and pinned for each new redesign run.
 - The engine rolls; the player taps to roll on their screen.
 
 ## Character
