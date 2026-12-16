@@ -176,6 +176,50 @@ test("an action committed in the sixth tool round still gets guarded narration",
   assert.match(JSON.stringify(model.prompts[6].messages.at(-2)), /party_moved/);
 });
 
+test("a separate narrator gets confirmed tool results without provider history or tools", async () => {
+  using log = disposableLog();
+  const brain = new Script([
+    { ...call("move_party", { locationId: "southern_dungeon" }), providerData: { reasoning: "private trace" } },
+    say("llegás a [[southern_dungeon]]."),
+  ]);
+  const narrator = new Script([say("llegás a [[never_recorded]]."), say("llegás a [[southern_dungeon]].")]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, campaign, context);
+  const name = log.project().world.locations.get("southern_dungeon")?.name;
+  assert.equal(await dm.turn({ ...player, text: "Voy al sur." }), `Llegás a ${name}.`);
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
+  assert.equal(brain.prompts.length, 2);
+  assert.ok(brain.prompts.every(({ tools }) => tools.some(({ name }) => name === "move_party")));
+  assert.equal(narrator.prompts.length, 2);
+  for (const { messages, tools } of narrator.prompts) {
+    assert.deepEqual(tools, []);
+    assert.deepEqual(messages.map(({ role }) => role), ["user"]);
+    assert.match(JSON.stringify(messages), /party_moved/);
+    assert.doesNotMatch(JSON.stringify(messages), /private trace/);
+  }
+  assert.match(JSON.stringify(narrator.prompts[1].messages), /Reescribí la narración/);
+});
+
+test("when the narrator fails during repair, the brain can rewrite without foreign provider history", async () => {
+  using log = disposableLog();
+  const brain = new Script([
+    { ...call("move_party", { locationId: "southern_dungeon" }), providerData: { brain: true } },
+    say("llegás a [[southern_dungeon]]."),
+    say("llegás a [[southern_dungeon]]."),
+  ]);
+  let attempts = 0;
+  const narrator = { async generate() {
+    if (attempts++) throw new Error("Narrator unavailable");
+    return { text: "llegás a [[never_recorded]].", providerData: { foreign: true } };
+  } };
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, campaign, context);
+  const name = log.project().world.locations.get("southern_dungeon")?.name;
+  assert.equal(await dm.turn({ ...player, text: "Voy al sur." }), `Llegás a ${name}.`);
+  const retry = JSON.stringify(brain.prompts[2].messages);
+  assert.match(retry, /"brain":true/);
+  assert.match(retry, /never_recorded/);
+  assert.doesNotMatch(retry, /"foreign":true/);
+});
+
 test("the prompt includes projected player state even after XP awards leave recent history", async () => {
   using log = disposableLog();
   log.record({ type: "set_sheet", playerId: "ana", sheet: { name: "Ana" } }, context);
@@ -1474,6 +1518,31 @@ test("a text-only first monster turn still resolves attacks against an eligible 
   assert.deepEqual(results, [["attack", true], ["attack", true], ["attack", true], ["next_turn", true]]);
   assert.match(narration, /ataca a Ana/i);
   assert.equal(d20Canon(log.project(), log.read(), context.sessionId, d20Campaign).combat.currentActor, "ana");
+});
+
+test("the separate narrator cannot trigger monster movement at the tool-round limit", async () => {
+  using log = queenAtRange();
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  const brain = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    ...Array.from({ length: 6 }, () => call("look_up", { id: "queen" })),
+    say("la reina espera."),
+  ]);
+  const narrator = new Script([say("¿qué hacés?")]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  assert.equal(view().combat.currentActor, "queen");
+  assert.equal(view().combat.monsters[0].specialReady, false);
+  const split = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const actions: string[] = [];
+  await split.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  }, ({ name }) => actions.push(name));
+  assert.equal(view().combat.monsters[0].zone, "cerca");
+  assert.equal(view().combat.currentActor, "ana");
+  assert.deepEqual(actions, [...Array(6).fill("look_up"), "next_turn"]);
+  assert.deepEqual(brain.prompts.at(-1)?.tools, []);
+  assert.equal(narrator.prompts.length, 0);
 });
 
 test("the hosted Queen finishes her attacks before advancing even if the model narrates after one", async () => {

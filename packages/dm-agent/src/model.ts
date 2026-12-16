@@ -28,6 +28,17 @@ export type ActionIntent = {
 export interface DmModel {
   generate(system: string, messages: readonly Message[], tools: readonly Tool[]): Promise<Reply>;
   verifyActionIntent?(intent: ActionIntent): Promise<boolean>;
+  narrator?: Pick<DmModel, "generate">;
+}
+
+export function narrationContext(messages: readonly Message[]): Message[] {
+  return [{
+    role: "user", text: JSON.stringify(messages.flatMap<object>((message) => {
+      if (message.role === "user") return [{ input: message.text }];
+      if (message.role === "tool") return [{ tool: message.call.name, result: message.result }];
+      return message.reply.text ? [{ draft: message.reply.text }] : [];
+    })),
+  }];
 }
 
 export function withActionIntentCheck(model: Pick<DmModel, "generate">): DmModel {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gemini, openai } from "../src/providers.js";
+import { gemini, openai, openrouter } from "../src/providers.js";
 
 test("Gemini usage includes thought tokens and cached input", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json({
@@ -22,4 +22,24 @@ test("OpenAI reports usage when present and leaves it absent when omitted", asyn
   const model = openai("test");
   assert.deepEqual((await model.generate("", [], [])).usage, { inputTokens: 84, outputTokens: 12, cachedTokens: 24 });
   assert.equal((await model.generate("", [], [])).usage, undefined);
+});
+
+test("OpenRouter sends reasoning effort and preserves tool reply history", async (t) => {
+  const providerReply = {
+    role: "assistant", content: null, reasoning_details: [{ type: "reasoning.encrypted", data: "opaque" }],
+    tool_calls: [{ id: "call_1", type: "function", function: { name: "inspect", arguments: '{"id":"gate"}' } }],
+  };
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ message: providerReply }] }));
+  const model = openrouter("test", "openai/gpt-6.1-sol", "medium");
+  const tools = [{ name: "inspect", description: "Inspect", parameters: { type: "object" } }];
+  const reply = await model.generate("DM", [{ role: "user", text: "Miro." }], tools);
+  const call = { id: "call_1", name: "inspect", args: { id: "gate" } };
+  assert.deepEqual(reply.calls, [call]);
+  await model.generate("DM", [{ role: "assistant", reply }, { role: "tool", call, result: { ok: true } }], tools);
+  const [url, init] = fetchMock.mock.calls[1].arguments as Parameters<typeof fetch>;
+  assert.equal(url, "https://openrouter.ai/api/v1/chat/completions");
+  const body = JSON.parse(String(init?.body));
+  assert.equal(body.model, "openai/gpt-6.1-sol");
+  assert.equal(body.reasoning_effort, "medium");
+  assert.deepEqual(body.messages.slice(1), [providerReply, { role: "tool", tool_call_id: "call_1", content: '{"ok":true}' }]);
 });

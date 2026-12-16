@@ -74,20 +74,31 @@ type OpenAiMessage = { content: string | null; refusal?: string; tool_calls?: {
   id: string; function: { name: string; arguments: string };
 }[] };
 
-export function openai(key: string, model = defaultOpenAiModel): DmModel {
+type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
+
+export function openai(key: string, model = defaultOpenAiModel, reasoningEffort?: ReasoningEffort): DmModel {
+  return chatCompletions("OpenAI", "https://api.openai.com/v1/chat/completions", key, model, reasoningEffort);
+}
+
+export function openrouter(key: string, model: string, reasoningEffort?: ReasoningEffort): DmModel {
+  return chatCompletions("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", key, model, reasoningEffort);
+}
+
+function chatCompletions(provider: string, url: string, key: string, model: string, reasoningEffort?: ReasoningEffort): DmModel {
   return withActionIntentCheck({
     async generate(system, messages, tools) {
-      const data = await request("https://api.openai.com/v1/chat/completions", { Authorization: `Bearer ${key}` }, {
-        model, max_completion_tokens: 800,
+      const data = await request(url, { Authorization: `Bearer ${key}` }, {
+        model, max_completion_tokens: reasoningEffort ? 4096 : 800,
+        ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
         messages: [{ role: "system", content: system }, ...messages.map((message) => {
           if (message.role === "user") return { role: "user", content: message.text };
           if (message.role === "assistant") return { ...message.reply.providerData as OpenAiMessage, role: "assistant" };
           return { role: "tool", tool_call_id: message.call.id, content: JSON.stringify(message.result) };
         })],
         ...(tools.length && { tools: tools.map((tool) => ({ type: "function", function: tool })) }),
-      }, "OpenAI");
+      }, provider);
       const reply: OpenAiMessage | undefined = data.choices?.[0]?.message;
-      if (!reply || reply.refusal) throw new Error("OpenAI no devolvió contenido");
+      if (!reply || reply.refusal) throw new Error(`${provider} no devolvió contenido`);
       const calls: ToolCall[] = (reply.tool_calls ?? []).map(({ id, function: call }) => {
         let args: unknown;
         try { args = JSON.parse(call.arguments); } catch { args = null; }
