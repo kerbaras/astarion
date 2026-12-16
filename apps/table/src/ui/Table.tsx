@@ -245,7 +245,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
 
       {toast && !dice && !viewing && <HandoutToast handout={toast} onOpen={() => open(toast)} onDismiss={dismissToast} />}
       {viewing && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
-      {dice && (
+      {dice && playing && (
         <DiceTray
           request={dice.preset ? undefined : request}
           preset={dice.preset}
@@ -258,7 +258,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart }: Props) {
           }
         />
       )}
-      {info && <InfoSheet info={info} onClose={closeInfo} />}
+      {info && <InfoSheet info={playing ? info : { ...info, action: undefined }} onClose={closeInfo} />}
       {confirmLeave && (
         <BottomSheet label="Dejar la mesa" className="info-sheet" onClose={closeConfirm}>
           <span className="eyebrow">{recorded ? "Partida grabada" : "Sala en vivo"}</span>
