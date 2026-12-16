@@ -22,6 +22,7 @@ import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitC
 import { heldDepartures, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
+import { tableKnowledge } from "./table-knowledge.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 
@@ -406,22 +407,27 @@ export class MultiplayerGame {
   #view(events = this.#store.read(), state = replay(events)) {
     const base = d20Canon(state, events, this.id, this.#dm?.campaign);
     const scene = this.#runtimeVersion === 2 ? projectScene(state, this.id) : undefined;
+    const knowledge = scene && tableKnowledge(state, this.id);
     const sceneId = state.sessions.get(this.id)?.sceneId
       ?? (this.#runtimeVersion === 2 ? (state.sceneWorld?.topology.entrySceneId ?? "") : this.#dm!.campaign.spine.entryBeatId);
     return {
       ...base,
+      ...(knowledge && { combat: { ...base.combat, monsters: base.combat.monsters.map((monster) =>
+        ({ ...monster, name: knowledge.npcLabel(monster.id) ?? monster.name })) } }),
       locationId: this.#runtimeVersion === 2 ? sceneId : state.world.partyLocationId,
       locations: [...state.world.locations.values()],
       npcs: this.#runtimeVersion === 2
         ? [...(scene?.npcs.values() ?? [])].map((npc) => ({
-            id: npc.id, name: npc.name, locationId: sceneId, attitude: npc.disposition, alive: true, appeared: true,
+            id: npc.id, name: knowledge?.npcLabel(npc.id) ?? npc.archetype,
+            locationId: sceneId, attitude: npc.disposition, alive: true, appeared: true,
           }))
         : [...state.world.npcs.values()].map(({ secrets: _secrets, goals: _goals, ...npc }) => npc),
       factions: [...state.world.factions.values()].map(({ id, name, attitude }) => ({ id, name, attitude })),
       travel: state.run.travel,
       sceneId,
       pendingRolls: [...state.rolls].filter(([, { status }]) => status === "pending").map(([rollId, { request }]) => ({
-        rollId, playerId: request.roller, label: request.label, roll: formatRoll(request), instructions: rollInstructions(request),
+        rollId, playerId: request.roller, label: knowledge?.publicRollLabel(request.label) ?? request.label,
+        roll: formatRoll(request), instructions: rollInstructions(request),
         dice: { count: request.count, sides: request.sides, keep: request.keep, terms: request.terms },
       })),
     };
@@ -457,9 +463,10 @@ export class MultiplayerGame {
     if (seats === this.#settings.size) {
       this.#phase = "waiting";
       if (this.#runtimeVersion === 2) {
-        const scene = projectScene(replay(this.#store.read()), this.id);
+        const state = replay(this.#store.read());
+        const scene = projectScene(state, this.id);
         const opening = scene
-          ? `${scene.name}. ${scene.sensoryFrame} ${scene.question}`.trim()
+          ? `${scene.name}. ${tableKnowledge(state, this.id).visibleText(scene.sensoryFrame ?? "")} ¿Qué hacen ahora?`
           : "La aventura comienza. ¿Qué hacen?";
         this.#say("dm", opening);
       } else {
@@ -478,6 +485,8 @@ export class MultiplayerGame {
   #pollState(cursor: number, afterRoll: number, afterAction: number, state: ReturnType<typeof replay>,
     view: TableView, events: ReturnType<SqliteCanonLog["read"]>, playerId?: string) {
     const now = Date.now();
+    const rolls = tableRollResults(events, afterRoll, this.id, view);
+    const knowledge = state.sceneWorld && rolls.length ? tableKnowledge(state, this.id) : undefined;
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
       eligible: this.#phase === "waiting" ? this.#journal?.eligible ?? this.#eligible(view) : [],
@@ -491,7 +500,8 @@ export class MultiplayerGame {
         playerId && recipients && !recipients.includes(playerId) ? [] : [entry]),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
-      rollCursor: events.at(-1)?.seq ?? 0, rollResults: tableRollResults(events, afterRoll, this.id, view),
+      rollCursor: events.at(-1)?.seq ?? 0,
+      rollResults: knowledge ? rolls.map((line) => ({ ...line, text: knowledge.visibleText(line.text) })) : rolls,
     };
   }
 
@@ -505,7 +515,7 @@ export class MultiplayerGame {
       ...(this.#runtimeVersion === 2 && { runtime: 2 as const, settling: this.#journal?.readyAt !== undefined }),
       exploration: this.#phase === "lobby" || this.#phase === "finished" ? null
         : this.#runtimeVersion === 2
-          ? (scene ? `${scene.name}: ${scene.sensoryFrame}` : null)
+          ? (scene ? `${scene.name}: ${tableKnowledge(state, this.id).visibleText(scene.sensoryFrame ?? "")}` : null)
           : explorationText(explorationContext(this.#dm!.campaign, state, this.id, true)),
     };
   }

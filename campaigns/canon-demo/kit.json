@@ -122,7 +122,7 @@
             "x": 0,
             "y": -8,
             "question": "¿Cómo cruzan el umbral de la Bóveda de Raíces hacia la cámara del portal?",
-            "sensoryFrame": "Raíces negras abrazan el arco de piedra del calabozo del sur. En el suelo del umbral una baldosa apenas desnivelada brilla junto a la reja de hierro que guarda la bajada.",
+            "sensoryFrame": "Raíces negras abrazan el arco de piedra del calabozo del sur. Por los barrotes húmedos de la reja se cuela una bocanada de aire frío.",
             "npcIds": ["vigia", "herbalista"],
             "features": [
               {
@@ -402,8 +402,8 @@
             "regionId": "southern_dungeon",
             "x": 0,
             "y": -8,
-            "question": "¿Usan la prueba del mensajero con Mireya o desactivan la baldosa anegada?",
-            "sensoryFrame": "Un hilo de agua se cuela bajo el arco de raíces del calabozo del sur. La baldosa del umbral tiembla con cada goteo y la vigía escucha con la mano sobre la campana.",
+            "question": "¿Qué hacen en el umbral?",
+            "sensoryFrame": "Un hilo de agua se cuela bajo el arco de raíces del calabozo del sur. Del otro lado de la reja gotea la piedra; la vigía escucha con la mano sobre la campana.",
             "npcIds": ["vigia", "mensajero"],
             "features": [
               {
@@ -442,7 +442,7 @@
               { "id": "ecos_agua", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "El chapoteo rebota por la galería inundada y avisa hacia el fondo del calabozo." },
               { "id": "linterna_druida", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un reflejo pálido tiembla en el agua detrás de la reja; la guardia viene revisando el umbral." },
               { "id": "cuerno_galerias", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un cuerno corto resuena en la galería baja y las raíces del arco se cierran un palmo." },
-              { "id": "remolino_losa", "kind": "cue", "cue": "El agua gira sobre la baldosa del umbral y tapa por un instante la junta de piedra." }
+              { "id": "remolino_losa", "kind": "cue", "cue": "El agua gira sobre el umbral y se arremolina contra la piedra." }
             ],
             "checks": [
               {
@@ -474,8 +474,8 @@
             "regionId": "southern_dungeon",
             "x": 0,
             "y": -12,
-            "question": "¿Ayudan a la Reina Druida a contener la brecha, rescatan a Tomás o la enfrentan?",
-            "sensoryFrame": "El agua helada lame el borde del círculo de runas en el fondo del calabozo del sur. La Reina Druida sostiene el arco de raíces con esfuerzo mientras Tomás observa desde un pilar caído.",
+            "question": "¿Qué hacen ante el arco de raíces?",
+            "sensoryFrame": "El agua helada lame el círculo de runas. Una druida sostiene el arco de raíces con esfuerzo; un rastreador empapado observa desde un pilar caído.",
             "npcIds": ["queen", "rastreador"],
             "features": [
               {
@@ -548,7 +548,7 @@
           { "id": "forzar_paso_crecida", "from": "crossroads", "to": "boveda_de_raices", "method": "combat", "npcId": "herbalista", "requires": [] },
           { "id": "volver_encrucijada_alta", "from": "boveda_de_raices", "to": "crossroads", "method": "travel", "requires": [] },
           { "id": "asalto_boveda_inundada", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "combat", "npcId": "vigia", "requires": [] },
-          { "id": "entregar_sello_mensajero", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "social", "npcId": "vigia", "offerId": "salvoconducto_contencion", "requires": [], "crossing": "Avanzan por el borde firme de la baldosa anegada. El goteo se hace más hondo en la bajada, pero arriba la campana no suena." },
+          { "id": "entregar_sello_mensajero", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "social", "npcId": "vigia", "offerId": "salvoconducto_contencion", "requires": [], "crossing": "Avanzan por el borde firme del umbral anegado. El goteo se hace más hondo en la bajada, pero arriba la campana no suena." },
           { "id": "descifrar_baldosa_inundada", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "investigation", "clueId": "mecanismo_baldosa", "requires": [] },
           { "id": "colarse_por_reja", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "stealth", "featureId": "reja_boveda", "requires": [] },
           { "id": "arrastre_de_corriente", "from": "boveda_de_raices", "to": "camara_del_portal", "method": "fail_forward", "requires": [] },

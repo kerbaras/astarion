@@ -12,8 +12,9 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
-import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, withheldNames } from "./scene-outcome.js";
+import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
+import { tableKnowledge } from "./table-knowledge.js";
 import { declarationContains, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
@@ -84,21 +85,16 @@ function makeQuerySheet(hero: CharacterSheet) {
 
 function legalAlternatives(state: Projection, sessionId: string, actorId: string): string[] {
   const options: string[] = [];
-  const session = state.sessions.get(sessionId);
   const scene = projectScene(state, sessionId);
-  if (session?.combat) return options;
-  if (scene) {
-    for (const check of state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? []) {
-      if (!stakesCheckBlocker(state, { sessionId, actor: actorId }, actorId, check.id)) {
-        options.push(check.reason);
-      }
-    }
-    for (const npc of scene.npcs.values()) options.push(`Hablar con ${npc.name}`);
-    for (const exit of scene.reachableExits) {
-      if (!routeNeed(state, sessionId, exit)) {
-        const dest = state.sceneWorld?.scenes.get(exit.to)?.definition.name ?? exit.to;
-        options.push(`Viajar a ${dest}`);
-      }
+  if (!scene || state.sessions.get(sessionId)?.combat) return options;
+  for (const check of state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? []) {
+    if (!stakesCheckBlocker(state, { sessionId, actor: actorId }, actorId, check.id)) options.push(check.reason);
+  }
+  for (const npc of scene.npcs.values()) options.push(`Hablar con ${npc.name}`);
+  for (const exit of scene.reachableExits) {
+    if (!routeNeed(state, sessionId, exit)) {
+      const dest = state.sceneWorld?.scenes.get(exit.to)?.definition.name ?? exit.to;
+      options.push(`Viajar a ${dest}`);
     }
   }
   return options.slice(0, 5);
@@ -351,7 +347,7 @@ export function executeTurnPlan(
   const pendingRollInfo = (event: Extract<CanonEvent, { type: "roll_requested" }>, intentId: string) => ({
     rollId: event.payload.rollId,
     playerId: event.payload.request.roller,
-    label: event.payload.request.label,
+    label: tableKnowledge(replay(store.read(), d20Ruleset), context.sessionId).publicRollLabel(event.payload.request.label),
     roll: formatRoll(event.payload.request),
     instructions: rollInstructions(event.payload.request),
     intentId,
@@ -1825,8 +1821,9 @@ export async function narrateTurnOutcome(
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
+  const knowledge = tableKnowledge(state, sessionId);
   const defeated = isPartyDefeated(state);
-  const plain = (text: string): Narration => ({ text, motifIds: [], fallback: false });
+  const plain = (text: string): Narration => ({ text: knowledge.visibleText(text), motifIds: [], fallback: false });
   const clarification = !defeated && execution.plan.clarification;
   const name = clarification && projectCharacterSheets(state).get(clarification.seat)?.name;
   const followUp = clarification && [
@@ -1847,7 +1844,8 @@ export async function narrateTurnOutcome(
     text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
-  } : await narrateSceneOutcome(model, outcome, withheldNames(state, sessionId));
-  return { ...narration, text: [...queryParts, narration.text, followUp].filter(Boolean).join("\n\n"),
+  } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, knowledge.hiddenTerms);
+  return { ...narration, text: [...queryParts.map(knowledge.visibleText), narration.text, followUp && knowledge.visibleText(followUp)]
+    .filter(Boolean).join("\n\n"),
     ...(privatePayoffs.length && { privatePayoffs }) };
 }
