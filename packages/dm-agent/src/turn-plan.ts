@@ -776,7 +776,7 @@ function validateClarification(
   return undefined;
 }
 
-const FEATURE_ACTION_CUE = /\b(?:reviso|miro|observo|inspecciono|examino|asomo|acerco|busco|abro|destrabo|calzo|fuerzo|palanqueo|suelto|levanto|pruebo|desactivo|bloqueo|enciendo|prendo|apago|chequeo|fijo|toco|voy\s+a\s+\w+|intento\s+\w+|quiero\s+\w+|me\s+(?:acerco|asomo|fijo|agacho))\b/u;
+const FEATURE_ACTION_CUE = /\b(?:reviso|miro|observo|inspecciono|examino|investigo|exploro|estudio|tanteo|registro|palpo|escucho|asomo|acerco|busco|abro|destrabo|calzo|fuerzo|palanqueo|suelto|levanto|pruebo|desactivo|bloqueo|enciendo|prendo|apago|chequeo|fijo|toco|empujo|tiro|rompo|trabo|desbloqueo|desengancho|aflojo|corro|subo|trepo|bajo|cruzo|paso|voy\s+a\s+\w+|intento\s+\w+|quiero\s+\w+|me\s+(?:acerco|asomo|fijo|agacho))\b/u;
 
 function declaresFeatureAction(text: string): boolean {
   const clean = text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
