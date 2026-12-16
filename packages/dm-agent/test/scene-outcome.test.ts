@@ -392,6 +392,7 @@ test("hosted scene compaction runs in the background, persists across resume and
   const path = join(dir, "game.sqlite");
   const campaign = checkKit();
   campaign.kit.npcs.push({ ...campaign.kit.npcs[2], id: "hidden_ana", name: "Ana, la Desconocida" });
+  campaign.kit.npcs.push({ ...campaign.kit.npcs[2], id: "hidden_ana_maria", name: "Ana María" });
   const { scenes, routes } = campaign.kit.topologies[0];
   const outlet = scenes[2];
   scenes.push({ ...outlet, id: "valley", name: "Valle", y: -3 });
@@ -461,6 +462,7 @@ test("hosted scene compaction runs in the background, persists across resume and
     assert.equal(state().turn, turn + 1);
     return state();
   };
+  game.submit(bea.token, 1, "¿Dónde está Ana María?");
   await beat(1, "Reviso la puerta", `¿Reina Ceniza? ¿${SECRET}? ¿Ana, la Desconocida?`);
   const arrived = await beat(2, "Voy a la sala de cadenas para buscar una salida.", "Voy con Ana a la sala de cadenas.");
   assert.equal(arrived.sceneId, "inside");
@@ -484,6 +486,8 @@ test("hosted scene compaction runs in the background, persists across resume and
     "compaction includes the public arrival");
   assert.doesNotMatch(compactionInput, /Reina Ceniza|La reina duerme bajo el dique|Una carta sellada/);
   assert.doesNotMatch(JSON.stringify([contexts[0], compactions[0]]), /Ana, la Desconocida/);
+  assert.doesNotMatch(JSON.stringify(contexts[0]), /Ana María/u, "the longer withheld name wins in narrator history");
+  assert.doesNotMatch(compactionInput, /Ana María/u, "the longer withheld name wins in compaction input");
 
   await beat(3, "Escucho las cadenas.", "Me quedo a esperar.");
   assert.ok(Array.isArray(contexts.at(-1)?.previousScenesSummary), "a pending summary must not delay the next beat");
