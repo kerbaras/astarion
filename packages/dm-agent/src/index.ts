@@ -623,8 +623,12 @@ export class DmAgent {
     }
     let monsterAttackAttempted = false;
     let lookedUpCanon = false;
+    const resolvedSocialCheck = () => records.some(({ outcome }) =>
+      outcome.kind === "check_resolved" && outcome.success
+      && (outcome.skill === "persuadir" || outcome.skill === "enganar" || outcome.skill === "intimidar"));
     const answersCombatQuestion = () => Boolean(this.model.narrator) && narratesCombat() && !managedMonster
-      && (lookedUpCanon || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
+      && (lookedUpCanon || resolvedSocialCheck()
+        || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
     const reportResult: Trace = (call, result) => {
       if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
       if (call.name === "look_up" && result.ok) lookedUpCanon = true;

@@ -1567,6 +1567,21 @@ test("a combat lookup does not skip the attack declared alongside the question",
   assert.equal(narrator.prompts.length, 0);
 });
 
+test("a successful combat Persuasion check keeps the NPC's answer without a lookup", async () => {
+  using log = queenAtRange("cerca", "cerca", 43, undefined, true);
+  const brain = new Script([
+    call("request_check", { playerId: "ana", skill: "persuadir", dc: 12, reason: "Que Reina Druida diga por qué pelea" }),
+    say("[[queen]] te responde: «protejo a quienes viven en el bosque»."),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Reina, intento persuadirte: ¿por qué estás peleando?" });
+  assert.match(JSON.stringify(resolvedRule(log, "check")?.payload), /"success":true/u);
+  assert.match(narration, /Superás la prueba\./u);
+  assert.match(narration, /Reina Druida te responde: «protejo a quienes viven en el bosque»/iu);
+  assert.equal(narrator.prompts.length, 0);
+});
+
 test("an observation question without a combat maneuver keeps the brain's guarded answer", async () => {
   using log = queenAtRange();
   const brain = new Script([say("estás en [[southern_dungeon]]."), say("estás en [[southern_dungeon]].")]);
