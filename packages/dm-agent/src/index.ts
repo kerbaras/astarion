@@ -873,7 +873,8 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         }
         const checked = checkNarration(fresh.text, true);
         if (checked.text !== undefined || checked.removed) {
-          this.#recentAmbience = rememberAmbience(this.#recentAmbience, checked.text ?? "");
+          const names = [...narrationEntities().values()].map(({ name }) => name);
+          this.#recentAmbience = rememberAmbience(this.#recentAmbience, checked.text ?? "", names);
           return completeTurn([fallback, checked.text].filter(Boolean).join(" "), checked, true);
         }
       }

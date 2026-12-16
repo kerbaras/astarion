@@ -32,6 +32,8 @@ export function freshAmbience(text: string, recent: readonly string[]) {
   return { text: lines.filter(Boolean).join("\n"), kept, repeated };
 }
 
-export function rememberAmbience(recent: readonly string[], told: string): string[] {
-  return [...recent, ...told.split(/\n+/u).flatMap(sentences)].slice(-RECENT_AMBIENCE);
+/** `names` are the entity names the guard expanded from `[[id]]` references, which are not images. */
+export function rememberAmbience(recent: readonly string[], told: string, names: readonly string[] = []): string[] {
+  const unnamed = names.filter(Boolean).reduce((text, name) => text.split(name).join(" "), told);
+  return [...recent, ...unnamed.split(/\n+/u).flatMap(sentences)].slice(-RECENT_AMBIENCE);
 }

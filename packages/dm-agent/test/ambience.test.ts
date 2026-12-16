@@ -55,6 +55,11 @@ test("dropping a repeat keeps the other lines' breaks", () => {
   assert.equal(text, "un búho chista\ncrujen las ramas.");
 });
 
+test("names the guard expanded are not held as images", () => {
+  const recent = rememberAmbience([], "el grupo sigue en Puerta del Musgo. un búho chista.", ["Puerta del Musgo"]);
+  assert.deepEqual(freshAmbience("unas piedras cubiertas de musgo asoman.", recent).repeated, []);
+});
+
 test("entity references are not treated as repeated images", () => {
   const { kept } = freshAmbience("[[queen]] jadea entre las raíces.", ["[[queen]] gruñe con furia contenida."]);
   assert.deepEqual(kept, ["[[queen]] jadea entre las raíces."]);
