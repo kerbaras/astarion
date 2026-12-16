@@ -29,13 +29,14 @@ export function DiceTray({ request: pending, onRoll, onClose }: Props) {
   const flicker = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    if (!pending || pending.id === request?.id) return;
+    // A roll in flight belongs to the request it was made for; take the next one once it lands.
+    if (rolling || !pending || pending.id === request?.id) return;
     setRequest(pending);
     setSides(pending.sides);
     setModifier(pending.modifier);
     setResult(null);
     setFace(null);
-  }, [pending, request]);
+  }, [pending, request, rolling]);
 
   useEffect(() => () => {
     clearTimeout(landing.current);
