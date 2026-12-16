@@ -1,6 +1,6 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { commandSchema, eventSchemaV1, eventSchemaV2 } from "./events.js";
-import type { CanonEvent, Command, EventContext, RunStarted } from "./events.js";
+import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
 import { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, hashCampaignPackage } from "./package-pin.js";
 import { createLocation, drawTable } from "./projections.js";
 import type { Projection } from "./projections.js";
@@ -8,6 +8,7 @@ import { reducerFor, replay } from "./replay.js";
 import { draw } from "./rng.js";
 import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
+import { bindStakesCheck, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 import { nextTurn } from "./turns.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
@@ -22,6 +23,7 @@ export { openRoll } from "./rolls.js";
 export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, resolvePinnedCampaign } from "./package-pin.js";
 export { reducerRegistry, replay } from "./replay.js";
 export { projectScene } from "./scenes.js";
+export type { StakesCheckOutcome } from "./stakes-checks.js";
 
 /** The command that continues the action waiting on `rollId` once that roll is answered. */
 export function resumeRule(state: Projection, rollId: string): Extract<Command, { type: "resolve_rule" }> {
@@ -84,6 +86,17 @@ export function propose(
   const command = commandSchema.parse(input);
   const { type, ...payload } = command;
   const envelope = { ...context, seq: state.seq + 1, rng: [] };
+  const resolve = (rule: RuleRequest) => {
+    const verifier = rule.action === STAKES_CHECK ? stakesRuleset(state, rule, envelope) : ruleset;
+    const resolution = resolveRule(state, verifier, rule);
+    if (resolution.kind === "roll_needed") {
+      return {
+        ...envelope, type: "roll_requested",
+        payload: { rollId: `roll-${envelope.seq}`, request: resolution.request, pending: rule },
+      };
+    }
+    return { ...envelope, type: "rule_resolved", payload: { ...rule, outcome: resolution.outcome }, rng: resolution.rng };
+  };
   const candidate = (() => {
     switch (type) {
       case "move_party": return { ...envelope, type: "party_moved", payload };
@@ -100,6 +113,8 @@ export function propose(
       case "change_npc_disposition": return { ...envelope, type: "npc_disposition_changed", payload };
       case "record_npc_utterance": return { ...envelope, type: "npc_utterance", payload };
       case "advance_clock": return { ...envelope, type: "clock_advanced", payload };
+      case "declare_check_help": return { ...envelope, type: "check_help_declared", payload };
+      case "resolve_stakes_check": return resolve(bindStakesCheck(state, command, context));
       case "start_combat": return { ...envelope, type: "combat_started", payload };
       case "next_turn": {
         const combat = state.sessions.get(context.sessionId)?.combat;
@@ -112,17 +127,16 @@ export function propose(
       case "declare_fact": return { ...envelope, type: "fact_declared", payload };
       case "resolve_rule": {
         const { type: _, ...request } = command;
+        if (request.action === STAKES_CHECK && !request.rolls?.length) {
+          throw new Error("Start an authored check with resolve_stakes_check");
+        }
+        if (version === CURRENT_RUNTIME_VERSION && request.action === "check" && !request.rolls?.length) {
+          throw new Error("Adventure kits require an authored check");
+        }
         const revision = request.rolls?.length ? state.rolls.get(request.rolls[0])?.pending.revision
           : ruleset?.revisionFor?.(request.action);
         const rule = { ...request, ...(revision !== undefined && { revision }) };
-        const resolution = resolveRule(state, ruleset, rule);
-        if (resolution.kind === "roll_needed") {
-          return {
-            ...envelope, type: "roll_requested",
-            payload: { rollId: `roll-${envelope.seq}`, request: resolution.request, pending: rule },
-          };
-        }
-        return { ...envelope, type: "rule_resolved", payload: { ...rule, outcome: resolution.outcome }, rng: resolution.rng };
+        return resolve(rule);
       }
       case "answer_roll": {
         const { rollId, answer } = command;

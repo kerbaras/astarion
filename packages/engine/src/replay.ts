@@ -7,6 +7,7 @@ import type { Projection } from "./projections.js";
 import type { Ruleset } from "./ruleset.js";
 import { d20Ruleset } from "./rulesets/d20/index.js";
 import { applySceneEvent, initialStateV2 } from "./scenes.js";
+import { applyStakesOutcome, authorizeStakesRoll, declareCheckHelp, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 
 type CanonReducer = {
   parse: (input: unknown) => CanonEvent;
@@ -39,6 +40,19 @@ export const reducerRegistry: ReadonlyMap<number, CanonReducer> = new Map<number
         case "npc_utterance":
         case "clock_advanced":
           return applySceneEvent(state, event);
+        case "check_help_declared":
+          return declareCheckHelp(state, event);
+        case "roll_requested":
+          return applyEventV1(state, event, event.payload.pending.action === STAKES_CHECK
+            ? stakesRuleset(state, event.payload.pending, event) : ruleset);
+        case "rule_resolved":
+          if (event.payload.action !== STAKES_CHECK) return applyEventV1(state, event, ruleset);
+          applyEventV1(state, event, stakesRuleset(state, event.payload, event));
+          return applyStakesOutcome(state, event);
+        case "roll_answered":
+        case "roll_cancelled":
+          authorizeStakesRoll(state, event);
+          return applyEventV1(state, event, ruleset);
         case "scene_set":
           throw new Error("Adventure kits require authored scene entry and exit");
         default:

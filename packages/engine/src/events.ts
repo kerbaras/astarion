@@ -101,6 +101,13 @@ const recordNpcUtterance = z.strictObject({
   disclosures: z.array(idSchema).refine((ids) => new Set(ids).size === ids.length, "Duplicate disclosure"), recipients,
 });
 const advanceClock = z.strictObject({ ...sceneScope, clockId: idSchema, amount: z.int().positive() });
+const checkParticipant = { checkId: idSchema, playerId: idSchema };
+const declareCheckHelp = z.strictObject({
+  ...checkParticipant, participation: z.string().trim().min(1),
+});
+const resolveStakesCheck = z.strictObject({
+  ...checkParticipant, manual: z.boolean().optional(), helpSeq: z.int().positive().optional(),
+});
 
 export const sceneCommandSchema = z.discriminatedUnion("type", [
   enterScene.extend({ type: z.literal("enter_scene") }),
@@ -113,6 +120,8 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
 ]);
 export const commandSchema = z.discriminatedUnion("type", [
   ...sceneCommandSchema.options,
+  declareCheckHelp.extend({ type: z.literal("declare_check_help") }),
+  resolveStakesCheck.extend({ type: z.literal("resolve_stakes_check") }),
   moveParty.extend({ type: z.literal("move_party") }),
   killNpc.extend({ type: z.literal("kill_npc") }),
   rollDice.extend({ type: z.literal("roll_dice") }),
@@ -186,6 +195,7 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
 ]);
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
+  z.strictObject({ ...envelope, type: z.literal("check_help_declared"), payload: declareCheckHelp }),
   ...commonEvents, ...sceneEventSchema.options,
 ]);
 

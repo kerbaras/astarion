@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { adventurePackageJsonSchema, parseAdventurePackage } from "../src/index.js";
-import type { CampaignPackageV2 } from "../src/index.js";
+import type { CampaignPackageV2, StakesCheckDefinition } from "../src/index.js";
 
 function kit(): CampaignPackageV2 {
   return {
@@ -40,6 +40,48 @@ function kit(): CampaignPackageV2 {
     },
   };
 }
+
+function kitWithCheck() {
+  const input = kit();
+  input.ruleset = { id: "astarion-d20", version: "0.3.0" };
+  const scene = input.kit.topologies[0].scenes[0];
+  scene.features[0].transitions = [{ id: "push", from: "shut", to: "open", action: "Push it" }];
+  scene.clocks = [{ id: "bell", name: "Bell", segments: 2, signal: "Ringing", onFillComplicationId: "alarm" }];
+  const tick = { type: "clock", clockId: "bell", amount: 1 } as const;
+  const check: StakesCheckDefinition = {
+    id: "push_door", target: { type: "feature", featureId: "door" },
+    stat: "FUE", skill: "atletismo", dc: 12, reason: "Force the door",
+    success: [{ type: "feature", featureId: "door", transitionId: "push" }], failure: [tick],
+    natural20: [{ type: "clue", clueId: "latch", method: "inspect", sourceId: "door" }], natural1: [tick],
+  };
+  scene.checks = [check];
+  return { input, scene, check };
+}
+
+test("rejects unsupported d20 stat and skill names in authored checks", () => {
+  const { input, check } = kitWithCheck();
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+  for (const invalid of [{ stat: "STR" }, { skill: "athletics" }]) {
+    const original = { ...check };
+    Object.assign(check, invalid);
+    assert.throws(() => parseAdventurePackage(input));
+    Object.assign(check, original);
+  }
+});
+
+test("rejects the summed clock advances of an outcome, including critical add-ons", () => {
+  const { input, scene, check } = kitWithCheck();
+  const tick = { type: "clock", clockId: "bell", amount: 1 } as const;
+  check.success.push(tick);
+  check.natural20.push(tick);
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+  check.failure.push(tick, tick);
+  assert.throws(() => parseAdventurePackage(input), /outcome failure advances clock bell by 3, exceeding its 2 segments/);
+  check.failure.pop();
+  assert.throws(() => parseAdventurePackage(input), /outcome natural1 advances clock bell by 3, exceeding its 2 segments/);
+  scene.clocks![0].segments = 3;
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});
 
 test("parses a v2 kit with three independent ways to meet its objective", () => {
   assert.equal(parseAdventurePackage(kit()).schemaVersion, 2);
