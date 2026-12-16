@@ -294,6 +294,40 @@ test("Director pressure: a full clock cannot be the only success effect of a che
   assert.deepEqual(log.read(), before);
 });
 
+for (const { face, success } of [{ face: 12, success: true }, { face: 2, success: false }]) {
+  test(`Director defers a clock reserved by an authored check (${success ? "success" : "failure"})`, (t) => {
+    const { log, record, scene, check } = stakesFixture(t, 10, { segments: 2, failureAmount: 1, clockOnSuccess: true });
+    const complete = (turn: number) => record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+      seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
+    complete(1);
+    assert.equal(complete(2).rng.length, 1);
+    const requested = check();
+    assert.equal(requested.type, "roll_requested");
+    const { rollId } = requested.payload;
+    complete(3);
+    assert.deepEqual(complete(4).rng, []);
+    assert.equal(scene().clocks.get("alarm")?.progress, 1);
+    record({ type: "answer_roll", rollId, answer: { faces: [face] } }, "ana");
+    assert.deepEqual(complete(5).rng, []);
+
+    const resolved = record(resumeRule(log.project(), rollId));
+    assert.equal(resolved.type, "rule_resolved");
+    assert.equal((resolved.payload.outcome as { success: boolean }).success, success);
+    assert.equal(log.project().rolls.get(rollId)?.status, "consumed");
+    assert.equal(scene().features.get("door")?.state, success ? "locked" : "forced");
+    assert.equal(scene().clocks.get("alarm")?.progress, success ? 2 : 1);
+    complete(6);
+    complete(7);
+    const resumed = complete(8);
+    assert.equal(resumed.type, "exploration_turn_completed");
+    assert.equal(resumed.payload.pressureMoveId, success ? undefined : "footsteps");
+    assert.equal(scene().clocks.get("alarm")?.progress, 2);
+    assert.equal(scene().consequences.length, 1);
+    assert.equal(scene().clocks.get("alarm")?.filledBy?.seq, success ? resolved.seq : resumed.seq);
+    assert.deepEqual(replay(log.read(), "pinned"), log.project());
+  });
+}
+
 test("unbound or impossible checks are rejected without offering dice", (t) => {
   const { log, record, check } = stakesFixture(t);
   assert.throws(() => check({ checkId: "tie_moss" }), /authored check/);

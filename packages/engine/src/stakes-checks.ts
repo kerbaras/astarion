@@ -32,6 +32,24 @@ export type StakesCheckOutcome = Omit<CheckOutcome, "kind"> & {
   targetStateAfter: string;
 };
 
+export function reservedStakesClocks(state: Projection, sceneId: string): Set<string> {
+  const reserved = new Set<string>();
+  const scene = state.sceneWorld?.scenes.get(sceneId);
+  for (const roll of state.rolls.values()) {
+    if (roll.pending.action !== STAKES_CHECK || (roll.status !== "pending" && roll.status !== "answered")) continue;
+    const binding = bindingSchema.parse(roll.pending.args);
+    if (binding.sceneId !== sceneId || state.sceneWorld?.visits.get(binding.sessionId)?.at(-1)?.entered.seq !== binding.visitSeq
+      || state.sessions.get(binding.sessionId)?.sceneId !== sceneId) continue;
+    const check = scene?.definition.checks?.find(({ id }) => id === binding.checkId);
+    if (!check) continue;
+    if (check.target.type === "clock") reserved.add(check.target.clockId);
+    for (const edge of [...check.success, ...check.failure, ...check.natural20, ...check.natural1]) {
+      if (edge.type === "clock") reserved.add(edge.clockId);
+    }
+  }
+  return reserved;
+}
+
 function sceneCheck(state: Projection, sessionId: string, checkId: string) {
   const world = state.sceneWorld;
   const sceneId = state.sessions.get(sessionId)?.sceneId;

@@ -3,6 +3,7 @@ import type { DirectorCommand, DirectorEvent, EventContext } from "./events.js";
 import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
 import { advanceSceneClock } from "./scenes.js";
+import { reservedStakesClocks } from "./stakes-checks.js";
 
 type Turn = Extract<DirectorCommand, { type: "complete_exploration_turn" }>;
 type SessionDirector = {
@@ -43,12 +44,14 @@ function planTurn(state: Projection, sessionId: string, turn: Omit<Turn, "type">
   const engaged = actedIds.length > 0;
   const tick = !director.paused && engaged;
   const stalled = progress ? 0 : (prior?.stalled ?? 0) + Number(tick);
-  const eligible = tick && stalled >= (scene.definition.pressureAfterTurns ?? 2)
+  const pressureDue = tick && stalled >= (scene.definition.pressureAfterTurns ?? 2);
+  const reserved = pressureDue ? reservedStakesClocks(state, sceneId) : undefined;
+  const eligible = pressureDue
     ? (scene.definition.pressureMoves ?? []).filter((move) => {
       if (scene.pressureCues.some(({ moveId }) => moveId === move.id)) return false;
       if (move.kind === "cue") return true;
       const clock = scene.clocks.get(move.clockId)!;
-      return clock.progress < clock.segments;
+      return !reserved?.has(move.clockId) && clock.progress < clock.segments;
     })
     : [];
   const rng = eligible.length ? [draw(state.run.seed, state.nextDrawIndex, eligible.length)] : [];
