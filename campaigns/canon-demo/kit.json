@@ -675,7 +675,7 @@
         "fact": "El tubo sellado prueba que la Reina Druida intenta contener la brecha, no invadir la Encrucijada.",
         "discoveries": [
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "mensajero", "stakes": "Presionar a Lucho de más lo hace retroceder hacia el agua.", "answer": "—Mirá el sello de corteza, che: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },
-          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "mensajero", "stakes": "Cumplida la escolta hasta la Bóveda, Lucho abre el tubo sellado.", "answer": "—Cumplieron, che. Mirá el sello de corteza: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },
+          { "topologyId": "compuerta_inundada", "sceneId": "boveda_de_raices", "method": "ask", "npcId": "mensajero", "stakes": "Ya a salvo en la Bóveda, Lucho abre el tubo sellado.", "answer": "—Mirá el sello de corteza, che: la Reina no nos está atacando, está aguantando la brecha para que no salga lo de abajo." },
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "ask", "npcId": "herbalista", "stakes": "Nerea confirma la firma druida si nadie amenazó al bosque.", "answer": "—Es su marca, sí. Inundó la compuerta para enfriar el pulso del portal, no para cazar viajeros." },
           { "topologyId": "compuerta_inundada", "sceneId": "crossroads", "method": "inspect", "featureId": "pasarela_alta", "stakes": "Las marcas de cera en las raíces coinciden con el sello real." }
         ]
