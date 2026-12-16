@@ -786,10 +786,12 @@ export class DmAgent {
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
       }
-      const passedChecks = records.flatMap(({ outcome, args }) => outcome.kind === "check_resolved" && outcome.success
-        ? [{ actorId: outcome.actorId, reason: (args as { reason?: string }).reason ?? "la prueba" }]
+      const checks = records.flatMap(({ outcome, args }) => outcome.kind === "check_resolved"
+        ? [{ actorId: outcome.actorId, success: outcome.success, reason: (args as { reason?: string }).reason ?? "la prueba" }]
         : []);
-      if (passedChecks.length && leavesCheckUnresolved(draft, passedChecks.map(({ actorId }) => actorId))) {
+      const passedChecks = checks.filter(({ success }) => success);
+      const failedActors = checks.flatMap(({ actorId, success }) => success ? [] : [actorId]);
+      if (passedChecks.length && leavesCheckUnresolved(draft, passedChecks.map(({ actorId }) => actorId), failedActors)) {
         const passed = passedChecks.map(({ actorId, reason }) => `[[${actorId}]]: ${reason}`).join("; ");
         return { error: `Estas pruebas se superaron (${passed}). Contá qué logra cada una: lo intentado funciona o aparece una pista concreta o una alternativa usable, sin decir que el resultado sigue sin confirmar o pendiente.` };
       }

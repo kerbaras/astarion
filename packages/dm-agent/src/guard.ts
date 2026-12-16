@@ -61,12 +61,13 @@ export function repeatsPreviousNarration(text: string, previous?: string): boole
 
 const unresolvedResult = /\b(?:no|ni|sin)\b[^.!?;]{0,40}\bconfirmad[oa]s?\b|\bsin confirmar\b|\b(?:queda|sigue|esta)n?\s+pendientes?\b|\b(?:todavia|aun) no se sabe\b/u;
 
-export function leavesCheckUnresolved(text: string, actorIds: readonly string[]): boolean {
-  let subjects: string[] = [];
+export function leavesCheckUnresolved(text: string, passed: readonly string[], failed: readonly string[]): boolean {
+  let subjects = failed.length ? [] : passed;
   return text.split(/(?<=[.!?…])\s+|\n+/u).some((sentence) => {
-    const named = [...sentence.matchAll(/\[\[([^\]]+)\]\]/gu)].map(([, id]) => id!);
+    const named = [...sentence.matchAll(/\[\[([^\]]+)\]\]/gu)].map(([, id]) => id!)
+      .filter((id) => passed.includes(id) || failed.includes(id));
     if (named.length) subjects = named;
-    return subjects.some((id) => actorIds.includes(id)) && unresolvedResult.test(normalizeProse(sentence));
+    return subjects.some((id) => passed.includes(id)) && unresolvedResult.test(normalizeProse(sentence));
   });
 }
 

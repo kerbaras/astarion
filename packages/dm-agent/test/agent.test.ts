@@ -12,7 +12,7 @@ import { characterSheetSchema, createMonster, d20Ruleset } from "@astarion/engin
 import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { parseCampaignPackage } from "@astarion/package-schema";
-import { guardNarration } from "../src/guard.js";
+import { guardNarration, leavesCheckUnresolved } from "../src/guard.js";
 import { d20Canon, DmAgent } from "../src/index.js";
 import type { DmModel, Message, Reply, Tool } from "../src/index.js";
 import { withActionIntentCheck } from "../src/model.js";
@@ -1484,6 +1484,13 @@ test("a successful check answers what it tested instead of leaving it unconfirme
   assert.doesNotMatch(narration, /confirmad|pendiente/iu);
   assert.match(narration, /La baldosa cede bajo el talón de Tomás con un clic seco/);
   assert.match(JSON.stringify(model.prompts.at(-1)!.messages.at(-1)), new RegExp(reason));
+});
+
+test("leavesCheckUnresolved follows the hero across object references and unnamed address", () => {
+  assert.ok(leavesCheckUnresolved("Superás la prueba, pero todavía no está confirmado si cedió.", ["ana"], []));
+  assert.ok(leavesCheckUnresolved("[[jaz]] pisa [[baldosa]]. no está confirmado que haya cedido.", ["jaz"], []));
+  assert.ok(!leavesCheckUnresolved("[[jaz]] la hunde. [[rolo]] empuja [[puerta]], sin confirmar si se abre.", ["jaz"], ["rolo"]));
+  assert.ok(!leavesCheckUnresolved("la baldosa cede con un clic y la puerta se entreabre.", ["jaz"], []));
 });
 
 test("a failed check in the same round may stay uncertain", async () => {
