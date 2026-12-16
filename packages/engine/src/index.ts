@@ -8,13 +8,16 @@ import { reducerFor, replay } from "./replay.js";
 import { draw } from "./rng.js";
 import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
+import { resolveNpcDialogue } from "./scenes.js";
 import { bindStakesCheck, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 import { nextTurn } from "./turns.js";
 import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
-export type { CanonEvent, Command, EventContext, RuleRequest, SceneCommand, SceneEvent, WorldGenerated } from "./events.js";
+export type {
+  CanonEvent, Command, EventContext, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
+} from "./events.js";
 export type { Projection } from "./projections.js";
 export type { RollRecord } from "./rolls.js";
 export type { JsonValue, Ruleset } from "./ruleset.js";
@@ -120,6 +123,13 @@ export function propose(
       case "reveal_clue": return { ...envelope, type: "clue_revealed", payload };
       case "change_npc_disposition": return { ...envelope, type: "npc_disposition_changed", payload };
       case "record_npc_utterance": return { ...envelope, type: "npc_utterance", payload };
+      case "npc_dialogue": {
+        const { type: _, ...dialogue } = command;
+        return {
+          ...envelope, type: "npc_utterance",
+          payload: { ...dialogue, ...resolveNpcDialogue(state, context.sessionId, dialogue) },
+        };
+      }
       case "advance_clock": return { ...envelope, type: "clock_advanced", payload };
       case "declare_check_help": return { ...envelope, type: "check_help_declared", payload };
       case "resolve_stakes_check": return resolve(bindStakesCheck(state, command, context));

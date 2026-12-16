@@ -110,10 +110,15 @@ export function lintAdventureKit(kit: Kit): string[] {
       const scenes = scenesByTopology.get(discovery.topologyId)!;
       if (!reference(scenes, discovery.sceneId, owner, "scene")) continue;
       const scene = scenes.get(discovery.sceneId)!;
+      const features = featuresByTopology.get(discovery.topologyId)!.get(scene.id)!;
       if (discovery.method === "ask") {
         reference(new Set(scene.npcIds), discovery.npcId, owner, `NPC in scene ${scene.id}:`);
+        const gate = discovery.gate;
+        if (gate && reference(features, gate.featureId, owner, "reveal gate Feature")
+          && !features.get(gate.featureId)!.states.includes(gate.state)) {
+          issues.push(`${owner} references unknown reveal gate state ${gate.state} for Feature ${gate.featureId}`);
+        }
       } else {
-        const features = featuresByTopology.get(discovery.topologyId)!.get(scene.id)!;
         if (!features.has(discovery.featureId)) {
           issues.push(`${owner} references unknown Feature ${discovery.featureId} in scene ${scene.id}`);
         }

@@ -1,6 +1,6 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import type { SceneEvent, EventV2 } from "./events.js";
+import type { SceneEvent, EventV2, NpcDialogueCommand } from "./events.js";
 import { initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
 
@@ -13,8 +13,9 @@ type Provenance = Pick<SceneEvent, "seq" | "sessionId" | "actor"> & { cause: Sce
 type Visit = { sceneId: string; routeId?: string; entered: Provenance; exited?: Provenance };
 type Discovery = Pick<Extract<SceneEvent, { type: "clue_revealed" }>["payload"], "method" | "sourceId" | "recipients">
   & Provenance & { sceneId: string };
-type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients">
+type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients" | "response">
   & Provenance & { sceneId: string };
+type AskRoute = Extract<Kit["clues"][number]["discoveries"][number], { method: "ask" }>;
 type FeatureState = Scene["features"][number] & { state: string; changedBy?: Provenance };
 type ClockState = NonNullable<Scene["clocks"]>[number] & {
   progress: number; advancedBy?: Provenance; filledBy?: Provenance;
@@ -99,14 +100,59 @@ export function projectScene(state: Projection, sessionId: string) {
   };
 }
 
-function discoveryFor(world: SceneWorld, clueId: string, discovery: Discovery) {
+function discoveryRoutes(
+  world: SceneWorld, clueId: string, { sceneId, method, sourceId }: Pick<Discovery, "sceneId" | "method" | "sourceId">,
+) {
   const clue = world.clues.get(clueId);
-  if (!clue?.definition.discoveries.some((route) => route.topologyId === world.topology.id
-    && route.sceneId === discovery.sceneId && route.method === discovery.method
-    && (route.method === "ask" ? route.npcId : route.featureId) === discovery.sourceId)) {
-    throw new Error(`No authored discovery for clue ${clueId} from ${discovery.sourceId} in ${discovery.sceneId}`);
+  const routes = clue?.definition.discoveries.filter((route) => route.topologyId === world.topology.id
+    && route.sceneId === sceneId && route.method === method
+    && (route.method === "ask" ? route.npcId : route.featureId) === sourceId);
+  if (!clue || !routes?.length) {
+    throw new Error(`No authored discovery for clue ${clueId} from ${sourceId} in ${sceneId}`);
+  }
+  return { clue, routes };
+}
+
+function gateOpen(scene: SceneState, { gate }: AskRoute) {
+  return !gate || scene.features.get(gate.featureId)?.state === gate.state;
+}
+
+function discoveryFor(world: SceneWorld, scene: SceneState, clueId: string, discovery: Discovery) {
+  const { clue, routes } = discoveryRoutes(world, clueId, discovery);
+  if (!routes.some((route) => route.method !== "ask" || gateOpen(scene, route))) {
+    throw new Error(`NPC reveal gate is closed for clue ${clueId}`);
   }
   return clue.discoveries;
+}
+
+export function resolveNpcDialogue(
+  state: Projection, sessionId: string, { sceneId, npcId, response, recipients }: Omit<NpcDialogueCommand, "type" | "cause">,
+): Pick<Utterance, "gist" | "disclosures"> {
+  const world = state.sceneWorld;
+  const scene = world?.scenes.get(sceneId);
+  if (!world || !scene || state.sessions.get(sessionId)?.sceneId !== sceneId) {
+    throw new Error(`Scene ${sceneId} is not the active scene for session ${sessionId}`);
+  }
+  const npc = scene.definition.npcIds.includes(npcId) ? world.npcs.get(npcId) : undefined;
+  if (!npc) throw new Error(`NPC ${npcId} is not present in scene ${sceneId}`);
+  for (const recipient of recipients) {
+    if (!state.party.has(recipient)) throw new Error(`Unknown dialogue recipient: ${recipient}`);
+  }
+  if (response.kind === "refusal" && response.reason === "boundary") {
+    return { gist: npc.boundary, disclosures: [] };
+  }
+  const { clueId } = response;
+  const { clue, routes } = discoveryRoutes(world, clueId, { method: "ask", sceneId, sourceId: npcId });
+  const askRoutes = routes.filter((route) => route.method === "ask");
+  const available = askRoutes.find((route) => gateOpen(scene, route));
+  if (response.kind === "answer") {
+    if (!available) throw new Error(`NPC reveal gate is closed for clue ${clueId}`);
+    return { gist: available.answer ?? clue.definition.fact, disclosures: [clueId] };
+  }
+  if (available) throw new Error(`NPC reveal gate is open for clue ${clueId}`);
+  const gate = askRoutes.find(({ gate }) => gate)?.gate;
+  if (!gate) throw new Error(`No authored gated refusal for clue ${clueId}`);
+  return { gist: gate.refusal, disclosures: [] };
 }
 
 export function applySceneEvent(state: Projection, event: SceneEvent) {
@@ -164,7 +210,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
     case "clue_revealed": {
       const { clueId, method, sourceId, recipients } = event.payload;
       const discovery = { ...provenance, sceneId, method, sourceId, recipients };
-      discoveryFor(world, clueId, discovery).push(discovery);
+      discoveryFor(world, scene, clueId, discovery).push(discovery);
       break;
     }
     case "npc_disposition_changed":
@@ -176,11 +222,18 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         npc.disposition = event.payload.disposition;
         npc.changedBy = provenance;
       } else {
-        const { gist, disclosures, recipients } = event.payload;
+        const { gist, disclosures, recipients, response } = event.payload;
+        if (response) {
+          const expected = resolveNpcDialogue(state, sessionId, { sceneId, npcId, recipients, response });
+          if (gist !== expected.gist || disclosures.length !== expected.disclosures.length
+            || disclosures.some((id, index) => id !== expected.disclosures[index])) {
+            throw new Error(`Utterance does not match authored dialogue for NPC ${npcId}`);
+          }
+        }
         const discovery = { ...provenance, sceneId, method: "ask" as const, sourceId: npcId, recipients };
-        const records = disclosures.map((clueId) => discoveryFor(world, clueId, discovery));
+        const records = disclosures.map((clueId) => discoveryFor(world, scene, clueId, discovery));
         for (const discoveries of records) discoveries.push(discovery);
-        npc.utterances.push({ ...provenance, sceneId, gist, disclosures, recipients });
+        npc.utterances.push({ ...provenance, sceneId, gist, disclosures, recipients, ...(response && { response }) });
       }
       break;
     }

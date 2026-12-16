@@ -99,6 +99,12 @@ const revealClue = z.strictObject({
   ...sceneScope, clueId: idSchema, method: z.enum(["inspect", "trigger", "ask"]), sourceId: idSchema, recipients,
 });
 const changeNpcDisposition = z.strictObject({ ...sceneScope, npcId: idSchema, disposition: idSchema });
+const dialogueResponse = z.union([
+  z.strictObject({ kind: z.literal("answer"), clueId: idSchema }),
+  z.strictObject({ kind: z.literal("refusal"), reason: z.literal("boundary") }),
+  z.strictObject({ kind: z.literal("refusal"), reason: z.literal("gated"), clueId: idSchema }),
+]);
+const npcDialogue = z.strictObject({ ...sceneScope, npcId: idSchema, recipients, response: dialogueResponse });
 const recordNpcUtterance = z.strictObject({
   ...sceneScope, npcId: idSchema, gist: z.string().trim().min(1),
   disclosures: z.array(idSchema).refine((ids) => new Set(ids).size === ids.length, "Duplicate disclosure"), recipients,
@@ -119,6 +125,7 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
   revealClue.extend({ type: z.literal("reveal_clue") }),
   changeNpcDisposition.extend({ type: z.literal("change_npc_disposition") }),
   recordNpcUtterance.extend({ type: z.literal("record_npc_utterance") }),
+  npcDialogue.extend({ type: z.literal("npc_dialogue") }),
   advanceClock.extend({ type: z.literal("advance_clock") }),
 ]);
 export const commandSchema = z.discriminatedUnion("type", [
@@ -193,7 +200,9 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("feature_transitioned"), payload: transitionFeature }),
   z.strictObject({ ...envelope, type: z.literal("clue_revealed"), payload: revealClue }),
   z.strictObject({ ...envelope, type: z.literal("npc_disposition_changed"), payload: changeNpcDisposition }),
-  z.strictObject({ ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance }),
+  z.strictObject({
+    ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance.extend({ response: dialogueResponse.optional() }),
+  }),
   z.strictObject({ ...envelope, type: z.literal("clock_advanced"), payload: advanceClock }),
 ]);
 const checkHelpEvent = z.strictObject({ ...envelope, type: z.literal("check_help_declared"), payload: declareCheckHelp });
@@ -215,6 +224,7 @@ export const eventSchemaV3 = z.discriminatedUnion("type", [
 
 export type Command = z.infer<typeof commandSchema>;
 export type SceneCommand = z.infer<typeof sceneCommandSchema>;
+export type NpcDialogueCommand = Extract<SceneCommand, { type: "npc_dialogue" }>;
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
 export type EventV1 = z.infer<typeof eventSchemaV1>;
 export type EventV2 = z.infer<typeof eventSchemaV2>;
