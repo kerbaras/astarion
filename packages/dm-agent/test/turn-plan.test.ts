@@ -449,6 +449,39 @@ test("heroes who pick different open routes to the same scene are asked which wa
   assert.deepEqual(execution.results.map(({ intentId, rejection }) => [intentId, rejection?.code]), [["t1", "party_split"], ["t2", "party_split"]]);
   assert.equal(store.read().filter((event) => event.type === "scene_traveled").length, 0);
   assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "yard");
+  const outcome = buildSceneOutcome({
+    events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+  });
+  assert.deepEqual(outcome.invitation, {
+    question: "¿Por dónde van hacia Sala de cadenas?",
+    choices: ["Ir con Ana hacia Sala de cadenas", "Ir con Bea hacia Sala de cadenas", "Quedarse y seguir acá"],
+  });
+});
+
+test("a held travel joins the party when a companion's fallback takes the same route", (t) => {
+  const { store, ctx } = setupStore(t);
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Entro por la puerta" }, { seat: "bea", text: "Entro por el pestillo; si no puedo, sigo a Ana" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Entro por la puerta", routeId: "enter_travel" },
+      { id: "p2", kind: "travel", actor: "bea", span: "Entro por el pestillo", routeId: "search" },
+      { id: "f2", kind: "travel", actor: "bea", span: "sigo a Ana", routeId: "enter_travel", fallbackFor: { intentId: "p2" } },
+      { id: "a1", kind: "interact", actor: "ana", span: "", featureId: "lantern", transitionId: "light", dependsOn: ["t1"] },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
+    ["t1", "applied", undefined], ["p2", "rejected", "route_unavailable"], ["f2", "applied", undefined], ["a1", "rejected", "dependency_not_met"],
+  ]);
+  const traveled = store.read().filter((event) => event.type === "scene_traveled");
+  assert.equal(traveled.length, 1);
+  assert.deepEqual(execution.results[0].eventSeqs, [traveled[0].seq]);
+  const outcome = buildSceneOutcome({
+    events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+  });
+  assert.notEqual(outcome.invitation?.question, "¿Van con Ana hacia Sala de cadenas?");
 });
 
 test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {

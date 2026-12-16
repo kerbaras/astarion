@@ -397,7 +397,8 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
   const destination = travel && travelDestination(state, travel);
   if (!held?.rejection || !destination) return undefined;
   const name = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
-  return { question: `¿Van con ${nameOf(held.actor)} hacia ${name}?`, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] };
+  const question = held.rejection.alternatives.length > 1 ? `¿Por dónde van hacia ${name}?` : `¿Van con ${nameOf(held.actor)} hacia ${name}?`;
+  return { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] };
 }
 
 /** Names of kit NPCs the table has not met in this session; prose must never mention them. */

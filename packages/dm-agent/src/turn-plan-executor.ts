@@ -488,6 +488,7 @@ export function executeTurnPlan(
     }
   }
 
+  joinHeldDepartures(plan, results, resultsById, read(), context.sessionId);
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
   const turnStart = store.read()
     .filter((event) => event.type === "turn_started" && event.payload.actor === turnActor).at(-1)?.seq ?? Infinity;
@@ -529,6 +530,40 @@ const listNames = (names: readonly string[]) =>
  * declared the same destination; silent seats follow. A closed route is left to the travel rules to refuse, and a hero
  * joining a departure already taken shares its result.
  */
+/** A travel held for the table joins the departure when a later travel by the same way took the party there. */
+function joinHeldDepartures(
+  plan: TurnPlan,
+  results: IntentResult[],
+  resultsById: Map<string, IntentResult>,
+  state: Projection,
+  sessionId: string,
+) {
+  const here = projectScene(state, sessionId)?.id;
+  const intentOf = (id: string) => plan.intents.find((intent) => intent.id === id);
+  const arrivedBy = (intent: TurnPlanIntent | undefined) => intent && travelDestination(state, intent) === here;
+  const departures = results.filter(({ kind, status, eventSeqs, intentId }) =>
+    kind === "travel" && status === "applied" && eventSeqs.length > 0 && arrivedBy(intentOf(intentId)));
+  results.forEach((result, index) => {
+    const held = result.rejection?.code === "party_split" ? intentOf(result.intentId) : undefined;
+    if (!arrivedBy(held)) return;
+    const departure = departures.find(({ intentId }) => {
+      const taken = intentOf(intentId)!;
+      return !held!.routeId || !taken.routeId || held!.routeId === taken.routeId;
+    });
+    if (!departure) return;
+    const joined: IntentResult = {
+      intentId: result.intentId,
+      kind: result.kind,
+      actor: result.actor,
+      status: "applied",
+      eventSeqs: [...departure.eventSeqs],
+      spentAction: false,
+    };
+    results[index] = joined;
+    resultsById.set(joined.intentId, joined);
+  });
+}
+
 function partyDeparture(
   intent: TurnPlanIntent,
   plan: TurnPlan,
@@ -571,6 +606,8 @@ function partyDeparture(
   const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
   const leader = sheets.get(intent.actor)?.name ?? intent.actor;
   const plural = undecided.length > 1;
+  const otherWay = undecided.filter((seat) => plan.intents.some((other) => other.actor === seat && headingThere(other)));
+  const undecidedNames = listNames(undecided.map((id) => sheets.get(id)!.name));
   return {
     intentId: intent.id,
     kind: intent.kind,
@@ -579,8 +616,10 @@ function partyDeparture(
     eventSeqs: [],
     rejection: {
       code: "party_split",
-      message: `rumbo a ${sceneName}, falta saber si ${listNames(undecided.map((id) => sheets.get(id)!.name))} ${plural ? "van" : "va"} también`,
-      alternatives: [`Ir con ${leader} hacia ${sceneName}`],
+      message: otherWay.length === undecided.length
+        ? `rumbo a ${sceneName}, pero ${undecidedNames} ${plural ? "eligen" : "elige"} otro camino`
+        : `rumbo a ${sceneName}, falta saber si ${undecidedNames} ${plural ? "van" : "va"} también`,
+      alternatives: [leader, ...otherWay.map((id) => sheets.get(id)!.name)].map((name) => `Ir con ${name} hacia ${sceneName}`),
     },
     spentAction: false,
   };
