@@ -62,6 +62,8 @@ En combate narrá con detalles sensoriales, en frases cortas separadas de los ef
 Una prueba genérica (check_resolved) solo confirma si se superó la prueba: nunca cura, estabiliza, reanima, hace daño ni inmoviliza. No inventes trabas para moverse ni digas que un héroe caído dejó de sangrar o se estabilizó sin un resultado que lo confirme.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
+const flightRefusal = "No podés huir de la escena mientras el combate está activo: las reglas no definen cómo resolver esa huida. Si te queda movimiento y hay espacio, podés retroceder un paso sin salir del lugar; si te queda una acción, podés esquivar.";
+
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
 Narrá una sola escena en tercera persona, desde tu rol de DM. Nunca hables ni hagas preguntas en primera persona como un personaje jugador; no imites ni cites sus frases.
 Incluí el resultado de cada acción nombrando a su héroe con [[playerId]], usando su ID real, en prosa corrida sin títulos ni encabezados. Si no se puede resolver, contá una sola vez en la escena qué la impide, sin copiar el diagnóstico. No decidas por nadie ni inventes acciones de quienes no enviaron una.
@@ -536,6 +538,8 @@ export class DmAgent {
     const willTelegraph = managedMonster && !managedMonster.specialReady && managedMonster.telegraphedSpecial;
     const playerIntent = canon20?.combat.active && playerSheet?.id === canon20.combat.currentActor
       ? addressed!.text.toLowerCase().trim() : "";
+    const flight = !downedHero && playerIntent && explicitFlight(playerIntent,
+      [...world.locations.values()].filter(({ id }) => id !== world.partyLocationId));
     const requestedZone = requestedCombatZone(playerIntent);
     const managedIntent = managedActor ? playerIntent : "";
     const holdPosition = /^(?:sin moverme\b|(?:me quedo|mantengo mi posición)\s*(?:a distancia\b|en (?:mi |el )?lugar\b|[.,;]|$))/.test(managedIntent);
@@ -739,7 +743,7 @@ export class DmAgent {
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
         const refusals = strictRecap || !keptDraft
           ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
-        narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
+        narration = [...(combatNarration ? turnStartLines : []), flight === "compound" && flightRefusal, ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
       if (opening && combatNow().combat.active) {
@@ -887,8 +891,9 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
       const { reason } = answered.call.args as { reason?: string };
       messages.push({ role: "user", text: `La tirada del jugador ya resolvió su acción pendiente${reason ? ` (${reason})` : ""}: ${JSON.stringify(answered.result)}. Narrá ese resultado; no vuelvas a resolver la acción.` });
     }
-    if (playerIntent && explicitFlight(playerIntent, [...world.locations.values()].filter(({ id }) => id !== world.partyLocationId))) {
-      return completeTurn("No podés huir de la escena mientras el combate está activo: las reglas no definen cómo resolver esa huida. Si te queda movimiento y hay espacio, podés retroceder un paso sin salir del lugar; si te queda una acción, podés esquivar.");
+    if (flight === "bare") return completeTurn(flightRefusal);
+    if (flight === "compound") {
+      messages.push({ role: "user", text: `La mesa ya informa: ${flightRefusal} No repitas esa explicación. No conviertas la huida en movimiento, una tirada u otra acción. Resolvé solo las demás maniobras que el jugador sí declaró, incluidas las que pidió si no podía huir. Si no declaró otra maniobra, no uses herramientas ni narres acciones.` });
     }
     if (!requestedZone && managedActor && playerSheet?.id === managedActor && canon20 && explicitRetreat(playerIntent, canon20.combat.monsters)) {
       if (playerSheet.zone === "lejos") {

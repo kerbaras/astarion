@@ -5,7 +5,7 @@ import { explicitFlight, explicitRetreat, requestedCombatZone } from "../src/com
 test("explicit flight is distinct from a tactical step or a question", () => {
   const destinations = [{ name: "Encrucijada" }, { name: "Bosque del Sur" }];
   for (const text of ["¡Huir!", "Quiero escapar de acá.", "Corro hacia Bosque del Sur.", "Salgo corriendo para la salida."]) {
-    assert.equal(explicitFlight(text, destinations), true, text);
+    assert.equal(explicitFlight(text, destinations), "bare", text);
   }
   for (const text of ["Retrocedo.", "Corro hacia la reina.", "Corro hacia lejos.", "¿Huyo?", "Huyo?", "No quiero huir.", "Ataco y le grito: ‘¡Huir!’"]) {
     assert.equal(explicitFlight(text, destinations), false, text);

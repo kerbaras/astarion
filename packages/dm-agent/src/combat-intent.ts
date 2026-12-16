@@ -9,16 +9,17 @@ function normalize(text: string) {
 }
 
 export function explicitFlight(text: string, destinations: Iterable<{ name: string }>) {
-  const clause = normalize(text).replace(/^¡\s*/u, "").split(/[,.!;]/u, 1)[0];
+  const [clause, ...rest] = normalize(text).replace(/^¡\s*/u, "").split(/[,.!;]|\s+(?:y|pero|o)\s+/u);
+  const kind = rest.some((part) => part.trim()) ? "compound" : "bare";
   if (clause.endsWith("?")) return false;
-  if (/^(?:(?:quiero|intento|voy a)\s+)?(?:huir|huyo|huimos|escapar(?:me|nos)?|me escapo|nos escapamos)\b/u.test(clause)) return true;
+  if (/^(?:(?:quiero|intento|voy a)\s+)?(?:huir|huyo|huimos|escapar(?:me|nos)?|me escapo|nos escapamos)\b/u.test(clause)) return kind;
   const direction = /^(?:vamonos|me voy|nos vamos|corro|corremos|me mando a correr|salgo corriendo|salimos corriendo)(?: todos)? (?:a|hacia|para) (.+)$/u.exec(clause)?.[1];
   if (!direction) return false;
   for (const { name } of destinations) {
     const place = normalize(name);
-    if (direction === place || direction.startsWith(`${place} `)) return true;
+    if (direction === place || direction.startsWith(`${place} `)) return kind;
   }
-  return /^(?:la salida|la puerta de salida)\b/u.test(direction);
+  return /^(?:la salida|la puerta de salida)\b/u.test(direction) ? kind : false;
 }
 
 export function explicitRetreat(text: string, adversaries: readonly { name: string }[]) {
