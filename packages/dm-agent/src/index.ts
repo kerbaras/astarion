@@ -552,7 +552,7 @@ export class DmAgent {
     const system = `${instructions}${d20 ? `\n${combatInstructions}` : ""}${managed}${actions ? `\n${sharedRoundInstructions}` : ""}\nCampaña: ${JSON.stringify({
       title: this.campaign.title, tone: this.campaign.toneNotes, avoid: this.campaign.contentToAvoid,
     })}`;
-    const messages: Message[] = [{ role: "user", text: JSON.stringify({
+    const turnContext = {
       canon: {
         beat: this.#beat(state), here: world.partyLocationId,
         travel: state.run.travel, map: [...world.locations.values()],
@@ -573,7 +573,8 @@ export class DmAgent {
         playerInput: addressed.text,
       } : { actions }),
       previousNarration: this.#previousNarration,
-    }) }];
+    };
+    const messages: Message[] = [{ role: "user", text: JSON.stringify(turnContext) }];
     const available = (d20 ? d20Tools : tools).filter(({ name }) =>
       (name !== "kill_npc" || confirmedDeath !== undefined) && (!(managedActor || actions) || name !== "next_turn")
       && (!managedActor || name !== "start_combat") && (!holdPosition || name !== "combat_move"));
@@ -739,10 +740,17 @@ export class DmAgent {
       let direction: string;
       if (stage === "arrival" && arrival) {
         const event = this.canon.record({ type: "bring_npc_to_party", ...arrival }, this.context, this.ruleset);
+        const here = arrival.path.at(-1)!;
+        turnContext.canon.npcs = turnContext.canon.npcs.map((npc) =>
+          npc.id === arrival.npcId ? { ...npc, locationId: here, appeared: true } : npc);
+        messages[0] = { role: "user", text: JSON.stringify(turnContext) };
         declared.add(arrival.npcId);
-        direction = `Narrá que [[${arrival.npcId}]] aparece físicamente ante el grupo ahora, no como pista, rumor ni elección. No des por iniciado un combate. Evento canónico: ${JSON.stringify(event)}.`;
+        if (arrival.path.length > 1) declared.add(here);
+        direction = `Actualización del canon, posterior a las acciones y al borrador: [[${arrival.npcId}]] está ahora en [[${here}]], físicamente a la vista del grupo. Narrá su aparición en ese lugar, no una pista, un rumor ni una elección. No des por iniciado un combate. Evento canónico: ${JSON.stringify(event)}.`;
       } else if (stage === "arrival" && failForward) {
         const event = this.canon.record({ type: "set_scene", sceneId: failForward.id }, this.context, this.ruleset);
+        turnContext.canon.beat = failForward;
+        messages[0] = { role: "user", text: JSON.stringify(turnContext) };
         stalled = false;
         direction = `Narrá el cambio al hito de salida confirmado, sin inventar cómo actuaron los héroes. Hito: ${JSON.stringify(failForward)}. Evento canónico: ${JSON.stringify(event)}.`;
       } else if (focus || goal) {

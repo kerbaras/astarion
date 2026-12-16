@@ -313,8 +313,13 @@ test("shared persuasion stalls escalate in fiction and bring the threat into can
   assert.equal(log.project(d20Ruleset).world.npcs.get(queen.id)?.locationId, dungeon.id);
   await persuade("se queda a la espera");
   await persuade("se hace a un lado");
-  const arrival = await persuade("retrocede despacio", `por el sendero llega [[${queen.id}]] y se planta ante el grupo.`);
-  assert.match(JSON.stringify(narrated.prompts.at(-1)?.messages), /npc_arrived/iu);
+  const arrival = await persuade("retrocede despacio", `en [[crossroads]], [[${queen.id}]] se planta ante el grupo.`);
+  const narrationInput = narrated.prompts.at(-1)?.messages[0];
+  assert.equal(narrationInput?.role, "user");
+  const narratorContext = JSON.parse(narrationInput.text) as { input?: string }[];
+  const arrivalCanon = JSON.parse(narratorContext[0].input!);
+  assert.equal(arrivalCanon.canon.npcs.find(({ id }: { id: string }) => id === queen.id).locationId, "crossroads");
+  assert.ok(narratorContext.some(({ input }) => input?.includes("npc_arrived")));
   assert.ok(arrival.includes(queen.name), arrival);
   assert.doesNotMatch(arrival, /sendero.*está despejado|ruido de ramas/iu);
   const projection = log.project(d20Ruleset);
