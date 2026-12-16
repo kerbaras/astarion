@@ -88,11 +88,16 @@ export class MultiplayerGame {
       this.#phase = saved?.phase ?? "lobby";
       this.#entries = saved?.entries ?? [];
       this.#pending = new Map(saved?.pending);
-      this.#actions = saved?.actions ?? (this.#phase === "waiting"
-        ? Array.from(this.#pending, ([playerId, text]) => ({
-          playerId, text, afterNarration: this.#entries.length, afterRoll: this.#store.read().at(-1)?.seq ?? 0,
-        })) : []);
       this.#resolutionStartSeq = saved?.resolutionStartSeq;
+      this.#actions = saved?.actions ?? [];
+      if (saved?.actions === undefined && this.#pending.size) {
+        const afterRoll = this.#phase === "resolving"
+          ? this.#resolutionStartSeq ?? this.#entries.at(-1)?.seq ?? 0
+          : this.#store.read().at(-1)?.seq ?? 0;
+        for (const [playerId, text] of this.#pending) {
+          this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
+        }
+      }
       this.#deadline = saved?.deadline ?? null;
       this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
       this.#dm = new DmAgent(model, this.#store, campaign, context, d20Ruleset);

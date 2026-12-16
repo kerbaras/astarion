@@ -203,10 +203,11 @@ test("hosted canon replays from SQLite and the same players can continue after r
   await restarted.stop();
 });
 
-for (const [scenario, committed, legacy] of [
+for (const [scenario, committed, legacy, withoutTranscript] of [
   ["resolves both accepted actions before the first canon write", false, false],
   ["does not replay actions after a canon write", true, false],
-  ["recovers a legacy checkpoint at the last narrated sequence", false, true],
+  ["recovers a legacy checkpoint at the last narrated sequence", false, true, true],
+  ["keeps accepted lines from a checkpoint without a transcript after a canon write", true, false, true],
 ] as const) {
   test(`host restart ${scenario}`, async (t) => {
     let unblock!: () => void;
@@ -250,10 +251,11 @@ for (const [scenario, committed, legacy] of [
       } finally {
         db.close();
       }
-      if (legacy) {
+      if (legacy || withoutTranscript) {
         const older = new DatabaseSync(snapshot);
         try {
-          older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.resolutionStartSeq')");
+          if (legacy) older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.resolutionStartSeq')");
+          if (withoutTranscript) older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.actions')");
         } finally {
           older.close();
         }
@@ -285,6 +287,12 @@ for (const [scenario, committed, legacy] of [
     assert.equal(after.narration.length, committed ? 0 : 1);
     if (!committed) assert.equal(after.narration[0].turn, 1);
     await restarted.stop();
+    if (withoutTranscript) {
+      const reopened = await setup(t, { async generate() { throw new Error("Unexpected model call"); } },
+        15_000, undefined, false, crashDir);
+      assert.deepEqual((await reopened.request(path, 200)).actions, transcript);
+      await reopened.stop();
+    }
   });
 }
 
