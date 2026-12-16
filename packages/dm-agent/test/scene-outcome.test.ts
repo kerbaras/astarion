@@ -3141,15 +3141,16 @@ test("scene_question disambiguates head nouns, offers alternative maneuvers with
   assert.doesNotMatch(trailText, /Reja de la Bóveda/u);
   assert.match(trailText, /no hay indicios/u);
 
-  const tileQuestion = play(vault.store, vault.ctx, 3, [
-    { id: "q_tile", kind: "scene_question", actor: "ana", span: "¿Ya desactivaron la losa del umbral?" },
+  const ironDoorQuestion = play(vault.store, vault.ctx, 3, [
+    { id: "q_door", kind: "scene_question", actor: "ana", span: "¿Ya está abierta la puerta de hierro del umbral?" },
   ]);
-  const tileText = renderSceneOutcome(tileQuestion.outcome);
-  assert.match(tileText, /Baldosa del Umbral está oculta/u);
+  const ironDoorText = renderSceneOutcome(ironDoorQuestion.outcome);
+  assert.doesNotMatch(ironDoorText, /Baldosa del Umbral/u);
+  assert.match(ironDoorText, /no hay indicios/u);
 
   const backRoute = dryVault.routes.find(({ from, to }) => from === "boveda_de_raices" && to === "crossroads")!.id;
   const leaveWithGateQ = play(vault.store, vault.ctx, 4, [
-    { id: "q_leave", kind: "scene_question", actor: "bea", span: "¿Qué falta para abrir la reja?" },
+    { id: "q_leave", kind: "scene_question", actor: "bea", span: "¿Qué falta para abrir la reja de la bóveda de raíces?" },
     { id: "t_back_1", kind: "travel", actor: "ana", span: "Vuelvo a la Encrucijada", routeId: backRoute },
     { id: "t_back_2", kind: "travel", actor: "bea", span: "Vuelvo con Ana a la Encrucijada", routeId: backRoute },
   ]);
