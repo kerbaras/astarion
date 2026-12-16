@@ -235,7 +235,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         }
         if (!visits.some((visit) => visit.routeId === routeId)) {
           director?.scenes.set(last.sceneId, { stalled: 0, progressCursor: seq });
-          director?.scenes.set(sceneId, { stalled: 0, progressCursor: seq });
+          director?.scenes.set(destinationId, { stalled: 0, progressCursor: seq });
         }
       } else if (last.sceneId !== sceneId || !last.exited) {
         throw new Error("Scene entry requires a reachable exit or re-entry into the last exited scene");

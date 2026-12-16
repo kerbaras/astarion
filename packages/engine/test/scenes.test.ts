@@ -337,7 +337,7 @@ test("Director pressure resumes when an open check's target changes", (t) => {
     seatIds: ["ana"], actedIds: ["ana"], passedIds: [] });
   complete(1);
   assert.deepEqual(complete(2).rng, []);
-  record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "force", cause });
+  record({ type: "transition_feature", sceneId: "yard", featureId: "door", transitionId: "unlatch", cause });
   complete(3);
   complete(4);
   const pressure = complete(5);
@@ -744,6 +744,17 @@ test("Director counts both stalled turns after taking a new route into a scene",
   assert.deepEqual(insideTurn(3).rng, [{ index: 0, bound: 1, value: 1 }]);
   assert.deepEqual(projectScene(log.project(), context.sessionId)?.pressureCues.map(({ cue }) => cue),
     ["Water laps against the steps"]);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "ana", name: "Ana", job: "mago",
+    stats: { FUE: 3, INT: 2, VIT: 1, AGI: 0, PER: -1 },
+    trainedSkills: ["medicina", "sigilo", "percibir"], startingWeapon: "baston",
+    consumables: { pocion_vida: 0, pocion_mana: 1 },
+  }, rngDice(() => 1));
+  assert.equal(created.kind, "character_created");
+  record({ type: "set_sheet", playerId: "ana", sheet: created.character });
+  record({ type: "travel", sceneId: "inside", routeId: "back", actorIds: ["ana"], cause });
+  assert.deepEqual(turn(4).rng, []);
+  assert.equal(turn(5).rng.length, 1);
 });
 
 test("scene state, discoveries, scoped dialogue and clock consequences survive a SQLite restart", (t) => {
