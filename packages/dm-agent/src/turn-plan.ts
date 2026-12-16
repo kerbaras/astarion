@@ -466,18 +466,24 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
   return JSON.parse(fenced);
 }
 
-function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: ReturnType<typeof buildPlanContext>["scene"]) {
+function competingFeatureAction(intents: readonly TurnPlanIntent[], scene: ReturnType<typeof projectScene>) {
   const claims = new Map<string, TurnPlanIntent>();
   for (const intent of intents) {
     const source = intent.kind === "stunt" && intent.stuntSource?.kind === "feature" ? intent.stuntSource : undefined;
     const featureId = intent.kind === "interact" ? intent.featureId : source?.id;
-    const feature = scene?.features.find(({ id }) => id === featureId);
-    const transitionId = source?.transitionId ?? intent.transitionId
-      ?? (feature?.transitions.length === 1 ? feature.transitions[0].id : undefined);
-    if (!feature || !transitionId) continue;
+    const feature = featureId ? scene?.features.get(featureId) : undefined;
+    if (!feature) continue;
+    const explicitId = source?.transitionId ?? intent.transitionId;
+    const available = feature.transitions?.filter(({ from }) => from === feature.state);
+    const transitionId = explicitId ?? (available?.length === 1 ? available[0].id : undefined);
+    if (!transitionId) continue;
     const key = JSON.stringify([feature.id, transitionId]);
     const prior = claims.get(key);
     if (prior && prior.actor !== intent.actor && intent.fallbackFor?.intentId !== prior.id) {
+      if (!explicitId && available?.length === 1) {
+        const next = feature.transitions?.filter(({ from }) => from === available[0].to);
+        if (next?.length === 1 && next[0].id !== transitionId) continue;
+      }
       return `Una misma maniobra de ${feature.name} figura para ${prior.actor} («${prior.span}») y ${intent.actor} («${intent.span}»). `
         + "Asignala solo al héroe que dijo hacer el cambio, no al que lo apoya. Si no queda claro quién la hace, preguntá.";
     }
@@ -520,7 +526,7 @@ export async function planTurn(
     const problem = parsed.success
       ? (parsed.data.clarification && !/^¿[^¿?]+\?$/u.test(parsed.data.clarification.question)
         ? "La aclaración debe ser una sola pregunta dentro de la ficción, sin preámbulo."
-        : competingFeatureAction(parsed.data.intents, context.scene))
+        : competingFeatureAction(parsed.data.intents, projectScene(params.state, params.sessionId)))
       : parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     if (parsed.success && !problem) {
       return turnPlanSchema.parse({

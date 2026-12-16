@@ -408,6 +408,33 @@ test("a contested feature transition goes back to the planner before the helper 
   assert.match(seen[1], /maniobra|transici[oó]n/iu);
 });
 
+test("sequential implicit gate actions resolve against the state left by the first actor", async (t) => {
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes[0].features.push({
+    id: "gate", name: "Reja", initialState: "latched", states: ["latched", "unlatched", "open"],
+    transitions: [
+      { id: "unlatch", from: "latched", to: "unlatched", action: "Levantar el pestillo" },
+      { id: "open", from: "unlatched", to: "open", action: "Abrir la reja" },
+    ],
+  });
+  const { store, ctx } = setup(t, campaign);
+  const intents: TurnPlanIntent[] = [
+    { id: "unlatch", kind: "interact", actor: "ana", span: "Levanto el pestillo", featureId: "gate" },
+    { id: "open", kind: "interact", actor: "bea", span: "Después abro la reja", featureId: "gate" },
+  ];
+  const { inputs } = plan(store, 1, intents);
+  const events = store.read();
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  };
+  const planned = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  executeTurnPlan(planned, store, ctx);
+  assert.deepEqual(store.read().flatMap((event) => event.type === "feature_transitioned"
+    ? [[event.payload.transitionId, event.payload.cause.sourceId]] : []), [["unlatch", "ana"], ["open", "bea"]]);
+});
+
 test("a natural-one failure with two ticks of the same clock tells the horn once and keeps the fill consequence", (t) => {
   const campaign = checkKit();
   const yard = campaign.kit.topologies[0].scenes[0];
