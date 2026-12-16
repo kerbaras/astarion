@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
+import { explorationContext, explorationText } from "./exploration.js";
 import { configureLangfuse } from "./langfuse.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
 import { serve } from "./serve.js";
@@ -129,10 +130,14 @@ async function main() {
       console.log(`[derrota] ${playerName} quedó fuera de combate. La partida terminó. Usá un archivo nuevo para volver a jugar.`);
       return true;
     };
-    const showCombat = (snapshot: ReturnType<typeof view>) => {
+    const showTable = (snapshot: ReturnType<typeof view>) => {
       const { combat, party, state } = snapshot;
       const turns = tableTurnOrder(snapshot, state, agent.context.sessionId);
-      if (!turns) return;
+      if (!turns) {
+        const exploration = explorationText(explorationContext(agent.campaign, state, agent.context.sessionId, true));
+        if (exploration) console.log(`[exploración] ${exploration}`);
+        return;
+      }
       const actors = [...party, ...combat.monsters].filter(({ id }) => combat.initiative.includes(id));
       console.log(`[combate] ${turns.text}. ${actors.map(({ name, hp, maxHp, zone }) =>
         `${name}: ${hp}/${maxHp} PV (${zone.replaceAll("_", " ")})`).join(" · ")}`);
@@ -144,7 +149,7 @@ async function main() {
     }
     console.log(`La aventura d20 está lista (${brain.label}; narrador: ${narrator.label}). Jugás como ${playerName}. Contá qué hacés o escribí /salir.`);
     if (manualRolls) console.log("Tirás tus propios dados: cuando el DM pida roll(…), respondé /tirar con lo que salió, o /tirar para que tire la mesa.");
-    showCombat(initial);
+    showTable(initial);
     const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
     try {
       for await (const line of input) {
@@ -175,7 +180,7 @@ async function main() {
           console.log(`[tirada] ${result}`);
         }
         if (showDefeat(current)) break;
-        showCombat(current);
+        showTable(current);
       }
     } finally {
       input.close();

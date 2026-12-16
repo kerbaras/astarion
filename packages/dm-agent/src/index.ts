@@ -10,6 +10,7 @@ import { explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
+import { explorationContext } from "./exploration.js";
 import { guardNarration, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
@@ -29,6 +30,7 @@ El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí s
 Usá herramientas para proponer acciones y esperá sus resultados. No inventes tiradas, resultados ni cambios de estado.
 Si el jugador dice que va a otro lugar conectado, usá move_party primero, antes de proponer acciones ahí.
 En el mapa, un valor y menor queda más al sur. No confundas una pregunta por el camino con una orden de moverse.
+En exploración, usá exploration (o su actualización más reciente) para ubicar al grupo y ofrecer un próximo paso concreto. location.identity identifica el lugar actual; exits son todos los destinos conectados, no los hitos del argumento. Si quieren entrar al lugar donde ya están, aclaralo y ofrecé una acción allí o una salida real: no inventes otro destino, permiso ni prueba para llegar. No vuelvas a asignar objetivos marcados completed. encounterTargets son adversarios de un objetivo presentes aquí: explicá que un ataque deliberado puede abrir el combate, pero no lo inicies por la llegada, una pregunta o una sugerencia.
 No cambies el mapa ni las actitudes de las facciones. Si hubo una muerte confirmada por el árbitro, registrala con kill_npc.
 Para inventar un PNJ con nombre o un detalle con nombre de un lugar, primero usá declare_fact.
 Cuando registres un hecho nuevo, incluilo en la narración como [[id]], sin traducir ni sustituir el nombre.
@@ -121,7 +123,8 @@ export type DmTurn = (AddressedTurn | {
   actions: readonly { playerId: string; text: string }[];
 }) & { deferClosingNarration?: boolean };
 
-type ToolResult = { ok: true; event?: CanonEvent; value?: unknown } | { ok: false; error: string };
+type ToolResult = { ok: true; event?: CanonEvent; value?: unknown; exploration?: ReturnType<typeof explorationContext> }
+  | { ok: false; error: string };
 type Trace = (call: ToolCall, result: ToolResult) => void;
 
 const spanishHomographs = new Set([
@@ -425,14 +428,19 @@ export class DmAgent {
       if (name !== "look_up") requireActiveAdventure();
       const record = (command: Command): ToolResult => {
         const event = append(command);
-        const projected = replay(this.canon.read());
+        let projected = replay(this.canon.read());
         if (event.type === "npc_killed" && !projected.sessions.get(this.context.sessionId)?.initiative.length) {
           const ending = completedEnding(this.campaign, projected, this.context.sessionId, [event.payload.npcId]);
-          if (ending) append({ type: "set_scene", sceneId: ending.id });
+          if (ending) {
+            append({ type: "set_scene", sceneId: ending.id });
+            projected = replay(this.canon.read());
+          }
         }
         const value = event.type === "npc_killed" ? [...projected.world.factions.values()].map(({ id, attitude }) => ({ id, attitude }))
           : event.type === "table_rolled" ? projected.tableResults.find(({ seq }) => seq === event.seq)?.value : undefined;
-        return { ok: true, event, ...(value !== undefined && { value }) };
+        const updatesExploration = event.type === "party_moved" || event.type === "scene_set" || event.type === "npc_killed";
+        return { ok: true, event, ...(value !== undefined && { value }),
+          ...(updatesExploration && { exploration: explorationContext(this.campaign, projected, this.context.sessionId, d20) }) };
       };
       switch (name) {
         case "look_up": {
@@ -548,6 +556,8 @@ export class DmAgent {
       return d20Canon(replay(latest), latest, this.context.sessionId, this.campaign);
     };
     const narrationEntities = () => this.#narrationEntities();
+    const explorationAt = (projection: Projection) => explorationContext(this.campaign, projection, this.context.sessionId, d20);
+    const beat = this.#beat(state);
     const managed = managedActor
       ? "\nLa mesa anuncia el próximo turno: no digas a quién le toca, no hagas preguntas ni llames next_turn. No narres acciones que todavía no resolvió una herramienta."
         + (managedMonster ? "\nVos controlás al monstruo del turno. Elegí su objetivo y resolvé sus ataques o su movimiento con herramientas; no delegues la decisión a la mesa." : "")
@@ -557,7 +567,8 @@ export class DmAgent {
     })}`;
     const messages: Message[] = [{ role: "user", text: JSON.stringify({
       canon: {
-        beat: this.#beat(state), here: world.partyLocationId,
+        beat: beat && { id: beat.id, name: beat.name, entryConditions: beat.entryConditions, exits: beat.exits, failForward: beat.failForward, terminal: beat.terminal },
+        here: world.partyLocationId, exploration: explorationAt(state),
         travel: state.run.travel, map: [...world.locations.values()],
         npcs: [...world.npcs.values()].map(({ secrets: _secrets, ...npc }) => npc),
         factions: [...world.factions.values()].map(({ id, name, attitude }) => ({ id, name, attitude })),
