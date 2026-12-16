@@ -148,7 +148,7 @@ async function main() {
       return;
     }
     console.log(`La aventura d20 está lista (${brain.label}; narrador: ${narrator.label}). Jugás como ${playerName}. Contá qué hacés o escribí /salir.`);
-    if (manualRolls) console.log("Tirás tus propios dados: cuando el DM pida roll(…), respondé /tirar con lo que salió, o /tirar para que tire la mesa.");
+    if (manualRolls) console.log("Tirás tus propios dados: cuando el DM pida roll(…), seguí las indicaciones o escribí /tirar para que tire la mesa.");
     showTable(initial);
     const input = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
     try {

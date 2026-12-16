@@ -133,8 +133,10 @@ campos existentes. No incluye chat web, voz ni simulación de jugadores.
 4. Cada jugador abre el enlace en su propio navegador, desbloquea la mesa y
    elige un nombre y una clase. Cuando aparezca «Escribí tu acción», escribí
    lo que hace tu personaje y enviá el mensaje. La narración se actualiza
-   sola; si hay una tirada pendiente, usá `/tirar 14` (el resultado de tus
-   dados) o `/tirar` para que tire la mesa. Para recargar, mantené la misma
+   sola. Si hay una tirada pendiente, seguí el aviso: en `1d6 + 3`, si tu dado
+   muestra 6, escribí `/tirar 9`. Si te pide quedarte con el dado más alto o más
+   bajo, pasá cada dado por separado, sin sumar el modificador. También podés
+   escribir `/tirar` solo para que tire la mesa. Para recargar, mantené la misma
    pestaña y volvé a ingresar la contraseña.
 
 Al terminar, cerrá el túnel y el host con Ctrl+C. Mantené privados

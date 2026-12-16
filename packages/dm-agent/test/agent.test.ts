@@ -928,19 +928,21 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
 
 function queenAtRange(
   heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42, queenHp?: number,
-  healer = false, path?: string, name = healer ? "Mira" : "Ana",
+  caster: boolean | "mago" = false, path?: string, name = caster ? "Mira" : "Ana",
 ) {
   const log = disposableD20Log(path);
   log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   const created = d20Ruleset.resolve({
-    kind: "create_character", id: "ana", name, job: healer ? "sanador" : "guerrero",
-    stats: healer ? { FUE: -1, AGI: 0, PER: 2, INT: 3, VIT: 1 } : { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
-    trainedSkills: healer ? ["medicina", "persuadir", "percibir"] : ["atletismo", "percibir", "supervivencia"],
-    startingWeapon: healer ? "maza" : "mandoble",
+    kind: "create_character", id: "ana", name, job: caster === "mago" ? caster : caster ? "sanador" : "guerrero",
+    stats: caster === "mago" ? { FUE: -1, AGI: 2, PER: 1, INT: 3, VIT: 0 }
+      : caster ? { FUE: -1, AGI: 0, PER: 2, INT: 3, VIT: 1 } : { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
+    trainedSkills: caster === "mago" ? ["saber_arcano", "investigar", "percibir"]
+      : caster ? ["medicina", "persuadir", "percibir"] : ["atletismo", "percibir", "supervivencia"],
+    startingWeapon: caster === "mago" ? "baston" : caster ? "maza" : "mandoble",
   }, rngDice(() => assert.fail("Character creation does not roll")));
   assert.equal(created.kind, "character_created");
-  const hero = { ...created.character, zone: heroZone, hp: created.character.hp - (healer ? 5 : 0) };
+  const hero = { ...created.character, zone: heroZone, hp: created.character.hp - (caster === true ? 5 : 0) };
   const queen = {
     ...createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: queenZone }),
     ...(queenHp && { hp: queenHp }),
@@ -2304,9 +2306,9 @@ test("a manual roller answers the attack and damage rolls with /tirar", async ()
   assert.equal(log.read().at(-1)?.type, "roll_requested");
   assert.match(await turn("Espero."), /roll\(1d20/);
   assert.match(await turn("/tirar 25"), /Esa tirada no vale para roll\(1d20/);
-  assert.match(await turn("/tirar -20"), /Respondé \/tirar con los números de roll\(1d20/);
-  assert.match(await turn("/tirar 12.5"), /Respondé \/tirar con los números de roll\(1d20/);
-  assert.match(await turn("/tirar 20"), /^Ana, tirá .*roll\(\d+d\d+/);
+  assert.match(await turn("/tirar -20"), /Esa tirada no vale para roll\(1d20/);
+  assert.match(await turn("/tirar 12.5"), /Esa tirada no vale para roll\(1d20/);
+  assert.match(await turn("/tirar 24"), /^Ana, tirá .*roll\(\d+d\d+/);
   await turn("/tirar");
   const answers = log.read().flatMap((event) => event.type === "roll_answered" ? [event.payload] : []);
   assert.deepEqual(answers.map(({ by }) => by), ["player", "engine"]);
@@ -2322,6 +2324,34 @@ test("/tirar without an open roll is answered before the model runs", async () =
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 52);
   const dm = new DmAgent(new Script([]), log, d20Campaign, context, d20Ruleset);
   assert.equal(await dm.turn({ ...player, mode: "combate", text: "/tirar 12", manualRolls: true }), "No hay ninguna tirada pendiente.");
+});
+
+test("seed 42: Matii's /tirar 9 answers the 1d6 + 3 (INT) staff damage roll", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 42, undefined, "mago", undefined, "Matii");
+  const dm = new DmAgent(new Script([
+    call("act", { actorId: "ana", abilityId: "atacar", targetId: "queen", stat: "INT" }),
+    say("tu bastón alcanza a la reina."),
+  ]), log, d20Campaign, context, d20Ruleset);
+  const turn = (text: string) => dm.turn({ ...player, mode: "combate", text, manualRolls: true });
+  await turn("Golpeo a la reina con mi bastón.");
+  const damagePrompt = await turn("/tirar 19");
+  assert.match(damagePrompt, /^Matii, tirá daño: roll\(1d6 \+ 3 \(INT\)\)\./);
+  const seq = log.read().at(-1)?.seq;
+  const refusal = await turn("/tirar 20");
+  assert.equal(log.read().at(-1)?.seq, seq);
+  const narration = await turn("/tirar 9");
+  const attack = resolvedRule(log, "attack");
+  assert.equal(attack?.type, "rule_resolved", narration);
+  const outcome = attack.payload.outcome as AttackOutcome;
+  assert.deepEqual(outcome.damageRolls?.faces, [6]);
+  assert.equal(outcome.damage, 9);
+  assert.match(damagePrompt, /Respondé \/tirar con el total, incluido el modificador/);
+  assert.match(refusal, /Esa tirada no vale.*entre 4 y 9/);
+  assert.doesNotMatch(refusal, /Each die|must be/);
+  const answered = log.read().find((event) => event.type === "roll_answered" && event.seq === (seq ?? 0) + 1);
+  assert.ok(answered?.type === "roll_answered");
+  assert.deepEqual(answered.payload.answer, { faces: [6] });
+  assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
 });
 
 test("a killing blow answered with /tirar is narrated as combat", async () => {

@@ -53,6 +53,13 @@ const idle = {
   cursor: 0, rollCursor: 4, narration: [], turnOrder: null, rollResults: [],
 };
 
+test("the browser shows the instructions for a pending roll", async () => {
+  const instructions = "Respondé /tirar con el total, incluido el modificador (entre 4 y 9), o /tirar solo para que tire la mesa.";
+  const state = { ...idle, pendingRolls: [{ playerId: "hero_1", roll: "1d6 + 3 (INT)", instructions }] };
+  const { status } = await openGame(new Map([["?after=0", state], ["?after=0&afterRoll=0", state]]));
+  assert.equal(status.textContent, "Turno 1 · Tirada pendiente: 1d6 + 3 (INT). " + instructions);
+});
+
 test("the browser keeps turn order current and appends every roll line only once", async () => {
   const order = "Turno: Lena · Sigue: Tomás · Iniciativa: Lena → Tomás";
   const nextOrder = "Turno: Tomás · Sigue: Lena · Iniciativa: Lena → Tomás";

@@ -8,6 +8,7 @@ import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
+import { rollInstructions } from "./roll-input.js";
 import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { loadDemoCampaign } from "./text-session.js";
@@ -133,7 +134,7 @@ export class MultiplayerGame {
       travel: state.run.travel,
       sceneId: state.sessions.get(this.id)?.sceneId ?? this.#dm.campaign.spine.entryBeatId,
       pendingRolls: [...state.rolls].filter(([, { status }]) => status === "pending").map(([rollId, { request }]) => ({
-        rollId, playerId: request.roller, label: request.label, roll: formatRoll(request),
+        rollId, playerId: request.roller, label: request.label, roll: formatRoll(request), instructions: rollInstructions(request),
       })),
     };
   }

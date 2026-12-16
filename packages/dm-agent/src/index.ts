@@ -16,6 +16,7 @@ import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
+import { parseRollAnswer, rollInstructions } from "./roll-input.js";
 import { completedEnding, conditionsMet, findBeat } from "./spine.js";
 import { checkTravelNarration } from "./travel-guard.js";
 import type { RecordedTravel } from "./travel-guard.js";
@@ -349,31 +350,25 @@ export class DmAgent {
 
   #rollPrompt({ request }: { request: RollRequest }) {
     const name = this.#narrationEntities().get(request.roller)?.name ?? request.roller;
-    return `${name}, tirá ${request.label}: roll(${formatRoll(request)}). `
-      + "Respondé /tirar con lo que salió en los dados, o /tirar solo para que tire la mesa.";
+    return `${name}, tirá ${request.label}: roll(${formatRoll(request)}). ${rollInstructions(request)}`;
   }
 
-  /** Answers the player's open roll from `/tirar [dados]` and resumes the action that waited on it. */
+  /** Answers the player's open roll from `/tirar` and resumes the action that waited on it. */
   #answerRoll({ playerId, text }: AddressedTurn): { call: ToolCall; result: ToolResult } | string | undefined {
     const open = openRoll(replay(this.canon.read()), playerId);
-    const command = /^\/tirar(?:\s+(.*))?$/.exec(text.trim());
+    const command = /^\/tirar(?:\s+([\s\S]+))?$/.exec(text.trim());
     if (!command) return open && this.#rollPrompt(open[1]);
     if (!open) return "No hay ninguna tirada pendiente.";
     const [rollId, { request, pending }] = open;
-    const dice = command[1]?.split(/[\s,]+/).map(Number);
-    if (dice?.some((die) => !Number.isSafeInteger(die) || die < 1)) {
-      return `Respondé /tirar con los números de roll(${formatRoll(request)}).`;
+    const answer = command[1] ? parseRollAnswer(request, command[1]) : undefined;
+    if (answer === null) {
+      return `Esa tirada no vale para roll(${formatRoll(request)}). ${rollInstructions(request)}`;
     }
-    const answer = !dice ? undefined : dice.length === 1 && request.count > 1 ? { total: dice[0] } : { faces: dice };
     const call = { id: rollId, name: pending.action, args: pending.args };
-    const result = observeTool(call, (): ToolResult | string => {
+    const result = observeTool(call, (): ToolResult => {
       try {
         return this.#transaction((record) => {
-          try {
-            record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
-          } catch (error) {
-            return `Esa tirada no vale para roll(${formatRoll(request)}): ${error instanceof Error ? error.message : error}`;
-          }
+          record({ type: "answer_roll", rollId, ...(answer && { answer }) }, this.context, this.ruleset);
           const log = this.canon.read();
           return this.#d20Result(resolveD20Tool({ resume: rollId }, undefined, log, replay(log), this.campaign,
             this.context.sessionId, (next) => record(next, this.context, this.ruleset)));
@@ -382,7 +377,7 @@ export class DmAgent {
         return { ok: false, error: error instanceof Error ? error.message : "Error desconocido" };
       }
     });
-    return typeof result === "string" ? result : { call, result };
+    return { call, result };
   }
 
   #execute(call: ToolCall, confirmedDeath?: string, actingPlayers: readonly string[] = [], opening = false): ToolResult {
