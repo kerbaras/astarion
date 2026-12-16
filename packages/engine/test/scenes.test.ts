@@ -290,13 +290,30 @@ function seededKit() {
   input.kit.npcs.push({ id: "courier", name: "Courier", archetype: "Messenger", want: "Deliver a warning",
     fear: "Being followed", boundary: "No fighting on the ridge", voice: "Hushed",
     offers: [{ id: "passage", terms: "Escort me past the ridge", cost: "Travel together" }] });
-  input.kit.objectives.push({ id: "warning", topologyId: "ridge", goal: "Deliver the warning",
-    routeIds: ["challenge", "escort", "climb"] });
-  input.kit.twists.push({ id: "hidden_entrance", topologyId: "sluice", clueId: "latch", description: "The guard uses the latch" });
+  input.kit.objectives.push(
+    { id: "seal_breach", topologyId: "sluice", goal: "Seal the breach before the water rises", routeIds: ["fight", "talk", "search"] },
+    { id: "warning", topologyId: "ridge", goal: "Deliver the warning", routeIds: ["challenge", "escort", "climb"] },
+    { id: "rescue_lookout", topologyId: "ridge", goal: "Bring back the missing lookout", routeIds: ["challenge", "escort", "climb"] },
+  );
+  input.kit.clues.push({ id: "tracks", fact: "Boot prints lead back from the ridge",
+    discoveries: [{ topologyId: "ridge", sceneId: "yard", featureId: "ledge", method: "inspect" }] });
+  input.kit.twists.push(
+    { id: "hidden_entrance", topologyId: "sluice", clueId: "latch", description: "The guard uses the latch" },
+    { id: "inside_job", topologyId: "sluice", clueId: "latch", description: "Someone opened the latch from inside" },
+    { id: "double_back", topologyId: "ridge", clueId: "tracks", description: "The lookout doubled back to warn the village" },
+    { id: "false_trail", topologyId: "ridge", clueId: "tracks", description: "The tracks were left to lure pursuers away" },
+  );
+  input.kit.complications.push(
+    { id: "rising_water", topologyId: "sluice", sceneId: "yard", cue: "Water reaches the first step" },
+    { id: "jammed_winch", topologyId: "sluice", sceneId: "yard", cue: "The winch stops halfway" },
+    { id: "rockfall", topologyId: "ridge", sceneId: "yard", cue: "Loose stones tumble down the slope" },
+    { id: "approaching_patrol", topologyId: "ridge", sceneId: "yard", cue: "Lanterns appear above the ledge" },
+  );
   input.kit.bosses.push({ id: "ridge_boss", npcId: "courier", motive: "Keep the warning secret",
     tactics: [{ cue: "Backs away", tactic: "Withdraws along the ridge" }] });
   input.kit.palettes.push({ id: "rain", regionId: "south", details: ["Rain on stone"] },
-    { id: "wind", regionId: "south", details: ["Wind through reeds"] });
+    { id: "wind", regionId: "south", details: ["Wind through reeds"] },
+    { id: "fog", regionId: "south", details: ["Fog pooling around the rocks"] });
   return input;
 }
 
@@ -316,7 +333,7 @@ test("explicit topology selection still works and legacy kit headers still repla
 
 test("seed matrix: pinned decision graphs vary and same-seed canon replays byte-identically", (t) => {
   const kit = seededKit();
-  const matrix = [0, 1, 2, 3, 4, 5].map((seed) => {
+  const matrix = [0, 1, 2, 3, 4, 5, 6, 7].map((seed) => {
     const [header, world, ...rest] = startRun(kit, seed, context);
     const events = [header, world];
     assert.deepEqual(events.map(({ type }) => type), ["run_started", "world_generated"]);
@@ -336,21 +353,32 @@ test("seed matrix: pinned decision graphs vary and same-seed canon replays byte-
     assert.equal(projectScene(replay([...events, enter, travel]), context.sessionId)?.id, noncombat[0].to);
     const roll = propose(events, { type: "roll_dice", count: 1, sides: 6 }, context);
     assert.equal(roll.rng[0].index, events[1].rng.length);
-    const objective = kit.kit.objectives.find(({ topologyId }) => topologyId === topology.id)!;
-    assert.equal(world.payload.objectiveId, objective.id);
+    const { objectiveId, twistId, bossId, paletteIds, complicationIds } = world.payload;
+    assert.equal(kit.kit.objectives.find(({ id }) => id === objectiveId)?.topologyId, topology.id);
+    assert.equal(kit.kit.twists.find(({ id }) => id === twistId)?.topologyId, topology.id);
     assert.deepEqual(state.generatedWorld, world.payload);
     assert.deepEqual([...state.sceneWorld!.npcs.keys()].sort(), [...world.payload.npcIds].sort());
-    assert.equal(world.payload.twistId, topology.id === "sluice" ? "hidden_entrance" : undefined);
-    assert.equal(world.payload.bossId, topology.id === "ridge" ? "ridge_boss" : undefined);
-    assert.deepEqual(world.payload.complicationIds, topology.id === "sluice" ? ["bell"] : []);
-    assert.equal(world.payload.paletteIds.length, 1);
+    assert.equal(bossId, topology.id === "ridge" ? "ridge_boss" : undefined);
+    assert.equal(complicationIds.includes("bell"), topology.id === "sluice");
+    const optionalComplications = complicationIds.filter((id) => id !== "bell");
+    assert.equal(optionalComplications.length, 1);
+    const [complication] = optionalComplications;
+    assert.equal(kit.kit.complications.find(({ id }) => id === complication)?.topologyId, topology.id);
+    assert.equal(paletteIds.length, 1);
     return { seed, runtime: state.run.runtimeVersion, hash: state.run.packageHash, topology: topology.id,
-      objective: objective.id, exits: scene.reachableExits.map(({ id }) => id), npcs: [...scene.npcs.keys()],
-      boss: world.payload.bossId ?? null, palette: world.payload.paletteIds[0],
+      objective: objectiveId, twist: twistId, complication, exits: scene.reachableExits.map(({ id }) => id),
+      npcs: [...scene.npcs.keys()], boss: bossId ?? null, palette: paletteIds[0],
       draws: world.rng.length, replay: "byte-identical" };
   });
   assert.equal(new Set(matrix.map(({ topology }) => topology)).size, 2);
-  assert.equal(new Set(matrix.map(({ exits, objective }) => JSON.stringify([exits, objective]))).size, 2);
+  const signatures = matrix.map(({ topology, objective, twist, complication, palette }) =>
+    JSON.stringify([topology, objective, twist, complication, palette]));
+  assert.equal(new Set(signatures).size, matrix.length);
+  const choices = ["objective", "twist", "complication", "palette"] as const;
+  for (const topology of ["sluice", "ridge"]) {
+    const rows = matrix.filter((row) => row.topology === topology);
+    for (const key of choices) assert.ok(new Set(rows.map((row) => row[key])).size >= 2, `${topology}: ${key} varies`);
+  }
   for (const row of matrix) t.diagnostic(JSON.stringify(row));
 });
 
