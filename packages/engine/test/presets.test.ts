@@ -7,6 +7,7 @@ import {
   builtinPresets,
   createMonster,
   d20Ruleset,
+  improvisationReferences,
   JOB_SKILLS,
   JOBS,
   parseDiceExpr,
@@ -302,6 +303,28 @@ test("a generic potion name does not add a health potion to a specific mana poti
   assert.deepEqual(priceImprovisation({ ...potion, name: "Beber poción de maná" }).cost, cost);
   assert.deepEqual(priceImprovisation({ ...potion, itemId: mana }, undefined, 1).cost,
     [{ stat: "item:pocion_vida", amount: 1 }, ...cost]);
+});
+
+test("negating or saving a potion or skill does not make it an improvisation dependency", () => {
+  for (const declaration of [
+    "sin usar la poción de vida, improviso un vendaje",
+    "no uso la poción, lo ayudo",
+    "guardo mi poción de vida y ataco",
+    "ahorro la poción de maná",
+    "without using a potion",
+    "don't use my health potion",
+    "save my mana potion",
+    "no lanzo Proyectil arcano",
+    "sin usar la habilidad Curar",
+  ]) {
+    assert.deepEqual(improvisationReferences(declaration), { items: [], skills: [] }, declaration);
+  }
+  assert.deepEqual(improvisationReferences("Guardo la poción de vida, pero uso Embestida"),
+    { items: [], skills: ["embestida"] });
+  assert.deepEqual(improvisationReferences("Sin lanzar Embestida, bebo mi poción de maná"),
+    { items: ["pocion_mana"], skills: [] });
+  assert.deepEqual(improvisationReferences("Sin usar la poción de vida, improviso un vendaje", { revision: 2 }).items,
+    ["pocion_vida"]);
 });
 
 test("improvisation enforces other declared item costs and priced MP costs", () => {

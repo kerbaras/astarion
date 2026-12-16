@@ -101,7 +101,7 @@ export const BUILTIN_PRESET_IDS: ReadonlySet<string> = new Set([
 const DAMAGE = { leve: "1d4", media: "@weapon + @stat", grave: "@weapon + 1d6 + @stat" } as const;
 const HEALING = { leve: "1d4", media: "1d6 + @stat", grave: "2d6 + @stat" } as const;
 const GRAVE_MP = 2;
-export const improvisationRevision = 2;
+export const improvisationRevision = 3;
 
 const actionWords = (text: string) => text.normalize("NFD").toLowerCase().replace(/\p{M}/gu, "")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -110,25 +110,44 @@ function mentions(words: string, label: string) {
   return ` ${words} `.includes(` ${actionWords(label)} `);
 }
 
-export function improvisationReferences(text: string, { genericPotion = true } = {}): { items: ConsumableId[]; skills: string[] } {
+const resourceVerb = "(?:usar|uso|gastar|gasto|lanzar|lanzo|beber|bebo|tomar|tomo|conjurar|conjuro|use|using|spend|spending|cast|casting|drink|drinking)";
+const savedResource = new RegExp(
+  `\\b(?:sin|without|no ${resourceVerb}|(?:don t|do not) ${resourceVerb}|guardar|guardo|ahorrar|ahorro|save)`
+  + `(?: ${resourceVerb})?(?: (?:el|la|un|una|mi|tu|su|habilidad|the|a|my|your|health|mana))* $`, "u",
+);
+
+function affirmativeMention(words: string, label: string) {
+  const padded = ` ${words} `;
+  const needle = ` ${actionWords(label)} `;
+  for (let at = padded.indexOf(needle); at !== -1; at = padded.indexOf(needle, at + 1)) {
+    if (!savedResource.test(padded.slice(0, at + 1))) return true;
+  }
+  return false;
+}
+
+export function improvisationReferences(text: string, { genericPotion = true, revision = improvisationRevision } = {}): { items: ConsumableId[]; skills: string[] } {
   const words = actionWords(text);
+  const clauses = revision < 3 ? [words] : text.split(/[,.;:!?\n]/u).map(actionWords);
+  const has = (label: string) => clauses.some((clause) =>
+    revision < 3 ? mentions(clause, label) : affirmativeMention(clause, label));
   const items = CONSUMABLE_IDS.filter((id) => {
     const { name, resource } = CONSUMABLES[id];
     const english = resource === "hp" ? "health" : "mana";
-    return [id, name, `${english} potion`, `potion ${english}`].some((label) => mentions(words, label));
+    return [id, name, `${english} potion`, `potion ${english}`].some(has);
   });
-  if (genericPotion && !items.length && (mentions(words, "poción") || mentions(words, "potion"))) items.push("pocion_vida");
+  if (genericPotion && !items.length && (has("poción") || has("potion"))) items.push("pocion_vida");
   const skills = Object.values(JOB_SKILLS).filter(({ id, name }) => {
-    if (id === "curar") return !items.length && (words === id || /\b(?:uso|usar|lanzo|lanzar|conjuro|conjurar|habilidad) (?:la |de )?curar\b/u.test(words));
-    return mentions(words, id) || mentions(words, name);
+    if (id === "curar") return !items.length && (words === id || (has(id)
+      && /\b(?:uso|usar|lanzo|lanzar|conjuro|conjurar|habilidad) (?:la |de )?curar\b/u.test(words)));
+    return has(id) || has(name);
   }).map(({ id }) => id);
   return { items, skills };
 }
 
 function improvisationCosts(input: Improvisation, actor: Combatant | undefined, revision: number) {
   const explicitItems = [...(input.itemId ? [input.itemId] : []), ...(input.requiredItems ?? [])];
-  const specificItems = [input.name, input.id].flatMap((text) => improvisationReferences(text, { genericPotion: false }).items);
-  const options = { genericPotion: revision === 1 || !(explicitItems.length || specificItems.length) };
+  const specificItems = [input.name, input.id].flatMap((text) => improvisationReferences(text, { genericPotion: false, revision }).items);
+  const options = { genericPotion: revision === 1 || !(explicitItems.length || specificItems.length), revision };
   const name = improvisationReferences(input.name, options);
   const id = improvisationReferences(input.id, options);
   const skills = [...new Set([...name.skills, ...id.skills, ...(input.requiredSkills ?? [])])];
