@@ -24,6 +24,49 @@ test("OpenAI reports usage when present and leaves it absent when omitted", asyn
   assert.equal((await model.generate("", [], [])).usage, undefined);
 });
 
+test("OpenAI Sol sends stateless Responses tool history and reasoning", async (t) => {
+  const reasoning = { id: "rs_1", type: "reasoning", encrypted_content: "opaque", summary: [] };
+  const fn = { type: "function_call", call_id: "call_1", name: "inspect", arguments: '{"id":"gate"}' };
+  const responses = [
+    { output: [reasoning, { ...fn, id: "fc_1" }] },
+    { output: [{ type: "message", content: [{ type: "output_text", text: "hola" }] }],
+      usage: { input_tokens: 84, output_tokens: 12, input_tokens_details: { cached_tokens: 24 } } },
+  ];
+  const fetchMock = t.mock.method(globalThis, "fetch", async (_url: unknown, _init: unknown) =>
+    Response.json({ status: "completed", ...responses.shift() }));
+  const model = openai("test", "gpt-6.2-sol", "low");
+  const tools = [{ name: "inspect", description: "Inspect", parameters: { type: "object" } }];
+  const user = { role: "user", text: "Miro." } as const;
+  const reply = await model.generate("DM", [user], tools);
+  const call = { id: "call_1", name: "inspect", args: { id: "gate" } };
+  assert.deepEqual(reply.calls, [call]);
+  const final = await model.generate("DM", [user, { role: "assistant", reply },
+    { role: "tool", call, result: { ok: true } }], tools);
+  assert.equal(final.text, "hola");
+  assert.deepEqual(final.usage, { inputTokens: 84, outputTokens: 12, cachedTokens: 24 });
+  const [url, init] = fetchMock.mock.calls[1].arguments as Parameters<typeof fetch>;
+  assert.equal(url, "https://api.openai.com/v1/responses");
+  assert.deepEqual(JSON.parse(String(init?.body)), {
+    model: "gpt-6.2-sol", instructions: "DM", service_tier: "default", max_output_tokens: 4096,
+    reasoning: { effort: "low" }, store: false, include: ["reasoning.encrypted_content"],
+    input: [{ role: "user", content: user.text }, reasoning, fn,
+      { type: "function_call_output", call_id: "call_1", output: '{"ok":true}' }],
+    tools: [{ ...tools[0], type: "function", strict: false }],
+  });
+});
+
+test("OpenAI Sol rejects refusals and incomplete reasoning rather than treating them as answers", async (t) => {
+  const responses = [
+    { status: "completed", output: [{ type: "message", content: [{ type: "refusal", refusal: "No" }] }] },
+    { status: "incomplete", output: [{ type: "reasoning" }] },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json(responses.shift()));
+  const model = openai("test", "gpt-6.2-sol", "low");
+  for (const _ of [0, 1]) {
+    await assert.rejects(model.generate("", [], []), /OpenAI Responses no devolvió contenido/);
+  }
+});
+
 test("OpenRouter sends reasoning effort and preserves tool reply history", async (t) => {
   const providerReply = {
     role: "assistant", content: null, reasoning_details: [{ type: "reasoning.encrypted", data: "opaque" }],

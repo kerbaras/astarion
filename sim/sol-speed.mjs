@@ -7,8 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
-import { openai, openrouter } from "@astarion/dm-agent/providers";
-import { withActionIntentCheck } from "../packages/dm-agent/dist/src/model.js";
+import { openai, openaiResponses, openrouter } from "@astarion/dm-agent/providers";
 import { createGameServer } from "../packages/dm-agent/dist/src/serve.js";
 import { estimate, rates } from "./sol-speed-cost.mjs";
 
@@ -37,44 +36,6 @@ function diceAnswer(roll, d20) {
   )).join(" ");
 }
 
-function directBrain(key, model, effort, serviceTier) {
-  return withActionIntentCheck({
-    async generate(system, messages, tools) {
-      const response = await fetch("https://api.openai.com/v1/responses", {
-        method: "POST",
-        headers: { "content-type": "application/json", Authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(45_000),
-        body: JSON.stringify({
-          model, instructions: system, service_tier: serviceTier, reasoning: { effort }, max_output_tokens: 4096,
-          store: false, include: ["reasoning.encrypted_content"],
-          input: messages.flatMap((message) => {
-            if (message.role === "assistant") return message.reply.providerData;
-            if (message.role === "user") return [{ role: "user", content: message.text }];
-            return [{ type: "function_call_output", call_id: message.call.id, output: JSON.stringify(message.result) }];
-          }),
-          ...(tools.length && { tools: tools.map((tool) => ({ ...tool, type: "function", strict: false })) }),
-        }),
-      });
-      if (!response.ok) throw new Error(`OpenAI Responses: HTTP ${response.status}`);
-      const data = await response.json();
-      const output = data.output ?? [];
-      if (output.some((item) => item.type === "message" && item.content.some(({ type }) => type === "refusal"))) {
-        throw new Error("OpenAI Responses refused the request");
-      }
-      return {
-        providerData: output.map(({ id, ...item }) => item.type === "reasoning" ? { id, ...item } : item),
-        calls: output.filter(({ type }) => type === "function_call").map(({ call_id: id, name, arguments: raw }) => {
-          let args;
-          try { args = JSON.parse(raw); } catch { args = null; }
-          return { id, name, args };
-        }),
-        text: output.filter(({ type }) => type === "message").flatMap(({ content }) =>
-          content.filter(({ type }) => type === "output_text").map(({ text }) => text)).join(""),
-      };
-    },
-  });
-}
-
 async function run([id, provider, version, effort, tier, budget], out) {
   const key = (name) => {
     assert.ok(process.env[name], `Missing ${name}`);
@@ -82,7 +43,9 @@ async function run([id, provider, version, effort, tier, budget], out) {
   };
   const brain = provider === "router"
     ? openrouter(key("OPENROUTER_API_KEY"), `openai/gpt-${version}-sol`, effort)
-    : directBrain(key("OPENAI_API_KEY"), `gpt-${version}-sol`, effort, tier);
+    : tier === "priority"
+      ? openaiResponses(key("OPENAI_API_KEY"), `gpt-${version}-sol`, effort, tier)
+      : openai(key("OPENAI_API_KEY"), `gpt-${version}-sol`, effort);
   const narrator = openai(key("OPENAI_API_KEY"), "gpt-6.1-terra", "low");
   const nativeFetch = globalThis.fetch;
   let active, stage, spend = 0, nesting = 0;
