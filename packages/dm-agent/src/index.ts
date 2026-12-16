@@ -126,7 +126,7 @@ const spanishHomographs = new Set([
   "luna", "luz", "mar", "marco", "mira", "paz", "rosa", "sol", "vale", "vera",
 ]);
 
-const turnVocative = String.raw`(?:\[\[[a-z][a-z0-9_-]*\]\]|\p{L}[\p{L}\p{M}\p{N} '’-]*)`;
+const turnVocative = String.raw`(?:\[\[[a-z][a-z0-9_-]*\]\]|\p{L}[\p{L}\p{M}\p{N}’'-]*(?:[ \t]+\p{L}[\p{L}\p{M}\p{N}’'-]*){0,2})`;
 const directTurnHandoff = new RegExp(
   String.raw`(?:^|(?<=[.!?…])\s*|\n)¡?(?:(?:${turnVocative},\s*)?es tu turno(?:,\s*${turnVocative})?|le toca a\s+${turnVocative})[ \t]*(?:[.!…]+|(?=\n|$))`,
   "giu",
