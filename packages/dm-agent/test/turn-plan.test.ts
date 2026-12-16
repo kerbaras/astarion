@@ -270,6 +270,19 @@ for (const staleGuard of [false, true]) {
   });
 }
 
+test("using a potion does not declare a skill mentioned as the reason for healing", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const text = "Uso una poción para recuperarme de la embestida.";
+  const intent = { id: "drink", actor: "ana", span: text, kind: "item", itemId: "pocion_vida" };
+  const events = store.read();
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [intent] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
+  assert.deepEqual(plan.intents, [intent]);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();

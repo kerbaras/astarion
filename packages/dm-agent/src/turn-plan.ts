@@ -1,6 +1,6 @@
 import { clueProp, dealStruck, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
-import { characterSheetSchema, improvisationReferences, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { idSchema } from "@astarion/package-schema";
 import { z } from "zod";
@@ -910,10 +910,11 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
   for (const span of text.split(/[.!;\n]+/u)) {
     if (/[¿?]/u.test(span)) continue;
     const words = declarationWords(span).replace(/^(?:intento|quiero|voy a) /u, "");
-    if (/^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) /u.test(words)) {
-      for (const id of improvisationReferences(words, { genericPotion: false }).skills) {
-        declarations.push({ span, kind: "skill", id });
-      }
+    const resource = /^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (?:(?:el|la|un|una|mi) )?(?:habilidad )?(.+)$/u.exec(words)?.[1];
+    if (resource) {
+      const skill = Object.values(JOB_SKILLS).find(({ id, name }) =>
+        [id, name].some((label) => `${resource} `.startsWith(`${declarationWords(label)} `)));
+      if (skill) declarations.push({ span, kind: "skill", id: skill.id });
     }
     const [verb, ...rest] = words.split(" ");
     const matches = (scene?.features ?? []).flatMap((feature) => feature.transitions.filter(({ action }) => {
