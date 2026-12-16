@@ -174,6 +174,10 @@ test("guard rejects leaked section headings while keeping dialogue introductions
   ]) {
     assert.match(guard(draft).error ?? "", /encabezad/i, draft);
   }
+  assert.match(
+    combatGuard("la [[queen]] trastabilla. la druida gruñe.\nresultado de las acciones: [[hero_1]] observa la entrada.").error ?? "",
+    /encabezad/i,
+  );
   assert.equal(
     guard("la reina dice:\n«nadie pasa.»\n[[hero_1]] observa la entrada.").text,
     "La reina dice:\n«Nadie pasa.»\nMira observa la entrada.",

@@ -102,7 +102,7 @@ export function guardNarration(
     }
   }
   if (/[\[\]]/.test(withoutReferences)) errors.push("Hay referencias mal formadas.");
-  if (hasLeakedHeading(withoutReferences)) errors.push("No incluyas encabezados ni etiquetas de sección en la narración.");
+  if (hasLeakedHeading(draft) || hasLeakedHeading(withoutReferences)) errors.push("No incluyas encabezados ni etiquetas de sección en la narración.");
   const literalParts = withoutReferences.split(/\u0000\d+\u0000/g);
   for (const entity of entities.values()) {
     if (entity.allowLiteral) continue;
