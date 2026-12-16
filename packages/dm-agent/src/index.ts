@@ -608,7 +608,7 @@ export class DmAgent {
     const describeRecord = ({ outcome, args }: (typeof records)[number]) => outcome.kind === "party_moved"
       ? `${actions || managedMonster ? "El grupo llega" : "Llegás"} a ${nameOf(outcome.locationId)}.`
       : describeCombatOutcome(outcome, args, nameOf, addressedHeroId);
-    if (managedHero) {
+    if (managedActor) {
       const currentTurn = [...log].reverse().find((event) => event.sessionId === this.context.sessionId
         && event.type === "rule_resolved" && event.payload.action === "start_turn");
       if (currentTurn?.type === "rule_resolved") {
@@ -724,7 +724,8 @@ export class DmAgent {
       const combatNarration = narratesCombat();
       if (managedMonster) {
         const { lines: recap } = orderedRecap(records.map(describeRecord), narration, covered);
-        narration = [...recap, telegraphLine()].filter(Boolean).join(" ") || `${managedMonster.name} termina su turno sin atacar.`;
+        narration = [...turnStartLines, ...recap, telegraphLine()].filter(Boolean).join(" ")
+          || `${managedMonster.name} termina su turno sin atacar.`;
       } else if (combatNarration || pendingCombat || (actions && committedTravel.length)) {
         const unresolved = combatNarration ? [...unresolvedManeuvers.values()].at(-1) : undefined;
         const obstacle = unresolved && toldRefusal(unresolved, managedHero);

@@ -2411,3 +2411,84 @@ test("a check answered with /tirar tells the model what the hero attempted", asy
   assert.equal(check.payload.args.reason, "empujar la roca");
   assert.match(prompts.at(-1)!, /resolvió su acción pendiente \(empujar la roca\)/);
 });
+
+test("a stunned boss turn tells players the lost action before her remaining attacks", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "maskeman", name: "Maskeman", job: "sanador",
+    stats: { FUE: -1, AGI: 0, PER: 1, VIT: 2, INT: 3 },
+    trainedSkills: ["medicina", "percibir", "persuadir"], startingWeapon: "maza",
+  }, rngDice(() => assert.fail("Character creation does not roll")));
+  assert.equal(created.kind, "character_created");
+  const maskeman = { ...created.character, zone: "cuerpo_a_cuerpo" as const };
+  const queen = createMonster("E", { id: "queen", name: "Reina Druida", isBoss: true, zone: "cuerpo_a_cuerpo" });
+  log.record({ type: "set_sheet", playerId: maskeman.id, sheet: maskeman }, context);
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: maskeman.id, isPlayer: true, agi: maskeman.stats.AGI },
+    { id: queen.id, isPlayer: false, agi: queen.agi, monster: queen },
+  ] } }, context);
+  log.record({ type: "start_combat", order: [maskeman.id, queen.id].map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: maskeman } } }, context);
+  log.record({ type: "next_turn" }, context);
+  const stunnedStart = log.record({
+    type: "resolve_rule", action: "start_turn",
+    args: { actor: { actorKind: "monster", sheet: { ...queen, conditions: [{ kind: "aturdido", sourceId: null }] } } },
+  }, context);
+  assert.equal(stunnedStart.type, "rule_resolved");
+  assert.equal((stunnedStart.payload.outcome as { losesAction: boolean }).losesAction, true);
+
+  const narrator = new Script([say("[[queen]] se tambalea aturdida entre las raíces húmedas. el aire huele a musgo.")]);
+  const brain = new Script([
+    call("attack", { attackerId: "queen", targetId: "maskeman" }),
+    call("attack", { attackerId: "queen", targetId: "maskeman" }),
+    say("la reina ataca."),
+  ]);
+  const dm = new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno de la reina.",
+  });
+
+  const attacks = log.read().filter((event) => event.type === "rule_resolved" && event.payload.action === "attack");
+  assert.equal(attacks.length, 2);
+  const lostAction = "Reina Druida pierde una de sus 3 acciones por el aturdimiento.";
+  assert.equal(narration.startsWith(lostAction), true, narration);
+  assert.equal(narration.match(/aturd/gi)?.length, 1, narration);
+  assert.equal(narration.match(/Reina Druida ataca a Maskeman/g)?.length, 2, narration);
+});
+
+test("a stunned one-action monster tells players it lost its action instead of ending without attacking", async () => {
+  using log = disposableD20Log();
+  log.initialize(d20Campaign, 42, context);
+  log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
+  const created = d20Ruleset.resolve({
+    kind: "create_character", id: "maskeman", name: "Maskeman", job: "sanador",
+    stats: { FUE: -1, AGI: 0, PER: 1, VIT: 2, INT: 3 },
+    trainedSkills: ["medicina", "percibir", "persuadir"], startingWeapon: "maza",
+  }, rngDice(() => assert.fail("Character creation does not roll")));
+  assert.equal(created.kind, "character_created");
+  const maskeman = { ...created.character, zone: "cuerpo_a_cuerpo" as const };
+  const wolf = createMonster("E", { id: "wolf", name: "Lobo", isBoss: false, zone: "cuerpo_a_cuerpo" });
+  log.record({ type: "set_sheet", playerId: maskeman.id, sheet: maskeman }, context);
+  log.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: maskeman.id, isPlayer: true, agi: maskeman.stats.AGI },
+    { id: wolf.id, isPlayer: false, agi: wolf.agi, monster: wolf },
+  ] } }, context);
+  log.record({ type: "start_combat", order: [maskeman.id, wolf.id].map((id, i) => ({ id, initiative: -i })) }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({ type: "resolve_rule", action: "start_turn", args: { actor: { actorKind: "character", sheet: maskeman } } }, context);
+  log.record({ type: "next_turn" }, context);
+  log.record({
+    type: "resolve_rule", action: "start_turn",
+    args: { actor: { actorKind: "monster", sheet: { ...wolf, conditions: [{ kind: "aturdido", sourceId: null }] } } },
+  }, context);
+
+  const dm = new DmAgent(new Script([say("el lobo no puede atacar.")]), log, d20Campaign, context, d20Ruleset);
+  const narration = await dm.turn({
+    playerId: "wolf", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno del lobo.",
+  });
+  assert.equal(narration, "Lobo pierde su acción por el aturdimiento.");
+  assert.equal(log.read().filter((event) => event.type === "rule_resolved" && event.payload.action === "attack").length, 0);
+});

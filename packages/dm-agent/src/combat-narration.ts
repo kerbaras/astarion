@@ -125,9 +125,12 @@ export function describeCombatOutcome(
     case "turn_started": {
       const { actor, deathSave, poisonDamage, losesAction } = outcome;
       const { name } = actor.sheet;
+      const lostAction = actor.actorKind === "monster" && actor.sheet.actionsPerRound > 1
+        ? `una de sus ${actor.sheet.actionsPerRound} acciones`
+        : "su acción";
       return [
         poisonDamage > 0 ? `${name} sufre ${damage(poisonDamage)} por el veneno.` : "",
-        losesAction ? `${name} pierde su acción por el aturdimiento.` : "",
+        losesAction ? `${name} pierde ${lostAction} por el aturdimiento.` : "",
         deathSave ? describeDeathSave(name, deathSave) : "",
       ].filter(Boolean).join(" ") || undefined;
     }
