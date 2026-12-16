@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { rollRequestSchema } from "./dice.js";
 import type { Dice, RollRequest, RolledDice } from "./dice.js";
 import type { RuleRequest } from "./events.js";
+import { isFleeRule, resolveFlee } from "./flee.js";
 import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
 import type { Draw } from "./rng.js";
@@ -44,7 +45,7 @@ export function answeredRolls(state: Projection, rule: RuleRequest): RollRecord[
 }
 
 /** Resolves a rule, taking player-owned dice from answered rolls and the rest from the run's RNG. */
-export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rule: RuleRequest): Resolution {
+export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rule: RuleRequest, sessionId: string): Resolution {
   if (!ruleset || ruleset.id !== state.run.ruleset.id || ruleset.version !== state.run.ruleset.version) {
     throw new Error("No matching ruleset is configured");
   }
@@ -72,7 +73,8 @@ export function resolveRule(state: Projection, ruleset: Ruleset | undefined, rul
   };
   let outcome: JsonValue;
   try {
-    outcome = ruleset.resolve({ action: rule.action, args: rule.args }, dice, rule.revision ?? 0);
+    outcome = isFleeRule(state, rule.action) ? resolveFlee(state, sessionId, rule, dice)
+      : ruleset.resolve({ action: rule.action, args: rule.args }, dice, rule.revision ?? 0);
   } catch (error) {
     if (error instanceof RollNeeded) return { kind: "roll_needed", request: error.request };
     throw error;

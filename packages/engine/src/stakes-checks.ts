@@ -230,7 +230,7 @@ export function authorizeStakesRoll(
     const rule = { ...roll.pending, rolls: [...(roll.pending.rolls ?? []), event.payload.rollId] };
     let stillLegal = false;
     try {
-      stillLegal = resolveRule(state, stakesRuleset(state, rule, event), rule).kind === "resolved";
+      stillLegal = resolveRule(state, stakesRuleset(state, rule, event), rule, event.sessionId).kind === "resolved";
     } catch {
       // A stale request can be cleared without replacing its answered dice.
     }
