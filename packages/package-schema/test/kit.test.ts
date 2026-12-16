@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { adventurePackageJsonSchema, parseAdventurePackage } from "../src/index.js";
+import type { CampaignPackageV2 } from "../src/index.js";
+
+function kit(): CampaignPackageV2 {
+  return {
+    schemaVersion: 2, id: "sluice_kit", title: "The Sluice",
+    ruleset: { id: "d20", version: "1" }, language: "en", toneNotes: [], contentToAvoid: [],
+    kit: {
+      regions: [{ id: "south", name: "South" }],
+      topologies: [{
+        id: "sluice", entrySceneId: "yard",
+        scenes: [
+          { id: "yard", name: "Yard", regionId: "south", x: 0, y: 0, question: "How do we get in?",
+            npcIds: ["guard"], features: [{ id: "door", name: "Door", initialState: "shut", states: ["shut", "open"] }] },
+          { id: "inside", name: "Inside", regionId: "south", x: 0, y: -1, question: "What changed?",
+            terminal: true, npcIds: [], features: [] },
+        ],
+        routes: [
+          { id: "fight", from: "yard", to: "inside", method: "combat", npcId: "guard", requires: [] },
+          { id: "talk", from: "yard", to: "inside", method: "social", npcId: "guard", offerId: "proof", requires: [] },
+          { id: "search", from: "yard", to: "inside", method: "investigation", clueId: "latch", requires: [] },
+        ],
+      }],
+      npcs: [{ id: "guard", name: "Guard", archetype: "Sentry", want: "Keep the sluice safe",
+        fear: "Flooding", boundary: "No open breach", voice: "Blunt", offers: [
+          { id: "proof", terms: "Prove the sluice is safe", cost: "Wait for inspection" },
+        ] }],
+      clues: [{ id: "latch", fact: "The hidden latch opens the door",
+        discoveries: [{ topologyId: "sluice", sceneId: "yard", featureId: "door", method: "inspect" }] }],
+      objectives: [{ id: "entry", topologyId: "sluice", goal: "Get inside", routeIds: ["fight", "talk", "search"] }],
+      complications: [{ id: "alarm", topologyId: "sluice", sceneId: "yard", cue: "A bell rings" }],
+      twists: [{ id: "truth", topologyId: "sluice", clueId: "latch", description: "The latch was left open" }],
+      bosses: [{ id: "captain", npcId: "guard", motive: "Protect the sluice",
+        tactics: [{ cue: "She braces the sluice lever", tactic: "Opens the floodgate" }] }],
+      palettes: [{ id: "riverstone", regionId: "south", details: ["Cold river stone"] }],
+    },
+  };
+}
+
+test("parses a v2 kit with three independent ways to meet its objective", () => {
+  assert.equal(parseAdventurePackage(kit()).schemaVersion, 2);
+  assert.match(JSON.stringify(adventurePackageJsonSchema), /"const":2/);
+});
+
+test("rejects unreachable scenes and reachable scenes without an ending", () => {
+  const input = kit();
+  const layout = input.kit.topologies[0];
+  layout.scenes.push({ ...layout.scenes[0], id: "loft", npcIds: [], features: [] });
+  assert.throws(() => parseAdventurePackage(input), /Unreachable scene loft in topology sluice/);
+  layout.routes.push({ id: "stairs", from: "yard", to: "loft", method: "combat", npcId: "guard", requires: [] });
+  assert.throws(() => parseAdventurePackage(input), /Scene loft has no path to an ending in topology sluice/);
+});
+
+test("rejects missing or combat-gated alternative paths", () => {
+  const input = kit();
+  const objective = input.kit.objectives[0];
+  objective.routeIds.pop();
+  assert.throws(() => parseAdventurePackage(input), /Objective entry needs a playable investigation or stealth path/);
+  objective.routeIds.push("search");
+  input.kit.topologies[0].routes[1].requires = ["fight"];
+  assert.throws(() => parseAdventurePackage(input), /Objective entry needs a playable social path/);
+});
+
+test("does not combine prerequisites from mutually exclusive walks", () => {
+  const input = kit();
+  const layout = input.kit.topologies[0];
+  layout.scenes.push(...["left", "right", "hall", "vault"].map((id) => ({
+    ...layout.scenes[0], id, features: [],
+  })));
+  const walk = (id: string, from: string, to: string, requires: string[] = []) =>
+    ({ id, from, to, method: "travel" as const, requires });
+  layout.routes.push(walk("left", "yard", "left"), walk("right", "yard", "right"),
+    walk("left_hall", "left", "hall"), walk("right_hall", "right", "hall"),
+    walk("vault", "hall", "vault", ["left", "right"]), walk("escape", "hall", "inside"));
+  assert.throws(() => parseAdventurePackage(input), /Unreachable scene vault in topology sluice/);
+});
+
+test("rejects references outside their pool or scene", () => {
+  const input = kit();
+  input.kit.bosses[0].npcId = "absent";
+  input.kit.clues[0].discoveries[0] = {
+    topologyId: "sluice", sceneId: "yard", method: "inspect", featureId: "window",
+  };
+  input.kit.palettes[0].regionId = "north";
+  assert.throws(() => parseAdventurePackage(input), (error: Error) => [
+    /Boss captain references unknown NPC absent/,
+    /Clue latch references unknown Feature window in scene yard/,
+    /Palette riverstone references unknown region north/,
+  ].every((pattern) => pattern.test(error.message)));
+});
+
+test("lints the legacy campaign via the CLI", () => {
+  const path = fileURLToPath(new URL("../../../../campaigns/canon-demo/campaign.json", import.meta.url));
+  const cli = fileURLToPath(new URL("../src/lint-cli.js", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, path], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /canon_demo.*schema v1/);
+});

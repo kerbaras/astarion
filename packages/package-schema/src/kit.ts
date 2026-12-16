@@ -1,0 +1,72 @@
+import { z } from "zod";
+import { idSchema, rulesetRefSchema, text } from "./primitives.js";
+
+const identified = { id: idSchema };
+const named = { ...identified, name: text };
+const ids = z.array(idSchema);
+const featureSchema = z.strictObject({
+  ...named, initialState: idSchema, states: ids.min(1),
+  transitions: z.array(z.strictObject({
+    ...identified, from: idSchema, to: idSchema, action: text,
+  })).optional(),
+});
+const sceneSchema = z.strictObject({
+  ...named, regionId: idSchema, x: z.number(), y: z.number(), question: text, sensoryFrame: text.optional(),
+  terminal: z.boolean().optional(), npcIds: ids, features: z.array(featureSchema),
+  clocks: z.array(z.strictObject({
+    ...named, segments: z.int().positive(), signal: text, onFillComplicationId: idSchema,
+  })).optional(),
+  pressureAfterTurns: z.int().positive().optional(),
+});
+const route = { ...identified, from: idSchema, to: idSchema, requires: ids };
+const routeSchema = z.discriminatedUnion("method", [
+  z.strictObject({ ...route, method: z.literal("travel") }),
+  z.strictObject({ ...route, method: z.literal("fail_forward") }),
+  z.strictObject({ ...route, method: z.literal("combat"), npcId: idSchema }),
+  z.strictObject({ ...route, method: z.literal("social"), npcId: idSchema, offerId: idSchema }),
+  z.strictObject({ ...route, method: z.literal("investigation"), clueId: idSchema }),
+  z.strictObject({ ...route, method: z.literal("stealth"), featureId: idSchema }),
+]);
+const topologySchema = z.strictObject({
+  ...identified, entrySceneId: idSchema, scenes: z.array(sceneSchema).min(1), routes: z.array(routeSchema),
+});
+const npcSchema = z.strictObject({
+  ...named, archetype: text, want: text, fear: text, boundary: text, voice: text,
+  offers: z.array(z.strictObject({ ...identified, terms: text, cost: text })),
+});
+const discovery = { topologyId: idSchema, sceneId: idSchema };
+const clueSchema = z.strictObject({
+  ...identified, fact: text, discoveries: z.array(z.discriminatedUnion("method", [
+    z.strictObject({ ...discovery, method: z.literal("inspect"), featureId: idSchema, stakes: text.optional() }),
+    z.strictObject({ ...discovery, method: z.literal("trigger"), featureId: idSchema, stakes: text.optional() }),
+    z.strictObject({ ...discovery, method: z.literal("ask"), npcId: idSchema, stakes: text.optional() }),
+  ])).min(1),
+});
+const objectiveSchema = z.strictObject({
+  ...identified, topologyId: idSchema, goal: text, routeIds: ids,
+});
+
+export const campaignPackageV2Schema = z.strictObject({
+  schemaVersion: z.literal(2), ...identified, title: text, ruleset: rulesetRefSchema,
+  language: text, toneNotes: z.array(text), contentToAvoid: z.array(text),
+  kit: z.strictObject({
+    regions: z.array(z.strictObject(named)).min(1),
+    topologies: z.array(topologySchema).min(1),
+    npcs: z.array(npcSchema),
+    clues: z.array(clueSchema),
+    objectives: z.array(objectiveSchema).min(1),
+    complications: z.array(z.strictObject({
+        ...identified, topologyId: idSchema, sceneId: idSchema, cue: text,
+    })),
+    twists: z.array(z.strictObject({
+      ...identified, topologyId: idSchema, clueId: idSchema, description: text,
+    })),
+    bosses: z.array(z.strictObject({
+      ...identified, npcId: idSchema, motive: text,
+      tactics: z.array(z.strictObject({ cue: text, tactic: text })).min(1),
+    })),
+    palettes: z.array(z.strictObject({ ...identified, regionId: idSchema, details: z.array(text).min(1) })),
+  }),
+});
+
+export type CampaignPackageV2 = z.infer<typeof campaignPackageV2Schema>;

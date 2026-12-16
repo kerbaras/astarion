@@ -1,0 +1,210 @@
+import type { CampaignPackageV2 } from "./kit.js";
+
+type Kit = CampaignPackageV2["kit"];
+type Topology = Kit["topologies"][number];
+type Route = Topology["routes"][number];
+const maxRouteStates = 10_000;
+
+function trace(topology: Topology, routes: Route[]) {
+  const usedAsPrerequisites = new Set(routes.flatMap((route) => route.requires));
+  const outgoing = new Map<string, Route[]>();
+  for (const route of routes) {
+    const from = outgoing.get(route.from) ?? [];
+    from.push(route);
+    outgoing.set(route.from, from);
+  }
+  const key = (sceneId: string, used: string[]) => JSON.stringify([sceneId, used]);
+  const entry = key(topology.entrySceneId, []);
+  const states = new Map([[entry, { sceneId: topology.entrySceneId, used: [] as string[] }]]);
+  const incoming = new Map<string, { previous: string; routeId: string }[]>();
+  const endings = new Set(topology.scenes.filter((scene) => scene.terminal).map((scene) => scene.id));
+  const pending: string[] = [];
+  const reachedScenes = new Set<string>();
+  // Keep the prerequisites earned on this walk, not the union of mutually exclusive branches.
+  for (const [current, { sceneId, used }] of states) {
+    reachedScenes.add(sceneId);
+    if (endings.has(sceneId)) {
+      pending.push(current);
+      continue;
+    }
+    for (const route of outgoing.get(sceneId) ?? []) {
+      if (!route.requires.every((id) => used.includes(id))) continue;
+      const nextUsed = usedAsPrerequisites.has(route.id) && !used.includes(route.id) ? [...used, route.id].sort() : used;
+      const next = key(route.to, nextUsed);
+      if (!states.has(next)) {
+        if (states.size === maxRouteStates) return undefined;
+        states.set(next, { sceneId: route.to, used: nextUsed });
+      }
+      const edges = incoming.get(next) ?? [];
+      edges.push({ previous: current, routeId: route.id });
+      incoming.set(next, edges);
+    }
+  }
+  const canEnd = new Set<string>();
+  const playableRoutes = new Set<string>();
+  const visited = new Set<string>();
+  while (pending.length) {
+    const current = pending.pop()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    canEnd.add(states.get(current)!.sceneId);
+    for (const { previous, routeId } of incoming.get(current) ?? []) {
+      playableRoutes.add(routeId);
+      pending.push(previous);
+    }
+  }
+  return { reachedScenes, canEnd, playableRoutes };
+}
+
+export function lintAdventureKit(kit: Kit): string[] {
+  const issues: string[] = [];
+  function index<T extends { id: string }>(items: T[], kind: string): Map<string, T> {
+    const byId = new Map<string, T>();
+    for (const item of items) {
+      if (byId.has(item.id)) issues.push(`Duplicate ${kind}: ${item.id}`);
+      byId.set(item.id, item);
+    }
+    return byId;
+  }
+  function reference<T>(items: ReadonlyMap<string, T> | ReadonlySet<string>, id: string, owner: string, kind: string): boolean {
+    if (items.has(id)) return true;
+    issues.push(`${owner} references unknown ${kind} ${id}`);
+    return false;
+  }
+  const regions = index(kit.regions, "region");
+  const npcs = index(kit.npcs, "NPC");
+  const offers = new Map(kit.npcs.map((npc) => [npc.id, index(npc.offers, `offer in NPC ${npc.id}`)]));
+  const clues = index(kit.clues, "clue");
+  const topologies = index(kit.topologies, "topology");
+  const scenesByTopology = new Map(kit.topologies.map((topology) => [topology.id, index(topology.scenes,
+    `scene in topology ${topology.id}`)]));
+  const featuresByTopology = new Map([...scenesByTopology].map(([topologyId, scenes]) => [topologyId,
+    new Map([...scenes.values()].map((scene) => [scene.id, index(scene.features, `Feature in scene ${scene.id}`)]))]));
+  const objectives = index(kit.objectives, "objective");
+  for (const objective of objectives.values()) reference(topologies, objective.topologyId, `Objective ${objective.id}`, "topology");
+  for (const boss of index(kit.bosses, "boss").values()) reference(npcs, boss.npcId, `Boss ${boss.id}`, "NPC");
+  for (const palette of index(kit.palettes, "palette").values()) {
+    reference(regions, palette.regionId, `Palette ${palette.id}`, "region");
+  }
+  const complications = index(kit.complications, "complication");
+  for (const complication of complications.values()) {
+    const owner = `Complication ${complication.id}`;
+    if (reference(topologies, complication.topologyId, owner, "topology")) {
+      reference(scenesByTopology.get(complication.topologyId)!, complication.sceneId, owner, "scene");
+    }
+  }
+  for (const twist of index(kit.twists, "twist").values()) {
+    const owner = `Twist ${twist.id}`;
+    reference(topologies, twist.topologyId, owner, "topology");
+    if (reference(clues, twist.clueId, owner, "clue")
+      && !clues.get(twist.clueId)!.discoveries.some(({ topologyId }) => topologyId === twist.topologyId)) {
+      issues.push(`${owner} has no discovery of clue ${twist.clueId} in topology ${twist.topologyId}`);
+    }
+  }
+  for (const clue of clues.values()) {
+    for (const discovery of clue.discoveries) {
+      const owner = `Clue ${clue.id}`;
+      if (!reference(topologies, discovery.topologyId, owner, "topology")) continue;
+      const scenes = scenesByTopology.get(discovery.topologyId)!;
+      if (!reference(scenes, discovery.sceneId, owner, "scene")) continue;
+      const scene = scenes.get(discovery.sceneId)!;
+      if (discovery.method === "ask") {
+        reference(new Set(scene.npcIds), discovery.npcId, owner, `NPC in scene ${scene.id}:`);
+      } else {
+        const features = featuresByTopology.get(discovery.topologyId)!.get(scene.id)!;
+        if (!features.has(discovery.featureId)) {
+          issues.push(`${owner} references unknown Feature ${discovery.featureId} in scene ${scene.id}`);
+        }
+      }
+    }
+  }
+  for (const topology of topologies.values()) {
+    const { id, entrySceneId } = topology;
+    const owner = `Topology ${id}`;
+    const scenes = scenesByTopology.get(id)!;
+    const features = featuresByTopology.get(id)!;
+    const routes = index(topology.routes, `route in topology ${id}`);
+    reference(scenes, entrySceneId, owner, "entry scene");
+    for (const scene of scenes.values()) {
+      reference(regions, scene.regionId, `Scene ${scene.id}`, "region");
+      for (const npcId of scene.npcIds) reference(npcs, npcId, `Scene ${scene.id}`, "NPC");
+      for (const clock of index(scene.clocks ?? [], `clock in scene ${scene.id}`).values()) {
+        const complication = complications.get(clock.onFillComplicationId);
+        if (complication?.topologyId !== id || complication.sceneId !== scene.id) {
+          issues.push(`Clock ${clock.id} needs a complication in scene ${scene.id} of topology ${id}: ${clock.onFillComplicationId}`);
+        }
+      }
+      for (const feature of features.get(scene.id)!.values()) {
+        const states = new Set(feature.states);
+        if (states.size !== feature.states.length) issues.push(`Duplicate state in Feature ${feature.id}`);
+        reference(states, feature.initialState, `Feature ${feature.id}`, "initial state");
+        for (const transition of index(feature.transitions ?? [], `transition in Feature ${feature.id}`).values()) {
+          reference(states, transition.from, `Transition ${transition.id}`, "source state");
+          reference(states, transition.to, `Transition ${transition.id}`, "destination state");
+        }
+      }
+    }
+    const usable: Route[] = [];
+    for (const route of routes.values()) {
+      const routeOwner = `Route ${route.id}`;
+      const from = reference(scenes, route.from, routeOwner, "source scene");
+      const to = reference(scenes, route.to, routeOwner, "destination scene");
+      for (const prerequisite of route.requires) reference(routes, prerequisite, routeOwner, "prerequisite route");
+      if (!from || !to) continue;
+      const scene = scenes.get(route.from)!;
+      if (scene.terminal) issues.push(`Terminal scene ${scene.id} in topology ${id} has exits`);
+      const issueCount = issues.length;
+      if (route.method === "combat" || route.method === "social") {
+        reference(new Set(scene.npcIds), route.npcId, routeOwner, `NPC in scene ${scene.id}:`);
+      }
+      if (route.method === "social" && offers.has(route.npcId)) {
+        reference(offers.get(route.npcId)!, route.offerId, routeOwner, `offer for NPC ${route.npcId}:`);
+      }
+      if (route.method === "stealth") reference(features.get(scene.id)!, route.featureId, routeOwner, "Feature");
+      if (route.method === "investigation" && reference(clues, route.clueId, routeOwner, "clue")) {
+        if (!clues.get(route.clueId)!.discoveries.some(({ topologyId, sceneId }) => topologyId === id && sceneId === scene.id)) {
+          issues.push(`${routeOwner} has no discovery of clue ${route.clueId} in scene ${scene.id}`);
+        }
+      }
+      if (issueCount === issues.length) usable.push(route);
+    }
+    const graph = trace(topology, usable);
+    if (!graph) {
+      issues.push(`${owner} exceeds the route analysis limit of ${maxRouteStates} states`);
+      continue;
+    }
+    const { reachedScenes, canEnd } = graph;
+    for (const sceneId of scenes.keys()) {
+      if (!reachedScenes.has(sceneId)) issues.push(`Unreachable scene ${sceneId} in topology ${id}`);
+      else if (!canEnd.has(sceneId)) issues.push(`Scene ${sceneId} has no path to an ending in topology ${id}`);
+    }
+    const localObjectives = [...objectives.values()].filter((objective) => objective.topologyId === id);
+    if (!localObjectives.length) issues.push(`${owner} has no objectives`);
+    for (const objective of localObjectives) {
+      const objectiveOwner = `Objective ${objective.id}`;
+      const paths = objective.routeIds.flatMap((routeId) =>
+        reference(routes, routeId, objectiveOwner, `route in topology ${id}:`) ? [routes.get(routeId)!] : []);
+      const alternatives = new Set(objective.routeIds);
+      const hasPath = (methods: Route["method"][], combatAllowed: boolean) => {
+        const candidates = paths.filter((route) => methods.includes(route.method));
+        if (!candidates.length) return false;
+        const eligible = usable.filter((route) => {
+          if (!combatAllowed && route.method === "combat") return false;
+          return !alternatives.has(route.id) || methods.includes(route.method);
+        });
+        const playable = trace(topology, eligible)?.playableRoutes;
+        return candidates.some((route) => playable?.has(route.id));
+      };
+      if (!hasPath(["combat"], true)) {
+        issues.push(`${objectiveOwner} needs a playable combat path`);
+      }
+      if (!hasPath(["social"], false)) {
+        issues.push(`${objectiveOwner} needs a playable social path without combat`);
+      }
+      if (!hasPath(["investigation", "stealth"], false)) {
+        issues.push(`${objectiveOwner} needs a playable investigation or stealth path without combat`);
+      }
+    }
+  }
+  return issues;
+}
