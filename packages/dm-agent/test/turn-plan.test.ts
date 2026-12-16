@@ -283,6 +283,21 @@ test("using a potion does not declare a skill mentioned as the reason for healin
   assert.deepEqual(plan.intents, [intent]);
 });
 
+test("articles and skill or spell prefixes do not hide the named skill declaration", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const model: DmModel = {
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] };
+    },
+  };
+  for (const text of ["Uso la habilidad de Curar sobre Bea.", "Uso mi habilidad de Curar.", "Lanzo el hechizo de Curar."]) {
+    await assert.rejects(planTurn(model, {
+      runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }],
+    }), /ana declaró.*curar/u);
+  }
+});
+
 test("a retraction cancels the preceding declaration only for the same seat", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();

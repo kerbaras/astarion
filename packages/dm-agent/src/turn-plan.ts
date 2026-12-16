@@ -907,6 +907,12 @@ function declarationWords(text: string): string {
 
 type ExplicitAction = { span: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string };
 
+function namedSkill(object: string) {
+  const name = object.replace(/^(?:(?:el|la|un|una|mi) )?(?:(?:habilidad|hechizo) (?:de )?)?/u, "");
+  return Object.values(JOB_SKILLS).find((skill) =>
+    [skill.id, skill.name].some((label) => `${name} `.startsWith(`${declarationWords(label)} `)));
+}
+
 function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
   const declarations: (ExplicitAction | { kind: "retraction" })[] = [];
   for (const span of text.split(/[.!;…\n]+|,\s*(?=(?:no\s*,\s*mejor no|mejor no|cancelo)\b)/iu)) {
@@ -916,10 +922,9 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
       declarations.push({ kind: "retraction" });
       continue;
     }
-    const resource = /^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (?:(?:el|la|un|una|mi) )?(?:habilidad )?(.+)$/u.exec(words)?.[1];
+    const resource = /^(?:uso|usar|lanzo|lanzar|conjuro|conjurar) (.+)$/u.exec(words)?.[1];
     if (resource) {
-      const skill = Object.values(JOB_SKILLS).find(({ id, name }) =>
-        [id, name].some((label) => `${resource} `.startsWith(`${declarationWords(label)} `)));
+      const skill = namedSkill(resource);
       if (skill) declarations.push({ span, kind: "skill", id: skill.id });
     }
     const [verb, ...rest] = words.split(" ");
