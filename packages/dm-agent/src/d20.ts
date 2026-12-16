@@ -405,7 +405,7 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
     combat.initiative = current?.order.filter(({ active }) => active).map(({ id }) => id) ?? [];
     combat.currentActor = current?.actor ?? null;
     combat.engagements = current && local ? [...local.engagements] : [];
-    combat.monsters = combat.monsters.filter(({ id }) => !current || current.order.some((entry) => entry.id === id && !entry.truce))
+    combat.monsters = combat.monsters.filter(({ id }) => local?.monsters.has(id) && (!current || current.order.some((entry) => entry.id === id)))
       .map((monster) => ({ ...monster, zone: local?.positions.get(monster.id) ?? monster.zone }));
     for (const hero of party) hero.zone = local?.positions.get(hero.id) ?? hero.zone;
   }

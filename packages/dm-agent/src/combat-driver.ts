@@ -83,7 +83,7 @@ export function advanceCombat(
     const foes = combat.order.filter(({ id }) => local.monsters.has(id));
     const party = active.filter((id) => heroes.has(id));
     if (!foes.some(({ id, active }) => active && local.monsters.get(id)!.hp > 0)) {
-      if (foes.some(({ truce }) => truce)) apply({ type: "end_combat", reason: "truce" }, "truce-end");
+      if (combat.order.some(({ truce }) => truce)) apply({ type: "end_combat", reason: "truce" }, "truce-end");
       else if (foes.every(({ id }) => local.monsters.get(id)!.hp <= 0)) finish(state, sessionId, foes.map(({ id }) => id), party, apply);
       else apply({ type: "end_combat", reason: "ended" }, "no-foes-end");
       return events;

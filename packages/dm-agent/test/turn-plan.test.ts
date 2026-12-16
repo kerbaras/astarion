@@ -1218,6 +1218,19 @@ test("a deal removes only its signer from a fight with two foes", (t) => {
   assert.ok(!enemies.includes("guard"));
 });
 
+test("a hero can approach an NPC after sealing a ceasefire", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  play("ana", { kind: "attack", targetId: "guard" });
+  play(combat()!.actor!, { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
+  assert.equal(combat(), undefined);
+  assert.deepEqual(store.read().find(({ type }) => type === "combat_ended")?.payload, { reason: "truce" });
+
+  const { results: [approach] } = play("ana", { kind: "move_local", targetId: "guard" }, "Me acerco al Sereno");
+  assert.equal(approach.status, "applied", JSON.stringify(approach.rejection));
+  assert.equal(approach.summary, "Ana se acerca a Sereno.");
+  assert.ok(!d20Canon(state(), store.read(), ctx.sessionId).combat.monsters.some(({ id }) => id === "guard"));
+});
+
 for (const boss of loadDemoKitCampaign().kit.bosses) {
   test(`the selected boss stance ${boss.id} uses both authored moves and ordinary attacks`, (t) => {
     const kit = sluiceKit();
