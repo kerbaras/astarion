@@ -163,3 +163,38 @@ test("an objective requiring a promised handoff stays unachieved until that payo
     assert.deepEqual(objectiveOutcome(replay(withHandoff.log.read()), context.sessionId), outcome);
   } finally { withHandoff.log.close(); }
 });
+
+test("the messenger handoff only credits the objective if its recipient reaches the ending", () => {
+  for (const escort of [false, true]) {
+    const run = canonDemoRun(1);
+    try {
+      run.record({
+        type: "npc_dialogue", sceneId: "crossroads", npcId: "mensajero", recipients: ["ana"],
+        response: { kind: "deal", offerId: "paso_del_mensajero", escort: true }, cause,
+      });
+      run.travel("crossroads", "escoltar_mensajero");
+      run.record({
+        type: "handoff_clue", sceneId: "boveda_de_raices", clueId: "carta_de_contencion",
+        playerId: "ana", fromId: "mensajero", toId: "vigia", cause,
+      });
+      if (escort) {
+        run.record({
+          type: "npc_dialogue", sceneId: "boveda_de_raices", npcId: "vigia", recipients: ["ana"],
+          response: { kind: "deal", offerId: "salvoconducto_contencion", escort: true }, cause,
+        });
+        run.travel("boveda_de_raices", "entregar_sello_mensajero");
+      } else {
+        run.transition("boveda_de_raices", "reja_boveda", "forzar_reja");
+        run.transition("boveda_de_raices", "reja_boveda", "abrir_reja");
+        run.travel("boveda_de_raices", "colarse_por_reja");
+      }
+      assert.equal(run.scene()?.npcs.has("vigia"), escort);
+      run.deal("camara_del_portal", "queen", "alianza_de_contencion");
+      run.travel("camara_del_portal", "aliarse_con_reina");
+      assert.equal(run.scene()?.npcs.has("vigia"), escort);
+      const outcome = objectiveOutcome(replay(run.log.read()), context.sessionId);
+      assert.equal(outcome?.objective?.id, "extraer_al_mensajero");
+      assert.equal(outcome?.achieved, escort);
+    } finally { run.log.close(); }
+  }
+});

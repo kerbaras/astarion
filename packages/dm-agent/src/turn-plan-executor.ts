@@ -1,4 +1,4 @@
-import { dealStruck, formatRoll, inspirationBalance, isCheckSuccessTransition, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, formatRoll, inspirationBalance, isCheckSuccessTransition, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   builtinPresets, combatDistance, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
@@ -255,6 +255,14 @@ function npcReply(state: Projection, sessionId: string, npcId: string, intent: T
   return { kind: "refusal", reason: "unknown" };
 }
 
+function freeNpcReply(state: Projection, sessionId: string, response: DialogueResponse) {
+  if (response.kind === "farewell" || response.kind === "acknowledge") return true;
+  if (response.kind !== "answer" && !(response.kind === "refusal" && response.reason === "gated")) return false;
+  const world = state.sceneWorld;
+  const session = state.sessions.get(sessionId);
+  return Boolean(world && session?.sceneId && !session.combat && clueProp(world, sessionId, session.sceneId, response.clueId));
+}
+
 function isEngaged(state: Projection, sessionId: string, a: string, b: string): boolean {
   const fight = state.sceneWorld?.actions.get(sessionId);
   if (!fight) return false;
@@ -475,9 +483,9 @@ export function executeTurnPlan(
       continue;
     }
     const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
-    const casualReply = intent.kind === "talk" && (intent.dialogueKind === "farewell" || (intent.npcId
-      && npcReply(state, context.sessionId, intent.npcId, intent, heard).kind === "acknowledge"));
-    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !casualReply && actionSpent.has(intent.actor)) {
+    const freeReply = intent.kind === "talk" && intent.npcId
+      && freeNpcReply(state, context.sessionId, npcReply(state, context.sessionId, intent.npcId, intent, heard));
+    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && actionSpent.has(intent.actor)) {
       const rejected = reject(
         intent,
         "action_budget_exhausted",
@@ -1041,7 +1049,7 @@ function adjudicateIntent(
             status: "applied",
             eventSeqs: [event.seq],
             summary: summarizeRuleOutcome(event),
-            spentAction: response.kind !== "farewell" && response.kind !== "acknowledge",
+            spentAction: !freeNpcReply(state, sessionId, response),
           },
         };
       }

@@ -19,7 +19,7 @@ type Discovery = Pick<Extract<SceneEvent, { type: "clue_revealed" }>["payload"],
   & Provenance & { sceneId: string };
 type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients" | "response">
   & Provenance & { sceneId: string };
-type Handoff = Pick<Extract<SceneEvent, { type: "clue_handed_off" }>["payload"], "toId" | "open"> & Provenance;
+type Handoff = Pick<Extract<SceneEvent, { type: "clue_handed_off" }>["payload"], "fromId" | "toId" | "open"> & Provenance;
 type AskRoute = Extract<Kit["clues"][number]["discoveries"][number], { method: "ask" }>;
 type FeatureState = Scene["features"][number] & { state: string; changedBy?: Provenance };
 type ClockState = NonNullable<Scene["clocks"]>[number] & {
@@ -128,10 +128,15 @@ export function dealStruck(npc: NpcState | undefined, sessionId: string, offerId
     entry.sessionId === sessionId && entry.response?.kind === "deal" && entry.response.offerId === offerId && heard(entry.seq)) ?? false;
 }
 
-function objectiveRequirementsMet(world: SceneWorld, sessionId: string, objective: NonNullable<SceneWorld["objective"]>) {
-  return (objective.requires ?? []).every((req) =>
-    world.clues.get(req.clueId)?.discoveries.some((entry) =>
-      entry.sessionId === sessionId && (!req.sourceId || entry.sourceId === req.sourceId)) ?? false);
+function objectiveRequirementsMet(world: SceneWorld, sessionId: string, sceneId: string, objective: NonNullable<SceneWorld["objective"]>) {
+  return (objective.requires ?? []).every((req) => {
+    const clue = world.clues.get(req.clueId);
+    if (!clue) return false;
+    return clue.discoveries.some((entry) => entry.sessionId === sessionId && (!req.sourceId || entry.sourceId === req.sourceId))
+      || (req.handoffToNpcId !== undefined && Boolean(npcInScene(world, sessionId, sceneId, req.handoffToNpcId))
+        && (clue.handoffs?.some((entry) =>
+          entry.sessionId === sessionId && entry.fromId === req.sourceId && entry.toId === req.handoffToNpcId) ?? false));
+  });
 }
 
 /** The authored route that brought this session into a terminal scene and whether it fulfils the run's objective. */
@@ -144,7 +149,7 @@ export function objectiveOutcome(state: Projection, sessionId: string) {
   if (!route) return;
   const { objective } = world;
   const achieved = objective
-    ? objective.routeIds.includes(route.id) && objectiveRequirementsMet(world, sessionId, objective)
+    ? objective.routeIds.includes(route.id) && objectiveRequirementsMet(world, sessionId, visit.sceneId, objective)
     : false;
   return { route, ...(objective && { objective, achieved }) };
 }
@@ -438,7 +443,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         || !(state.party.has(toId) || activeNpc(toId))) {
         throw new Error(`Invalid prop handoff for clue ${clueId}`);
       }
-      (world.clues.get(clueId)!.handoffs ??= []).push({ ...provenance, toId, ...(open && { open }) });
+      (world.clues.get(clueId)!.handoffs ??= []).push({ ...provenance, fromId, toId, ...(open && { open }) });
       break;
     }
     case "npc_disposition_changed":

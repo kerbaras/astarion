@@ -142,6 +142,7 @@ test("hosted runtime 2 withholds the messenger objective until the promised hand
     ] },
   ]);
   assert.equal(withoutHandoff.state.phase, "finished");
+  assert.ok(withoutHandoff.narration.slice(0, -1).some((line) => /entregarle el tubo sellado a Mireya/i.test(line)));
   assert.match(withoutHandoff.narration.at(-1)!, /Objetivo sin cumplir: Llevar la prueba del mensajero/);
   assert.doesNotMatch(withoutHandoff.narration.at(-1)!, /Objetivo cumplido:/);
 
@@ -151,7 +152,8 @@ test("hosted runtime 2 withholds the messenger objective until the promised hand
       { id: "t0", kind: "travel", actor: "hero_1", span: "vamos", routeId: "escoltar_mensajero", dependsOn: ["d1"] },
       { id: "t1", kind: "travel", actor: "hero_2", span: "vamos", routeId: "escoltar_mensajero", dependsOn: ["d1"] },
     ] },
-    { say: "Lucho, abrí la carta y forzamos la reja", intents: [
+    { say: "ubico la baldosa; Lucho, abrí la carta, y forzamos la reja", intents: [
+      { id: "check", kind: "check", actor: "hero_1", span: "ubico la baldosa", checkId: "examinar_baldosa_inundada" },
       { id: "c1", kind: "talk", actor: "hero_1", span: "abrí la carta", npcId: "mensajero", dialogueKind: "answer", clueId: "carta_de_contencion" },
       { id: "i1", kind: "interact", actor: "hero_2", span: "forzamos", featureId: "reja_boveda", transitionId: "forzar_reja" },
     ] },
@@ -168,5 +170,33 @@ test("hosted runtime 2 withholds the messenger objective until the promised hand
   ]);
   assert.equal(withHandoff.state.phase, "finished");
   assert.ok(withHandoff.narration.some((line) => line.includes("Lucho, el Mensajero:") && /aguantando la brecha/i.test(line)));
+  assert.ok(withHandoff.narration.some((line) => /si rompemos el sello, Mireya no va a reconocer la prueba/i.test(line)));
   assert.match(withHandoff.narration.at(-1)!, /Objetivo cumplido: Llevar la prueba del mensajero/);
+});
+
+test("hosted runtime 2 credits Lucho's sealed handoff to Mireya without a separate reading", async (t) => {
+  const { state, narration } = await playToEnding(t, 1, [
+    { say: "escoltamos a Lucho hasta la Bóveda", intents: [
+      { id: "d1", kind: "talk", actor: "hero_1", span: "escoltamos a Lucho", npcId: "mensajero", dialogueKind: "deal", offerId: "paso_del_mensajero", escort: true },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "hasta la Bóveda", routeId: "escoltar_mensajero", dependsOn: ["d1"] },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "voy con Ana", routeId: "escoltar_mensajero", dependsOn: ["d1"] },
+    ] },
+    { say: "Lucho, entregale el tubo a Mireya; aceptamos su escolta", intents: [
+      { id: "h1", kind: "handoff", actor: "hero_1", span: "entregale el tubo a Mireya", clueId: "carta_de_contencion", fromId: "mensajero", targetId: "vigia" },
+      { id: "d2", kind: "talk", actor: "hero_1", span: "aceptamos su escolta", npcId: "vigia", dialogueKind: "deal", offerId: "salvoconducto_contencion", escort: true, dependsOn: ["h1"] },
+    ] },
+    { say: "seguimos a Mireya a la Cámara", intents: [
+      { id: "t0", kind: "travel", actor: "hero_1", span: "seguimos", routeId: "entregar_sello_mensajero" },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "voy con Ana", routeId: "entregar_sello_mensajero" },
+    ] },
+    { say: "sostenemos las runas con la Reina y cruzamos", intents: [
+      { id: "d1", kind: "talk", actor: "hero_1", span: "sostenemos", npcId: "queen", dialogueKind: "deal", offerId: "alianza_de_contencion" },
+      { id: "t0", kind: "travel", actor: "hero_1", span: "cruzamos", routeId: "aliarse_con_reina", dependsOn: ["d1"] },
+      { id: "t1", kind: "travel", actor: "hero_2", span: "voy con Ana", routeId: "aliarse_con_reina", dependsOn: ["d1"] },
+    ] },
+  ]);
+  assert.equal(state.phase, "finished");
+  assert.ok(narration.some((line) => /Lucho, el Mensajero le entrega el tubo de corteza con la carta a Mireya/u.test(line)));
+  assert.doesNotMatch(narration.join("\n"), /aguantando la brecha/i);
+  assert.match(narration.at(-1)!, /Objetivo cumplido: Llevar la prueba del mensajero/);
 });

@@ -287,9 +287,18 @@ export function lintAdventureKit(kit: Kit): string[] {
       const objectiveOwner = `Objective ${objective.id}`;
       for (const req of objective.requires ?? []) {
         if (req.type === "clue" && reference(clues, req.clueId, objectiveOwner, "required clue")) {
-          if (!clues.get(req.clueId)!.discoveries.some((discovery) =>
+          const clue = clues.get(req.clueId)!;
+          const discoverable = clue.discoveries.some((discovery) =>
             discovery.topologyId === id && reachedScenes.has(discovery.sceneId)
-            && (!req.sourceId || (discovery.method === "ask" ? discovery.npcId : discovery.featureId) === req.sourceId))) {
+            && (!req.sourceId || (discovery.method === "ask" ? discovery.npcId : discovery.featureId) === req.sourceId));
+          const recipient = req.handoffToNpcId;
+          if (recipient) {
+            const handoff = clue.prop && req.sourceId === clue.prop.holderNpcId && recipient !== req.sourceId
+              && reference(npcs, recipient, objectiveOwner, "handoff recipient")
+              && topology.scenes.some(({ id: sceneId, npcIds }) => reachedScenes.has(sceneId) && npcIds.includes(recipient))
+              && clue.prop.releases.some(({ topologyId, sceneId }) => topologyId === id && reachedScenes.has(sceneId));
+            if (!handoff) issues.push(`${objectiveOwner} requires an invalid handoff of clue ${req.clueId} in topology ${id}`);
+          } else if (!discoverable) {
             issues.push(`${objectiveOwner} requires clue ${req.clueId} with no reachable discovery in topology ${id}`);
           }
         }
