@@ -71,6 +71,19 @@ test("--openrouter-provider pins the OpenRouter route and rejects non-OpenRouter
   assert.match(play.stdout, /^\[modelo\] openrouter\.ai openai\/gpt-6\.1-sol medium true \{"only":\["openai\/ultrafast"\],"allow_fallbacks":false\}$/m);
   assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.1-terra medium false$/m);
 
+  const openrouterNarrator = spawnSync(process.execPath, [
+    "--import", mockFetch, cli, "play", "--log", ":memory:",
+    "--provider", "openai", "--model", "gpt-6.1-terra", "--reasoning-effort", "low",
+    "--narrator-provider", "openrouter", "--narrator-model", "openai/gpt-6.1-sol", "--narrator-reasoning-effort", "medium",
+    "--openrouter-provider", "openai/ultrafast",
+  ], {
+    env: { OPENROUTER_API_KEY: "test", OPENAI_API_KEY: "test" },
+    encoding: "utf8", input: "Miro alrededor.\n/salir\n", timeout: 5000,
+  });
+  assert.equal(openrouterNarrator.status, 0, openrouterNarrator.stderr);
+  assert.match(openrouterNarrator.stdout, /^\[modelo\] api\.openai\.com gpt-6\.1-terra low true$/m);
+  assert.match(openrouterNarrator.stdout, /^\[modelo\] openrouter\.ai openai\/gpt-6\.1-sol medium false \{"only":\["openai\/ultrafast"\],"allow_fallbacks":false\}$/m);
+
   const rejected = spawnSync(process.execPath, [
     "--import", mockFetch, cli, "play", "--log", ":memory:",
     "--provider", "gemini", "--openrouter-provider", "openai/ultrafast",

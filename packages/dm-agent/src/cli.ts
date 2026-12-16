@@ -76,10 +76,16 @@ async function main() {
   const manualRolls = values.dados !== "auto";
   const customBrain = values.provider !== undefined || values.model !== undefined;
   const provider = values.provider ?? (customBrain ? "gemini" : defaultBrain.provider);
+  const narratorProvider = narratorName ? (values["narrator-provider"] ?? provider) : undefined;
+  if (openrouterProvider !== undefined && provider !== "openrouter" && narratorProvider !== "openrouter") {
+    throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
+  }
   const brain = configuredModel(provider, values.model ?? (customBrain ? undefined : defaultBrain.name),
-    values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort), openrouterProvider);
+    values["reasoning-effort"] ?? (customBrain ? undefined : defaultBrain.effort),
+    provider === "openrouter" ? openrouterProvider : undefined);
   const narrator = narratorName
-    ? configuredModel(values["narrator-provider"] ?? provider, narratorName, values["narrator-reasoning-effort"])
+    ? configuredModel(narratorProvider!, narratorName, values["narrator-reasoning-effort"],
+      narratorProvider === "openrouter" ? openrouterProvider : undefined)
     : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort);
   const { model } = brain;
   model.narrator = { generate: narrator.model.generate.bind(narrator.model) };
