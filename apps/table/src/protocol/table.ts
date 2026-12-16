@@ -85,6 +85,8 @@ export type PlayerIntent =
   | { kind: "roll"; playerId: string; requestId?: string; sides: number; rolls: number[]; modifier: number }
   | { kind: "ready"; playerId: string };
 
+/** Only this participant may publish table events; players publish intents. */
+export const DM_IDENTITY = "dm";
 export const TABLE_TOPIC = "astarion.table";
 export const INTENT_TOPIC = "astarion.intent";
 

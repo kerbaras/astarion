@@ -1,6 +1,6 @@
 import { Room, RoomEvent, Track } from "livekit-client";
 import type { Participant, RemoteTrack } from "livekit-client";
-import { INTENT_TOPIC, TABLE_TOPIC, isTableEvent } from "../protocol/table";
+import { INTENT_TOPIC, DM_IDENTITY, TABLE_TOPIC, isTableEvent } from "../protocol/table";
 import type { PlayerIntent } from "../protocol/table";
 import type { SourceListener, TableSource, VoiceChannel } from "./source";
 
@@ -29,8 +29,8 @@ export class LiveKitSource implements TableSource, VoiceChannel {
     listener.status("connecting");
     const room = this.#room;
     room
-      .on(RoomEvent.DataReceived, (payload, _participant, _kind, topic) => {
-        if (topic !== TABLE_TOPIC) return;
+      .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+        if (topic !== TABLE_TOPIC || participant?.identity !== DM_IDENTITY) return;
         try {
           const event: unknown = JSON.parse(this.#decoder.decode(payload));
           if (isTableEvent(event)) listener.event(event);

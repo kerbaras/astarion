@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { AccessToken } from "livekit-server-sdk";
+import { DM_IDENTITY } from "../src/protocol/table.ts";
 
 const root = resolve(import.meta.dirname, "../dist");
 const port = Number(process.env.PORT ?? 4173);
@@ -52,6 +53,10 @@ async function token(request: IncomingMessage, response: ServerResponse) {
   const body = (await readJson(request)) as { identity?: unknown; name?: unknown };
   if (typeof body.identity !== "string" || !identityPattern.test(body.identity)) {
     response.writeHead(400).end("Invalid identity");
+    return;
+  }
+  if (body.identity === DM_IDENTITY) {
+    response.writeHead(403).end("Reserved identity");
     return;
   }
   const name = typeof body.name === "string" ? body.name.slice(0, 64) : body.identity;
