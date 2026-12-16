@@ -491,11 +491,16 @@ export class MultiplayerGame {
     return { phase: this.#phase };
   }
 
+  #publicRollResults(events: readonly CanonEvent[], afterRoll: number, view: TableView,
+    knowledge?: ReturnType<typeof tableKnowledge>) {
+    const rolls = tableRollResults(events, afterRoll, this.id, view, knowledge?.npcNameForText);
+    return knowledge ? rolls.map((line) => ({ ...line, text: knowledge.visibleText(line.text) })) : rolls;
+  }
+
   #pollState(cursor: number, afterRoll: number, afterAction: number, state: ReturnType<typeof replay>,
     view: TableView, events: ReturnType<SqliteCanonLog["read"]>, playerId?: string) {
     const now = Date.now();
     const knowledge = state.sceneWorld && afterRoll < (events.at(-1)?.seq ?? 0) ? tableKnowledge(state, this.id) : undefined;
-    const rolls = tableRollResults(events, afterRoll, this.id, view, knowledge?.npcNameForText);
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
       eligible: this.#phase === "waiting" ? this.#journal?.eligible ?? this.#eligible(view) : [],
@@ -510,7 +515,7 @@ export class MultiplayerGame {
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0,
-      rollResults: knowledge ? rolls.map((line) => ({ ...line, text: knowledge.visibleText(line.text) })) : rolls,
+      rollResults: this.#publicRollResults(events, afterRoll, view, knowledge),
     };
   }
 
@@ -1148,7 +1153,7 @@ export class MultiplayerGame {
           enteredAt,
           narration: this.#entries.map((entry) => ({ ...entry, seq: entry.compactionSeq ?? entry.seq })),
           players: this.#actions,
-          rolls: tableRollResults(events, enteredAt - 1, this.id, table),
+          rolls: this.#publicRollResults(events, enteredAt - 1, table, knowledge),
           names: new Map(table.party.map(({ id, name }) => [id, name])),
         }, withheld, through);
         const text = await compactScene(this.#model, previous?.text, visible, withheld);
@@ -1182,7 +1187,7 @@ export class MultiplayerGame {
         enteredAt,
         narration: this.#entries,
         players: this.#actions,
-        rolls: tableRollResults(events, enteredAt - 1, this.id, table),
+        rolls: this.#publicRollResults(events, enteredAt - 1, table, tableKnowledge(state, this.id)),
         names: new Map(table.party.map(({ id, name }) => [id, name])),
         ...(summary && summary.through === visits?.at(-2)?.exited?.seq && { publishedSummary: summary.text }),
       },

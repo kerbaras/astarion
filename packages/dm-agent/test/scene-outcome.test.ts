@@ -398,7 +398,7 @@ test("hosted scene compaction runs in the background, persists across resume and
   routes.push({ id: "valley_path", from: outlet.id, to: "valley", method: "travel", requires: [] });
   const summary = "Ana revisó la reja; el grupo quiso cruzar a la sala de cadenas para buscar una salida.";
   const compactions: { previous: string; messages: { speaker: string; text: string }[]; rolls: string[] }[] = [];
-  const contexts: { previousScenesSummary: unknown }[] = [];
+  const contexts: { previousScenesSummary: unknown; currentSceneRolls: string[] }[] = [];
   let finishFirst!: (text: string) => void;
   const firstResult = new Promise<string>((resolve) => { finishFirst = resolve; });
   const model: DmModel = {
@@ -439,6 +439,18 @@ test("hosted scene compaction runs in the background, persists across resume and
   t.after(async () => { finishFirst(summary); await game.close(); });
   const ana = game.join("Ana", "guerrero");
   const bea = game.join("Bea", "sanador");
+  const canon = new SqliteCanonLog(path, d20Ruleset);
+  try {
+    canon.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+      { id: ana.playerId, isPlayer: true, agi: 1 },
+      { id: "guard", isPlayer: false, agi: 1, monster: createMonster("E", { id: "guard", name: "Sereno" }) },
+    ] } }, { sessionId: game.id, actor: "dm" });
+  } finally {
+    canon.close();
+  }
+  const publicInitiative = game.playerState(0, 0, 0, ana.token).rollResults
+    .find(({ text }) => /Iniciativa · centinela:/i.test(text));
+  assert.ok(publicInitiative);
   const beat = async (turn: number, first: string, second: string) => {
     game.submit(ana.token, turn, first);
     game.submit(bea.token, turn, second);
@@ -452,6 +464,10 @@ test("hosted scene compaction runs in the background, persists across resume and
   assert.equal(arrived.sceneId, "inside");
   assert.equal(compactions.length, 1);
   assert.equal(compactions[0].previous, "");
+  assert.deepEqual({
+    narrator: contexts[0].currentSceneRolls.includes(publicInitiative.text),
+    compaction: compactions[0].rolls.includes(publicInitiative.text),
+  }, { narrator: true, compaction: true }, "both prompts include the table's initiative label");
   const compactionInput = JSON.stringify(compactions[0]);
   assert.match(compactionInput, /para buscar una salida/);
   assert.match(compactionInput, /Ana · Prueba de PER/);
