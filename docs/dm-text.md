@@ -11,6 +11,9 @@ pnpm dm replay --log partida.sqlite
 `play`, `serve` y `host` usan por defecto Sol (`openai/gpt-6.1-sol`, razonamiento
 `medium`, con `OPENROUTER_API_KEY`) como director y Terra (`gpt-6.1-terra`,
 razonamiento `low`, con `OPENAI_API_KEY`) como narrador sin herramientas.
+Para fijar un proveedor específico en OpenRouter sin fallback (por ejemplo
+`openai/ultrafast`), usá `--openrouter-provider <ruta>` o
+`ASTARION_OPENROUTER_PROVIDER`.
 Para jugar con Gemini 3.1 Flash-Lite en ambos roles, usá `--provider gemini`
 y `GEMINI_API_KEY`. Si indicás `--provider` o `--model`, el narrador usa el
 mismo modelo que el director salvo que indiques `--narrator-model` o

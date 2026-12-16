@@ -41,5 +41,16 @@ test("OpenRouter sends reasoning effort and preserves tool reply history", async
   const body = JSON.parse(String(init?.body));
   assert.equal(body.model, "openai/gpt-6.1-sol");
   assert.equal(body.reasoning_effort, "medium");
+  assert.equal(body.provider, undefined);
   assert.deepEqual(body.messages.slice(1), [providerReply, { role: "tool", tool_call_id: "call_1", content: '{"ok":true}' }]);
+});
+
+test("OpenRouter pins a specific provider route without fallbacks when requested", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ message: { content: "hola" } }] }));
+  const model = openrouter("test", "openai/gpt-6.1-sol", "medium", "openai/ultrafast");
+  const reply = await model.generate("DM", [{ role: "user", text: "Miro." }], []);
+  assert.equal(reply.text, "hola");
+  const [, init] = fetchMock.mock.calls[0].arguments as Parameters<typeof fetch>;
+  const body = JSON.parse(String(init?.body));
+  assert.deepEqual(body.provider, { only: ["openai/ultrafast"], allow_fallbacks: false });
 });

@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const mockFetch = `data:text/javascript,${encodeURIComponent(`
   globalThis.fetch = async (url, init) => {
-    const { model, reasoning_effort, tools } = JSON.parse(init.body);
-    console.log("[modelo]", new URL(url).hostname, model ?? new URL(url).pathname, reasoning_effort, Boolean(tools));
+    const { model, reasoning_effort, tools, provider } = JSON.parse(init.body);
+    console.log("[modelo]", new URL(url).hostname, model ?? new URL(url).pathname, reasoning_effort, Boolean(tools), ...(provider ? [JSON.stringify(provider)] : []));
     const text = "el viento mueve el polvo del camino.";
     return Response.json(model ? { choices: [{ message: { content: text } }] }
       : { candidates: [{ content: { role: "model", parts: [{ text }] } }] });
@@ -56,4 +56,28 @@ test("play displays a manual check once its dice and outcome are recorded, witho
   assert.equal(rolls.length, 1, play.stdout);
   assert.match(rolls[0], /^\[tirada\] Ana · Prueba de Supervivencia: 1d20: 20.* \(20 natural\) vs CD 12 → éxito$/);
   assert.ok(play.stdout.indexOf(rolls[0]) > play.stdout.indexOf("Ana> /tirar 20"));
+});
+
+test("--openrouter-provider pins the OpenRouter route and rejects non-OpenRouter providers", () => {
+  const play = spawnSync(process.execPath, [
+    "--import", mockFetch, cli, "play", "--log", ":memory:",
+    "--openrouter-provider", "openai/ultrafast",
+    "--narrator-provider", "openai", "--narrator-model", "gpt-6.1-terra", "--narrator-reasoning-effort", "medium",
+  ], {
+    env: { OPENROUTER_API_KEY: "test", OPENAI_API_KEY: "test" },
+    encoding: "utf8", input: "Miro alrededor.\n/salir\n", timeout: 5000,
+  });
+  assert.equal(play.status, 0, play.stderr);
+  assert.match(play.stdout, /^\[modelo\] openrouter\.ai openai\/gpt-6\.1-sol medium true \{"only":\["openai\/ultrafast"\],"allow_fallbacks":false\}$/m);
+  assert.match(play.stdout, /^\[modelo\] api\.openai\.com gpt-6\.1-terra medium false$/m);
+
+  const rejected = spawnSync(process.execPath, [
+    "--import", mockFetch, cli, "play", "--log", ":memory:",
+    "--provider", "gemini", "--openrouter-provider", "openai/ultrafast",
+  ], {
+    env: { GEMINI_API_KEY: "test" },
+    encoding: "utf8", input: "/salir\n", timeout: 5000,
+  });
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /--openrouter-provider solo aplica a openrouter/);
 });
