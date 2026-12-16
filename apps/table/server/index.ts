@@ -68,7 +68,14 @@ async function token(request: IncomingMessage, response: ServerResponse) {
 }
 
 function serveStatic(pathname: string, response: ServerResponse) {
-  const candidate = normalize(join(root, decodeURIComponent(pathname)));
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    response.writeHead(400).end("Bad path");
+    return;
+  }
+  const candidate = normalize(join(root, decoded));
   const file = candidate.startsWith(root + sep) && existsSync(candidate) && statSync(candidate).isFile()
     ? candidate
     : join(root, "index.html");
