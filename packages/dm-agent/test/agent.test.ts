@@ -2101,6 +2101,19 @@ test("chronological opening fallback still reports a refused maneuver when it dr
   assert.match(narration, /Beto no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u);
 });
 
+test("an opening refusal is still reported when only atmosphere survives the recap", async () => {
+  using log = guerrerosAtTheQueen();
+  const brain = new Script([refusedOpening, say("")]);
+  const narrator = new Script([say("[[tomas]] no logra encender las raíces húmedas. [[beto]] se mantiene alerta. el aire huele a musgo.")]);
+  const results: [string, boolean][] = [];
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn(facingTheQueen, (tool, result) => results.push([tool.name, result.ok]));
+
+  assert.deepEqual(results, [["start_combat", true], ["improvise", false], ["next_turn", true]]);
+  assert.match(narration, /^El aire huele a musgo\. Tomás no logra llevar a cabo la maniobra\. El enfrentamiento estalla:/u);
+  assert.equal(narration.match(/no logra/gu)?.length, 1);
+});
+
 test("a refused opening improvisation has an in-story fallback when the draft echoes boilerplate", async () => {
   using log = guerrerosAtTheQueen();
   const echo = say("maniobra de [[tomas]]: no encontrás una oportunidad para esa maniobra. podés intentar otra táctica. [[beto]] se mantiene alerta.");

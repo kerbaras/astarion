@@ -696,7 +696,7 @@ export class DmAgent {
         keptDraft: Boolean(narration),
       };
     };
-    const completeTurn = (narration: string, checked?: CheckedNarration) => {
+    const completeTurn = (narration: string, checked?: CheckedNarration, strictRecap = false) => {
       const { removed, covered, departed } = checked ?? {};
       if (removed) onNarrationRepair?.(removed);
       const combatNarration = narratesCombat();
@@ -716,7 +716,8 @@ export class DmAgent {
           if (combatNarration || travel || recoveryBeforeInitiative) lines[record] = text;
         }
         const { lines: recap, keptDraft } = orderedRecap(lines, narration, covered, arrivals);
-        const refusals = !keptDraft ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
+        const refusals = strictRecap || !keptDraft
+          ? [...openingRefusals].map((id) => `${nameOf(id)} no logra llevar a cabo la maniobra.`) : [];
         narration = [...(combatNarration ? turnStartLines : []), ...recap, ...refusals, obstacle].filter(Boolean).join(" ")
           || (combatNarration ? "No se resolvió ninguna maniobra." : "");
       }
@@ -839,7 +840,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
         if (reply.calls?.length) continue;
         const checked = checkNarration(combatNarratorProse(reply.text ?? "", Boolean(addressedHeroId)), true);
         if (checked.text !== undefined || checked.removed) {
-          return completeTurn([fallback, checked.text].filter(Boolean).join(" "), checked);
+          return completeTurn([fallback, checked.text].filter(Boolean).join(" "), checked, true);
         }
       }
       return completeTurn(fallback);
