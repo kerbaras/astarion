@@ -1127,33 +1127,11 @@ export class MultiplayerGame {
     if (journal.suspendedRollId && journal.plan) {
       const pending = state.rolls.get(journal.suspendedRollId);
       const reply = pending ? journal.inputs.find(([playerId]) => playerId === pending.request.roller)?.[1] : undefined;
-      if (pending && (pending.status === "cancelled" || (pending.status === "pending" && reply === undefined))) {
-        if (pending.status === "pending") {
-          const rollId = journal.suspendedRollId;
-          this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
-          this.#save(undefined, (record) => record({ type: "cancel_roll", rollId }, this.#context));
-        }
-        const afterCancel = replay(this.#store.read());
-        const results = (journal.planResults ?? []).filter((r) => r.status === "applied");
-        const appliedActors = new Set(results.map((r) => r.actor));
-        const openActions = [...afterCancel.party.keys()].flatMap((playerId) => {
-          const open = openAction(afterCancel, playerId);
-          return open ? [{ actionId: open.actionId, playerId }] : [];
-        });
-        this.#settle(
-          openActions.filter(({ playerId }) => appliedActors.has(playerId) && playerId !== pending.request.roller),
-          (actionId) => ({ type: "resolve_action", actionId }),
-        );
-        this.#settle(
-          openActions.filter(({ playerId }) => !appliedActors.has(playerId) || playerId === pending.request.roller),
-          (actionId) => ({ type: "reject_action", actionId, reason: "roll_cancelled" }),
-        );
-        if (results.length) await this.#narrateOutcome({ plan: journal.plan, results, committedSeqs: results.flatMap((r) => r.eventSeqs) });
-        journal.suspendedRollId = undefined;
-        return "done";
-      } else if (!pending || (pending.status !== "pending" && pending.status !== "answered")) {
+      if (!pending || pending.status === "consumed") {
         journal.suspendedRollId = undefined;
       } else {
+        const expired = pending.status === "pending" && reply === undefined;
+        if (expired) this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
         let parsedAnswer: ReturnType<typeof parseRollAnswer> | undefined;
         if (pending.status === "pending" && reply !== undefined) {
           const rawAnswer = reply.replace(/^\/tirar\s*/i, "").trim();
@@ -1164,6 +1142,7 @@ export class MultiplayerGame {
         }
         const execution = this.#executePlan(journal, journal.plan, {
           rollId: journal.suspendedRollId,
+          ...((expired || pending.status === "cancelled") && { cancel: true }),
           ...(parsedAnswer !== undefined && !("problem" in parsedAnswer) && { answer: parsedAnswer.answer }),
         });
         journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
@@ -1310,9 +1289,17 @@ export class MultiplayerGame {
    * Commits the plan's effects together with their results, so a turn resumed after a crash reuses those results
    * instead of judging the same intents again against the canon they already changed.
    */
-  #executePlan(journal: Journal, plan: TurnPlan, resumedRoll?: { rollId: string; answer?: RollAnswer }): PlanExecutionResult {
+  #executePlan(journal: Journal, plan: TurnPlan, resumedRoll?: { rollId: string; answer?: RollAnswer; cancel?: true }): PlanExecutionResult {
     let execution!: PlanExecutionResult;
     this.#save(undefined, (record) => {
+      if (resumedRoll?.cancel) {
+        const { rollId } = resumedRoll;
+        const state = replay(this.#store.read());
+        const roll = state.rolls.get(rollId);
+        if (roll?.status === "pending") record({ type: "cancel_roll", rollId }, this.#context);
+        const action = roll && openAction(state, roll.request.roller);
+        if (action) record({ type: "reject_action", actionId: action.actionId, reason: "roll_cancelled" }, this.#context);
+      }
       execution = executeTurnPlan(plan, { read: () => this.#store.read(), record,
         committedCommand: (sessionId, id) => this.#store.committedCommand(sessionId, id),
       }, this.#context, {
