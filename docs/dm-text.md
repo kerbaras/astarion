@@ -136,6 +136,30 @@ Al terminar, cerrá el túnel y el host con Ctrl+C. Mantené privados
 No publiques el puerto local directamente ni expongas `pnpm dm serve` por
 ngrok: ese modo conserva la API de playtest sin contraseña de jugador.
 
+### Docker Compose con Langfuse
+
+Con Docker y Compose v2.20 o posterior, copiá `.env.example` a `.env` con
+`cp .env.example .env` y restringí sus permisos con `chmod 600 .env`.
+Completá las claves de modelo, la contraseña del juego y la configuración de
+Langfuse. Generá cada secreto con una ejecución distinta de
+`openssl rand -hex 32`; para las dos claves del proyecto anteponé `pk-lf-`
+y `sk-lf-` respectivamente. Elegí un email y una contraseña para acceder a
+Langfuse. El primer arranque crea ese usuario, la organización, el proyecto y
+las claves sin pasos manuales en la interfaz.
+
+```sh
+docker compose up --build -d
+docker compose logs game
+```
+
+Usá la invitación impresa igual que arriba (`ngrok http 8787` apunta solo al
+juego; no abras un túnel para Langfuse). Después de jugar un turno, entrá a
+[Langfuse](http://127.0.0.1:3000) con tu usuario y abrí **Tracing** en
+**Astarion Demo**: ahí aparecen las generaciones y las herramientas de cada
+turno. Los prompts y las acciones se guardan en esa instancia privada.
+`docker compose down` detiene todo sin borrar el canon, el JSONL ni las
+trazas. No uses `down -v` si querés conservarlos.
+
 ## Playtest multijugador por HTTP
 
 ```sh
