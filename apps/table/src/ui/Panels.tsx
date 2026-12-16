@@ -184,7 +184,7 @@ export function PackPanel({ sheet, onInfo, onRoll, onUse }: { sheet: Sheet } & A
                   <span>{attack ? `Ataque ${signed(attack.hit)} · Daño ${attack.damage}` : item.detail}</span>
                 </span>
                 {attack && (
-                  <button type="button" className="use" onClick={() => onRoll({ label: `Ataque con ${item.name}`, stat: attack.stat, rank: true })}>
+                  <button type="button" className="use" onClick={() => onUse(`Ataco con ${item.name} `)}>
                     Atacar
                   </button>
                 )}
