@@ -5,13 +5,14 @@ import type { useVoice } from "../hooks/useVoice";
 
 type Props = {
   name: string;
+  text: string;
+  onText: (text: string) => void;
   voice: ReturnType<typeof useVoice>;
   disabled: boolean;
   onSend: (text: string) => Promise<void>;
 };
 
-export function Composer({ name, voice, disabled, onSend }: Props) {
-  const [text, setText] = useState("");
+export function Composer({ name, text, onText, voice, disabled, onSend }: Props) {
   const [sending, setSending] = useState(false);
 
   const submit = async (event: FormEvent) => {
@@ -21,7 +22,7 @@ export function Composer({ name, voice, disabled, onSend }: Props) {
     setSending(true);
     try {
       await onSend(action);
-      setText("");
+      onText("");
     } finally {
       setSending(false);
     }
@@ -42,7 +43,7 @@ export function Composer({ name, voice, disabled, onSend }: Props) {
       </button>
       <input
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => onText(event.target.value)}
         placeholder={`¿Qué hace ${name}?`}
         aria-label="Tu acción"
         maxLength={1000}

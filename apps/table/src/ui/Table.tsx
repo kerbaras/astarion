@@ -31,6 +31,7 @@ export function Table({ seat, source, onLeave }: Props) {
   const { state, connection, send } = useTable(source);
   const voice = useVoice(source.voice);
   const [tab, setTab] = useState<Tab>("mesa");
+  const [draft, setDraft] = useState("");
   const [dice, setDice] = useState(false);
   const [viewing, setViewing] = useState<Handout | null>(null);
   const [toast, setToast] = useState<Handout | null>(null);
@@ -90,6 +91,8 @@ export function Table({ seat, source, onLeave }: Props) {
       {tab === "mesa" && (
         <Composer
           name={seat.name}
+          text={draft}
+          onText={setDraft}
           voice={voice}
           disabled={connection.status === "connecting" || connection.status === "error"}
           onSend={(text) => send({ kind: "action", playerId: seat.id, text })}
