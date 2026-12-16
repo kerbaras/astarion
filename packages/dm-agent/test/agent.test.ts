@@ -1925,6 +1925,78 @@ test("a monster's recorded movement uses natural Spanish without a zone ID", asy
   assert.doesNotMatch(narration, /se mueve a cerca|cuerpo_a_cuerpo/i);
 });
 
+test("combat-chaotic-vs-coward T14–15: the Queen must engage Santi or Mili before striking them in melee", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 44, undefined, false, undefined, "Santi");
+  const santi = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...santi, hp: 60, maxHp: 60 } }, context);
+  log.record({
+    type: "set_sheet", playerId: "mili", sheet: { ...santi, id: "mili", name: "Mili" },
+  }, context);
+  log.record({ type: "join_combat", id: "mili", initiative: -2 }, context);
+  const brain = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("act", { actorId: "queen", abilityId: "atacar", targetId: "ana" }),
+    call("improvise", {
+      actorId: "queen", targetId: "mili", id: "golpe_de_baston", name: "Golpe de bastón",
+      target: "enemy", range: "cerca", roll: "attack", damage: "leve",
+    }),
+    say("la reina se acerca a mili."),
+  ]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const narrator = new Script([say("[[queen]] se acerca a [[mili]].")]);
+  Object.assign(brain, { narrator });
+  const results: [string, boolean][] = [];
+  const narration = await dm.turn({ playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno." },
+    (tool, result) => results.push([tool.name, result.ok]));
+  assert.deepEqual(results, [
+    ["attack", false], ["improvise", false], ["combat_move", true],
+    ["attack", true], ["attack", true], ["attack", true], ["next_turn", true],
+  ]);
+  const retry = brain.prompts.at(-1)?.messages.find((message) =>
+    message.role === "tool" && message.call.name === "improvise");
+  assert.ok(retry?.role === "tool" && "error" in retry.result && typeof retry.result.error === "string");
+  assert.match(retry.result.error, /combat_move.*ranged: true/u);
+  assert.doesNotMatch(JSON.stringify(narrator.prompts[0].messages), /combat_move|ranged: true/u);
+  const { combat, party } = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.deepEqual(combat.engagements, [["queen", "ana"]]);
+  assert.equal(combat.monsters[0].zone, "cuerpo_a_cuerpo");
+  assert.deepEqual(party.map(({ zone }) => zone), ["cerca", "cerca"]);
+  assert.equal(party.find(({ id }) => id === "mili")?.hp, santi.hp);
+  assert.match(narration, /Reina Druida se traba en combate con Santi\./u);
+  assert.doesNotMatch(narration, /Mili/u);
+});
+
+test("combat-chaotic-vs-coward T20: approaching Mili does not undo melee with Beto and Santi", async () => {
+  using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo", 44, undefined, false, undefined, "Santi");
+  const santi = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
+  log.record({ type: "set_sheet", playerId: "ana", sheet: { ...santi, hp: 60, maxHp: 60 } }, context);
+  for (const [id, name, zone, initiative] of [
+    ["beto", "Beto", "cuerpo_a_cuerpo", -2], ["mili", "Mili", "lejos", -3],
+  ] as const) {
+    log.record({ type: "set_sheet", playerId: id, sheet: { ...santi, id, name, zone, hp: 60, maxHp: 60 } }, context);
+    log.record({ type: "join_combat", id, initiative }, context);
+  }
+  const brain = new Script([
+    call("next_turn", {}), say("sigue el combate."),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "mili" }),
+    say("la reina se acerca, pero todavía no llega a trabarse en combate."),
+  ]);
+  const dm = new DmAgent(brain, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  const narrator = new Script([say("[[queen]] se acerca, pero todavía no llega a trabarse en combate.")]);
+  Object.assign(brain, { narrator });
+  const narration = await dm.turn({ playerId: "queen", mode: "combate", autoAdvanceCombat: true, text: "Dirigí el turno." });
+  assert.match(narration, /Reina Druida se acerca a Mili, pero aún no queda a su alcance\./u);
+  assert.match(narration, /Reina Druida ataca a Santi/u);
+  assert.match(narration, /Reina Druida ataca a Beto/u);
+  assert.doesNotMatch(narration, /ataca a Mili|todavía no llega a trabarse en combate/u);
+  const message = narrator.prompts[0].messages[0];
+  assert.equal(message.role, "user");
+  assert.deepEqual(JSON.parse(message.text).meleeOpponents, ["ana", "beto"]);
+  assert.equal(JSON.parse(message.text).deferredEngagementTarget, "mili");
+});
+
 test("seed 44 T12 narrates both the Queen's retreat and Zarzas mágicas hitting Lena", async () => {
   using log = queenAtRange("cerca", "cerca", 44);
   const hero = characterSheetSchema.parse(log.project().party.get("ana")?.sheet);
@@ -1935,7 +2007,7 @@ test("seed 44 T12 narrates both the Queen's retreat and Zarzas mágicas hitting 
     call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
     call("improvise", {
       actorId: "queen", targetId: hero.id, id: "zarzas_magicas", name: "Zarzas mágicas",
-      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+      target: "enemy", range: "lejos", ranged: true, roll: "attack", damage: "leve",
     }),
     say("la reina se aleja."),
   ]), log, d20Campaign, context, d20Ruleset);
@@ -2057,7 +2129,7 @@ test("the combat narrator sees the Queen's settled retreat and improvised attack
     call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
     call("improvise", {
       actorId: "queen", targetId: hero.id, id: "zarzas_magicas", name: "Zarzas mágicas",
-      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+      target: "enemy", range: "lejos", ranged: true, roll: "attack", damage: "leve",
     }),
     say("borrador secreto de la reina."),
   ]);
@@ -2110,7 +2182,7 @@ test("a monster recap falls back to chronological records when covered actions s
     call("combat_move", { actorId: "queen", action: "step", targetZone: "lejos" }),
     call("improvise", {
       actorId: "queen", targetId: "ana", id: "zarzas_magicas", name: "Zarzas mágicas",
-      target: "enemy", range: "lejos", roll: "attack", damage: "leve",
+      target: "enemy", range: "lejos", ranged: true, roll: "attack", damage: "leve",
     }),
     call("dodge", { actorId: "queen" }),
     say("la reina se prepara."),

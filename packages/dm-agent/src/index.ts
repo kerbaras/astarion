@@ -9,7 +9,7 @@ import type { CombatNarrationContext } from "./combat-guard.js";
 import { explicitFlight, explicitRetreat, proposedManeuver, requestedCombatZone } from "./combat-intent.js";
 import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
-import { builtinActionTools, combatTools, consumesCombatAction, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
+import { builtinActionTools, combatTools, consumesCombatAction, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, monsterMeleeRangeError, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
 import { explorationContext } from "./exploration.js";
 import { guardNarration, leavesCheckUnresolved, repeatsPreviousNarration } from "./guard.js";
@@ -52,7 +52,7 @@ const combatInstructions = `En combate respetá currentActor, actionsRemaining y
 Fuera de una ronda compartida, iniciá combate con start_combat antes de atacar.
 No anuncies el inicio del combate ni la iniciativa antes de que el motor confirme el enfrentamiento.
 Si el jugador pide descansar fuera de combate, usá rest. Proponé un descanso largo solo en un lugar seguro.
-Si le toca a un monstruo, dirigí su turno con combat_move y act con atacar. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente.
+Si le toca a un monstruo, dirigí su turno con combat_move y act con atacar. Si specialReady es verdadero, el primer ataque válido ejecuta el especial pendiente. No uses range ni ranged para extender el alcance de golpes cuerpo a cuerpo; reservá ranged para ataques que realmente usen un medio a distancia.
 Si le toca al jugador, resolvé únicamente la acción que pide y avanzá cuando termine. Si está caído, no puede actuar.
 En combate cada héroe tiene un movimiento y una acción por turno. Si el jugador combina moverse con más de una acción en el mismo turno, resolvé el movimiento si corresponde y ejecutá la acción declarada que sea legal y esté al alcance desde la posición resultante (revisá el alcance en abilities y priorizá act antes que improvise); no quemes el turno con una acción fuera de alcance ni fusiones dos acciones en una improvisación.
 Usá act solo si una habilidad de abilities ejecuta la maniobra declarada con el mismo medio y objetivo. Si no hay una que encaje, usá improvise: mantené la maniobra y su objetivo, elegí la tirada y los efectos disponibles más fieles, y dejá los números al motor. Por ejemplo, arrojar ceniza para cegar a una rival es una improvisación contra esa rival, no un ataque de arma ni una curación. Si la maniobra se va a repetir, registrala con register_ability.
@@ -295,7 +295,8 @@ function toldRefusal(obstacle: string, addressed: boolean) {
   return addressed ? "No lográs llevar a cabo la maniobra." : "La maniobra no llega a concretarse.";
 }
 
-function improviseRetry(args: unknown, error: string) {
+function improviseRetry(args: unknown, error: string, managedMonster: boolean) {
+  if (managedMonster && error === monsterMeleeRangeError) return error;
   const parsed = combatTools.improvise.schema.safeParse(args);
   if (!parsed.success) {
     const fields = parsed.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ");
@@ -703,7 +704,10 @@ export class DmAgent {
         || Boolean(addressed && /[¿?]/u.test(addressed.text) && !records.length && !unresolvedManeuvers.size));
     const recapsOpeningRefusals = () => openingRefusals.size > 0 && answersCombatQuestion();
     const reportResult: Trace = (call, result) => {
-      if (managedMonster && call.name === "attack") monsterAttackAttempted = true;
+      if (managedMonster && (call.name === "attack"
+        || (call.name === "improvise" && combatTools.improvise.schema.safeParse(call.args).data?.roll === "attack"))) {
+        monsterAttackAttempted = true;
+      }
       if (call.name === "look_up" && result.ok) lookedUpCanon = true;
       if (result.ok && result.event?.type === "rule_resolved") {
         const outcome = result.event.payload.outcome as D20Outcome;
@@ -952,6 +956,9 @@ export class DmAgent {
           })),
           ...combat.monsters.map(({ id, name, hp, zone, defeated }) => ({ id, name, hp, zone, dead: defeated })),
         ],
+        engagements: combat.engagements,
+        deferredEngagementTarget: combat.deferredEngagementTarget,
+        ...(managedMonster && { meleeOpponents: monsterTargets().inReach.map(({ id }) => id) }),
         entities: Object.fromEntries([...relevant].flatMap((id) => {
           const entity = id && references.get(id);
           return entity ? [[entity.id, { name: entity.name, gender: entity.gender, alive: entity.alive }]] : [];
@@ -965,6 +972,7 @@ export class DmAgent {
       const tone = `Narrá en español rioplatense, con voseo si te dirigís a un héroe. Tono: ${JSON.stringify(this.campaign.toneNotes)}. Evitá: ${JSON.stringify(this.campaign.contentToAvoid)}.
 Usá frases breves en minúsculas. Escribí nombres propios solo como [[id]]; no inventes referencias. ${addressedHeroId ? "Dirigite solo al héroe del turno." : "Narrá únicamente en tercera persona."}
 La mesa ya cuenta los resultados confirmados, en orden. Aportá ambiente sensorial sin repetir acciones ni efectos de combate, ni agregar otros nuevos.
+No inventes acercamientos ni cambios de contacto. Un objetivo con contacto diferido puede seguir fuera de alcance aunque el monstruo ya esté cuerpo a cuerpo con otros.
 recentAmbience es el ambiente que la mesa ya escuchó: no reuses sus olores, sabores, texturas, sonidos ni elementos; buscá otro sentido u otro detalle de la escena.
 Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativa y próximos ataques. Si no hay ambiente que aportar, devolvé texto vacío.`;
       let reused: string[] = [];
@@ -1327,7 +1335,7 @@ Omití cifras, cantidades de daño, vida restante y anuncios de turno, iniciativ
               : obstacle;
             const retry = result.error === intentMismatch
               ? `${intentMismatch} Conservá la maniobra y el objetivo declarados; si no hay una habilidad que encaje, usá improvise.`
-              : call.name === "improvise" ? improviseRetry(call.args, result.error) ?? midTurnObstacle : midTurnObstacle;
+              : call.name === "improvise" ? improviseRetry(call.args, result.error, Boolean(managedMonster)) ?? midTurnObstacle : midTurnObstacle;
             messages.push({ role: "tool", call: proposed, result: { ok: false, error: retry } });
           }
         }
