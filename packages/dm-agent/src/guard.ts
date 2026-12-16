@@ -59,6 +59,12 @@ export function repeatsPreviousNarration(text: string, previous?: string): boole
   return false;
 }
 
+const unresolvedResult = /\b(?:no|ni|sin)\b[^.!?;]{0,40}\bconfirmad[oa]s?\b|\bsin confirmar\b|\b(?:queda|sigue|esta)n?\s+pendientes?\b|\b(?:todavia|aun) no se sabe\b/u;
+
+export function leavesCheckUnresolved(text: string): boolean {
+  return unresolvedResult.test(normalizeProse(text));
+}
+
 function wrongJobPhrases(job: JobId, gender: Gender, definiteOnly: boolean): { phrases: string[]; expected: string } {
   const masc = `(?:${definiteOnly ? MASC_DEFINITE : MASC_ARTICLES})\\s+${JOB_LABELS[job].masculino}`;
   const fem = `(?:${definiteOnly ? FEM_DEFINITE : FEM_ARTICLES})\\s+${JOB_LABELS[job].femenino}`;

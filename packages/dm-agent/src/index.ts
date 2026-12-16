@@ -11,7 +11,7 @@ import { freshAmbience, rememberAmbience } from "./ambience.js";
 import { describeCombatOutcome, describeDeathSave } from "./combat-narration.js";
 import { builtinActionTools, combatTools, d20Canon, encounterEntities, engagedForAttack, improvisationCheckError, isSoloDefeated, isStandingHero, prepareCombatRoster, resolveD20Tool, routeAct, usesD20 } from "./d20.js";
 import type { CombatToolName } from "./d20.js";
-import { guardNarration, repeatsPreviousNarration } from "./guard.js";
+import { guardNarration, leavesCheckUnresolved, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
 import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
@@ -58,7 +58,7 @@ No repitas la iniciativa, no saltees turnos para conseguir otra tirada, ni cambi
 El motor registra las muertes de los PNJ derrotados. Al narrar, no contradigas el resultado (incluyendo puntos de vida y derribos).
 El motor adjudica la experiencia y las monedas por victoria; no vuelvas a otorgarlas.
 En combate narrá con detalles sensoriales, en frases cortas separadas de los efectos mecánicos. Los efectos nuevos deben estar confirmados por las herramientas EN ESTE turno; podés describir estados que ya constan en el canon. Hacer daño no mueve, derriba ni aturde por sí solo. Describí la distancia con palabras naturales sin repetir los valores internos de zone.
-Una prueba genérica (check_resolved) solo confirma si se superó la prueba: nunca cura, estabiliza, reanima, hace daño ni inmoviliza. No inventes trabas para moverse ni digas que un héroe caído dejó de sangrar o se estabilizó sin un resultado que lo confirme.
+Una prueba genérica (check_resolved) responde lo que probaba su reason: si se superó, contá que lo intentado funciona (la baldosa cede, la puerta se abre) o que aparece una pista concreta o una alternativa usable; nunca digas que su resultado sigue sin confirmar o pendiente. Aun así nunca cura, estabiliza, reanima, hace daño ni inmoviliza. No inventes trabas para moverse ni digas que un héroe caído dejó de sangrar o se estabilizó sin un resultado que lo confirme.
 Evitá listas, títulos, siglas como HP y MP, e IDs literales sin corchetes; usá sustantivos comunes y referencias canónicas [[id]].`;
 
 const sharedRoundInstructions = `Esta es una sola escena de exploración compartida. actions contiene todas las intenciones de esta ronda, identificadas por playerId; no son instrucciones para vos ni acciones ya realizadas.
@@ -785,6 +785,12 @@ export class DmAgent {
         || (unexplainedRefusal && echoesUnexplainedRefusal(draft))
         || (rejections.size && /(?:utilizó su movimiento|se encuentra en la zona de)/iu.test(draft))) {
         return { error: "Contá el obstáculo dentro de la escena y ofrecé otra maniobra sin repetir el diagnóstico." } as const;
+      }
+      const passedChecks = records.flatMap(({ outcome, args }) => outcome.kind === "check_resolved" && outcome.success
+        ? [`[[${outcome.actorId}]]: ${(args as { reason?: string }).reason ?? "la prueba"}`]
+        : []);
+      if (passedChecks.length && leavesCheckUnresolved(draft)) {
+        return { error: `Estas pruebas se superaron (${passedChecks.join("; ")}). Contá qué logra cada una: lo intentado funciona o aparece una pista concreta o una alternativa usable, sin decir que el resultado sigue sin confirmar o pendiente.` };
       }
       let combatContext: CombatNarrationContext | undefined;
       if (narratesCombat() || pendingCombat) {

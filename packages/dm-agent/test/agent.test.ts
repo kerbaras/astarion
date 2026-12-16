@@ -1448,9 +1448,9 @@ test("a recorded combat heal is narrated once, even when the model restates it",
   assert.equal(narration, "Usás una poción de vida. Tomás recupera 5 de vida. El vidrio tintinea contra su armadura.");
 });
 
-function guerrerosAtTheQueen(hpLost = 0) {
+function guerrerosAtTheQueen(hpLost = 0, seed = 44) {
   const log = disposableD20Log();
-  log.initialize(d20Campaign, 44, context);
+  log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   for (const [id, name] of [["tomas", "Tomás"], ["beto", "Beto"]] as const) {
     const created = d20Ruleset.resolve({
@@ -1465,6 +1465,26 @@ function guerrerosAtTheQueen(hpLost = 0) {
   }
   return log;
 }
+
+test("a successful check answers what it tested instead of leaving it unconfirmed", async () => {
+  using log = guerrerosAtTheQueen(0, 43);
+  const reason = "Presionar la baldosa del umbral para ver si cede o hace clic";
+  const model = new Script([
+    call("request_check", { playerId: "tomas", stat: "FUE", dc: 16, reason }),
+    say("[[tomas]] presiona la baldosa con el talón y presta atención. supera la prueba, pero todavía no está confirmado si cedió o hizo clic. la maniobra de [[beto]] queda pendiente de esa respuesta."),
+    say("la baldosa cede bajo el talón de [[tomas]] con un clic seco y la puerta se entreabre. [[beto]] apoya el hombro en la hoja."),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({ actions: [
+    { playerId: "tomas", text: "Presiono la baldosa con el talón a ver si cede o hace clic." },
+    { playerId: "beto", text: "Si la baldosa cede, empujo la puerta." },
+  ] });
+  const check = resolvedRule(log, "check");
+  assert.equal(check?.type, "rule_resolved");
+  assert.equal((check.payload.outcome as { success: boolean }).success, true);
+  assert.doesNotMatch(narration, /confirmad|pendiente/iu);
+  assert.match(narration, /La baldosa cede bajo el talón de Tomás con un clic seco/);
+  assert.match(JSON.stringify(model.prompts.at(-1)!.messages.at(-1)), new RegExp(reason));
+});
 
 test("a shared round announces a recorded heal before deferred initiative", async () => {
   using log = guerrerosAtTheQueen(5);
