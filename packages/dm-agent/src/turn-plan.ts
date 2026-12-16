@@ -193,6 +193,7 @@ export type IntentResult = {
   status: "applied" | "rejected" | "not_chosen" | "awaiting_roll";
   eventSeqs: number[];
   rollId?: string;
+  rollCancelled?: true;
   rejection?: IntentRejection;
   queryAnswer?: string;
   summary?: string;

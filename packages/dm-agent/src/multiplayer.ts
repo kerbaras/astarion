@@ -351,10 +351,10 @@ export class MultiplayerGame {
     });
   }
 
-  #settle(actions: readonly { actionId: string }[], command: (actionId: string) => Command) {
+  #settle(actions: readonly { actionId: string; playerId: string }[], command: (actionId: string, playerId: string) => Command) {
     if (actions.length) {
       this.#save(undefined, (record) => {
-        for (const { actionId } of actions) record(command(actionId), this.#context);
+        for (const { actionId, playerId } of actions) record(command(actionId, playerId), this.#context);
       });
     }
   }
@@ -914,13 +914,18 @@ export class MultiplayerGame {
       }
       if (this.#runtimeVersion === 2) {
         const afterState = replay(this.#store.read());
+        const results = journal.planResults ?? [];
+        const cancelled = new Set(results.filter(({ rollCancelled }) => rollCancelled).map(({ actor }) => actor));
+        const applied = new Set(results.filter(({ status }) => status === "applied").map(({ actor }) => actor));
         const toSettle = [...afterState.party.keys()].flatMap((playerId) => {
           const open = openAction(afterState, playerId);
           return open && !openRoll(afterState, playerId) ? [{ actionId: open.actionId, playerId }] : [];
         });
-        this.#settle(toSettle, (actionId) => journal.plannerFallback
-          ? { type: "reject_action", actionId, reason: "turn_advanced" }
-          : { type: "resolve_action", actionId });
+        this.#settle(toSettle, (actionId, playerId) => {
+          if (journal.plannerFallback) return { type: "reject_action", actionId, reason: "turn_advanced" };
+          if (cancelled.has(playerId) && !applied.has(playerId)) return { type: "reject_action", actionId, reason: "roll_cancelled" };
+          return { type: "resolve_action", actionId };
+        });
       }
       journal.stage = "committed";
       journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
@@ -1294,11 +1299,8 @@ export class MultiplayerGame {
     this.#save(undefined, (record) => {
       if (resumedRoll?.cancel) {
         const { rollId } = resumedRoll;
-        const state = replay(this.#store.read());
-        const roll = state.rolls.get(rollId);
+        const roll = replay(this.#store.read()).rolls.get(rollId);
         if (roll?.status === "pending") record({ type: "cancel_roll", rollId }, this.#context);
-        const action = roll && openAction(state, roll.request.roller);
-        if (action) record({ type: "reject_action", actionId: action.actionId, reason: "roll_cancelled" }, this.#context);
       }
       execution = executeTurnPlan(plan, { read: () => this.#store.read(), record,
         committedCommand: (sessionId, id) => this.#store.committedCommand(sessionId, id),

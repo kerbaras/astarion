@@ -349,6 +349,7 @@ export function executeTurnPlan(
       if (cancellation) waiting.eventSeqs.push(cancellation.seq);
       waiting.status = "rejected";
       waiting.rollId = undefined;
+      waiting.rollCancelled = true;
       waiting.spentAction = false;
       waiting.summary = undefined;
     } else if (waiting) {

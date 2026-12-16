@@ -1293,6 +1293,48 @@ test("a hosted runtime 2 roll timeout forfeits only that attempt and narrates th
   }
 });
 
+test("a hosted runtime 2 submission resolves when its fallback applies after its roll expires", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-timeout-fallback-"));
+  const path = join(dir, "game.sqlite");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "", calls: [] };
+      return {
+        text: "",
+        calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+          { id: "force", kind: "check", actor: "hero_1", span: "fuerzo la puerta", checkId: "force_door" },
+          { id: "light", kind: "interact", actor: "hero_1", span: "prendo el farol", featureId: "lantern",
+            transitionId: "light", fallbackFor: { intentId: "force" } },
+        ] } }],
+      };
+    },
+  };
+  const game = new MultiplayerGame(model, "timeout-fallback", path, () => {}, {
+    seed: 11, runtime: 2, size: 2, timeoutMs: 1_000, manualRolls: true, kitCampaign: sluiceKit(),
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const lena = game.join("Lena", "guerrero");
+  const tomas = game.join("Tomás", "sanador");
+  game.submit(lena.token, 1, "fuerzo la puerta; si no puedo, prendo el farol");
+  game.message(tomas.token, { kind: "ready", turn: 1, inputId: "ready" });
+  t.mock.timers.tick(250);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(game.state(0, 0, 0, null).pendingRolls[0]?.playerId, lena.playerId);
+
+  t.mock.timers.tick(1_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(game.state(0, 0, 0, null).turn, 2);
+  const canon = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+  t.after(() => canon.close());
+  const projection = replay(canon.read());
+  assert.equal(projection.sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  assert.equal(projection.actions.get(`turn-1-${lena.playerId}`)?.status, "resolved");
+});
+
 test("hosted runtime 2 server selector, queries, manual roll continuation across restart, and runtime-1 isolation", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-r2-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
