@@ -18,6 +18,7 @@ import { createGameServer } from "../src/serve.js";
 import { tableRollResults } from "../src/table-display.js";
 import {
   buildPlanContext,
+  pendingClarification,
   planTurn,
   TURN_PLAN_KINDS,
   turnPlanIntentSchema,
@@ -191,6 +192,42 @@ function setupStore(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, { ...ctx, actor: "setup" });
   return { store, ctx };
 }
+
+test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { id: "m1", seat: "ana", text: "Quiero entrar." },
+    { id: "m2", seat: "bea", text: "¿Por dónde?" },
+    { id: "m3", seat: "ana", text: "Por esa puerta." },
+  ];
+  const options = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs };
+  const wait = await planTurn({
+    async generate(_system, messages) {
+      assert.deepEqual(JSON.parse((messages[0] as { text: string }).text).inputs, inputs);
+      return { calls: [{ id: "wait", name: "submit_turn_plan", args: { decision: "wait", intents: [] } }] };
+    },
+  }, { ...options, mustAdvance: false });
+  assert.equal(wait.decision, "wait");
+  assert.deepEqual(wait.intents, []);
+  assert.equal(wait.consumedInputIds, undefined);
+
+  let attempts = 0;
+  const advance = await planTurn({
+    async generate(_system, messages) {
+      assert.equal(JSON.parse((messages[0] as { text: string }).text).mustAdvance, true);
+      return { calls: [{ id: "advance", name: "submit_turn_plan", args: {
+        decision: "advance", intents: [],
+        consumedInputIds: ++attempts === 1 ? ["not-received"] : ["m1", "m3"],
+        clarification: { seat: "ana", question: "¿Por cuál puerta?", readings: ["La de hierro", "La de madera"] },
+      } }] };
+    },
+  }, { ...options, mustAdvance: true });
+  assert.equal(attempts, 2);
+  assert.equal(advance.decision, "advance");
+  assert.deepEqual(advance.consumedInputIds, ["m1", "m3"]);
+  assert.equal(pendingClarification(advance)?.originalText, "Quiero entrar.\nPor esa puerta.");
+});
 
 test("closed catalog enforces exact 16 kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
