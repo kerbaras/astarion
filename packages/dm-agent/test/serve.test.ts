@@ -27,13 +27,13 @@ function tempGameDir() {
   return mkdtempSync(join(tmpdir(), "astarion-hosted-"));
 }
 
-async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: () => void, manualRolls = false,
+async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
   existingDir?: string, seed = 42, gamePassword?: string) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
   const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, audit: (event) => {
     audit.push(event);
-    auditWrite?.();
+    auditWrite?.(event);
   } });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   let closing: Promise<void> | undefined;
@@ -193,6 +193,103 @@ test("hosted canon replays from SQLite and the same players can continue after r
   await restarted.stop();
 });
 
+test("hosted turns persist stages and step receipts and replay a command ID after a crash", async (t) => {
+  let unblock!: () => void;
+  const blocked = new Promise<void>((resolve) => { unblock = resolve; });
+  let calls = 0;
+  const firstServer = await setup(t, { async generate() {
+    if (++calls === 1) {
+      return { calls: [{ id: "move", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+    }
+    await blocked;
+    return { text: "[[hero_1]] y [[hero_2]] llegan al calabozo." };
+  } }, 15_000);
+  const game = await firstServer.create(2);
+  const first = await game.join("Irma", "guerrero");
+  const second = await game.join("Amira", "mago");
+  const actionPath = `/games/${game.gameId}/actions`;
+  const input = { turn: 1, text: "Voy al calabozo.", commandId: "first-move" };
+  const crashDir = tempGameDir();
+  t.after(() => rmSync(crashDir, { recursive: true, force: true }));
+  const file = `${game.gameId}.sqlite`;
+  const snapshot = join(crashDir, file);
+  const db = new DatabaseSync(join(firstServer.dataDir, file), { readOnly: true });
+  const stage = (db: DatabaseSync) => db.prepare("SELECT stage FROM turn_journal WHERE turn = 1").get()?.stage;
+  let canonHead: number;
+  try {
+    await firstServer.request(actionPath, 202, input, first.token);
+    assert.equal(stage(db), "collected");
+    await game.act(1, "Voy con Irma.", second.token);
+    const resolving = await poll(() => game.state(), () => calls === 2);
+    canonHead = resolving.rollCursor;
+    assert.equal(stage(db), "planned");
+    assert.equal(db.prepare("SELECT event_seq FROM command_receipts WHERE step_id IS NOT NULL").get()?.event_seq, canonHead);
+    await backup(db, snapshot);
+  } finally {
+    db.close();
+    unblock();
+    await firstServer.stop();
+  }
+  let replayCalls = 0;
+  const restarted = await setup(t, { async generate() { replayCalls++; return { text: "No se debe narrar otra vez." }; } },
+    15_000, undefined, false, crashDir);
+  const path = `/games/${game.gameId}`;
+  const after = await poll(() => restarted.request(path, 200), ({ turn }) => turn === 2);
+  assert.equal(after.rollCursor, canonHead);
+  assert.equal(replayCalls, 0);
+  assert.equal(after.locationId, "southern_dungeon");
+  assert.deepEqual(await restarted.request(actionPath, 202, input, first.token), { accepted: true, turn: 1 });
+  await restarted.request(actionPath, 409, { ...input, text: "Espero." }, first.token);
+  assert.deepEqual(await restarted.request(path, 200), after);
+  const recovered = new DatabaseSync(snapshot, { readOnly: true });
+  t.after(() => recovered.close());
+  assert.equal(stage(recovered), "narrated");
+});
+
+test("restart publishes a committed recap at the same cursor without calling the model", async (t) => {
+  const crashDir = tempGameDir();
+  t.after(() => rmSync(crashDir, { recursive: true, force: true }));
+  let file = "";
+  let snapshotError: unknown;
+  const first = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } }, 15_000, (event) => {
+    if (event.event !== "turn_stage" || event.stage !== "committed") return;
+    const db = new DatabaseSync(join(first.dataDir, file));
+    try {
+      db.prepare("VACUUM INTO ?").run(join(crashDir, file));
+    } catch (error) {
+      snapshotError = error;
+    } finally {
+      db.close();
+    }
+  });
+  const game = await first.create(2);
+  file = `${game.gameId}.sqlite`;
+  const irma = await game.join("Irma", "guerrero");
+  const amira = await game.join("Amira", "mago");
+  const before = await game.state();
+  await game.act(1, "Escucho.", irma.token);
+  await game.act(1, "Espero.", amira.token);
+  const original = await poll(() => game.state(before.cursor), ({ turn }) => turn === 2);
+  await first.stop();
+  assert.equal(snapshotError, undefined);
+  const db = new DatabaseSync(join(crashDir, file), { readOnly: true });
+  try {
+    assert.equal(db.prepare("SELECT stage FROM turn_journal WHERE turn = 1").get()?.stage, "committed");
+  } finally {
+    db.close();
+  }
+  let calls = 0;
+  const restored = await setup(t, { async generate() { calls++; return { text: "No se debe repetir." }; } },
+    15_000, undefined, false, crashDir);
+  const path = `/games/${game.gameId}?after=${before.cursor}`;
+  assert.deepEqual(await restored.request(path, 200), original);
+  await restored.stop();
+  const replayed = await setup(t, { async generate() { calls++; return { text: "No se debe repetir." }; } },
+    15_000, undefined, false, crashDir);
+  assert.deepEqual(await replayed.request(path, 200), original);
+  assert.equal(calls, 0);
+});
+
 for (const [scenario, committed, legacy] of [
   ["resolves both accepted actions before the first canon write", false, false],
   ["does not replay actions after a canon write", true, false],
@@ -242,6 +339,7 @@ for (const [scenario, committed, legacy] of [
         const older = new DatabaseSync(snapshot);
         try {
           older.exec("UPDATE hosted_game SET checkpoint = json_remove(checkpoint, '$.resolutionStartSeq')");
+          older.exec("DELETE FROM turn_journal");
         } finally {
           older.close();
         }

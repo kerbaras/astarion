@@ -28,6 +28,7 @@ turnOrder.text shows who acts now, who's next, and the initiative order.
 rollResults contains recorded rolls and outcomes; pass the last rollCursor as afterRoll (initially 0).
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
+Supply an optional commandId (1–128 URL-safe characters) to safely retry the same action.
 In exploration, the first action starts the deadline; the DM resolves all submitted actions
 in one shared scene when everyone acts or time runs out. Hostile actions in this scene start
 combat and resolve before the regular initiative turns.
@@ -45,7 +46,10 @@ const joinInput = z.strictObject({
   job: z.enum(["guerrero", "asesino", "mago", "sanador"]),
   gender: z.enum(["femenino", "masculino", "neutro"]).optional(),
 });
-const actionInput = z.strictObject({ turn: z.int().positive(), text: z.string().trim().min(1).max(1000) });
+const actionInput = z.strictObject({
+  turn: z.int().positive(), text: z.string().trim().min(1).max(1000),
+  commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
+});
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
@@ -214,8 +218,8 @@ export function createGameServer(model: DmModel, options: {
           return send(response, 201, game.join(name, job, gender));
         }
         if (route === "actions" && method === "POST") {
-          const { turn, text } = await body(request, actionInput);
-          game.submit(bearer(request), turn, text);
+          const { turn, text, commandId } = await body(request, actionInput);
+          game.submit(bearer(request), turn, text, commandId);
           return send(response, 202, { accepted: true, turn });
         }
       }

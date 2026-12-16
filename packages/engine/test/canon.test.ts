@@ -20,6 +20,30 @@ function pathFor(t: TestContext) {
   return join(directory, "canon.sqlite");
 }
 
+test("SQLite records a command once, returns its original event after reopen, and rejects ID collisions", (t) => {
+  const path = pathFor(t);
+  const command = { type: "kill_npc", npcId: "queen" } as const;
+  const identity = { id: "kill-queen", expectedSeq: 2 };
+  const writer = new SqliteCanonLog(path);
+  writer.initialize(campaign, 42, first);
+  identity.expectedSeq = writer.project().seq;
+  assert.throws(() => writer.transaction((record) => {
+    record(command, first, undefined, identity);
+    throw new Error("batch aborted");
+  }), /batch aborted/);
+  assert.equal(writer.project().seq, identity.expectedSeq);
+  assert.throws(() => writer.record(command, first, undefined, { ...identity, expectedSeq: 0 }), /head changed/i);
+  const original = writer.record(command, first, undefined, identity);
+  writer.close();
+  const reopened = new SqliteCanonLog(path);
+  t.after(() => reopened.close());
+  const retry = reopened.record.bind(reopened);
+  assert.deepEqual(retry(command, first, undefined, identity), original);
+  assert.throws(() => retry(command, { ...first, actor: "other" }, undefined, identity), /collision/i);
+  assert.throws(() => retry({ type: "kill_npc", npcId: "druid" }, first, undefined, identity), /collision/i);
+  assert.equal(reopened.read().at(-1)?.seq, original.seq);
+});
+
 test("the dungeon in the south stays put after visits, later draws and a restart", (t) => {
   const path = pathFor(t);
   const writer = new SqliteCanonLog(path);
