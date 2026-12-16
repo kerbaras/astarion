@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { configureLangfuse } from "../src/langfuse.js";
 import { DmTracer } from "../src/observability.js";
-import { openai, openrouter } from "../src/providers.js";
+import type { TurnTrace } from "../src/observability.js";
+import { gemini, openai, openrouter } from "../src/providers.js";
 import type { DmModel } from "../src/index.js";
 import { startTextSession, textSnapshot } from "../src/text-session.js";
 
@@ -106,6 +107,34 @@ test("Langfuse exports the turn, model iterations and tool span without changing
     assert.ok(!serialized.includes(value), "observability contains a credential or private provider data");
   }
   assert.match(serialized, /\[REDACTED\]/);
+});
+
+test("Gemini tool calls without provider IDs link to their results only in the trace", async (t) => {
+  const parts = [
+    { functionCall: { name: "look_up", args: { id: "crossroads" } } },
+    { functionCall: { name: "look_up", args: { id: "southern_dungeon" } } },
+  ];
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+    candidates: [{ content: { role: "model", parts: replies.shift() } }],
+  }));
+  const replies: (typeof parts | { text: string }[])[] = [parts, [{ text: "el viento sopla." }]];
+  const traces: TurnTrace[] = [];
+  const model = gemini("fixture-key");
+  model.observability = new DmTracer((trace) => { traces.push(trace); });
+  await play(model);
+
+  const [first, second] = traces[0].observations.filter(({ kind }) => kind === "generation");
+  const ids = (first.output as { tool_calls: { id: string }[] }).tool_calls.map(({ id }) => id);
+  assert.ok(ids.every(Boolean));
+  assert.equal(new Set(ids).size, 2);
+  const history = second.input as { role: string; tool_calls?: { id: string }[]; tool_call_id?: string }[];
+  assert.deepEqual(history.find(({ role }) => role === "assistant")?.tool_calls?.map(({ id }) => id), ids);
+  assert.deepEqual(history.filter(({ role }) => role === "tool").map(({ tool_call_id }) => tool_call_id), ids);
+
+  const [, options] = fetch.mock.calls[1].arguments as Parameters<typeof globalThis.fetch>;
+  const { contents } = JSON.parse(String(options?.body));
+  assert.deepEqual(contents.find(({ role }: { role: string }) => role === "model").parts, parts);
+  assert.ok(contents.at(-1).parts.every(({ functionResponse }: { functionResponse: object }) => !("id" in functionResponse)));
 });
 
 test("a failed exporter does not change the turn result", async () => {
