@@ -1,4 +1,4 @@
-import { projectScene } from "@astarion/engine";
+import { DEFEATED_DISPOSITION, projectScene } from "@astarion/engine";
 import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import { combatDistance, createMonster } from "@astarion/engine/rulesets/d20";
 import type { MonsterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
@@ -8,8 +8,7 @@ import { projectCharacterSheets } from "./turn-plan.js";
 /** Records one engine command; `key` is stable for the canon head it was decided at, so a retry never applies it twice. */
 export type CombatRecorder = (command: Command, key: string) => CanonEvent;
 
-/** Disposition the engine records for a kit NPC the party beat in a fight. */
-export const DEFEATED = "defeated";
+export const DEFEATED = DEFEATED_DISPOSITION;
 
 const REACH: Record<ZoneId, number> = { cuerpo_a_cuerpo: 0, cerca: 1, lejos: 2 };
 const cause = { sourceId: "combat" };

@@ -714,6 +714,9 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   assert.equal(talk.results[0].rejection?.code, "invalid_target");
   const again = play("bea", { kind: "attack", targetId: "guard" });
   assert.equal(again.results[0].rejection?.code, "invalid_target");
+  const onward = play("ana", { kind: "travel", routeId: "fight" });
+  assert.equal(onward.results[0].status, "applied", JSON.stringify(onward.results[0].rejection));
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
 });
 
 test("Inspiración spent on an attack grants Ventaja once through the sourced act", (t) => {
