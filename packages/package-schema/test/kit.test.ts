@@ -221,5 +221,10 @@ test("lints the converted canon-demo v2 kit via the CLI and preserves its invari
     assert.ok(tile && (tile.transitions?.length ?? 0) >= 2, `${topology.id}: expected Bóveda tile Feature puzzle`);
     const noncombatEndings = topology.routes.filter(({ to, method }) => to === terminal.id && method !== "combat");
     assert.ok(noncombatEndings.length >= 2, `${topology.id}: expected noncombat endings without killing the Queen`);
+    for (const scene of topology.scenes.filter((entry) => !entry.terminal)) {
+      const moves = scene.pressureMoves ?? [];
+      assert.ok(moves.length >= 2, `${topology.id}/${scene.id}: expected authored pressureMoves`);
+      assert.ok(moves.some(({ kind }) => kind === "advance_clock"), `${topology.id}/${scene.id}: expected advance_clock pressure move`);
+    }
   }
 });

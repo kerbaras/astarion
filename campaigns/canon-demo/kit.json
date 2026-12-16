@@ -64,6 +64,12 @@
               }
             ],
             "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "pasos_sendero", "kind": "advance_clock", "clockId": "alerta_bosque", "cue": "Crujen ramas secas detrás del hito; alguien rodea la Encrucijada sin mostrarse." },
+              { "id": "silbido_guardia", "kind": "advance_clock", "clockId": "alerta_bosque", "cue": "Un silbido breve baja desde los árboles y encuentra respuesta hacia el sur." },
+              { "id": "cadena_compuerta", "kind": "advance_clock", "clockId": "alerta_bosque", "cue": "La cadena de la compuerta lateral vibra sola; alguien la está revisando desde abajo." },
+              { "id": "antorcha_bosque", "kind": "advance_clock", "clockId": "alerta_bosque", "cue": "Dos luces verdes asoman entre los troncos y acortan distancia hacia el claro." }
+            ],
             "checks": [
               {
                 "id": "inspeccionar_compuerta",
@@ -152,6 +158,11 @@
               }
             ],
             "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "gravilla_umbral", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un puñado de gravilla rueda hacia la reja y retumba en el pasillo interior." },
+              { "id": "baston_piedra", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Dos golpes secos de bastón suben desde la Cámara del Portal; adentro ya escucharon algo." },
+              { "id": "savia_fresca", "kind": "cue", "cue": "Las raíces negras del arco se tensan con un crujido húmedo, como si alguien las llamara desde abajo." }
+            ],
             "checks": [
               {
                 "id": "buscar_baldosa",
@@ -250,6 +261,11 @@
               }
             ],
             "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "chispa_runa", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "La runa partida chisporrotea y levanta una ráfaga helada que apaga las chispas." },
+              { "id": "pulso_arco", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El arco de raíces late más rápido y agrieta la piedra húmeda del borde." },
+              { "id": "escarcha_suelo", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "Una capa de escarcha trepa por las botas mientras la Reina exige una respuesta ya." }
+            ],
             "checks": [
               {
                 "id": "leer_sello",
@@ -347,6 +363,11 @@
               }
             ],
             "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "golpe_agua", "kind": "advance_clock", "clockId": "crecida_del_sur", "cue": "Un golpe de corriente cubre el primer tablón de la pasarela y arrastra corteza hacia el sur." },
+              { "id": "lodo_vado", "kind": "advance_clock", "clockId": "crecida_del_sur", "cue": "El agua oscura sube hasta los tobillos; el barro cede bajo las botas." },
+              { "id": "rama_crecida", "kind": "advance_clock", "clockId": "crecida_del_sur", "cue": "Un tronco partido golpea los pilotes de la pasarela y hace crujir las cuerdas." }
+            ],
             "checks": [
               {
                 "id": "calmar_mensajero",
@@ -413,6 +434,11 @@
               }
             ],
             "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "ecos_agua", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "El chapoteo rebota por la galería inundada y avisa hacia el fondo del calabozo." },
+              { "id": "linterna_druida", "kind": "advance_clock", "clockId": "la_reina_se_entera", "cue": "Un reflejo pálido tiembla en el agua detrás de la reja; la guardia viene revisando el umbral." },
+              { "id": "remolino_losa", "kind": "cue", "cue": "El agua gira sobre la baldosa del umbral y tapa por un instante la junta de piedra." }
+            ],
             "checks": [
               {
                 "id": "examinar_baldosa_inundada",
@@ -468,6 +494,11 @@
               }
             ],
             "pressureAfterTurns": 2,
+            "pressureMoves": [
+              { "id": "vapor_helado", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El agua que toca las runas hierve en vapor helado y oscurece el círculo." },
+              { "id": "temblor_pilar", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El pilar caído donde se afirma Tomás cruje bajo el tirón de la brecha." },
+              { "id": "zumbido_brecha", "kind": "advance_clock", "clockId": "brecha_desbordada", "cue": "El zumbido del portal tapa las voces y obliga a decidir antes de que ceda el sello." }
+            ],
             "checks": [
               {
                 "id": "estabilizar_sello",

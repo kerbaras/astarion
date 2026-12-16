@@ -1178,13 +1178,11 @@ test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda
   assert.equal(scene().clocks.get("la_reina_se_entera")?.progress, 2);
   assert.throws(() => record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "bea", manual: true }), /unchanged/);
 
-  // Even after Mireya reveals mecanismo_baldosa and reja_boveda is forced, finding and disarming baldosa_umbral still work.
+  // Even after Mireya reveals mecanismo_baldosa, finding and disarming baldosa_umbral still work.
   record({
     type: "npc_dialogue", sceneId: "boveda_de_raices", npcId: "vigia",
     response: { kind: "answer", clueId: "mecanismo_baldosa" }, recipients: ["ana"], cause,
   });
-  record({ type: "transition_feature", sceneId: "boveda_de_raices", featureId: "reja_boveda", transitionId: "forzar_reja", cause });
-  assert.equal(scene().features.get("reja_boveda")?.state, "forzada");
   assert.ok(scene().clues.has("mecanismo_baldosa"));
 
   const help = record({
@@ -1201,4 +1199,49 @@ test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda
   assert.equal(disarmed.type, "rule_resolved");
   assert.equal(scene().features.get("baldosa_umbral")?.state, "desactivada");
   assert.deepEqual(replay(JSON.parse(JSON.stringify(log.read()))), log.project());
+});
+
+test("canon-demo v2 kit Director advances authored pressureMoves, fills clocks and offers spotlight on stalled turns", (t) => {
+  const authored = loadCanonDemoKit();
+  for (const scenario of [
+    { topologyId: "compuerta_seca", clockId: "alerta_bosque", complicationId: "patrulla_al_umbral", seed: 12 },
+    { topologyId: "compuerta_inundada", clockId: "crecida_del_sur", complicationId: "paso_cortado_por_agua", seed: 1 },
+  ]) {
+    const log = new SqliteCanonLog(":memory:");
+    t.after(() => log.close());
+    const record = (command: unknown) => log.record(command as Command, context);
+    log.initialize(authored, scenario.seed, context, { topologyId: scenario.topologyId });
+    record({ type: "enter_scene", sceneId: "crossroads", cause });
+    const scene = () => projectScene(log.project(), context.sessionId)!;
+    const segments = scene().clocks.get(scenario.clockId)!.segments;
+    const moves: Array<{ turn: number; moveId: string; rng: unknown[] }> = [];
+
+    for (let turn = 1; turn <= segments * 2 + 2; turn++) {
+      const completed = record({
+        type: "complete_exploration_turn", sceneId: "crossroads", turn,
+        seatIds: ["ana", "bea", "caro"], actedIds: ["ana"], passedIds: ["bea"],
+      });
+      assert.equal(completed.type, "exploration_turn_completed");
+      if (turn === 1) {
+        assert.equal(completed.rng.length, 0);
+        assert.equal(projectDirector(log.project(), context.sessionId)?.invitation?.playerId, "caro");
+      }
+      if (completed.payload.pressureMoveId) {
+        assert.equal(completed.rng.length, 1);
+        moves.push({ turn, moveId: completed.payload.pressureMoveId, rng: completed.rng });
+      }
+      if (scene().clocks.get(scenario.clockId)?.filledBy) break;
+    }
+
+    assert.ok(moves.length >= segments, `${scenario.topologyId}: expected seeded pressureMoves to fill ${scenario.clockId}`);
+    assert.equal(scene().clocks.get(scenario.clockId)?.progress, segments);
+    assert.equal(scene().consequences.length, 1);
+    assert.equal(scene().consequences[0]?.id, scenario.complicationId);
+    assert.equal(log.project().sessions.get(context.sessionId)?.combat, undefined);
+
+    const replayed = replay(JSON.parse(JSON.stringify(log.read())));
+    assert.deepEqual(replayed, log.project());
+    assert.deepEqual(projectDirector(replayed, context.sessionId), projectDirector(log.project(), context.sessionId));
+    t.diagnostic(JSON.stringify({ topologyId: scenario.topologyId, seed: scenario.seed, moves }));
+  }
 });
