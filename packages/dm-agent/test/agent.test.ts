@@ -1775,6 +1775,69 @@ test("a combat lookup keeps the brain's guarded answer without handing the trans
   assert.equal(narrator.prompts.length, 0);
 });
 
+test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar, potions, atacar and registered abilities", async () => {
+  using log = queenAtRange();
+  const brain = new Script([
+    call("register_ability", {
+      id: "salto_arriesgado",
+      name: "Salto arriesgado",
+      target: "enemy",
+      range: "cerca",
+      roll: "check",
+      stat: "AGI",
+      difficulty: "dificil",
+      condition: "derribado",
+    }),
+    call("look_up", { id: "curar" }),
+    call("look_up", { id: "reanimar" }),
+    call("look_up", { id: "atacar" }),
+    call("look_up", { id: "pocion_vida" }),
+    call("look_up", { id: "salto_arriesgado" }),
+    say("curar cuesta 1 punto de maná y llega a corta distancia; reanimar exige una prueba de medicina con dificultad media sobre un aliado caído."),
+  ]);
+  const narrator = new Script([say("las ramas crujen.")]);
+  const results = new Map<string, { ok: boolean; value?: Record<string, unknown>; error?: string }>();
+  const narration = await new DmAgent({ generate: brain.generate.bind(brain), narrator }, log, d20Campaign, context, d20Ruleset)
+    .turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "¿Cuánto maná cuesta Curar y cómo funciona Reanimar?" }, (toolCall, result) => {
+      if (toolCall.name === "look_up") {
+        const id = (toolCall.args as { id: string }).id;
+        results.set(id, result as { ok: boolean; value?: Record<string, unknown>; error?: string });
+      }
+    });
+
+  const curar = results.get("curar");
+  assert.equal(curar?.ok, true, curar?.error);
+  assert.deepEqual(curar?.value?.cost, [{ stat: "mp", amount: 1 }]);
+  assert.equal(curar?.value?.range, "cerca");
+  assert.equal(curar?.value?.target, "ally");
+  assert.equal(curar?.value?.job, "sanador");
+  assert.match(String(curar?.value?.summary), /2d6 \+ INT/u);
+
+  const reanimar = results.get("reanimar");
+  assert.equal(reanimar?.ok, true, reanimar?.error);
+  assert.equal(reanimar?.value?.range, "lejos");
+  assert.equal(reanimar?.value?.target, "ally");
+  assert.deepEqual(reanimar?.value?.requires, { target: "downed" });
+  assert.deepEqual(reanimar?.value?.roll, { kind: "check", stat: "INT", skill: "medicina", difficulty: "media", dc: 12 });
+  assert.deepEqual(reanimar?.value?.effects, [{ when: "success", to: "target", stat: "hp", op: "set", value: 1 }]);
+
+  const atacar = results.get("atacar");
+  assert.equal(atacar?.ok, true, atacar?.error);
+  assert.equal(atacar?.value?.kind, "weapon");
+  assert.equal(atacar?.value?.range, "weapon");
+
+  const potion = results.get("pocion_vida");
+  assert.equal(potion?.ok, true, potion?.error);
+  assert.deepEqual(potion?.value?.cost, [{ stat: "item:pocion_vida", amount: 1 }]);
+
+  const custom = results.get("salto_arriesgado");
+  assert.equal(custom?.ok, true, custom?.error);
+  assert.deepEqual(custom?.value?.roll, { kind: "check", stat: "AGI", difficulty: "dificil", dc: 16 });
+
+  assert.match(narration, /Curar cuesta 1 punto de maná/u);
+  assert.equal(narrator.prompts.length, 0);
+});
+
 test("a combat lookup does not skip the attack declared alongside the question", async () => {
   using log = queenAtRange("cuerpo_a_cuerpo", "cuerpo_a_cuerpo");
   const answer = say("los [[druids]] mantienen una actitud neutral hacia el grupo.");
