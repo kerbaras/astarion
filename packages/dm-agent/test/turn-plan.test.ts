@@ -14,6 +14,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { advanceCombat, openEncounter } from "../src/combat-driver.js";
 import { d20Canon } from "../src/d20.js";
 import type { DmModel, Reply } from "../src/model.js";
+import { MultiplayerGame } from "../src/multiplayer.js";
 import { createGameServer } from "../src/serve.js";
 import { tableRollResults } from "../src/table-display.js";
 import {
@@ -1224,6 +1225,173 @@ test("manual roll continuation suspends TurnPlan and resumes from persisted roll
     execution: resumed,
   });
   assert.match(prose.text, /Ana/);
+});
+
+test("a hosted runtime 2 roll timeout forfeits only that attempt and narrates the rest of the beat", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-timeout-"));
+  const path = join(dir, "game.sqlite");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+
+  let plans = 0;
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "", calls: [] };
+      plans++;
+      return {
+        text: "",
+        calls: [{
+          id: "plan", name: "submit_turn_plan", args: { intents: [
+            { id: "force", kind: "check", actor: "hero_1", span: "fuerzo la puerta", checkId: "force_door" },
+            { id: "light", kind: "interact", actor: "hero_2", span: "prendo el farol", featureId: "lantern", transitionId: "light" },
+          ] },
+        }],
+      };
+    },
+  };
+  const game = new MultiplayerGame(model, "timeout", path, () => {}, {
+    seed: 11, runtime: 2, size: 2, timeoutMs: 1_000, manualRolls: true, kitCampaign: sluiceKit(),
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const lena = game.join("Lena", "guerrero");
+  const tomas = game.join("Tomás", "sanador");
+  const state = () => game.state(0, 0, 0, null);
+  game.submit(lena.token, 1, "fuerzo la puerta");
+  game.submit(tomas.token, 1, "prendo el farol");
+  t.mock.timers.tick(250);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const suspended = state();
+  assert.deepEqual(suspended.pendingRolls.map(({ playerId }) => playerId), [lena.playerId]);
+  assert.equal(suspended.turn, 1);
+  const canon = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+  t.after(() => canon.close());
+  assert.equal(replay(canon.read()).sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "unlit");
+
+  t.mock.timers.tick(1_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  const after = state();
+  const events = canon.read();
+  const projection = replay(events);
+  const actionStatus = (playerId: string) => [...projection.actions.values()].find((action) => action.playerId === playerId)?.status;
+  assert.equal(actionStatus(tomas.playerId), "resolved");
+  assert.equal(actionStatus(lena.playerId), "rejected");
+  assert.equal(projection.rolls.get(suspended.pendingRolls[0].rollId)?.status, "cancelled");
+  assert.ok(!events.some(({ type }) => type === "roll_answered"));
+  assert.equal(projection.sceneWorld?.scenes.get("yard")?.features.get("door")?.state, "locked");
+  assert.equal(projection.sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  const director = events.find((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
+    event.type === "exploration_turn_completed");
+  assert.deepEqual(director?.payload.actedIds, [tomas.playerId]);
+  assert.deepEqual(after.pendingRolls, []);
+  assert.equal(after.turn, 2);
+  assert.equal(plans, 1);
+  for (const { token } of [lena, tomas]) {
+    const outcome = game.playerState(suspended.cursor, 0, 0, token).narration
+      .filter(({ kind }) => kind === "dm").map(({ text }) => text).join("\n");
+    assert.match(outcome, /tirada de Lena .* quedó sin respuesta/i);
+    assert.match(outcome, /Tomás (?:consigue|logra completar la maniobra:) encender el farol/i);
+  }
+});
+
+async function waitForHostedRollExpiry(game: MultiplayerGame, roller: string) {
+  let sawRoll = false;
+  for (let i = 0; i < 300; i++) {
+    const state = game.state(0, 0, 0, null);
+    assert.notEqual(state.phase, "retryable", state.narration.at(-1)?.text);
+    if (state.turn === 2) {
+      assert.ok(sawRoll, "Expected the beat to suspend for a roll before advancing");
+      return;
+    }
+    sawRoll ||= state.phase === "waiting" && state.pendingRolls[0]?.playerId === roller;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("The hosted roll did not expire");
+}
+
+test("a hosted runtime 2 submission resolves when its fallback applies after its roll expires", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-timeout-fallback-"));
+  const path = join(dir, "game.sqlite");
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "", calls: [] };
+      return {
+        text: "",
+        calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+          { id: "force", kind: "check", actor: "hero_1", span: "fuerzo la puerta", checkId: "force_door" },
+          { id: "light", kind: "interact", actor: "hero_1", span: "prendo el farol", featureId: "lantern",
+            transitionId: "light", fallbackFor: { intentId: "force" } },
+        ] } }],
+      };
+    },
+  };
+  const game = new MultiplayerGame(model, "timeout-fallback", path, () => {}, {
+    seed: 11, runtime: 2, size: 2, timeoutMs: 1_000, manualRolls: true, kitCampaign: sluiceKit(),
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const lena = game.join("Lena", "guerrero");
+  const tomas = game.join("Tomás", "sanador");
+  game.submit(lena.token, 1, "fuerzo la puerta; si no puedo, prendo el farol");
+  game.message(tomas.token, { kind: "ready", turn: 1, inputId: "ready" });
+  await waitForHostedRollExpiry(game, lena.playerId);
+  const canon = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+  t.after(() => canon.close());
+  const projection = replay(canon.read());
+  assert.equal(projection.sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  assert.equal(projection.actions.get(`turn-1-${lena.playerId}`)?.status, "resolved");
+});
+
+async function assertExpiredCheckDoesNotAdvanceScenePressure(t: TestContext, followUp?: string) {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-r2-timeout-pressure-"));
+  const path = join(dir, "game.sqlite");
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "", calls: [] };
+      return {
+        text: "",
+        calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+          { id: "force", kind: "check", actor: "hero_1", span: "fuerzo la puerta", checkId: "force_door" },
+          ...(followUp ? [{ id: "light", kind: "interact", actor: "hero_1", span: followUp, featureId: "lantern",
+            transitionId: "light", dependsOn: ["force"] }] : []),
+        ] } }],
+      };
+    },
+  };
+  const kitCampaign = sluiceKit();
+  const scene = kitCampaign.kit.topologies[0].scenes[0];
+  scene.pressureAfterTurns = 1;
+  scene.pressureMoves = [{ id: "water", kind: "advance_clock", clockId: "alarm" }];
+  const game = new MultiplayerGame(model, "timeout-pressure", path, () => {}, {
+    seed: 11, runtime: 2, size: 2, timeoutMs: 1_000, manualRolls: true, kitCampaign,
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const lena = game.join("Lena", "guerrero");
+  const tomas = game.join("Tomás", "sanador");
+  game.submit(lena.token, 1, followUp ? `fuerzo la puerta; si puedo, ${followUp}` : "fuerzo la puerta");
+  game.message(tomas.token, { kind: "ready", turn: 1, inputId: "ready" });
+  await waitForHostedRollExpiry(game, lena.playerId);
+  const canon = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+  t.after(() => canon.close());
+  const events = canon.read();
+  assert.ok(!events.some(({ type }) => type === "feature_transitioned"));
+  assert.equal(projectScene(replay(events), game.id)?.clocks.get("alarm")?.progress, 0);
+  assert.ok(!events.some(({ type }) => type === "exploration_turn_completed"));
+}
+
+test("a hosted runtime 2 beat with only an expired check does not advance scene pressure", async (t) => {
+  await assertExpiredCheckDoesNotAdvanceScenePressure(t);
+});
+
+test("a hosted runtime 2 follow-up blocked by an expired check does not advance scene pressure", async (t) => {
+  await assertExpiredCheckDoesNotAdvanceScenePressure(t, "prendo el farol");
 });
 
 test("hosted runtime 2 server selector, queries, manual roll continuation across restart, and runtime-1 isolation", async (t) => {

@@ -192,6 +192,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const { sceneId, featureId, transitionId, actorId, cause } = event.payload;
       return featurePayoff(state, sceneId, featureId, transitionId, nameOf(actorId ?? cause.sourceId));
     }
+    case "roll_cancelled": {
+      const request = state.rolls.get(event.payload.rollId)?.request;
+      if (mode === "recall" || !request) return undefined;
+      const fact = `La tirada de ${nameOf(request.roller)} (${request.label}) quedó sin respuesta; el intento no se resolvió.`;
+      return beat(fact, { confirmedResult: fact });
+    }
     case "scene_traveled":
     case "scene_entered": {
       if (event.payload.cause.sourceId === "setup") return undefined;

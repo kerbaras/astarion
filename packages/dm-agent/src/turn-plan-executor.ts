@@ -353,10 +353,19 @@ export function executeTurnPlan(
 
   // 1. Resume suspended roll if provided
   if (options.resumedRoll) {
-    const waiting = results.find((r) => r.status === "awaiting_roll" && r.rollId === options.resumedRoll!.rollId);
-    if (waiting) {
-      const { rollId, answer } = options.resumedRoll;
-      const existingRoll = replay(store.read(), d20Ruleset).rolls.get(rollId);
+    const { rollId, answer } = options.resumedRoll;
+    const waiting = results.find((r) => r.status === "awaiting_roll" && r.rollId === rollId);
+    const events = store.read();
+    const existingRoll = replay(events, d20Ruleset).rolls.get(rollId);
+    if (waiting && existingRoll?.status === "cancelled") {
+      const cancellation = events.find((event) => event.type === "roll_cancelled" && event.payload.rollId === rollId);
+      if (cancellation) waiting.eventSeqs.push(cancellation.seq);
+      waiting.status = "rejected";
+      waiting.rollId = undefined;
+      waiting.rollCancelled = true;
+      waiting.spentAction = false;
+      waiting.summary = undefined;
+    } else if (waiting) {
       const rollOwner = existingRoll?.request.roller ?? waiting.actor;
       if (existingRoll?.status !== "answered") {
         const answerEvent = recordIdempotent(

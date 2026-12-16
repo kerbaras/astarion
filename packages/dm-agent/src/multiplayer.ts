@@ -351,10 +351,10 @@ export class MultiplayerGame {
     });
   }
 
-  #settle(actions: readonly { actionId: string }[], command: (actionId: string) => Command) {
+  #settle(actions: readonly { actionId: string; playerId: string }[], command: (actionId: string, playerId: string) => Command) {
     if (actions.length) {
       this.#save(undefined, (record) => {
-        for (const { actionId } of actions) record(command(actionId), this.#context);
+        for (const { actionId, playerId } of actions) record(command(actionId, playerId), this.#context);
       });
     }
   }
@@ -914,13 +914,18 @@ export class MultiplayerGame {
       }
       if (this.#runtimeVersion === 2) {
         const afterState = replay(this.#store.read());
+        const results = journal.planResults ?? [];
+        const cancelled = new Set(results.filter(({ rollCancelled }) => rollCancelled).map(({ actor }) => actor));
+        const applied = new Set(results.filter(({ status }) => status === "applied").map(({ actor }) => actor));
         const toSettle = [...afterState.party.keys()].flatMap((playerId) => {
           const open = openAction(afterState, playerId);
           return open && !openRoll(afterState, playerId) ? [{ actionId: open.actionId, playerId }] : [];
         });
-        this.#settle(toSettle, (actionId) => journal.plannerFallback
-          ? { type: "reject_action", actionId, reason: "turn_advanced" }
-          : { type: "resolve_action", actionId });
+        this.#settle(toSettle, (actionId, playerId) => {
+          if (journal.plannerFallback) return { type: "reject_action", actionId, reason: "turn_advanced" };
+          if (cancelled.has(playerId) && !applied.has(playerId)) return { type: "reject_action", actionId, reason: "roll_cancelled" };
+          return { type: "resolve_action", actionId };
+        });
       }
       journal.stage = "committed";
       journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
@@ -1127,33 +1132,11 @@ export class MultiplayerGame {
     if (journal.suspendedRollId && journal.plan) {
       const pending = state.rolls.get(journal.suspendedRollId);
       const reply = pending ? journal.inputs.find(([playerId]) => playerId === pending.request.roller)?.[1] : undefined;
-      if (pending && (pending.status === "cancelled" || (pending.status === "pending" && reply === undefined))) {
-        if (pending.status === "pending") {
-          const rollId = journal.suspendedRollId;
-          this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
-          this.#save(undefined, (record) => record({ type: "cancel_roll", rollId }, this.#context));
-        }
-        const afterCancel = replay(this.#store.read());
-        const results = (journal.planResults ?? []).filter((r) => r.status === "applied");
-        const appliedActors = new Set(results.map((r) => r.actor));
-        const openActions = [...afterCancel.party.keys()].flatMap((playerId) => {
-          const open = openAction(afterCancel, playerId);
-          return open ? [{ actionId: open.actionId, playerId }] : [];
-        });
-        this.#settle(
-          openActions.filter(({ playerId }) => appliedActors.has(playerId) && playerId !== pending.request.roller),
-          (actionId) => ({ type: "resolve_action", actionId }),
-        );
-        this.#settle(
-          openActions.filter(({ playerId }) => !appliedActors.has(playerId) || playerId === pending.request.roller),
-          (actionId) => ({ type: "reject_action", actionId, reason: "roll_cancelled" }),
-        );
-        if (results.length) await this.#narrateOutcome({ plan: journal.plan, results, committedSeqs: results.flatMap((r) => r.eventSeqs) });
-        journal.suspendedRollId = undefined;
-        return "done";
-      } else if (!pending || (pending.status !== "pending" && pending.status !== "answered")) {
+      if (!pending || pending.status === "consumed") {
         journal.suspendedRollId = undefined;
       } else {
+        const expired = pending.status === "pending" && reply === undefined;
+        if (expired) this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
         let parsedAnswer: ReturnType<typeof parseRollAnswer> | undefined;
         if (pending.status === "pending" && reply !== undefined) {
           const rawAnswer = reply.replace(/^\/tirar\s*/i, "").trim();
@@ -1164,6 +1147,7 @@ export class MultiplayerGame {
         }
         const execution = this.#executePlan(journal, journal.plan, {
           rollId: journal.suspendedRollId,
+          ...((expired || pending.status === "cancelled") && { cancel: true }),
           ...(parsedAnswer !== undefined && !("problem" in parsedAnswer) && { answer: parsedAnswer.answer }),
         });
         journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
@@ -1310,9 +1294,14 @@ export class MultiplayerGame {
    * Commits the plan's effects together with their results, so a turn resumed after a crash reuses those results
    * instead of judging the same intents again against the canon they already changed.
    */
-  #executePlan(journal: Journal, plan: TurnPlan, resumedRoll?: { rollId: string; answer?: RollAnswer }): PlanExecutionResult {
+  #executePlan(journal: Journal, plan: TurnPlan, resumedRoll?: { rollId: string; answer?: RollAnswer; cancel?: true }): PlanExecutionResult {
     let execution!: PlanExecutionResult;
     this.#save(undefined, (record) => {
+      if (resumedRoll?.cancel) {
+        const { rollId } = resumedRoll;
+        const roll = replay(this.#store.read()).rolls.get(rollId);
+        if (roll?.status === "pending") record({ type: "cancel_roll", rollId }, this.#context);
+      }
       execution = executeTurnPlan(plan, { read: () => this.#store.read(), record,
         committedCommand: (sessionId, id) => this.#store.committedCommand(sessionId, id),
       }, this.#context, {
@@ -1343,9 +1332,12 @@ export class MultiplayerGame {
     if ((state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0) > journal.startSeq) return [];
     const seatIds = spotlightSeats(state, this.id);
     if (!seatIds.length) return [];
+    const rollForfeited = execution.results.some(({ rollCancelled }) => rollCancelled);
     const actedIds = [...new Set(execution.results
-      .filter(({ kind, status }) => kind !== "query" && kind !== "scene_question" && status !== "not_chosen").map(({ actor }) => actor))]
+      .filter(({ kind, status }) => kind !== "query" && kind !== "scene_question"
+        && (rollForfeited ? status === "applied" : status !== "not_chosen")).map(({ actor }) => actor))]
       .filter((id) => seatIds.includes(id));
+    if (rollForfeited && !actedIds.length) return [];
     const passedIds = seatIds.filter((id) => (this.#passed.has(id) || journal.passed?.includes(id)) && !actedIds.includes(id));
     const event = this.#store.record(
       { type: "complete_exploration_turn", sceneId, turn: this.#turn, seatIds, actedIds, passedIds },
