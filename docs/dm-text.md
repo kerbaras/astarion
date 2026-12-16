@@ -72,8 +72,8 @@ ASTARION_NARRATOR_REASONING_EFFORT=medium
 ```
 
 Los flags tienen prioridad sobre el entorno, y el entorno sobre el archivo.
-Si el entorno o un flag cambia el proveedor de un rol, no se heredan el modelo
-ni el esfuerzo del proveedor anterior. Las claves de los proveedores siguen viniendo
+Para cada rol se toman el modelo y el esfuerzo de las capas que no fijan
+un proveedor o que coinciden con el proveedor elegido. Las claves de los proveedores siguen viniendo
 del entorno (por ejemplo, `OPENROUTER_API_KEY` y `OPENAI_API_KEY`); no las
 guardes en `host.env`.
 

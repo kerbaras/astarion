@@ -16,16 +16,15 @@ const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "lo
 
 type ModelSettings = { provider?: string; name?: string; effort?: string };
 
-function overrideModel(base: ModelSettings, higher: ModelSettings, changed: boolean): ModelSettings {
-  return {
-    provider: higher.provider ?? base.provider,
-    name: higher.name ?? (changed ? undefined : base.name),
-    effort: higher.effort ?? (changed ? undefined : base.effort),
-  };
-}
-
-function brainProvider(settings: ModelSettings) {
-  return settings.provider ?? (settings.name !== undefined ? "gemini" : defaultBrain.provider);
+function modelOverrides(layers: ModelSettings[], provider: string) {
+  let name: string | undefined;
+  let effort: string | undefined;
+  for (const layer of layers) {
+    if (layer.provider !== undefined && layer.provider !== provider) continue;
+    name = layer.name ?? name;
+    effort = layer.effort ?? effort;
+  }
+  return { name, effort };
 }
 
 function brainEnvironment(env?: NodeJS.ProcessEnv): ModelSettings {
@@ -34,6 +33,29 @@ function brainEnvironment(env?: NodeJS.ProcessEnv): ModelSettings {
 
 function narratorEnvironment(env?: NodeJS.ProcessEnv): ModelSettings {
   return { provider: env?.ASTARION_NARRATOR_PROVIDER, name: env?.ASTARION_NARRATOR_MODEL, effort: env?.ASTARION_NARRATOR_REASONING_EFFORT };
+}
+
+function resolveModels(layers: { brain: ModelSettings; narrator: ModelSettings }[]) {
+  let brainOverride: string | undefined;
+  let narratorOverride: string | undefined;
+  let hasBrainName = false;
+  const scoped = layers.map(({ brain, narrator }) => {
+    brainOverride = brain.provider ?? brainOverride;
+    narratorOverride = narrator.provider ?? narratorOverride;
+    hasBrainName ||= brain.name !== undefined;
+    const brainScope = brainOverride ?? (hasBrainName ? "gemini" : undefined);
+    return {
+      brain: { ...brain, provider: brainScope },
+      narrator: { ...narrator, provider: narratorOverride ?? brainScope },
+    };
+  });
+  const customBrain = brainOverride !== undefined || hasBrainName;
+  const provider = brainOverride ?? (hasBrainName ? "gemini" : defaultBrain.provider);
+  return {
+    customBrain, provider, narratorOverride,
+    brainSettings: modelOverrides(scoped.map(({ brain }) => brain), provider),
+    narratorSettings: modelOverrides(scoped.map(({ narrator }) => narrator), narratorOverride ?? provider),
+  };
 }
 
 function configuredModel(provider: string, name?: string, effort?: string, openrouterProvider?: string) {
@@ -82,34 +104,24 @@ async function main() {
   }
   const hosted = action === "serve" || action === "host";
   const host = action === "host" ? hostDefaults() : undefined;
-  const savedBrain = brainEnvironment(host?.values);
-  const brainEnv = host ? brainEnvironment(process.env) : {};
-  const envBrain = overrideModel(savedBrain, brainEnv,
-    brainEnv.provider !== undefined && brainEnv.provider !== brainProvider(savedBrain));
-  const brainFlags = {
-    provider: values.provider, name: values.model, effort: values["reasoning-effort"],
-  };
-  const brainSettings = overrideModel(envBrain, brainFlags,
-    brainFlags.provider !== undefined && brainFlags.provider !== brainProvider(envBrain));
-  const provider = brainProvider(brainSettings);
-  const savedNarrator = narratorEnvironment(host?.values);
-  const narratorEnv = host ? narratorEnvironment(process.env) : { name: process.env.ASTARION_NARRATOR_MODEL };
-  const envNarrator = overrideModel(savedNarrator, narratorEnv,
-    host !== undefined && (narratorEnv.provider ?? savedNarrator.provider ?? brainProvider(envBrain))
-      !== (savedNarrator.provider ?? brainProvider(savedBrain)));
-  const narratorFlags = {
-    provider: values["narrator-provider"], name: values["narrator-model"], effort: values["narrator-reasoning-effort"],
-  };
-  const narratorSettings = overrideModel(envNarrator, narratorFlags,
-    host !== undefined && (narratorFlags.provider ?? envNarrator.provider ?? provider)
-      !== (envNarrator.provider ?? brainProvider(envBrain)));
-  const { name: narratorName, provider: narratorProviderOverride, effort: narratorEffort } = narratorSettings;
+  const { customBrain, provider, narratorOverride, brainSettings, narratorSettings } = resolveModels([
+    { brain: brainEnvironment(host?.values), narrator: narratorEnvironment(host?.values) },
+    {
+      brain: host ? brainEnvironment(process.env) : {},
+      narrator: host ? narratorEnvironment(process.env) : { name: process.env.ASTARION_NARRATOR_MODEL },
+    },
+    {
+      brain: { provider: values.provider, name: values.model, effort: values["reasoning-effort"] },
+      narrator: { provider: values["narrator-provider"], name: values["narrator-model"], effort: values["narrator-reasoning-effort"] },
+    },
+  ]);
+  const { name: narratorName, effort: narratorEffort } = narratorSettings;
   const openrouterProviderFlag = values["openrouter-provider"];
   if ((!values.log && !(host && values.log === undefined)) || values.sqlite !== undefined || values.game !== undefined
     || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
     || ((values["public-url"] !== undefined || values.bind !== undefined) && action !== "host")
-    || ((narratorProviderOverride !== undefined || narratorEffort !== undefined) && !narratorName)
+    || ((narratorOverride !== undefined || narratorEffort !== undefined) && !narratorName)
     || openrouterProviderFlag === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
@@ -132,8 +144,7 @@ async function main() {
     return;
   }
   const manualRolls = values.dados !== "auto";
-  const customBrain = brainSettings.provider !== undefined || brainSettings.name !== undefined;
-  const narratorProvider = narratorName ? (narratorProviderOverride ?? provider) : undefined;
+  const narratorProvider = narratorName ? (narratorOverride ?? provider) : undefined;
   const usesOpenRouter = provider === "openrouter" || narratorProvider === "openrouter";
   if (openrouterProviderFlag !== undefined && !usesOpenRouter) {
     throw new Error(`--openrouter-provider solo aplica a openrouter (no a ${provider})`);
