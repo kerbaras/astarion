@@ -1895,6 +1895,7 @@ test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar,
   assert.equal(curar?.value?.range, "cerca");
   assert.equal(curar?.value?.target, "ally");
   assert.equal(curar?.value?.job, "sanador");
+  assert.deepEqual(curar?.value?.downedTargetEffect, { to: "target", stat: "hp", op: "set", value: 1 });
   assert.match(String(curar?.value?.summary), /2d6 \+ INT/u);
 
   const reanimar = results.get("reanimar");
@@ -1913,6 +1914,7 @@ test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar,
   const potion = results.get("pocion_vida");
   assert.equal(potion?.ok, true, potion?.error);
   assert.deepEqual(potion?.value?.cost, [{ stat: "item:pocion_vida", amount: 1 }]);
+  assert.deepEqual(potion?.value?.downedTargetEffect, { to: "target", stat: "hp", op: "set", value: 1 });
 
   const custom = results.get("salto_arriesgado");
   assert.equal(custom?.ok, true, custom?.error);
