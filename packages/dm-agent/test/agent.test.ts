@@ -928,13 +928,13 @@ test("d20 boss spreads multi-attacks across standing heroes in its zone", async 
 
 function queenAtRange(
   heroZone: "cerca" | "cuerpo_a_cuerpo" | "lejos" = "cerca", queenZone: typeof heroZone = heroZone, seed = 42, queenHp?: number,
-  healer = false, path?: string,
+  healer = false, path?: string, name = healer ? "Mira" : "Ana",
 ) {
   const log = disposableD20Log(path);
   log.initialize(d20Campaign, seed, context);
   log.record({ type: "move_party", locationId: "southern_dungeon" }, context);
   const created = d20Ruleset.resolve({
-    kind: "create_character", id: "ana", name: healer ? "Mira" : "Ana", job: healer ? "sanador" : "guerrero",
+    kind: "create_character", id: "ana", name, job: healer ? "sanador" : "guerrero",
     stats: healer ? { FUE: -1, AGI: 0, PER: 2, INT: 3, VIT: 1 } : { FUE: 3, AGI: 2, PER: 0, INT: -1, VIT: 1 },
     trainedSkills: healer ? ["medicina", "persuadir", "percibir"] : ["atletismo", "percibir", "supervivencia"],
     startingWeapon: healer ? "maza" : "mandoble",
@@ -1101,6 +1101,67 @@ for (const zone of ["cuerpo_a_cuerpo", "lejos"] as const) {
     }
   });
 }
+
+test("seed 44 T7 keeps Lena at cerca and dodges when the brain proposes a step to lejos", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo", 44, undefined, false, undefined, "Lena");
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  const [hero] = view().party;
+  assert.deepEqual(view().combat.engagements, []);
+  assert.equal(view().combat.currentActor, hero.id);
+  assert.equal(view().party[0].zone, "cerca");
+  const model = new Script([
+    { calls: [
+      { id: "step", name: "combat_move", args: { actorId: hero.id, action: "step", targetZone: "lejos" } },
+      { id: "dodge", name: "dodge", args: { actorId: hero.id } },
+    ] },
+    say("el paso debe respetar la zona solicitada por el jugador: cerca."),
+    say("te preparás para esquivar."),
+  ]);
+  const narration = await new DmAgent(model, log, d20Campaign, context, d20Ruleset).turn({
+    ...player, mode: "combate", autoAdvanceCombat: true,
+    text: "Me separo un paso de la Reina Druida para que quede cerca y le digo: «¿Ni tus zarzas mágicas me alcanzan acá?». Por ahora me cubro detrás de una raíz, no ataco.",
+  });
+  const actions = log.read().flatMap((event) => event.type === "rule_resolved" ? [event.payload.action] : []);
+  assert.equal(actions.includes("move"), false, "no move to lejos may be committed");
+  assert.equal(view().party[0].zone, "cerca");
+  assert.ok(actions.includes("dodge"));
+  assert.match(narration, /esquivar/i);
+  assert.doesNotMatch(narration, /targetZone|zona solicitada|no lográs llevar a cabo/i);
+});
+
+test("a requested same-zone step still breaks engagement at cerca", async () => {
+  using log = queenAtRange();
+  const model = new Script([
+    call("next_turn", {}),
+    call("combat_move", { actorId: "queen", action: "step", targetZone: "cuerpo_a_cuerpo", targetId: "ana" }),
+    call("next_turn", {}),
+    say("la reina se acerca."),
+    call("combat_move", { actorId: "ana", action: "step", targetZone: "cerca" }),
+    call("dodge", { actorId: "ana" }),
+    say("te preparás para esquivar."),
+  ]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  const view = () => d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  await dm.turn({ ...player, mode: "combate", text: "Paso." });
+  assert.deepEqual(view().combat.engagements, [["queen", "ana"]]);
+  await dm.turn({
+    ...player, mode: "combate", autoAdvanceCombat: true, text: "Me separo para quedar cerca y esquivo.",
+  });
+  assert.equal(view().party[0].zone, "cerca");
+  assert.deepEqual(view().combat.engagements, []);
+  assert.deepEqual(view().combat.dodging, ["ana"]);
+});
+
+test("a standalone retreat without a requested zone still moves from cerca to lejos", async () => {
+  using log = queenAtRange("cerca", "cuerpo_a_cuerpo");
+  const model = new Script([]);
+  const dm = new DmAgent(model, log, d20Campaign, context, d20Ruleset);
+  await dm.turn({ ...player, mode: "combate", autoAdvanceCombat: true, text: "Me alejo de la Reina Druida." });
+  const view = d20Canon(log.project(), log.read(), context.sessionId, d20Campaign);
+  assert.equal(view.party[0].zone, "lejos");
+  assert.equal(log.read().filter((event) => event.type === "rule_resolved" && event.payload.action === "move").length, 1);
+  assert.equal(model.prompts.length, 0);
+});
 
 test("a hero engaged by the Queen can spend their move to disengage while staying in cerca", async () => {
   using log = queenAtRange();

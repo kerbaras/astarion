@@ -1,3 +1,4 @@
+import type { ZoneId } from "@astarion/engine/rulesets/d20";
 import { combatTools } from "./d20.js";
 import type { ActionIntent, ToolCall } from "./model.js";
 
@@ -15,6 +16,19 @@ export function explicitRetreat(text: string, adversaries: readonly { name: stri
     const adversary = normalize(name).replace(/^(?:el |la )/u, "");
     return adversary === from || adversary.startsWith(`${from} `);
   });
+}
+
+const movementPurpose = /^(?:retrocedo|me (?:alejo|aparto|retiro|separo|acerco|muevo)|doy un paso|tomo distancia)\b.*?\b(?=para\s)/u;
+const zoneRequest = /^(?:para que (?:yo )?quede|(?:(?:quiero|prefiero|intento|voy a|para)\s+)?(?:me (?:quedo|mantengo)|quedar(?:me)?|mantenerme|termin(?:o|ar)))\s+(?:en\s+)?(cerca|lejos|cuerpo[ _]a[ _]cuerpo)(?=$|,|\s+(?:de|y|pero)\s)/u;
+
+export function requestedCombatZone(text: string): ZoneId | null {
+  const declaration = normalize(text).replace(/«[^»]*»|“[^”]*”|"[^"]*"/gu, " ");
+  for (const part of declaration.split(/[.!;]/u)) {
+    const clause = part.trim().replace(/^¡\s*/u, "");
+    const zone = zoneRequest.exec(clause.replace(movementPurpose, ""))?.[1];
+    if (zone) return zone === "cerca" || zone === "lejos" ? zone : "cuerpo_a_cuerpo";
+  }
+  return null;
 }
 
 export function proposedManeuver(call: ToolCall): {
