@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { eventSchemaV2 } from "../src/events.js";
 import { propose, replay, resumeRule, rngDice, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import { createMonster, d20Ruleset } from "../src/rulesets/d20/index.js";
@@ -55,11 +56,13 @@ function enemy(id: string, agi: number, def: number, changes?: Partial<MonsterSh
 
 function fight(options: { twoHeroes?: boolean; engaged?: MonsterSheet[]; afraid?: boolean; seed?: number; runtime2?: boolean } = {}) {
   const { twoHeroes = false, engaged = [], afraid = false, seed = 17, runtime2 = false } = options;
-  const log = startRun(kit, seed, ctx);
+  const log: CanonEvent[] = startRun(kit, seed, ctx);
   if (runtime2) {
     const [run] = log;
     assert.equal(run.type, "run_started");
-    log.splice(0, log.length, { ...run, payload: { ...run.payload, runtimeVersion: 2, topologyId: "yard" } });
+    log.splice(0, log.length, eventSchemaV2.parse({
+      ...run, payload: { ...run.payload, runtimeVersion: 2, topologyId: "yard" },
+    }));
   }
   const project = () => replay(log, "pinned");
   const record = (command: Command) => {
