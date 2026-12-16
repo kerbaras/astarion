@@ -31,6 +31,18 @@ test("play defaults to Sol 6.2 low and tool-free Terra low with just the OpenAI 
   assert.match(play.stdout, /^DM> /m);
 });
 
+test("play ignores a saved OpenRouter route when both default models use OpenAI", () => {
+  for (const savedRoute of ["openai/ultrafast", ""]) {
+    const play = spawnSync(process.execPath, ["--import", mockFetch, cli, "play", "--log", ":memory:"], {
+      env: { OPENAI_API_KEY: "test", ASTARION_OPENROUTER_PROVIDER: savedRoute },
+      encoding: "utf8", input: "Miro alrededor.\n/salir\n", timeout: 5000,
+    });
+    assert.equal(play.status, 0, play.stderr);
+    assert.match(play.stdout, /^\[endpoint\] gpt-6\.2-sol \/v1\/responses$/m);
+    assert.match(play.stdout, /^\[endpoint\] gpt-6\.1-terra \/v1\/chat\/completions$/m);
+  }
+});
+
 test("--provider gemini uses Flash-Lite for both roles without requiring either default key", () => {
   const play = spawnSync(process.execPath, ["--import", mockFetch, cli, "play", "--log", ":memory:", "--provider", "gemini"], {
     env: { GEMINI_API_KEY: "test" },
@@ -100,4 +112,16 @@ test("--openrouter-provider pins the OpenRouter route and rejects non-OpenRouter
   });
   assert.notEqual(rejected.status, 0);
   assert.match(rejected.stderr, /--openrouter-provider solo aplica a openrouter/);
+});
+
+test("a saved OpenRouter route still pins an explicitly selected OpenRouter brain", () => {
+  const play = spawnSync(process.execPath, [
+    "--import", mockFetch, cli, "play", "--log", ":memory:",
+    "--provider", "openrouter", "--model", "openai/gpt-6.1-sol", "--reasoning-effort", "medium",
+  ], {
+    env: { OPENROUTER_API_KEY: "test", ASTARION_OPENROUTER_PROVIDER: "openai/ultrafast" },
+    encoding: "utf8", input: "Miro alrededor.\n/salir\n", timeout: 5000,
+  });
+  assert.equal(play.status, 0, play.stderr);
+  assert.match(play.stdout, /^\[modelo\] openrouter\.ai openai\/gpt-6\.1-sol medium true \{"only":\["openai\/ultrafast"\],"allow_fallbacks":false\}$/m);
 });
