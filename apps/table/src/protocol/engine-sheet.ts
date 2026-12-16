@@ -2,7 +2,7 @@
 // protocol. It reads rule tables; it never resolves rules.
 import { ARMORS, CONSUMABLES, calcDefense, JOBS, JOB_SKILLS, rangoForLevel, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
-import type { Sheet } from "../src/protocol/table.ts";
+import type { Sheet } from "./table.ts";
 
 const dice = ({ count, sides }: { count: number; sides: number }) => `${count}d${sides}`;
 

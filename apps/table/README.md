@@ -1,6 +1,23 @@
 # Astarion · Mesa
 
-Mobile-first player app for Astarion: narration feed, character sheet, grimoire, inventory, DM handouts, and dice you can roll by shaking the phone. It runs today on a recording of a real game and joins a local LiveKit room for voice and live events.
+Mobile-first player app for Astarion: narration feed, character sheet, grimoire, inventory, DM handouts, and dice you can roll by shaking the phone.
+
+## Hosted game
+
+With Node 22 and the host's existing `OPENAI_API_KEY` configured, run from the repo root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm --filter @astarion/table build
+ASTARION_MESA_DIR="$PWD/apps/table/dist" pnpm dm host --port 8787 --dados manual
+```
+
+Open the printed invitation in two independent phone browser sessions. Share the game password separately. Players new to the lobby pick a name and class. To return on another device, use the host's existing `/play/…#recovery=…` link: a seated player can create one from the leave dialog. The link is private, one-time, and expires in five minutes. Keep the host bound to loopback for local testing; use your existing private HTTPS access and `--public-url` for remote phones. Without `ASTARION_MESA_DIR`, the host serves the original web client. For UI development, run `pnpm --filter @astarion/table dev` and open the same `/play/…` path on the Vite port; it proxies the default local DM port.
+
+The host decides whose turn it is, what rolls are pending, and what is accepted. Free dice are local; requested rolls go through the host. The hosted HTTP API does not currently publish handouts or provide a voice channel.
+
+## Replay
 
 ```sh
 pnpm install && pnpm build && pnpm --filter @astarion/table build && pnpm --filter @astarion/table start
@@ -8,15 +25,15 @@ pnpm install && pnpm build && pnpm --filter @astarion/table build && pnpm --filt
 
 Open http://localhost:4173 (or `http://<your-lan-ip>:4173` on a phone), pick a character and choose **Partida grabada**.
 
-## Live room (no cloud account)
+## LiveKit practice room (no cloud account)
 
 ```sh
 livekit-server --dev --bind 0.0.0.0          # https://docs.livekit.io/home/self-hosting/local/
 pnpm --filter @astarion/table mock-dm        # joins as "dm" and plays the recording into the room
-pnpm --filter @astarion/table start          # serves the app and mints tokens at /api/livekit/token
+pnpm --filter @astarion/table start          # serves the app without a token endpoint
 ```
 
-Choose **Sala LiveKit** in the app. The token server points phones at the LiveKit server on the same host they loaded the app from; set `LIVEKIT_URL`, `LIVEKIT_PUBLIC_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `LIVEKIT_ROOM` for anything else. Microphones and shake-to-roll need a secure context (HTTPS or localhost), so on a phone over plain LAN HTTP they stay off and dice roll by tap; text, dice and handouts still work.
+Choose **Sala en vivo** in the replay lobby and enter the LiveKit WebSocket URL and a JWT issued privately by the room operator. The token's LiveKit identity must match the ID of the chosen character in the recording; grant it access to the mock DM's room (`astarion-mesa` by default). Hosted games do not use these tokens. Microphones and shake-to-roll need a secure context (HTTPS or localhost); on a phone over plain LAN HTTP use tap instead.
 
 ## How it plugs in
 
@@ -26,8 +43,9 @@ Everything the UI shows comes from a `TableSource` (`src/sources/source.ts`) emi
 | --- | --- |
 | `ReplaySource` | Plays a recording; echoes your own actions and rolls locally. |
 | `LiveKitSource` | Events on data topic `astarion.table`, intents on `astarion.intent`, room audio as the optional `VoiceChannel`. |
+| `HostedSource` | Authenticated state polls and strict messages, with receipts from the DM host. |
 
-The real game server plugs in by publishing the same events into the room (or by a new `TableSource` over its HTTP API). The engine stays the authority: the app sends intents and renders what comes back.
+The engine stays the authority: the hosted app sends intents and renders what comes back.
 
 ## Recordings
 
@@ -37,4 +55,4 @@ The real game server plugs in by publishing the same events into the room (or by
 pnpm --filter @astarion/table export-recording -- --db path/to/game.sqlite --out public/recordings/puerta-del-musgo.json
 ```
 
-The exporter replays the canon log through `@astarion/engine` read-only and maps sheets with `scripts/engine-sheet.ts`. Handouts are attached by location or narration cues from `recordings/handouts.json`.
+The exporter replays the canon log through `@astarion/engine` read-only and maps sheets with `src/protocol/engine-sheet.ts`. Handouts are attached by location or narration cues from `recordings/handouts.json`.

@@ -11,6 +11,7 @@ import type { Audit } from "./multiplayer.js";
 import type { DmModel } from "./index.js";
 import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
+import { mesaAssets, playerPage } from "./mesa-assets.js";
 
 const help = `Astarion multiplayer playtest
 
@@ -71,7 +72,6 @@ const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|retry|lobby|messages|recovery|recover|close))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
-const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -136,8 +136,9 @@ function lockDataDir(dataDir: string) {
 
 export function createGameServer(model: DmModel, options: {
   audit: Audit; seed: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
-  gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2;
+  gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string;
 }) {
+  const mesa = options.gamePassword && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
   const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
   const hostDigest = digest(options.hostToken);
   const isHost = (token: string | undefined) => token !== undefined && timingSafeEqual(hostDigest, digest(token));
@@ -195,7 +196,9 @@ export function createGameServer(model: DmModel, options: {
     try {
       const url = new URL(request.url ?? "/", "http://localhost");
       if (passwordDigest && method === "GET") {
-        if (playerPage.test(url.pathname)) return sendWeb(response, "text/html", gamePage);
+        const play = playerPage.test(url.pathname);
+        if (mesa?.(url.pathname, response)) return;
+        if (play) return sendWeb(response, "text/html", gamePage);
         if (url.pathname === "/app.js") return sendWeb(response, "text/javascript", gameScript);
       }
       if (!passwordDigest && url.pathname === "/") {
@@ -315,6 +318,7 @@ export async function serve(
   }
   const game = createGameServer(model, {
     audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
+    mesaDir: process.env.ASTARION_MESA_DIR,
   });
   const localOrigin = `http://127.0.0.1:${port}`;
   let lobby: ReturnType<typeof game.createLobby> | undefined;

@@ -2,12 +2,15 @@ import { useState } from "react";
 import type { Seat } from "./protocol/table";
 import type { Recording } from "./sources/recording";
 import type { TableSource } from "./sources/source";
+import { hostedGameId } from "./sources/hosted";
+import type { LiveKitGrant } from "./sources/livekit";
 import { ReplaySource } from "./sources/replay";
 import { Gate } from "./ui/Gate";
 import type { SourceKind } from "./ui/Gate";
 import { Table } from "./ui/Table";
+import { HostedTable } from "./ui/HostedTable";
 
-type Session = { seat: Seat; kind: SourceKind; recording: Recording; source: TableSource; attempt: number };
+type Session = { seat: Seat; kind: SourceKind; recording: Recording; source: TableSource; attempt: number; grant?: LiveKitGrant };
 export type SavedSeat = { seatId: string; kind: SourceKind };
 
 // A reload or a trip to another app should land back at the same seat.
@@ -15,31 +18,37 @@ const SEAT_KEY = "astarion.seat";
 
 function savedSeat(): SavedSeat | null {
   try {
-    return JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? "null") as SavedSeat | null;
+    const seat = JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? "null") as SavedSeat | null;
+    return seat?.kind === "replay" ? seat : null;
   } catch {
     return null;
   }
 }
 
-async function createSource(kind: SourceKind, seat: Seat, recording: Recording): Promise<TableSource> {
-  if (kind === "replay") return new ReplaySource(recording);
+async function createSource(recording: Recording, grant?: LiveKitGrant): Promise<TableSource> {
+  if (!grant) return new ReplaySource(recording);
   // LiveKit's client is most of the bundle; load it only for live rooms.
-  const { LiveKitSource, fetchGrant } = await import("./sources/livekit");
-  return new LiveKitSource(() => fetchGrant(seat.id, seat.name));
+  const { LiveKitSource } = await import("./sources/livekit");
+  return new LiveKitSource(async () => grant);
 }
 
 export function App() {
+  const gameId = hostedGameId(location.pathname);
+  return gameId ? <HostedTable gameId={gameId} /> : <PracticeTable />;
+}
+
+function PracticeTable() {
   const [session, setSession] = useState<Session | null>(null);
 
-  const sit = async (seat: Seat, kind: SourceKind, recording: Recording, attempt = 0) => {
-    const source = await createSource(kind, seat, recording);
-    sessionStorage.setItem(SEAT_KEY, JSON.stringify({ seatId: seat.id, kind } satisfies SavedSeat));
-    setSession({ seat, kind, recording, source, attempt });
+  const sit = async (seat: Seat, kind: SourceKind, recording: Recording, grant?: LiveKitGrant, attempt = 0) => {
+    const source = await createSource(recording, grant);
+    if (kind === "replay") sessionStorage.setItem(SEAT_KEY, JSON.stringify({ seatId: seat.id, kind } satisfies SavedSeat));
+    setSession({ seat, kind, recording, source, attempt, grant });
   };
 
   if (!session) return <Gate saved={savedSeat()} onSit={sit} />;
 
-  const { seat, kind, recording, source, attempt } = session;
+  const { seat, kind, recording, source, attempt, grant } = session;
   return (
     <Table
       key={`${seat.id}-${attempt}`}
@@ -48,7 +57,7 @@ export function App() {
       recorded={kind === "replay"}
       onRestart={() => {
         source.disconnect();
-        void sit(seat, kind, recording, attempt + 1);
+        void sit(seat, kind, recording, grant, attempt + 1);
       }}
       onLeave={() => {
         source.disconnect();

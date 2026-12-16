@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Seat, Sheet } from "../protocol/table";
 import type { SavedSeat } from "../App";
 import type { Recording } from "../sources/recording";
+import type { LiveKitGrant } from "../sources/livekit";
 import { jobBlurb, jobIcon, jobLabel } from "./seats";
 
 export type SourceKind = "replay" | "livekit";
@@ -11,10 +12,10 @@ const RECORDING_URL = "/recordings/puerta-del-musgo.json";
 
 const SOURCE_HINT: Record<SourceKind, string> = {
   replay: "Reviví una partida real turno a turno. Si escribís o tirás, te contesta un DM de práctica.",
-  livekit: "Jugá por voz con el DM y tu grupo. La sala tiene que estar abierta en esta misma red.",
+  livekit: "Entrá a una sala de práctica con el enlace y el token de personaje que te dio el DM. Para una partida alojada, abrí la invitación en su lugar.",
 };
 
-type Props = { saved: SavedSeat | null; onSit: (seat: Seat, kind: SourceKind, recording: Recording) => Promise<void> };
+type Props = { saved: SavedSeat | null; onSit: (seat: Seat, kind: SourceKind, recording: Recording, grant?: LiveKitGrant) => Promise<void> };
 
 export function Gate({ saved, onSit }: Props) {
   const [recording, setRecording] = useState<Recording | null>(null);
@@ -22,6 +23,9 @@ export function Gate({ saved, onSit }: Props) {
   const [seatId, setSeatId] = useState<string | null>(saved?.seatId ?? null);
   const [kind, setKind] = useState<SourceKind>(saved?.kind ?? "replay");
   const [joining, setJoining] = useState(false);
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const validGrant = /^wss?:\/\//.test(url.trim()) && Boolean(token.trim());
 
   useEffect(() => {
     fetch(RECORDING_URL)
@@ -47,7 +51,7 @@ export function Gate({ saved, onSit }: Props) {
     if (!seat || !recording) return;
     setJoining(true);
     try {
-      await onSit(seat, kind, recording);
+      await onSit(seat, kind, recording, kind === "livekit" ? { url: url.trim(), token: token.trim() } : undefined);
     } finally {
       setJoining(false);
     }
@@ -110,10 +114,16 @@ export function Gate({ saved, onSit }: Props) {
           </button>
         </div>
         <p className="hint">{SOURCE_HINT[kind]}</p>
+        {kind === "livekit" && (
+          <div className="gate-fields">
+            <label>Servidor LiveKit<input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="wss://…" /></label>
+            <label>Token de personaje<input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} /></label>
+          </div>
+        )}
       </section>
 
       <div className="gate-cta">
-        <button type="button" className="cta" disabled={!seat || !recording || joining} onClick={() => void sit()}>
+        <button type="button" className="cta" disabled={!seat || !recording || joining || (kind === "livekit" && !validGrant)} onClick={() => void sit()}>
           {seat ? `Sentarte como ${seat.name}` : "Elegí un personaje"} <ChevronRight size={18} />
         </button>
       </div>

@@ -366,6 +366,7 @@ export class MultiplayerGame {
       sceneId,
       pendingRolls: [...state.rolls].filter(([, { status }]) => status === "pending").map(([rollId, { request }]) => ({
         rollId, playerId: request.roller, label: request.label, roll: formatRoll(request), instructions: rollInstructions(request),
+        dice: { count: request.count, sides: request.sides, keep: request.keep, terms: request.terms },
       })),
     };
   }
@@ -457,6 +458,7 @@ export class MultiplayerGame {
     const state = replay(events);
     const view = this.#view(events, state);
     const player = this.#seat(token, view.party);
+    const { abilities: _abilities, ...character } = player;
     const { active, currentActor, monsters, initiative } = view.combat;
     const poll = this.#pollState(cursor, afterRoll, afterAction, state, view, events);
     const scene = poll.phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm?.campaign);
@@ -467,10 +469,12 @@ export class MultiplayerGame {
       party: view.party.map(({ id, name }) => ({ id, name })),
       combat: { currentActor, monsters: active
         ? monsters.filter(({ id }) => initiative.includes(id)).map(({ id, name }) => ({ id, name })) : [] },
+      manualRolls: this.#settings.manualRolls,
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
       panels: {
         scene: scene && { ...scene, options: canAct ? scene.options : [] },
         sheet: playerSheet(player, inspirationBalance(state, player.id)),
+        character,
       },
     };
   }

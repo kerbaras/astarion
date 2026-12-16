@@ -33,6 +33,7 @@ export type Sheet = {
   gender?: string;
   level: number;
   xp: number;
+  inspiration?: number;
   hp: number;
   maxHp: number;
   mp: number;
@@ -76,10 +77,33 @@ export type RollRequest = {
   dc?: number;
 };
 
+export type HostedRoll = {
+  rollId: string;
+  label: string;
+  roll: string;
+  instructions: string;
+  dice: { count: number; sides: number; keep?: "highest" | "lowest"; terms: RollTerm[] };
+};
+
+export type HostedTurn = {
+  phase: "lobby" | "waiting" | "resolving" | "retryable" | "finished";
+  canAct: boolean;
+  ready: boolean;
+  combat: { actorId: string | null; actorName: string | null } | null;
+  manualRolls: boolean;
+  roll: HostedRoll | null;
+};
+
+export type Receipt =
+  | { kind: "accepted" }
+  | { kind: "rejected"; error: string; pendingRoll?: true }
+  | { kind: "query"; answer: string };
+
 export type TableEvent =
   | { kind: "seats"; seats: Seat[] }
-  | { kind: "scene"; name: string; frame?: string }
-  | { kind: "turn"; turn: number; phase: "collecting" | "resolving" | "combat"; deadline?: number | null }
+  | { kind: "scene"; name: string; frame?: string; clues?: string[]; options?: string[] }
+  | { kind: "turn"; turn: number; phase: "collecting" | "resolving" | "combat"; deadline?: number | null; hosted?: HostedTurn }
+  | { kind: "table_note"; id: string; text: string }
   | { kind: "narration"; id: string; turn: number; text: string }
   | { kind: "action"; id: string; turn: number; playerId: string; text: string; inputId?: string }
   | {
@@ -118,6 +142,10 @@ export type PlayerIntent =
       mode?: RollMode;
     }
   | { kind: "ready"; playerId: string; inputId: string; turn: number };
+
+export type HostedIntent =
+  | { kind: "query"; playerId: string; inputId: string; turn: number; text: string }
+  | { kind: "roll_answer"; playerId: string; inputId: string; turn: number; rollId: string; answer?: string };
 
 /** The die a roll keeps: both Ventaja and Desventaja roll two d20. */
 export function keptDie(rolls: number[], mode: RollMode = "normal") {

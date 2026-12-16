@@ -1,0 +1,178 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { rngDice } from "@astarion/engine";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { HostedApi, HostedSource, hostedGameId } from "../src/sources/hosted";
+import type { HostedState } from "../src/sources/hosted";
+import type { HostedRoll, TableEvent } from "../src/protocol/table";
+import { applyTableEvent, emptyTable } from "../src/state/table";
+import { HostedRollTray, HostedTurnBar, makeRollAnswer, rollCommand } from "../src/ui/HostedControls";
+
+const game = "game_" + "a".repeat(32);
+const seat = { playerId: "hero_1", name: "Ana", token: "player-token" };
+const path = `/games/${game}`;
+const password = "private-table";
+const intent = { playerId: seat.playerId, turn: 4, inputId: "input-1" };
+const dice = { count: 1, sides: 20, keep: undefined, terms: [{ label: "PER", value: 3 }] };
+const roll = { rollId: "pending", playerId: seat.playerId, label: "Mirar", roll: "1d20 + 3 (PER)", instructions: "", dice };
+const turnOrder = { current: { id: "hero_2", name: "Luz" }, order: [], next: null, text: "Luz" };
+const deadline = 1730000000000;
+
+afterEach(() => vi.useRealTimers());
+
+describe("Hosted Mesa", () => {
+  it("calls the default browser fetch with its global receiver when unlocking the lobby", async () => {
+    vi.stubGlobal("fetch", async function (this: unknown, url: string) {
+      if (this !== globalThis) throw new TypeError("Illegal invocation");
+      expect(url).toBe(path + "/lobby");
+      return Response.json({ phase: "lobby" });
+    });
+    try {
+      await expect(new HostedApi(game, password).lobby()).resolves.toEqual({ phase: "lobby" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses the host's invite path and recovers with the separate table password", async () => {
+    expect(hostedGameId(`/play/${game}`)).toBe(game);
+    expect(hostedGameId(path)).toBeUndefined();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(seat));
+    const api = new HostedApi(game, password, fetcher);
+    await expect(api.recover("one-time-code")).resolves.toEqual(seat);
+    expect(fetcher).toHaveBeenCalledWith(path + "/recover", expect.objectContaining({
+      method: "POST",
+      headers: { "X-Astarion-Password": password, "ngrok-skip-browser-warning": "1", "Content-Type": "application/json" },
+      body: '{"code":"one-time-code"}',
+    }));
+  });
+
+  it("sends strict wire messages and distinguishes matching receipts, rejection and private answers", async () => {
+    const requests: unknown[] = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      expect(url).toBe(path + "/messages");
+      expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${seat.token}`);
+      const message = JSON.parse(String(init?.body));
+      requests.push(message);
+      if (message.kind === "query") return Response.json({ kind: "query", turn: 5, answer: "12 PV." });
+      if (message.answer === "99") return Response.json({ error: "Esa tirada no vale para roll(1d20): 99 supera el máximo posible." }, { status: 400 });
+      return Response.json({ accepted: true, kind: message.kind, turn: message.turn, inputId: message.inputId }, { status: 202 });
+    });
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    await expect(source.submit({ ...intent, kind: "action", text: "Escucho." })).resolves.toEqual({ kind: "accepted" });
+    await expect(source.submit({ ...intent, kind: "ready", inputId: "pass" })).resolves.toEqual({ kind: "accepted" });
+    await expect(source.submit({ ...intent, kind: "query", text: "¿Mis PV?" })).resolves.toEqual({ kind: "query", answer: "12 PV." });
+    await expect(source.submit({ ...intent, kind: "roll_answer", inputId: "bad", rollId: "pending", answer: "99" }))
+      .resolves.toEqual({ kind: "rejected", error: "El resultado no es válido para esta tirada. Revisá los números e intentá de nuevo." });
+    await expect(source.submit({ ...intent, kind: "roll_answer", inputId: "table", rollId: "pending" })).resolves.toEqual({ kind: "accepted" });
+    expect(requests).toEqual([
+      { kind: "action", turn: 4, inputId: "input-1", text: "Escucho." },
+      { kind: "ready", turn: 4, inputId: "pass" },
+      { kind: "query", turn: 4, text: "¿Mis PV?" },
+      { kind: "roll", turn: 4, inputId: "bad", rollId: "pending", answer: "99" },
+      { kind: "roll", turn: 4, inputId: "table", rollId: "pending" },
+    ]);
+  });
+
+  it("reuses an uncertain submission ID and never treats a mismatched receipt as accepted", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValueOnce(Response.json({ accepted: true, kind: "ready", turn: 3, inputId: "input-1" }))
+      .mockResolvedValueOnce(Response.json({ accepted: true, kind: "ready", turn: 4, inputId: "input-1" }));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    const ready = { ...intent, kind: "ready" } as const;
+    expect((await source.submit(ready)).kind).toBe("rejected");
+    expect((await source.submit({ ...ready, inputId: "input-2" })).kind).toBe("rejected");
+    expect((await source.submit({ ...ready, inputId: "input-3" })).kind).toBe("accepted");
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).inputId)).toEqual(["input-1", "input-1", "input-1"]);
+  });
+
+  it("localizes known and unknown server rejections", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: "Use a roll message for a pending roll." }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ error: "That turn's deadline has passed." }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ error: "Unexpected server text." }, { status: 409 }));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    const action = { ...intent, kind: "action", text: "/tirar 14" } as const;
+    await expect(source.submit(action)).resolves.toEqual({
+      kind: "rejected", error: "Hay una tirada pendiente: respondela primero.", pendingRoll: true,
+    });
+    await expect(source.submit(action)).resolves.toEqual({ kind: "rejected", error: "Se terminó el tiempo de ese turno." });
+    await expect(source.submit(action)).resolves.toEqual({ kind: "rejected", error: "La mesa no aceptó el envío. Revisá el turno e intentá de nuevo." });
+  });
+
+  it("prefills a roll command and renders a dice-specific hint instead of protocol instructions", () => {
+    expect(rollCommand("  /TIRAR  8 14  ")).toEqual({ answer: "8 14" });
+    expect(rollCommand("/tirar")).toEqual({ answer: "" });
+    expect(rollCommand("/tirarme")).toBeNull();
+    const markup = (request: HostedRoll) => renderToStaticMarkup(createElement(HostedRollTray, {
+      request: { ...request, instructions: "Respondé /tirar con el total" }, manual: true, motion: { state: "unsupported", enable: async () => {} },
+      autoRoll: false, sending: false, error: null, initialAnswer: rollCommand("/tirar 14")?.answer,
+      onSubmit: async () => false, onClose: () => {},
+    }));
+    expect(markup(roll)).toContain("Total entre 4 y 23, con el modificador.");
+    expect(markup(roll)).toContain('value="14"');
+    expect(markup(roll)).not.toContain("/tirar");
+    expect(markup({ ...roll, dice: { ...dice, keep: "highest", count: 2 } })).toContain("Ingresá los 2 dados por separado (de 1 a 20).");
+  });
+
+  it("polls independent cursors, shows combat lock and replaces the deadline and pending roll from canon", async () => {
+    vi.useFakeTimers();
+    const created = d20Ruleset.resolve({
+      kind: "create_character", id: seat.playerId, name: seat.name, job: "mago",
+      stats: { INT: 3, AGI: 2, PER: 1, VIT: 0, FUE: -1 },
+      trainedSkills: ["saber_arcano", "investigar", "percibir"], startingWeapon: "baston",
+    }, rngDice(() => { throw new Error("Character creation does not roll"); }));
+    if (created.kind !== "character_created") throw new Error("Expected a d20 character");
+    const hero = created.character;
+    const first: HostedState = {
+      gameId: game, size: 2, phase: "waiting", turn: 4, deadline, eligible: ["hero_2"], submitted: [],
+      readiness: [{ playerId: seat.playerId, ready: false, present: true }], cursor: 1, actionCursor: 1, rollCursor: 10,
+      narration: [{ cursor: 1, seq: 8, kind: "dm", turn: 4, text: "Una figura llega." }],
+      actions: [{ playerId: "hero_2", text: "Paso al frente.", afterNarration: 1, afterRoll: 10 }],
+      rollResults: [{ seq: 10, text: "Iniciativa: 20" }], turnOrder,
+      party: [{ id: seat.playerId, name: seat.name }, { id: "hero_2", name: "Luz" }],
+      combat: { currentActor: "hero_2", monsters: [] }, manualRolls: true, pendingRolls: [],
+      panels: {
+        character: hero, sheet: { name: hero.name, job: "Mago", level: hero.level, xp: hero.xp, hp: hero.hp, maxHp: hero.maxHp,
+          mp: hero.mp, maxMp: hero.maxMp, inspiration: 1, stats: [], skills: [], inventory: [] },
+        scene: { name: "Puerta", frame: "Silencio.", clues: [], options: [] },
+      },
+    };
+    const second: HostedState = { ...first, turn: 5, deadline: null, narration: [], rollResults: [], actions: [], eligible: [seat.playerId],
+      turnOrder: { ...turnOrder, current: { id: seat.playerId, name: seat.name } }, pendingRolls: [roll] };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(first))
+      .mockResolvedValueOnce(Response.json(second));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    let state = emptyTable;
+    const event = (event: TableEvent) => { state = applyTableEvent(state, event); };
+    try {
+      await source.connect({ event, status: () => {} });
+      expect(state).toMatchObject({ turn: 4, deadline, hosted: { canAct: false, combat: { actorName: "Luz" } } });
+      expect(renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: 24 })))
+        .toContain("Combate · Luz · Acción bloqueada");
+      expect(state.sheets[seat.playerId]).toMatchObject({ name: "Ana", inspiration: 1 });
+      expect(state.feed.map(({ kind }) => kind)).toEqual(["narration", "table_note", "action", "scene"]);
+      await vi.advanceTimersByTimeAsync(1_250);
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+        path + "?after=0&afterRoll=0&afterAction=0", path + "?after=1&afterRoll=10&afterAction=1",
+      ]);
+      expect(state).toMatchObject({ turn: 5, deadline: null, hosted: { canAct: true, roll: { rollId: "pending" } } });
+      const unlocked = renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: null }));
+      expect(unlocked).toContain("Combate · Tu turno");
+      expect(unlocked).not.toContain("Acción bloqueada");
+      expect(state.feed).toHaveLength(4);
+    } finally {
+      source.disconnect();
+    }
+  });
+
+  it("sends the modified total for ordinary phone dice or each face when the host keeps one", () => {
+    expect(makeRollAnswer(roll, () => 13)).toBe("17");
+    const advantage = { ...roll, dice: { ...dice, count: 2, keep: "highest" as const } };
+    const faces = [7, 13];
+    expect(makeRollAnswer(advantage, () => faces.shift()!)).toBe("8 14");
+  });
+});

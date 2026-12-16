@@ -1,15 +1,16 @@
-import type { Handout, RollRequest, Seat, Sheet, TableEvent } from "../protocol/table";
+import type { Handout, HostedTurn, RollRequest, Seat, Sheet, TableEvent } from "../protocol/table";
 
 export type SceneEntry = { kind: "scene"; id: string; name: string; turn: number };
 
-export type FeedEntry = Extract<TableEvent, { kind: "narration" | "action" | "roll" | "handout" }> | SceneEntry;
+export type FeedEntry = Extract<TableEvent, { kind: "narration" | "action" | "roll" | "handout" | "table_note" }> | SceneEntry;
 
 export type TableState = {
   seats: Seat[];
-  scene: { name: string; frame?: string } | null;
+  scene: Omit<Extract<TableEvent, { kind: "scene" }>, "kind"> | null;
   turn: number;
   phase: Extract<TableEvent, { kind: "turn" }>["phase"];
   deadline: number | null;
+  hosted?: HostedTurn;
   feed: FeedEntry[];
   sheets: Record<string, Sheet>;
   handouts: Handout[];
@@ -35,12 +36,13 @@ export function applyTableEvent(state: TableState, event: TableEvent): TableStat
     case "seats":
       return { ...state, seats: event.seats };
     case "scene": {
-      if (state.scene?.name === event.name) return state;
+      const { kind: _, ...scene } = event;
+      if (state.scene?.name === event.name) return { ...state, scene };
       const entry: SceneEntry = { kind: "scene", id: `scene-${state.feed.length}`, name: event.name, turn: state.turn };
-      return { ...appendFeed(state, entry), scene: { name: event.name, frame: event.frame } };
+      return { ...appendFeed(state, entry), scene };
     }
     case "turn":
-      return { ...state, turn: event.turn, phase: event.phase, deadline: event.deadline ?? null };
+      return { ...state, turn: event.turn, phase: event.phase, deadline: event.deadline ?? null, ...(event.hosted && { hosted: event.hosted }) };
     case "sheet":
       return { ...state, sheets: { ...state.sheets, [event.sheet.id]: event.sheet } };
     case "roll_request":
@@ -57,6 +59,7 @@ export function applyTableEvent(state: TableState, event: TableEvent): TableStat
     }
     case "narration":
     case "action":
+    case "table_note":
       return appendFeed(state, event);
   }
 }
