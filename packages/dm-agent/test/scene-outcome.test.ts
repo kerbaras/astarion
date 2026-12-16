@@ -738,4 +738,15 @@ test("terminal arrival and ending account for downed heroes carried through the 
 
   const honest = goodDraft(outcome);
   assert.deepEqual(checkNarration(outcome, honest), []);
+
+  // Healing after crossing in the same turn must not erase the carry at the crossing.
+  const healed = replay(store.read(), d20Ruleset);
+  for (const id of ["bea", "cai"]) {
+    const hero = healed.party.get(id)!.sheet as Record<string, unknown>;
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...hero, hp: 5, caido: false } }, ctx);
+  }
+  const allEvents = store.read();
+  const postHealState = replay(allEvents, d20Ruleset);
+  const postHealEnding = adventureEnding(postHealState, ctx.sessionId, true, allEvents) ?? [];
+  assert.ok(postHealEnding.some((line) => /Ana cruza cargando a Bea y Caio, inconscientes/i.test(line)), postHealEnding.join("\n"));
 });

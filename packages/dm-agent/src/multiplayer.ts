@@ -811,11 +811,12 @@ export class MultiplayerGame {
     narrateOutcomes = false): Pick<Entry, "kind" | "text"> | undefined {
     if (!party.some(({ hp }) => hp > 0)) return { kind: "table", text: "El grupo quedó fuera de combate." };
     if (this.#runtimeVersion === 2) {
-      const state = replay(this.#store.read());
+      const events = this.#store.read();
+      const state = replay(events);
       const scene = projectScene(state, this.id);
       if (scene?.terminal) {
         const closing = scene.sensoryFrame || "El grupo llegó al final de la aventura.";
-        return { kind: "dm", text: [closing, ...adventureEnding(state, this.id) ?? []].join("\n\n") };
+        return { kind: "dm", text: [closing, ...adventureEnding(state, this.id, true, events) ?? []].join("\n\n") };
       }
       if (this.#idleCombatTurns >= this.#settings.size) return { kind: "table", text: "La partida terminó por inactividad en combate." };
       return undefined;

@@ -1,4 +1,4 @@
-import { dealStruck, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astarion/engine";
+import { dealStruck, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, projectScene, replay } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -101,7 +101,7 @@ function complicationBeats(state: Projection, event: CanonEvent, sceneId: string
 
 /** Renders one committed canon event as a fact the table may hear, or nothing when it is not material. */
 function describe(event: CanonEvent, state: Projection, sessionId: string, mode: "live" | "recall",
-  privatePayoffs?: PrivatePayoff[]): Omit<OutcomeBeat, "ref"> | undefined {
+  privatePayoffs?: PrivatePayoff[], events?: readonly CanonEvent[]): Omit<OutcomeBeat, "ref"> | undefined {
   const world = state.sceneWorld;
   const nameOf = names(state, sessionId);
   const party = [...state.party.keys()];
@@ -159,7 +159,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!target) return undefined;
       const escorts = mode === "live" && world ? escortedNpcs(world, sessionId, event.seq).map(({ name }) => name) : [];
       const together = escorts.length ? `junto a ${listed(escorts)}` : undefined;
-      const carry = mode === "live" ? partyCarry(state, sessionId) : undefined;
+      const carry = mode === "live" ? partyCarry(stateAt(state, events, event.seq), sessionId) : undefined;
       const arrival = carry
         ? carry.arrival(target.name, together)
         : `El grupo llega a ${target.name}${together ? ` ${together}` : ""}`;
@@ -286,6 +286,11 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
   ];
 }
 
+function stateAt(state: Projection, events: readonly CanonEvent[] | undefined, seq: number | undefined) {
+  if (!events || seq === undefined || !events.some((event) => event.seq > seq)) return state;
+  return replay(events.filter((event) => event.seq <= seq));
+}
+
 function partyCarry(state: Projection, sessionId: string) {
   const nameOf = names(state, sessionId);
   const standing: string[] = [];
@@ -308,7 +313,9 @@ function partyCarry(state: Projection, sessionId: string) {
 }
 
 /** How the party reached the terminal scene and whether that settles the run's objective, from committed canon only. */
-export function adventureEnding(state: Projection, sessionId: string, includeCarry = true): string[] | undefined {
+export function adventureEnding(
+  state: Projection, sessionId: string, includeCarry = true, events?: readonly CanonEvent[],
+): string[] | undefined {
   const outcome = objectiveOutcome(state, sessionId);
   const world = state.sceneWorld;
   if (!outcome || !world) return undefined;
@@ -319,7 +326,8 @@ export function adventureEnding(state: Projection, sessionId: string, includeCar
       : route.method === "investigation" ? `Usaron lo que descubrieron: ${world.clues.get(route.clueId)?.definition.fact ?? route.clueId}`
         : route.method === "stealth" ? `Pasaron por ${world.scenes.get(route.from)?.features.get(route.featureId)?.name ?? route.featureId}`
           : undefined;
-  const carry = includeCarry ? partyCarry(state, sessionId)?.crossing : undefined;
+  const visitSeq = world.visits.get(sessionId)?.at(-1)?.entered.seq;
+  const carry = includeCarry ? partyCarry(stateAt(state, events, visitSeq), sessionId)?.crossing : undefined;
   const verdict = outcome.objective && `${outcome.achieved ? "Objetivo cumplido" : "Objetivo sin cumplir"}: ${outcome.objective.goal}`;
   return [how, carry, verdict].flatMap((line) => line ? [sentence(line)] : []);
 }
@@ -414,12 +422,14 @@ function callbackCandidates(events: readonly CanonEvent[], state: Projection, se
 }
 
 /** The beats one committed event owes the table: an authored check is called aloud, then each consequence gets its own beat. */
-function tell(event: CanonEvent, state: Projection, sessionId: string, privatePayoffs?: PrivatePayoff[]): OutcomeBeat[] {
+function tell(
+  event: CanonEvent, state: Projection, sessionId: string, privatePayoffs?: PrivatePayoff[], events?: readonly CanonEvent[],
+): OutcomeBeat[] {
   let beats: Omit<OutcomeBeat, "ref">[];
   if (event.type === "rule_resolved" && (event.payload.outcome as { kind?: string }).kind === "stakes_check_resolved") {
     beats = stakesCheckBeats(event, state, sessionId, privatePayoffs);
   } else {
-    const beat = describe(event, state, sessionId, "live", privatePayoffs);
+    const beat = describe(event, state, sessionId, "live", privatePayoffs, events);
     beats = beat ? [beat] : [];
     if (event.type === "clock_advanced" || event.type === "exploration_turn_completed" || event.type === "boss_tactic_used") {
       beats.push(...complicationBeats(state, event, event.payload.sceneId));
@@ -507,7 +517,7 @@ export function buildSceneOutcome(params: {
     const before = beats.length;
     for (const seq of result.eventSeqs) {
       const event = bySeq.get(seq);
-      if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs));
+      if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs, events));
       told.add(seq);
     }
     if (result.deferredAttack) beats.push({ ref, ...eventBeat(result.deferredAttack, { requiredText: result.deferredAttack }) });
@@ -517,7 +527,7 @@ export function buildSceneOutcome(params: {
   }
   for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? []]) {
     const event = bySeq.get(seq);
-    if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs));
+    if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs, events));
     told.add(seq);
   }
   for (const [cause, { ref, actors, alternatives, obstacle }] of refusals) {

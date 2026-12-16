@@ -188,7 +188,7 @@ test("rejects an objective whose required clue does not exist or cannot be disco
   assert.throws(() => parseAdventurePackage(input), /Objective entry references unknown required clue missing_clue/);
   input.kit.objectives[0].requires = [{ type: "clue", clueId: "latch", sourceId: "unknown_source" }];
   assert.throws(() => parseAdventurePackage(input), /Objective entry requires clue latch with no reachable discovery/);
-  input.kit.objectives[0].requires = [{ type: "clue", clueId: "latch", sourceId: "guard" }];
+  input.kit.objectives[0].requires = [{ type: "clue", clueId: "latch", sourceId: "door" }];
   assert.doesNotThrow(() => parseAdventurePackage(input));
 });
 
