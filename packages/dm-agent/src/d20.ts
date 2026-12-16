@@ -378,7 +378,7 @@ function combatView(combat: ReturnType<typeof projectCombat>) {
   };
 }
 
-export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionId: string, campaign: CampaignPackage) {
+export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionId: string, campaign?: CampaignPackage) {
   const registered = [...registeredPresets(log).values()];
   const party = [...sheets(state)].map(([id, sheet]) => {
     const player = state.party.get(id)!;
@@ -399,9 +399,11 @@ export function d20Canon(state: Projection, log: readonly CanonEvent[], sessionI
   const combat = combatView(projectCombat(log, sessionId));
   return {
     party, combat,
-    encounterMonsters: [...authoredMonsters(campaign).values()]
-      .filter(({ id }) => !state.world.npcs.has(id) || state.world.npcs.get(id)?.alive)
-      .map(({ id, name, rank, isBoss }) => ({ id, name, rank, isBoss })),
+    encounterMonsters: campaign
+      ? [...authoredMonsters(campaign).values()]
+        .filter(({ id }) => !state.world.npcs.has(id) || state.world.npcs.get(id)?.alive)
+        .map(({ id, name, rank, isBoss }) => ({ id, name, rank, isBoss }))
+      : [],
   };
 }
 

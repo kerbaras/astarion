@@ -1,0 +1,410 @@
+import { projectScene } from "@astarion/engine";
+import type { CanonEvent, Projection } from "@astarion/engine";
+import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import { idSchema } from "@astarion/package-schema";
+import { z } from "zod";
+import type { DmModel, Tool } from "./model.js";
+import { withModelRole } from "./observability.js";
+
+export const TURN_PLAN_KINDS = [
+  "attack",
+  "skill",
+  "item",
+  "stunt",
+  "move_local",
+  "travel",
+  "check",
+  "talk",
+  "help",
+  "flee",
+  "interact",
+  "query",
+  "defend",
+  "rest",
+] as const;
+
+export type TurnPlanKind = (typeof TURN_PLAN_KINDS)[number];
+
+export const REJECTION_CODES = [
+  "action_budget_exhausted",
+  "movement_budget_exhausted",
+  "insufficient_mp",
+  "missing_item",
+  "out_of_range",
+  "invalid_target",
+  "invalid_source",
+  "invalid_actor",
+  "invalid_timing",
+  "combat_restriction",
+  "route_unavailable",
+  "already_resolved",
+  "dependency_not_met",
+  "gate_closed",
+  "roll_pending",
+  "rule_rejected",
+] as const;
+
+export type RejectionCode = (typeof REJECTION_CODES)[number];
+
+const zoneSchema = z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]);
+const statSchema = z.enum(["FUE", "AGI", "PER", "VIT", "INT"]);
+const dialogueKindSchema = z.enum(["answer", "refusal_boundary", "refusal_gated", "banter"]);
+
+export const stuntSourceSchema = z.strictObject({
+  kind: z.enum(["skill", "item", "feature"]),
+  id: idSchema,
+  transitionId: idSchema.optional(),
+});
+
+export const fallbackRuleSchema = z.strictObject({
+  intentId: idSchema,
+  onRejection: z.array(z.enum(REJECTION_CODES)).min(1).optional(),
+});
+
+export const turnPlanIntentSchema = z.strictObject({
+  id: idSchema,
+  kind: z.enum(TURN_PLAN_KINDS),
+  actor: idSchema,
+  span: z.string().trim().min(1).max(300),
+  dependsOn: z.array(idSchema).optional(),
+  fallbackFor: fallbackRuleSchema.optional(),
+  targetId: idSchema.optional(),
+  abilityId: idSchema.optional(),
+  itemId: idSchema.optional(),
+  featureId: idSchema.optional(),
+  transitionId: idSchema.optional(),
+  checkId: idSchema.optional(),
+  participation: z.string().trim().min(1).max(160).optional(),
+  helpedPlayerId: idSchema.optional(),
+  npcId: idSchema.optional(),
+  dialogueKind: dialogueKindSchema.optional(),
+  clueId: idSchema.optional(),
+  routeId: idSchema.optional(),
+  exitId: idSchema.optional(),
+  destinationId: idSchema.optional(),
+  zone: zoneSchema.optional(),
+  moveAction: z.enum(["step", "stand_up"]).optional(),
+  restKind: z.enum(["corto", "largo"]).optional(),
+  stat: statSchema.optional(),
+  question: z.string().trim().min(1).max(400).optional(),
+  stuntSource: stuntSourceSchema.optional(),
+});
+
+export type TurnPlanIntent = z.infer<typeof turnPlanIntentSchema>;
+
+export const clarificationSchema = z.strictObject({
+  seat: idSchema,
+  question: z.string().trim().min(1).max(240),
+  readings: z.array(z.string().trim().min(1).max(120)).min(2).max(4),
+});
+
+export type Clarification = z.infer<typeof clarificationSchema>;
+
+export const turnPlanDraftSchema = z.strictObject({
+  intents: z.array(turnPlanIntentSchema).max(24),
+  clarification: clarificationSchema.optional(),
+}).superRefine((plan, ctx) => {
+  const seen = new Set<string>();
+  for (let i = 0; i < plan.intents.length; i++) {
+    const intent = plan.intents[i];
+    if (seen.has(intent.id)) {
+      ctx.addIssue({ code: "custom", path: ["intents", i, "id"], message: `Duplicate intent id: ${intent.id}` });
+    }
+    for (const dep of intent.dependsOn ?? []) {
+      if (!seen.has(dep)) {
+        ctx.addIssue({ code: "custom", path: ["intents", i, "dependsOn"], message: `Dependency ${dep} must precede ${intent.id}` });
+      }
+    }
+    if (intent.fallbackFor && !seen.has(intent.fallbackFor.intentId)) {
+      ctx.addIssue({
+        code: "custom", path: ["intents", i, "fallbackFor", "intentId"],
+        message: `Fallback target ${intent.fallbackFor.intentId} must precede ${intent.id}`,
+      });
+    }
+    seen.add(intent.id);
+  }
+});
+
+export type TurnPlanDraft = z.infer<typeof turnPlanDraftSchema>;
+
+export const turnPlanSchema = z.strictObject({
+  runId: z.string().min(1),
+  turn: z.int().positive(),
+  sequence: z.int().nonnegative(),
+  inputs: z.array(z.strictObject({ seat: idSchema, text: z.string().trim().min(1).max(1000) })),
+  intents: z.array(turnPlanIntentSchema).max(24),
+  clarification: clarificationSchema.optional(),
+});
+
+export type TurnPlan = z.infer<typeof turnPlanSchema>;
+
+export type IntentRejection = {
+  code: RejectionCode;
+  message: string;
+  alternatives: string[];
+};
+
+export type IntentResult = {
+  intentId: string;
+  kind: TurnPlanKind;
+  actor: string;
+  status: "applied" | "rejected" | "not_chosen" | "awaiting_roll";
+  eventSeqs: number[];
+  rollId?: string;
+  rejection?: IntentRejection;
+  queryAnswer?: string;
+  summary?: string;
+  spentAction?: boolean;
+};
+
+export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
+  "attack",
+  "skill",
+  "item",
+  "stunt",
+  "travel",
+  "check",
+  "talk",
+  "help",
+  "flee",
+  "interact",
+  "defend",
+  "rest",
+]);
+
+const PLAN_TOOL_NAME = "submit_turn_plan";
+
+function buildPlanTool(): Tool {
+  const { $schema: _dialect, ...parameters } = z.toJSONSchema(turnPlanDraftSchema, { target: "draft-7", io: "input" });
+  return {
+    name: PLAN_TOOL_NAME,
+    description: "Devolvé el TurnPlan estructurado para las declaraciones de este turno. No ejecuta mutaciones ni tiradas.",
+    parameters,
+  };
+}
+
+const planTools: readonly Tool[] = [buildPlanTool()];
+
+const plannerInstructions = `Sos el planificador (Brain) de Astarion v2. Tu único trabajo es traducir las declaraciones de los jugadores en un TurnPlan tipado llamando a ${PLAN_TOOL_NAME}.
+Reglas estrictas:
+- Catálogo cerrado de intents (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}.
+- Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
+- Conservá el orden declarado por cada jugador. En combate, el movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
+- Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
+- Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
+- Consultas mixtas: si un jugador pregunta por su estado, habilidades, alcances o reglas Y además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción. Si solo pregunta, devolvé solo kind:"query".
+- Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es viajar por una ruta conectada (routeId) fuera de combate. Rodear o explorar el lugar actual nunca es travel.
+- Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits.
+- Diálogo (talk): para hablar con un PNJ presente, usá kind:"talk" con npcId y dialogueKind: "answer" (si la pista está disponible y su gate abierto), "refusal_gated" (si la pista tiene gate cerrado), "refusal_boundary" (si cruza el límite del PNJ), o "banter" (charla sin revelación ni cambio material).
+- Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check".
+- Interacción directa con Features: usá kind:"interact" con featureId y transitionId cuando corresponda a una transición autorizada sin prueba (o kind:"stunt" con stuntSource si es una maniobra improvisada con fuente canónica).
+- Ambigüedad genuina: solo si una declaración es genuinamente ambigua y no puede mapearse sin adivinar, devolvé intents: [] y clarification con una pregunta breve y 2-4 lecturas concretas.`;
+
+export function projectCharacterSheets(state: Projection): Map<string, CharacterSheet> {
+  const result = new Map<string, CharacterSheet>();
+  for (const [id, { sheet }] of state.party) {
+    const parsed = characterSheetSchema.safeParse(sheet);
+    if (parsed.success && parsed.data.id === id) result.set(id, parsed.data);
+  }
+  return result;
+}
+
+export type PlanContext = ReturnType<typeof buildPlanContext>;
+
+export function buildPlanContext(
+  state: Projection,
+  events: readonly CanonEvent[],
+  sessionId: string,
+  inputs: readonly { seat: string; text: string }[],
+) {
+  const scene = projectScene(state, sessionId);
+  const world = state.sceneWorld;
+  const session = state.sessions.get(sessionId);
+  const combat = session?.combat;
+  const sheets = projectCharacterSheets(state);
+  const seatSet = new Set(inputs.map(({ seat }) => seat));
+
+  const party = [...sheets.values()].map((hero) => ({
+    id: hero.id,
+    name: hero.name,
+    job: hero.job,
+    hp: hero.hp,
+    maxHp: hero.maxHp,
+    mp: hero.mp,
+    maxMp: hero.maxMp,
+    zone: scene?.positions.get(hero.id) ?? hero.zone,
+    caido: hero.caido,
+    conditions: hero.conditions.map(({ kind }) => kind),
+    weapons: hero.inventory.weapons.map((id) => ({ id, name: WEAPONS[id].name, range: WEAPONS[id].maxRange })),
+    jobSkills: hero.jobSkills.flatMap((id) => {
+      const skill = JOB_SKILLS[id];
+      return skill ? [{ id, name: skill.name, mpCost: skill.mpCost }] : [];
+    }),
+    consumables: Object.entries(hero.inventory.consumables).filter(([, qty]) => qty > 0)
+      .map(([id, qty]) => ({ id, qty })),
+    trainedSkills: hero.trainedSkills,
+  }));
+
+  const sceneContext = scene && world ? {
+    id: scene.id,
+    name: scene.name,
+    question: scene.question,
+    sensoryFrame: scene.sensoryFrame ?? null,
+    terminal: scene.terminal,
+    features: [...scene.features.values()].map((feature) => ({
+      id: feature.id,
+      name: feature.name,
+      state: feature.state,
+      transitions: (feature.transitions ?? [])
+        .filter((transition) => transition.from === feature.state)
+        .map(({ id, from, to, action }) => ({ id, from, to, action })),
+    })),
+    checks: (world.scenes.get(scene.id)?.definition.checks ?? []).map((check) => ({
+      id: check.id,
+      target: check.target,
+      stat: check.stat,
+      skill: check.skill ?? null,
+      dc: check.dc,
+      reason: check.reason,
+      help: check.help ?? null,
+    })),
+    npcs: [...scene.npcs.values()].map((npc) => {
+      const askClues = [...world.clues.values()].flatMap(({ definition }) =>
+        definition.discoveries
+          .filter((discovery) =>
+            discovery.topologyId === world.topology.id
+            && discovery.sceneId === scene.id
+            && discovery.method === "ask"
+            && discovery.npcId === npc.id)
+          .map((discovery) => {
+            if (discovery.method !== "ask") return null;
+            const gateOpen = !discovery.gate
+              || scene.features.get(discovery.gate.featureId)?.state === discovery.gate.state;
+            return {
+              clueId: definition.id,
+              gateOpen,
+              ...(discovery.gate && { gateFeatureId: discovery.gate.featureId, gateRequiredState: discovery.gate.state }),
+            };
+          })
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null));
+      return {
+        id: npc.id,
+        name: npc.name,
+        archetype: npc.archetype,
+        disposition: npc.disposition,
+        want: npc.want,
+        boundary: npc.boundary,
+        offers: npc.offers.map(({ id, terms, cost }) => ({ id, terms, cost })),
+        askClues,
+      };
+    }),
+    clocks: [...scene.clocks.values()].map(({ id, name, progress, segments, signal }) => ({
+      id, name, progress, segments, signal,
+    })),
+    reachableExits: scene.reachableExits.map((route) => ({
+      id: route.id,
+      to: route.to,
+      toName: world.scenes.get(route.to)?.definition.name ?? route.to,
+      method: route.method,
+    })),
+    knownClues: [...scene.clues.entries()].map(([id, { fact, discoveries }]) => ({
+      id,
+      fact,
+      knownBy: [...new Set(discoveries.flatMap(({ recipients }) => recipients))].filter((r) => seatSet.has(r) || sheets.has(r)),
+    })),
+  } : null;
+
+  const actionState = state.sceneWorld?.actions.get(sessionId);
+  const combatContext = combat ? {
+    active: true,
+    round: combat.round,
+    currentActor: combat.actor,
+    order: combat.order.filter(({ active }) => active).map(({ id }) => id),
+    monsters: actionState
+      ? [...actionState.monsters.values()].map((monster) => ({
+        id: monster.id, name: monster.name, hp: monster.hp, maxHp: monster.maxHp,
+        zone: monster.zone, isBoss: monster.isBoss,
+        escapeRestriction: monster.escapeRestriction ?? null,
+      }))
+      : [],
+    engagements: actionState ? [...actionState.engagements.entries()] : [],
+    spentActors: actionState ? [...actionState.actions.entries()].filter(([, s]) => s.used > 0).map(([actor]) => actor) : [],
+  } : { active: false };
+
+  return {
+    sequence: events.at(-1)?.seq ?? state.seq,
+    scene: sceneContext,
+    combat: combatContext,
+    party,
+    inputs,
+  };
+}
+
+function extractDraftFromReply(reply: { text?: string; calls?: { name: string; args: unknown }[] }): unknown {
+  const planCall = reply.calls?.find((call) => call.name === PLAN_TOOL_NAME);
+  if (planCall) return planCall.args;
+  const text = reply.text?.trim();
+  if (!text) return undefined;
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/u.exec(text)?.[1] ?? text;
+  return JSON.parse(fenced);
+}
+
+export async function planTurn(
+  model: DmModel,
+  params: {
+    runId: string;
+    turn: number;
+    sessionId: string;
+    state: Projection;
+    events: readonly CanonEvent[];
+    inputs: readonly { seat: string; text: string }[];
+  },
+): Promise<TurnPlan> {
+  const context = buildPlanContext(params.state, params.events, params.sessionId, params.inputs);
+  const messages: { role: "user" | "assistant"; text?: string; reply?: { text?: string } }[] = [
+    { role: "user", text: JSON.stringify(context) },
+  ];
+
+  let lastError = "El planificador no devolvió un TurnPlan válido.";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const reply = await withModelRole("brain", () =>
+      model.generate(
+        plannerInstructions,
+        messages.map((m) => m.role === "user"
+          ? { role: "user" as const, text: m.text! }
+          : { role: "assistant" as const, reply: m.reply! }),
+        planTools,
+      ));
+    let raw: unknown;
+    try {
+      raw = extractDraftFromReply(reply);
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : "JSON inválido en TurnPlan";
+      messages.push({ role: "assistant", reply: { text: reply.text ?? "" } });
+      messages.push({
+        role: "user",
+        text: `El TurnPlan no se pudo parsear (${lastError}). Llamá a ${PLAN_TOOL_NAME} con un JSON válido que cumpla el esquema.`,
+      });
+      continue;
+    }
+    const parsed = turnPlanDraftSchema.safeParse(raw);
+    if (parsed.success) {
+      return turnPlanSchema.parse({
+        runId: params.runId,
+        turn: params.turn,
+        sequence: context.sequence,
+        inputs: [...params.inputs],
+        intents: parsed.data.intents,
+        ...(parsed.data.clarification && { clarification: parsed.data.clarification }),
+      });
+    }
+    lastError = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
+    messages.push({ role: "assistant", reply: { text: reply.text ?? JSON.stringify(raw ?? {}) } });
+    messages.push({
+      role: "user",
+      text: `El TurnPlan falló la validación: ${lastError}. Corregilo y llamá a ${PLAN_TOOL_NAME}.`,
+    });
+  }
+  throw new Error(`No se pudo obtener un TurnPlan válido: ${lastError}`);
+}

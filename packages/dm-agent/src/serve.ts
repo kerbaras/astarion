@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { z } from "zod";
 import { GameError, MultiplayerGame } from "./multiplayer.js";
 import type { Audit } from "./multiplayer.js";
@@ -52,7 +53,11 @@ deadline is Unix time in milliseconds or null. Stop when phase is finished.
 Games resume from SQLite after a restart; the host keeps a separate transcript log. Narration is in Spanish.
 `;
 
-const createInput = z.strictObject({ size: z.int().min(2).max(3).default(3) });
+const createInput = z.strictObject({
+  size: z.int().min(2).max(3).default(3),
+  runtime: z.union([z.literal(1), z.literal(2)]).optional(),
+  topologyId: z.string().regex(/^[a-z][a-z0-9_-]*$/).optional(),
+});
 const joinInput = z.strictObject({
   name: z.string().trim().normalize("NFC").min(1).max(32).regex(/^[\p{L}][\p{L}\p{M}\p{N} '-]*$/u),
   job: z.enum(["guerrero", "asesino", "mago", "sanador"]),
@@ -130,7 +135,8 @@ function lockDataDir(dataDir: string) {
 }
 
 export function createGameServer(model: DmModel, options: {
-  audit: Audit; seed: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean; gamePassword?: string;
+  audit: Audit; seed: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
+  gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2;
 }) {
   const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
   const hostDigest = digest(options.hostToken);
@@ -166,15 +172,20 @@ export function createGameServer(model: DmModel, options: {
     lock.close();
     throw error;
   }
-  function createLobby(size: number) {
+  function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 1, topologyId?: string) {
+    if (runtime === 1 && topologyId !== undefined) {
+      throw new GameError(400, "topologyId is only supported for runtime 2.");
+    }
     const gameId = `game_${randomBytes(16).toString("hex")}`;
     const path = join(options.dataDir, `${gameId}.sqlite`);
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
     const game = new MultiplayerGame(model, gameId, path, audit, {
       seed: options.seed, size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
+      runtime, ...(topologyId !== undefined && { topologyId }),
+      ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
     });
     games.set(gameId, game);
-    return { gameId, size };
+    return runtime === 2 ? { gameId, size, runtime } : { gameId, size };
   }
   const server = createServer(async (request, response) => {
     const method = request.method;
@@ -197,11 +208,11 @@ export function createGameServer(model: DmModel, options: {
           if (!isHost(bearer(request))) {
             throw new GameError(401, "Supply the host token as a Bearer credential.");
           }
-          const { size } = await body(request, createInput);
+          const { size, runtime, topologyId } = await body(request, createInput);
           if ([...games.values()].filter((game) => !game.finished).length >= 8) {
             throw new GameError(503, "This playtest server has reached its game limit.");
           }
-          const lobby = createLobby(size);
+          const lobby = createLobby(size, runtime, topologyId);
           gameId = lobby.gameId;
           return send(response, 201, lobby);
         }
@@ -291,6 +302,7 @@ export function createGameServer(model: DmModel, options: {
 export async function serve(
   model: DmModel, path: string, dataDir: string, port: number, seed: number, timeoutMs: number, manualRolls: boolean,
   web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0" },
+  defaultRuntime: 1 | 2 = 1,
 ) {
   const configuredToken = process.env.ASTARION_HOST_TOKEN;
   if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
@@ -301,7 +313,9 @@ export async function serve(
   if (password !== undefined && (!/^[!-~]{12,128}$/.test(password) || password === hostToken)) {
     throw new Error("ASTARION_GAME_PASSWORD debe tener 12 a 128 caracteres ASCII visibles y ser distinta del token del anfitrión.");
   }
-  const game = createGameServer(model, { audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password });
+  const game = createGameServer(model, {
+    audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
+  });
   const localOrigin = `http://127.0.0.1:${port}`;
   let lobby: ReturnType<typeof game.createLobby> | undefined;
   try {
