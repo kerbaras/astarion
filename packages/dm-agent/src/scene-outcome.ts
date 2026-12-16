@@ -317,7 +317,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const entries = outcome.entries as { id: string; total: number }[];
         fact = `Comienza el combate. Iniciativa: ${entries.map(({ id, total }) => `${nameOf(id)} ${total}`).join(", ")}`;
       } else if (outcome.kind === "acted") {
-        fact = describeAct(outcome, nameOf, Boolean(event.payload.inspiration));
+        const { action, args } = event.payload;
+        fact = describeAct(outcome, nameOf, Boolean(event.payload.inspiration),
+          action === "improvise" && typeof args.targetId === "string" ? args.targetId : undefined);
       } else if (outcome.kind === "attack_resolved") {
         const target = nameOf(String(outcome.targetId));
         fact = `${nameOf(String(outcome.attackerId))} ${outcome.hit ? "impacta a" : "falla contra"} ${target} (${Number(outcome.total)} contra defensa ${Number(outcome.targetDef)}${outcome.hit ? `, ${Number(outcome.damage)} de daño` : ""})${outcome.targetDowned ? `; ${target} cae` : ""}`;
@@ -443,22 +445,26 @@ export function adventureEnding(
 }
 
 type ActedOutcome = {
+  improvised?: boolean;
   preset: { name: string };
   actor: { sheet: { id: string } };
   target: { sheet: { id: string } };
   attack: { total: number; targetDef: number; hit: boolean; critical: boolean } | null;
+  check?: { total: number; dc: number; success: boolean } | null;
   effects: { targetId: string; stat: string; op: string; value: unknown; amount: number | null; before: number | null; after: number | null }[];
   targetDowned: boolean;
 };
 
 const RESOURCE = { hp: "PV", mp: "PM" } as Record<string, string>;
 
-/** One sourced action as the table hears it: who used what on whom, the roll against defense, and what changed. */
-function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => string, inspired: boolean): string {
+/** Who acted, the roll, and what changed. */
+function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => string, inspired: boolean, targetId?: string): string {
   const outcome = raw as unknown as ActedOutcome;
   const actor = nameOf(outcome.actor.sheet.id);
-  const target = nameOf(outcome.target.sheet.id);
-  const used = `${actor} usa ${outcome.preset.name}${target === actor ? "" : ` contra ${target}`}${inspired ? " con Ventaja por Inspiración" : ""}`;
+  const target = nameOf(targetId ?? outcome.target.sheet.id);
+  const used = outcome.improvised
+    ? `${actor}: ${outcome.preset.name}${target === actor ? "" : ` (objetivo: ${target})`}`
+    : `${actor} usa ${outcome.preset.name}${target === actor ? "" : ` contra ${target}`}${inspired ? " con Ventaja por Inspiración" : ""}`;
   const changes = outcome.effects.flatMap(({ targetId, stat, op, value, amount, before, after }) => {
     const who = nameOf(targetId);
     const applied = before === null || after === null ? amount : Math.abs(after - before);
@@ -469,7 +475,8 @@ function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => strin
   });
   const roll = outcome.attack
     ? ` y ${outcome.attack.hit ? outcome.attack.critical ? "impacta con un crítico" : "impacta" : "falla"} (${outcome.attack.total} contra defensa ${outcome.attack.targetDef})`
-    : "";
+    : outcome.check ? `: ${outcome.check.success ? "éxito" : "fallo"} (${outcome.check.total} contra CD ${outcome.check.dc})`
+    : outcome.improvised ? ": maniobra realizada" : "";
   return `${used}${roll}${changes.length ? `: ${changes.join(", ")}` : ""}${outcome.targetDowned ? `; ${target} cae` : ""}`;
 }
 

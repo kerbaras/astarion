@@ -19,7 +19,7 @@ import type { AttackRoll } from "./combat.js";
 import { rollDice } from "./dice.js";
 import type { Dice, DiceRollResult, RollOwner } from "./dice.js";
 import { parseDiceExpr } from "./expressions.js";
-import { BUILTIN_PRESET_IDS, improvisationRevision, priceImprovisation } from "./presets.js";
+import { BUILTIN_PRESET_IDS, improvisationRevision, priceImprovisation, registeredPresetRevision } from "./presets.js";
 import type { CharacterSheet, Combatant, D20Proposal, Preset, PresetEffect } from "./schemas.js";
 
 /** One effect as applied: the dice rolled for it and the stat before and after. */
@@ -96,7 +96,7 @@ function character(combatant: Combatant, what: string): CharacterSheet {
   return combatant.sheet;
 }
 
-function payCost(actor: Combatant, preset: Preset) {
+export function actionCosts(actor: Combatant, preset: Preset) {
   let mpSpent = 0;
   const itemsSpent: Partial<Record<ConsumableId, number>> = {};
   for (const { stat, amount } of preset.cost ?? []) {
@@ -113,6 +113,11 @@ function payCost(actor: Combatant, preset: Preset) {
       itemsSpent[item] = spent;
     }
   }
+  return { mpSpent, itemsSpent };
+}
+
+function payCost(actor: Combatant, preset: Preset) {
+  const { mpSpent, itemsSpent } = actionCosts(actor, preset);
   if (actor.actorKind !== "character" || (!mpSpent && !Object.keys(itemsSpent).length)) {
     return { actor, mpSpent, itemsSpent };
   }
@@ -305,7 +310,7 @@ export function resolveImprovise(proposal: Extract<D20Proposal, { kind: "improvi
   return resolvePreset(actor, priceImprovisation(improvisation, actor, revision), options, dice, true);
 }
 
-export function resolveRegisterPreset(proposal: Extract<D20Proposal, { kind: "register_preset" }>, revision = improvisationRevision): PresetRegisteredOutcome {
+export function resolveRegisterPreset(proposal: Extract<D20Proposal, { kind: "register_preset" }>, revision = registeredPresetRevision): PresetRegisteredOutcome {
   const { improvisation } = proposal;
   if (BUILTIN_PRESET_IDS.has(improvisation.id)) throw new Error(`'${improvisation.id}' is a built-in preset`);
   return { kind: "preset_registered", preset: priceImprovisation(improvisation, undefined, revision) };

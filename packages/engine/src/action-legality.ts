@@ -6,9 +6,10 @@ import type { Projection } from "./projections.js";
 import type { JsonValue } from "./ruleset.js";
 import { CombatRangeError, combatDistance, isActorIncapacitated, resolveMove } from "./rulesets/d20/combat.js";
 import { builtinPresets } from "./rulesets/d20/presets.js";
-import { characterSheetSchema, combatantSchema, initiativeEntryInputSchema, statIdSchema } from "./rulesets/d20/schemas.js";
+import { characterSheetSchema, combatantSchema, improvisationSchema, initiativeEntryInputSchema, statIdSchema } from "./rulesets/d20/schemas.js";
 import type { Combatant, MonsterSheet } from "./rulesets/d20/schemas.js";
 import type { ZoneId } from "./rulesets/d20/constants.js";
+import { DEFEATED_DISPOSITION, npcInScene } from "./scenes.js";
 
 export type ActionState = {
   monsters: Map<string, MonsterSheet>;
@@ -35,6 +36,7 @@ export function localActions(state: Projection, sessionId: string): ActionState 
 
 const actorArgs = { actorId: idSchema, targetId: idSchema.optional(), stat: statIdSchema.optional() };
 const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema });
+const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema });
 const stuntArgs = z.strictObject({
   ...actorArgs,
   source: z.strictObject({ kind: z.enum(["skill", "item", "weapon", "monster"]), id: idSchema }),
@@ -51,7 +53,8 @@ export function isSourcedAction(rule: RuleRequest): boolean {
 }
 
 export function usesActionPolicy(rule: RuleRequest): boolean {
-  return isSourcedAction(rule) || ((rule.action === "start_turn" || rule.action === "dodge") && Object.hasOwn(rule.args, "actorId"));
+  return isSourcedAction(rule) || rule.action === "improvise"
+    || ((rule.action === "start_turn" || rule.action === "dodge") && Object.hasOwn(rule.args, "actorId"));
 }
 
 export function isCheckSuccessTransition({ target, success }: StakesCheckDefinition, featureId: string, transitionId: string) {
@@ -63,7 +66,6 @@ export function validateActionCommand(state: Projection, command: Command, sessi
   if (!state.sceneWorld) return;
   if (command.type === "resolve_rule") {
     if (Object.hasOwn(command.args, "kind")) throw new Error("Rule args cannot override the requested action");
-    if (command.action === "improvise") throw new Error("Adventure kits require a sourced stunt instead of improvise");
     if (legacyActions.has(command.action) || (command.action === "act" && !isSourcedAction(command))) {
       throw new Error("Adventure kits require canonical act, stunt or move_local commands");
     }
@@ -164,24 +166,32 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
     if (!state.sessions.get(sessionId)?.combat) throw new Error("Dodging requires active combat");
     return { action: rule.action, args: { actor: ready(state, sessionId, actorId, "action") } };
   }
-  const input = rule.action === "stunt" ? stuntArgs.parse(rule.args) : actArgs.parse(rule.args);
-  const source = "source" in input ? input.source : undefined;
+  const input = rule.action === "improvise" ? improviseArgs.parse(rule.args)
+    : rule.action === "stunt" ? stuntArgs.parse(rule.args) : actArgs.parse(rule.args);
   const { actorId, targetId, stat } = input;
   const actor = ready(state, sessionId, actorId, "action");
-  const id = source?.kind === "weapon" || source?.kind === "monster" ? "atacar"
-    : "presetId" in input ? input.presetId : input.source.id;
-  const preset = builtinPresets(actor).find((entry) => entry.id === id);
-  if (!preset || (source && (
-    (source.kind === "weapon" && (actor.actorKind !== "character" || actor.sheet.weapon !== source.id))
-    || (source.kind === "monster" && (actor.actorKind !== "monster" || source.id !== actorId))
-    || (source.kind === "skill" && preset.kind !== "skill")
-    || (source.kind === "item" && preset.kind !== "item")
-  ))) throw new Error(`Unsupported or unowned action source: ${source?.id ?? id}`);
-  const target = targetId === undefined ? undefined : activeTarget(state, sessionId, targetId);
+  const improvised = "improvisation" in input;
+  if (improvised && state.sessions.get(sessionId)?.leftBehind?.has(actorId)) {
+    throw new Error(`Actor ${actorId} is not present`);
+  }
+  let action = improvised ? input.improvisation : sourcedPreset(input, actor);
+  const roll = action.roll;
   const local = localActions(state, sessionId);
   const combat = state.sessions.get(sessionId)?.combat;
-  if (preset.roll?.kind === "attack" && !combat) throw new Error("Attacks require active combat");
-  if (rule.inspiration && (preset.roll?.kind !== "attack" || actor.actorKind !== "character")) {
+  if ((roll?.kind === "attack" || (improvised && action.target === "enemy")) && !combat) throw new Error("Attacks require active combat");
+  let target: Combatant | undefined;
+  if (targetId !== undefined) {
+    const sceneId = state.sessions.get(sessionId)?.sceneId;
+    const bystander = improvised && !combat && !state.party.has(targetId) && sceneId
+      ? npcInScene(state.sceneWorld, sessionId, sceneId, targetId) : undefined;
+    if (bystander && bystander.disposition !== DEFEATED_DISPOSITION
+      && action.target === "any" && action.effects.length === 0) {
+      action = { ...action, target: "self" };
+    } else {
+      target = activeTarget(state, sessionId, targetId);
+    }
+  }
+  if (rule.inspiration && (roll?.kind !== "attack" || actor.actorKind !== "character")) {
     throw new Error("Inspiración only grants Ventaja on a hero's attack");
   }
   const flanked = target && combat?.order.some(({ id, active }) => {
@@ -192,14 +202,29 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const notActed = target && combat && combat.order.findIndex(({ id }) => id === target.sheet.id)
     > combat.order.findIndex(({ id }) => id === actorId);
   const args: Record<string, JsonValue> = {
-    actor, preset, ...(stat && { stat }), ...(rule.inspiration && { advantage: true }),
-    ...(preset.roll?.kind === "attack" && target && state.sessions.get(sessionId)?.escapeCombat?.dodging.has(target.sheet.id)
+    actor, [improvised ? "improvisation" : "preset"]: action,
+    ...(stat && { stat }), ...(rule.inspiration && { advantage: true }),
+    ...(roll?.kind === "attack" && target && state.sessions.get(sessionId)?.escapeCombat?.dodging.has(target.sheet.id)
       && { disadvantage: true }),
     ...(target && {
       target, engaged: engaged(local, actorId, target.sheet.id), unseenOrFlanked: Boolean(flanked || notActed),
     }),
   };
-  return { action: "act", args };
+  return { action: improvised ? "improvise" : "act", args };
+}
+
+function sourcedPreset(input: z.infer<typeof actArgs> | z.infer<typeof stuntArgs>, actor: Combatant) {
+  const source = "source" in input ? input.source : undefined;
+  const id = source?.kind === "weapon" || source?.kind === "monster" ? "atacar"
+    : "presetId" in input ? input.presetId : input.source.id;
+  const preset = builtinPresets(actor).find((entry) => entry.id === id);
+  if (!preset || (source && (
+    (source.kind === "weapon" && (actor.actorKind !== "character" || actor.sheet.weapon !== source.id))
+    || (source.kind === "monster" && (actor.actorKind !== "monster" || source.id !== input.actorId))
+    || (source.kind === "skill" && preset.kind !== "skill")
+    || (source.kind === "item" && preset.kind !== "item")
+  ))) throw new Error(`Unsupported or unowned action source: ${source?.id ?? id}`);
+  return preset;
 }
 
 function saveCombatant(state: Projection, sessionId: string, actor: Combatant) {
@@ -274,7 +299,7 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
   switch (event.type) {
     case "rule_resolved": {
       const rule = event.payload;
-      if (isSourcedAction(rule)) {
+      if (isSourcedAction(rule) || rule.action === "improvise") {
         const { actor, target } = acted.parse(rule.outcome);
         saveCombatant(state, sessionId, actor);
         saveCombatant(state, sessionId, target);

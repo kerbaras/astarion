@@ -229,6 +229,31 @@ test("a beat cannot consume authored transitions as observation or unrelated dia
   assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.features.get("seal")?.state, "closed");
 });
 
+test("the planner decides whether a paraphrased declaration is the authored seal action", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "seal", name: "Sello", initialState: "read", states: ["read", "closed"],
+    transitions: [{ id: "invert", from: "read", to: "closed", action: "Invertir el pulso del sello para estabilizar el portal" }],
+  });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const events = store.read();
+  const text = "Invierto el pulso del sello";
+  const draft = (intent: Omit<TurnPlanIntent, "id" | "actor" | "span">) => planTurn({
+    async generate(system) {
+      assert.match(system, /aunque la abrevie o parafrasee/u);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ id: "seal", actor: "ana", span: text, ...intent }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
+  const generic = await draft({ kind: "improvise", improvisation: {
+    id: "invertir_pulso", name: "Invertir el pulso del sello", target: "self", roll: "none",
+  } });
+  assert.equal(generic.intents[0].kind, "improvise");
+  const plan = await draft({ kind: "interact", featureId: "seal", transitionId: "invert" });
+  assert.equal(plan.intents[0].transitionId, "invert");
+  assert.equal(executeTurnPlan(plan, store, ctx).results[0].status, "applied");
+  assert.equal(projectScene(replay(store.read()), ctx.sessionId)?.features.get("seal")?.state, "closed");
+});
+
 for (const staleGuard of [false, true]) {
   test(staleGuard ? "a carried-over guard cannot spend the action of a fresh declared skill"
     : "a beat cannot skip a declared skill in favour of another hero's dialogue", async (t) => {
@@ -495,7 +520,7 @@ test("the Brain can advance with an empty selection only when it must advance", 
 
 test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
-    "attack", "skill", "item", "stunt", "move_local", "travel",
+    "attack", "skill", "item", "stunt", "improvise", "move_local", "travel",
     "check", "check_condition", "search_body", "talk", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
@@ -547,6 +572,159 @@ test("closed catalog enforces the exact kinds and Brain planner exposes only sub
   assert.equal(plan.intents.length, 2);
   assert.equal(plan.intents[0].kind, "query");
   assert.equal(plan.intents[1].kind, "check");
+});
+
+test("runtime 2 resolves an improvised rope throw and hiding without changing authored features", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "walkway", name: "Pasarela", initialState: "loose", states: ["loose", "secured"],
+    transitions: [{ id: "atar_cuerda", from: "loose", to: "secured", action: "Atar una cuerda a la pasarela" }],
+  });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const inputs = [
+    { seat: "ana", text: "Ato la soga y se la tiro a Bea" },
+    { seat: "bea", text: "Me escondo" },
+  ];
+  const events = store.read();
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [
+          { id: "rope", kind: "improvise", actor: "ana", targetId: "bea", span: inputs[0].text,
+            improvisation: { id: "tirar_soga", name: "Atar y tirar la soga", target: "ally", roll: "check", stat: "AGI", difficulty: "media" } },
+          { id: "hide", kind: "improvise", actor: "bea", span: inputs[1].text,
+            improvisation: { id: "esconderse", name: "Esconderse", target: "self", roll: "check", stat: "AGI", skill: "sigilo", difficulty: "media" } },
+        ],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  const first = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.equal(first.pendingRoll?.playerId, "ana");
+  const second = executeTurnPlan(plan, store, ctx, {
+    manualRolls: true, existingResults: first.results,
+    resumedRoll: { rollId: first.pendingRoll!.rollId, answer: { faces: [18] } },
+  });
+  assert.equal(second.pendingRoll?.playerId, "bea");
+  const done = executeTurnPlan(plan, store, ctx, {
+    manualRolls: true, existingResults: second.results,
+    resumedRoll: { rollId: second.pendingRoll!.rollId, answer: { faces: [2] } },
+  });
+  assert.deepEqual(done.results.map(({ status, spentAction }) => [status, spentAction]), [["applied", true], ["applied", true]]);
+  const finalEvents = store.read();
+  const state = replay(finalEvents, "pinned");
+  assert.equal(projectScene(state, ctx.sessionId)?.features.get("walkway")?.state, "loose");
+  const outcome = buildSceneOutcome({ state, events: finalEvents, sessionId: ctx.sessionId, execution: done, delivered: [] });
+  const facts = outcome.beats.map(({ fact }) => fact).join("\n");
+  assert.match(facts, /Atar y tirar la soga.*Bea.*éxito/iu);
+  assert.match(facts, /Esconderse.*fallo/iu);
+});
+
+test("a feature action prefix does not override a literal rope throw, but securing the walkway still uses the transition", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.npcs.find(({ id }) => id === "guard")!.name = "Lucho";
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "walkway", name: "Pasarela", initialState: "loose", states: ["loose", "secured"],
+    transitions: [{ id: "atar_cuerda", from: "loose", to: "secured", action: "Atar la soga" }],
+  }, {
+    id: "service_gate", name: "Compuerta de servicio", initialState: "closed", states: ["closed", "open"],
+    transitions: [{ id: "calzar_pasador", from: "closed", to: "open", action: "Calzar el pasador de bronce de la compuerta" }],
+  });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const draft = (turn: number, text: string, intent: Omit<TurnPlanIntent, "id" | "actor" | "span">) => {
+    const events = store.read();
+    return planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+          intents: [{ id: "rope", actor: "ana", span: text, ...intent }],
+        } }] };
+      },
+    }, { runId: ctx.sessionId, turn, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
+  };
+  const improvisation = { kind: "improvise", targetId: "guard", improvisation: {
+    id: "tirar_soga", name: "Atar la soga y tirársela a Lucho", target: "any", roll: "check", stat: "AGI", difficulty: "media",
+  } } as const;
+  for (const [text, name] of [
+    ["Calzo el pasador de bronce de mi ballesta", "Calzar el pasador de la ballesta"],
+    ["Ato la soga y me descuelgo", "Atar la soga y descolgarse"],
+  ]) {
+    const plan = await draft(1, text, { kind: "improvise", improvisation: {
+      id: "maniobra", name, target: "self", roll: "check", stat: "AGI", difficulty: "media",
+    } });
+    assert.equal(plan.intents[0].kind, "improvise", text);
+  }
+  const throwPlan = await draft(1, "Ato la soga y se la tiro a Lucho", improvisation);
+  assert.equal(executeTurnPlan(throwPlan, store, ctx, { manualRolls: false }).results[0].status, "applied");
+  const walkway = () => projectScene(replay(store.read(), "pinned"), ctx.sessionId)?.features.get("walkway")?.state;
+  assert.equal(walkway(), "loose");
+  await assert.rejects(draft(2, "Ato la soga", improvisation), /ana declaró.*atar_cuerda/u);
+  const securePlan = await draft(2, "aseguro una soga en la pasarela", {
+    kind: "interact", featureId: "walkway", transitionId: "atar_cuerda",
+  });
+  assert.equal(executeTurnPlan(securePlan, store, ctx).results[0].status, "applied");
+  assert.equal(walkway(), "secured");
+});
+
+test("an improvised action without stakes can address a present NPC without rolling or opening combat", (t) => {
+  const { store, ctx } = setupStore(t);
+  const span = "Le tiro la soga al sereno";
+  const plan: TurnPlan = {
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: span }],
+    intents: [{
+      id: "rope", kind: "improvise", actor: "ana", span, targetId: "guard",
+      improvisation: { id: "tirar_soga", name: "Tirar la soga", target: "any", roll: "none" },
+    }],
+  };
+  const done = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.equal(done.results[0].status, "applied");
+  assert.equal(done.pendingRoll, undefined);
+  const events = store.read();
+  const state = replay(events, "pinned");
+  assert.equal(state.nextDrawIndex, 0);
+  assert.equal(state.sessions.get(ctx.sessionId)?.combat, undefined);
+  const outcome = buildSceneOutcome({ state, events, sessionId: ctx.sessionId, execution: done, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => /Tirar la soga.*Sereno.*maniobra realizada/i.test(fact)));
+});
+
+test("showing a potion requires stock but does not consume it; spending it does", (t) => {
+  const { store, ctx } = setupStore(t);
+  const run = (turn: number, span: string, improvisation: TurnPlanIntent["improvisation"]) => executeTurnPlan({
+    runId: ctx.sessionId, turn, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: span }],
+    intents: [{ id: "potion", kind: "improvise", actor: "ana", span, improvisation,
+      ...(improvisation?.target === "any" && { targetId: "guard" }) }],
+  }, store, ctx).results[0];
+  const stock = () => (replay(store.read(), "pinned").party.get("ana")!.sheet as CharacterSheet).inventory.consumables.pocion_vida;
+  const show = { id: "mostrar_pocion", name: "Mostrar la poción de vida", target: "any", roll: "none" } as const;
+  assert.equal(run(1, "Le muestro la poción de vida al sereno", show).status, "applied");
+  assert.equal(stock(), 1);
+  assert.equal(run(2, "Uso la poción de vida como pisapapeles", {
+    ...show, id: "pisapapeles", name: "Usar la poción de vida como pisapapeles", target: "self",
+  }).status, "applied");
+  assert.equal(stock(), 1);
+  assert.equal(run(3, "Vierto la poción de vida en el suelo", {
+    ...show, id: "verter_pocion", name: "Verter la poción de vida", target: "self", consumedItemIds: ["pocion_vida"],
+  }).status, "applied");
+  assert.equal(stock(), 0);
+  assert.equal(run(4, "Le muestro la poción de vida al sereno", show).status, "rejected");
+});
+
+test("an improvisation deducts both potions when both are listed as consumed", (t) => {
+  const { store, ctx } = setupStore(t);
+  const hero = makeSheet("ana", "Ana");
+  hero.inventory.consumables.pocion_mana = 1;
+  store.record({ type: "set_sheet", playerId: "ana", sheet: hero }, ctx);
+  const span = "Verter ambas pociones";
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: span }],
+    intents: [{ id: "discard", kind: "improvise", actor: "ana", span,
+      improvisation: { id: "verter", name: span, target: "self", roll: "none",
+        consumedItemIds: ["pocion_vida", "pocion_mana"] } }],
+  }, store, ctx);
+  assert.equal(execution.results[0].status, "applied");
+  const sheet = replay(store.read(), "pinned").party.get("ana")!.sheet as CharacterSheet;
+  assert.deepEqual(sheet.inventory.consumables, { pocion_vida: 0, pocion_mana: 0 });
 });
 
 test("exploration cover, guard, watch and listen each get a result without inventing a check", (t) => {
@@ -1695,6 +1873,21 @@ test("a spent potion names the item and uses the ally's canonical standing state
     ...makeSheet("bea", "Bea"), hp: 0, caido: true,
   } }, ctx);
   assert.equal(play("ana", potion).results[0].rejection?.obstacle, "no le queda Poción de vida en el morral");
+});
+
+test("unaffordable hostile improvisations do not start combat or roll initiative", (t) => {
+  const { store, state, play, combat, rules } = combatTable(t);
+  const before = state();
+  const base = { id: "golpe_improvisado", name: "Golpe improvisado", target: "enemy", roll: "attack" } as const;
+  const mana = play("ana", { kind: "improvise", targetId: "guard", improvisation: { ...base, condition: "aturdido" } });
+  assert.match(mana.results[0].rejection?.message ?? "", /Not enough MP/);
+  const item = play("ana", { kind: "improvise", targetId: "guard",
+    improvisation: { ...base, damage: "leve", consumedItemIds: ["pocion_mana"] } });
+  assert.match(item.results[0].rejection?.message ?? "", /no 'pocion_mana' left/);
+  assert.equal(combat(), undefined);
+  assert.equal(rules("roll_initiative").length, 0);
+  assert.equal(store.read().some(({ type }) => type === "combat_started"), false);
+  assert.equal(state().nextDrawIndex, before.nextDrawIndex);
 });
 
 test("attacking a present NPC opens initiative and the fight runs to victory with sourced attacks, skills and items", (t) => {

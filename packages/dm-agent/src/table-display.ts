@@ -103,7 +103,8 @@ function outcomeLines(outcome: D20Outcome, name: (id: string) => string): string
     }
     case "acted": {
       const { actor, target, preset, attack, check, effects } = outcome;
-      const label = `${actor.sheet.name} · ${preset.name} sobre ${target.sheet.name}`;
+      const targetLabel = outcome.improvised && actor.sheet.id === target.sheet.id ? "" : ` sobre ${target.sheet.name}`;
+      const label = `${actor.sheet.name} · ${preset.name}${targetLabel}`;
       const lines = attack ? [attackRoll(attack, label)] : check ? [checkResult(check, label)] : [];
       for (const effect of effects) {
         if (effect.before === null || effect.after === null || effect.amount === null) continue;

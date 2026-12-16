@@ -287,7 +287,9 @@ test("seed 44: improvising with a health potion checks stock before rolling and 
   }
   assert.equal(rolo.hp, 0);
   assert.equal(rolo.caido, true);
-  const result = resolve({ ...proposal, actor: asCharacter(actor) }, seeded(44));
+  const result = resolve({ ...proposal, actor: asCharacter(actor),
+    improvisation: { ...proposal.improvisation, consumedItemIds: ["pocion_vida"] },
+  }, seeded(44));
   assert.equal(result.kind, "acted");
   assert.equal(result.actor.actorKind, "character");
   assert.deepEqual(result.itemsSpent, { pocion_vida: 1 });
@@ -295,14 +297,31 @@ test("seed 44: improvising with a health potion checks stock before rolling and 
   assert.equal(result.target.sheet.hp, 1);
 });
 
+test("only historical revision 5 infers spending from the narrative maneuver name", () => {
+  const potion = { id: "maniobra", name: "Verter la poción de vida", target: "self", effects: [] } as const;
+  for (const name of [potion.name, "Desechar una poción de vida", "Romper el frasco de la poción de vida", "Bebo mi poción de vida"]) {
+    assert.deepEqual(priceImprovisation({ ...potion, name, effects: [] }, undefined, 5).cost, [{ stat: "item:pocion_vida", amount: 1 }], name);
+    assert.equal(priceImprovisation({ ...potion, name, effects: [] }).cost, undefined, name);
+  }
+  for (const name of ["Mostrar la poción de vida", "Sostengo la poción de vida", "No vierto la poción de vida",
+    "Rompo el sello y sostengo la poción de vida"]) {
+    assert.equal(priceImprovisation({ ...potion, name, effects: [] }).cost, undefined, name);
+  }
+  assert.equal(priceImprovisation({ ...potion, effects: [] }, undefined, 4).cost, undefined);
+  assert.deepEqual(priceImprovisation({
+    ...potion, name: "Vierto la poción", requiredItems: ["pocion_mana"], effects: [],
+  }, undefined, 5).cost, [{ stat: "item:pocion_mana", amount: 1 }]);
+});
+
 test("a generic potion name does not add a health potion to a specific mana potion cost", () => {
   const potion = improvised({ id: "beber_pocion", name: "beber poción" });
   const mana = "pocion_mana";
   const cost = [{ stat: "item:pocion_mana", amount: 1 }];
-  assert.deepEqual(priceImprovisation({ ...potion, itemId: mana }).cost, cost);
-  assert.deepEqual(priceImprovisation({ ...potion, requiredItems: [mana] }).cost, cost);
-  assert.deepEqual(priceImprovisation({ ...potion, id: "beber_pocion_mana" }).cost, cost);
-  assert.deepEqual(priceImprovisation({ ...potion, name: "Beber poción de maná" }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, consumedItemIds: [mana] }).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, itemId: mana }, undefined, 5).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, requiredItems: [mana] }, undefined, 5).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, id: "beber_pocion_mana" }, undefined, 5).cost, cost);
+  assert.deepEqual(priceImprovisation({ ...potion, name: "Beber poción de maná" }, undefined, 5).cost, cost);
   assert.deepEqual(priceImprovisation({ ...potion, itemId: mana }, undefined, 1).cost,
     [{ stat: "item:pocion_vida", amount: 1 }, ...cost]);
 });
@@ -335,7 +354,7 @@ test("improvisation enforces other declared item costs and priced MP costs", () 
   const target = goblin();
   const noDice = rngDice(() => assert.fail("An unaffordable improvisation must not roll"));
   const base = { kind: "improvise" as const, actor, target };
-  const flask = { ...improvised({ name: "Arrojar un frasco" }), itemId: "pocion_mana" as const };
+  const flask = improvised({ name: "Arrojar un frasco", consumedItemIds: ["pocion_mana"] });
   assert.throws(() => resolve({ ...base, improvisation: flask }, noDice), /no 'pocion_mana' left/);
   assert.throws(() => resolve({ ...base, improvisation: improvised({ name: "Arrojar la poción de maná" }) }, noDice),
     /no 'pocion_mana' left/);

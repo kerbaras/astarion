@@ -1,13 +1,14 @@
 import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
-  builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES,
+  actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
-import type { CharacterSheet, Combatant, D20Outcome } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
+import { toImprovisation } from "./d20.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
@@ -194,6 +195,8 @@ function summarizeRuleOutcome(event: CanonEvent, state?: Projection): string {
         .filter(({ stat, op }) => stat === "hp" && op === "sub").reduce((sum, { amount }) => sum + (amount ?? 0), 0);
       const name = String((outcome.preset as { name?: string }).name ?? "Acción");
       if (attack) return attack.hit ? `${name}: impacto confirmado (${damage} de daño).` : `${name}: el ataque falló.`;
+      const check = outcome.check as { success: boolean; total: number; dc: number } | null;
+      if (check) return `${name}: ${check.success ? "éxito" : "fallo"} (${check.total} contra CD ${check.dc}).`;
       return `${name} resuelto.`;
     }
     case "initiative_rolled":
@@ -1477,6 +1480,14 @@ function adjudicateIntent(
       case "attack":
         return adjudicateAct(intent, "atacar", state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
 
+      case "improvise": {
+        if (!intent.improvisation) {
+          return { result: reject(intent, "invalid_source", "Falta describir la maniobra improvisada.", state, sessionId) };
+        }
+        const improvisation = toImprovisation(intent.improvisation, intent.span, true);
+        return adjudicateAct(intent, improvisation, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
+      }
+
       case "skill": {
         const hero = sheets.get(intent.actor);
         if (!hero) return { result: reject(intent, "invalid_actor", "Héroe desconocido.", state, sessionId) };
@@ -1706,14 +1717,14 @@ function holdForTurn(
 }
 
 /**
- * Resolves a weapon attack, job skill or consumable as the engine's sourced `act`. A hostile act against a
+ * Resolves a sourced or improvised action. A hostile action against a
  * present NPC outside combat opens the fight: initiative decides who goes first, and the act resolves now
  * only if its hero holds the first playable turn; otherwise, like any act declared before its hero's round-1 turn,
  * it is held for that turn.
  */
 function adjudicateAct(
   intent: TurnPlanIntent,
-  presetId: string,
+  action: string | Improvisation,
   state: Projection,
   sessionId: string,
   manualRolls: boolean,
@@ -1726,12 +1737,14 @@ function adjudicateAct(
   if (hero.caido || hero.deathSaves.dead) {
     return { result: reject(intent, "invalid_actor", `${hero.name} está caído y no puede actuar.`, state, sessionId) };
   }
-  const preset = builtinPresets({ actorKind: "character", sheet: hero }).find(({ id }) => id === presetId);
+  const actor = { actorKind: "character" as const, sheet: hero };
+  const preset = typeof action === "string" ? builtinPresets(actor).find(({ id }) => id === action)
+    : priceImprovisation(action, actor);
   if (!preset) return { result: reject(intent, "invalid_source", "El héroe no puede usar esa acción.", state, sessionId) };
   if (intent.inspiration && inspirationBalance(state, hero.id) < 1) {
     return { result: reject(intent, "rule_rejected", "No tenés Inspiración para gastar.", state, sessionId) };
   }
-  const hostile = preset.target === "enemy";
+  const hostile = preset.target === "enemy" || (typeof action !== "string" && preset.roll?.kind === "attack");
   const targetId = intent.targetId ?? (preset.target === "ally" ? hero.id : undefined);
   const record: CombatRecorder = (command, key) => recordIdempotent(command, intent.id, key);
   const opening: number[] = [];
@@ -1740,6 +1753,7 @@ function adjudicateAct(
     if (!targetId || !hostileTargets(current, sessionId).has(targetId)) {
       return { result: reject(intent, "invalid_target", "Ese objetivo no está presente para pelear.", state, sessionId) };
     }
+    if (typeof action !== "string") actionCosts(actor, preset);
     opening.push(...openEncounter(read, sessionId, [targetId], record).map(({ seq }) => seq));
     opening.push(...advanceCombat(read, sessionId, record).map(({ seq }) => seq));
     current = read();
@@ -1783,8 +1797,11 @@ function adjudicateAct(
     }
     const event = recordIdempotent({
       type: "resolve_rule",
-      action: "act",
-      args: { actorId: hero.id, presetId, ...(targetId && { targetId }), ...(intent.stat && { stat: intent.stat }) },
+      action: typeof action === "string" ? "act" : "improvise",
+      args: {
+        actorId: hero.id, ...(typeof action === "string" ? { presetId: action } : { improvisation: action }),
+        ...(targetId && { targetId }), ...(intent.stat && { stat: intent.stat }),
+      },
       ...(intent.inspiration && { inspiration: true }),
       ...(manualRolls && preset.roll && { manual: [hero.id] }),
     }, intent.id, "act");

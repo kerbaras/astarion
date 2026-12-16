@@ -32,16 +32,25 @@ const improvisedActionSchema = z.strictObject({
   healing: improvisationTierSchema.optional(),
   healSelf: z.boolean().optional().describe("La curación es para el actor en lugar del objetivo."),
   condition: conditionIdSchema.optional(),
-  itemId: consumableIdSchema.optional().describe("Consumible que la maniobra usa o gasta."),
+  itemId: consumableIdSchema.optional().describe("Consumible que la maniobra gasta, descarta o destruye."),
 });
+export const sceneImprovisationSchema = improvisedActionSchema.omit({ itemId: true }).extend({
+  skill: skillIdSchema.optional(),
+  consumedItemIds: improvisationSchema.shape.consumedItemIds.describe(
+    "IDs de todos los consumibles que la maniobra gasta, descarta o destruye. Omití los que solo muestra, sostiene o usa sin gastarlos.",
+  ),
+})
+  .describe("Maniobra literal del jugador sin acción canónica equivalente. Los efectos se omiten si solo hay un resultado narrativo.");
 
 export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer<typeof improvisedActionSchema>, "roll" | "stat" | "difficulty">) {
   if (roll === "check" && (!stat || !difficulty)) return "Una prueba necesita stat y difficulty";
 }
 
-function toImprovisation(
-  { roll, stat, difficulty, damage, healing, healSelf, condition, ...preset }: z.infer<typeof improvisedActionSchema>,
+export function toImprovisation(
+  { roll, stat, skill, difficulty, damage, healing, healSelf, condition, itemId, consumedItemIds, ...preset }:
+    z.infer<typeof sceneImprovisationSchema> & Pick<Improvisation, "itemId">,
   declaration?: string,
+  allowNarrative = false,
 ): Improvisation {
   const checkError = improvisationCheckError({ roll, stat, difficulty });
   if (checkError) throw new Error(checkError);
@@ -50,17 +59,18 @@ function toImprovisation(
     ...(healing ? [{ kind: "healing" as const, to: healSelf ? "self" as const : "target" as const, tier: healing }] : []),
     ...(condition ? [{ kind: "condition" as const, condition }] : []),
   ];
-  if (!effects.length) throw new Error("Elegí al menos un efecto: damage, healing o condition");
-  const { items, skills } = improvisationReferences(declaration ?? "", {
-    genericPotion: !preset.itemId && ![preset.id, preset.name].some((text) =>
-      improvisationReferences(text, { genericPotion: false }).items.length),
-  });
+  if (!effects.length && !allowNarrative) throw new Error("Elegí al menos un efecto: damage, healing o condition");
+  const spent = consumedItemIds ?? (itemId ? [itemId] : []);
+  const genericPotion = !spent.length && ![preset.id, preset.name].some((text) =>
+    improvisationReferences(text, { genericPotion: false }).items.length);
+  const { items, skills } = improvisationReferences(declaration ?? "", { genericPotion });
   return improvisationSchema.parse({
     ...preset,
+    ...(spent.length && { consumedItemIds: spent }),
     ...(items.length && { requiredItems: items }),
     ...(skills.length && { requiredSkills: skills }),
     ...(roll === "attack" && { roll: { kind: "attack", stat: stat ?? "weapon" } }),
-    ...(roll === "check" && { roll: { kind: "check", stat, difficulty } }),
+    ...(roll === "check" && { roll: { kind: "check", stat, difficulty, ...(skill && { skill }) } }),
     effects,
   });
 }
@@ -76,7 +86,7 @@ export const combatTools = {
     ranged: z.literal(true).optional().describe("Solo para ataques de monstruo con un medio a distancia real, como un proyectil o magia a distancia; no para golpes de arma o contacto."),
   }),
     "Resolvé la maniobra declarada cuando ninguna ability coincide. Conservá su medio y objetivo, y elegí los efectos "
-    + "disponibles más fieles. Indicá itemId si usa un consumible. Para daño o condiciones, elegí una tirada (attack o check). El motor fija dados y costos."),
+    + "disponibles más fieles. Indicá itemId solo si gasta un consumible. Para daño o condiciones, elegí una tirada (attack o check). El motor fija dados y costos."),
   register_ability: tool(improvisedActionSchema,
     "Registrá una acción improvisada que se va a repetir como habilidad de la campaña; después usala con act y su id."),
   request_check: tool(z.strictObject({
@@ -205,7 +215,7 @@ function registeredPresets(log: readonly CanonEvent[]) {
     if (outcome.kind !== "preset_registered") continue;
     const legacy = event.payload.revision === undefined
       ? improvisationSchema.safeParse(event.payload.args.improvisation).data : undefined;
-    presets.set(outcome.preset.id, legacy ? priceImprovisation(legacy) : outcome.preset);
+    presets.set(outcome.preset.id, legacy ? priceImprovisation(legacy, undefined, 5) : outcome.preset);
   }
   return presets;
 }
@@ -815,7 +825,9 @@ export function resolveD20Tool(
         break;
       }
       case "register_ability": {
-        const improvisation = toImprovisation(combatTools.register_ability.schema.parse(input), declaration);
+        const ability = combatTools.register_ability.schema.parse(input);
+        const { consumedItemIds: _, ...registered } = toImprovisation(ability, declaration);
+        const improvisation = { ...registered, ...(ability.itemId && { itemId: ability.itemId }) };
         if (registeredPresets(log).has(improvisation.id)) throw new Error(`Ya hay una habilidad con ID ${improvisation.id}`);
         event = resolve({ kind: "register_preset", improvisation });
         break;
