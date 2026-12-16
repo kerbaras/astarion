@@ -472,6 +472,51 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   assert.ok((narration as { text: string }[]).some(({ text }) => text.includes("silencio") || text.includes(cue)));
 });
 
+test("fresh Ayuda declared before another check's manual roll still unlocks the missed hero's retry after resume", (t) => {
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "dm" };
+  const kitCampaign = sluiceKit(30);
+  const checks = kitCampaign.kit.topologies[0].scenes[0].checks!;
+  const lantern = { type: "feature", featureId: "lantern" } as const;
+  checks.push({ ...checks[0], id: "light_lantern", target: lantern, reason: "Encender el farol bajo la lluvia",
+    success: [{ ...lantern, transitionId: "light" }] });
+  store.initialize(kitCampaign, 7, { ...ctx, actor: "setup" });
+  store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, { ...ctx, actor: "setup" });
+  for (const [id, name] of [["ana", "Ana"], ["bea", "Bea"], ["caro", "Caro"]]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: makeSheet(id, name) }, { ...ctx, actor: "setup" });
+  }
+  const missed = store.record({ type: "resolve_stakes_check", checkId: "force_door", playerId: "ana", manual: true }, ctx);
+  assert.equal(missed.type, "roll_requested");
+  store.record({ type: "answer_roll", rollId: missed.payload.rollId, answer: { faces: [2] } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(replay(store.read(), d20Ruleset), missed.payload.rollId), ctx);
+
+  const plan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [
+      { seat: "bea", text: "Sostengo la puerta para Ana." },
+      { seat: "caro", text: "Enciendo el farol." },
+      { seat: "ana", text: "Con Bea, la fuerzo de nuevo." },
+    ],
+    intents: [
+      { id: "h1", kind: "help", actor: "bea", span: "Sostengo la puerta", checkId: "force_door", helpedPlayerId: "ana", participation: "Sostengo la hoja" },
+      { id: "c0", kind: "check", actor: "caro", span: "Enciendo el farol", checkId: "light_lantern" },
+      { id: "c1", kind: "check", actor: "ana", span: "la fuerzo de nuevo", checkId: "force_door", dependsOn: ["h1"] },
+    ],
+  };
+  const first = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.equal(first.pendingRoll?.playerId, "caro", JSON.stringify(first.results));
+  const resumed = executeTurnPlan(plan, store, ctx, {
+    manualRolls: true,
+    existingResults: first.results,
+    resumedRoll: { rollId: first.pendingRoll!.rollId, answer: { faces: [2] } },
+  });
+  assert.equal(resumed.results[2].status, "awaiting_roll", JSON.stringify(resumed.results[2]));
+  assert.equal(resumed.pendingRoll?.playerId, "ana");
+});
+
 test("manual roll continuation suspends TurnPlan and resumes from persisted rollId with Help", async (t) => {
   const { store, ctx } = setupStore(t, 12);
   const seq = store.read().at(-1)!.seq;

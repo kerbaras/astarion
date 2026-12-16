@@ -350,6 +350,10 @@ export function executeTurnPlan(
       if (r.kind === "move_local") movementUsed.add(r.actor);
       if (r.spentAction) actionSpent.add(r.actor);
     }
+    const help = r.kind === "help" && r.status === "applied" && r.eventSeqs.length
+      ? plan.intents.find(({ id }) => id === r.intentId) : undefined;
+    const helpedPlayerId = help?.helpedPlayerId ?? help?.targetId;
+    if (help?.checkId && helpedPlayerId) helpSeqByTarget.set(`${help.checkId}:${helpedPlayerId}`, r.eventSeqs[0]);
   }
 
   // 3. Execute remaining intents in declared order
