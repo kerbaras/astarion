@@ -224,6 +224,7 @@ We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) f
 - [Domain Knowledge](docs/DOMAIN_KNOWLEDGE.md)
 - [Integration Patterns](docs/INTEGRATION_PATTERNS.md)
 - [Implementation Roadmap](docs/IMPLEMENTATION_ROADMAP.md)
+- [Text DM and hosted playtest](docs/dm-text.md) — Sol (medium) directs and Terra (low) narrates by default; use `--provider gemini` for Gemini.
 
 ## 🛡️ Security
 

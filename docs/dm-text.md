@@ -8,9 +8,16 @@ pnpm dm play --log partida.sqlite --trace
 pnpm dm replay --log partida.sqlite
 ```
 
-El modo de juego usa `GEMINI_API_KEY` (Gemini 3.1 Flash-Lite). Para comparar, agregá
-`--provider openai` y usá `OPENAI_API_KEY` (GPT-4.1 mini). `--model` cambia el
-modelo y `--seed` fija la semilla de un archivo nuevo. Reabrí el mismo archivo para
+Tanto `play` como `serve` usan por defecto Sol (`openai/gpt-6.1-sol`, razonamiento
+`medium`, con `OPENROUTER_API_KEY`) como director y Terra (`gpt-6.1-terra`,
+razonamiento `low`, con `OPENAI_API_KEY`) como narrador sin herramientas.
+Para jugar con Gemini 3.1 Flash-Lite en ambos roles, usá `--provider gemini`
+y `GEMINI_API_KEY`. Si indicás `--provider` o `--model`, el narrador usa el
+mismo modelo que el director salvo que indiques `--narrator-model` o
+`ASTARION_NARRATOR_MODEL`. `--model` sin proveedor selecciona un modelo Gemini;
+`--narrator-provider` permite elegir otro proveedor para un narrador explícito.
+
+`--seed` fija la semilla de un archivo nuevo. Reabrí el mismo archivo para
 seguir jugando. El replay no llama al modelo y vuelve a calcular los resultados
 d20 con la semilla y las acciones registradas. Compará su línea `[estado]` con la
 que imprime el juego al salir para verificar la proyección completa. Los
