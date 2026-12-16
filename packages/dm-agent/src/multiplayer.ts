@@ -718,9 +718,17 @@ export class MultiplayerGame {
         this.#passed.clear();
         journal.inputs = [];
         this.#phase = "waiting";
-        this.#publishRecaps(journal);
         this.#arm();
+        this.#publishRecaps(journal);
         return;
+      }
+      if (this.#runtimeVersion === 2) {
+        const afterState = replay(this.#store.read());
+        const toSettle = [...afterState.party.keys()].flatMap((playerId) => {
+          const open = openAction(afterState, playerId);
+          return open && !openRoll(afterState, playerId) ? [{ actionId: open.actionId, playerId }] : [];
+        });
+        this.#settle(toSettle, (actionId) => ({ type: "resolve_action", actionId }));
       }
       journal.stage = "committed";
       journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);
@@ -851,24 +859,30 @@ export class MultiplayerGame {
     if (journal.suspendedRollId && journal.plan) {
       const pending = state.rolls.get(journal.suspendedRollId);
       const reply = pending ? journal.inputs.find(([playerId]) => playerId === pending.request.roller)?.[1] : undefined;
-      if (!pending || pending.status !== "pending") {
+      if (!pending || (pending.status !== "pending" && pending.status !== "answered")) {
         journal.suspendedRollId = undefined;
-      } else if (reply === undefined) {
+      } else if (pending.status === "pending" && reply === undefined) {
         this.#say("table", "Se agotó el tiempo para responder la tirada pendiente.", pending.request.roller);
         this.#store.record({ type: "cancel_roll", rollId: journal.suspendedRollId }, this.#context);
         journal.suspendedRollId = undefined;
         return "done";
       } else {
-        const rawAnswer = reply.replace(/^\/tirar\s*/i, "").trim();
-        const parsed = rawAnswer ? parseRollAnswer(pending.request, rawAnswer) : undefined;
-        if (parsed && "problem" in parsed) {
-          throw new Error(`Tirada inválida: ${parsed.problem}`);
+        let parsedAnswer: ReturnType<typeof parseRollAnswer> | undefined;
+        if (pending.status === "pending" && reply !== undefined) {
+          const rawAnswer = reply.replace(/^\/tirar\s*/i, "").trim();
+          parsedAnswer = rawAnswer ? parseRollAnswer(pending.request, rawAnswer) : undefined;
+          if (parsedAnswer && "problem" in parsedAnswer) {
+            throw new Error(`Tirada inválida: ${parsedAnswer.problem}`);
+          }
         }
         const execution = executeTurnPlan(journal.plan, this.#store, this.#context, {
           manualRolls: this.#settings.manualRolls,
           stepId: "plan",
           existingResults: journal.planResults ?? [],
-          resumedRoll: { rollId: journal.suspendedRollId, ...(parsed !== undefined && { answer: parsed.answer }) },
+          resumedRoll: {
+            rollId: journal.suspendedRollId,
+            ...(parsedAnswer !== undefined && !("problem" in parsedAnswer) && { answer: parsedAnswer.answer }),
+          },
         });
         journal.planResults = execution.results;
         journal.pendingRollIds = this.#view().pendingRolls.map(({ rollId }) => rollId);

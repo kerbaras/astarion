@@ -155,6 +155,8 @@ function summarizeRuleOutcome(event: CanonEvent): string {
     return `Transición aplicada en ${event.payload.featureId} (${event.payload.transitionId}).`;
   }
   if (event.type === "scene_entered") return `El grupo llegó a la escena ${event.payload.sceneId}.`;
+  if (event.type === "scene_traveled") return `El grupo viajó por ${event.payload.routeId}.`;
+  if (event.type === "local_moved") return `${event.payload.actorId} se movió dentro de la escena.`;
   if (event.type === "check_help_declared") return `${event.actor} ayudó a ${event.payload.playerId}.`;
   if (event.type !== "rule_resolved") return `Evento ${event.type} registrado.`;
   const outcome = event.payload.outcome as Record<string, unknown>;
@@ -196,15 +198,15 @@ function resolveCombatant(
 ): Combatant | undefined {
   const hero = projectCharacterSheets(state).get(id);
   if (hero) return { actorKind: "character", sheet: hero };
-  const monster: MonsterSheet | undefined = state.sessions.get(sessionId)?.escapeCombat?.monsters.get(id);
+  const monster: MonsterSheet | undefined = state.sceneWorld?.actions.get(sessionId)?.monsters.get(id);
   if (monster) return { actorKind: "monster", sheet: monster };
   return undefined;
 }
 
 function isEngaged(state: Projection, sessionId: string, a: string, b: string): boolean {
-  const fight = state.sessions.get(sessionId)?.escapeCombat;
+  const fight = state.sceneWorld?.actions.get(sessionId);
   if (!fight) return false;
-  return fight.deferredTarget !== b && fight.engagements.some((pair) => pair.includes(a) && pair.includes(b));
+  return fight.deferredEngagementTarget !== b && (fight.engagements.get(a) === b || fight.engagements.get(b) === a);
 }
 
 export function executeTurnPlan(
@@ -280,14 +282,17 @@ export function executeTurnPlan(
     const waiting = results.find((r) => r.status === "awaiting_roll" && r.rollId === options.resumedRoll!.rollId);
     if (waiting) {
       const { rollId, answer } = options.resumedRoll;
-      const rollOwner = replay(store.read(), d20Ruleset).rolls.get(rollId)?.request.roller ?? waiting.actor;
-      const answerEvent = recordIdempotent(
-        { type: "answer_roll", rollId, ...(answer && { answer }) },
-        waiting.intentId,
-        `answer-${rollId}`,
-        rollOwner,
-      );
-      waiting.eventSeqs.push(answerEvent.seq);
+      const existingRoll = replay(store.read(), d20Ruleset).rolls.get(rollId);
+      const rollOwner = existingRoll?.request.roller ?? waiting.actor;
+      if (existingRoll?.status !== "answered") {
+        const answerEvent = recordIdempotent(
+          { type: "answer_roll", rollId, ...(answer && { answer }) },
+          waiting.intentId,
+          `answer-${rollId}`,
+          rollOwner,
+        );
+        waiting.eventSeqs.push(answerEvent.seq);
+      }
       const stateAfterAnswer = replay(store.read(), d20Ruleset);
       const resumeCmd = resumeRule(stateAfterAnswer, rollId);
       const resumedEvent = recordIdempotent(resumeCmd, waiting.intentId, `resume-${rollId}`);
@@ -316,9 +321,11 @@ export function executeTurnPlan(
   const helpSeqByTarget = new Map<string, number>();
   const combatHelperByTarget = new Map<string, string>();
 
-  const initialFight = initialState.sessions.get(context.sessionId)?.escapeCombat;
+  const initialFight = initialState.sceneWorld?.actions.get(context.sessionId);
   if (initialFight) {
-    for (const actor of initialFight.spent.keys()) actionSpent.add(actor);
+    for (const [actor, spent] of initialFight.actions) {
+      if (spent.used > 0) actionSpent.add(actor);
+    }
   }
   for (const r of results) {
     if (r.status === "applied" || r.status === "awaiting_roll") {
@@ -328,11 +335,20 @@ export function executeTurnPlan(
   }
 
   // 3. Execute remaining intents in declared order
+  const submittingSeats = new Set(plan.inputs.map(({ seat }) => seat));
   for (const intent of plan.intents) {
     if (resultsById.has(intent.id)) continue;
 
     const events = store.read();
     const state = replay(events, d20Ruleset);
+
+    // Seat authorization: a plan cannot spend actions or resources for a seat that did not submit input this turn.
+    if (submittingSeats.size > 0 && !submittingSeats.has(intent.actor)) {
+      const rejected = reject(intent, "invalid_actor", "Ese jugador no envió una acción en este turno.", state, context.sessionId);
+      results.push(rejected);
+      resultsById.set(intent.id, rejected);
+      continue;
+    }
 
     // Check authorized fallback condition
     if (intent.fallbackFor) {
@@ -477,23 +493,33 @@ function adjudicateIntent(
         if (!actor) {
           return { result: reject(intent, "invalid_actor", "Actor desconocido para moverse.", state, sessionId) };
         }
-        if (inCombat) {
+        if (scene) {
+          const hero = sheets.get(intent.actor);
+          if (hero && (hero.hp <= 0 || hero.caido)) {
+            return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
+          }
           const action = intent.moveAction ?? "step";
-          const target = intent.targetId ? resolveCombatant(state, sessionId, intent.targetId) : undefined;
-          if (intent.targetId && !target) {
+          if (intent.targetId && !resolveCombatant(state, sessionId, intent.targetId)) {
             return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId) };
           }
-          const event = recordIdempotent({
-            type: "resolve_rule",
-            action: "move",
-            args: {
-              actor,
-              action,
-              ...(intent.zone && { targetZone: intent.zone }),
-              ...(target && { target }),
-            },
-          }, intent.id, "move");
-          syncCombatSheets(event, intent.id, "move");
+          const command: Command = action === "stand_up"
+            ? {
+              type: "move_local",
+              sceneId: scene.id,
+              actorId: intent.actor,
+              action: "stand_up",
+              cause: { sourceId: intent.actor },
+            }
+            : {
+              type: "move_local",
+              sceneId: scene.id,
+              actorId: intent.actor,
+              action: "step",
+              targetZone: intent.zone ?? actor.sheet.zone,
+              ...(intent.targetId && { targetId: intent.targetId }),
+              cause: { sourceId: intent.actor },
+            };
+          const event = recordIdempotent(command, intent.id, "move-local");
           return {
             result: {
               intentId: intent.id,
@@ -501,33 +527,12 @@ function adjudicateIntent(
               actor: intent.actor,
               status: "applied",
               eventSeqs: [event.seq],
-              summary: summarizeRuleOutcome(event),
+              summary: `Movimiento local dentro de ${scene.name} sin abandonar el lugar.`,
               spentAction: false,
             },
           };
         }
-        // Exploration local movement never changes sceneId
-        const hero = sheets.get(intent.actor);
-        if (!hero || hero.hp <= 0 || hero.caido) {
-          return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
-        }
-        const eventSeqs: number[] = [];
-        if (intent.zone && intent.zone !== hero.zone) {
-          const updated: CharacterSheet = { ...hero, zone: intent.zone };
-          const event = recordIdempotent({ type: "set_sheet", playerId: hero.id, sheet: updated }, intent.id, "local-zone");
-          eventSeqs.push(event.seq);
-        }
-        return {
-          result: {
-            intentId: intent.id,
-            kind: intent.kind,
-            actor: intent.actor,
-            status: "applied",
-            eventSeqs,
-            summary: `Movimiento local dentro de ${scene?.name ?? "la escena actual"} sin abandonar el lugar.`,
-            spentAction: false,
-          },
-        };
+        return { result: reject(intent, "route_unavailable", "No hay una escena activa para moverse.", state, sessionId) };
       }
 
       case "travel": {
@@ -551,38 +556,37 @@ function adjudicateIntent(
           };
         }
         const route = scene.reachableExits.find((exit) =>
-          (intent.routeId && exit.id === intent.routeId)
-          || (!intent.routeId && intent.destinationId && exit.to === intent.destinationId && exit.method === "travel"));
+          exit.method === "travel" && (
+            (intent.routeId && exit.id === intent.routeId)
+            || (!intent.routeId && intent.destinationId && exit.to === intent.destinationId)
+          ));
         if (!route) {
           return {
             result: reject(
               intent,
               "route_unavailable",
-              "Esa ruta no está disponible desde la escena actual.",
+              "Esa ruta de viaje no está disponible desde la escena actual.",
               state,
               sessionId,
             ),
           };
         }
-        const exitEvent = recordIdempotent({
-          type: "exit_scene",
+        const actorIds = [...sheets.keys()];
+        const travelEvent = recordIdempotent({
+          type: "travel",
           sceneId: scene.id,
-          cause: { sourceId: intent.actor },
-        }, intent.id, "exit");
-        const enterEvent = recordIdempotent({
-          type: "enter_scene",
-          sceneId: route.to,
           routeId: route.id,
-          cause: { sourceId: intent.actor, eventSeq: exitEvent.seq },
-        }, intent.id, "enter");
+          actorIds: actorIds.length > 0 ? actorIds : [intent.actor],
+          cause: { sourceId: intent.actor },
+        }, intent.id, "travel");
         return {
           result: {
             intentId: intent.id,
             kind: intent.kind,
             actor: intent.actor,
             status: "applied",
-            eventSeqs: [exitEvent.seq, enterEvent.seq],
-            summary: summarizeRuleOutcome(enterEvent),
+            eventSeqs: [travelEvent.seq],
+            summary: summarizeRuleOutcome(travelEvent),
             spentAction: true,
           },
         };
@@ -1075,7 +1079,7 @@ function adjudicateIntent(
         const event = recordIdempotent({
           type: "resolve_rule",
           action: "rest",
-          args: { character: hero, kind: restKind, inSafePlace: restKind === "largo" },
+          args: { character: hero, restKind },
         }, intent.id, "rest");
         syncCombatSheets(event, intent.id, "rest");
         return {

@@ -46,16 +46,27 @@ function sluiceKit(dc = 12): CampaignPackageV2 {
             sensoryFrame: "El agua golpea la reja oxidada bajo una lluvia fina.",
             question: "¿Cómo entran a la compuerta?",
             npcIds: ["guard"],
-            features: [{
-              id: "door",
-              name: "Puerta trabada",
-              initialState: "locked",
-              states: ["locked", "forced", "open"],
-              transitions: [
-                { id: "force", from: "locked", to: "forced", action: "Forzar la puerta" },
-                { id: "open", from: "forced", to: "open", action: "Empujar la puerta" },
-              ],
-            }],
+            features: [
+              {
+                id: "door",
+                name: "Puerta trabada",
+                initialState: "locked",
+                states: ["locked", "forced", "open"],
+                transitions: [
+                  { id: "force", from: "locked", to: "forced", action: "Forzar la puerta" },
+                  { id: "open", from: "forced", to: "open", action: "Empujar la puerta" },
+                ],
+              },
+              {
+                id: "lantern",
+                name: "Farol del patio",
+                initialState: "unlit",
+                states: ["unlit", "lit"],
+                transitions: [
+                  { id: "light", from: "unlit", to: "lit", action: "Encender el farol" },
+                ],
+              },
+            ],
             clocks: [{
               id: "alarm",
               name: "Alarma",
@@ -236,18 +247,19 @@ test("executor enforces movement + primary action budget, read-only queries, and
     runId: "run_1",
     turn: 1,
     sequence: beforeSeq,
-    inputs: [{ seat: "ana", text: "¿PV? Me acerco, fuerzo la puerta y viajo." }],
+    inputs: [{ seat: "ana", text: "¿PV? Me acerco, enciendo el farol y viajo." }],
     intents: [
       { id: "q1", kind: "query", actor: "ana", span: "¿Cuántos PV tengo?", question: "¿Cuántos PV tengo?" },
       { id: "m1", kind: "move_local", actor: "ana", span: "Me acerco", zone: "cuerpo_a_cuerpo" },
       { id: "m2", kind: "move_local", actor: "ana", span: "Me alejo", zone: "lejos" },
-      { id: "a1", kind: "interact", actor: "ana", span: "Fuerzo la puerta", featureId: "door", transitionId: "force" },
+      { id: "unauth", kind: "rest", actor: "bea", span: "Bea descansa sin enviar turno", restKind: "corto" },
+      { id: "a1", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
       { id: "a2", kind: "travel", actor: "ana", span: "Voy a la sala", routeId: "enter_travel" },
     ],
   };
 
   const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
-  assert.equal(execution.results.length, 5);
+  assert.equal(execution.results.length, 6);
   assert.equal(execution.results[0].status, "applied");
   assert.equal(execution.results[0].eventSeqs.length, 0);
   assert.match(execution.results[0].queryAnswer ?? "", /10 de 10 puntos de vida/);
@@ -257,31 +269,45 @@ test("executor enforces movement + primary action budget, read-only queries, and
   assert.equal(execution.results[2].rejection?.code, "movement_budget_exhausted");
   assert.ok((execution.results[2].rejection?.alternatives.length ?? 0) > 0);
 
-  assert.equal(execution.results[3].status, "applied");
-  assert.equal(execution.results[4].status, "rejected");
-  assert.equal(execution.results[4].rejection?.code, "action_budget_exhausted");
-  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.features.get("door")?.state, "forced");
+  // Seat authorization: non-submitting seat cannot act or spend resources
+  assert.equal(execution.results[3].status, "rejected");
+  assert.equal(execution.results[3].rejection?.code, "invalid_actor");
+
+  assert.equal(execution.results[4].status, "applied");
+  assert.equal(execution.results[5].status, "rejected");
+  assert.equal(execution.results[5].rejection?.code, "action_budget_exhausted");
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.features.get("lantern")?.state, "lit");
+
+  // Rest action uses restKind (never overwrites proposal kind)
+  const restPlan: TurnPlan = {
+    runId: "run_1",
+    turn: 2,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Tomo un descanso corto." }],
+    intents: [{ id: "r1", kind: "rest", actor: "ana", span: "Descanso corto", restKind: "corto" }],
+  };
+  const restExec = executeTurnPlan(restPlan, store, ctx, { manualRolls: false });
+  assert.equal(restExec.results[0].status, "applied");
 });
 
 test("authorized fallback runs only on matching typed rejection and is not_chosen when primary succeeds", (t) => {
-  const { store, ctx } = setupStore(t);
+  const { store, ctx } = setupStore(t, 2);
   const seq1 = store.read().at(-1)!.seq;
 
-  // Turn 1: try locked shortcut route (rejected: route_unavailable), fallback to interact(door, force).
+  // Turn 1: try non-travel search route via travel (rejected: route_unavailable), fallback to authored check(force_door).
   const planWithFallback: TurnPlan = {
     runId: "run_1",
     turn: 1,
     sequence: seq1,
     inputs: [{ seat: "ana", text: "Si el atajo no está abierto, fuerzo la puerta." }],
     intents: [
-      { id: "t1", kind: "travel", actor: "ana", span: "Tomo el atajo", routeId: "shortcut" },
+      { id: "t1", kind: "travel", actor: "ana", span: "Tomo el paso de búsqueda", routeId: "search" },
       {
         id: "f1",
-        kind: "interact",
+        kind: "check",
         actor: "ana",
         span: "Fuerzo la puerta",
-        featureId: "door",
-        transitionId: "force",
+        checkId: "force_door",
         fallbackFor: { intentId: "t1", onRejection: ["route_unavailable"] },
       },
     ],
@@ -402,7 +428,7 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
               args: {
                 intents: [
                   { id: "d1", kind: "talk", actor: "hero_1", span: "pregunto al Sereno", npcId: "guard", dialogueKind: "answer", clueId: "latch" },
-                  { id: "t1", kind: "travel", actor: "hero_2", span: "entramos por el pestillo", routeId: "search", dependsOn: ["d1"] },
+                  { id: "t1", kind: "travel", actor: "hero_2", span: "entramos a la sala", routeId: "enter_travel", dependsOn: ["d1"] },
                 ],
               },
             }],

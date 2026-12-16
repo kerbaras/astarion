@@ -222,7 +222,6 @@ export function buildPlanContext(
   const world = state.sceneWorld;
   const session = state.sessions.get(sessionId);
   const combat = session?.combat;
-  const escapeCombat = session?.escapeCombat;
   const sheets = projectCharacterSheets(state);
   const seatSet = new Set(inputs.map(({ seat }) => seat));
 
@@ -316,20 +315,21 @@ export function buildPlanContext(
     })),
   } : null;
 
+  const actionState = state.sceneWorld?.actions.get(sessionId);
   const combatContext = combat ? {
     active: true,
     round: combat.round,
     currentActor: combat.actor,
     order: combat.order.filter(({ active }) => active).map(({ id }) => id),
-    monsters: escapeCombat
-      ? [...escapeCombat.monsters.values()].map((monster) => ({
+    monsters: actionState
+      ? [...actionState.monsters.values()].map((monster) => ({
         id: monster.id, name: monster.name, hp: monster.hp, maxHp: monster.maxHp,
         zone: monster.zone, isBoss: monster.isBoss,
         escapeRestriction: monster.escapeRestriction ?? null,
       }))
       : [],
-    engagements: escapeCombat?.engagements ?? [],
-    spentActors: escapeCombat ? [...escapeCombat.spent.keys()] : [],
+    engagements: actionState ? [...actionState.engagements.entries()] : [],
+    spentActors: actionState ? [...actionState.actions.entries()].filter(([, s]) => s.used > 0).map(([actor]) => actor) : [],
   } : { active: false };
 
   return {
