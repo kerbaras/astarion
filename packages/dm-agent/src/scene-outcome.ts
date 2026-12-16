@@ -669,18 +669,22 @@ function contentWords(value: string): string[] {
 }
 
 function matchSceneFeature(
-  scene: { features: ReadonlyMap<string, { id: string; name: string; state: string; transitions?: readonly { id: string; from: string; to: string; action: string }[] }> } | undefined,
+  scene: {
+    definition: { name: string };
+    features: ReadonlyMap<string, { id: string; name: string; state: string; transitions?: readonly { id: string; from: string; to: string; action: string }[] }>;
+  } | undefined,
   asked: ReadonlySet<string>,
 ) {
   if (!scene) return undefined;
+  const sceneWords = new Set(contentWords(scene.definition.name));
   return [...scene.features.values()]
     .map((feature) => {
       const nameWords = contentWords(feature.name);
       const idWords = contentWords(feature.id.replace(/_/g, " "));
       const heads = new Set([nameWords[0], idWords[0]].filter((word): word is string => Boolean(word)));
-      if (![...heads].some((head) => asked.has(head))) return { feature, score: 0 };
-      const tokens = new Set([...nameWords, ...idWords]);
-      const score = [...tokens].reduce((sum, token) => sum + (asked.has(token) ? (heads.has(token) ? 2 : 1) : 0), 0);
+      const tokens = [...new Set([...nameWords, ...idWords])].filter((token) => asked.has(token));
+      if (!tokens.some((token) => heads.has(token) || !sceneWords.has(token))) return { feature, score: 0 };
+      const score = tokens.reduce((sum, token) => sum + (heads.has(token) ? 2 : 1), 0);
       return { feature, score };
     })
     .filter(({ score }) => score > 0)
