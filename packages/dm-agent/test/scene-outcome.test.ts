@@ -299,13 +299,14 @@ test("callbacks cannot reopen a sealed deal or change its agreed price", async (
     assert.match(checkNarration(outcome, draft(earlier.outcome.beats[0].fact)).join(" "), /trato sellado/,
       "an absent NPC's old line cannot play as fresh dialogue");
     assert.match(checkNarration(outcome, draft("El Sereno dice que todavía no hay trato.")).join(" "), /trato sellado/);
-    assert.match(checkNarration(outcome, draft(callback.fact.replace("Esperar 2 rondas", "Entregar la espada"))).join(" "), /trato sellado/);
-    assert.deepEqual(checkNarration(outcome, draft(callback.fact)), [], "the exact callback keeps its canon number");
+    assert.match(checkNarration(outcome, draft(`${callback.fact} Entregar la espada.`)).join(" "), /trato sellado/);
+    assert.deepEqual(checkNarration(outcome, draft(callback.fact)), []);
     const { model } = narratorReturning(draft(callback.fact));
     const events = store.read();
     const narrated = await narrateTurnOutcome(model, { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
     assert.equal(narrated.fallback, false);
-    assert.match(narrated.text, /Recuerdan el trato con Sereno: Probar que el dique aguanta\. A cambio, les toca Esperar 2 rondas\./);
+    assert.match(narrated.text, /Recuerdan el trato con Sereno\./);
+    assert.doesNotMatch(narrated.text, /Esperar 2 rondas|Probar que el dique aguanta/);
     assert.doesNotMatch(narrated.text, /Sereno: «/);
   }
 });
@@ -327,7 +328,8 @@ test("an unknown answer stays audible now but is not offered as a callback", (t)
   const first = play(store, ctx, 1, [
     { id: "q", kind: "talk", actor: "ana", span: "¿Quién construyó el dique?", npcId: "guard", dialogueKind: "refusal_unknown" },
   ]);
-  assert.match(first.outcome.beats[0].quote ?? "", /No sé/);
+  assert.match(first.outcome.beats[0].fact, /no aclara quién construyó el dique/i);
+  assert.doesNotMatch(renderSceneOutcome(first.outcome), /No sé/);
   const { outcome } = play(store, ctx, 2, [
     { id: "w", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" },
   ]);
@@ -342,16 +344,38 @@ test("a grounded NPC answer suppresses a generic refusal but keeps a separate un
       { id: "history", kind: "talk", actor: "bea", span: "¿Quién construyó el dique?", npcId: "guard", dialogueKind: "refusal_unknown" },
       { id: "name", kind: "talk", actor: "ana", span: "¿Cómo te llamás?", npcId: "guard", dialogueKind: "identity" },
     ]);
-    assert.deepEqual(outcome.beats.map(({ quote }) => quote), [
-      "No sé la respuesta a “¿Quién construyó el dique?”.",
-      "Me llamo Sereno.",
-    ]);
+    assert.deepEqual(outcome.beats.map(({ quote }) => quote), [undefined, "Me llamo Sereno."]);
+    assert.match(outcome.beats[0].fact, /no aclara quién construyó el dique/i);
     const draft = goodDraft(outcome);
-    draft.beats[0].text = "Sereno: «No sé la respuesta a “¿Quién construyó el dique?”.»";
     assert.deepEqual(checkNarration(outcome, draft), []);
     draft.beats[0].text = "Sereno: «No sé lo suficiente de eso para contestarte.»";
     assert.notEqual(checkNarration(outcome, draft).length, 0);
   }
+});
+
+test("the Queen answers the state of the portal without repeating a generic refusal", (t) => {
+  const campaign = loadDemoKitCampaign();
+  campaign.kit.topologies[0].entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "how", kind: "talk", actor: "ana", span: "¿Qué hacemos con el arco?", npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
+    { id: "why", kind: "talk", actor: "bea", span: "¿Qué está pasando con el portal y esa runa partida?", npcId: "queen", dialogueKind: "known", answerId: "estado_de_la_brecha" },
+  ]);
+  const rendered = renderSceneOutcome(outcome);
+  assert.match(rendered, /la runa partida.*brecha/i);
+  assert.doesNotMatch(rendered, /no sé|no aclara/i);
+});
+
+test("explicit stay answers close a retreat without asking again", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "retreat", kind: "travel", actor: "ana", span: "Voy hacia la sala", routeId: "walk" },
+    { id: "stay", kind: "stay", actor: "bea", span: "Me quedo acá" },
+    { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  ]);
+  assert.ok(execution.results.some(({ intentId, status }) => intentId === "light" && status === "applied"));
+  assert.ok(!store.read().some(({ type }) => type === "scene_traveled"));
+  assert.doesNotMatch(renderSceneOutcome(outcome), /van con Ana|falta saber si Bea/i);
 });
 
 test("an authored prop changes custody and the public outcome must show each handoff", (t) => {

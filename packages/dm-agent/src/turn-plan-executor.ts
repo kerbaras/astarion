@@ -79,28 +79,8 @@ function makeQuerySheet(hero: CharacterSheet) {
 function legalAlternatives(state: Projection, sessionId: string, actorId: string): string[] {
   const options: string[] = [];
   const session = state.sessions.get(sessionId);
-  const combat = session?.combat;
   const scene = projectScene(state, sessionId);
-  const sheets = projectCharacterSheets(state);
-  const hero = sheets.get(actorId);
-  if (combat) {
-    if (hero && hero.hp > 0 && !hero.caido) {
-      options.push("Esquivar");
-      const weapon = WEAPONS[hero.inventory.weapons[0] ?? "daga"];
-      options.push(`Atacar con ${weapon.name} (alcance ${weapon.maxRange})`);
-      for (const skillId of hero.jobSkills) {
-        const skill = JOB_SKILLS[skillId];
-        if (skill && hero.mp >= skill.mpCost) options.push(`Usar ${skill.name} (${skill.mpCost} PM)`);
-      }
-      if (hero.inventory.consumables.pocion_vida > 0) options.push("Usar Poción de vida");
-      if (hero.inventory.consumables.pocion_mana > 0) options.push("Usar Poción de maná");
-      for (const exit of scene?.reachableExits ?? []) {
-        const destination = state.sceneWorld?.scenes.get(exit.to)?.definition;
-        if (exit.method === "travel" && destination) options.push(`Huir hacia ${destination.name}`);
-      }
-    }
-    return options.slice(0, 5);
-  }
+  if (session?.combat) return options;
   if (scene) {
     for (const check of state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? []) {
       if (!stakesCheckBlocker(state, { sessionId, actor: actorId }, actorId, check.id)) {
@@ -141,10 +121,17 @@ function reject(
   sessionId: string,
   obstacle?: string,
 ): IntentResult {
+  const targetId = intent.kind === "flee" ? intent.carryId : intent.targetId;
+  const target = targetId && resolveCombatant(state, sessionId, targetId);
+  const combat = state.sessions.get(sessionId)?.combat;
+  const canApproach = combat?.actor === intent.actor && !state.sceneWorld?.actions.get(sessionId)?.moved;
+  const alternatives = combat && code === "out_of_range" && target
+    ? (canApproach ? [`Acercarse a ${target.sheet.name}`] : [])
+    : legalAlternatives(state, sessionId, intent.actor);
   const rejection: IntentRejection = {
     code,
     message,
-    alternatives: legalAlternatives(state, sessionId, intent.actor),
+    alternatives,
     ...(obstacle && { obstacle }),
   };
   return {
@@ -672,6 +659,9 @@ function partyDeparture(
         && (!other.routeId || other.routeId === route.id));
   });
   if (!undecided.length) return undefined;
+  if (results.some(({ kind, status, actor }) => kind === "stay" && status === "applied" && undecided.includes(actor))) {
+    return { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "not_chosen", eventSeqs: [], spentAction: false };
+  }
   const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
   const leader = sheets.get(intent.actor)?.name ?? intent.actor;
   const plural = undecided.length > 1;
@@ -1027,7 +1017,7 @@ function adjudicateIntent(
               actor: intent.actor,
               status: "applied",
               eventSeqs: [],
-              summary: `${npc.name} se remite a lo que ya les dijo: ${earlier.gist}`,
+              summary: response.kind === "offer" ? `${npc.name} mantiene su propuesta.` : `${npc.name} se remite a lo que ya les dijo: ${earlier.gist}`,
               spentAction: false,
               repeatOf: earlier.seq,
             },
@@ -1052,6 +1042,30 @@ function adjudicateIntent(
             spentAction: !freeNpcReply(state, sessionId, response),
           },
         };
+      }
+
+      case "stay":
+        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], spentAction: false } };
+
+      case "check_condition": {
+        const actor = sheets.get(intent.actor);
+        const ally = intent.targetId !== intent.actor && sheets.get(intent.targetId ?? "");
+        if (!scene || !actor || actor.hp <= 0 || actor.caido || (combat && combat.actor !== actor.id)) {
+          return { result: reject(intent, "invalid_actor", "No podés acercarte a revisar a nadie ahora.", state, sessionId) };
+        }
+        if (!ally || session?.escapePositions?.has(ally.id)) {
+          return { result: reject(intent, "invalid_target", "No hay un aliado presente para revisar.", state, sessionId) };
+        }
+        const zone = (hero: CharacterSheet) => scene.positions.get(hero.id) ?? hero.zone;
+        if (inCombat && zone(actor) !== zone(ally)) {
+          const obstacle = `${ally.name} está fuera de alcance`;
+          return { result: reject(intent, "out_of_range", obstacle, state, sessionId, obstacle) };
+        }
+        const condition = ally.deathSaves.dead ? "no muestra señales de vida"
+          : ally.caido && !ally.deathSaves.stabilized ? "sigue inconsciente y necesita ayuda"
+            : ally.caido ? "está inconsciente, pero fuera de peligro inmediato" : "está consciente";
+        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+          summary: `${actor.name} se fija en ${ally.name}: ${ally.name} ${condition}.`, spentAction: false } };
       }
 
       case "help": {
@@ -1409,7 +1423,7 @@ function adjudicateIntent(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const obstacle = intent.kind === "flee" && message.includes("aliado caído") ? message.replace(/\.$/u, "") : undefined;
+    const obstacle = intent.kind === "flee" && intent.carryId && classifyError(message) === "out_of_range" ? message : undefined;
     return {
       result: reject(intent, classifyError(message), message, state, sessionId, obstacle),
     };

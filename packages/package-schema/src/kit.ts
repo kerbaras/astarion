@@ -61,7 +61,7 @@ const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, fear: text, boundary: text, voice: text,
   introduction: text.optional(),
   answers: z.array(z.strictObject({ ...identified, topic: text, line: text })).optional(),
-  offers: z.array(z.strictObject({ ...identified, terms: text, cost: text, seal: text.optional() })),
+  offers: z.array(z.strictObject({ ...identified, terms: text, cost: text, seal: text.optional(), sealAction: text.optional() })),
 });
 const discovery = { topologyId: idSchema, sceneId: idSchema };
 const clueSchema = z.strictObject({
