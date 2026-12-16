@@ -1,4 +1,4 @@
-import { dealStruck, isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astarion/engine";
+import { dealStruck, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, projectScene } from "@astarion/engine";
 import type { CanonEvent, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -114,6 +114,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!npc) return undefined;
       const { gist, disclosures, recipients, response } = event.payload;
       if (!heardByAll(recipients)) return beat(`${npc.name} habla en privado con ${recipients.map(nameOf).join(" y ")}`);
+      if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part")) return undefined;
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
       if (response?.kind === "deal" || response?.kind === "acknowledge") {
         const terms = sentence(gist);
@@ -122,7 +123,8 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         if (mode === "recall") {
           return beat(`Recuerdan el trato sellado con ${npc.name}. Términos acordados: ${terms}${commitment}`, { settled: true });
         }
-        const quote = `${response.kind === "deal" ? "Trato hecho." : "Ya está acordado."} ${terms}`;
+        const quote = `${response.kind === "deal" ? "Trato hecho." : "Ya está acordado."} ${terms}`
+          + (response.kind === "deal" && response.escort ? " Voy con ustedes." : "");
         const fact = `${npc.name}: «${quote}»${commitment}`;
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote, settled: true,
@@ -152,8 +154,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const route = world?.topology.routes.find(({ id }) => id === event.payload.routeId);
       const target = sceneDef(event.type === "scene_traveled" ? route?.to ?? "" : event.payload.sceneId);
       if (!target) return undefined;
-      if (target.terminal) return beat([`El grupo llega a ${target.name}.`, ...adventureEnding(state, sessionId) ?? []].join(" "));
-      return beat(`El grupo llega a ${target.name}`, target.sensoryFrame ? { frame: target.sensoryFrame } : {});
+      const escorts = mode === "live" && world ? escortedNpcs(world, sessionId, event.seq).map(({ name }) => name) : [];
+      const together = escorts.length ? `junto a ${listed(escorts)}` : undefined;
+      const arrival = `El grupo llega a ${target.name}${together ? ` ${together}` : ""}`;
+      const extra = together ? { requiredText: together } : {};
+      if (target.terminal) return beat([sentence(arrival), ...adventureEnding(state, sessionId) ?? []].join(" "), extra);
+      return beat(arrival, { ...extra, ...(target.sensoryFrame && { frame: target.sensoryFrame }) });
     }
     case "local_moved":
       return beat(`${nameOf(event.payload.actorId)} se mueve dentro de la escena`);

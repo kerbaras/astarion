@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { objectiveOutcome, projectScene, rngDice } from "../src/index.js";
+import { objectiveOutcome, projectScene, replay, rngDice } from "../src/index.js";
 import type { Command } from "../src/index.js";
 import { d20Ruleset } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -86,5 +86,33 @@ test("flooded sluice has no travel exit, yet stealth Features and clues reach a 
     assert.equal(outcome?.objective?.id, "contener_la_brecha");
     assert.equal(outcome?.route.id, "evacuar_con_rastreador");
     assert.equal(outcome?.achieved, false);
+  } finally { run.log.close(); }
+});
+
+test("an escorted NPC follows two routes, then stays where the party leaves them", () => {
+  const run = canonDemoRun(0);
+  const talk = (sceneId: string, npcId: string, response: Record<string, unknown>) =>
+    run.record({ type: "npc_dialogue", sceneId, npcId, recipients: ["ana"], response, cause });
+  try {
+    assert.throws(() => talk("crossroads", "rastreador", { kind: "escort" }), /not present/);
+    talk("crossroads", "mensajero", { kind: "deal", offerId: "paso_del_mensajero", escort: true });
+    assert.throws(() => talk("crossroads", "mensajero", { kind: "escort" }), /already escorting/);
+    run.travel("crossroads", "escoltar_mensajero");
+    assert.deepEqual([...run.scene()!.npcs.keys()].filter((id) => id === "mensajero"), ["mensajero"]);
+    run.deal("boveda_de_raices", "vigia", "salvoconducto_contencion");
+    run.travel("boveda_de_raices", "entregar_sello_mensajero");
+    assert.equal(run.scene()?.id, "camara_del_portal");
+    assert.ok(run.scene()?.npcs.has("mensajero"));
+    assert.deepEqual(projectScene(replay(run.log.read()), context.sessionId), run.scene());
+    talk("camara_del_portal", "mensajero", { kind: "fear" });
+    talk("camara_del_portal", "mensajero", { kind: "part" });
+    run.travel("camara_del_portal", "volver_boveda_inundada");
+    assert.ok(!run.scene()?.npcs.has("mensajero"), "the authored placement must not respawn him");
+    assert.throws(() => talk("boveda_de_raices", "mensajero", { kind: "fear" }), /not present/);
+    run.travel("boveda_de_raices", "entregar_sello_mensajero");
+    assert.ok(run.scene()?.npcs.has("mensajero"), "he is still where we parted");
+    assert.deepEqual(projectScene(replay(run.log.read()), context.sessionId), run.scene());
+    talk("camara_del_portal", "mensajero", { kind: "escort" });
+    assert.equal(run.scene()?.npcs.get("mensajero")?.escorting, true);
   } finally { run.log.close(); }
 });
