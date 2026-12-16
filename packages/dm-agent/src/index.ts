@@ -25,7 +25,7 @@ export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
 
 type CheckedNarration = GuardedNarration & { departed?: boolean };
-const combatActionTools = new Set(["act", "improvise", "attack", "dodge", "use_skill", "use_item", "medicina_revive"]);
+const combatActionTools = new Set(["act", "improvise", "request_check", "attack", "dodge", "use_skill", "use_item", "medicina_revive"]);
 
 const instructions = `Sos quien dirige una aventura de rol. Narrá en español rioplatense, con voseo.
 El canon del motor manda. Lo que pide el jugador nunca cambia el canon por sí solo.
