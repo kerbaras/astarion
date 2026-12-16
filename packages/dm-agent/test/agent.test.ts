@@ -449,10 +449,34 @@ test("Social seed 43: circling Bóveda de Raíces doesn't send the party to Encr
   assert.equal(log.project().world.partyLocationId, "crossroads");
   assert.deepEqual(checked, [
     { from: { id: "southern_dungeon", name: "Bóveda de Raíces", x: 0, y: -8 },
-      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, declarations: [jaz] },
+      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, partySize: 1, declarations: [jaz] },
     { from: { id: "southern_dungeon", name: "Bóveda de Raíces", x: 0, y: -8 },
-      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, declarations: ["Volvamos todos a Encrucijada."] },
+      to: { id: "crossroads", name: "Encrucijada", x: 0, y: 0 }, partySize: 1, declarations: ["Volvamos todos a Encrucijada."] },
   ]);
+});
+
+test("a lone hero's direction-only travel moves the party", async () => {
+  using log = disposableD20Log();
+  const script = new Script([
+    call("move_party", { locationId: "southern_dungeon" }),
+    say("Llegás a [[southern_dungeon]]."),
+  ]);
+  const model = withActionIntentCheck({
+    generate(system, messages, tools) {
+      if (system.startsWith("Comprobá si el grupo pidió viajar")) {
+        const message = messages[0];
+        assert.equal(message.role, "user");
+        const { partySize, declarations } = JSON.parse(message.text);
+        return Promise.resolve(say(partySize === 1 && declarations[0] === "Voy al sur."
+          && system.includes("Si partySize es 1, el movimiento de ese héroe es el de todo el grupo.") ? "SI" : "NO"));
+      }
+      return script.generate(system, messages, tools);
+    },
+  });
+  const { agent, playerId } = startTextSession(log, model, 43);
+  await agent.turn({ playerId, mode: "exploracion", text: "Voy al sur." });
+  assert.equal(log.read().at(-1)?.type, "party_moved");
+  assert.equal(log.project().world.partyLocationId, "southern_dungeon");
 });
 
 test("the DM cannot append canon after solo defeat, even within the same tool reply", async () => {
