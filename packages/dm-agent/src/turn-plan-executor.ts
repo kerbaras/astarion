@@ -1095,6 +1095,15 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_source", "Indicá cómo querés revisar el cuerpo.", state, sessionId) };
         }
         const taking = intent.bodyAction === "take";
+        if (taking && intent.itemSpan && !intent.span.includes(intent.itemSpan)) {
+          return { result: reject(intent, "invalid_source", "Indicá el objeto que se mencionó al revisar el cuerpo.", state, sessionId) };
+        }
+        if (taking && intent.itemSpan && !intent.clueId) {
+          return { result: {
+            intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+            summary: `${actor.name} revisa el cuerpo y no encuentra ${intent.itemSpan}.`, spentAction: false,
+          } };
+        }
         const clueIds = taking && intent.clueId ? [intent.clueId] : [...world.clues.keys()];
         const eventSeqs: number[] = [];
         const names: string[] = [];

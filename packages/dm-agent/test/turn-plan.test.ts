@@ -1790,6 +1790,31 @@ test("body inspection and recovery respect the defeat scene, canon custody and r
   assert.equal(play("bea", bodyIntent("take")).results[0].status, "rejected");
 });
 
+test("a named pickup never takes unrelated props, but looting the body still can", (t) => {
+  const kit = sluiceKit();
+  kit.kit.clues[0].prop = {
+    holderNpcId: "guard", name: "el papel del pestillo", releases: [{ topologyId: "sluice", sceneId: "yard" }],
+  };
+  const { store, ctx, play } = combatTable(t, 12, kit);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+
+  const span = "Me llevo la llave dorada del cuerpo";
+  const intent = turnPlanIntentSchema.parse({
+    id: "named", actor: "ana", span, kind: "search_body", npcId: "guard", bodyAction: "take", itemSpan: "la llave dorada",
+  });
+  const { id: _, actor, ...namedAction } = intent;
+  const named = play(actor, namedAction, span).results[0];
+  assert.equal(named.status, "applied");
+  assert.deepEqual(named.eventSeqs, []);
+  assert.match(named.summary!, /no encuentra la llave dorada/u);
+  assert.equal(store.read().some(({ type }) => type === "clue_handed_off"), false);
+
+  const unnamed = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "take" }, "Saqueo el cuerpo").results[0];
+  assert.equal(unnamed.status, "applied");
+  assert.equal(unnamed.eventSeqs.length, 1);
+});
+
 test("recovering an authored prop cannot bypass its release scene", (t) => {
   const kit = sluiceKit();
   kit.kit.clues[0].prop = {
