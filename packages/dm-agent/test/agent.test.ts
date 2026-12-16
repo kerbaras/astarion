@@ -1872,11 +1872,17 @@ test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar,
       difficulty: "dificil",
       condition: "derribado",
     }),
-    call("look_up", { id: "curar" }),
-    call("look_up", { id: "reanimar" }),
-    call("look_up", { id: "atacar" }),
-    call("look_up", { id: "pocion_vida" }),
-    call("look_up", { id: "salto_arriesgado" }),
+    {
+      calls: [
+        { id: "1", name: "look_up", args: { id: "curar" } },
+        { id: "2", name: "look_up", args: { id: "reanimar" } },
+        { id: "3", name: "look_up", args: { id: "atacar" } },
+        { id: "4", name: "look_up", args: { id: "pocion_vida" } },
+        { id: "5", name: "look_up", args: { id: "punalada_letal" } },
+        { id: "6", name: "look_up", args: { id: "salto_arriesgado" } },
+      ],
+    },
+    say("curar cuesta 1 punto de maná y llega a corta distancia; reanimar exige una prueba de medicina con dificultad media sobre un aliado caído."),
     say("curar cuesta 1 punto de maná y llega a corta distancia; reanimar exige una prueba de medicina con dificultad media sobre un aliado caído."),
   ]);
   const narrator = new Script([say("las ramas crujen.")]);
@@ -1895,8 +1901,9 @@ test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar,
   assert.equal(curar?.value?.range, "cerca");
   assert.equal(curar?.value?.target, "ally");
   assert.equal(curar?.value?.job, "sanador");
+  assert.deepEqual(curar?.value?.effects, [{ when: "always", to: "target", stat: "hp", op: "add", value: "2d6 + @INT" }]);
   assert.deepEqual(curar?.value?.downedTargetEffect, { to: "target", stat: "hp", op: "set", value: 1 });
-  assert.match(String(curar?.value?.summary), /2d6 \+ INT/u);
+  assert.equal(curar?.value?.summary, undefined);
 
   const reanimar = results.get("reanimar");
   assert.equal(reanimar?.ok, true, reanimar?.error);
@@ -1915,6 +1922,11 @@ test("combat look_up returns built-in d20 ability mechanics for Curar, Reanimar,
   assert.equal(potion?.ok, true, potion?.error);
   assert.deepEqual(potion?.value?.cost, [{ stat: "item:pocion_vida", amount: 1 }]);
   assert.deepEqual(potion?.value?.downedTargetEffect, { to: "target", stat: "hp", op: "set", value: 1 });
+
+  const backstab = results.get("punalada_letal");
+  assert.equal(backstab?.ok, true, backstab?.error);
+  assert.equal(backstab?.value?.requires, undefined);
+  assert.equal(backstab?.value?.summary, undefined);
 
   const custom = results.get("salto_arriesgado");
   assert.equal(custom?.ok, true, custom?.error);

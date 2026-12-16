@@ -222,7 +222,7 @@ export function lookupD20Ability(id: string, log: readonly CanonEvent[]) {
     ...preset,
     ...(roll && { roll }),
     ...(healsAlly && { downedTargetEffect: { to: "target", stat: "hp", op: "set", value: 1 } }),
-    ...(skill && { job: skill.job, tier: skill.tier, summary: skill.summary }),
+    ...(skill && { job: skill.job, tier: skill.tier }),
   };
 }
 
