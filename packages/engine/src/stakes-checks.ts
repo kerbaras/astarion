@@ -39,7 +39,7 @@ export function reservedStakesClocks(state: Projection, sceneId: string): Set<st
     const binding = bindingSchema.parse(roll.pending.args);
     if (binding.sceneId !== sceneId) continue;
     const current = findSceneCheck(state, binding.sessionId, binding.checkId);
-    if (!current || current.inCombat || !matchesCheckBinding(binding, binding.sessionId, current)) continue;
+    if (!current || !matchesCheckBinding(binding, binding.sessionId, current)) continue;
     const check = current.definition;
     if (check.target.type === "clock") reserved.add(check.target.clockId);
     for (const edge of [...check.success, ...check.failure, ...check.natural20, ...check.natural1]) {

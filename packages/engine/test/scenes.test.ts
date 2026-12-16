@@ -350,6 +350,30 @@ test("Director pressure resumes when an open check's target changes", (t) => {
   assert.deepEqual(replay(log.read(), "pinned"), log.project());
 });
 
+test("Director pressure respects another session's open check during combat", (t) => {
+  const { log, record, scene, check, reply } = stakesFixture(t, 10, { segments: 2, failureAmount: 1, clockOnSuccess: true });
+  const turn = (turn: number) => record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+    seatIds: ["bea"], actedIds: ["bea"], passedIds: [] }, context.actor, "second");
+  record({ type: "enter_scene", sceneId: "yard", cause }, context.actor, "second");
+  assert.deepEqual(turn(1).rng, []);
+  assert.equal(turn(2).rng.length, 1);
+  const requested = check();
+  assert.equal(requested.type, "roll_requested");
+  record({ type: "start_combat", order: [{ id: "ana", initiative: 14 }, { id: "guard", initiative: 9 }] });
+  assert.ok(log.project().sessions.get(context.sessionId)?.combat);
+  assert.equal(log.project().rolls.get(requested.payload.rollId)?.status, "pending");
+  assert.deepEqual(turn(3).rng, []);
+  assert.deepEqual(turn(4).rng, []);
+  assert.equal(scene().clocks.get("alarm")?.progress, 1);
+
+  record({ type: "end_combat", reason: "party_won" });
+  const resolved = reply(requested, [12]);
+  assert.equal(resolved.type, "rule_resolved");
+  assert.equal((resolved.payload.outcome as { success: boolean }).success, true);
+  assert.equal(scene().clocks.get("alarm")?.filledBy?.seq, resolved.seq);
+  assert.deepEqual(replay(log.read(), "pinned"), log.project());
+});
+
 test("unbound or impossible checks are rejected without offering dice", (t) => {
   const { log, record, check } = stakesFixture(t);
   assert.throws(() => check({ checkId: "tie_moss" }), /authored check/);
