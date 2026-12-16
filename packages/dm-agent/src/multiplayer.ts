@@ -1116,9 +1116,19 @@ export class MultiplayerGame {
     const journal = this.#journal!;
     if (journal.outcomeNarrated) return;
     const events = this.#store.read();
+    const state = replay(events);
+    const table = this.#view(events, state);
+    const enteredAt = state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0;
     const narration = await narrateTurnOutcome(this.#model, {
-      state: replay(events), events, sessionId: this.id, execution, delivered: this.#delivered(),
+      state, events, sessionId: this.id, execution, delivered: this.#delivered(),
       plannerFallback: journal.plannerFallback,
+      transcript: {
+        enteredAt,
+        narration: this.#entries,
+        players: this.#actions,
+        rolls: tableRollResults(events, enteredAt - 1, this.id, table),
+        names: new Map(table.party.map(({ id, name }) => [id, name])),
+      },
     });
     if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn });
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds);

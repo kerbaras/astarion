@@ -13,6 +13,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { DmModel, Message, Reply, Tool } from "../src/model.js";
 import { d20Canon } from "../src/d20.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
+import { buildNarrationContext } from "../src/narration-context.js";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
@@ -334,6 +335,54 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   const stubborn = narratorReturning({ ...goodDraft(outcome), callback: { ref: "callback:e999", text: "Recordás algo." } });
   assert.equal((await narrateTurnOutcome(stubborn.model, params)).fallback, true);
   assert.equal(stubborn.seen.length, 2);
+});
+
+test("scene continuity compacts older public narration and intentions, without trimming the current visit", () => {
+  const early = "El grupo empezó en el puente.";
+  const long = "Queremos ir a la sala. " + "Llevamos la linterna. ".repeat(20);
+  const context = buildNarrationContext({
+    enteredAt: 20,
+    names: new Map([["ana", "Ana"]]),
+    narration: [
+      { cursor: 1, seq: 1, text: early },
+      ...[2, 3, 4, 5].map((cursor) => ({ cursor, seq: cursor, text: `Visita anterior ${cursor}.` })),
+      { cursor: 6, seq: 20, text: "Llegan a la sala." },
+      ...Array.from({ length: 12 }, (_, i) => ({ cursor: 7 + i, seq: 22 + i, text: `Ya en la sala: ${i}.` })),
+    ],
+    players: [
+      { afterNarration: 5, afterRoll: 18, playerId: "ana", text: long },
+      { afterNarration: 6, afterRoll: 21, playerId: "ana", text: long },
+    ],
+    rolls: [{ seq: 19, text: "Tirada del patio" }, { seq: 22, text: "Tirada de la sala" }],
+  }, []);
+  assert.equal(context.previousScenesSummary.length, 5);
+  assert.doesNotMatch(JSON.stringify(context.previousScenesSummary), new RegExp(early));
+  assert.match(context.previousScenesSummary.at(-1)!.text, /^Queremos ir a la sala\..*…$/u);
+  assert.ok(context.previousScenesSummary.at(-1)!.text.length <= 221);
+  assert.deepEqual(context.currentSceneMessages.slice(0, 2), [
+    { speaker: "DM", text: "Llegan a la sala." }, { speaker: "Ana", text: long },
+  ]);
+  assert.equal(context.currentSceneMessages.length, 14);
+  assert.deepEqual(context.currentSceneRolls, ["Tirada de la sala"]);
+});
+
+test("hidden names in public history and rejected drafts never make it into a narrator request", async (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, firstTurn);
+  const events = store.read();
+  const good = goodDraft(outcome);
+  const { model, seen } = narratorReturning({ ...good, invitation: "¿Buscan a Reina Ceniza?" }, good);
+  await narrateTurnOutcome(model, {
+    events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+    transcript: {
+      enteredAt: 10, names: new Map([["ana", "Ana"]]),
+      narration: [{ cursor: 1, seq: 5, text: "Reina Ceniza viene." }, { cursor: 2, seq: 10, text: SECRET, recipients: ["ana"] }],
+      players: [{ afterNarration: 2, afterRoll: 11, playerId: "ana", text: "¿Reina Ceniza?" }],
+      rolls: [{ seq: 11, text: "Reina Ceniza · 1d20 = 20" }],
+    },
+  });
+  assert.equal(seen.length, 2);
+  assert.doesNotMatch(JSON.stringify(seen[1].messages), /Reina Ceniza|La reina duerme bajo el dique/u);
 });
 
 test("delivered motifs and callbacks are not repeated, and callbacks recall earlier committed dialogue", (t) => {
@@ -1435,12 +1484,19 @@ for (const pinned of [false, true]) test(`the ${pinned ? "previously pinned" : "
 test("committed payoff: a check's clue fact is narrated that turn to the seats who learned it only", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-payoff-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const prompts: string[] = [];
   const model: DmModel = {
-    async generate(_system, _messages, tools): Promise<Reply> {
-      if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
+    async generate(_system, messages, tools): Promise<Reply> {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) {
+        prompts.push(JSON.stringify(messages));
+        throw new Error("narrator offline");
+      }
+      const first = messages[0];
+      const { inputs }: { inputs: { text: string }[] } = JSON.parse(first.role === "user" ? first.text : "{}");
       return { calls: [{
         id: "plan", name: "submit_turn_plan",
-        args: { intents: [{ id: "m1", kind: "check", actor: "hero_1", span: "Reviso la puerta", checkId: "mirar" }] },
+        args: { intents: inputs.some(({ text }) => text === "Reviso la puerta")
+          ? [{ id: "m1", kind: "check", actor: "hero_1", span: "Reviso la puerta", checkId: "mirar" }] : [] },
       }] };
     },
   };
@@ -1464,6 +1520,26 @@ test("committed payoff: a check's clue fact is narrated that turn to the seats w
   assert.ok(!other.narration.some(({ text }) => text.includes(fact)));
   assert.doesNotMatch(JSON.stringify(audit), /Una carta sellada/);
   assert.equal(other.cursor, finder.cursor, "private narration does not desynchronize polling cursors");
+
+  await game.close();
+  prompts.length = 0;
+  const resumed = new MultiplayerGame(model, "payoff", join(dir, "game.sqlite"), () => {});
+  t.after(() => resumed.close());
+  resumed.resume();
+  resumed.submit(ana.token, 2, "Busco una salida para cruzar.");
+  resumed.submit(bea.token, 2, "Me quedo a vigilar.");
+  for (let i = 0; i < 200 && resumed.playerState(0, 0, 0, ana.token).turn < 3; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(resumed.playerState(0, 0, 0, ana.token).turn, 3);
+  const messages: Message[] = JSON.parse(prompts[0]);
+  const message = messages[1];
+  assert.ok(message.role === "user");
+  const context = JSON.parse(message.text);
+  assert.match(JSON.stringify(context.currentSceneMessages), /El agua golpea la reja oxidada/);
+  assert.deepEqual(context.currentSceneMessages.filter(({ speaker }: { speaker: string }) => speaker === "Ana"), [
+    { speaker: "Ana", text: "Reviso la puerta" }, { speaker: "Ana", text: "Busco una salida para cruzar." },
+  ]);
+  assert.match(JSON.stringify(context.currentSceneRolls), /Ana · Prueba de PER: .*vs CD 1/);
+  assert.doesNotMatch(prompts[0], /Una carta sellada|La reina duerme bajo el dique|Reina Ceniza/);
 });
 
 test("hosted runtime 2 narrates a seat's clarification and the other seats' actions after a manual roll", async (t) => {
