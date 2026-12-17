@@ -524,6 +524,7 @@ export class MultiplayerGame {
         ));
       }
       this.#save();
+      this.#backupRound(0);
     }
   }
 

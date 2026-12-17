@@ -14,7 +14,7 @@ The spend cap uses estimated standard-rate OpenAI token prices and reserves for 
 
 ## Resume from a checkpoint
 
-`--checkpoints-dir` writes `<game-id>/round-<n>.sqlite` after round `n` is finalized. Check the private audit for `round_checkpoint` or `checkpoint_error`. A checkpoint contains the campaign, transcript, and seat credentials; never commit or publish it.
+`--checkpoints-dir` writes `<game-id>/round-0.sqlite` when the last seat opens the table, before any Turn 1 actions, and `round-<n>.sqlite` after each finalized round. Check the private audit for `round_checkpoint` or `checkpoint_error`. A checkpoint contains the campaign, transcript, and seat credentials; never commit or publish it.
 
 1. Ask players to hold and stop the host gracefully. Keep copies of the current game database and audit before replacing anything.
 2. In the **same** `--data-dir`, replace only `game_<id>.sqlite` with the selected backup under that exact original name. Ensure the stopped database has no stale `-wal` or `-shm` sidecars at that name before starting the host. Do not rewind `.model-spend.sqlite` or `.seat-revocations.sqlite`. The seat ledger keeps rotations made through recovery: an old bearer token and a used recovery link stay invalid after restore. This does not revoke the permanent seat invitation.

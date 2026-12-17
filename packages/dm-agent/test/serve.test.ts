@@ -1350,6 +1350,32 @@ test("another process cannot restore hosted games while their server owns the da
   await second();
 });
 
+test("round zero captures the opening and seats before any action", async (t) => {
+  const checkpointsDir = tempGameDir();
+  t.after(() => rmSync(checkpointsDir, { recursive: true, force: true }));
+  const host = await setup(t, { async generate() { assert.fail("Opening the lobby should not call the model"); } },
+    10_000, undefined, false, undefined, 42, undefined, undefined, { checkpointsDir });
+  const game = await host.create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const path = join(checkpointsDir, game.gameId, "round-0.sqlite");
+  assert.throws(() => new DatabaseSync(path, { readOnly: true }), /unable to open database file/iu);
+  const second = await game.join("Lena", "mago");
+  const snapshot = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.deepEqual(Object.values(snapshot.prepare("PRAGMA quick_check").get()!), ["ok"]);
+    const { checkpoint } = snapshot.prepare("SELECT checkpoint FROM hosted_game WHERE id = 1").get()!;
+    const { turn, phase, entries, actions, inbox, pending } = JSON.parse(String(checkpoint));
+    assert.equal(turn, 1);
+    assert.equal(phase, "waiting");
+    assert.ok(entries.some((entry: { kind: string }) => entry.kind === "dm"));
+    assert.deepEqual([actions, inbox ?? [], pending], [[], [], []]);
+    assert.equal((await host.request(`/games/${game.gameId}`, 200, undefined, first.token)).party.length, 2);
+    assert.equal((await host.request(`/games/${game.gameId}`, 200, undefined, second.token)).party.length, 2);
+  } finally {
+    snapshot.close();
+  }
+});
+
 test("a completed combat round snapshot restores with an expired deadline rearmed", async (t) => {
   const checkpointsDir = tempGameDir();
   const restoredDir = tempGameDir();
@@ -1375,7 +1401,7 @@ test("a completed combat round snapshot restores with an expired deadline rearme
   assert.ok(combat.combat.active);
   assert.ok(combat.deadline > Date.now());
   const dir = join(checkpointsDir, game.gameId);
-  assert.deepEqual(readdirSync(dir).sort(), ["round-1.sqlite", "round-2.sqlite"]);
+  assert.deepEqual(readdirSync(dir).sort(), ["round-0.sqlite", "round-1.sqlite", "round-2.sqlite"]);
   const source = new DatabaseSync(join(dir, "round-2.sqlite"), { readOnly: true });
   const path = join(restoredDir, `${game.gameId}.sqlite`);
   try { await backup(source, path); } finally { source.close(); }
