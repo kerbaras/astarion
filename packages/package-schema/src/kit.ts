@@ -11,7 +11,7 @@ const featureSchema = z.strictObject({
   zone: z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]).optional(),
   approach: text.optional(),
   transitions: z.array(z.strictObject({
-    ...identified, from: idSchema, to: idSchema, action: text,
+    ...identified, from: idSchema, to: idSchema, action: text, observation: z.literal(true).optional(),
   })).optional(),
 });
 const featureTarget = z.strictObject({ type: z.literal("feature"), featureId: idSchema });
@@ -31,7 +31,8 @@ const stakesCheck = z.strictObject({
   requiresReach: z.literal(true).optional(),
   stat: z.enum(D20_STATS), skill: z.enum(D20_SKILLS).optional(), dc: z.int().min(1).max(40), reason: text,
   help: text.optional(),
-  success: checkEdges, failure: checkEdges, natural20: checkEdges, natural1: checkEdges,
+  observation: z.literal(true).optional(),
+  success: checkEdges, failure: checkEdges, natural20: z.array(checkEdge), natural1: checkEdges,
 });
 export type StakesCheckDefinition = z.infer<typeof stakesCheck>;
 

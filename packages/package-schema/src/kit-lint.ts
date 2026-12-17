@@ -221,8 +221,13 @@ export function lintAdventureKit(kit: Kit): string[] {
             case "feature": {
               const feature = features.get(scene.id)!.get(ref.featureId);
               if (!feature) issues.push(`${label} references unknown Feature ${ref.featureId}`);
-              else if (edge?.type === "feature" && !feature.transitions?.some(({ id, from, to }) => id === edge.transitionId && from !== to)) {
-                issues.push(`${label} references unknown or trivial transition ${edge.transitionId} on Feature ${ref.featureId}`);
+              else if (edge?.type === "feature") {
+                const transition = feature.transitions?.find(({ id, from, to }) => id === edge.transitionId && from !== to);
+                if (!transition) {
+                  issues.push(`${label} references unknown or trivial transition ${edge.transitionId} on Feature ${ref.featureId}`);
+                } else if (check.observation && !transition.observation) {
+                  issues.push(`${label} is observational and cannot perform transition ${edge.transitionId} on Feature ${ref.featureId}`);
+                }
               }
               break;
             }

@@ -81,6 +81,7 @@
             "checks": [
               {
                 "id": "inspeccionar_compuerta",
+                "observation": true,
                 "target": { "type": "clue", "clueId": "paso_de_la_compuerta" },
                 "stat": "INT",
                 "skill": "investigar",
@@ -93,9 +94,7 @@
                 "failure": [
                   { "type": "clock", "clockId": "alerta_bosque", "amount": 1 }
                 ],
-                "natural20": [
-                  { "type": "feature", "featureId": "compuerta_lateral", "transitionId": "aflojar_pasador" }
-                ],
+                "natural20": [],
                 "natural1": [
                   { "type": "clock", "clockId": "alerta_bosque", "amount": 1 }
                 ]
@@ -139,7 +138,7 @@
                 "initialState": "oculta",
                 "states": ["oculta", "encontrada", "desactivada", "bloqueada"],
                 "transitions": [
-                  { "id": "detectar_baldosa", "from": "oculta", "to": "encontrada", "action": "Ubicar la junta floja y el pasador bajo la baldosa" },
+                  { "id": "detectar_baldosa", "from": "oculta", "to": "encontrada", "action": "Ubicar la junta floja y el pasador bajo la baldosa", "observation": true },
                   { "id": "desactivar_baldosa", "from": "encontrada", "to": "desactivada", "action": "Calzar el pasador izquierdo para dejar muda la campana" },
                   { "id": "asegurar_paso", "from": "desactivada", "to": "bloqueada", "action": "Trabar el contrapeso para dejar el umbral franco sin ruido" }
                 ]
@@ -179,6 +178,7 @@
             "checks": [
               {
                 "id": "buscar_baldosa",
+                "observation": true,
                 "target": { "type": "feature", "featureId": "baldosa_umbral" },
                 "stat": "PER",
                 "skill": "investigar",
@@ -191,9 +191,7 @@
                 "failure": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
                 ],
-                "natural20": [
-                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "desactivar_baldosa" }
-                ],
+                "natural20": [],
                 "natural1": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
                 ]
@@ -212,9 +210,7 @@
                 "failure": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
                 ],
-                "natural20": [
-                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "asegurar_paso" }
-                ],
+                "natural20": [],
                 "natural1": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
                 ]
@@ -263,7 +259,7 @@
                 "initialState": "inestable",
                 "states": ["inestable", "leido", "sellado"],
                 "transitions": [
-                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Seguir la grieta de la runa partida al pie del arco" },
+                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Seguir la grieta de la runa partida al pie del arco", "observation": true },
                   { "id": "invertir_sello", "from": "leido", "to": "sellado", "action": "Invertir el pulso del sello para estabilizar el portal" }
                 ]
               }
@@ -286,6 +282,7 @@
             "checks": [
               {
                 "id": "leer_sello",
+                "observation": true,
                 "target": { "type": "feature", "featureId": "sello_de_raices" },
                 "stat": "INT",
                 "skill": "saber_arcano",
@@ -298,9 +295,7 @@
                 "failure": [
                   { "type": "clock", "clockId": "brecha_desbordada", "amount": 1 }
                 ],
-                "natural20": [
-                  { "type": "feature", "featureId": "sello_de_raices", "transitionId": "invertir_sello" }
-                ],
+                "natural20": [],
                 "natural1": [
                   { "type": "clock", "clockId": "brecha_desbordada", "amount": 1 }
                 ]
@@ -401,9 +396,7 @@
                 "failure": [
                   { "type": "clock", "clockId": "crecida_del_sur", "amount": 1 }
                 ],
-                "natural20": [
-                  { "type": "feature", "featureId": "pasarela_alta", "transitionId": "atar_cuerda" }
-                ],
+                "natural20": [],
                 "natural1": [
                   { "type": "npc", "npcId": "mensajero", "from": "neutral", "disposition": "panicked" }
                 ]
@@ -426,7 +419,7 @@
                 "initialState": "oculta",
                 "states": ["oculta", "encontrada", "desactivada"],
                 "transitions": [
-                  { "id": "detectar_baldosa", "from": "oculta", "to": "encontrada", "action": "Ver las burbujas que delatan la baldosa floja bajo el agua" },
+                  { "id": "detectar_baldosa", "from": "oculta", "to": "encontrada", "action": "Ver las burbujas que delatan la baldosa floja bajo el agua", "observation": true },
                   { "id": "desactivar_baldosa", "from": "encontrada", "to": "desactivada", "action": "Calzar el pasador izquierdo para evitar que suene la campana" }
                 ]
               },
@@ -461,6 +454,7 @@
             "checks": [
               {
                 "id": "examinar_baldosa_inundada",
+                "observation": true,
                 "target": { "type": "feature", "featureId": "baldosa_umbral" },
                 "stat": "PER",
                 "skill": "investigar",
@@ -473,9 +467,7 @@
                 "failure": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
                 ],
-                "natural20": [
-                  { "type": "feature", "featureId": "baldosa_umbral", "transitionId": "desactivar_baldosa" }
-                ],
+                "natural20": [],
                 "natural1": [
                   { "type": "clock", "clockId": "la_reina_se_entera", "amount": 1 }
                 ]

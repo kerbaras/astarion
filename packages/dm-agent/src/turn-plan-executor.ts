@@ -18,7 +18,7 @@ import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { hiddenFeature, tableKnowledge } from "./table-knowledge.js";
-import { declarationContains, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
+import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -461,7 +461,9 @@ export function executeTurnPlan(
   // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
   const submittingSeats = new Set(plan.inputs.map(({ seat }) => seat));
   const independent = (intent: TurnPlanIntent) => !intent.fallbackFor && !intent.dependsOn?.length;
-  for (const intent of departureLast(plan.intents)) {
+  const ordered = departureLast(plan.intents);
+  for (let index = 0; index < ordered.length; index++) {
+    const intent = ordered[index];
     if (resultsById.has(intent.id)) continue;
 
     const events = store.read();
@@ -576,7 +578,26 @@ export function executeTurnPlan(
     }
 
     if (intent.kind === "travel" && !state.sessions.get(context.sessionId)?.combat) {
-      const departure = partyDeparture(intent, plan, results, state, context.sessionId, submittingSeats);
+      if (openTravelRoute(state, context.sessionId, intent)) {
+        const pending = ordered.slice(index + 1);
+        const localFallback = pending.find(({ kind, fallbackFor, id, dependsOn }) => kind !== "travel" && fallbackFor
+          && (!fallbackFor.onRejection || fallbackFor.onRejection.includes("route_unavailable")) && !resultsById.has(id)
+          && !dependsOn?.some((id) => resultsById.get(id)?.status !== "applied")
+          && pending.some((other) => other.id === fallbackFor.intentId && other.kind === "travel"
+            && !resultsById.has(other.id) && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resultsById.get(other.fallbackFor.intentId)))
+            && !other.dependsOn?.some((id) => resultsById.get(id)?.status !== "applied")
+            && !openTravelRoute(state, context.sessionId, other)));
+        if (localFallback) {
+          const primaryIndex = ordered.findIndex(({ id }) => id === localFallback.fallbackFor!.intentId);
+          const fallbackIndex = ordered.indexOf(localFallback);
+          ordered.splice(fallbackIndex, 1);
+          const [primary] = ordered.splice(primaryIndex, 1);
+          ordered.splice(index, 0, primary, localFallback);
+          index--;
+          continue;
+        }
+      }
+      const departure = partyDeparture(intent, plan, results, state, context.sessionId);
       if (departure) {
         results.push(departure);
         resultsById.set(intent.id, departure);
@@ -620,7 +641,6 @@ export function executeTurnPlan(
     }
   }
 
-  joinHeldDepartures(plan, results, resultsById, read(), context.sessionId);
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
   const turnStart = store.read()
     .filter((event) => event.type === "turn_started" && event.payload.actor === turnActor).at(-1)?.seq ?? Infinity;
@@ -708,52 +728,12 @@ const supportDescriptions = {
   assist: "presta apoyo a la maniobra",
 };
 
-/**
- * The engine moves the whole party, so one hero's travel waits until every conscious hero who spoke this turn has
- * declared the same destination; silent seats follow. A closed route is left to the travel rules to refuse, and a hero
- * joining a departure already taken shares its result.
- */
-/** A travel held for the table joins the departure when a later travel by the same way took the party there. */
-function joinHeldDepartures(
-  plan: TurnPlan,
-  results: IntentResult[],
-  resultsById: Map<string, IntentResult>,
-  state: Projection,
-  sessionId: string,
-) {
-  const here = projectScene(state, sessionId)?.id;
-  const intentOf = (id: string) => plan.intents.find((intent) => intent.id === id);
-  const arrivedBy = (intent: TurnPlanIntent | undefined) => intent && travelDestination(state, intent) === here;
-  const departures = results.filter(({ kind, status, eventSeqs, intentId }) =>
-    kind === "travel" && status === "applied" && eventSeqs.length > 0 && arrivedBy(intentOf(intentId)));
-  results.forEach((result, index) => {
-    const held = result.rejection?.code === "party_split" ? intentOf(result.intentId) : undefined;
-    if (!arrivedBy(held)) return;
-    const departure = departures.find(({ intentId }) => {
-      const taken = intentOf(intentId)!;
-      return !held!.routeId || !taken.routeId || held!.routeId === taken.routeId;
-    });
-    if (!departure) return;
-    const joined: IntentResult = {
-      intentId: result.intentId,
-      kind: result.kind,
-      actor: result.actor,
-      status: "applied",
-      eventSeqs: [...departure.eventSeqs],
-      spentAction: false,
-    };
-    results[index] = joined;
-    resultsById.set(joined.intentId, joined);
-  });
-}
-
 function partyDeparture(
   intent: TurnPlanIntent,
   plan: TurnPlan,
   results: readonly IntentResult[],
   state: Projection,
   sessionId: string,
-  submittingSeats: ReadonlySet<string>,
 ): IntentResult | undefined {
   const destination = travelDestination(state, intent);
   if (!destination) return undefined;
@@ -764,7 +744,8 @@ function partyDeparture(
     && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)));
   const departed = results.find((result) => result.kind === "travel" && result.status === "applied"
     && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
-  if (departed && projectScene(state, sessionId)?.id === destination) {
+  const arrival = state.sceneWorld?.visits.get(sessionId)?.at(-1);
+  if (departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId)) {
     return {
       intentId: intent.id,
       kind: intent.kind,
@@ -774,38 +755,50 @@ function partyDeparture(
       spentAction: false,
     };
   }
-  const route = projectScene(state, sessionId)?.reachableExits.find((exit) =>
-    (intent.routeId ? exit.id === intent.routeId : exit.to === destination) && !routeNeed(state, sessionId, exit));
+  if (results.some(({ kind, status }) => kind === "travel" && status === "applied")) {
+    return reject(intent, "route_unavailable", "Esa ruta no está disponible desde la escena actual.", state, sessionId);
+  }
+  const route = openTravelRoute(state, sessionId, intent);
   if (!route) return undefined;
   const sheets = projectCharacterSheets(state);
-  const declarers = submittingSeats.size > 0 ? submittingSeats : new Set(plan.intents.map(({ actor }) => actor));
-  const stays = new Set(results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor));
-  const undecided = [...declarers].filter((seat) => {
-    const hero = sheets.get(seat);
-    if (seat === intent.actor || !hero || hero.hp <= 0 || hero.caido) return false;
-    const travel = plan.intents.filter((other) => other.actor === seat && other.kind === "travel");
-    const consent = travel.length
-      ? travel.some((other) => headingThere(other) && (!other.routeId || other.routeId === route.id))
-      : plan.heldDepartures?.some((other) => other.actor === seat && other.routeId === route.id);
-    return stays.has(seat) || !consent;
-  });
-  if (!undecided.length) return undefined;
-  if (undecided.some((actor) => stays.has(actor))) {
+  const present = new Set(presentHeroes(state, sessionId));
+  const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
+  const priorVetoes = new Set([
+    ...(plan.heldDepartures ?? []).flatMap(({ routeId, vetoIds }) => routeId === route.id ? vetoIds ?? [] : []),
+    ...(plan.stayVetoes ?? []).flatMap(({ actor, agreedRouteIds }) => agreedRouteIds.includes(route.id) ? [] : [actor]),
+  ]);
+  const vetoIds = [...new Set([...stays, ...priorVetoes])]
+    .filter((actor) => present.has(actor) && (sheets.get(actor)?.hp ?? 0) > 0
+      && (stays.includes(actor) || !plan.intents.some((other) => other.actor === actor && headingThere(other)
+        && !other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
+        && openTravelRoute(state, sessionId, other)?.id === route.id)));
+  if (vetoIds.length) {
     return {
       intentId: intent.id,
       kind: intent.kind,
       actor: intent.actor,
       status: "rejected",
       eventSeqs: [],
-      rejection: { code: "party_stayed", message: "El grupo se queda acá.", alternatives: [] },
+      rejection: {
+        code: "party_stayed", message: "El grupo se queda acá.", alternatives: [],
+        routeId: route.id, vetoIds,
+      },
       spentAction: false,
     };
   }
   const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
   const leader = sheets.get(intent.actor)?.name ?? intent.actor;
-  const plural = undecided.length > 1;
-  const otherWay = undecided.filter((seat) => plan.intents.some((other) => other.actor === seat && headingThere(other)));
-  const undecidedNames = listNames(undecided.map((id) => sheets.get(id)!.name));
+  const conflicts = [...new Set(plan.intents.flatMap((other) => {
+    if (other.kind !== "travel" || other.actor === intent.actor || !present.has(other.actor)
+      || (sheets.get(other.actor)?.hp ?? 0) <= 0
+      || other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
+      || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) return [];
+    const alternative = openTravelRoute(state, sessionId, other);
+    return alternative && alternative.id !== route.id ? [other.actor] : [];
+  }))];
+  if (!conflicts.length) return undefined;
+  const plural = conflicts.length > 1;
+  const conflictNames = conflicts.map((actor) => sheets.get(actor)!.name);
   return {
     intentId: intent.id,
     kind: intent.kind,
@@ -814,11 +807,8 @@ function partyDeparture(
     eventSeqs: [],
     rejection: {
       code: "party_split",
-      message: otherWay.length === undecided.length
-        ? `rumbo a ${sceneName}, pero ${undecidedNames} ${plural ? "eligen" : "elige"} otro camino`
-        : `rumbo a ${sceneName}, falta saber si ${undecidedNames} ${plural ? "van" : "va"} también`,
-      alternatives: [leader, ...otherWay.map((id) => sheets.get(id)!.name)].map((name) => `Ir con ${name} hacia ${sceneName}`),
-      waitingFor: undecided,
+      message: `rumbo a ${sceneName}, pero ${listNames(conflictNames)} ${plural ? "eligen" : "elige"} otro camino`,
+      alternatives: [`Ir con ${leader} hacia ${sceneName}`, ...conflictNames.map((name) => `Ir con ${name} hacia ${sceneName}`)],
     },
     spentAction: false,
   };
@@ -903,6 +893,19 @@ function adjudicateIntent(
             spentAction: false,
           },
         };
+      }
+
+      case "observe": {
+        const hero = sheets.get(intent.actor);
+        if (!scene || !hero || hero.hp <= 0 || hero.caido || !presentHeroes(state, sessionId).includes(intent.actor)) {
+          return { result: reject(intent, "invalid_actor", "El personaje no puede observar desde acá.", state, sessionId) };
+        }
+        const feature = intent.featureId && scene.features.get(intent.featureId);
+        const subject = feature ? ` hacia ${feature.name}` : " con atención";
+        return { result: {
+          intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+          summary: `${hero.name} mira${subject} desde donde está.`, spentAction: false,
+        } };
       }
 
       case "move_local": {
