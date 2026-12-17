@@ -1984,7 +1984,7 @@ function distinctFindings(beats: readonly OutcomeBeat[]): OutcomeBeat[] {
   }
   return beats.flatMap(({ finding, ...beat }, index) => {
     const required = quotes.get(beats[index]);
-    const original = beat.fact ? [required ? { ...beat, requiredText: required } : beat] : [];
+    const original = beat.fact || beat.gestureOnly ? [required ? { ...beat, requiredText: required } : beat] : [];
     if (!finding || emitted.has(finding)) return original;
     emitted.add(finding);
     return [...original, { ref: original.length ? `${beat.ref}:finding` : beat.ref,
