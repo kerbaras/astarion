@@ -375,6 +375,15 @@ test("planTurn catches an empty standalone observe search with one nudge and let
     delivered: [],
   });
   assert.ok(outcome.beats.some(({ fact }) => /ninguna puerta secreta/iu.test(fact)));
+  assert.equal(outcome.beats[0].localActions, undefined, "targetless observe must not attach localActions that strip fact from live narration");
+  let narratorPrompt = "";
+  await narrateSceneOutcome({
+    async generate(_system, messages) {
+      narratorPrompt = messages.map((m) => "text" in m ? m.text : "").join("\n");
+      return { text: JSON.stringify(goodDraft(outcome)) };
+    },
+  }, outcome, []);
+  assert.match(narratorPrompt, /ninguna puerta secreta/iu, "live narrator payload must include the ruled-out search finding");
 });
 
 test("standalone targetless observe still produces a narratable beat in executeTurnPlan and never leaks hidden features", (t) => {

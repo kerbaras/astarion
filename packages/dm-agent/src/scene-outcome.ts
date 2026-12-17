@@ -1704,7 +1704,7 @@ export function buildSceneOutcome(params: {
       }) });
     }
     if (beats.length === before && !suppressed && result.summary) {
-      const positioning = (result.kind === "move_local" || result.kind === "observe")
+      const positioning = (result.kind === "move_local" || (result.kind === "observe" && Boolean(intent?.featureId)))
         && result.status === "applied" && !result.eventSeqs.length
         && !intent?.dependsOn?.length && !intent?.fallbackFor && !result.combatConstraint
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
