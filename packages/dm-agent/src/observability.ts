@@ -140,15 +140,28 @@ export function observeTool<T>(call: ToolCall, run: () => T): T {
     kind: "tool", name: call.name, callId: call.id, start: Date.now(), end: 0, input: call.args,
   };
   active.trace.observations.push(tool);
-  try {
-    const result = run();
+  const settle = (result: unknown) => {
     tool.output = result;
     tool.failed = typeof result === "object" && result !== null && "ok" in result && result.ok === false;
-    return result;
-  } catch (error) {
-    tool.failed = true;
-    throw error;
-  } finally {
     tool.end = Date.now();
+  };
+  const fail = (error: unknown): never => {
+    tool.failed = true;
+    tool.end = Date.now();
+    throw error;
+  };
+  let result: T;
+  try {
+    result = run();
+  } catch (error) {
+    return fail(error);
   }
+  if (result instanceof Promise) {
+    return result.then((value: unknown) => {
+      settle(value);
+      return value;
+    }, fail) as T;
+  }
+  settle(result);
+  return result;
 }

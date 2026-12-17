@@ -1,5 +1,6 @@
 import {
-  consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcSchema, rulesetRefSchema, slotSchema, tableSchema,
+  TABLE_TRIGGERS, consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcSchema, rulesetRefSchema,
+  slotSchema, tableEffectSchema, tableSchema,
 } from "@astarion/package-schema";
 import { z } from "zod";
 import { checkOptionsSchema } from "./check-options.js";
@@ -176,6 +177,29 @@ const completeExplorationTurn = z.strictObject({
 });
 const setPressurePaused = z.strictObject({ paused: z.boolean() });
 const declineSpotlight = z.strictObject({ sceneId: idSchema, playerId: idSchema });
+const reason = z.string().trim().min(1).max(300);
+const changeLocationScene = z.strictObject({ locationId: idSchema, sceneId: idSchema, reason });
+export const locationSceneCauseSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("trigger"), triggerId: idSchema }),
+  z.strictObject({ kind: z.literal("proposal"), reason }),
+]);
+const moveEntity = z.strictObject({ entityId: idSchema, locationId: idSchema, reason });
+export const entityMoveCauseSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("table"), tableId: idSchema, rollSeq: z.int().positive() }),
+  z.strictObject({ kind: z.literal("proposal"), reason }),
+]);
+const rollSeq = z.int().positive();
+const rollKitTable = z.strictObject({
+  tableId: idSchema.optional(), occasion: z.literal("gather_rumors").optional(), actorId: idSchema.optional(), reason,
+});
+const revealTableResult = z.strictObject({ rollSeq });
+const applyInventedEffect = z.strictObject({ rollSeq, effect: tableEffectSchema });
+const endEffect = z.strictObject({ effectId: idSchema, reason });
+const passTime = z.strictObject({ minutes: z.int().positive().max(7 * 24 * 60), reason });
+export const tableRollCauseSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("request"), reason, occasion: z.literal("gather_rumors").optional() }),
+  z.strictObject({ kind: z.literal("trigger"), on: z.enum(TABLE_TRIGGERS), eventSeq: z.int().positive() }),
+]);
 export const directorCommandSchema = z.discriminatedUnion("type", [
   completeExplorationTurn.extend({ type: z.literal("complete_exploration_turn") }),
   setPressurePaused.extend({ type: z.literal("set_pressure_paused") }),
@@ -204,6 +228,13 @@ export const commandSchema = z.discriminatedUnion("type", [
   declareCheckHelp.extend({ type: z.literal("declare_check_help") }),
   resolveStakesCheck.extend({ type: z.literal("resolve_stakes_check") }),
   ...directorCommandSchema.options,
+  changeLocationScene.extend({ type: z.literal("change_location_scene") }),
+  moveEntity.extend({ type: z.literal("move_entity") }),
+  rollKitTable.extend({ type: z.literal("roll_kit_table") }),
+  revealTableResult.extend({ type: z.literal("reveal_table_result") }),
+  applyInventedEffect.extend({ type: z.literal("apply_invented_effect") }),
+  endEffect.extend({ type: z.literal("end_effect") }),
+  passTime.extend({ type: z.literal("pass_time") }),
   moveParty.extend({ type: z.literal("move_party") }),
   killNpc.extend({ type: z.literal("kill_npc") }),
   npcArrival.extend({ type: z.literal("bring_npc_to_party") }),
@@ -292,6 +323,42 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ ...envelope, type: z.literal("clock_advanced"), payload: advanceClock }),
 ]);
+const locationSceneChangedEvent = z.strictObject({
+  ...envelope, type: z.literal("location_scene_changed"),
+  payload: z.strictObject({
+    locationId: idSchema, fromSceneId: idSchema, toSceneId: idSchema, cause: locationSceneCauseSchema,
+  }),
+});
+const entityMovedEvent = z.strictObject({
+  ...envelope, type: z.literal("entity_moved"),
+  payload: z.strictObject({
+    entityId: idSchema, fromLocationId: idSchema, toLocationId: idSchema, cause: entityMoveCauseSchema,
+  }),
+});
+const tableEvents = [
+  z.strictObject({
+    ...envelope, type: z.literal("kit_table_rolled"),
+    payload: z.strictObject({
+      tableId: idSchema, face: z.int().positive(), entryIndex: z.int().nonnegative(), cause: tableRollCauseSchema,
+      actorId: idSchema.optional(),
+    }),
+  }),
+  z.strictObject({ ...envelope, type: z.literal("table_result_revealed"), payload: revealTableResult }),
+  z.strictObject({
+    ...envelope, type: z.literal("effect_applied"),
+    payload: z.strictObject({ rollSeq, source: z.enum(["table", "invention"]), effect: tableEffectSchema }),
+  }),
+  z.strictObject({
+    ...envelope, type: z.literal("effect_ended"),
+    payload: z.strictObject({
+      effectId: idSchema,
+      cause: z.discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("expired") }), z.strictObject({ kind: z.literal("proposal"), reason }),
+      ]),
+    }),
+  }),
+  z.strictObject({ ...envelope, type: z.literal("time_passed"), payload: passTime }),
+] as const;
 const checkHelpEvent = z.strictObject({ ...envelope, type: z.literal("check_help_declared"), payload: declareCheckHelp });
 const combatFledEvent = z.strictObject({ ...envelope, type: z.literal("combat_fled"),
   payload: resolveRule.extend({ action: z.literal("flee"), outcome: safeJson }) });
@@ -307,7 +374,8 @@ const directorEventSchema = z.discriminatedUnion("type", [
 ]);
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
-  checkHelpEvent, combatFledEvent, bossTacticUsed, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
+  checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent, ...tableEvents,
+  ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 export const worldGeneratedSchema = z.strictObject({
   ...envelope, type: z.literal("world_generated"),
@@ -318,13 +386,15 @@ export const worldGeneratedSchema = z.strictObject({
 });
 export const eventSchemaV3 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: generatedSnapshotSchema }),
-  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
+  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent, ...tableEvents, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
 export type SceneCommand = z.infer<typeof sceneCommandSchema>;
 export type NpcDialogueCommand = Extract<SceneCommand, { type: "npc_dialogue" }>;
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
+export type LocationSceneCause = z.infer<typeof locationSceneCauseSchema>;
+export type EntityMoveCause = z.infer<typeof entityMoveCauseSchema>;
 export type DirectorCommand = z.infer<typeof directorCommandSchema>;
 export type DirectorEvent = z.infer<typeof directorEventSchema>;
 export type EventV1 = z.infer<typeof eventSchemaV1>;

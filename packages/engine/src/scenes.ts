@@ -6,6 +6,10 @@ import type { SessionDirector } from "./director.js";
 import type { SceneEvent, EventV2, NpcDialogueCommand } from "./events.js";
 import { initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
+import { arrivalSceneId, createAtlas, sceneLocation } from "./locations.js";
+import type { Atlas } from "./locations.js";
+import { createTableBook } from "./tables.js";
+import type { TableBook } from "./tables.js";
 import { leaveCombat } from "./turns.js";
 
 type Kit = CampaignPackageV2["kit"];
@@ -50,6 +54,10 @@ export type SceneWorld = {
   checkHelp: Map<number, Extract<EventV2, { type: "check_help_declared" }> & { visitSeq: number; targetState: string }>;
   actions: Map<string, ActionState>;
   director: Map<string, SessionDirector>;
+  /** Locations, their current scenes, connections and scene triggers. */
+  atlas: Atlas;
+  /** Kit roll tables, their logged results, lasting effects and the game clock. */
+  tables: TableBook;
   objective?: Kit["objectives"][number];
 };
 
@@ -84,6 +92,8 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
     checkHelp: new Map(),
     actions: new Map(),
     director: new Map(),
+    atlas: createAtlas(topology),
+    tables: createTableBook(topology),
   };
 }
 
@@ -232,6 +242,21 @@ export function presentHeroes(state: Projection, sessionId: string): string[] {
   return [...state.party.keys()].filter((id) => !left?.has(id));
 }
 
+type PlaceContent = Pick<Scene, "description" | "mood" | "images">;
+
+/** The table-facing part of a place: GM notes and GM-only images never leave the engine through this view. */
+function publicPlace({ description, mood, images }: PlaceContent) {
+  return {
+    description, mood,
+    images: (images ?? []).filter(({ audience }) => audience === "players").map(({ id, src, caption }) => ({ id, src, caption })),
+  };
+}
+
+function publicLocation(world: SceneWorld, sceneId: string) {
+  const location = sceneLocation(world, sceneId);
+  return location && { id: location.definition.id, name: location.definition.name, ...publicPlace(location.definition) };
+}
+
 /** Engine-side scene view. Audience filtering and adjudication of each exit's method belong to callers. */
 export function projectScene(state: Projection, sessionId: string) {
   const world = state.sceneWorld;
@@ -243,6 +268,8 @@ export function projectScene(state: Projection, sessionId: string) {
     id: scene.definition.id, name: scene.definition.name, regionId: scene.definition.regionId,
     x: scene.definition.x, y: scene.definition.y, question: scene.definition.question,
     sensoryFrame: scene.definition.sensoryFrame, terminal: scene.definition.terminal ?? false,
+    ...publicPlace(scene.definition),
+    location: world.atlas.authored ? publicLocation(world, scene.definition.id) : undefined,
     features: scene.features,
     clocks: scene.clocks,
     consequences: scene.consequences,
@@ -431,7 +458,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         if (!route) throw new Error(`Route ${routeId} is not a reachable exit from ${sceneId}`);
         const blocker = routeBlocker(world, sessionId, route);
         if (blocker) throw new Error(`Route ${routeId} is not open: ${blocker}`);
-        destinationId = route.to;
+        destinationId = arrivalSceneId(world, route.to);
         for (const id of present) if (!travelers.has(id)) (session.leftBehind ??= new Map()).set(id, sceneId);
         for (const [id, at] of session.leftBehind ?? []) if (at === destinationId) session.leftBehind!.delete(id);
         if (!session.leftBehind?.size) delete session.leftBehind;
@@ -442,7 +469,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
           throw new Error(`Session must start at entry scene ${world.topology.entrySceneId}`);
         }
       } else if (routeId !== undefined) {
-        if (!reachableExits(world, visits, last.sceneId).some((route) => route.id === routeId && route.to === destinationId)) {
+        if (!reachableExits(world, visits, last.sceneId).some((route) => route.id === routeId && arrivalSceneId(world, route.to) === destinationId)) {
           throw new Error(`Route ${routeId} is not a reachable exit from ${last.sceneId} to ${destinationId}`);
         }
         if (!visits.some((visit) => visit.routeId === routeId)) {
@@ -451,6 +478,8 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         }
       } else if (last.sceneId !== sceneId || !last.exited) {
         throw new Error("Scene entry requires a reachable exit or re-entry into the last exited scene");
+      } else if (arrivalSceneId(world, sceneId) !== sceneId) {
+        throw new Error(`Scene ${sceneId} is no longer what is happening at its location`);
       }
       if (last && !last.exited) last.exited = provenance;
       visits.push({ sceneId: destinationId, ...(routeId !== undefined && { routeId }), entered: provenance });

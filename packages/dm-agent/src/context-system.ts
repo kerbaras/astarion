@@ -4,11 +4,16 @@ import { buildNarrationContext, compactScene, safeSummary } from "./narration-co
 import type { NarrationContext, NarrationTranscript, SceneCompaction } from "./narration-context.js";
 import type { SceneOutcome } from "./scene-outcome.js";
 import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { gmNotesLookupTool } from "./world-lore.js";
 import type { PlanContext, TurnPlan } from "./turn-plan.js";
 
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
 export type { NarrationContext, NarrationTranscript, SceneCompaction };
 export { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
+export { withCartographer } from "./cartographer.js";
+export type { CartographerAlert, EntitySighting, MapLeg, MapRoute, RoutePlan } from "./cartographer.js";
+export { withRulekeeper } from "./rulekeeper.js";
+export type { RuleEntry, RuleEntryKind, RulekeeperRuling } from "./rulekeeper.js";
 export type {
   CueSheet,
   FrustrationLevel,
@@ -299,8 +304,9 @@ export function createDefaultContextSystem(init: DmContextSystemInit): DmContext
   return {
     id: "default",
 
-    buildBrainContext(): ContextBundle {
-      return {};
+    buildBrainContext({ state, sessionId }): ContextBundle {
+      const lookup = state ? gmNotesLookupTool(state, sessionId) : undefined;
+      return lookup ? { tools: [lookup], maxToolRounds: 2 } : {};
     },
 
     buildNarratorContext({ sessionId, state, transcript, knowledge }): NarratorContextResult {

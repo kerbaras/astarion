@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { D20_SKILLS, D20_STATS } from "./d20-checks.js";
+import { kitConnectionSchema, kitEntitySchema, kitLocationSchema, placeContentShape, sceneTriggerSchema } from "./locations.js";
 import { idSchema, rulesetRefSchema, text } from "./primitives.js";
+import { kitTableSchema } from "./tables.js";
 
 const identified = { id: idSchema };
 const named = { ...identified, name: text };
@@ -39,6 +41,8 @@ export type StakesCheckDefinition = z.infer<typeof stakesCheck>;
 const sceneSchema = z.strictObject({
   ...named, regionId: idSchema, x: z.number(), y: z.number(), question: text, sensoryFrame: text.optional(),
   terminal: z.boolean().optional(), npcIds: ids, features: z.array(featureSchema),
+  locationId: idSchema.optional(),
+  ...placeContentShape,
   resolutionRouteId: idSchema.optional(),
   clocks: z.array(z.strictObject({
     ...named, segments: z.int().positive(), signal: text, onFillComplicationId: idSchema,
@@ -68,6 +72,11 @@ const routeSchema = z.discriminatedUnion("method", [
 export const kitTopologySchema = z.strictObject({
   ...identified, entrySceneId: idSchema, scenes: z.array(sceneSchema).min(1), routes: z.array(routeSchema),
   openEnded: z.literal(true).optional(),
+  locations: z.array(kitLocationSchema).optional(),
+  connections: z.array(kitConnectionSchema).optional(),
+  sceneTriggers: z.array(sceneTriggerSchema).optional(),
+  entities: z.array(kitEntitySchema).optional(),
+  tables: z.array(kitTableSchema).optional(),
   jobRewards: z.array(z.strictObject({
     ...identified, routeIds: ids.min(1), npcId: idSchema, amount: z.int().positive(), proof: text,
   })).optional(),

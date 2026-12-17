@@ -7,6 +7,20 @@ export { idSchema, rulesetRefSchema } from "./primitives.js";
 export { D20_SKILLS, D20_STATS } from "./d20-checks.js";
 export { campaignPackageV2Schema, kitTopologySchema } from "./kit.js";
 export type { CampaignPackageV2, StakesCheckDefinition } from "./kit.js";
+export {
+  CONNECTION_KINDS, MEDIA_AUDIENCES, kitConnectionSchema, kitEntitySchema, kitLocationSchema, locationGraph, placeImageSchema,
+  sceneConditionSchema, sceneTriggerSchema,
+} from "./locations.js";
+export type {
+  ConnectionKind, KitConnection, KitEntity, KitLocation, LocationGraph, MediaAudience, PlaceImage, SceneCondition, SceneTrigger,
+} from "./locations.js";
+export {
+  EFFECT_TARGETS, TABLE_TRIGGERS, kitTableSchema, tableEffectSchema, tableEntryAt, tableEntrySchema, tableScopeSchema,
+  tableShapeIssues, tableTriggerSchema,
+} from "./tables.js";
+export type {
+  EffectTarget, KitTable, TableEffect, TableEntry, TableScope, TableTrigger, TableTriggerKind,
+} from "./tables.js";
 const named = { id: idSchema, name: text };
 const assetPath = z.string().regex(/^[\w.-]+(?:\/[\w.-]+)*$/)
   .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".."));

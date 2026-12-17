@@ -7,11 +7,16 @@ import { eventSchemaV1, eventSchemaV2, eventSchemaV3 } from "./events.js";
 import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
 import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
 import { CURRENT_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, verifyPackagePin } from "./package-pin.js";
+import { applyEntityMove, applyLocationSceneChange } from "./locations.js";
 import { applyEventV1, initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
 import type { Ruleset } from "./ruleset.js";
 import { d20Ruleset } from "./rulesets/d20/index.js";
 import { applySceneEvent, initialStateV2 } from "./scenes.js";
+import {
+  acceptTableMove, applyEffect, applyEffectEnd, applyTableReveal, applyTableRoll, applyTimePassed, guardOwedTableWork,
+  oweTriggeredRolls, partyPlace,
+} from "./tables.js";
 import { applyStakesOutcome, authorizeStakesRoll, declareCheckHelp, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 import { applyGeneratedWorld } from "./world-generation.js";
 
@@ -24,7 +29,17 @@ type CanonReducer = {
 
 const rulesets = new Map([["astarion-d20@0.3.0", d20Ruleset]]);
 
-function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted | WorldGenerated>, ruleset?: Ruleset) {
+type KitEvent = Exclude<CanonEvent, RunStarted | WorldGenerated>;
+
+/** Applies a kit event, then owes the table rolls it triggers; until those are committed nothing else may be. */
+function applyKitEvent(state: Projection, event: KitEvent, ruleset?: Ruleset) {
+  guardOwedTableWork(state, event);
+  const locationBefore = partyPlace(state, event.sessionId).locationId;
+  applyKitEventOnly(state, event, ruleset);
+  oweTriggeredRolls(state, event, locationBefore);
+}
+
+function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset) {
   switch (event.type) {
     case "scene_entered":
     case "scene_exited":
@@ -39,6 +54,21 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
       return applySceneEvent(state, event);
     case "boss_tactic_used":
       return applyBossTactic(state, event);
+    case "location_scene_changed":
+      return applyLocationSceneChange(state, event);
+    case "entity_moved":
+      acceptTableMove(state, event);
+      return applyEntityMove(state, event);
+    case "kit_table_rolled":
+      return applyTableRoll(state, event);
+    case "table_result_revealed":
+      return applyTableReveal(state, event);
+    case "effect_applied":
+      return applyEffect(state, event);
+    case "effect_ended":
+      return applyEffectEnd(state, event);
+    case "time_passed":
+      return applyTimePassed(state, event);
     case "exploration_turn_completed":
     case "pressure_pause_set":
     case "spotlight_declined":

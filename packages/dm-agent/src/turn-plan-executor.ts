@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -17,13 +17,14 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
+import { citesPublicRules } from "./rules-manual.js";
 import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef, safeTargetlessObservation } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
 import { authoredHandoff, declarationContains, departureLast, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
-  IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
+  IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
 
 export type PlanExecutionResult = {
@@ -37,7 +38,15 @@ export type PlanExecutionResult = {
   directorSeqs?: number[];
   /** Opening actions still waiting for their hero's first combat turn, to carry into the next plan; absent until the plan finishes. */
   heldDeclarations?: HeldDeclaration[];
+  /** Brain-proposed off-screen scene switches the engine refused, with its reason. */
+  sceneChangeRejections?: SceneChangeRejection[];
+  /** Table rolls, reveals, inventions, effect ends or time the engine refused, with its reason. */
+  tableRejections?: TableActionRejection[];
 };
+
+export type TableActionRejection = { action: keyof TableActions; reason: string };
+
+export type SceneChangeRejection = { locationId: string; sceneId: string; reason: string };
 
 /** A hostile action declared before its hero's first turn, resolved when that turn comes in round 1 of the same fight. */
 export type HeldDeclaration = { turn: number; combatSeq: number; intent: TurnPlanIntent };
@@ -519,6 +528,8 @@ export function executeTurnPlan(
   const results: IntentResult[] = [...(options.existingResults ?? [])];
   const resultsById = new Map<string, IntentResult>(results.map((r) => [r.intentId, r]));
   const committedSeqs: number[] = [];
+  const sceneChangeRejections: SceneChangeRejection[] = [];
+  const tableRejections: TableActionRejection[] = [];
 
   if (plan.clarification && plan.intents.length === 0) {
     return { plan, results, committedSeqs };
@@ -540,7 +551,9 @@ export function executeTurnPlan(
     };
     const ctx: EventContext = actorOverride ? { ...context, actor: actorOverride } : context;
     const event = store.record(command, ctx, d20Ruleset, identity);
-    if (!committedSeqs.includes(event.seq)) committedSeqs.push(event.seq);
+    for (const { seq } of [event, ...engineFollowUps(store.read(), event.seq)]) {
+      if (!committedSeqs.includes(seq)) committedSeqs.push(seq);
+    }
     return event;
   }, { previous: (intentId: string, subKey: string) => store.committedCommand?.(context.sessionId, commandId(intentId, subKey)) });
 
@@ -664,6 +677,41 @@ export function executeTurnPlan(
   }
 
   const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
+
+  for (const [index, { locationId, sceneId, reason }] of (plan.sceneChanges ?? []).entries()) {
+    try {
+      recordIdempotent({ type: "change_location_scene", locationId, sceneId, reason }, `scene-change:${index}`, "commit");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      sceneChangeRejections.push({ locationId, sceneId, reason: error.message });
+    }
+  }
+
+  const tableAction = (action: keyof TableActions, command: Command, key: string) => {
+    try {
+      return recordIdempotent(command, `table:${key}`, "commit");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      tableRejections.push({ action, reason: error.message });
+      return undefined;
+    }
+  };
+  const { rolls = [], reveals = [], inventions = [], endEffects = [], passTime } = plan.tableActions ?? {};
+  if (passTime) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+  for (const [index, { tableId, rumors, actorId, reveal, reason }] of rolls.entries()) {
+    const rolled = tableAction("rolls", { type: "roll_kit_table", reason, ...(tableId && { tableId }),
+      ...(rumors && { occasion: "gather_rumors" }), ...(actorId && { actorId }) }, `roll:${index}`);
+    if (rolled && reveal) tableAction("reveals", { type: "reveal_table_result", rollSeq: rolled.seq }, `roll:${index}:reveal`);
+  }
+  for (const [index, { rollSeq }] of reveals.entries()) {
+    tableAction("reveals", { type: "reveal_table_result", rollSeq }, `reveal:${index}`);
+  }
+  for (const [index, { rollSeq, effect }] of inventions.entries()) {
+    tableAction("inventions", { type: "apply_invented_effect", rollSeq, effect }, `invention:${index}`);
+  }
+  for (const [index, { effectId, reason }] of endEffects.entries()) {
+    tableAction("endEffects", { type: "end_effect", effectId, reason }, `end-effect:${index}`);
+  }
 
   // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
   const submittingSeats = new Set(plan.inputs.map(({ seat }) => seat));
@@ -952,7 +1000,19 @@ export function executeTurnPlan(
       : "no hizo la maniobra pendiente antes de ceder la iniciativa";
     results.push({ ...reject(intent, "invalid_timing", obstacle, state, context.sessionId, obstacle), heldIntent: intent });
   }
-  return { plan, results, committedSeqs, combatSeqs, heldDeclarations };
+  return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
+    ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(tableRejections.length && { tableRejections }) };
+}
+
+/** Scene switches the engine committed on its own right after the event at `seq`, through kit triggers. */
+/** What the engine committed right after an event on its own: triggered scene switches, table rolls and their effects. */
+function engineFollowUps(events: readonly CanonEvent[], seq: number): CanonEvent[] {
+  const after: CanonEvent[] = [];
+  for (const event of events.filter((entry) => entry.seq > seq)) {
+    if (event.actor !== ENGINE_ACTOR || event.seq !== seq + after.length + 1) break;
+    after.push(event);
+  }
+  return after;
 }
 
 function fallbackActivated(rule: NonNullable<TurnPlanIntent["fallbackFor"]>, primary: IntentResult | undefined) {
@@ -1149,8 +1209,11 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_actor", "No se encontró la ficha del personaje.", state, sessionId) };
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== hero.id).map(({ name }) => name);
-        const { sheet: own, rules, answersQuestion } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
-        const fresh = [...own, ...rules].map((line) => [`${hero.id}:${line}`, line])
+        const { sheet: own, rules, answersQuestion: answeredBySheet } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
+        const ruleAnswer = (!rules.length || !answeredBySheet) && intent.ruleAnswer && citesPublicRules(intent.ruleAnswer.citations)
+          ? intent.ruleAnswer.text : undefined;
+        const answersQuestion = answeredBySheet || ruleAnswer !== undefined;
+        const fresh = [...own, ...rules, ...ruleAnswer ? [ruleAnswer] : []].map((line) => [`${hero.id}:${line}`, line])
           .filter(([key]) => !answeredQueries.has(key));
         fresh.forEach(([key]) => answeredQueries.add(key));
         const queryAnswer = fresh.map(([, line]) => line).join(" ") || undefined;
