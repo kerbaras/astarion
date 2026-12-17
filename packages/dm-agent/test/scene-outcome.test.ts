@@ -23,7 +23,7 @@ import { tableKnowledge } from "../src/table-knowledge.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, publicCombatLabel, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
-import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import { terminalRewardCommands } from "../src/terminal-reward.js";
 
 for (const reasons of [undefined, {}, { grounding: "Un resultado inventado.", extra: "Comentario extra." }]) {
@@ -5190,6 +5190,95 @@ test("an independent crossing does not fulfill or inherit another traveler's per
   ]);
   assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.status, "applied");
   assert.equal(execution.results.find(({ intentId }) => intentId === "wait")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("an applied scene question is committed departure evidence without a canonical event", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué se ve al otro lado?" },
+    { id: "go", kind: "travel", actor: "ana", span: "Después de saberlo, cruzo.", routeId: "walk",
+      dependsOn: ["ask"], departureCondition: [{ kind: "act_completed", intentId: "ask" }] },
+  ]);
+  const question = execution.results.find(({ intentId }) => intentId === "ask");
+  assert.equal(question?.status, "applied");
+  assert.deepEqual(question.eventSeqs, []);
+  assert.ok(question.questionSequence);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("a later eventless answer wakes the pending crossing only for its own question", (t) => {
+  const { store, ctx } = setup(t);
+  const ask: TurnPlanIntent = { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué se ve al otro lado?" };
+  const original = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol.", featureId: "lantern", transitionId: "missing" },
+    { ...ask, dependsOn: ["light"] },
+    { id: "go", kind: "travel", actor: "ana", span: "Después de saberlo, cruzo.", routeId: "walk", dependsOn: ["ask"] },
+  ]).execution;
+  assert.notEqual(original.results.find(({ intentId }) => intentId === "ask")?.status, "applied");
+  const unrelated = play(store, ctx, 2, [{ ...ask, span: "¿Cómo está el farol?" }]).execution;
+  const answer = play(store, ctx, 3, [ask]).execution;
+  const departures = (entries: PlanExecutionResult[], turn: number) => {
+    const state = store.project();
+    return completedConditionalDepartures(state, store.read(), ctx.sessionId, entries, { seq: state.seq, turn });
+  };
+  assert.deepEqual(departures([original, unrelated], 2), []);
+  assert.deepEqual(departures([original, unrelated, answer], 3).map(({ routeId }) => routeId), ["walk"]);
+  assert.deepEqual(departures([original, unrelated, answer], 4), []);
+});
+
+test("a pending shared crossing does not wait for its own follower links after a handoff", async (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+    releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => {
+      const base = { actor: seat, span: text };
+      if (text === "Pasame la carta.") return { ...base, id: "transfer", kind: "handoff", clueId: "latch",
+        fromId: "herbalist", targetId: seat };
+      if (text === "Con la carta, cruzamos juntos.") return { ...base, id: "lead", kind: "travel", routeId: "walk",
+        sharedDeparture: true, departureCondition: [{ kind: "item_received", clueId: "latch" }] };
+      return { ...base, id: "follow", kind: "travel", routeId: "walk", sharedDeparture: true, dependsOn: ["lead"] };
+    }),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, "Con la carta, cruzamos juntos.", "lead");
+  table.submit(bea, "Te sigo.", "follow");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.state().sceneId, "yard");
+  table.submit(ana, "Pasame la carta.", "transfer");
+  table.ready(bea, "pass");
+  await table.until(({ turn, phase }) => turn >= 3 && phase === "waiting");
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some(({ type }) => type === "clue_handed_off"));
+    await table.until(({ sceneId }) => sceneId === "inside");
+    assert.equal(canon.read().filter(({ type }) => type === "scene_traveled").length, 1);
+  } finally {
+    canon.close();
+  }
+});
+
+test("a named prerequisite replaces the same traveler's earlier unnamed act", (t) => {
+  const { store, ctx } = setup(t);
+  const original = play(store, ctx, 1, [
+    { id: "wait", kind: "travel", actor: "ana", span: "Cruzo después de hacer una cosa.", routeId: "walk",
+      departureCondition: [{ kind: "act_completed" }] },
+  ]).execution;
+  const pendingDepartures = [{ plan: original.plan, results: original.results }];
+  const retry = executeTurnPlan(plan(store, 2, [
+    { id: "retry", kind: "travel", actor: "ana", span: "Cruzo ahora.", routeId: "walk" },
+  ]), store, ctx, { manualRolls: false, pendingDepartures });
+  assert.equal(retry.results[0].rejection?.code, "dependency_not_met");
+  const clarified = executeTurnPlan(plan(store, 3, [
+    { id: "bye", kind: "talk", actor: "ana", span: "Hasta luego, Ilse.", npcId: "herbalist", dialogueKind: "farewell" },
+    { id: "go", kind: "travel", actor: "ana", span: "Me refería a despedirme y después cruzar.", routeId: "walk",
+      departureCondition: [{ kind: "act_completed", intentId: "bye" }], dependsOn: ["bye"] },
+  ]), store, ctx, { manualRolls: false, pendingDepartures });
+  assert.equal(clarified.results.find(({ intentId }) => intentId === "bye")?.status, "applied");
+  assert.equal(clarified.results.find(({ intentId }) => intentId === "go")?.status, "applied");
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
 });
 

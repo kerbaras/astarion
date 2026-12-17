@@ -288,15 +288,22 @@ function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
   }
 }
 
-function departureEvidence(intent: TurnPlanIntent, state: Projection, sessionId: string,
-  linked: (id: string | undefined) => readonly CanonEvent[]): number[] | undefined {
-  const requirements = intent.departureCondition;
-  if (!requirements) return [];
-  if (!Array.isArray(requirements) || !requirements.length) return;
+type DepartureCondition = NonNullable<TurnPlanIntent["departureCondition"]>[number];
+type DepartureEvidence = { seqs: number[]; questionTurns: number[] };
+type LinkedEvidence = { events: CanonEvent[]; questionTurns: number[] };
+
+function conditionEvidence(requirement: DepartureCondition, state: Projection, sessionId: string,
+  linked: (id: string) => LinkedEvidence): DepartureEvidence | undefined {
+  if (requirement.kind === "act_completed") {
+    if (!requirement.intentId) return;
+    const { events, questionTurns } = linked(requirement.intentId);
+    const seqs = events.filter((event) => recordsCompletedAct(event)).map(({ seq }) => seq);
+    return seqs.length || questionTurns.length ? { seqs, questionTurns } : undefined;
+  }
   const world = state.sceneWorld;
   const visit = world?.visits.get(sessionId)?.at(-1);
   const heroes = new Set(presentHeroes(state, sessionId));
-  const evidence = requirements.map((requirement) => {
+  const seq = (() => {
     switch (requirement.kind) {
       case "item_received": {
         if ("clueId" in requirement) {
@@ -319,14 +326,11 @@ function departureEvidence(intent: TurnPlanIntent, state: Projection, sessionId:
         const feature = visit && world?.scenes.get(visit.sceneId)?.features.get(requirement.featureId);
         const change = feature?.changedBy;
         return feature?.state === requirement.state && change?.sessionId === sessionId
-          && (!requirement.intentId || linked(requirement.intentId).some(({ seq }) => seq === change.seq)) ? change.seq : undefined;
-      }
-      case "act_completed": {
-        return linked(requirement.intentId).filter((event) => recordsCompletedAct(event)).at(-1)?.seq;
+          && (!requirement.intentId || linked(requirement.intentId).events.some(({ seq }) => seq === change.seq)) ? change.seq : undefined;
       }
     }
-  });
-  return evidence.every((seq) => seq !== undefined) ? evidence : undefined;
+  })();
+  return seq === undefined ? undefined : { seqs: [seq], questionTurns: [] };
 }
 
 function departureTravelers(state: Projection, sessionId: string, { plan, results }: DeparturePlan) {
@@ -337,12 +341,11 @@ function departureTravelers(state: Projection, sessionId: string, { plan, result
     && (!intent.fallbackFor || fallbackActivated(intent.fallbackFor, results.find(({ intentId }) => intentId === intent.fallbackFor?.intentId))));
 }
 
-function prerequisiteAction({ id: _id, span: _span, dependsOn: _dependsOn, fallbackFor: _fallbackFor, ...action }: TurnPlanIntent) {
-  return action;
+function prerequisiteAction({ id: _id, span, dependsOn: _dependsOn, fallbackFor: _fallbackFor, ...action }: TurnPlanIntent) {
+  return action.kind === "scene_question" ? { ...action, span } : action;
 }
 
-function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly DeparturePlan[], state: Projection,
-  sessionId: string, events: readonly CanonEvent[], activePlan?: TurnPlan): number[] | undefined {
+function crossingTravelers(intent: TurnPlanIntent, plans: readonly DeparturePlan[], state: Projection, sessionId: string) {
   const destination = travelDestination(state, intent);
   const route = intent.routeId ?? openTravelRoute(state, sessionId, intent)?.id;
   const travelers = plans.map((plan) => departureTravelers(state, sessionId, plan).filter((traveler) => {
@@ -352,57 +355,84 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
   const sharedActors = new Set(travelers.flatMap((entries) => entries.filter(({ sharedDeparture }) => sharedDeparture)
     .map(({ actor }) => actor)));
   const shared = intent.sharedDeparture || sharedActors.has(intent.actor);
+  return travelers.map((entries) => entries.filter(({ actor }) => actor === intent.actor || (shared && sharedActors.has(actor))));
+}
+
+function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readonly CanonEvent[], sessionId: string) {
   const canon = new Map(events.filter((event) => event.sessionId === sessionId).map((event) => [event.seq, event]));
-  const evidenceByPlan = plans.map(() => new Map<string, CanonEvent[]>());
-  const completed = (action: TurnPlanIntent, index: number): CanonEvent[] => {
-    const { results } = plans[index];
+  const missing: LinkedEvidence = { events: [], questionTurns: [] };
+  const cacheByPlan = plans.map(() => new Map<string, LinkedEvidence>());
+  const hasProof = ({ events, questionTurns }: LinkedEvidence) => events.length > 0 || questionTurns.length > 0;
+  const completed = (action: TurnPlanIntent, index: number): LinkedEvidence => {
+    const { plan, results } = plans[index];
     const result = results.find(({ intentId }) => intentId === action.id);
     if (result?.status !== "applied" || result.deferredAttack
-      || action.dependsOn?.some((id) => !linked(id, index).length)) return [];
-    return [...new Set([...result.eventSeqs, result.repeatOf])].flatMap((seq) => {
+      || action.dependsOn?.some((id) => !hasProof(linked(id, index)))) return missing;
+    const events = [...new Set([...result.eventSeqs, result.repeatOf])].flatMap((seq) => {
       const event = seq === undefined ? undefined : canon.get(seq);
       return event && recordsCompletedAct(event, false) ? [event] : [];
     });
+    const questionTurns = action.kind === "scene_question" && result.questionSequence !== undefined ? [plan.turn] : [];
+    return { events, questionTurns };
   };
-  const linked = (id: string | undefined, index: number): CanonEvent[] => {
-    if (!id) return [];
-    const cache = evidenceByPlan[index];
+  const linked = (id: string, index: number): LinkedEvidence => {
+    const cache = cacheByPlan[index];
     const cached = cache.get(id);
     if (cached) return cached;
-    cache.set(id, []);
+    cache.set(id, missing);
     const original = plans[index].plan.intents.find((action) => action.id === id);
-    if (!original) return [];
-    const records = [
-      ...completed(original, index),
+    if (!original) return missing;
+    const proofs = [
+      completed(original, index),
       ...plans.slice(index + 1).flatMap(({ plan }, offset) => plan.intents
         .filter((retry) => isDeepStrictEqual(prerequisiteAction(original), prerequisiteAction(retry)))
-        .flatMap((retry) => completed(retry, index + 1 + offset))),
+        .map((retry) => completed(retry, index + 1 + offset))),
     ];
-    cache.set(id, records);
-    return records;
+    const proof = { events: proofs.flatMap(({ events }) => events), questionTurns: proofs.flatMap(({ questionTurns }) => questionTurns) };
+    cache.set(id, proof);
+    return proof;
   };
-  const evidence: number[] = [];
-  for (const [index, plan] of plans.entries()) {
+  return linked;
+}
+
+function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly DeparturePlan[], state: Projection,
+  sessionId: string, events: readonly CanonEvent[]): DepartureEvidence | undefined {
+  const travelers = crossingTravelers(intent, plans, state, sessionId);
+  const linked = linkedDepartureEvidence(plans, events, sessionId);
+  const clarified = new Set<string>();
+  const evidence: DepartureEvidence = { seqs: [], questionTurns: [] };
+  for (let index = plans.length - 1; index >= 0; index--) {
+    const crossingIds = new Set(travelers[index].map(({ id }) => id));
+    const resolve = (id: string) => linked(id, index);
     for (const traveler of travelers[index]) {
-      if (traveler.actor !== intent.actor && (!shared || !sharedActors.has(traveler.actor))) continue;
-      const resolve = (id: string | undefined) => linked(id, index);
+      if (traveler.departureCondition && (!Array.isArray(traveler.departureCondition) || !traveler.departureCondition.length)) return;
       for (const id of traveler.dependsOn ?? []) {
-        // A follower can link to the very crossing we're deciding, not to a separate prior act.
-        if (plan.plan === activePlan && id === intent.id && !plan.results.some(({ intentId }) => intentId === id)) continue;
-        const records = resolve(id);
-        if (!records.length) return;
-        evidence.push(...records.map(({ seq }) => seq));
+        if (crossingIds.has(id)) continue;
+        const { events, questionTurns } = resolve(id);
+        if (!events.length && !questionTurns.length) return;
+        evidence.seqs.push(...events.map(({ seq }) => seq));
+        evidence.questionTurns.push(...questionTurns);
       }
-      const requirements = departureEvidence(traveler, state, sessionId, resolve);
-      if (!requirements) return;
-      evidence.push(...requirements);
+      for (const condition of traveler.departureCondition ?? []) {
+        if (condition.kind === "act_completed" && (condition.intentId
+          ? crossingIds.has(condition.intentId)
+          : clarified.has(traveler.actor))) continue;
+        const proof = conditionEvidence(condition, state, sessionId, resolve);
+        if (!proof) return;
+        evidence.seqs.push(...proof.seqs);
+        evidence.questionTurns.push(...proof.questionTurns);
+      }
+    }
+    for (const traveler of travelers[index]) {
+      if (traveler.departureCondition?.some((condition) => condition.kind === "act_completed"
+        && condition.intentId && !crossingIds.has(condition.intentId))) clarified.add(traveler.actor);
     }
   }
   return evidence;
 }
 
 export function completedConditionalDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
-  plans: readonly DeparturePlan[], afterSeq = 0): TurnPlanIntent[] {
+  plans: readonly DeparturePlan[], since?: { seq: number; turn: number }): TurnPlanIntent[] {
   const session = state.sessions.get(sessionId);
   if (!session || session.combat) return [];
   const chosen = new Map<string, TurnPlanIntent>();
@@ -411,7 +441,8 @@ export function completedConditionalDepartures(state: Projection, events: readon
     if (chosen.has(actor) || !(intent.departureCondition || intent.dependsOn?.length)) continue;
     const route = openTravelRoute(state, sessionId, intent);
     const evidence = partyDepartureEvidence(intent, plans, state, sessionId, events);
-    if (!route || !evidence?.some((seq) => seq > afterSeq)) continue;
+    if (!route || !evidence || !(evidence.seqs.some((seq) => seq > (since?.seq ?? 0))
+      || (since ? evidence.questionTurns.includes(since.turn) : evidence.questionTurns.length > 0))) continue;
     chosen.set(actor, { ...intent, id: `handoff-travel_${actor}`, dependsOn: undefined, fallbackFor: undefined,
       departureCondition: undefined,
       routeId: route.id, destinationId: route.to });
@@ -980,7 +1011,7 @@ function partyDeparture(
   const arrival = state.sceneWorld?.visits.get(sessionId)?.at(-1);
   const joined = departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId);
   const before = joined ? replay(events.filter(({ seq }) => seq < arrival.entered.seq), d20Ruleset) : state;
-  if (!partyDepartureEvidence(intent, [...pending, { plan, results }], before, sessionId, events, plan)) {
+  if (!partyDepartureEvidence(intent, [...pending, { plan, results }], before, sessionId, events)) {
     const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
   }

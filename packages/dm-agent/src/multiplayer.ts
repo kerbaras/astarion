@@ -1189,7 +1189,7 @@ export class MultiplayerGame {
     if (this.#runtimeVersion === 2) this.#scheduleCompaction(state);
     if (this.finished && !this.#compactionWork) this.#release();
     if (!this.#closing && this.#phase === "waiting"
-      && this.#readyConditionalDeparture(events, state, true, journal.startSeq)) this.#resolve();
+      && this.#readyConditionalDeparture(events, state, true, { seq: journal.startSeq, turn: journal.turn })) this.#resolve();
   }
 
   #backupRound(turn: number) {
@@ -1602,9 +1602,9 @@ export class MultiplayerGame {
     return plans.reverse();
   }
 
-  #readyConditionalDeparture(events = this.#store.read(), state = replay(events), automatic = false, afterSeq = 0,
+  #readyConditionalDeparture(events = this.#store.read(), state = replay(events), automatic = false, since?: { seq: number; turn: number },
     plans = this.#pendingDeparturePlans(events, state)) {
-    let departures = completedConditionalDepartures(state, events, this.id, plans, afterSeq);
+    let departures = completedConditionalDepartures(state, events, this.id, plans, since);
     if (automatic && departures.length) {
       const { heldDepartures, stayVetoes } = this.#departureContext(state);
       departures = departures.filter(({ routeId }) => !heldDepartures.some((held) => held.routeId === routeId && held.vetoIds?.length)
@@ -1630,7 +1630,7 @@ export class MultiplayerGame {
         const events = this.#store.read();
         const state = replay(events);
         const pendingDepartures = this.#pendingDeparturePlans(events, state);
-        const standing = this.#readyConditionalDeparture(events, state, false, 0, pendingDepartures);
+        const standing = this.#readyConditionalDeparture(events, state, false, undefined, pendingDepartures);
         if (standing && !plan.intents.some(({ kind }) => kind === "stay")) {
           const carry = standing.departures.filter(({ actor }) => !plan.inputs.some(({ seat }) => seat === actor));
           if (carry.length) {
