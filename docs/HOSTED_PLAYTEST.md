@@ -22,3 +22,11 @@ The spend cap uses estimated standard-rate OpenAI token prices and reserves for 
 2. In the **same** `--data-dir`, replace only `game_<id>.sqlite` with the selected backup under that exact original name. Ensure the stopped database has no stale `-wal` or `-shm` sidecars at that name before starting the host. Do not rewind `.model-spend.sqlite` or `.seat-revocations.sqlite`. The seat ledger keeps rotations made through recovery: an old bearer token and a used recovery link stay invalid after restore. This does not revoke the permanent seat invitation.
 3. Restart with the same game password, data directory, and model settings. Replace `--seats 4` with `--resume-game game_<id>` to print the existing room link without opening a new lobby. Use a new audit path and checkpoint directory to keep the old branch intact.
 4. Have players reload their links. An expired combat deadline in a restored, completed round gets a fresh turn window. Confirm the restored turn before letting players act again.
+
+## Replay held replies across beats
+
+From the repository root, run the offline, original-content replay. It prints each of the eleven debts with its held beat and the later beat that published its answer.
+
+```sh
+pnpm build && node --test --test-name-pattern='sanitized T29/T31/T44' packages/dm-agent/dist/test/turn-plan.test.js
+```

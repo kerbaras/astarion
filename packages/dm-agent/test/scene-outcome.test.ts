@@ -3171,11 +3171,14 @@ test("a numbered clarification reply uses that player's previous options after a
   ];
   type Input = { seat: string; text: string; clarification?: Record<string, unknown> };
   const contexts: Input[][] = [];
+  const debts: (BeatContext["owedReplies"])[] = [];
   const model: DmModel = {
     async generate(_system, messages, tools): Promise<Reply> {
       if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
-      const inputs = JSON.parse((messages[0] as { text: string }).text).inputs as Input[];
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      const inputs = payload.inputs as Input[];
       contexts.push(inputs);
+      debts.push(payload.owedReplies);
       const plan = contexts.length === 1
         ? { intents: [], clarification: { seat: "hero_1", question, options } }
         : { intents: inputs.flatMap(({ seat, clarification }) => clarification?.selectedReading === "A Ilse" ? [
@@ -3222,10 +3225,13 @@ test("a numbered clarification reply uses that player's previous options after a
   game.message(bea.token, { kind: "ready", turn: 3, inputId: "pass-3" });
   await untilTurn(4);
   assert.deepEqual(contexts[2], [{ id: "m4", seat: "hero_1", text: "1" }]);
+  assert.deepEqual(debts[1]?.map(({ span }) => span), [originalText]);
+  assert.equal(debts[2], undefined, "the published answer pays the original, not just the selection");
 });
 
 type BeatContext = {
   inputs: { id: string; seat: string; text: string; carriedOver?: boolean; clarification?: { originalText: string; selectedReading?: string } }[];
+  owedReplies?: { id: string; span: string }[];
   mustAdvance: boolean;
 };
 
@@ -3284,6 +3290,178 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     },
   };
 }
+
+async function playNumberedQuestion(t: TestContext, gated: boolean) {
+  const original = "¿Cómo se abre la reja y quién hizo el pestillo?";
+  const campaign = kit();
+  if (gated) {
+    const discovery = campaign.kit.clues[0].discoveries[0];
+    assert.equal(discovery.method, "ask");
+    discovery.gate = { featureId: "lantern", state: "lit", refusal: "Primero prendan el farol." };
+  }
+  const selected = {
+    id: "ask", kind: "talk", actor: "hero_1", span: original, npcId: "herbalist",
+    dialogueKind: gated ? "refusal_gated" : "answer", clueId: "latch",
+  };
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => {
+    const [{ text }] = inputs;
+    if (text === original) return { intents: [], clarification: {
+      seat: "hero_1", question: "¿A quién le preguntás?",
+      options: [{ label: "A Ilse", intent: selected }, { label: "Al Sereno",
+        intent: { id: "other", kind: "talk", actor: "hero_1", span: original, npcId: "guard", dialogueKind: "agenda" } }],
+    } };
+    if (text === "1") return { intents: [gated ? selected : { ...selected,
+      questionOutcome: { status: "partially_answered", unresolved: "La reja no indica quién hizo el pestillo." } }] };
+    if (!gated && text === "Retomemos la pregunta.") return { intents: [], replyAnswers: owedReplies?.filter(({ span }) => span === original)
+      .map(({ id, span }) => ({ id, span, answer: "El pestillo bajo el musgo abre la reja; no sabemos quién lo hizo." })) };
+    return { intents: [] };
+  }, 1, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const play = async (text: string, turn: number) => {
+    table.submit(ana, text, `msg-${turn}`);
+    await table.until((state) => state.turn === turn + 1);
+  };
+  await play(original, 1);
+  await play("1", 2);
+  const narration = table.state().narration.filter(({ turn }) => turn === 2).map(({ text }) => text).join(" ");
+  assert.match(narration, gated ? /Primero prendan el farol/ : /La reja no indica quién hizo el pestillo/);
+  return { table, original, play };
+}
+
+test("a gated refusal after a numbered clarification leaves the original question owed", async (t) => {
+  const { table, original, play } = await playNumberedQuestion(t, true);
+  await play("Sigo escuchando.", 3);
+  assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [original]);
+});
+
+test("a partial answer to a numbered clarification does not create a debt for the number", async (t) => {
+  const { table, original, play } = await playNumberedQuestion(t, false);
+  await play("Retomemos la pregunta.", 3);
+  await play("Sigo escuchando.", 4);
+  assert.deepEqual(table.seen[3].owedReplies ?? [], [], "no selector should remain after the original is answered");
+  assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [original]);
+});
+
+test("a private rules answer pays the original clarified question", async (t) => {
+  const original = "¿Qué tiro?";
+  const query = { id: "dice", kind: "query", actor: "hero_1", span: original, question: "¿Qué dado tiro?" };
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].text === original) return { intents: [], clarification: {
+      seat: "hero_1", question: "¿Qué querés consultar?",
+      options: [{ label: "El dado", intent: query }, { label: "La vida",
+        intent: { ...query, id: "hp", question: "¿Cuántos puntos de golpe tengo?" } }],
+    } };
+    return { intents: inputs[0].text === "1" ? [query] : [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  for (const [i, line] of [original, "1", "Gracias."].entries()) {
+    table.submit(ana, line, `ana-${i}`);
+    table.ready(bea, `bea-${i}`);
+    await table.until(({ turn }) => turn === i + 2);
+  }
+  assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 2 && text.includes("tirás un d20")));
+  assert.ok(!table.player(bea).narration.some(({ text }) => text.includes("tirás un d20")));
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [original]);
+  assert.deepEqual(table.seen[2].owedReplies ?? [], []);
+});
+
+test("a generic XP hint leaves the original clarified question owed", async (t) => {
+  const original = "¿Cuánto me falta para subir?";
+  const query = { id: "xp", kind: "query", actor: "hero_1", span: original, question: "¿Cuánta XP me falta para subir de nivel?" };
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].text === original) return { intents: [], clarification: {
+      seat: "hero_1", question: "¿Qué querés consultar?",
+      options: [{ label: "La experiencia", intent: query }, { label: "La vida",
+        intent: { ...query, id: "hp", question: "¿Cuántos puntos de vida tengo?" } }],
+    } };
+    return { intents: inputs[0].text === "1" ? [query] : [] };
+  }, 1);
+  const ana = table.join("Ana");
+  for (const [i, line] of [original, "1", "Entendido."].entries()) {
+    table.submit(ana, line, `ana-${i}`);
+    await table.until(({ turn }) => turn === i + 2);
+  }
+  assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 2 && text.includes("Los umbrales de nivel son")));
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [original]);
+  assert.deepEqual(table.seen[2].owedReplies, table.seen[1].owedReplies);
+});
+
+test("a shared NPC reply pays the fully answered clarified clause, not the partial one", async (t) => {
+  const original = "¿Cómo se abre la reja?";
+  const partial = "¿Cómo se abre la reja y quién hizo el pestillo?";
+  const ask = { id: "ask", kind: "talk", actor: "hero_1", span: original, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" };
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].text === original) return { intents: [], clarification: {
+      seat: "hero_1", question: "¿A quién le preguntás?",
+      options: [{ label: "A Ilse", intent: ask }, { label: "Al Sereno",
+        intent: { id: "other", kind: "talk", actor: "hero_1", span: original, npcId: "guard", dialogueKind: "agenda" } }],
+    } };
+    if (inputs[0].text !== "1") return { intents: [] };
+    return { intents: [
+      { ...ask, questionOutcome: { status: "answered" } },
+      { ...ask, id: "part", actor: "hero_2", span: partial,
+        questionOutcome: { status: "partially_answered", unresolved: "La reja no indica quién hizo el pestillo." } },
+    ] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, original, "ask");
+  table.ready(bea, "ready");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "1", "choice");
+  table.submit(bea, partial, "partial");
+  await table.until(({ turn }) => turn === 3);
+  const text = table.player(ana).narration.filter(({ turn }) => turn === 2).map(({ text }) => text).join(" ");
+  assert.match(text, /Bajo el musgo hay un pestillo/);
+  assert.match(text, /La reja no indica quién hizo el pestillo/);
+  table.submit(ana, "Gracias.", "next");
+  table.ready(bea, "ready-next");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [partial]);
+});
+
+test("a structured partial answer leaves the original clause owed", async (t) => {
+  const question = "¿Qué abre el pestillo y quién lo puso?";
+  const unresolved = "El pestillo no indica quién lo colocó.";
+  const table = hostedBeats(t, ({ inputs }) => ({ intents: inputs[0].text === question ? [{
+    id: "ask", kind: "scene_question", actor: "hero_1", span: question,
+    questionOutcome: { status: "partially_answered", confirmed: "El pestillo abre la reja.", unresolved },
+  }] : [] }), 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  assert.ok(table.state().narration.some(({ text }) => text.includes(unresolved)));
+  table.submit(ana, "Sigo escuchando.", "next");
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [question]);
+});
+
+test("a quoted public answer pays its debt without publishing a quoted private fact", async (t) => {
+  const publicQuestion = "¿Qué dice el cartel?";
+  const privateQuestion = "¿Qué explica la carta?";
+  const secret = "Una carta sellada explica cómo contener la crecida";
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => ({
+    intents: [],
+    dispositions: (owedReplies ? [inputs[0].text] : [publicQuestion, privateQuestion]).map((span) => ({
+      input: 0, span, status: owedReplies ? "acknowledged" : "held", reason: "Te escucho.",
+    })),
+    replyAnswers: owedReplies?.map(({ id, span }) => ({
+      id, span, answer: span === publicQuestion ? "El cartel dice «Entrada»." : `«${secret}».`,
+    })),
+  }), 1);
+  const ana = table.join("Ana");
+  table.submit(ana, `${publicQuestion} ${privateQuestion}`, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo escuchando.", "answer");
+  await table.until(({ turn }) => turn === 3);
+  const narration = table.state().narration.map(({ text }) => text).join(" ");
+  assert.match(narration, /El cartel dice Entrada\./);
+  assert.ok(!narration.includes(secret));
+  table.submit(ana, "Espero.", "next");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [privateQuestion]);
+});
 
 test("a future-turn message left over from a rewind does not enter the exploration inbox", (t) => {
   const table = hostedBeats(t, () => ({ intents: [] }), 1);

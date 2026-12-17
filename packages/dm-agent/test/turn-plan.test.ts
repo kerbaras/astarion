@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { CURRENT_RUNTIME_VERSION, inspirationBalance, LEGACY_RUNTIME_VERSION, projectScene, replay, resumeRule } from "@astarion/engine";
@@ -27,7 +28,7 @@ import {
   TURN_PLAN_KINDS,
   turnPlanIntentSchema,
 } from "../src/turn-plan.js";
-import type { TurnPlan } from "../src/turn-plan.js";
+import type { MessageReply, TurnPlan } from "../src/turn-plan.js";
 import { buildSceneOutcome, checkNarration, renderSceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
@@ -5077,6 +5078,117 @@ test("approaching a present NPC succeeds and the dependent question is answered"
   assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"], JSON.stringify(execution.results));
   assert.equal(execution.results[0].summary, "Ana se acerca a Sereno.");
   assert.equal(utterances(store).length, 1);
+});
+
+test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats without replaying actions", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-replies-"));
+  const path = join(dir, "game.sqlite");
+  const asks = [
+    ["¿Me escuchaste?", "¿Qué encontraste en la garita?", "¿Quién tiene la llave?"],
+    ["Ya le avisé a la campanera.", "¿Me oyó?", "¿Qué se decidió sobre el puente?"],
+    ["¿Qué falta reparar?", "¿Alguien trajo tablones?", "¿Hay una escalera?", "¿Quién vigila?", "¿Nos espera el barquero?"],
+  ];
+  const answers = [
+    ["Sí, te escucho.", "No vieron nada nuevo en la garita.", "Todavía no saben quién tiene la llave."],
+    ["Tomo nota de que ya le avisaste.", "No te consta que te haya oído.", "Sobre el puente todavía no decidieron nada."],
+    ["Todavía no saben qué falta reparar.", "No vieron llegar tablones.", "A simple vista no hay una escalera.",
+      "No alcanzan a ver quién vigila.", "Todavía no saben si el barquero los espera."],
+  ];
+  const contexts: { id: string; seat: string; span: string }[][] = [];
+  let group = 0;
+  let pay = false;
+  let triedWrong = false;
+  const repairs: string[] = [];
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        const owed = payload.owedReplies ?? [];
+        if (pay) {
+          contexts.push(owed);
+          if (messages.length > 1) repairs.push((messages.at(-1) as { text: string }).text);
+        }
+        const dispositions = payload.inputs.flatMap(({ text }: { text: string }, input: number) => {
+          if (text !== asks[group]?.join(" ")) return [{ input, span: text, status: group === 3 ? "ooc" : "table_talk",
+            reason: "Te escucho." }];
+          return asks[group].filter((_, i) => group !== 0 || i !== 0)
+            .map((span) => ({ input, span, status: "held", reason: "Lo retomamos en un momento." }));
+        });
+        const replyAnswers = pay ? owed.map(({ id, span }: { id: string; span: string }) => ({
+          id, span, answer: answers[group][asks[group].indexOf(span)],
+        })) : [];
+        if (pay && replyAnswers.length && !triedWrong) {
+          triedWrong = true;
+          replyAnswers[0].span = "Una pregunta distinta.";
+        }
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+          intents: [], dispositions, ...(replyAnswers.length && { replyAnswers }),
+        } }] };
+      }
+      const segments = (payload.beats ?? []).map(({ ref, confirmedResult, requiredText }: {
+        ref: string; confirmedResult?: string; requiredText?: string;
+      }) => ({ kind: "narration", ref, text: requiredText ?? confirmedResult ?? "La escena responde." }));
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: null, segments }) };
+    },
+  };
+  let game = new MultiplayerGame(model, "reply-replay", path, () => {}, {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 2, topologyId: "compuerta_seca",
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ana = game.join("Ana", "mago", "femenino");
+  const bea = game.join("Bea", "guerrero", "femenino");
+  const ledgerAt = (turn: number): MessageReply[] => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT json_extract(journal, '$.replyLedger') AS ledger FROM turn_journal WHERE turn = ? AND stage = 'narrated'")
+        .get(turn);
+      assert.ok(row?.ledger, `Turn ${turn} did not persist a reply ledger`);
+      return JSON.parse(String(row.ledger));
+    } finally {
+      db.close();
+    }
+  };
+  const play = async (turn: number, line: string) => {
+    game.submit(ana.token, turn, line);
+    game.submit(bea.token, turn, "Sigo escuchando.");
+    for (let i = 0; i < 400; i++) {
+      const state = game.state(0, 0, 0, null);
+      if (state.phase === "waiting" && state.turn === turn + 1) return state.narration.map(({ text }) => text).join(" ");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return assert.fail(`Turn ${turn} did not finish`);
+  };
+  for (; group < asks.length; group++) {
+    const turn = group * 2 + 1;
+    const shape = [29, 31, 44][group];
+    pay = false;
+    const held = await play(turn, asks[group].join(" "));
+    assert.ok(held.includes(group === 0 ? "Me quedó algo pendiente con vos." : "Lo retomamos en un momento."));
+    if (group === 0) {
+      await game.close();
+      game = new MultiplayerGame(model, "reply-replay", path, () => {});
+    }
+    pay = true;
+    const answered = await play(turn + 1, "Sigamos con la charla.");
+    assert.deepEqual(contexts.at(-1)?.map(({ seat, span }) => [seat, span]).sort(),
+      asks[group].map((span) => [ana.playerId, span]).sort());
+    const opened = ledgerAt(turn).filter(({ status }) => status === "held");
+    const paid = ledgerAt(turn + 1).filter(({ status }) => status === "answered_by");
+    assert.deepEqual(opened.map(({ span }) => span).sort(), [...asks[group]].sort());
+    assert.deepEqual(paid.map(({ id }) => id).sort(), opened.map(({ id }) => id).sort());
+    for (const { id, span } of opened) {
+      const answer = answers[group][asks[group].indexOf(span)];
+      assert.equal(answered.split(answer).length - 1, 1, answer);
+      t.diagnostic(`T${shape} shape | ${id} | beat ${turn} held: ${span} | beat ${turn + 1} answered_by: ${answer}`);
+    }
+  }
+  await play(7, "Gracias por contestar.");
+  assert.deepEqual(contexts.at(-1), []);
+  assert.ok(triedWrong, "wrong-span answer was attempted before repair");
+  assert.equal(repairs.filter((repair) => repair.includes("id y span exactos de owedReplies")).length, 1);
 });
 
 test("a held opening attack appears in the prompt and resolves on confirmation in round 1", async (t) => {

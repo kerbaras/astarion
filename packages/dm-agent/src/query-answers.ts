@@ -99,7 +99,7 @@ function sheetAnswers(sheet: QuerySheet, question: string, otherNames: readonly 
   return answers;
 }
 
-function rulesAnswers(question: string): string[] {
+function rulesAnswers(question: string) {
   const text = words(question);
   const asks = (pattern: RegExp) => pattern.test(text);
   const answers: string[] = [];
@@ -121,19 +121,20 @@ function rulesAnswers(question: string): string[] {
     answers.push(`A 0 puntos de vida quedás Caído: al empezar cada turno tirás un d20 y con ${DEATH_SAVE_DC} o más sumás un éxito. `
       + "Tres éxitos te estabilizan y tres fallos son la muerte; cualquier curación te vuelve a poner de pie.");
   }
-  if (asks(experience)) {
-    answers.push("Ganás experiencia al vencer monstruos en combate. "
-      + `Los umbrales de nivel son ${XP_THRESHOLDS[1]} XP para el 2, ${XP_THRESHOLDS[2]} para el 3 y ${XP_THRESHOLDS[3]} para el 4.`);
-  }
-  return answers;
+  const hint = asks(experience) ? "Ganás experiencia al vencer monstruos en combate. "
+    + `Los umbrales de nivel son ${XP_THRESHOLDS[1]} XP para el 2, ${XP_THRESHOLDS[2]} para el 3 y ${XP_THRESHOLDS[3]} para el 4.` : undefined;
+  return { answers, hint };
 }
 
 /**
  * Out-of-character answers to a player's question, one line per topic: `sheet` lines are about the asker's own
- * character, `rules` lines are the same for the whole table. Both are empty when the rules have nothing to say.
+ * character, `rules` lines are the same for the whole table and may include a generic hint.
  */
 export function queryAnswers(sheet: QuerySheet, question: string, otherNames: readonly string[] = []) {
-  return { sheet: [...new Set(sheetAnswers(sheet, question, otherNames))], rules: rulesAnswers(question) };
+  const own = [...new Set(sheetAnswers(sheet, question, otherNames))];
+  const { answers, hint } = rulesAnswers(question);
+  return { sheet: own, rules: hint ? [...answers, hint] : answers,
+    answersQuestion: !hint && (own.length > 0 || answers.length > 0) };
 }
 
 export function answerQuery(sheet: QuerySheet, question: string, otherNames: readonly string[] = []): string {
