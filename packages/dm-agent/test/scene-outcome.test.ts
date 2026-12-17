@@ -3353,6 +3353,14 @@ test("a gated refusal after a numbered clarification leaves the original questio
   assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [original]);
 });
 
+test("a partial answer to a numbered clarification does not create a debt for the number", async (t) => {
+  const { table, original, play } = await playNumberedQuestion(t, false);
+  await play("Retomemos la pregunta.", 3);
+  await play("Sigo escuchando.", 4);
+  assert.deepEqual(table.seen[3].owedReplies ?? [], [], "no selector should remain after the original is answered");
+  assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [original]);
+});
+
 test("a structured partial answer leaves the original clause owed", async (t) => {
   const question = "¿Qué abre el pestillo y quién lo puso?";
   const unresolved = "El pestillo no indica quién lo colocó.";

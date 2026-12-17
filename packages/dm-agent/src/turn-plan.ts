@@ -1563,7 +1563,7 @@ function inputCoverage(
     }
     if (selection) covered.fill(selection.intent ? 1 : 0, 0, selection.end);
     if (selection?.intent) messageReplies.push(messageReply(turn, input, source, text.slice(0, selection.end).trim(),
-      "intent", [selection.intent.id]));
+      "table_talk"));
     intentWords += countCoveredWords();
 
     for (const { span, status } of explicit) {
