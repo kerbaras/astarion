@@ -140,7 +140,7 @@ type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?:
 
 export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
-  gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string;
+  gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string; resumeGame?: string;
 }) {
   const mesa = options.gamePassword && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
   const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
@@ -158,6 +158,19 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
   };
   const lock = lockDataDir(options.dataDir);
   try {
+    if (options.resumeGame && !mesa) {
+      const file = `${options.resumeGame}.sqlite`;
+      if (!gameFile.test(file)) throw new Error(`No se encontró la partida ${options.resumeGame}.`);
+      const db = new DatabaseSync(join(options.dataDir, file), { readOnly: true });
+      try {
+        const row = db.prepare("SELECT json_extract(checkpoint, '$.settings.seatInvites') AS seatInvites FROM hosted_game WHERE id = 1").get();
+        if (row?.seatInvites === 1) {
+          throw new Error("--resume-game requiere ASTARION_MESA_DIR para una mesa con enlaces de asiento.");
+        }
+      } finally {
+        db.close();
+      }
+    }
     for (const file of readdirSync(options.dataDir, { withFileTypes: true })) {
       const match = gameFile.exec(file.name);
       if (!file.isFile() || !match) continue;
@@ -344,7 +357,7 @@ export async function serve(
   const mesaDir = process.env.ASTARION_MESA_DIR;
   const game = createGameServer(model, {
     audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
-    mesaDir, kitCampaign, ...runOptions,
+    mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...runOptions,
   });
   const localOrigin = `http://127.0.0.1:${port}`;
   let gameId: string | undefined;
@@ -353,9 +366,6 @@ export async function serve(
     if (web?.resumeGame) {
       gameId = web.resumeGame;
       invites = game.seatInvites(gameId);
-      if (invites.length && !mesaDir) {
-        throw new Error("--resume-game requiere ASTARION_MESA_DIR para una mesa con enlaces de asiento.");
-      }
     }
     await new Promise<void>((resolve, reject) => {
       game.server.once("error", reject);

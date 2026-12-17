@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -229,7 +230,13 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     const gameId = /\/play\/(game_[a-f0-9]{32})#seat=/.exec(seated)?.[1];
     assert.ok(gameId);
     const resume = ["--data-dir", seatDataDir, "--resume-game", gameId];
+    const db = new DatabaseSync(join(seatDataDir, `${gameId}.sqlite`));
+    const readCheckpoint = () => db.prepare("SELECT checkpoint FROM hosted_game WHERE id = 1").get()!.checkpoint as string;
+    db.prepare("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'waiting', '$.turn', 2) WHERE id = 1").run();
+    const beforeRejectedResume = readCheckpoint();
     await assert.rejects(start(resume), /--resume-game requiere ASTARION_MESA_DIR para una mesa con enlaces de asiento/);
+    try { assert.equal(readCheckpoint() === beforeRejectedResume, true, "reject before resume writes a recap"); }
+    finally { db.close(); }
     const resumed = await start(resume, { ASTARION_MESA_DIR: mesaDir });
     assert.deepEqual(resumed.match(/^Asiento \d: .*#seat=\S+$/gm), seatLinks);
 
