@@ -14,13 +14,23 @@ test("quality eval plays the existing runtime through seat-authenticated loopbac
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const table = await playTable(fixtureModels(2), new EvalBudget(1), {
     path: join(dir, "game.sqlite"), seed: 43, turns: 1,
-    personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true,
+    personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true, topologyId: "compuerta_seca",
   });
   assert.deepEqual(table.issues, []);
   assert.equal(table.outcome, "turn_limit");
   assert.equal(table.transcript.filter(({ kind }) => kind === "player").length, 3);
   assert.ok(table.events.some(({ type }) => type === "scene_traveled"));
   assert.ok(qualityEvidence(table).hiddenInfo.some(({ id }) => id.startsWith("npc:")));
+  const { hiddenInfo } = qualityEvidence(table);
+  assert.deepEqual(hiddenInfo.find(({ id }) => id === "transition:crossroads/hito_del_sur/despejar_hito"), {
+    id: "transition:crossroads/hito_del_sur/despejar_hito",
+    sceneId: "crossroads", featureId: "hito_del_sur", transitionId: "despejar_hito",
+    fact: "Las marcas indican que el sendero baja hacia la Bóveda de Raíces.",
+  });
+  assert.deepEqual(hiddenInfo.find(({ id }) => id === "recall:boveda_de_raices/raices_negras"), {
+    id: "recall:boveda_de_raices/raices_negras", sceneId: "boveda_de_raices", recallId: "raices_negras",
+    fact: "Las raíces negras que abrazan el arco se tensan al compás del pulso del portal.",
+  });
 });
 
 const judgment = (score: number): QualityJudgment => ({
