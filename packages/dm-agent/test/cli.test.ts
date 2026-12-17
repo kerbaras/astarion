@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { hostLangfuseEnv } from "../src/host-defaults.js";
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
@@ -132,7 +133,7 @@ test("a saved OpenRouter route still pins an explicitly selected OpenRouter brai
   assert.match(play.stdout, /^\[modelo\] openrouter\.ai openai\/gpt-6\.1-sol medium true \{"only":\["openai\/ultrafast"\],"allow_fallbacks":false\}$/m);
 });
 
-test("host starts from saved model and Langfuse settings with a fresh private log", { timeout: 8000 }, async () => {
+test("host starts from saved model and Langfuse settings with a fresh private log", { timeout: 15_000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "astarion-host-"));
   const settings = join(home, ".astarion");
   mkdirSync(settings);
@@ -196,6 +197,28 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     assert.equal(files.length, 3);
     if (process.platform !== "win32") assert.ok(files.every((name) => (statSync(join(logs, name)).mode & 0o777) === 0o600));
 
+    const kit = JSON.parse(readFileSync(new URL("../../../../campaigns/canon-demo/kit.json", import.meta.url), "utf8"));
+    for (const option of ["env", "flag"]) {
+      const id = `external_${option}`;
+      const kitPath = join(home, `${id}.private.json`);
+      const dataDir = join(home, id);
+      writeFileSync(kitPath, JSON.stringify({ ...kit, id }));
+      const args = option === "flag" ? ["--kit", kitPath] : [];
+      const output = await start(["--data-dir", dataDir, ...args], {
+        ASTARION_KIT_PATH: option === "env" ? kitPath : "ignored-relative-path",
+      });
+      assert.ok(output.includes(`runtime 2 (kit ${id} v2)`));
+      const file = readdirSync(dataDir).find((name) => name.endsWith(".sqlite"));
+      assert.ok(file);
+      const canon = new SqliteCanonLog(join(dataDir, file), undefined, { readOnly: true });
+      try {
+        const header = canon.read()[0];
+        assert.equal(header?.type === "run_started" && header.payload.campaignId, id);
+      } finally {
+        canon.close();
+      }
+    }
+
     const explicit = { LANGFUSE_HOST: "http://127.0.0.1:4000" };
     assert.deepEqual(hostLangfuseEnv(explicit, home), explicit);
     assert.deepEqual(hostLangfuseEnv({}, home), {
@@ -248,5 +271,26 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     }
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("serve rejects a relative or invalid external kit before creating game data", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-invalid-kit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const invalid = join(dir, "invalid.private.json");
+  const kit = JSON.parse(readFileSync(new URL("../../../../campaigns/canon-demo/kit.json", import.meta.url), "utf8"));
+  kit.kit.topologies[0].entrySceneId = "missing";
+  writeFileSync(invalid, JSON.stringify(kit));
+  const log = join(dir, "audit.jsonl");
+  for (const [path, expected] of [
+    ["relative.private.json", /ASTARION_KIT_PATH requires an absolute kit path/],
+    [invalid, /Could not load adventure kit from ASTARION_KIT_PATH .*Invalid campaign package/],
+  ] as const) {
+    const result = spawnSync(process.execPath, [cli, "serve", "--log", log], {
+      env: { ASTARION_KIT_PATH: path }, encoding: "utf8", timeout: 5000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, expected);
+    assert.ok(!existsSync(log) && !existsSync(`${log}.games`));
   }
 });

@@ -11,6 +11,7 @@ pnpm sim:eval --live --turns 6 --cap-usd 10 --out-dir /path/to/new-live-eval
 ```
 
 Live mode uses the same adventure kit and world generation as `pnpm dm serve`.
+Use `--live --kit /absolute/path/to/kit.private.json` to play a private v2 kit; keep the output directory private.
 It chooses a fresh seed by default; pass `--seed N` to reproduce the generated world
 and engine rolls, not the model dialogue. Pass `--runtime 1` for the legacy game.
 Live mode requires `OPENAI_API_KEY`. It uses OpenAI direct, Sol medium as brain

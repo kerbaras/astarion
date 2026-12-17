@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { openai } from "@astarion/dm-agent/providers";
+import { parseAdventurePackage } from "@astarion/package-schema";
 import { EvalBudget, EvalStop } from "../src/eval-budget.js";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { markdown } from "../src/eval-report.js";
@@ -127,6 +128,19 @@ test("eval seeds select different hosted worlds and repeat the same world on rep
   assert.deepEqual(await run(43, "repeat.sqlite"), dry);
 });
 
+test("playTable pins the supplied kit instead of the bundled demo", async (t) => {
+  const config = options(t);
+  const source = new URL("../../../campaigns/canon-demo/kit.json", import.meta.url);
+  const kitCampaign = parseAdventurePackage({ ...JSON.parse(readFileSync(source, "utf8")), id: "external_eval" });
+  assert.equal(kitCampaign.schemaVersion, 2);
+  const table = await playTable(fixtureModels(2), new EvalBudget(1), {
+    ...config, turns: 0, personas: [...config.personas], kitCampaign,
+  });
+  assert.deepEqual(table.issues, []);
+  const header = table.events[0];
+  assert.equal(header?.type === "run_started" && header.payload.campaignId, kitCampaign.id);
+});
+
 test("the runtime 2 canon report counts the hosted fallback after two rejected drafts", async (t) => {
   const config = options(t);
   const models = fixtureModels(2);
@@ -213,6 +227,11 @@ test("sim:eval reports runtime 2 by default and accepts --runtime 1", (t) => {
   }
   assert.throws(() => execFileSync(process.execPath, [cli, "--out-dir", join(dir, "invalid"), "--runtime", "3"],
     { stdio: "pipe" }), /Usage: pnpm sim:eval/);
+  const missingKit = join(dir, "missing.private.json");
+  assert.throws(() => execFileSync(process.execPath, [cli, "--out-dir", join(dir, "offline"), "--kit", missingKit],
+    { stdio: "pipe" }), /--kit requires --live and runtime 2/);
+  assert.throws(() => execFileSync(process.execPath, [cli, "--out-dir", join(dir, "live"), "--live", "--kit", missingKit],
+    { stdio: "pipe" }), /Could not load adventure kit from --kit .*ENOENT/);
 });
 
 test("offline fixtures play a real round, segment the transcript at the canon move and produce both reviews", async (t) => {

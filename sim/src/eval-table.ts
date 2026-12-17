@@ -4,6 +4,7 @@ import type { DmModel } from "@astarion/dm-agent";
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { EvalStop } from "./eval-budget.js";
 import type { EvalBudget, StopKind } from "./eval-budget.js";
 import { players } from "./session.js";
@@ -45,6 +46,7 @@ export function evalIssue(error: unknown, turn: number, phase: Issue["phase"]): 
 export async function playTable(
   models: { dm: DmModel; player: DmModel }, budget: EvalBudget, options: {
     path: string; seed: number; turns: number; personas: Persona[]; timeoutMs: number; runtime?: 1 | 2; now?: () => number;
+    kitCampaign?: CampaignPackageV2;
   },
 ) {
   const now = options.now ?? (() => performance.now());
@@ -91,7 +93,8 @@ export async function playTable(
         && typeof entry.turn === "number" && !/^¿Qué hacés,/u.test(entry.text) && !firstRecaps.has(entry.turn)) {
         firstRecaps.set(entry.turn, now());
       }
-    }, { seed: options.seed, runtime, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false });
+    }, { seed: options.seed, runtime, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false,
+      kitCampaign: options.kitCampaign });
     for (const [i, persona] of options.personas.entries()) {
       const { name, job, gender } = players[i];
       seats.push({ name, persona, ...game.join(name, job, gender) });

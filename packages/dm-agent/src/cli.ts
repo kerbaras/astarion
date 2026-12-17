@@ -6,6 +6,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { hostDefaults, hostLangfuseEnv, newHostLog } from "./host-defaults.js";
+import { loadExternalKit } from "./kit.js";
 import { configureLangfuse } from "./langfuse.js";
 import { importLangfuse } from "./langfuse-import.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
@@ -98,7 +99,7 @@ async function main() {
       "narrator-model": { type: "string" }, "narrator-provider": { type: "string" }, "narrator-reasoning-effort": { type: "string" },
       port: { type: "string" }, "turn-timeout": { type: "string" }, dados: { type: "string" },
       "data-dir": { type: "string" }, "public-url": { type: "string" }, bind: { type: "string" },
-      runtime: { type: "string" },
+      runtime: { type: "string" }, kit: { type: "string" },
     },
   });
   const [action = "play"] = positionals;
@@ -129,6 +130,7 @@ async function main() {
   if ((!values.log && !(host && values.log === undefined)) || values.sqlite !== undefined || values.game !== undefined
     || positionals.length > 1 || (!hosted && action !== "play" && action !== "replay")
     || (values["data-dir"] !== undefined && (!hosted || !values["data-dir"]))
+    || (values.kit !== undefined && !hosted)
     || ((values["public-url"] !== undefined || values.bind !== undefined) && action !== "host")
     || ((narratorOverride !== undefined || narratorEffort !== undefined) && !narratorName)
     || openrouterProviderFlag === ""
@@ -139,6 +141,7 @@ async function main() {
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
       + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1] [--runtime 1|2]\n"
       + "Partidas nuevas de serve y host: runtime 2 con el kit canon-demo v2 y una semilla nueva por partida; --runtime 1 elige el runtime anterior.\n"
+      + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, medium; requieren OPENAI_API_KEY).\n"
@@ -154,6 +157,9 @@ async function main() {
     }
     return;
   }
+  const kitPath = hosted ? values.kit ?? process.env.ASTARION_KIT_PATH : undefined;
+  const kitCampaign = kitPath === undefined ? undefined
+    : loadExternalKit(kitPath, values.kit === undefined ? "ASTARION_KIT_PATH" : "--kit");
   const manualRolls = values.dados !== "auto";
   const narratorProvider = narratorName ? (narratorOverride ?? provider) : undefined;
   const usesOpenRouter = provider === "openrouter" || narratorProvider === "openrouter";
@@ -198,7 +204,7 @@ async function main() {
     const defaultRuntime: 1 | 2 = values.runtime === "1" ? 1 : 2;
     await serve(model, log, values["data-dir"] ?? `${log}.games`, port, seed, timeout * 1000, manualRolls,
       action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind } : undefined,
-      defaultRuntime);
+      defaultRuntime, kitCampaign);
     return;
   }
   const log = new SqliteCanonLog(values.log!);
