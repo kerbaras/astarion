@@ -4304,6 +4304,20 @@ test("runtime 2 holds a burst while another seat types, up to the hard cap", asy
   assert.equal(table.seen[0].mustAdvance, false);
 });
 
+test("runtime 2 keeps a burst open for a seat still typing when the last seat passes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const table = hostedBeats(t, () => ({ decision: "wait", consumedInputIds: [], intents: [] }), 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "banter", "Esperen, que les cuento algo…");
+  table.activity(ana, "typing");
+  table.ready(bea, "pass");
+  t.mock.timers.tick(tablePacing.allSpokenQuietMs);
+  assert.equal(table.seen.length, 0);
+  t.mock.timers.tick(tablePacing.typingTtlMs - tablePacing.allSpokenQuietMs);
+  assert.equal(table.seen.length, 1);
+});
+
 test("runtime 2 lets the narrator chime in from free cues after a burst the Brain lets ride, without touching canon", async (t) => {
   const freeCues = ["Martillazos de obreros a lo lejos."];
   const table = hostedBeats(t, ({ inputs }) => inputs.some(({ text }) => text.includes("Abro"))

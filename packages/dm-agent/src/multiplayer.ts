@@ -969,7 +969,8 @@ export class MultiplayerGame {
     journal.deadline = this.#deadline;
     const allReady = eligible.every((id) => this.#ready(id));
     if (allReady && !view.combat.active && !journal.suspendedRollId && this.#inbox.length) {
-      journal.readyAt = Date.now() + tablePacing.allSpokenQuietMs;
+      const now = Date.now();
+      journal.readyAt = this.#burstCloseAt(eligible, now) ?? now + tablePacing.allSpokenQuietMs;
     }
     try {
       this.#save(commandReceipt, accepted);
@@ -1301,11 +1302,13 @@ export class MultiplayerGame {
     this.#chimedThrough = this.#actions.length;
     const turn = this.#turn;
     const cursor = this.#entries.length;
+    const heardThrough = this.#actions.length;
     this.#chimeInWork = narrateChimeIn(this.#model, {
       cues, isPublicText, lastNarration: heard?.text,
       talk: fresh.slice(-12).map(({ playerId, text }) => ({ speaker: names.get(playerId) ?? playerId, text })),
     }).then((result) => {
-      const current = "text" in result && this.#turn === turn && this.#entries.length === cursor && this.#phase === "waiting"
+      const current = "text" in result && this.#turn === turn && this.#entries.length === cursor
+        && this.#actions.length === heardThrough && this.#phase === "waiting"
         && this.#pausedAt === undefined && !this.#closing && !this.#view().combat.active;
       if (!current) {
         this.audit({ event: "chime_in", gameId: this.id, turn, dropped: "dropped" in result ? result.dropped : "stale" });
@@ -1396,7 +1399,7 @@ export class MultiplayerGame {
     if (this.#phase === "waiting" && !view.combat.active && this.#inbox.length) {
       for (const { playerId, text } of this.#inbox) this.#pending.set(playerId, text);
       this.#arm(undefined, this.#burstCloseAt(this.#eligible(view), Date.now()));
-    }
+    } else this.#pacer.close();
     this.#retryFromCanon = false;
     journal.stage = "narrated";
     this.#publishRecaps(journal);
