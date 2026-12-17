@@ -17,7 +17,7 @@ import type { DmModel, DmTurn } from "./index.js";
 import { castNarration } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
 import { buildNarrationContext, compactScene, safeSummary } from "./narration-context.js";
-import type { SceneCompaction } from "./narration-context.js";
+import type { NarrationTranscript, SceneCompaction } from "./narration-context.js";
 import { playerScene, playerSheet } from "./player-panels.js";
 import { answerQuery, QUERY_HELP } from "./query-answers.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
@@ -1394,6 +1394,20 @@ export class MultiplayerGame {
     });
   }
 
+  #transcript(events: readonly CanonEvent[], state: Projection, table: TableView): NarrationTranscript {
+    const visits = state.sceneWorld?.visits.get(this.id);
+    const enteredAt = visits?.at(-1)?.entered.seq ?? 0;
+    const summary = this.#sceneCompaction?.summary;
+    return {
+      enteredAt,
+      narration: this.#entries,
+      players: this.#actions,
+      rolls: this.#publicRollResults(events, enteredAt - 1, table, tableKnowledge(state, this.id)),
+      names: new Map(table.party.map(({ id, name }) => [id, name])),
+      ...(summary && summary.through === visits?.at(-2)?.exited?.seq && { publishedSummary: summary.text }),
+    };
+  }
+
   async #narrateOutcome(execution: PlanExecutionResult) {
     const journal = this.#journal!;
     if (journal.outcomeNarrated) return;
@@ -1403,21 +1417,11 @@ export class MultiplayerGame {
     }
     const events = this.#store.read();
     const state = replay(events);
-    const table = this.#view(events, state);
     const visits = state.sceneWorld?.visits.get(this.id);
-    const enteredAt = visits?.at(-1)?.entered.seq ?? 0;
-    const summary = this.#sceneCompaction?.summary;
     const narration = await narrateTurnOutcome(this.#model, {
       state, events, sessionId: this.id, execution, delivered: this.#delivered(),
       plannerFallback: journal.plannerFallback,
-      transcript: {
-        enteredAt,
-        narration: this.#entries,
-        players: this.#actions,
-        rolls: this.#publicRollResults(events, enteredAt - 1, table, tableKnowledge(state, this.id)),
-        names: new Map(table.party.map(({ id, name }) => [id, name])),
-        ...(summary && summary.through === visits?.at(-2)?.exited?.seq && { publishedSummary: summary.text }),
-      },
+      transcript: this.#transcript(events, state, this.#view(events, state)),
     });
     for (const review of narration.proseReviews ?? []) {
       this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });
@@ -1559,6 +1563,7 @@ export class MultiplayerGame {
           events,
           inputs,
           mustAdvance,
+          transcript: this.#transcript(events, state, view),
           ...departure,
           clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
         });
