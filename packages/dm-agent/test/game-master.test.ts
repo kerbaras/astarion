@@ -171,3 +171,23 @@ test("only a Brain bundle that reads it is offered narratorCue, and the plan car
   assert.equal(single.narratorCue, undefined);
   assert.deepEqual(gameMaster.narratorCue, cue);
 });
+
+test("the Brain bundle lists each owed ask with its full line beside the answers an NPC here may now give", async (t) => {
+  const { brainRequest } = setup(t);
+  const system = createGameMasterContextSystem({ sessionId, model: idle });
+  const request = brainRequest(41);
+  const planContext = { scene: { npcs: [{ name: "Inés", askClues: [
+    { clueId: "destinataria", fact: "La destinataria es Mara del Molino.", gateOpen: true },
+    { clueId: "sello", fact: "El sello es falso.", gateOpen: false },
+  ] }] } } as unknown as PlanContext;
+  const players = [{ afterNarration: 0, afterRoll: 0, playerId: "ana", text: "¿Quién recibe el envío? Si no sabés, respondeme al volver." }];
+  const owedReplies = [{ id: "m6:17:39", messageId: "m6", turn: 3, seat: "ana", span: "Si no sabés, respondeme al volver." }];
+  const owed: BrainContextRequest = { ...request, planContext, owedReplies, transcript: { ...request.transcript!, players } };
+  const bundle: ContextBundle = await system.buildBrainContext(owed);
+  const section = (bundle.systemAddendum ?? "").split("## Respuestas pendientes")[1] ?? "";
+  assert.match(section, /m6:17:39, de Ana: «¿Quién recibe el envío\? Si no sabés, respondeme al volver\.»/u);
+  assert.match(section, /Inés \(destinataria\): La destinataria es Mara del Molino\./u);
+  assert.doesNotMatch(section, /sello/u, "a closed gate is not an answer yet");
+  const quiet: ContextBundle = await system.buildBrainContext({ ...request, planContext });
+  assert.doesNotMatch(quiet.systemAddendum ?? "", /Respuestas pendientes/u);
+});
