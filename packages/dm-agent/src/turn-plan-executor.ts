@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resolveNpcDialogue, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -1201,11 +1201,15 @@ function adjudicateIntent(
         }
         const recipients = [...new Set([intent.actor, ...sheets.keys()])];
         const response = npcReply(state, sessionId, npc.id, intent, heard);
+        const knownLine = response.kind === "known"
+          ? resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist
+          : undefined;
         const earlier = response.kind === "acknowledge" || response.kind === "escort" || response.kind === "part" || response.kind === "farewell"
           || (response.kind === "refusal" && response.reason === "unknown")
           ? undefined
           : [...npc.utterances].reverse().find((entry) => entry.response && heard(entry.seq)
               && responseKey(entry.response) === responseKey(response)
+              && (knownLine === undefined || entry.gist === knownLine)
               && (response.kind !== "agenda" || entry.gist === npc.want)
               && recipients.every((id) => entry.recipients.includes(id)));
         if (earlier) {

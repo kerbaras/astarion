@@ -37,6 +37,7 @@ export type StakesCheckDefinition = z.infer<typeof stakesCheck>;
 const sceneSchema = z.strictObject({
   ...named, regionId: idSchema, x: z.number(), y: z.number(), question: text, sensoryFrame: text.optional(),
   terminal: z.boolean().optional(), npcIds: ids, features: z.array(featureSchema),
+  resolutionRouteId: idSchema.optional(),
   clocks: z.array(z.strictObject({
     ...named, segments: z.int().positive(), signal: text, onFillComplicationId: idSchema,
   })).optional(),
@@ -62,7 +63,10 @@ export const kitTopologySchema = z.strictObject({
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,
   introduction: text.optional(),
-  answers: z.array(z.strictObject({ ...identified, topic: text, line: text })).optional(),
+  answers: z.array(z.strictObject({
+    ...identified, topic: text, line: text,
+    afterFeature: z.strictObject({ featureId: idSchema, state: idSchema, line: text }).optional(),
+  })).optional(),
   offers: z.array(z.strictObject({ ...identified, terms: text, cost: text, seal: text.optional(), sealAction: text.optional() })),
 });
 const discovery = { topologyId: idSchema, sceneId: idSchema };

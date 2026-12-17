@@ -98,6 +98,14 @@ export function lintAdventureKit(kit: Kit): string[] {
     `scene in topology ${topology.id}`)]));
   const featuresByTopology = new Map([...scenesByTopology].map(([topologyId, scenes]) => [topologyId,
     new Map([...scenes.values()].map((scene) => [scene.id, index(scene.features, `Feature in scene ${scene.id}`)]))]));
+  for (const npc of kit.npcs) {
+    for (const { id, afterFeature } of npc.answers ?? []) {
+      if (afterFeature && !kit.topologies.some(({ scenes }) => scenes.some((scene) => scene.npcIds.includes(npc.id)
+        && scene.features.some((feature) => feature.id === afterFeature.featureId && feature.states.includes(afterFeature.state))))) {
+        issues.push(`Answer ${id} in NPC ${npc.id} has no matching local Feature state ${afterFeature.featureId}/${afterFeature.state}`);
+      }
+    }
+  }
   const objectives = index(kit.objectives, "objective");
   for (const objective of objectives.values()) reference(topologies, objective.topologyId, `Objective ${objective.id}`, "topology");
   for (const boss of index(kit.bosses, "boss").values()) reference(npcs, boss.npcId, `Boss ${boss.id}`, "NPC");
@@ -171,6 +179,12 @@ export function lintAdventureKit(kit: Kit): string[] {
     for (const scene of scenes.values()) {
       reference(regions, scene.regionId, `Scene ${scene.id}`, "region");
       for (const npcId of scene.npcIds) reference(npcs, npcId, `Scene ${scene.id}`, "NPC");
+      if (scene.resolutionRouteId) {
+        const route = routes.get(scene.resolutionRouteId);
+        if (route?.from !== scene.id || !scenes.get(route.to)?.terminal) {
+          issues.push(`Scene ${scene.id} needs a local resolution route ${scene.resolutionRouteId} to a terminal scene`);
+        }
+      }
       const clocks = index(scene.clocks ?? [], `clock in scene ${scene.id}`);
       for (const clock of clocks.values()) {
         const complication = complications.get(clock.onFillComplicationId);
