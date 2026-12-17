@@ -793,6 +793,37 @@ test("stabilizing the seal opens a finale handoff and changes the Queen's answer
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "portal_del_sur");
 });
 
+test("a spotlight invitation keeps the newly opened finale route without naming its unheard destination", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  const sceneId = topology.entrySceneId;
+  const readSeal = store.record({ type: "resolve_stakes_check", playerId: "ana", checkId: "leer_sello", manual: true }, ctx);
+  assert.ok(readSeal.type === "roll_requested");
+  store.record({ type: "answer_roll", rollId: readSeal.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(store.project(), readSeal.payload.rollId), ctx);
+  store.record({ type: "move_local", sceneId, actorId: "ana", action: "step",
+    targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } }, ctx);
+  const { execution } = play(store, ctx, 1, [
+    { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
+      featureId: "sello_de_raices", transitionId: "invertir_sello" },
+  ]);
+  assert.equal(execution.results[0]?.status, "applied");
+  const spotlight = store.record({ type: "complete_exploration_turn", sceneId, turn: 1,
+    seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [] }, ctx);
+  assert.ok(spotlight.type === "exploration_turn_completed");
+  assert.equal(spotlight.payload.invitedId, "bea");
+  const outcome = buildSceneOutcome({
+    events: store.read(), state: store.project(), sessionId: ctx.sessionId,
+    execution: { ...execution, directorSeqs: [spotlight.seq] }, delivered: [],
+  });
+  assert.equal(outcome.invitation?.addressedTo, "Bea");
+  assert.match(renderSceneOutcome(outcome), /Bea, ¿Siguen por el camino/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /El Portal del Sur/u);
+  assert.match(checkNarration(outcome, goodDraft(outcome)).join(), /Nombrá el camino/u);
+});
+
 test("the resolved finale prefers the Queen's open pact when it fulfils the rescue objective", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;

@@ -553,9 +553,8 @@ function resolutionInvitation(state: Projection, sessionId: string, knowledge: R
   const route = sceneResolutionRoute(state, sessionId);
   if (!route) return;
   const name = knowledge.sceneName(route.to);
-  if (!name) return { question: "¿Siguen por el camino o quieren hacer algo antes?", choices: [] };
-  const destination = knowledge.authoredText(name);
-  return { question: `¿Siguen hacia ${destination} o quieren hacer algo antes?`, choices: [], destination };
+  const destination = name ? knowledge.authoredText(name) : "el camino";
+  return { question: `¿Siguen ${name ? "hacia" : "por"} ${destination} o quieren hacer algo antes?`, choices: [], destination };
 }
 
 function requiredFeatureApproach(state: Projection, sessionId: string, feature: {
