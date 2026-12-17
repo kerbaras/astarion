@@ -21,6 +21,7 @@ import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { recordTravel } from "./terminal-reward.js";
 import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
@@ -621,7 +622,7 @@ export function executeTurnPlan(
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
         () => replay(store.read(), d20Ruleset), context.sessionId);
-      if (regrouped) waiting.eventSeqs.push(regrouped.seq);
+      waiting.eventSeqs.push(...regrouped.map(({ seq }) => seq));
       waiting.status = "applied";
       waiting.rollId = undefined;
       waiting.spentAction = PRIMARY_ACTION_KINDS.has(waiting.kind)
@@ -1400,21 +1401,21 @@ function adjudicateIntent(
           };
         }
         const actorIds = presentHeroes(state, sessionId).filter((id) => sheets.has(id));
-        const travelEvent = recordIdempotent({
+        const travelEvents = recordTravel({
           type: "travel",
           sceneId: scene.id,
           routeId: route.id,
           actorIds: actorIds.length > 0 ? actorIds : [intent.actor],
           cause: { sourceId: intent.actor },
-        }, intent.id, "travel");
+        }, "travel", read, (command, key) => recordIdempotent(command, intent.id, key));
         return {
           result: {
             intentId: intent.id,
             kind: intent.kind,
             actor: intent.actor,
             status: "applied",
-            eventSeqs: [travelEvent.seq],
-            summary: summarizeRuleOutcome(travelEvent),
+            eventSeqs: travelEvents.map(({ seq }) => seq),
+            summary: summarizeRuleOutcome(travelEvents[0]),
             spentAction: false,
           },
         };
@@ -1866,7 +1867,7 @@ function adjudicateIntent(
             kind: intent.kind,
             actor: intent.actor,
             status: "applied",
-            eventSeqs: regrouped ? [event.seq, regrouped.seq] : [event.seq],
+            eventSeqs: [event.seq, ...regrouped.map(({ seq }) => seq)],
             summary: summarizeRuleOutcome(event, state),
             spentAction: true,
           },
@@ -2140,15 +2141,15 @@ type Adjudication = ReturnType<typeof adjudicateIntent>;
  */
 function followRetreat(
   event: CanonEvent, intentId: string, before: Projection, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
-): CanonEvent | undefined {
-  if (event.type !== "combat_fled") return undefined;
+): CanonEvent[] {
+  if (event.type !== "combat_fled") return [];
   const { actorId } = event.payload.outcome as FleeOutcome;
   const participants = before.sessions.get(sessionId)?.combat?.order.map(({ id }) => id) ?? [];
   for (const command of combatRecovery(read(), participants, new Set(participants), true)) {
     recordIdempotent(command, intentId, `retreat-recover-${command.playerId}`);
   }
   const travel = retreatTravel(read(), sessionId, actorId);
-  return travel && recordIdempotent(travel, intentId, "retreat-travel");
+  return travel ? recordTravel(travel, "retreat-travel", read, (command, key) => recordIdempotent(command, intentId, key)) : [];
 }
 
 const turnIndex = (combat: Combat, actor: string | null) => combat.order.findIndex(({ id }) => id === actor);

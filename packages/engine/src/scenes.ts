@@ -130,9 +130,18 @@ export function sceneResolutionRoute(state: Projection, sessionId: string) {
   if (!world || !sceneId) return;
   const resolutionRouteId = world.scenes.get(sceneId)?.definition.resolutionRouteId;
   if (!resolutionRouteId) return;
+  const authored = world.topology.routes.find((route) => route.id === resolutionRouteId && route.from === sceneId);
+  if (!authored) return;
   const exits = reachableExits(world, world.visits.get(sessionId) ?? [], sceneId);
+  const job = world.topology.jobRewards?.find(({ routeIds }) => routeIds.includes(authored.id));
   const handoff = exits.find((route) => route.id === resolutionRouteId);
-  if (!handoff || routeBlocker(world, sessionId, handoff)) return;
+  if (job) {
+    if (handoff && !routeBlocker(world, sessionId, handoff)) return handoff;
+    return exits.find((route) => route.to === authored.to && job.routeIds.includes(route.id)
+      && !routeBlocker(world, sessionId, route));
+  }
+  if (!handoff) return;
+  if (routeBlocker(world, sessionId, handoff)) return;
   const { objective } = world;
   if (!objective || objective.routeIds.includes(handoff.id)
     || !objectiveRequirementsMet(world, sessionId, handoff.to, objective)) return handoff;

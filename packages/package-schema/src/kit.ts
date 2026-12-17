@@ -67,6 +67,10 @@ const routeSchema = z.discriminatedUnion("method", [
 ]);
 export const kitTopologySchema = z.strictObject({
   ...identified, entrySceneId: idSchema, scenes: z.array(sceneSchema).min(1), routes: z.array(routeSchema),
+  openEnded: z.literal(true).optional(),
+  jobRewards: z.array(z.strictObject({
+    ...identified, routeIds: ids.min(1), npcId: idSchema, amount: z.int().positive(), proof: text,
+  })).optional(),
 });
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,

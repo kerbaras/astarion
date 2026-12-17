@@ -2844,6 +2844,39 @@ test("a held attack that no longer fits still tells the turns that led to it", (
   assert.deepEqual(held?.eventSeqs, []);
 });
 
+for (const partial of [false, true]) {
+  test(`a job proof route pays the arriving heroes after a ${partial ? "partial" : "full"} retreat`, (t) => {
+    const kit = sluiceKit();
+    const topology = kit.kit.topologies[0];
+    const route = topology.routes.find(({ id }) => id === "enter_travel")!;
+    route.crossing = "El grupo vuelve con el plano.";
+    topology.jobRewards = [{ id: "survey", routeIds: [route.id], npcId: "harbormaster", amount: 25, proof: "el plano" }];
+    kit.kit.npcs.push({ ...kit.kit.npcs[0], id: "harbormaster", name: "Capitana", offers: [] });
+    topology.scenes[1].npcIds.push("harbormaster");
+    const { store, ctx, state, play, combat } = combatTable(t, 12, kit);
+    play("ana", { kind: "attack", targetId: "guard" });
+    const escaping = combat()!.actor!;
+    const staying = escaping === "ana" ? "bea" : "ana";
+    play(escaping, { kind: "flee", exitId: route.id });
+    assert.ok(state().sessions.get(ctx.sessionId)?.escapePositions?.has(escaping));
+    if (partial) {
+      store.record({ type: "set_sheet", playerId: staying,
+        sheet: { ...makeSheet(staying, staying), hp: 0, caido: true } }, ctx);
+      play(staying, { kind: "query", question: "¿Cuántos PV tengo?" });
+    } else {
+      for (let i = 0; combat() && i < 20; i++) play(combat()!.actor!, { kind: "flee", exitId: route.id });
+    }
+    assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+    assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
+    const arrival = store.read().find(({ type }) => type === "scene_traveled");
+    assert.ok(arrival?.type === "scene_traveled");
+    for (const id of [escaping, staying]) {
+      assert.equal(state().party.get(id)?.inventory.get("coins"),
+        partial ? id === escaping ? 25 : undefined : id === arrival.payload.cause.sourceId ? 13 : 12);
+    }
+  });
+}
+
 test("a held opening attack asks for its manual roll on its hero's turn and resumes", (t) => {
   const { store, ctx, rules } = combatTable(t);
   const plan = (turn: number, actor: string, text: string): TurnPlan => ({
