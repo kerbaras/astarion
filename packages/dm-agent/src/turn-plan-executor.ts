@@ -450,7 +450,9 @@ export function executeTurnPlan(
   // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
   const submittingSeats = new Set(plan.inputs.map(({ seat }) => seat));
   const independent = (intent: TurnPlanIntent) => !intent.fallbackFor && !intent.dependsOn?.length;
-  for (const intent of departureLast(plan.intents)) {
+  const ordered = departureLast(plan.intents);
+  for (let index = 0; index < ordered.length; index++) {
+    const intent = ordered[index];
     if (resultsById.has(intent.id)) continue;
 
     const events = store.read();
@@ -565,6 +567,25 @@ export function executeTurnPlan(
     }
 
     if (intent.kind === "travel" && !state.sessions.get(context.sessionId)?.combat) {
+      if (openTravelRoute(state, context.sessionId, intent)) {
+        const pending = ordered.slice(index + 1);
+        const localFallback = pending.find(({ kind, fallbackFor, id, dependsOn }) => kind !== "travel" && fallbackFor
+          && (!fallbackFor.onRejection || fallbackFor.onRejection.includes("route_unavailable")) && !resultsById.has(id)
+          && !dependsOn?.some((id) => resultsById.get(id)?.status !== "applied")
+          && pending.some((other) => other.id === fallbackFor.intentId && other.kind === "travel"
+            && !resultsById.has(other.id) && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resultsById.get(other.fallbackFor.intentId)))
+            && !other.dependsOn?.some((id) => resultsById.get(id)?.status !== "applied")
+            && !openTravelRoute(state, context.sessionId, other)));
+        if (localFallback) {
+          const primaryIndex = ordered.findIndex(({ id }) => id === localFallback.fallbackFor!.intentId);
+          const fallbackIndex = ordered.indexOf(localFallback);
+          ordered.splice(fallbackIndex, 1);
+          const [primary] = ordered.splice(primaryIndex, 1);
+          ordered.splice(index, 0, primary, localFallback);
+          index--;
+          continue;
+        }
+      }
       const departure = partyDeparture(intent, plan, results, state, context.sessionId);
       if (departure) {
         results.push(departure);

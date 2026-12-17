@@ -994,6 +994,27 @@ test("a companion whose own first step fails does not count as going, and a hero
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
 });
 
+test("a closed route's local fallback resolves before a companion's open departure", (t) => {
+  const { store, ctx } = setupStore(t);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "Entro por la puerta" }, { seat: "bea", text: "Entro por el pestillo; si no, enciendo el farol" }],
+    intents: [
+      { id: "go", kind: "travel", actor: "ana", span: "Entro por la puerta", routeId: "enter_travel" },
+      { id: "closed", kind: "travel", actor: "bea", span: "Entro por el pestillo", routeId: "search" },
+      { id: "light", kind: "interact", actor: "bea", span: "enciendo el farol", featureId: "lantern", transitionId: "light",
+        fallbackFor: { intentId: "closed", onRejection: ["route_unavailable"] } },
+    ],
+  }, store, ctx);
+  const blocked = execution.results.find(({ intentId }) => intentId === "closed");
+  assert.match(blocked?.rejection?.message ?? "", /falta descubrir la pista/u);
+  const light = execution.results.find(({ intentId }) => intentId === "light");
+  const go = execution.results.find(({ intentId }) => intentId === "go");
+  assert.equal(light?.status, "applied");
+  assert.equal(go?.status, "applied");
+  assert.ok(light!.eventSeqs[0] < go!.eventSeqs[0]);
+});
+
 test("heroes who pick different open routes to the same scene are asked which way the party goes", (t) => {
   const { store, ctx } = setupStore(t);
   store.record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "door",
