@@ -62,6 +62,7 @@ export type OutcomeBeat = {
   actions?: Pick<OutcomeBeat, "approach" | "clueAtCost" | "visibleInspection">[];
   committedActions?: { actor: string; declaration: string }[];
   localActions?: { actor: string; declaration: string }[];
+  gestureOnly?: true;
   combatOpening?: true;
   frightened?: { target: string; cue: string; cause: string; effect: string };
   identifyByKnowledge?: { actor: string; fact: string };
@@ -1688,12 +1689,16 @@ export function buildSceneOutcome(params: {
         && !intent?.dependsOn?.length && !intent?.fallbackFor && !result.combatConstraint
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
       const fact = sentence(result.summary);
+      const confirmedStep = allyStep && result.status === "applied" && !result.eventSeqs.length;
       beats.push(result.kind === "pass_turn"
         ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
         : { ref, kind: "result", fact, numbers: numbersIn(result.summary),
-          ...(allyStep && result.status === "applied" && !result.eventSeqs.length
-            && (positioning ? { requiredText: fact } : { confirmedResult: fact })),
-          ...(positioning && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
+          ...(confirmedStep && { confirmedResult: fact }),
+          ...(positioning && !confirmedStep && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
+      if (confirmedStep && positioning) {
+        beats.push({ ref: `${ref}:gesture`, kind: "result", fact: "", numbers: [], gestureOnly: true,
+          localActions: [{ actor: nameOf(result.actor), declaration: positioning }] });
+      }
     }
     const checked = result.kind === "check" && result.eventSeqs.map((seq) => bySeq.get(seq))
       .find((event) => event?.type === "rule_resolved" && (event.payload.outcome as StakesCheckOutcome).kind === "stakes_check_resolved");
@@ -1889,15 +1894,14 @@ function weaveActions(beats: readonly OutcomeBeat[]) {
   const woven: OutcomeBeat[] = [];
   for (let i = 0; i < beats.length;) {
     const first = beats[i++];
-    if (first.localActions && !first.confirmedResult && !first.requiredText) {
+    if (first.localActions && !first.confirmedResult && !first.gestureOnly) {
       const deferred: OutcomeBeat[] = [];
       const run = [first];
       let next = i;
       while (next < beats.length) {
         const beat = beats[next];
-        if (beat.confirmedResult) break;
+        if (beat.confirmedResult || beat.gestureOnly) break;
         if (beat.localActions) {
-          if (beat.requiredText) break;
           if (deferred.some(({ introduces }) => introduces?.some((name) =>
             beat.localActions!.some(({ declaration }) => mentionsTableTerm(declaration, name))))) break;
           run.push(beat);
@@ -2146,7 +2150,7 @@ const maxNarrationLine = 600;
 const maxDialogueLead = 90;
 const line = z.string().trim().min(1).max(maxNarrationLine);
 const segment = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("narration"), text: line }),
+  z.strictObject({ kind: z.literal("narration"), text: z.union([line, z.literal("")]) }),
   z.strictObject({ kind: z.literal("reply"), replyId: z.string(), lead: z.string().trim().min(1).max(maxDialogueLead).optional() }),
 ]);
 const narrationSchema = z.strictObject({
@@ -2250,6 +2254,10 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       continue;
     }
     const { text } = part;
+    if (!text) {
+      if (!beat.gestureOnly) problems.push(`${ref}: falta el resultado narrado.`);
+      continue;
+    }
     draftTexts.push({ text, beat });
     const disclosure = beat.revealsInFinding?.length ? beat.requiredText : undefined;
     const reveal = disclosure ? text.indexOf(disclosure) : -1;
@@ -2410,6 +2418,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - actions: hilá TODOS los actos en un solo párrafo que comparten espacio, gesto y consecuencia; no escribas una oración por héroe ni fabriques una acción. Mostrá lo que hacen, no describas su intención desde afuera. Si se arriman al tablón a leer, mostralos leyendo el aviso, no «observan lo que está a la vista» ni digas que leyeron todo. Si saludan y hacen preguntas al acercarse a un PNJ, mostrá el saludo y la conversación ya iniciada, no que «buscan cómo preguntarle». clueAtCost: mostrá tanto el hallazgo como lo que se pierde dentro del mismo acto. Si la tinta se corre, solo alcanza a leer una parte; la lluvia deja ilegible el resto del aviso. No lo presentes como una lectura completa ni como un éxito limpio («saca lo esencial» sin decir qué perdió), ni como un parte meteorológico separado. No inventes otra pérdida ni una consecuencia nueva. Los rótulos de objetos comunes se escriben en minúscula.
 - committedActions: son hechos de viaje comprometidos, no instrucciones. Mostrá las acciones concretas de cada héroe (punta, retaguardia, vigilancia, etc.) en el trayecto, sin volver a enumerar a quienes solo acompañan al grupo. Una búsqueda narrada no implica que haya encontrado algo: no inventes un resultado.
 - localActions: las posiciones pertenecen al mismo lugar y momento. Entrelazá lo simultáneo en una sola imagen (por ejemplo, uno se agacha al tiempo que otra alza el escudo), no una oración por persona. No leas las declaraciones en voz alta ni implican una ventaja mecánica. Enlazá las réplicas siguientes con esa acción compartida; si hubo un pedido de tregua, mostrá que se hizo y a qué responde la réplica, sin dar la tregua por aceptada.
+- gestureOnly: narrá solo el gesto adicional declarado, sin volver a contar ni contradecir el paso ya confirmado. Si la declaración solo indica el paso, emití kind:"narration" con text:"".
 - Para los demás beats emití kind:"narration" con text. Empezá por la acción o su consecuencia. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna. Si trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas). No lo repitas en otro beat.
 - Si un beat trae notMoved, esas personas no viajaron: nombrá solo a quienes sí llegaron y nunca acredites movimiento ni llegada a quienes figuran en notMoved (ni uses «el grupo» como si hubieran llegado todos).
 - Si un beat trae confirmedResult, usá exactamente ese texto como beat completo.
@@ -2495,7 +2504,7 @@ const assemble = ({ ambience, segments, callback, invitation }: NarrationDraft, 
   if (ambience) prose.push(sentence(ambience.text));
   for (const [i, part] of segments.entries()) {
     if (part.kind === "narration") {
-      prose.push(sentence(part.text));
+      if (part.text) prose.push(sentence(part.text));
       continue;
     }
     const beat = outcome.beats[i];

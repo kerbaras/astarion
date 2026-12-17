@@ -878,7 +878,7 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
       const replyId = "replyId" in beat ? String(beat.replyId) : beat.quote !== undefined ? beat.ref : undefined;
       return replyId ? { kind: "reply", replyId, ...(!beat.handoffLead && { lead: "La voz se abre paso entre los ruidos" }) } : { kind: "narration",
         text: beat.questionOutcome?.text ?? beat.confirmedResult ?? beat.requiredText
-          ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro.") };
+          ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors || beat.gestureOnly ? beat.fact : "La escena responde sin apuro.") };
     }),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
     invitation: outcome.invitation?.addressedTo ? outcome.stayPromptKeys?.length
@@ -2575,17 +2575,33 @@ test("a same-zone ally step can narrate a declared gesture without losing the po
   assert.deepEqual(execution.results[1].eventSeqs, []);
   const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
   assert.notEqual(index, -1);
-  assert.deepEqual(outcome.beats[index].localActions, [
+  assert.equal(outcome.beats[index].confirmedResult, "Ana se coloca junto a Bea.");
+  const gesture = outcome.beats[index + 1];
+  assert.equal(gesture.gestureOnly, true);
+  assert.deepEqual(gesture.localActions, [
     { actor: "Ana", declaration: "Me coloco al lado de Bea y levanto el escudo." },
   ]);
   const draft = goodDraft(outcome);
-  draft.segments[index].text = "Ana se coloca junto a Bea. Alza el escudo.";
+  draft.segments[index + 1].text = "Alza el escudo.";
   assert.deepEqual(checkNarration(outcome, draft), []);
   const narration = await narrateSceneOutcome({ ...narratorReturning(draft).model, proseGate: { async generate() {
     return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":2,"droppedAction":2,"flat":2},"reasons":{}}' };
   } } }, outcome, []);
   assert.equal(narration.fallback, false);
-  assert.ok(narration.text.includes(draft.segments[index].text), narration.text);
+  assert.match(narration.text, /Ana se coloca junto a Bea\. Alza el escudo\./u);
+});
+
+test("narration cannot quote a same-zone ally step and then deny it", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "step", kind: "move_local", actor: "ana", targetId: "bea", span: "Me coloco al lado de Bea y levanto el escudo." },
+  ]);
+  const draft = goodDraft(outcome);
+  const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
+  assert.notEqual(index, -1);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[index].text = "Ana se coloca junto a Bea. En realidad, no alcanza a colocarse a su lado.";
+  assert.deepEqual(checkNarration(outcome, draft), ["r:step: falta el resultado confirmado: Ana se coloca junto a Bea."]);
 });
 
 test("Terra gets same-moment positioning together even across a sealed reply", async (t) => {
