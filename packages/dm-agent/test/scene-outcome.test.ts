@@ -2550,12 +2550,27 @@ test("an exploration step in the current zone gives the hero a beat without loca
   assert.doesNotMatch(text, /Movimiento local|sin abandonar/i);
 });
 
+test("a same-zone exploration step toward an ally is confirmed without a movement event", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "step", kind: "move_local", actor: "ana", targetId: "bea", span: "Me coloco al lado de Bea." },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.deepEqual(execution.results[0].eventSeqs, []);
+  const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
+  assert.notEqual(index, -1);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[index].text = "Ana no alcanza a colocarse junto a Bea.";
+  assert.deepEqual(checkNarration(outcome, draft), ["r:step: falta el resultado confirmado: Ana se coloca junto a Bea."]);
+});
+
 test("Terra gets same-moment positioning together even across a sealed reply", async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [
     { id: "cover", kind: "move_local", actor: "ana", span: "Me cubro detrás de la reja." },
     { ...firstTurn[1], id: "answer", questionOutcome: { status: "answered" } },
-    { id: "shield", kind: "move_local", actor: "bea", span: "Levanto mi escudo junto a Ana.", targetId: "ana" },
+    { id: "shield", kind: "move_local", actor: "bea", span: "Levanto mi escudo." },
   ]);
   let payload: { beats: { localActions?: unknown; replyId?: string }[] } | undefined;
   const model: DmModel = { async generate(_system, [message]) {
@@ -2565,7 +2580,7 @@ test("Terra gets same-moment positioning together even across a sealed reply", a
   await narrateSceneOutcome(model, outcome, []);
   assert.deepEqual(payload?.beats[0]?.localActions, [
     { actor: "Ana", declaration: "Me cubro detrás de la reja." },
-    { actor: "Bea", declaration: "Levanto mi escudo junto a Ana." },
+    { actor: "Bea", declaration: "Levanto mi escudo." },
   ]);
   assert.ok(payload?.beats[1]?.replyId);
 });

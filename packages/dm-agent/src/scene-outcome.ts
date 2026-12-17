@@ -1626,6 +1626,8 @@ export function buildSceneOutcome(params: {
         && substantiveNpcs.has(previous.payload.npcId)) continue;
     }
     const before = beats.length;
+    const allyStep = result.kind === "move_local" && intent?.targetId && state.party.has(intent.targetId)
+      && (intent.moveAction ?? "step") === "step";
     if (result.approach) {
       const { targetId } = result.approach;
       const target = scene?.features.get(targetId);
@@ -1665,8 +1667,7 @@ export function buildSceneOutcome(params: {
             beats.push(...reply.map((beat) => ({ ...unansweredQuestion(beat), ...questionsFor(seq) })));
           }
         } else if (result.kind === "move_local" && event.type === "local_moved" && result.summary) {
-          const alongsideAlly = intent?.targetId && state.party.has(intent.targetId) && (intent.moveAction ?? "step") === "step";
-          beats.push({ ref: `e${seq}`, ...eventBeat(result.summary, alongsideAlly ? { confirmedResult: result.summary } : undefined) });
+          beats.push({ ref: `e${seq}`, ...eventBeat(result.summary, allyStep ? { confirmedResult: result.summary } : undefined) });
         } else {
           beats.push(...tell(event, state, sessionId, privatePayoffs, events, truceEnded, travelActions.get(seq))
             .flatMap((beat) => beat.kind === "utterance" ? sealAnswer(seq, { ...beat, ...questionsFor(seq) }) : [beat]));
@@ -1686,9 +1687,11 @@ export function buildSceneOutcome(params: {
         && result.status === "applied" && !result.eventSeqs.length
         && !intent?.dependsOn?.length && !intent?.fallbackFor && !result.combatConstraint
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
+      const fact = sentence(result.summary);
       beats.push(result.kind === "pass_turn"
         ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
-        : { ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary),
+        : { ref, kind: "result", fact, numbers: numbersIn(result.summary),
+          ...(allyStep && result.status === "applied" && !result.eventSeqs.length && { confirmedResult: fact }),
           ...(positioning && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
     }
     const checked = result.kind === "check" && result.eventSeqs.map((seq) => bySeq.get(seq))
