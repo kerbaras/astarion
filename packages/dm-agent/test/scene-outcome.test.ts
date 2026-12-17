@@ -781,7 +781,7 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
     ambience: outcome.motifs[0] ? { motifId: outcome.motifs[0].id, text: `${outcome.motifs[0].text}, lenta.` } : null,
     segments: outcome.beats.map((beat): DraftSegment => {
       const replyId = "replyId" in beat ? String(beat.replyId) : beat.quote !== undefined ? beat.ref : undefined;
-      return replyId ? { kind: "reply", replyId, lead: "La voz se abre paso entre los ruidos" } : { kind: "narration",
+      return replyId ? { kind: "reply", replyId, ...(!beat.handoffLead && { lead: "La voz se abre paso entre los ruidos" }) } : { kind: "narration",
         text: beat.questionOutcome?.text ?? beat.confirmedResult ?? beat.requiredText
           ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro.") };
     }),
@@ -4826,6 +4826,40 @@ test("a shared departure waits for a conditional handoff, even after a promised 
   assert.equal(replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.sceneId, "yard");
   assert.equal(store.read().some(({ type }) => type === "scene_traveled"), false);
   assert.match(renderSceneOutcome(outcome), /Enseguida les doy la nota/u);
+});
+
+test("a renewed request completes an authored narrative handoff without repeating it on crossing", async (t) => {
+  const campaign = kit();
+  const npc = campaign.kit.npcs.find(({ id }) => id === "herbalist")!;
+  npc.answers = [{ id: "constancia", topic: "carta", line: "En cuanto pueda bajar sin peligro, te doy una carta sellada." }];
+  const route = campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!;
+  route.crossing = "Con la entrada despejada, la herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const request = (actor: string, span: string): TurnPlanIntent => ({
+    id: actor, kind: "talk", actor, span, npcId: "herbalist", dialogueKind: "known", answerId: "constancia",
+    questionOutcome: { status: "answered" },
+  });
+  const first = play(store, ctx, 1, [request("ana", "¿Puede bajar con la carta?")]);
+  assert.match(renderSceneOutcome(first.outcome), /sin peligro/u);
+  const second = play(store, ctx, 2, [
+    request("ana", "¿Podés bajar ahora y darnos la carta?"),
+    { ...request("bea", "Tiranos la carta por la ventana."), questionOutcome: {
+      status: "partially_answered", unresolved: "No sé si puedo pasarla por la ventana.",
+    } },
+  ]);
+  const text = renderSceneOutcome(second.outcome);
+  assert.match(text, /baja y les pone en la mano una carta sellada/u);
+  assert.match(text, /ventana/u);
+  assert.doesNotMatch(text, /sin peligro|No sé si puedo/u);
+  const narration = await narrateSceneOutcome(narratorReturning(goodDraft(second.outcome)).model, second.outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.match(narration.text, /carta sellada y dice: «Mostrásela al guardia/u);
+  assert.equal(store.read().filter(({ type }) => type === "clue_handed_off").length, 0);
+  const third = play(store, ctx, 3, ["ana", "bea", "cai"].map((actor) => ({
+    id: actor, kind: "travel", actor, span: "Cruzo a la Sala de cadenas.", routeId: "walk",
+  })));
+  assert.match(renderSceneOutcome(third.outcome), /El grupo cruza el canal/u);
+  assert.doesNotMatch(renderSceneOutcome(third.outcome), /carta sellada/u);
 });
 
 for (const { openRoute, obstacle } of [

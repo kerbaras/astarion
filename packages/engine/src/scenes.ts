@@ -17,7 +17,7 @@ type Provenance = Pick<SceneEvent, "seq" | "sessionId" | "actor"> & { cause: Sce
 type Visit = { sceneId: string; routeId?: string; entered: Provenance; exited?: Provenance };
 type Discovery = Pick<Extract<SceneEvent, { type: "clue_revealed" }>["payload"], "method" | "sourceId" | "recipients">
   & Provenance & { sceneId: string };
-type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients" | "response">
+type Utterance = Pick<Extract<SceneEvent, { type: "npc_utterance" }>["payload"], "gist" | "disclosures" | "recipients" | "response" | "narrativeHandoff">
   & Provenance & { sceneId: string };
 type Handoff = Pick<Extract<SceneEvent, { type: "clue_handed_off" }>["payload"], "fromId" | "toId" | "open"> & Provenance;
 type AskRoute = Extract<Kit["clues"][number]["discoveries"][number], { method: "ask" }>;
@@ -511,7 +511,10 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "scene", id: sceneId } });
         }
       } else {
-        const { gist, disclosures, recipients, response, ceasefire } = event.payload;
+        const { gist, disclosures, recipients, response, ceasefire, narrativeHandoff } = event.payload;
+        if (narrativeHandoff && (response || disclosures.length)) {
+          throw new Error("A narrative handoff cannot apply dialogue or reveal clues");
+        }
         if (ceasefire && (response?.kind !== "deal" || !session.combat?.order.some(({ id, active }) => id === npcId && active))) {
           throw new Error(`Ceasefire requires a deal with active combatant ${npcId}`);
         }
@@ -528,7 +531,8 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         const discovery = { ...provenance, sceneId, method: "ask" as const, sourceId: npcId, recipients };
         const records = disclosures.map((clueId) => discoveryFor(world, scene, clueId, discovery));
         for (const discoveries of records) recordDiscovery(discoveries, discovery, scene);
-        npc.utterances.push({ ...provenance, sceneId, gist, disclosures, recipients, ...(response && { response }) });
+        npc.utterances.push({ ...provenance, sceneId, gist, disclosures, recipients, ...(response && { response }),
+          ...(narrativeHandoff && { narrativeHandoff }) });
         if (response?.kind === "escort"
           || (response?.kind === "deal" && response.escort && npcLocation(npc, sessionId)?.kind !== "party")) {
           (npc.relocations ??= []).push({ ...provenance, location: { kind: "party" } });

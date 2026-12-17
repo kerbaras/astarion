@@ -260,6 +260,22 @@ function resolveCombatant(
 
 type DialogueResponse = Extract<Command, { type: "npc_dialogue" }>["response"];
 
+const handoffItem = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+  .match(/\b(?:una?|el|la)\s+(\p{L}+)/u)?.[1];
+const authoredHandoff = (state: Projection, sessionId: string, sceneId: string, line: string, request: string) => {
+  const promise = line.match(/\b(?:te|les) (?:doy|daré|entrego|entregaré|paso|pasaré) ((?:un|una|el|la) [^.!?;]+)/iu);
+  const item = promise && handoffItem(promise[1]);
+  if (!item || !mentionsTableTerm(request, item)
+    || !/\b(?:baj\p{L}*|darnos|dar[nm]e|entreg\p{L}*|pas\p{L}*|tir\p{L}*|esper\p{L}*)\b/iu.test(request)) return;
+  for (const route of state.sceneWorld?.topology.routes ?? []) {
+    if (route.from !== sceneId || routeNeed(state, sessionId, route)) continue;
+    const clause = route.crossing?.match(/^([^«]+):\s*«([^»]+)»/u);
+    if (!clause) continue;
+    const action = clause[1].match(/\b(?:les (?:pone en la mano|da|entrega|pasa)) ((?:un|una|el|la) [^.!?;]+)$/iu);
+    if (action && handoffItem(action[1]) === item) return { lead: clause[1], gist: clause[2] };
+  }
+};
+
 const responseKey = (response: DialogueResponse) => [
   response.kind,
   "reason" in response ? response.reason : "",
@@ -815,7 +831,7 @@ function partyDeparture(
     return events.some((event) => seqs.has(event.seq) && (
       event.type === "clue_handed_off" || event.type === "feature_transitioned" || event.type === "local_moved"
       || event.type === "scene_traveled" || (event.type === "npc_utterance"
-        && ["deal", "escort"].includes(event.payload.response?.kind ?? ""))
+        && (event.payload.narrativeHandoff || ["deal", "escort"].includes(event.payload.response?.kind ?? "")))
     ));
   };
   if (departures.some((other) => (condition.test(other.span) || waitingSeats.has(other.actor)) && !prerequisite(other))
@@ -1359,6 +1375,28 @@ function adjudicateIntent(
           || (response.kind === "refusal" && response.reason === "boundary")
           ? resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist
           : undefined;
+        if (!inCombat && response.kind === "known" && currentLine) {
+          const previous = recordIdempotent.previous(intent.id, "narrative-handoff");
+          const priorHandoff = npc.utterances.find((entry) => entry.narrativeHandoff?.answerId === response.answerId
+            && recipients.every((id) => entry.recipients.includes(id)));
+          const promised = npc.utterances.some((entry) => entry.response?.kind === "known"
+            && entry.response.answerId === response.answerId && entry.gist === currentLine && heard(entry.seq));
+          const handoff = promised ? authoredHandoff(state, sessionId, scene.id, currentLine, intent.span) : undefined;
+          if (previous || handoff && !priorHandoff) {
+            const event = previous ?? (handoff && recordIdempotent({
+              type: "record_npc_utterance", sceneId: scene.id, npcId: npc.id, recipients, disclosures: [],
+              gist: handoff.gist,
+              narrativeHandoff: { answerId: response.answerId, lead: handoff.lead },
+              cause: { sourceId: intent.actor },
+            }, intent.id, "narrative-handoff"));
+            if (event) return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied",
+              eventSeqs: [event.seq], spentAction: false } };
+          }
+          if (handoff && priorHandoff) {
+            return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied",
+              eventSeqs: [], spentAction: false, repeatOf: priorHandoff.seq } };
+          }
+        }
         const earlier = response.kind === "acknowledge" || response.kind === "escort" || response.kind === "part" || response.kind === "farewell"
           || (response.kind === "refusal" && response.reason === "unknown")
           ? undefined
