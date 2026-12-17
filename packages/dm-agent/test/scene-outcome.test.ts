@@ -21,7 +21,7 @@ import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
-import { buildPlanContext, planTurn } from "../src/turn-plan.js";
+import { buildPlanContext, planTurn, turnPlanDraftSchema } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
@@ -993,6 +993,19 @@ test("asked-for Vault hints omit hidden features and now-redundant gate maneuver
   assert.ok(after.invitation?.choices.includes("Ir hacia Cámara del Portal"));
   assert.ok((after.invitation?.choices.length ?? 0) <= 2);
   assert.doesNotMatch(renderSceneOutcome(after), /Forzar la reja|Correr el cerrojo/u);
+});
+
+test("observing the Vault grate does not suggest using its hidden latch", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies[0];
+  topology.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, topology);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "look", kind: "move_local", actor: "bea", span: "Examino la reja desde donde estoy", targetId: "reja_boveda" },
+  ]);
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /reja/iu);
+  assert.doesNotMatch(narration, /cerrojo silencioso|baldosa|la ese detalle/iu);
 });
 
 test("asked-for hints leave the open Chamber route available after a blocked grate attempt", (t) => {
@@ -3654,6 +3667,169 @@ test("a party wipe closes the outcome even though the scene has open exits", (t)
   assert.equal(outcome.callbacks.length, 0);
   assert.match(renderSceneOutcome(outcome), /el grupo cae\.$/u);
   assert.notDeepEqual(checkNarration(outcome, { ...goodDraft(outcome), invitation: "¿A dónde van ahora?" }), []);
+});
+
+test("reading the South Marker says what its trail marks show, and the table can ask again", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const question = (turn: number, seq: number) => {
+    return renderSceneOutcome(play(store, ctx, turn, [
+      { id: "question", kind: "scene_question", actor: "bea", span: "¿Qué dicen las marcas del sendero?",
+        findingRef: `${seq}:hito_del_sur:despejar_hito` },
+    ]).outcome);
+  };
+  assert.match(question(1, store.read().at(-1)!.seq + 1), /no hay indicios/iu);
+  const { execution, outcome } = play(store, ctx, 2, [
+    { id: "read", kind: "interact", actor: "ana", span: "Aparto la corteza del hito para leer las marcas",
+      featureId: "hito_del_sur", transitionId: "despejar_hito" },
+  ]);
+  const finding = /Las marcas indican que el sendero baja hacia la Bóveda de Raíces/iu;
+  assert.match(renderSceneOutcome(outcome), finding);
+  assert.match(question(3, execution.results[0].eventSeqs[0]), finding);
+});
+
+test("a question can refer to another hero's successful read in the same turn", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const question = { id: "ask", kind: "scene_question", actor: "bea", span: "¿Qué dicen las marcas del sendero?",
+    findingFromIntentId: "read" } as const;
+  const read = { id: "read", kind: "interact", actor: "ana", span: "Aparto la corteza del hito para leer las marcas",
+    featureId: "hito_del_sur", transitionId: "despejar_hito" } as const;
+  const { intents } = turnPlanDraftSchema.parse({ intents: [question, read] });
+  const { execution, outcome } = play(store, ctx, 1, intents);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  const narration = renderSceneOutcome(outcome);
+  assert.equal(narration.match(/Las marcas indican que el sendero baja hacia la Bóveda de Raíces/giu)?.length, 1);
+  assert.doesNotMatch(narration, /no hay indicios/iu);
+});
+
+test("a question about a same-turn reread still reveals the known marker finding", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const read = { id: "read", kind: "interact", actor: "ana", span: "Aparto la corteza del hito para leer las marcas",
+    featureId: "hito_del_sur", transitionId: "despejar_hito" } as const;
+  const first = play(store, ctx, 1, [read]);
+  assert.equal(first.execution.results[0].status, "applied");
+  const { intents } = turnPlanDraftSchema.parse({ intents: [read,
+    { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué dicen las marcas del sendero?", findingFromIntentId: "read" },
+  ] });
+  const { execution, outcome } = play(store, ctx, 2, intents);
+  assert.equal(execution.results[0].rejection?.code, "already_resolved");
+  assert.deepEqual(execution.results[0].eventSeqs, []);
+  assert.equal(execution.results[1].status, "applied");
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /Las marcas indican que el sendero baja hacia la Bóveda de Raíces/iu);
+  assert.doesNotMatch(narration, /no hay indicios/iu);
+});
+
+for (const face of [2, 16]) {
+  test(`the black-roots recall makes its canonical lore public only on success (d20=${face})`, (t) => {
+    const campaign = loadDemoKitCampaign();
+    const dry = campaign.kit.topologies[0];
+    dry.entrySceneId = "boveda_de_raices";
+    const { store, ctx } = setup(t, campaign, dry);
+    const proposal = plan(store, 1, [
+      { id: "recall", kind: "improvise", actor: "ana", span: "Intento recordar algo sobre las raíces negras", recallId: "raices_negras" },
+    ]);
+    const finding = /se tensan al compás del pulso del portal/iu;
+    const context = () => {
+      const events = store.read();
+      return buildPlanContext(replay(events), events, ctx.sessionId, proposal.inputs).scene;
+    };
+    assert.deepEqual(context()?.recalls, [{ id: "raices_negras", subject: "Recordar saber arcano sobre las raíces negras" }]);
+    assert.doesNotMatch(JSON.stringify(context()), finding);
+    const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+    assert.ok(pending.pendingRoll);
+    assert.doesNotMatch(JSON.stringify(context()), finding);
+    const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+      resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [face] } } });
+    const events = store.read();
+    const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+    const resolved = events.filter(({ type }) => type === "rule_resolved").at(-1)!;
+    const answer = play(store, ctx, 2, [
+      { id: "question", kind: "scene_question", actor: "bea", span: "¿Qué recordó Ana sobre las raíces?",
+        findingRef: `${resolved.seq}:recall` },
+    ]);
+    assert.equal(answer.execution.results[0].spentAction, false);
+    assert.equal(answer.execution.results[0].eventSeqs.length, 0);
+    if (face === 16) {
+      assert.match(renderSceneOutcome(outcome), finding);
+      assert.match(renderSceneOutcome(answer.outcome), finding);
+      assert.match(JSON.stringify(context()?.knownFindings), finding);
+    } else {
+      assert.doesNotMatch(renderSceneOutcome(outcome), finding);
+      assert.match(renderSceneOutcome(answer.outcome), /no hay indicios/iu);
+      assert.deepEqual(context()?.knownFindings, []);
+    }
+  });
+}
+
+test("the table can ask about reading the failing rune without touching it, and a successful read identifies it", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies[0];
+  dry.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, dry);
+  const question = play(store, ctx, 1, [
+    { id: "question", kind: "scene_question", actor: "ana", span: "¿Puedo usar saber arcano para identificar la runa sin tocarla?",
+      checkId: "leer_sello" },
+  ]);
+  assert.equal(question.execution.results[0].eventSeqs.length, 0);
+  assert.match(renderSceneOutcome(question.outcome), /puede intentarlo con una prueba de saber arcano/iu);
+  assert.doesNotMatch(renderSceneOutcome(question.outcome), /la runa partida/iu);
+  const proposal = plan(store, 2, [
+    { id: "rune", kind: "check", actor: "ana", span: "Identifico la runa que cede al pie del arco", checkId: "leer_sello" },
+  ]);
+  const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll);
+  const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [16] } } });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  const finding = "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha.";
+  assert.ok(outcome.beats.some(({ requiredText }) => requiredText === finding));
+  const seq = execution.results[0].eventSeqs.at(-1)!;
+  const followUp = play(store, ctx, 3, [
+    { id: "question", kind: "scene_question", actor: "bea", span: "¿Cuál de las runas cede?",
+      findingRef: `${seq}:sello_de_raices:leer_runas` },
+  ]);
+  assert.ok(renderSceneOutcome(followUp.outcome).includes(finding));
+});
+
+test("a check eligibility question is answered for the scene the party leaves that turn", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies[0];
+  dry.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, dry);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "ask", kind: "scene_question", actor: "bea", span: "¿Puedo intentarlo con saber arcano?", checkId: "leer_sello" },
+    ...["ana", "bea", "cai"].map((actor): TurnPlanIntent => ({
+      id: actor, kind: "travel", actor, span: "Voy a la Bóveda", routeId: "retroceder_boveda",
+    })),
+  ]);
+  assert.equal(outcome.scene?.name, "Bóveda de Raíces");
+  assert.match(renderSceneOutcome(outcome), /Bea podía intentarlo antes de salir, con una prueba de saber arcano/iu);
+});
+
+test("a public answer and same-turn rune reading disclose the finding once and answer the other reader directly", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies[0];
+  dry.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, dry);
+  const turn = plan(store, 1, [
+    { id: "ask", kind: "talk", actor: "cai", span: "¿Cuál de las runas cede?", npcId: "queen",
+      dialogueKind: "known", answerId: "estado_de_la_brecha" },
+    { id: "question", kind: "scene_question", actor: "bea", span: "¿Puedo usar saber arcano para identificarla sin tocarla?",
+      checkId: "leer_sello" },
+    { id: "read", kind: "check", actor: "ana", span: "Identifico la runa al pie del arco", checkId: "leer_sello" },
+  ]);
+  const pending = executeTurnPlan(turn, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll);
+  const execution = executeTurnPlan(turn, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [16] } } });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  const text = renderSceneOutcome(outcome);
+  assert.equal(text.match(/La runa partida ya no sostiene el sello/giu)?.length, 1);
+  assert.match(text, /Bea, Ana ya hizo la prueba; no hace falta repetirla/iu);
+  assert.ok(outcome.beats.some(({ featureResult }) => featureResult?.actor === "Ana"));
+  assert.equal(outcome.beats.filter(({ requiredText }) => requiredText?.includes("por esa grieta empuja la brecha")).length, 1);
 });
 
 test("scene_question answers directly from committed feature state instead of saying no hay indicios", (t) => {

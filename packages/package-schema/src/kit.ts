@@ -10,7 +10,7 @@ const featureSchema = z.strictObject({
   passageTo: idSchema.optional(),
   zone: z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]).optional(),
   transitions: z.array(z.strictObject({
-    ...identified, from: idSchema, to: idSchema, action: text, observation: z.literal(true).optional(),
+    ...identified, from: idSchema, to: idSchema, action: text, observation: z.literal(true).optional(), finding: text.optional(),
   })).optional(),
 });
 const featureTarget = z.strictObject({ type: z.literal("feature"), featureId: idSchema });
@@ -43,6 +43,12 @@ const sceneSchema = z.strictObject({
   })).optional(),
   pressureAfterTurns: z.int().positive().optional(),
   checks: z.array(stakesCheck).optional(),
+  recalls: z.array(z.strictObject({
+    id: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), subject: text.max(60),
+    stat: z.enum(D20_STATS), skill: z.enum(D20_SKILLS),
+    difficulty: z.enum(["facil", "media", "dificil", "muy_dificil", "casi_imposible"]),
+    finding: text,
+  })).optional(),
   pressureMoves: z.array(z.discriminatedUnion("kind", [
     z.strictObject({ ...identified, kind: z.literal("cue"), cue: text }),
     z.strictObject({ ...identified, kind: z.literal("advance_clock"), clockId: idSchema, cue: text.optional() }),

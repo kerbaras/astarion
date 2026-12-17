@@ -59,6 +59,18 @@ function kitWithCheck() {
   return { input, scene, check };
 }
 
+test("recall IDs start with a letter and fit the internal preset ID", () => {
+  const input = kit();
+  const recall = { id: "rune_2", subject: "Recall the rune", stat: "INT", skill: "saber_arcano",
+    difficulty: "media", finding: "The rune seals the sluice." } as const;
+  input.kit.topologies[0].scenes[0].recalls = [recall];
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+  for (const id of ["2nd_rune", "_rune", "second-rune", "r".repeat(42)]) {
+    input.kit.topologies[0].scenes[0].recalls = [{ ...recall, id }];
+    assert.throws(() => parseAdventurePackage(input), /"recalls"/u);
+  }
+});
+
 test("rejects unsupported d20 stat and skill names in authored checks", () => {
   const { input, check } = kitWithCheck();
   assert.doesNotThrow(() => parseAdventurePackage(input));

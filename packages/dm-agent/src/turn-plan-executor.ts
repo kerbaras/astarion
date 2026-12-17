@@ -9,6 +9,7 @@ import { advanceCombat, DEFEATED, hostileTargets, openEncounter, retreatTravel }
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { toImprovisation } from "./d20.js";
+import { recallPresetPrefix } from "./findings.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
@@ -1491,7 +1492,19 @@ function adjudicateIntent(
         return adjudicateAct(intent, "atacar", state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
 
       case "improvise": {
-        if (!intent.improvisation) {
+        if (intent.recallId) {
+          const recall = scene && state.sceneWorld?.scenes.get(scene.id)?.definition.recalls
+            ?.find(({ id }) => id === intent.recallId);
+          if (!recall || intent.improvisation || intent.targetId) {
+            return { result: reject(intent, "invalid_source", "Falta un recuerdo canónico de esta escena.", state, sessionId) };
+          }
+          const { id, subject, stat, skill, difficulty } = recall;
+          return adjudicateAct(intent, {
+            id: recallPresetPrefix + id, name: subject, target: "self",
+            roll: { kind: "check", stat, skill, difficulty }, effects: [],
+          }, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
+        }
+        if (!intent.improvisation || intent.improvisation.id.startsWith(recallPresetPrefix)) {
           return { result: reject(intent, "invalid_source", "Falta describir la maniobra improvisada.", state, sessionId) };
         }
         const improvisation = toImprovisation(intent.improvisation, intent.span, true);
