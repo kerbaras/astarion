@@ -1197,12 +1197,10 @@ export function buildSceneOutcome(params: {
       .replace(/\bno se sabe en (?:el )?canon\b/giu, (part) => voice(part, observer ? "no sabe" : "no sé"));
   };
   const publicAnswer = (text: string, observer?: string) => publicQuestionText(inWorldAnswer(text, observer));
-  const clauseBeat = (ref: string, seat: string, span: string, reason: string) => {
+  const clauseBeat = (ref: string, seat: string, reason: string) => {
     const actor = nameOf(seat);
-    const source = publicQuestionText(span.replace(/\s+/gu, " "))?.slice(0, 160);
-    const safeReason = publicAnswer(reason) ?? "Necesito que me aclares esa parte para poder seguir.";
-    const fact = sentence(mentionsPhrase(safeReason, actor) ? safeReason
-      : `${actor}, ${source ? `sobre lo que dijiste (${source}): ` : ""}${safeReason}`);
+    const safeReason = publicAnswer(reason) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
+    const fact = sentence(mentionsPhrase(safeReason, actor) ? safeReason : `${actor}: ${safeReason}`);
     return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
   };
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
@@ -1316,7 +1314,7 @@ export function buildSceneOutcome(params: {
         const reason = result.summary ?? (intent.fallbackFor
           ? "No se cumplió la condición para hacer esa alternativa."
           : "Quedó sin hacerse porque se le dio prioridad a la otra acción.");
-        beats.push(clauseBeat(ref, result.actor, intent.span, reason));
+        beats.push(clauseBeat(ref, result.actor, reason));
       }
       continue;
     }
@@ -1617,7 +1615,7 @@ export function buildSceneOutcome(params: {
         }
         if (!obstacle) {
           if (intent && execution.plan.dispositions) {
-            beats.push(clauseBeat(ref, result.actor, intent.span, "No se pudo hacer porque el paso anterior quedó sin resolver."));
+            beats.push(clauseBeat(ref, result.actor, "No se pudo hacer porque el paso anterior quedó sin resolver."));
           }
           continue;
         }
@@ -1802,8 +1800,8 @@ export function buildSceneOutcome(params: {
       ...(spent && { occupiedActors: actorNames }),
       ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: obstacle }) });
   }
-  for (const [i, { seat, span, reason }] of (execution.plan.dispositions ?? []).entries()) {
-    beats.push(clauseBeat(`clause:${i}`, seat, span, reason));
+  for (const [i, { seat, reason }] of (execution.plan.dispositions ?? []).entries()) {
+    beats.push(clauseBeat(`clause:${i}`, seat, reason));
   }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);

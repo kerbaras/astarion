@@ -152,6 +152,16 @@ function featureReachLine(scene: SceneView, actor: CharacterSheet, feature: NonN
   return `${feature.name} queda a distancia (${distance} ${distance === 1 ? "tramo" : "tramos"}); para llegar hay que ${approach}`;
 }
 
+function observeFeature(actor: string, feature: NonNullable<ReturnType<SceneView["features"]["get"]>>, span: string) {
+  const label = feature.name.toLowerCase();
+  if (/^(?:el|la|los|las)\s/u.test(label)) return `${actor} examina ${label}.`;
+  const noun = label.match(/^\p{L}+/u)?.[0];
+  const article = noun && [...(feature.transitions ?? []).map(({ action }) => action), span].flatMap((text) =>
+    [...text.toLowerCase().matchAll(/(?<!\p{L})(el|la|los|las)\s+(\p{L}+)/gu)]
+      .filter(([, , word]) => word === noun).map(([, determiner]) => determiner))[0];
+  return article ? `${actor} examina ${article} ${label}.` : `${actor} se detiene a examinar un detalle: ${label}.`;
+}
+
 function reject(
   intent: TurnPlanIntent,
   code: RejectionCode,
@@ -1198,7 +1208,7 @@ function adjudicateIntent(
         const feature = intent.featureId && scene.features.get(intent.featureId);
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
-          summary: feature ? `${hero.name} examina ${feature.name}.`
+          summary: feature && !hiddenFeature(feature) ? observeFeature(hero.name, feature, intent.span)
             : `${hero.name} mira alrededor y no distingue nada nuevo a simple vista.`,
           spentAction: false,
         } };

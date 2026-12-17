@@ -41,7 +41,7 @@ for (const reasons of [undefined, {}, { grounding: "Un resultado inventado.", ex
 }
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import { buildPlanContext, planTurn, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
-import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
+import type { TurnPlan, TurnPlanDraft, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
 
@@ -3195,12 +3195,16 @@ test("a numbered clarification reply uses that player's previous options after a
       if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
       const inputs = JSON.parse((messages[0] as { text: string }).text).inputs as Input[];
       contexts.push(inputs);
-      const args = contexts.length === 1
+      const plan = contexts.length === 1
         ? { intents: [], clarification: { seat: "hero_1", question, options } }
         : { intents: inputs.flatMap(({ seat, clarification }) => clarification?.selectedReading === "A Ilse" ? [
           { id: "ask", kind: "talk", actor: seat, span: originalText, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
         ] : []) };
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args }] };
+      const dispositions = inputs.flatMap(({ seat, text, clarification }, input) =>
+        !clarification?.selectedReading && contexts.length > 1
+          ? [{ input, span: text, status: "acknowledged", reason: seat === "hero_1" ? "Ana, te escucho." : "Bea, te escucho." }]
+          : []);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { ...plan, dispositions } }] };
     },
   };
   let game = new MultiplayerGame(model, "reply", path, () => {}, {
@@ -3259,7 +3263,16 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
         return { text: JSON.stringify(goodDraft(payload)) };
       }
       seen.push(payload);
-      return { calls: [{ id: "beat", name: "submit_turn_plan", args: await brain(payload) }] };
+      const args = await brain(payload) as TurnPlanDraft;
+      if (Array.isArray(args.intents) && args.decision !== "wait" && !args.dispositions) {
+        args.dispositions = (payload as BeatContext).inputs.flatMap(({ id, text, seat, clarification }, input) =>
+          (id === undefined || args.consumedInputIds === undefined || args.consumedInputIds.includes(id))
+            && seat !== args.clarification?.seat
+            && !args.intents.some(({ actor, span }) => actor === seat && (text.includes(span) || clarification))
+            ? [{ input, span: text, status: "acknowledged" as const, reason: "Entendido; lo tengo en cuenta." }]
+            : []);
+      }
+      return { calls: [{ id: "beat", name: "submit_turn_plan", args }] };
     },
   };
   let game = new MultiplayerGame(model, sessionId, path, () => {}, {
@@ -4111,7 +4124,9 @@ test("a held beat stays silent and keeps its messages across restart until a fol
 });
 
 test("the collection deadline forces a held beat to advance even if the Brain asks to wait again", async (t) => {
-  const table = hostedBeats(t, () => ({ decision: "wait", intents: [] }), 1, 600);
+  const table = hostedBeats(t, ({ inputs, mustAdvance }) => ({ decision: "wait", intents: [],
+    ...(mustAdvance && { dispositions: [{ input: 0, span: inputs[0].text, status: "held", reason: "La decisión sigue en manos del grupo." }] }),
+  }), 1, 600);
   const ana = table.join("Ana");
   table.action(ana, "first", "¿Qué hacemos?");
   await table.until(({ turn }) => turn === 2);
@@ -4373,6 +4388,7 @@ test("planTurn repairs a clarification turn that drops another seat's independen
         intents: calls === 1 ? [] : [
           { id: "inspect", kind: "move_local", actor: "bea", span: "Me agacho a mirar el farol del patio", targetId: "lantern" },
         ],
+        dispositions: calls === 1 ? [] : [{ input: 1, span: "¿Qué lo traba?", status: "held", reason: "Primero hay que examinarlo de cerca." }],
         clarification: { seat: "ana", question: "¿A quién le preguntás?", options },
       } }] };
     },
@@ -4557,6 +4573,8 @@ test("table chatter naming a feature during another seat's clarification is not 
         calls: [{
           id: "plan", name: "submit_turn_plan", args: {
             intents: [],
+            dispositions: [{ input: 1, span: "Ojo con el farol del patio, mejor no tocarlo todavía",
+              status: "acknowledged", reason: "Por ahora nadie toca el farol." }],
             clarification: {
               seat: "ana", question: "¿A quién le hablás?",
               options: [
@@ -4749,6 +4767,8 @@ test("table chatter using paso as a noun next to a feature is not flagged as a d
         calls: [{
           id: "plan", name: "submit_turn_plan", args: {
             intents: [],
+            dispositions: [{ input: 1, span: "No vayan por el paso junto al farol del patio",
+              status: "acknowledged", reason: "Queda hecha la advertencia al grupo." }],
             clarification: {
               seat: "ana", question: "¿A quién le hablás?",
               options: [
