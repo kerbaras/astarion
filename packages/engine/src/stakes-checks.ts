@@ -280,7 +280,7 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   const { natural20Passes, inspirationCap } = pinnedCheckOptions(state.run);
   const nat20 = prepare([...onSuccess, ...natural20]);
   const nat1 = prepare([...onFailure, ...natural1]);
-  if ((nat20.skipped === success.skipped && isDeepStrictEqual(success.world, nat20.world))
+  if ((natural20.length > 0 && nat20.skipped === success.skipped && isDeepStrictEqual(success.world, nat20.world))
     || (nat1.skipped === failure.skipped && isDeepStrictEqual(failure.world, nat1.world))) {
     throw new Error("Check has no meaningful critical stakes");
   }

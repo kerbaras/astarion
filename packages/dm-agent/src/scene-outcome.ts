@@ -1036,13 +1036,23 @@ export function buildSceneOutcome(params: {
         ? { ref, ...eventBeat(result.summary, { confirmedResult: result.summary }) }
         : { ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
-    if (result.kind === "move_local" && result.eventSeqs.length === 0 && intent?.targetId && scene && sameScene
-      && !mootFeatures.has(intent.targetId)) {
-      const candidate = scene.features.get(intent.targetId);
+    const checked = result.kind === "check" && result.eventSeqs.map((seq) => bySeq.get(seq))
+      .find((event) => event?.type === "rule_resolved" && (event.payload.outcome as StakesCheckOutcome).kind === "stakes_check_resolved");
+    const observation = checked && checked.type === "rule_resolved" ? checked.payload.outcome as StakesCheckOutcome : undefined;
+    const observed = observation?.success && observation.target.type === "feature"
+      && state.sceneWorld?.scenes.get(scene?.id ?? "")?.definition.checks?.some(({ id, observation: inspect }) => inspect && id === observation.checkId);
+    const guidedFeature = observed && observation?.target.type === "feature" ? observation.target.featureId
+      : result.kind === "observe" ? intent?.featureId
+      : result.kind === "move_local" && result.eventSeqs.length === 0 ? intent?.targetId
+      : undefined;
+    if (guidedFeature && scene && sameScene && !mootFeatures.has(guidedFeature)) {
+      const candidate = scene.features.get(guidedFeature);
       const feature = candidate && !hiddenFeature(candidate) ? candidate : undefined;
       const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
-      const actions = feature?.transitions?.filter(({ id, from }) => from === feature.state
-        && !checks.some((check) => isCheckSuccessTransition(check, feature.id, id))) ?? [];
+      const actions = feature?.transitions?.filter(({ from }) => from === feature.state).flatMap((transition) => {
+        const check = checks.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
+        return check ? observed ? [{ ...transition, action: check.reason }] : [] : [transition];
+      }) ?? [];
       const fresh = feature ? actions.filter(({ id }) => {
         const key = guidanceKey(feature, id);
         return !deliveredKeys.has(key) && !guidance.has(key);
@@ -1176,26 +1186,20 @@ function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText
   };
 }
 
-/** A hero heading out while others have not said they follow: ask the table whether everyone goes. */
 function departureInvitation(execution: PlanExecutionResult, state: Projection, nameOf: (id: string) => string) {
+  const veto = execution.results.find(({ rejection }) => rejection?.code === "party_stayed")?.rejection;
+  if (veto?.waitingFor?.length) {
+    const addressedTo = listed(veto.waitingFor.map(nameOf));
+    const question = veto.waitingFor.length > 1 ? "¿Se quedan o van con el grupo?" : "¿Te quedás o vas con el grupo?";
+    return { question, addressedTo, choices: [] };
+  }
   const held = execution.results.find(({ rejection }) => rejection?.code === "party_split");
   const travel = held && execution.plan.intents.find(({ id }) => id === held.intentId);
   const destination = travel && travelDestination(state, travel);
   if (!held?.rejection || !destination) return undefined;
   const name = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
-  const question = held.rejection.alternatives.length > 1 ? `¿Por dónde van hacia ${name}?` : `¿Van con ${nameOf(held.actor)} hacia ${name}?`;
-  const sheets = projectCharacterSheets(state);
-  const declarers = new Set(execution.plan.inputs.map(({ seat }) => seat));
-  const seats = declarers.size > 0 ? declarers : new Set(execution.plan.intents.map(({ actor }) => actor));
-  const undecided = held.rejection.waitingFor ?? [...seats].filter((seat) => {
-    const hero = sheets.get(seat);
-    return seat !== held.actor && hero && hero.hp > 0 && !hero.caido
-      && !execution.plan.intents.some((other) => other.actor === seat && other.kind === "travel"
-        && travelDestination(state, other) === destination
-        && (!travel?.routeId || !other.routeId || other.routeId === travel.routeId));
-  });
-  const addressedTo = held.rejection.alternatives.length === 1 && undecided.length ? listed(undecided.map(nameOf)) : undefined;
-  return { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"], ...(addressedTo && { addressedTo }) };
+  const question = `¿Por dónde van hacia ${name}?`;
+  return { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] };
 }
 
 /** Names not disclosed to the table in this session. */
