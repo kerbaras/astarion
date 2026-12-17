@@ -59,6 +59,7 @@ export type StorytellerState = {
   lastSceneId?: string;
   lastFeatureSignature?: string;
   lastDiscoveredClueCount?: number;
+  lastKnownNpcNames?: string;
   turnsSinceRefresh?: number;
   sceneCompaction?: SceneCompaction;
   gmBrief: GmBrief;
@@ -101,6 +102,7 @@ const persistedStateSchema = storytellerUpdateSchema.extend({
   lastSceneId: z.string().optional(),
   lastFeatureSignature: z.string().optional(),
   lastDiscoveredClueCount: z.number().int().min(0).optional(),
+  lastKnownNpcNames: z.string().optional(),
   turnsSinceRefresh: z.number().int().min(0).optional(),
   sceneCompaction: z.object({
     attemptedThrough: z.number(),
@@ -342,10 +344,20 @@ function discoveredClueCount(state: Projection, sessionId: string): number {
   return count;
 }
 
+function knownNpcNamesSignature(state: Projection, knowledge: TableKnowledge): string {
+  const world = state.sceneWorld;
+  if (!world) return "";
+  return [...world.npcs.keys()]
+    .filter((id) => knowledge.knowsName(id))
+    .sort()
+    .join("|");
+}
+
 function buildStorytellerWorldSnapshot(state: Projection, sessionId: string, knowledge: TableKnowledge) {
   const world = state.sceneWorld;
   const sceneId = state.sessions.get(sessionId)?.sceneId;
   const scene = sceneId ? world?.scenes.get(sceneId) : undefined;
+  const projected = projectScene(state, sessionId);
   const publicSnapshot = buildPublicTableSnapshot(state, sessionId, knowledge);
   const hiddenFeatures = scene
     ? [...scene.features.values()]
@@ -360,7 +372,7 @@ function buildStorytellerWorldSnapshot(state: Projection, sessionId: string, kno
       segments: clock.segments,
     }))
     : [];
-  const sceneNpcIds = new Set(scene?.definition.npcIds ?? []);
+  const sceneNpcIds = new Set(projected ? projected.npcs.keys() : (scene?.definition.npcIds ?? []));
   const npcs = [...world?.npcs.entries() ?? []]
     .filter(([id]) => sceneNpcIds.has(id))
     .map(([id, npc]) => ({
@@ -393,8 +405,9 @@ function buildStorytellerWorldSnapshot(state: Projection, sessionId: string, kno
     .filter(([, clue]) => {
       if (clue.discoveries.some((entry) => entry.sessionId === sessionId)) return true;
       return clue.definition.discoveries.some((d) =>
-        ("sceneId" in d && d.sceneId === sceneId)
-        || ("npcId" in d && sceneNpcIds.has(d.npcId)));
+        d.topologyId === world?.topology.id
+        && (("sceneId" in d && d.sceneId === sceneId)
+          || ("npcId" in d && sceneNpcIds.has(d.npcId))));
     })
     .map(([id, clue]) => ({
       id,
@@ -701,12 +714,14 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit): DmC
         const currentSceneId = snapshot.state.sessions.get(request.sessionId)?.sceneId ?? "";
         const currentFeatureSig = sceneFeatureSignature(snapshot.state, request.sessionId);
         const currentClueCount = discoveredClueCount(snapshot.state, request.sessionId);
+        const currentKnownNpcNames = knownNpcNamesSignature(snapshot.state, snapshot.knowledge);
         const turnsSinceRefresh = (storytellerState?.turnsSinceRefresh ?? 0) + 1;
         const shouldRefresh = !storytellerState
           || storytellerState.lastUpdatedSeq === 0
           || storytellerState.lastSceneId !== currentSceneId
           || storytellerState.lastFeatureSignature !== currentFeatureSig
           || storytellerState.lastDiscoveredClueCount !== currentClueCount
+          || storytellerState.lastKnownNpcNames !== currentKnownNpcNames
           || turnsSinceRefresh >= STORYTELLER_REFRESH_CADENCE;
         if (!shouldRefresh && storytellerState) {
           const compaction = defaultSystem.exportState?.() as SceneCompaction | undefined;
@@ -757,6 +772,7 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit): DmC
           lastSceneId: currentSceneId,
           lastFeatureSignature: currentFeatureSig,
           lastDiscoveredClueCount: currentClueCount,
+          lastKnownNpcNames: currentKnownNpcNames,
           turnsSinceRefresh: 0,
           ...(compaction && { sceneCompaction: compaction }),
           gmBrief: parsed.data.gmBrief,
