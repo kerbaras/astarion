@@ -908,9 +908,6 @@ function adjudicateIntent(
       const support = intent.supportAction;
       if (!support) return { result: reject(intent, "invalid_source", "Indicá cómo querés apoyar.", state, sessionId) };
       const positioning = stationaryPosition(intent);
-      if (support === "position" && !positioning) {
-        return { result: reject(intent, "invalid_source", "Indicá dónde te quedás sin realizar otra maniobra.", state, sessionId) };
-      }
       if (combat && combat.actor !== intent.actor && !positioning) {
         return { result: reject(intent, "invalid_timing", "Todavía no es tu turno en el combate.", state, sessionId) };
       }

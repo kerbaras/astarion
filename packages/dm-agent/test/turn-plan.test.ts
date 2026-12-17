@@ -2418,22 +2418,23 @@ test("confirming a held fallback preserves the opening skill's mana rejection", 
   assert.equal(rules("dodge").length, 1);
 });
 
-test("keeping position beside an ally is free, but actively covering them still costs an action", async (t) => {
+for (const hold of [
+  "Sigo pegada a Bea.", "Me quedo junto a Bea.", "No me muevo de al lado de Bea.",
+  "Me quedo plantada al lado de Bea para que no la vuelva a tirar.",
+]) test(`keeping position is free: ${hold}`, async (t) => {
   const { store, ctx, state } = combatTable(t);
   const attack = "Tiro un tajo al centinela.";
-  const hold = "Me quedo plantada al lado de Bea para que no la vuelva a tirar.";
   const cover = "Cubro a Bea con el escudo.";
   const intents: TurnPlanIntent[] = [
     { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: attack },
-    { id: "hold", actor: "ana", kind: "support", supportAction: "guard", targetId: "bea", span: hold },
+    { id: "hold", actor: "ana", kind: "support", supportAction: "position", targetId: "bea", span: hold },
     { id: "cover", actor: "ana", kind: "support", supportAction: "cover", targetId: "bea", span: cover },
   ];
   const inputs = [{ seat: "ana", text: [attack, hold, cover].join(" ") }];
   const before = store.read();
   const plan = await planTurn({
     async generate() {
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents,
-        declarations: [{ actor: "ana", kind: "guard", span: hold }] } }] };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
     },
   }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: before, inputs });
   assert.equal(plan.intents.find(({ id }) => id === "hold")?.supportAction, "position");
@@ -2450,6 +2451,46 @@ test("keeping position beside an ally is free, but actively covering them still 
     execution: legacy, delivered: [] });
   assert.deepEqual(replayed.beats.find(({ ref }) => ref === "r:hold")?.localActions, [{ actor: "Ana", declaration: hold }]);
   assert.equal(replayed.beats.find(({ ref }) => ref === "r:hold")?.kind, "event");
+});
+
+for (const cover of ["Me quedo al lado de Bea para cubrirla.", "Cubro a Bea sin moverme.", "La protejo."]) {
+  test(`declared protection is not free positioning: ${cover}`, async (t) => {
+    const { store, ctx, state } = combatTable(t);
+    const attack = "Tiro un tajo al centinela.";
+    const plan = await planTurn({ async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: attack },
+        { id: "cover", actor: "ana", kind: "support", supportAction: "cover", targetId: "bea", span: cover },
+      ] } }] };
+    } }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+      inputs: [{ seat: "ana", text: `${attack} ${cover}` }] });
+    assert.equal(plan.intents[1].supportAction, "cover");
+    const execution = executeTurnPlan(plan, store, ctx);
+    assert.equal(execution.results.find(({ intentId }) => intentId === "cover")?.rejection?.code, "action_budget_exhausted");
+  });
+}
+
+test("a shout to an ally alongside an attack never enters NPC dialogue", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const attack = "Ataco al centinela.";
+  const shout = "¡Aguantá, Bea, ya te cubro!";
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: attack },
+        { id: "shout", actor: "ana", kind: "talk", dialogueKind: "callout", targetId: "bea", span: shout },
+      ] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: `${attack} ${shout}` }] });
+  assert.equal(plan.intents[1].kind, "callout");
+  const execution = executeTurnPlan(plan, store, ctx);
+  const result = execution.results.find(({ intentId }) => intentId === "shout");
+  assert.deepEqual(result && [result.status, result.spentAction, result.eventSeqs], ["applied", false, []]);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const beat = outcome.beats.find(({ quote }) => quote === shout);
+  assert.deepEqual(beat?.playerCallout, { speaker: "Ana", target: "Bea" });
+  assert.ok(renderSceneOutcome(outcome).includes(`«${shout}»`));
 });
 
 test("a shouted demand alongside an attack is a free callout, not an intimidation check", async (t) => {
