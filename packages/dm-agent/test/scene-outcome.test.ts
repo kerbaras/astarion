@@ -4834,9 +4834,9 @@ test("a shared departure waits for a conditional handoff, even after a promised 
     { id: "ask", kind: "talk", actor: "ana", npcId: "herbalist",
       span: "Espero a que bajes y nos des la nota.", dialogueKind: "banter",
       questionOutcome: { status: "social", reply: "Enseguida les doy la nota." } },
-    { id: "first", kind: "travel", actor: "ana", span: "Y nos vamos todos juntos.", routeId: "walk" },
+    { id: "first", kind: "travel", actor: "ana", span: "Y nos vamos todos juntos.", routeId: "walk", sharedDeparture: true },
     { id: "second", kind: "travel", actor: "bea", span: "En cuanto nos dé la nota, nos vamos.",
-      routeId: "walk", dependsOn: ["ask"], departureCondition: [{ kind: "item_received", clueId: "latch" }] },
+      routeId: "walk", sharedDeparture: true, dependsOn: ["ask"], departureCondition: [{ kind: "item_received", clueId: "latch" }] },
   ]);
   assert.equal(execution.results.find(({ intentId }) => intentId === "ask")?.status, "applied");
   assert.equal(replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.sceneId, "yard");
@@ -4939,9 +4939,10 @@ test("an unconditional companion cannot bypass one of two required stakes change
     { id: "light", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" },
     { id: "unlock", kind: "check", actor: "bea", span: "Fuerzo el mecanismo", checkId: "forzar" },
     { id: "walk", kind: "travel", actor: "bea", span: "Con el farol encendido y el mecanismo libre, cruzamos.",
-      routeId: "walk", departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "light" },
+      routeId: "walk", sharedDeparture: true,
+      departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "light" },
         { kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "unlock" }], dependsOn: ["light", "unlock"] },
-    { id: "follow", kind: "travel", actor: "cai", span: "Vamos a la Sala de cadenas.", routeId: "walk" },
+    { id: "follow", kind: "travel", actor: "cai", span: "Vamos a la Sala de cadenas.", routeId: "walk", sharedDeparture: true },
   ]);
   assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
   assert.equal(execution.results.find(({ intentId }) => intentId === "follow")?.rejection?.code, "dependency_not_met");
@@ -5123,12 +5124,12 @@ for (const dependency of [false, true]) {
     const table = hostedBeats(t, ({ inputs }) => ({
       intents: inputs.flatMap(({ seat, text }): TurnPlanIntent[] => {
         const of = { actor: seat, span: text };
-        if (text === letter) return [{ ...of, id: "letter-trip", kind: "travel", routeId: "walk",
+        if (text === letter) return [{ ...of, id: "letter-trip", kind: "travel", routeId: "walk", sharedDeparture: true,
           departureCondition: [{ kind: "item_received", clueId: "latch" }] }];
         if (text === lantern) return [
           ...(dependency ? [{ ...of, span: "Enciendo el farol.", id: "light", kind: "interact" as const,
             featureId: "lantern", transitionId: "light" }] : []),
-          { ...of, id: "lantern-trip", kind: "travel", routeId: "walk",
+          { ...of, id: "lantern-trip", kind: "travel", routeId: "walk", sharedDeparture: true,
             ...(dependency ? { span: letter, departureCondition: [{ kind: "item_received", clueId: "latch" }], dependsOn: ["light"] }
               : { departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit" }] }) },
         ];
@@ -5167,16 +5168,29 @@ for (const dependency of [false, true]) {
   });
 }
 
-test("a rejected explicit travel dependency blocks an unconditional companion", (t) => {
+test("a rejected explicit travel dependency blocks a companion joining the declared crossing", (t) => {
   const { store, ctx } = setup(t);
   const { execution } = play(store, ctx, 1, [
     { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol.", featureId: "lantern", transitionId: "missing" },
-    { id: "wait", kind: "travel", actor: "ana", span: "Después de encenderlo, cruzamos.", routeId: "walk", dependsOn: ["light"] },
-    { id: "follow", kind: "travel", actor: "bea", span: "Cruzamos.", routeId: "walk" },
+    { id: "wait", kind: "travel", actor: "ana", span: "Después de encenderlo, cruzamos juntos.",
+      routeId: "walk", sharedDeparture: true, dependsOn: ["light"] },
+    { id: "follow", kind: "travel", actor: "bea", span: "Cruzamos juntos.", routeId: "walk", sharedDeparture: true },
   ]);
   assert.equal(execution.results.find(({ intentId }) => intentId === "light")?.status, "rejected");
   assert.equal(execution.results.find(({ intentId }) => intentId === "follow")?.rejection?.code, "dependency_not_met");
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
+test("an independent crossing does not fulfill or inherit another traveler's personal condition", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "go", kind: "travel", actor: "ana", span: "Cruzo ahora.", routeId: "walk" },
+    { id: "wait", kind: "travel", actor: "bea", span: "Cruzo cuando esté encendido el farol.", routeId: "walk",
+      departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit" }] },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.status, "applied");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "wait")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
 });
 
 test("a delivered handoff does not start a departure round while a stay veto remains", async (t) => {

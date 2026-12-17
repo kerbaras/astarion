@@ -1029,7 +1029,7 @@ test("heroes who all say they go travel once together, after the in-place action
   ]);
 });
 
-test("a companion's failed first step blocks the party, and a hero's fallback for a closed route keeps its place", (t) => {
+test("a companion whose own first step fails does not count as going, and a hero's fallback for a closed route keeps its place", (t) => {
   const { store, ctx } = setupStore(t);
   const state = () => replay(store.read(), d20Ruleset);
   const companion = executeTurnPlan({
@@ -1044,9 +1044,10 @@ test("a companion's failed first step blocks the party, and a hero's fallback fo
     ],
   }, store, ctx, { manualRolls: false });
   assert.deepEqual(companion.results.map(({ intentId, status, rejection }) => [intentId, status, rejection?.code]), [
-    ["o1", "rejected", "invalid_timing"], ["t1", "rejected", "dependency_not_met"], ["t2", "rejected", "dependency_not_met"],
+    ["o1", "rejected", "invalid_timing"], ["t1", "applied", undefined], ["t2", "rejected", "dependency_not_met"],
   ]);
-  assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  store.record({ type: "travel", sceneId: "inside", routeId: "back", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
 
   const fallback = executeTurnPlan({
     runId: "run_1",

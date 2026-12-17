@@ -344,6 +344,14 @@ function prerequisiteAction({ id: _id, span: _span, dependsOn: _dependsOn, fallb
 function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly DeparturePlan[], state: Projection,
   sessionId: string, events: readonly CanonEvent[], activePlan?: TurnPlan): number[] | undefined {
   const destination = travelDestination(state, intent);
+  const route = intent.routeId ?? openTravelRoute(state, sessionId, intent)?.id;
+  const travelers = plans.map((plan) => departureTravelers(state, sessionId, plan).filter((traveler) => {
+    const otherRoute = traveler.routeId ?? openTravelRoute(state, sessionId, traveler)?.id;
+    return travelDestination(state, traveler) === destination && (!route || !otherRoute || otherRoute === route);
+  }));
+  const sharedActors = new Set(travelers.flatMap((entries) => entries.filter(({ sharedDeparture }) => sharedDeparture)
+    .map(({ actor }) => actor)));
+  const shared = intent.sharedDeparture || sharedActors.has(intent.actor);
   const canon = new Map(events.filter((event) => event.sessionId === sessionId).map((event) => [event.seq, event]));
   const evidenceByPlan = plans.map(() => new Map<string, CanonEvent[]>());
   const completed = (action: TurnPlanIntent, index: number): CanonEvent[] => {
@@ -375,8 +383,8 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
   };
   const evidence: number[] = [];
   for (const [index, plan] of plans.entries()) {
-    for (const traveler of departureTravelers(state, sessionId, plan)) {
-      if (travelDestination(state, traveler) !== destination) continue;
+    for (const traveler of travelers[index]) {
+      if (traveler.actor !== intent.actor && (!shared || !sharedActors.has(traveler.actor))) continue;
       const resolve = (id: string | undefined) => linked(id, index);
       for (const id of traveler.dependsOn ?? []) {
         // A follower can link to the very crossing we're deciding, not to a separate prior act.
@@ -970,15 +978,17 @@ function partyDeparture(
   const departed = results.find((result) => result.kind === "travel" && result.status === "applied"
     && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
   const arrival = state.sceneWorld?.visits.get(sessionId)?.at(-1);
-  if (departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId)) {
+  const joined = departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId);
+  const before = joined ? replay(events.filter(({ seq }) => seq < arrival.entered.seq), d20Ruleset) : state;
+  if (!partyDepartureEvidence(intent, [...pending, { plan, results }], before, sessionId, events, plan)) {
+    const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
+    return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
+  }
+  if (joined) {
     return {
       intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
       eventSeqs: [...departed.eventSeqs], spentAction: false,
     };
-  }
-  if (!partyDepartureEvidence(intent, [...pending, { plan, results }], state, sessionId, events, plan)) {
-    const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
-    return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
   }
   const dependencies = new Set(intent.dependsOn);
   for (const id of dependencies) {
