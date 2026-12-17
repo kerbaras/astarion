@@ -13,6 +13,7 @@ import type {
   NarratorContextResult,
 } from "./context-system.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
+import { joinNarratorDirection } from "./narrator.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { RULEKEEPER_CONSULT_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
 import { narratorCueSchema } from "./turn-plan.js";
@@ -25,12 +26,7 @@ Sos el Game Master: orquestás la mesa. Leés la charla, decidís si un momento 
 - Cartographer: map_* antes de un viaje o cuando hay alertas de entidades.
 - narratorCue (en submit_turn_plan, opcional) es tu nota pública al narrador: focus, qué tiene que aterrizar y con qué de lo que dijo cada jugador conecta; spotlight, ids de asientos a nombrar; pacing linger o brisk; ambience, hasta tres detalles ambientales para que suelte si la charla sigue sin vos. Nada de secretos, notas del DM, resultados ocultos, pistas ni opciones.`;
 
-const NARRATOR_CUE_ADDENDUM = `## Nota del Game Master (gameMasterCue)
-- focus marca qué tiene que aterrizar esta intervención; spotlight, a quiénes dirigirte por su nombre; pacing, si demorarte en el momento (linger) o ir al grano (brisk).
-- Es dirección, no hechos: narrá solo lo que respalda el resultado del turno. Si el focus pide algo que el resultado no trae, ignoralo.`;
-
 const GAME_MASTER_TOOL_ROUNDS = 2;
-const NARRATOR_TOOL_ROUNDS = 1;
 const MAX_CHIME_IN_CUES = 6;
 
 type SavedGameMaster = { gameMaster: 1; storyteller?: unknown; cue?: { turn: number; cue: NarratorCue } };
@@ -140,15 +136,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
       ({ direction: await storyteller.buildNarratorContext(request) })))
     .addNode("gameMaster", node("narrator", "game-master.cue", ({ request }: NarratorState) =>
       ({ gameMasterCue: cue?.turn === request.turn ? publicCue(cue.cue, request) : undefined })))
-    .addNode("voice", ({ direction, gameMasterCue }) => {
-      const payload = gameMasterCue && JSON.stringify({ gameMasterCue });
-      return { bundle: {
-        ...direction,
-        systemAddendum: [direction.systemAddendum, payload && NARRATOR_CUE_ADDENDUM].filter(Boolean).join("\n\n"),
-        messages: [...direction.messages ?? [], ...payload ? [{ role: "user" as const, text: payload }] : []],
-        maxToolRounds: Math.min(direction.maxToolRounds ?? NARRATOR_TOOL_ROUNDS, NARRATOR_TOOL_ROUNDS),
-      } };
-    })
+    .addNode("voice", ({ direction, gameMasterCue }) => ({ bundle: joinNarratorDirection(direction, gameMasterCue) }))
     .addEdge(START, "storyteller")
     .addEdge(START, "gameMaster")
     .addEdge(["storyteller", "gameMaster"], "voice")
