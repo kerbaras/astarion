@@ -1,14 +1,17 @@
-import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { isDeepStrictEqual } from "node:util";
+import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { idSchema } from "@astarion/package-schema";
 import { z } from "zod";
+import type { ContextBundle, ContextTranscript, DmContextSystem } from "./context-system.js";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
 import { committedFindings, publicFinding } from "./findings.js";
+import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { withModelRole } from "./observability.js";
-import { tableKnowledge } from "./table-knowledge.js";
+import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -96,6 +99,8 @@ export const turnPlanIntentSchema = z.strictObject({
   abilityId: idSchema.optional(),
   itemId: idSchema.optional(),
   featureId: idSchema.optional(),
+  observationResult: z.string().trim().min(1).max(240).optional()
+    .describe("Para observe sin featureId: qué ve o descarta el personaje en escena sin inventar secretos ni rasgos ocultos."),
   reachFeatureId: idSchema.optional().describe("Feature cuyo alcance otorga una prueba de ayuda física exitosa a targetId; solo para improvise."),
   reachQuestion: z.literal(true).optional().describe("Pregunta al DM sobre cómo alcanzar el feature indicado por targetId."),
   transitionId: idSchema.optional(),
@@ -142,7 +147,10 @@ export const turnPlanIntentSchema = z.strictObject({
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan }, ctx) => {
+}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult }, ctx) => {
+  if (observationResult && kind !== "observe") {
+    ctx.addIssue({ code: "custom", path: ["observationResult"], message: "observationResult solo se usa en intents kind:\"observe\"." });
+  }
   if (gestureSpan && (kind !== "move_local" || (moveAction ?? "step") !== "step" || !targetId
     || targetId === actor || gestureSpan === span || !span.includes(gestureSpan))) {
     ctx.addIssue({ code: "custom", path: ["gestureSpan"], message: "Citá solo el gesto adicional dentro del span del paso hacia un aliado." });
@@ -198,6 +206,7 @@ export type ClarificationOption = z.infer<typeof clarificationOptionSchema>;
 
 export const clarificationDraftSchema = z.strictObject({
   seat: idSchema,
+  span: z.string().trim().min(1).max(1000).optional(),
   question: z.string().trim().min(1).max(240),
   options: z.array(clarificationOptionSchema).min(2).max(4),
 });
@@ -213,8 +222,15 @@ export const clarificationSchema = z.strictObject({
 
 export type Clarification = z.infer<typeof clarificationSchema>;
 
+const dispositionSchema = z.strictObject({
+  span: z.string().trim().min(1).max(1000),
+  status: z.enum(["acknowledged", "held", "refused"]),
+  reason: z.string().trim().min(1).max(240),
+});
+
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
+  dispositions: z.array(dispositionSchema.extend({ input: z.int().nonnegative() })).optional(),
   declarations: z.array(z.union([z.strictObject({
     actor: idSchema,
     span: z.string().trim().min(1).max(400),
@@ -276,6 +292,7 @@ export const turnPlanSchema = z.strictObject({
   sequence: z.int().nonnegative(),
   inputs: z.array(planInputSchema),
   intents: z.array(turnPlanIntentSchema).max(24),
+  dispositions: z.array(dispositionSchema.extend({ seat: idSchema })).optional(),
   heldDepartures: z.array(heldDepartureSchema).optional(),
   stayVetoes: z.array(stayVetoSchema).optional(),
   clarification: clarificationSchema.optional(),
@@ -304,6 +321,7 @@ export type IntentResult = {
   rollCancelled?: true;
   rejection?: IntentRejection;
   queryAnswer?: string;
+  unansweredQuery?: true;
   summary?: string;
   approach?: { targetId: string; arrived: boolean };
   visibleInspection?: string;
@@ -351,6 +369,8 @@ Reglas estrictas:
 - Los mensajes de mesa llegan en orden (id, seat, text). Un mismo jugador puede enviar varios y los jugadores pueden conversar entre sí. Agrupá las correcciones, ampliaciones y acciones coordinadas en un solo momento coherente; respondé decision:"advance" y listá sus IDs en consumedInputIds. Si al final hay mensajes de otro momento o charla aparte, no incluyas sus IDs: quedan para el próximo momento.
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
+- Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero), span (fragmento literal), status:"acknowledged" para comentarios de mesa, correcciones o advertencias ya entendidas, "held" si falta algo para proceder, y "refused" si no corresponde hacerlo. En reason escribí una frase pública y específica para esa persona: reconocé lo que dijo o explicá por qué no se hace, sin inventar hechos, motivos ajenos, hallazgos ni cambios. Si alguien dice que no lo están escuchando, respondé a ese reclamo directamente. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
+- Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
@@ -358,7 +378,7 @@ Reglas estrictas:
 - Alcance en exploración: scene.features[].approach describe cómo llegar a ese elemento; su zone es la posición que exige la interacción directa. Para acercarse, usá move_local con targetId del feature, no una improvisación ni un viaje. Si pregunta cómo llegar o qué le impide alcanzar un elemento, usá scene_question con reachQuestion:true y targetId del feature. Para una maniobra narrativa sin transición canónica sobre un feature, usá improvise con targetId del feature, target:"any", roll:"none" o "check" según el riesgo, y sin efectos sobre combatientes. Eso no cambia el estado canónico del feature. Usá el elemento canónico para sus partes: los barrotes o el cerrojo para la reja, y la grieta, runa partida o glifo para el sello del arco. No inventes una altura ni otra barrera. Un intento de empujar la reja usa su transición de abrir si existe, aun si antes falta soltar o forzar el cierre.
 - Si un héroe alza, impulsa o sostiene a otro para que alcance directamente un feature con zone, registrá kind:"improvise" con reachFeatureId de ese feature, targetId del aliado, target:"ally" y roll:"check". Ordenalo antes de la maniobra beneficiada si se declaran juntas. Un éxito se refleja en scene.reachAssists y habilita la interacción sin acercamiento separado; no repitas la tirada si el mismo aliado sigue sosteniéndolo. Esto no abre rutas ni cambia el estado del elemento sin su acción canónica. Por ejemplo, trazar el cierre en la grieta del sello es la transición que lo sella; si ya se selló no se necesita repetirla, y si aún no se leyó la runa, ese paso sigue siendo necesario.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
-- Conservá el orden declarado por cada jugador. En combate, el movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
+- Conservá el orden declarado por cada jugador. En combate, si dos acciones compiten por el mismo recurso, ordená primero la que el jugador priorizó explícitamente, o seguí el orden escrito si no indicó prioridad; no omitas la otra. El resultado debe dejar claro por qué no se hizo. El movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
 - En combate, si el jugador activo declara que cede la iniciativa ("Paso turno", "Termino mi turno"), usá kind:"pass_turn", con esa declaración literal en span, aunque venga después de charla o ya haya usado el movimiento. No es Esquivar ni consume una acción. No lo uses para preguntas, sugerencias a otro jugador ni charla que no declare ceder el turno.
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
@@ -368,7 +388,7 @@ Reglas estrictas:
 - Una pregunta durante un viaje se responde desde el destino o con lo que se vio al pasar, no desde el punto de partida. Si no hay señales visibles del camino en la llegada, decilo desde la llegada sin nombrar la escena anterior.
 - Para status:"partially_answered", usá unresolved para lo que falta y, si no hay una fuente canónica ejecutada que ya lo cuenta, confirmed para el dato visible. Nunca juntes ambos en una sola frase. Para una respuesta desconocida que solo puede describir el DM, usá status:"unknown" y voice:"narrator". Si un PNJ responde, hablá en primera persona y desde su propia posición, nunca describas al PNJ desde la perspectiva de los héroes.
 - En scene_question, escribí la respuesta para la mesa: nombrá al héroe que observó el detalle y usá la tercera persona, nunca «desde donde estás» ni «distinguís».
-- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
+- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico; si no hay featureId, incluí observationResult con qué ve o qué queda descartado en la escena, sin inventar secretos ni rasgos ocultos. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
 - Para intentar recordar algo que coincide con scene.recalls, usá kind:"improvise" con recallId, sin improvisation ni targetId. Si pregunta qué se leyó, identificó o recordó, usá kind:"scene_question" con findingRef de scene.knownFindings que conteste esa pregunta, incluso si alguien vuelve a intentar la acción este turno; no tires de nuevo. Solo si todavía no hay un hallazgo conocido que responda y la lectura, identificación o recuerdo es una acción de este mismo plan, usá findingFromIntentId con el id de esa acción; no supongas que tuvo éxito. Si solo pregunta si puede intentar una prueba canónica, usá kind:"scene_question" con checkId de scene.checks. Si pide intentar la prueba ahora, usá kind:"check" con ese checkId.
 - Revisar si un aliado responde o respira es kind:"check_condition" con su targetId; no requiere herramienta, no cura ni estabiliza. Si declara también una curación, planificala por separado con la habilidad o consumible disponible; no inventes un tratamiento ni Esquivar.
 - Revisar, inspeccionar o saquear a un PNJ caído fuera de combate: usá kind:"search_body" con npcId de scene.bodies y bodyAction:"inspect", "search" o "take". «Reviso el cuerpo» es "search": si hay un solo cuerpo presente, usá ese npcId; si hay varios y no se identifica cuál, pedí aclaración. Buscar o inspeccionar no cambia la custodia y es válido aunque no haya objetos. Usá "take" solo si pide llevarse algo o saquear. Si nombra un objeto, copiá su nombre textual de span en itemSpan, incluso si el cuerpo no lo tiene. Agregá clueId solo si corresponde a ese mismo objeto en scene.props y el cuerpo lo tiene. Omití tanto itemSpan como clueId solo si pide saquear el cuerpo en general. No inventes objetos, no abras objetos ni reveles su contenido. No uses talk, check_condition, move_local ni handoff para registrar un cuerpo.
@@ -430,7 +450,7 @@ Reglas estrictas:
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
 - Si varios héroes declaran hacer por su cuenta la misma maniobra directa disponible sin prueba, conservá los intentos kind:"interact" con el mismo transitionId explícito. El motor aplica el cambio una sola vez; no inventes otro paso ni una aclaración.
 - Ambigüedad genuina: usá clarification SOLO cuando una declaración tenga 2-4 lecturas distintas y TODAS sean ejecutables ahora mismo en canon. Cada entrada de options lleva { label, intent } con un intent distinto y ejecutable para ese seat (PNJ presente y no derrotado, transición cuyo from coincida con feature.state, prueba disponible, salida con open:true, objetivo existente). Si solo una lectura es ejecutable ahora (p. ej. una compuerta trabada solo admite calzar el pasador, no levantarla), ejecutala directamente sin preguntar. No inventes alternativas que el jugador no mencionó, ni pidas aclaración para un seat que ya viaja a otra escena en este turno. La mesa lee question y los label textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones e inspecciones independientes y claras del turno, incluso de otros seats y otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
-- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
+- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. options vincula cada displayedLabel con su opción. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Para ejecutar la opción elegida, conservá la acción y el span original de selectedIntent; podés cambiar su id y completar questionOutcome. Aplicá la elección a la parte pendiente de originalText, sin arrastrar los plannedSpans que ya se procesaron. Si el jugador agrega o vuelve a declarar algo en la respuesta, cubrilo por separado con un intent o una disposición que cite ese fragmento nuevo. Si cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
 
 export function projectCharacterSheets(state: Projection): Map<string, CharacterSheet> {
   const result = new Map<string, CharacterSheet>();
@@ -462,39 +482,88 @@ export function openTravelRoute(state: Projection, sessionId: string, intent: Tu
     (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route));
 }
 
-type PendingClarification = Clarification & { originalText: string; plannedSpans: string[] };
+type PendingClarification = Clarification & { originalText: string; plannedSpans: string[]; displayedReadings?: readonly string[] };
 
-export function pendingClarification(plan: TurnPlan): PendingClarification | undefined {
+export function pendingClarification(plan: TurnPlan, displayedReadings?: readonly string[]): PendingClarification | undefined {
   const clarification = plan.clarification;
   if (!clarification) return undefined;
   const inputs = plan.inputs.filter(({ seat }) => seat === clarification.seat);
   if (!inputs.length) return undefined;
   return {
     ...clarification,
+    ...(displayedReadings && { displayedReadings }),
     originalText: inputs.map(({ text }) => text).join("\n"),
     plannedSpans: plan.intents.filter(({ actor }) => actor === clarification.seat).map(({ span }) => span),
   };
 }
 
+function numberedClarificationChoice(reply: string) {
+  return /^(?:opci[oó]n\s+)?([1-4])(?:$|[).,:;-])/iu.exec(reply.trim());
+}
+
+function clarificationAction({ id: _id, span: _span, questionOutcome: _outcome, observationResult: _observation, ...action }: TurnPlanIntent) {
+  return action;
+}
+
+function matchesClarificationOption(intent: TurnPlanIntent, option: TurnPlanIntent) {
+  return isDeepStrictEqual(clarificationAction(intent), clarificationAction(option));
+}
+
 function clarificationContext(
-  { seat: _seat, originalText, question, readings, optionIntents, plannedSpans }: PendingClarification,
+  { seat: _seat, originalText, question, readings, displayedReadings, optionIntents, plannedSpans }: PendingClarification,
   reply: string,
 ) {
   const trimmed = reply.toLowerCase().trim();
-  const number = /^(?:opci[oó]n\s+)?([1-4])(?:$|[).,:;-])/u.exec(trimmed)?.[1];
+  const number = numberedClarificationChoice(reply)?.[1];
   const choice = trimmed.replace(/[.!)]$/u, "");
-  const index = number ? Number(number) - 1
+  const ordinal = number ? Number(number) - 1
     : ["primera", "segunda", "tercera", "cuarta"].indexOf(choice.replace(/^la\s+/u, ""));
+  const words = declarationWords(reply);
+  const matches = readings.flatMap((label, i) =>
+    [label, displayedReadings?.[i]].some((name) => name && declarationWords(name) === words) ? [i] : []);
+  const index = ordinal >= 0 ? ordinal : matches.length === 1 ? matches[0] : -1;
   const selectedReading = readings[index];
   const selectedIntent = selectedReading ? optionIntents?.[index] : undefined;
   return {
     originalText,
     question,
     readings,
+    ...(displayedReadings && { options: readings.map((label, i) => ({
+      label, displayedLabel: displayedReadings[i] ?? label, intent: optionIntents?.[i],
+    })) }),
     plannedSpans,
     ...(selectedReading && { selectedReading }),
     ...(selectedIntent && { selectedIntent }),
   };
+}
+
+function clarificationSelection(pending: PendingClarification | undefined, { seat, text }: TurnPlan["inputs"][number]) {
+  if (pending?.seat !== seat) return undefined;
+  const { selectedIntent, selectedReading } = clarificationContext(pending, text);
+  if (!selectedIntent) return undefined;
+  const marker = numberedClarificationChoice(text)?.[0] ?? text.trim();
+  return { option: selectedIntent, reading: selectedReading, marker, end: text.length - text.trimStart().length + marker.length };
+}
+
+type BoundClarification = NonNullable<ReturnType<typeof clarificationSelection>> & { intent?: TurnPlanIntent };
+type ClarificationSelections = ReadonlyMap<TurnPlan["inputs"][number], BoundClarification>;
+
+function bindClarificationSelections(
+  inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[], pending?: PendingClarification,
+): ClarificationSelections {
+  const selections = new Map<TurnPlan["inputs"][number], BoundClarification>();
+  if (!pending) return selections;
+  const matched = new Set<TurnPlanIntent>();
+  for (const input of inputs) {
+    const selection = clarificationSelection(pending, input);
+    if (!selection) continue;
+    const intent = intents.find((candidate) => !matched.has(candidate)
+      && (candidate.span === selection.option.span || declarationWords(candidate.span) === declarationWords(selection.marker))
+      && matchesClarificationOption(candidate, selection.option));
+    if (intent) matched.add(intent);
+    selections.set(input, { ...selection, intent });
+  }
+  return selections;
 }
 
 /** Consent for the pending departure, not an action to replay on a later beat. */
@@ -807,8 +876,10 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
   return JSON.parse(fenced);
 }
 
+type LiteralIntentSource = (intent: TurnPlanIntent, span?: string) => boolean;
+
 function competingFeatureAction(
-  intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], inputs: readonly TurnPlan["inputs"][number][],
+  intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], hasLiteralSource: LiteralIntentSource,
 ) {
   type Branch = { applied: Set<string>; rejected: Map<string, readonly RejectionCode[] | undefined> };
   const branches = new Map<string, Branch>();
@@ -837,7 +908,7 @@ function competingFeatureAction(
     if (!transitionId) continue;
     const direct = intent.kind === "interact" && applied.size === 1 && rejected.size === 0
       && available.some(({ id, requiresCheck }) => id === explicitId && !requiresCheck)
-      && inputs.some(({ seat, text }) => seat === intent.actor && text.includes(intent.span));
+      && hasLiteralSource(intent);
     const key = JSON.stringify([feature.id, transitionId]);
     const matching = claims.get(key) ?? [];
     for (const { intent: prior, direct: priorDirect } of matching) {
@@ -1120,6 +1191,9 @@ function validateClarification(
   if (!inputs.some(({ seat }) => seat === clarification.seat)) {
     return "La aclaración debe dirigirse a un seat presente en inputs.";
   }
+  if (clarification.span && !inputs.some(({ seat, text }) => seat === clarification.seat && text.includes(clarification.span!))) {
+    return "El span de clarification debe ser un fragmento literal del mensaje de ese jugador.";
+  }
   if (intents.some(({ actor, kind }) => actor === clarification.seat && kind === "travel")) {
     return `${clarification.seat} ya viaja a otra escena en este turno; no pidas una aclaración sobre la escena que deja atrás.`;
   }
@@ -1303,6 +1377,7 @@ function declaredActionProblem(
   intents: readonly TurnPlanIntent[],
   scene: PlanContext["scene"],
   clarification: ClarificationDraft | undefined,
+  selectedSpan: (intent: TurnPlanIntent) => string | undefined,
 ) {
   const textBySeat = new Map<string, string[]>();
   for (const { seat, text } of inputs) {
@@ -1324,7 +1399,7 @@ function declaredActionProblem(
     const span = declarationWords(intent.span);
     const actorInputs = declarations.filter(({ seat }) => seat === intent.actor);
     const sources = freshActors.has(intent.actor) ? actorInputs.filter(({ carriedOver }) => !carriedOver) : actorInputs;
-    if (!span || !sources.some(({ text }) => ` ${declarationWords(text)} `.includes(` ${span} `))
+    if (!span || (!selectedSpan(intent) && !sources.some(({ text }) => declarationContains(text, intent.span)))
         || explicitDeclarations(intent.span, scene).length) {
       return `El apoyo de ${intent.actor} («${intent.span}») no está declarado en sus mensajes pertinentes de este beat. No le gastes la acción con esa postura.`;
     }
@@ -1358,22 +1433,116 @@ function intentSourceProblem(
   intents: readonly TurnPlanIntent[],
   inputs: readonly TurnPlan["inputs"][number][],
   clarification: PendingClarification | undefined,
+  selections: ClarificationSelections,
+  selectedSpan: (intent: TurnPlanIntent) => string | undefined,
+  hasLiteralSource: LiteralIntentSource,
 ): string | undefined {
   for (const intent of intents) {
     const { actor, kind, span, gestureSpan } = intent;
     const actorInputs = inputs.filter(({ seat }) => seat === actor);
-    const cited = actorInputs.filter(({ text }) => declarationContains(text, span));
+    const cited = actorInputs.filter((input) => declarationContains(input.text.slice(selections.get(input)?.end), span));
+    const reply = actorInputs.find((input) => selections.has(input));
+    if (!cited.length && reply && !selectedSpan(intent)) {
+      const selection = selections.get(reply)!;
+      return `inputs[${inputs.indexOf(reply)}] «${selection.marker}» elige «${selection.reading}». Usá el selectedIntent de esa opción; los otros intents deben citar su propio fragmento de la respuesta.`;
+    }
     const replyingToClarification = clarification?.seat === actor && actorInputs.length > 0;
     if (!cited.length && !replyingToClarification) {
       return `El intent de ${actor} («${span}») no cita su declaración en los mensajes consumidos de este beat.`;
     }
-    if (gestureSpan && !actorInputs.some(({ text }) => text.includes(gestureSpan))) {
+    if (gestureSpan && !hasLiteralSource(intent, gestureSpan)) {
       return `gestureSpan tiene que citar el gesto textual de ${actor}.`;
     }
     if (kind === "travel" && cited.length && cited.every(({ text }) => isTravelCheer(text))) {
       return `«${span}» no declara un viaje de ${actor}. Consumí el mensaje sin intent travel.`;
     }
   }
+}
+
+type PlannedDisposition = NonNullable<TurnPlanDraft["dispositions"]>[number];
+type UncoveredSpan = { input: number; seat: string; span: string };
+type Disposition = NonNullable<TurnPlan["dispositions"]>[number];
+
+export function holdUnresolvedInputs(inputs: readonly { seat: string; text: string }[]): Disposition[] {
+  return inputs.map(({ seat, text: span }) => holdUncovered({ seat, span }));
+}
+
+function holdUncovered({ seat, span }: Pick<UncoveredSpan, "seat" | "span">): Disposition {
+  return { seat, span, status: "held", reason: "Me quedó algo pendiente con vos. ¿Lo retomamos?" };
+}
+
+function inputCoverage(
+  inputs: readonly TurnPlan["inputs"][number][],
+  intents: readonly TurnPlanIntent[],
+  selections: ClarificationSelections,
+  dispositions: readonly PlannedDisposition[] = [],
+  clarification?: ClarificationDraft,
+  consumedInputIds?: readonly string[],
+) {
+  const selected = consumedInputIds === undefined ? undefined : new Set(consumedInputIds);
+  const isSelected = (id: string | undefined) => id === undefined || !selected || selected.has(id);
+  const clarificationInputs = clarification ? inputs.filter(({ id, seat }) => seat === clarification.seat && isSelected(id)) : [];
+  const clarificationSpans = clarification?.span ? [clarification.span] : clarification?.options.map(({ intent }) => intent.span) ?? [];
+  const legacyClarificationText = clarificationInputs.length === 1 && !clarification?.span
+    && !intents.some(({ actor }) => actor === clarification?.seat)
+    && !dispositions.some(({ input }) => inputs[input]?.seat === clarification?.seat)
+    ? clarificationInputs[0].text : undefined;
+  const coveredDispositions: Disposition[] = [];
+  const uncovered: UncoveredSpan[] = [];
+  let intentWords = 0;
+  let coveredWords = 0;
+  inputs.forEach(({ id, seat, text }, input) => {
+    if (!isSelected(id)) return;
+    const explicit = dispositions.filter((entry) => entry.input === input);
+    const selection = selections.get(inputs[input]);
+    const covered = new Uint8Array(text.length);
+    const tokens = [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
+    const cover = (span: string, literal = false) => {
+      if (!span) return;
+      for (let start = text.indexOf(span); start !== -1; start = text.indexOf(span, start + span.length)) {
+        covered.fill(1, start, start + span.length);
+      }
+      if (literal || text.includes(span)) return;
+      const words = declarationWords(span).split(" ");
+      for (let start = 0; start + words.length <= tokens.length; start++) {
+        if (words.every((word, i) => word === declarationWords(tokens[start + i][0]))) {
+          const last = tokens[start + words.length - 1];
+          covered.fill(1, tokens[start].index, last.index + last[0].length);
+        }
+      }
+    };
+    const countCoveredWords = () =>
+      tokens.filter(({ 0: word, index }) => covered.subarray(index, index + word.length).every(Boolean)).length;
+
+    for (const intent of intents) {
+      if (intent.actor !== seat || intent === selection?.intent) continue;
+      cover(intent.span);
+      if (intent.gestureSpan) cover(intent.gestureSpan);
+    }
+    if (selection) covered.fill(selection.intent ? 1 : 0, 0, selection.end);
+    intentWords += countCoveredWords();
+
+    for (const { span } of explicit) cover(span, true);
+    if (clarification?.seat === seat) {
+      for (const span of legacyClarificationText ? [legacyClarificationText] : clarificationSpans) cover(span);
+    }
+    coveredWords += countCoveredWords();
+    coveredDispositions.push(...explicit.map(({ input: _input, ...entry }) => ({ seat, ...entry })));
+    const hasCoverage = covered.includes(1);
+    for (let start = 0; start < text.length;) {
+      const value = covered[start];
+      let end = start + 1;
+      while (end < text.length && covered[end] === value) end++;
+      const span = text.slice(start, end).trim();
+      const words = span.match(/[\p{L}\p{N}]+/gu) ?? [];
+      const shortFragment = hasCoverage && words.length === 1 && /^\p{L}$/u.test(words[0]) && !/[?¿¡!;]/u.test(span);
+      if (!value && words.length && !shortFragment) {
+        uncovered.push({ input, seat, span });
+      }
+      start = end;
+    }
+  });
+  return { coveredDispositions, uncovered, intentWords, coveredWords };
 }
 
 function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[],
@@ -1403,6 +1572,7 @@ function structuredDeclarationProblem(
   declarations: TurnPlanDraft["declarations"], intents: readonly TurnPlanIntent[],
   inputs: readonly TurnPlan["inputs"][number][], clarification: ClarificationDraft | undefined,
   scene: PlanContext["scene"], party: PlanContext["party"],
+  hasLiteralSource: LiteralIntentSource,
 ) {
   const options = clarification?.options.map(({ intent }) => intent) ?? [];
   const planned = [...intents, ...options];
@@ -1437,10 +1607,11 @@ function structuredDeclarationProblem(
   }
   for (const declaration of declarations ?? []) {
     const { actor, span, kind } = declaration;
-    if (!inputs.some(({ seat, text }) => seat === actor && text.includes(span))) {
+    const mapped = planned.filter((intent) => matches(intent, declaration));
+    if (!inputs.some(({ seat, text }) => seat === actor && text.includes(span))
+      && !mapped.some((intent) => hasLiteralSource(intent))) {
       return `Copiá el span textual de ${actor} para la declaración ${kind}.`;
     }
-    const mapped = planned.filter((intent) => matches(intent, declaration));
     const valid = (intent: TurnPlanIntent) => declaration.kind === "skill"
       ? intent.kind === "skill" && intent.abilityId === declaration.abilityId
       : kind === "guard" ? isGuard(intent) : kind === "stay" || kind === "attack" ? intent.kind === kind
@@ -1451,6 +1622,108 @@ function structuredDeclarationProblem(
       return `Conservá la declaración ${kind} de ${actor} («${span}») con su span exacto y sin sustituirla por otra acción.`;
     }
   }
+}
+
+export interface PlanCritique {
+  kind: "repeated_npc_reply" | "empty_observe";
+  intentId: string;
+  detail: string;
+  nudged: boolean;
+}
+
+type DialogueResponse = Parameters<typeof resolveNpcDialogue>[2]["response"];
+
+const critiqueResponseKey = (response: DialogueResponse) => [
+  response.kind,
+  "reason" in response ? response.reason : "",
+  "clueId" in response ? response.clueId : "",
+  "offerId" in response ? response.offerId : "",
+  "answerId" in response ? response.answerId : "",
+].join(":");
+
+function plannedRepeatableDialogue(intent: TurnPlanIntent): DialogueResponse | undefined {
+  if (intent.kind !== "talk" || !intent.npcId) return undefined;
+  const { dialogueKind: mode, clueId, offerId, answerId } = intent;
+  if (mode === "acknowledge" || mode === "escort" || mode === "part" || mode === "farewell"
+    || mode === "callout" || mode === "banter" || mode === "refusal_unknown") return undefined;
+  if (mode === "known" && answerId) return { kind: "known", answerId };
+  if (mode === "identity") return { kind: "identity" };
+  if (mode === "agenda") return { kind: "agenda" };
+  if (mode === "fear") return { kind: "fear" };
+  if (mode === "refusal_boundary" || mode === "threat" || mode === "plea") return { kind: "refusal", reason: "boundary" };
+  if (mode === "refusal_gated" && clueId) return { kind: "refusal", reason: "gated", clueId };
+  if ((mode === "answer" || !mode) && clueId) return { kind: "answer", clueId };
+  if (mode === "offer" && offerId) return { kind: "offer", offerId };
+  return undefined;
+}
+
+export function authoredHandoff(state: Projection, sessionId: string, sceneId: string, line: string, request: string) {
+  const promise = line.match(/\b(?:te|les) (?:doy|daré|entrego|entregaré|paso|pasaré) ((?:un|una|el|la) [^.!?;]+)/iu);
+  const item = promise && handoffItem(promise[1]);
+  if (!item || !mentionsTableTerm(request, item)
+    || !/\b(?:baj\p{L}*|darnos|dar[nm]e|entreg\p{L}*|pas\p{L}*|tir\p{L}*|esper\p{L}*)\b/iu.test(request)) return;
+  for (const route of state.sceneWorld?.topology.routes ?? []) {
+    if (route.from !== sceneId || routeNeed(state, sessionId, route)) continue;
+    const handoff = crossingHandoff(route.crossing);
+    if (handoff?.item === item) return handoff;
+  }
+}
+
+function critiqueTurnPlan(
+  intents: readonly TurnPlanIntent[],
+  state: Projection,
+  sessionId: string,
+): { key: string; kind: PlanCritique["kind"]; intentId: string; detail: string; nudge: string } | undefined {
+  const scene = projectScene(state, sessionId);
+  if (!scene) return undefined;
+  const partyIds = [...projectCharacterSheets(state).keys()];
+
+  for (const intent of intents) {
+    if (intent.kind === "observe" && !intent.featureId && !intent.observationResult) {
+      return {
+        key: `empty_observe:${intent.actor}:${intent.span}`,
+        kind: "empty_observe",
+        intentId: intent.id,
+        detail: `observe sin featureId ni observationResult (${intent.span})`,
+        nudge: `El intent observe «${intent.span}» (${intent.id}) no apunta a ningún featureId ni trae observationResult, así que resolvería sin nada que narrar. Si corresponde a un elemento visible de scene.features, agregá su featureId; si no hay nada oculto ahí, agregá observationResult indicando brevemente qué revisa el personaje y qué queda descartado sin inventar secretos.`,
+      };
+    }
+
+    const response = plannedRepeatableDialogue(intent);
+    if (!response || !intent.npcId || !scene.npcs.has(intent.npcId)) continue;
+    const npc = state.sceneWorld?.npcs.get(intent.npcId);
+    if (!npc) continue;
+    const recipients = [...new Set([intent.actor, ...partyIds])];
+    let currentLine: string | undefined;
+    if (response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
+      || (response.kind === "refusal" && response.reason === "boundary")) {
+      try {
+        currentLine = resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist;
+      } catch {
+        continue;
+      }
+    }
+    const targetKey = critiqueResponseKey(response);
+    if (!state.sessions.get(sessionId)?.combat && response.kind === "known" && currentLine) {
+      const priorHandoff = npc.utterances.find((entry) => entry.narrativeHandoff?.answerId === response.answerId
+        && recipients.every((id) => entry.recipients.includes(id)));
+      if (!priorHandoff && authoredHandoff(state, sessionId, scene.id, currentLine, intent.span)) continue;
+    }
+    const earlier = [...npc.utterances].reverse().find((entry) => entry.response && entry.seq <= state.seq
+      && critiqueResponseKey(entry.response) === targetKey
+      && (currentLine === undefined || entry.gist === currentLine)
+      && recipients.every((id) => entry.recipients.includes(id)));
+    if (earlier) {
+      return {
+        key: `repeated_npc_reply:${npc.id}:${targetKey}`,
+        kind: "repeated_npc_reply",
+        intentId: intent.id,
+        detail: `${npc.name} repetiría la respuesta ${targetKey} ya entregada en #${earlier.seq}`,
+        nudge: `${npc.name} ya le dijo esa misma respuesta a la mesa («${earlier.gist}») y la situación de la escena no cambió. En vez de repetir la misma respuesta (${targetKey}), elegí un ángulo nuevo que responda a lo que preguntó el jugador (por ejemplo otra respuesta canónica, dialogueKind:"banter" con questionOutcome.status:"social", o questionOutcome.status:"unknown" si no sabe nada nuevo).`,
+      };
+    }
+  }
+  return undefined;
 }
 
 export async function planTurn(
@@ -1466,18 +1739,67 @@ export async function planTurn(
     stayVetoes?: readonly StayVeto[];
     clarification?: PendingClarification;
     mustAdvance?: boolean;
+    contextSystem?: DmContextSystem;
+    transcript?: ContextTranscript;
+    brainContext?: ContextBundle;
+    onCritique?: (critique: PlanCritique) => void;
   },
 ): Promise<TurnPlan> {
   const context = buildPlanContext(
     params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance, params.stayVetoes,
   );
-  const messages: Message[] = [{ role: "user", text: JSON.stringify(context) }];
+  const rawBrainContext = params.brainContext ?? (params.contextSystem
+    ? params.contextSystem.buildBrainContext({
+      sessionId: params.sessionId,
+      turn: params.turn,
+      state: params.state,
+      events: params.events,
+      inputs: params.inputs,
+      planContext: context,
+      transcript: params.transcript,
+      knowledge: tableKnowledge(params.state, params.sessionId, undefined, params.transcript?.narration),
+    })
+    : undefined);
+  const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
+  const instructions = brainContext?.systemAddendum
+    ? `${plannerInstructions}\n\n${brainContext.systemAddendum}`
+    : plannerInstructions;
+  const messages: Message[] = [
+    { role: "user", text: JSON.stringify(context) },
+    ...(brainContext?.messages ?? []),
+  ];
+  const contextTools = new Map(brainContext?.tools?.map((entry) => [entry.tool.name, entry.execute]) ?? []);
+  const tools = contextTools.size
+    ? [...planTools, ...brainContext!.tools!.map(({ tool }) => tool)]
+    : planTools;
+  const maxToolRounds = Math.max(0, brainContext?.maxToolRounds ?? 4);
   const inputIds = new Set(params.inputs.map(({ id }) => id));
 
   const rejections: string[] = [];
+  let partial: { plan: TurnPlan; uncovered: UncoveredSpan[]; intentWords: number; coveredWords: number } | undefined;
+  const nudgedCritiques = new Set<string>();
+  let fallbackPlan: TurnPlan | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const reply = await withModelRole("brain", () =>
-      model.generate(plannerInstructions, messages, planTools));
+    let reply = await withModelRole("brain", () =>
+      model.generate(instructions, messages, tools));
+    for (let round = 0; contextTools.size > 0 && round < maxToolRounds; round++) {
+      const calls = reply.calls ?? [];
+      if (!calls.length || calls.some((call) => call.name === PLAN_TOOL_NAME)) break;
+      const handled = calls.filter((call) => contextTools.has(call.name));
+      if (!handled.length) break;
+      messages.push({ role: "assistant", reply });
+      for (const call of handled) {
+        let result: object;
+        try {
+          result = await contextTools.get(call.name)!(call.args);
+        } catch (error) {
+          result = { error: error instanceof Error ? error.message : "Context tool failed" };
+        }
+        messages.push({ role: "tool", call, result });
+      }
+      reply = await withModelRole("brain", () =>
+        model.generate(instructions, messages, tools));
+    }
     let raw: unknown;
     try {
       raw = extractDraftFromReply(reply);
@@ -1491,43 +1813,52 @@ export async function planTurn(
       continue;
     }
     const parsed = turnPlanDraftSchema.safeParse(raw);
+    const consumedIds = parsed.data?.consumedInputIds;
+    const consumedInputs = params.inputs.filter(({ id }) => id === undefined || consumedIds === undefined || consumedIds.includes(id));
+    const normalizedIntents = parsed.data?.intents.map((intent) => normalizeAllyCallout(intent, context.party)) ?? [];
+    const selections = bindClarificationSelections(consumedInputs, normalizedIntents, params.clarification);
+    const selectedSpan = (intent: TurnPlanIntent) => [...selections.values()].find((selection) => selection.intent === intent)?.option.span;
     let problem: string | undefined;
     if (!parsed.success) {
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
-      const { clarification, consumedInputIds, decision, intents } = parsed.data;
+      const { clarification, consumedInputIds, decision, dispositions, intents } = parsed.data;
       if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
         problem = 'Usá decision:"wait" en vez de avanzar sin consumir mensajes.';
       } else if (consumedInputIds?.some((id) => !inputIds.has(id))) {
         problem = "consumedInputIds solo puede incluir IDs de los mensajes recibidos.";
+      } else if (dispositions?.some(({ input, span }) => {
+        const source = params.inputs[input];
+        return !source?.text.includes(span)
+          || (source.id !== undefined && consumedInputIds !== undefined && !consumedInputIds.includes(source.id));
+      })) {
+        problem = "Cada disposición debe citar un fragmento literal de su propio mensaje consumido.";
       } else {
-        const beatInputs = consumedInputIds?.length
-          ? params.inputs.filter(({ id }) => id === undefined || consumedInputIds.includes(id))
-          : params.inputs;
+        const beatInputs = consumedInputIds?.length ? consumedInputs : params.inputs;
+        const hasLiteralSource: LiteralIntentSource = (intent, span = intent.span) =>
+          beatInputs.some(({ seat, text }) => seat === intent.actor && text.includes(span))
+          || selectedSpan(intent)?.includes(span) === true;
         const deferredCheer = intents.some(({ kind }) => kind === "travel") && consumedInputIds?.length
           && params.inputs.some(({ id, text }) => id !== undefined && isTravelCheer(text) && !consumedInputIds.includes(id));
         problem = (clarification
           ? validateClarification(clarification, intents, beatInputs, context, params.state, params.sessionId)
           : undefined)
-          ?? (intents.some(({ kind, actor, span }) => kind === "pass_turn"
-            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+          ?? (normalizedIntents.some((intent) => intent.kind === "pass_turn" && !hasLiteralSource(intent))
             ? 'Para pass_turn, copiá en span la declaración textual del propio jugador.' : undefined)
-          ?? (intents.some(({ kind, actor, span }) => kind === "scene_question"
-            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+          ?? (normalizedIntents.some((intent) => intent.kind === "scene_question" && !hasLiteralSource(intent))
             ? 'Para scene_question, copiá en span la pregunta textual del propio jugador.' : undefined)
-          ?? (intents.some(({ questionOutcome, actor, span }) => questionOutcome
-            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+          ?? (normalizedIntents.some((intent) => intent.questionOutcome && !hasLiteralSource(intent))
             ? "Cada questionOutcome tiene que apuntar al fragmento literal del mensaje de quien pregunta." : undefined)
-          ?? (consumedInputIds?.length === 0
-            ? undefined : intentSourceProblem(intents, beatInputs, params.clarification))
+          ?? (consumedInputIds?.length === 0 ? undefined
+            : intentSourceProblem(normalizedIntents, beatInputs, params.clarification, selections, selectedSpan, hasLiteralSource))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
-          ?? structuredDeclarationProblem(parsed.data.declarations, intents, beatInputs, clarification, context.scene, context.party)
+          ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
           ?? gazeQuestionProblem(beatInputs, intents, context.scene)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
-          ?? competingFeatureAction(intents, context.scene, beatInputs)
+          ?? competingFeatureAction(normalizedIntents, context.scene, hasLiteralSource)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)
-            ? undefined : declaredActionProblem(beatInputs, intents, context.scene, clarification));
+            ? undefined : declaredActionProblem(beatInputs, normalizedIntents, context.scene, clarification, selectedSpan));
       }
     }
     if (parsed.success && !problem) {
@@ -1537,18 +1868,53 @@ export async function planTurn(
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
-      return turnPlanSchema.parse({
+      const { coveredDispositions, uncovered, intentWords, coveredWords } = inputCoverage(params.inputs, normalizedIntents, selections,
+        parsed.data.dispositions, parsed.data.clarification, parsed.data.consumedInputIds);
+      const candidatePlan = turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,
         sequence: context.sequence,
         inputs: [...params.inputs],
-        intents: parsed.data.intents.map((intent) => normalizeAllyCallout(intent, context.party)),
+        intents: normalizedIntents.map((intent) => {
+          const span = selectedSpan(intent);
+          return span ? { ...intent, span } : intent;
+        }),
+        dispositions: coveredDispositions,
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),
         ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
       });
+      if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
+        && params.inputs.every(({ id }) => id !== undefined))) {
+        const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
+        if (critique) {
+          const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
+          params.onCritique?.({
+            kind: critique.kind,
+            intentId: critique.intentId,
+            detail: critique.detail,
+            nudged: shouldNudge,
+          });
+          if (shouldNudge) {
+            fallbackPlan = candidatePlan;
+            nudgedCritiques.add(critique.key);
+            messages.push({
+              role: "user",
+              text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): ${critique.nudge} Ajustalo y llamá a ${PLAN_TOOL_NAME}.`,
+            });
+            continue;
+          }
+        }
+        return candidatePlan;
+      }
+      if (!partial || coveredWords > partial.coveredWords
+        || (coveredWords === partial.coveredWords && intentWords >= partial.intentWords)) {
+        partial = { plan: candidatePlan, uncovered, intentWords, coveredWords };
+      }
+      problem = `Quedaron fragmentos de mensajes consumidos sin respuesta: ${uncovered.map(({ input, span }) =>
+        `inputs[${input}] «${span}»`).join("; ")}. Cubrí cada uno con un intent o una disposición específica.`;
     }
     const reason = problem ?? "El planificador no devolvió un TurnPlan válido.";
     rejections.push(reason);
@@ -1557,5 +1923,7 @@ export async function planTurn(
       text: `El TurnPlan anterior (${JSON.stringify(raw ?? {})}) falló la validación: ${reason}. Corregilo y llamá a ${PLAN_TOOL_NAME}.`,
     });
   }
+  if (fallbackPlan) return fallbackPlan;
+  if (partial) return { ...partial.plan, dispositions: [...partial.plan.dispositions!, ...partial.uncovered.map(holdUncovered)] };
   throw new TurnPlanRejectedError(rejections);
 }
