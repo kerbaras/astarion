@@ -663,7 +663,10 @@ export function executeTurnPlan(
     ? plan.intents.filter(({ kind }) => kind !== "query" && kind !== "scene_question").map(({ actor }) => actor) : []);
   const declared = [...options.heldDeclarations?.filter(({ intent }) => !overrides.has(intent.actor)) ?? [], ...results.flatMap((result) => {
     const intent = result.deferredAttack && plan.intents.find(({ id }) => id === result.intentId);
-    return intent && openingFight !== undefined ? [{ turn: plan.turn, combatSeq: openingFight, intent }] : [];
+    if (!intent || openingFight === undefined) return [];
+    const { fallbackFor } = intent;
+    const alreadyActivated = fallbackFor && fallbackActivated(fallbackFor, resultsById.get(fallbackFor.intentId));
+    return [{ turn: plan.turn, combatSeq: openingFight, intent: alreadyActivated ? { ...intent, fallbackFor: undefined } : intent }];
   })];
   const heldId = ({ turn, intent }: HeldDeclaration) => `held:${turn}:${intent.id}`;
   const waiting = () => {

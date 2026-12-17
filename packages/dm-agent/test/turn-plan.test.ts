@@ -2378,6 +2378,29 @@ test("a fallback for an opening move waits until the confirmed move is rejected"
   assert.equal(rules("dodge").length, 1);
 });
 
+test("confirming a held fallback preserves the opening skill's mana rejection", (t) => {
+  const { store, ctx, combat, rules } = combatTable(t);
+  const caster = makeSheet("bea", "Bea");
+  store.record({ type: "set_sheet", playerId: caster.id, sheet: {
+    ...caster, jobSkills: ["proyectil_arcano"], mp: 0, maxMp: 3,
+  } }, ctx);
+  const run = (turn: number, intents: TurnPlanIntent[], heldDeclarations?: PlanExecutionResult["heldDeclarations"], confirmHeld?: string) =>
+    executeTurnPlan({ runId: ctx.sessionId, turn, sequence: store.read().at(-1)!.seq,
+      inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+    }, store, ctx, { heldDeclarations, waitForHeldConfirmation: true, confirmHeld });
+  const open = run(1, [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: "Ataco al centinela" },
+    { id: "spell", actor: "bea", kind: "skill", abilityId: "proyectil_arcano", targetId: "guard", span: "Lanzo Proyectil arcano" },
+    { id: "dodge", actor: "bea", kind: "defend", span: "Si no, esquivo", fallbackFor: { intentId: "spell", onRejection: ["insufficient_mp"] } },
+  ]);
+  assert.equal(open.results.find(({ intentId }) => intentId === "spell")?.rejection?.code, "insufficient_mp");
+  assert.equal(open.heldDeclarations?.[0].intent.id, "dodge");
+  assert.equal(combat()?.actor, "bea");
+  const confirmed = run(2, [], open.heldDeclarations, "bea");
+  assert.equal(confirmed.results.find(({ intentId }) => intentId === "held:1:dodge")?.status, "applied");
+  assert.equal(rules("dodge").length, 1);
+});
+
 test("a standalone sneak attack needs an explicit weapon-or-profession declaration", async (t) => {
   const { store, ctx, state } = combatTable(t);
   const rogue = makeSheet("bea", "Bea");
