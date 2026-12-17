@@ -556,7 +556,7 @@ export class MultiplayerGame {
     if (recaps.size) for (const event of events) {
       if (event.sessionId === this.id) {
         if (event.type === "combat_started") fighting = true;
-        if (event.type === "combat_ended" || event.type === "scene_traveled") fighting = false;
+        if (event.type === "combat_ended" || event.type === "combat_fled" || event.type === "scene_traveled") fighting = false;
       }
       if (fighting && recaps.has(event.seq)) combatRecaps.add(event.seq);
     }

@@ -3863,7 +3863,8 @@ test("a retreat split across exits does not move anyone", (t) => {
   }
 });
 
-test("a hosted runtime 2 table drops talk queued before a fight and leaves the room after a full retreat", async (t) => {
+for (const split of [false, true]) test(split ? "a split retreat publishes the resume recap to both seats"
+  : "a hosted runtime 2 table drops talk queued before a fight and leaves the room after a full retreat", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-r2-retreat-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const planned: { text: string; inCombat: boolean }[][] = [];
@@ -3876,7 +3877,8 @@ test("a hosted runtime 2 table drops talk queued before a fight and leaves the r
       planned.push(inputs.map(({ text }) => ({ text, inCombat: fought })));
       const intents = inputs.flatMap(({ seat, text }, i): Record<string, string>[] => {
         if (text === "Ataco al Sereno") return [{ id: `a${i}`, kind: "attack", actor: seat, span: text, targetId: "guard" }];
-        if (text === "Huyo a la sala") return [{ id: `f${i}`, kind: "flee", actor: seat, span: text, exitId: "enter_travel" }];
+        if (text === "Huyo a la sala" || text === "Huyo por el otro lado") return [{ id: `f${i}`, kind: "flee", actor: seat,
+          span: text, exitId: text === "Huyo a la sala" ? "enter_travel" : "dash" }];
         return [];
       });
       const attack = inputs.find(({ text }) => text === "Ataco al Sereno");
@@ -3888,8 +3890,10 @@ test("a hosted runtime 2 table drops talk queued before a fight and leaves the r
     },
   };
   const hostToken = "retreat-host";
+  const kit = sluiceKit(12);
+  if (split) kit.kit.topologies[0].routes.push({ id: "dash", from: "yard", to: "end", method: "travel", requires: [] });
   const srv = createGameServer(model, {
-    audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, manualRolls: false, kitCampaign: sluiceKit(12),
+    audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, manualRolls: false, kitCampaign: kit,
   });
   await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
@@ -3920,10 +3924,26 @@ test("a hosted runtime 2 table drops talk queued before a fight and leaves the r
     for (const [i, { body }] of states.map((body) => ({ body })).entries()) {
       const seat = body.party[i].id;
       if (body.combat.monsters.length && body.phase === "waiting" && body.eligible.includes(seat) && !body.submitted.includes(seat)) {
-        await req(`/games/${gameId}/messages`, tokens[i], { kind: "action", turn: body.turn, inputId: `t${body.turn}`, text: "Huyo a la sala" });
+        await req(`/games/${gameId}/messages`, tokens[i], { kind: "action", turn: body.turn, inputId: `t${body.turn}`,
+          text: split && i === 1 ? "Huyo por el otro lado" : "Huyo a la sala" });
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  if (split) {
+    await srv.close();
+    const path = join(dir, `${gameId}.sqlite`);
+    const log = new SqliteCanonLog(path, undefined, { readOnly: true });
+    try {
+      assert.ok(log.read().some(({ type }) => type === "combat_fled"), "the party retreats");
+      assert.ok(!log.read().some(({ type }) => type === "scene_traveled"), "the party split across exits");
+    } finally { log.close(); }
+    const resumed = new MultiplayerGame(model, gameId, path, () => {});
+    t.after(() => resumed.close());
+    resumed.resume();
+    for (const token of tokens) assert.match(
+      resumed.playerState(Number(state.cursor), 0, 0, token).narration.map(({ text }) => text).join(" "), /Hasta acá:/u);
+    return;
   }
   const regrouped = Number(state.turn);
   await req(`/games/${gameId}/messages`, tokens[0], { kind: "action", turn: regrouped, inputId: "a-after", text: "Miro a Bea" });
