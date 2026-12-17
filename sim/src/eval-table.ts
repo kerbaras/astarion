@@ -1,4 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
+import { DatabaseSync } from "node:sqlite";
 import { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
 import type { DmContextSystemOption } from "@astarion/dm-agent/context";
 import type { DmModel } from "@astarion/dm-agent";
@@ -25,6 +26,29 @@ export type Line = { ref: string; turn: number; seq: number; kind: "player" | "d
   audience?: string[] };
 type Timing = { turn: number; tableWaitMs: number; processingMs: number; firstRecapMs: number | null; fullTurnMs: number };
 type TableState = ReturnType<MultiplayerGame["state"]>;
+export type LedgerRow = { id: string; seat: string; span: string; turn: number; recordedTurn: number; status: "held" | "answered_by" };
+
+export function readReplyLedger(path: string, seats: readonly { playerId: string; name: string }[]): LedgerRow[] {
+  const db = new DatabaseSync(path, { readOnly: true });
+  const names = new Map(seats.map(({ playerId, name }) => [playerId, name]));
+  try {
+    const rows: LedgerRow[] = [];
+    for (const { turn, replies } of db.prepare(`
+      SELECT turn, json_extract(journal, '$.replyLedger') AS replies FROM turn_journal
+      WHERE stage = 'narrated' AND json_type(journal, '$.replyLedger') = 'array' ORDER BY turn
+    `).iterate()) {
+      for (const { id, seat, span, turn: sourceTurn, status } of JSON.parse(String(replies)) as LedgerRow[]) {
+        const name = names.get(seat);
+        if (name && (status === "held" || status === "answered_by")) {
+          rows.push({ id, seat: name, span, turn: sourceTurn, recordedTurn: Number(turn), status });
+        }
+      }
+    }
+    return rows;
+  } finally {
+    db.close();
+  }
+}
 const maxConsecutiveHolds = 3;
 
 function visibleState(state: TableState, id: string, scene: ReturnType<MultiplayerGame["playerState"]>["panels"]["scene"]) {
@@ -53,6 +77,7 @@ export async function playTable(
     kitCampaign?: CampaignPackageV2; topologyId?: string; http?: boolean;
     scripted?: readonly (readonly string[])[];
     contextSystem?: DmContextSystemOption;
+    captureReplyLedger?: boolean;
   },
 ) {
   const now = options.now ?? (() => performance.now());
@@ -241,6 +266,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
     }
   }
   let events: CanonEvent[] = [];
+  let ledger: LedgerRow[] = [];
   let canon: { events: number; contradictions: string[] } | null = null;
   if (game) {
     try {
@@ -251,6 +277,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         reader.close();
       }
       verifyReplay(canonPath);
+      if (options.captureReplyLedger) ledger = readReplyLedger(canonPath, seats);
       const narrations = transcript.filter(({ kind }) => kind === "dm")
         .map(({ text: narration, seq: lastSeq }) => ({ narration, lastSeq }));
       canon = { events: events.length, contradictions: verifyCanon(events, narrations, sessionId, narrationFallbacks).contradictions };
@@ -260,7 +287,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
     }
   }
   return {
-    transcript, timings, issues, outcome, events, canon, runtime,
+    transcript, timings, issues, outcome, events, canon, runtime, ledger,
     seats: seats.map(({ name, persona }) => ({ name, persona })),
   };
 }

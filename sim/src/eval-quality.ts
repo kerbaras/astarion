@@ -6,7 +6,9 @@ import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { openai, openaiResponses } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { resolveEvalArm } from "./eval-arms.js";
-import { judgeQuality, qualityEvidence, qualityFormat, qualityRubric, summarizeQuality } from "./eval-judge.js";
+import { judgeQuality, qualityEvidence, qualityFormat, qualityRubric, qualityValues, summarizeMetrics } from "./eval-judge.js";
+import { judgeLong, longEvidence, longFormat } from "./eval-long-judge.js";
+import { longCampaign, longScene } from "./eval-long-scene.js";
 import { qualityScenes } from "./eval-scenes.js";
 import { evalIssue, playTable } from "./eval-table.js";
 
@@ -15,9 +17,9 @@ const terra = "gpt-6.1-terra";
 const budgetMaximum = 100;
 
 export async function runQuality(
-  dir: string, options: { arm: string; kit: string; plays: number; judges: number; capUsd: number; timeoutMs: number },
+  dir: string, options: { arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number },
 ) {
-  const { arm, kit, plays, judges, capUsd, timeoutMs } = options;
+  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs } = options;
   const contextSystem = resolveEvalArm(arm);
   if (!Number.isSafeInteger(plays) || plays < 2 || plays > 20
     || !Number.isSafeInteger(judges) || judges < 2 || judges > 10
@@ -26,13 +28,16 @@ export async function runQuality(
   }
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new Error("Missing OPENAI_API_KEY");
-  const kitCampaign = loadExternalKit(kit, "--kit / ASTARION_KIT_PATH");
-  for (const scene of qualityScenes) {
+  if (!longHorizon && !kit) throw new Error("Missing quality eval kit");
+  const kitCampaign = longHorizon ? longCampaign : loadExternalKit(kit!, "--kit / ASTARION_KIT_PATH");
+  if (kitCampaign.schemaVersion !== 2) throw new Error("Quality eval requires runtime 2");
+  const scenes = longHorizon ? [longScene] : qualityScenes;
+  for (const scene of scenes) {
     if (!kitCampaign.kit.topologies.some(({ id }) => id === scene.topologyId)) {
       throw new Error(`External kit does not support fixture ${scene.id}`);
     }
   }
-  const kitSha256 = createHash("sha256").update(readFileSync(kit)).digest("hex");
+  const kitSha256 = createHash("sha256").update(longHorizon ? JSON.stringify(kitCampaign) : readFileSync(kit!)).digest("hex");
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   mkdirSync(dir, { mode: 0o700 });
   const budget = new EvalBudget(capUsd);
@@ -43,26 +48,33 @@ export async function runQuality(
     },
     player: openai(key, terra, "medium", budget.intercept("player", terra)),
   };
-  const judge = openaiResponses(key, terra, "medium", "default", budget.intercept("judge", terra), 8192, qualityFormat, timeoutMs);
+  const format = longHorizon ? longFormat : qualityFormat;
+  const judge = openaiResponses(key, terra, "medium", "default", budget.intercept("judge", terra), longHorizon ? 4096 : 8192, format, timeoutMs);
   const save = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
   const results = [];
   let interrupted = false;
   let stopped = false;
-  for (const scene of qualityScenes) {
+  for (const scene of scenes) {
     const runs = [];
     for (let play = 1; play <= plays && !stopped; play++) {
       const runDir = join(dir, `${scene.id}-${play}`);
       mkdirSync(runDir, { mode: 0o700 });
+      const startSpend = budget.report().estimatedUsd;
       const table = await playTable(models, budget, {
-        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true,
+        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true, captureReplyLedger: longHorizon,
       });
-      const reviews: Awaited<ReturnType<typeof judgeQuality>>[] = [];
+      const playEndSpend = budget.report().estimatedUsd;
+      const reviews: Awaited<ReturnType<typeof judgeQuality | typeof judgeLong>>[] = [];
       const issues = [...table.issues];
-      if (table.outcome !== "interrupted") {
+      if (longHorizon && table.outcome !== "interrupted" && table.timings.length !== scene.turns) {
+        issues.push(evalIssue(new Error("Long-horizon play ended before the final checkpoint"), table.timings.at(-1)?.turn ?? 0, "play"));
+      } else if (table.outcome !== "interrupted") {
         try {
-          const evidence = qualityEvidence(table);
+          const assess: () => Promise<Awaited<ReturnType<typeof judgeQuality | typeof judgeLong>>> = longHorizon
+            ? judgeLong.bind(null, judge, longEvidence(table))
+            : judgeQuality.bind(null, judge, qualityEvidence(table));
           budget.signal = AbortSignal.timeout(timeoutMs);
-          const samples = await Promise.allSettled(Array.from({ length: judges }, () => judgeQuality(judge, evidence)));
+          const samples = await Promise.allSettled(Array.from({ length: judges }, assess));
           for (const sample of samples) {
             if (sample.status === "fulfilled") reviews.push(sample.value);
             else issues.push(evalIssue(sample.reason, table.timings.at(-1)?.turn ?? 0, "review"));
@@ -80,7 +92,9 @@ export async function runQuality(
         play, outcome: table.outcome, turns: table.timings.length,
         reviews: reviews.length, judgeModels: [...new Set(reviews.map(({ model }) => model).filter(Boolean))],
         issues: issues.map(({ kind, phase }) => ({ kind, phase })),
-        judgments: reviews.map(({ judgment }) => judgment),
+        ...(longHorizon && { playEstimatedUsd: playEndSpend - startSpend,
+          judgeEstimatedUsd: budget.report().estimatedUsd - playEndSpend }),
+        values: reviews.map((review) => "values" in review ? review.values : qualityValues(review.judgment)),
       });
       process.stdout.write(`${scene.id} play ${play}: ${table.outcome}, ${reviews.length}/${judges} judgments, ${issues.length} issue(s)\n`);
     }
@@ -88,14 +102,14 @@ export async function runQuality(
     results.push({
       scene: scene.id, provenance: scene.provenance, seed: scene.seed, targetTurns: scene.turns,
       completePlays: complete.length,
-      runs: runs.map(({ judgments: _judgments, ...run }) => run),
-      metrics: summarizeQuality(complete.map(({ judgments }) => judgments)),
+      runs: runs.map(({ values: _values, ...run }) => run),
+      metrics: summarizeMetrics(complete.map(({ values }) => values)),
     });
   }
   const spend = budget.report();
   const modelPolicy = { brain, narrator: terra, player: terra, judge: terra,
     reasoning: "medium", provider: "OpenAI direct, default tier", judgeSampling: "Reasoning API defaults; no temperature or seed control" };
-  const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: qualityFormat.name, results, spend };
+  const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: format.name, results, spend };
   save(join(dir, "summary.json"), summary);
   const f = (n: number | null) => n === null ? "—" : n.toFixed(2);
   const markdown = [
@@ -107,9 +121,9 @@ export async function runQuality(
     "| Scene | Metric | Mean | Play SD | Judge SD | Complete plays |",
     "| --- | --- | ---: | ---: | ---: | ---: |",
     ...results.flatMap(({ scene, metrics, completePlays }) => Object.entries(metrics).map(([metric, stats]) =>
-      `| ${scene} | ${metric}${Object.hasOwn(qualityRubric, metric) ? " (1–5)" : " (count)"} | ${f(stats.mean)} | ${f(stats.playSd)} | ${f(stats.judgeSd)} | ${completePlays}/${plays} |`)),
+      `| ${scene} | ${metric}${Object.hasOwn(qualityRubric, metric) || metric === "coherence" ? " (1–5)" : metric === "turnsToAnswer" ? " (turns)" : " (count)"} | ${f(stats.mean)} | ${f(stats.playSd)} | ${f(stats.judgeSd)} | ${completePlays}/${plays} |`)),
   ].join("\n") + "\n";
   writeFileSync(join(dir, "summary.md"), markdown, { mode: 0o600 });
-  console.log(`${dir}/summary.md: ${results.reduce((n, scene) => n + scene.completePlays, 0)}/${plays * qualityScenes.length} complete plays; estimated USD ${spend.estimatedUsd.toFixed(6)}`);
+  console.log(`${dir}/summary.md: ${results.reduce((n, scene) => n + scene.completePlays, 0)}/${plays * scenes.length} complete plays; estimated USD ${spend.estimatedUsd.toFixed(6)}`);
   if (interrupted || stopped) process.exitCode = 1;
 }

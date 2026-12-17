@@ -187,15 +187,19 @@ const variance = (values: readonly number[]) => {
 };
 
 export function summarizeQuality(plays: readonly (readonly QualityJudgment[])[]) {
-  const values = plays.filter((play) => play.length).map((play) => play.map(qualityValues));
+  return summarizeMetrics(plays.map((play) => play.map(qualityValues)));
+}
+
+export function summarizeMetrics(plays: readonly (readonly Record<string, number | null>[])[]) {
+  const values = plays.filter((play) => play.length);
   if (!values.length) return {};
   return Object.fromEntries(Object.keys(values[0][0]).map((key) => {
-    const byPlay = values.map((play) => play.map((review) => review[key as keyof typeof review]));
+    const byPlay = values.map((play) => play.map((review) => review[key]).filter((n) => n !== null)).filter((play) => play.length);
     const averages = byPlay.map(mean);
     const repeated = byPlay.filter((play) => play.length > 1);
     const df = repeated.reduce((sum, play) => sum + play.length - 1, 0);
     return [key, {
-      mean: mean(averages),
+      mean: averages.length ? mean(averages) : null,
       playSd: averages.length < 2 ? null : Math.sqrt(variance(averages)),
       judgeSd: df === 0 ? null : Math.sqrt(repeated.reduce((sum, play) => sum + variance(play) * (play.length - 1), 0) / df),
     }];
