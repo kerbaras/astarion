@@ -6,6 +6,8 @@ import {
   sanitizePublicValue,
 } from "./context-system.js";
 import type {
+  ChimeInCueRequest,
+  ChimeInCues,
   BrainContextRequest,
   ContextBundle,
   ContextSyncRequest,
@@ -680,6 +682,17 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit): DmC
         tools: [rememberTool, consultTool],
         maxToolRounds: 2,
       };
+    },
+
+    chimeInCues(request: ChimeInCueRequest): ChimeInCues | undefined {
+      const active = currentOrSeed(request.state, request.sessionId, request.knowledge);
+      const sceneId = request.state.sessions.get(request.sessionId)?.sceneId;
+      if (active.lastSceneId !== undefined && active.lastSceneId !== sceneId) return undefined;
+      const freeCues = scrubStringList(active.cueSheet.freeCues, request.knowledge, request.isPublicText);
+      const brief = scrubNarratorBrief(active.narratorBrief, request.knowledge, request.isPublicText);
+      const hasBrief = Boolean(brief.storyBeat || brief.callbacks.length || brief.avoidRepeating.length || brief.pacingNote);
+      if (!freeCues.length && !hasBrief) return undefined;
+      return { freeCues, ...(hasBrief && { storytellerDirection: brief }) };
     },
 
     buildNarratorContext(request: NarratorContextRequest): NarratorContextResult {

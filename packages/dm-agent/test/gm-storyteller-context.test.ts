@@ -368,3 +368,33 @@ test("Storyteller receives kit NPC answers/clues in hiddenForGmOnly and gates re
     assert.equal(payloads.length, 3);
   }
 });
+
+test("gm-storyteller chime-in cues carry free cues and direction but never gated cues or hidden terms", (t) => {
+  const { store, ctx } = setupSceneGame(t);
+  const state = replay(store.read(), d20Ruleset);
+  const knowledge = tableKnowledge(state, ctx.sessionId);
+  const hidden = knowledge.hiddenTerms[0] ?? knowledge.withheldNames[0];
+  assert.ok(hidden, "the demo scene withholds something");
+  const savedState: StorytellerState = {
+    version: 1, lastUpdatedSeq: state.seq,
+    gmBrief: { activeGoals: [], openThreads: [], worldMotion: [], nextFocus: "", frustration: "none" },
+    narratorBrief: { storyBeat: "La tarde se estira en la plaza.", callbacks: [], avoidRepeating: ["la lluvia"], pacingNote: "" },
+    cueSheet: {
+      freeCues: ["Martillazos de obreros a lo lejos.", `Algo brilla cerca de ${hidden}`],
+      gatedCues: [{ id: "g1", trigger: "arbustos", requiredCheck: "PER CD 12", secret: "Un conejo escondido" }],
+    },
+  };
+  const model: DmModel = { async generate() { return { text: "" }; } };
+  const system = createGmStorytellerContextSystem({ sessionId: ctx.sessionId, model, savedState });
+  const cues = system.chimeInCues?.({ sessionId: ctx.sessionId, state, knowledge,
+    isPublicText: (text) => knowledge.isPublicTranscriptText(text) });
+  assert.deepEqual(cues, {
+    freeCues: ["Martillazos de obreros a lo lejos."],
+    storytellerDirection: { storyBeat: "La tarde se estira en la plaza.", callbacks: [], avoidRepeating: ["la lluvia"], pacingNote: "" },
+  });
+  assert.ok(!JSON.stringify(cues).includes("conejo"));
+  const moved = createGmStorytellerContextSystem({ sessionId: ctx.sessionId, model,
+    savedState: { ...savedState, lastSceneId: "a-scene-the-party-left" } });
+  assert.equal(moved.chimeInCues?.({ sessionId: ctx.sessionId, state, knowledge,
+    isPublicText: (text) => knowledge.isPublicTranscriptText(text) }), undefined, "cues from another scene are stale");
+});

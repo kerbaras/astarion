@@ -85,6 +85,19 @@ export type NarratorContextRequest = {
   isPublicText: (text: string) => boolean;
 };
 
+/** Public material the narrator may use to chime in between slow cycles (System 1). Never gated cues. */
+export type ChimeInCues = {
+  freeCues: string[];
+  storytellerDirection?: { storyBeat: string; callbacks: string[]; avoidRepeating: string[]; pacingNote: string };
+};
+
+export type ChimeInCueRequest = {
+  sessionId: string;
+  state: Projection;
+  knowledge: TableKnowledge;
+  isPublicText: (text: string) => boolean;
+};
+
 export type NarratorContextResult = ContextBundle & {
   narrationContext?: NarrationContext;
 };
@@ -112,6 +125,8 @@ export interface DmContextSystem {
   readonly id: string;
   buildBrainContext(request: BrainContextRequest): Promise<ContextBundle> | ContextBundle;
   buildNarratorContext(request: NarratorContextRequest): Promise<NarratorContextResult> | NarratorContextResult;
+  /** The last cycle's public cues for a narrator chime-in, or undefined when this arm has none. */
+  chimeInCues?(request: ChimeInCueRequest): ChimeInCues | undefined;
   onTurnEnd?(request: ContextSyncRequest): Promise<void> | void;
   exportState?(): unknown;
   close?(): Promise<void> | void;

@@ -10,6 +10,7 @@ import { useNarrationAudio } from "../hooks/useNarrationAudio";
 import { useShake } from "../hooks/useShake";
 import { useTable } from "../hooks/useTable";
 import { useViewportHeight } from "../hooks/useViewport";
+import { useSeatActivity } from "../hooks/useSeatActivity";
 import { useVoice } from "../hooks/useVoice";
 import { BottomSheet, InfoSheet } from "./BottomSheet";
 import type { Info } from "./BottomSheet";
@@ -96,6 +97,8 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;
   const draft = query ? queryDraft : actionDraft;
   const unsaved = actionDraft.unsaved || queryDraft.unsaved;
+  useSeatActivity(source, Boolean(canAct && hosted?.freeFlow && !query), draft.text, voice.talking || voice.transcribing);
+  const composingNote = tab === "mesa" && hosted?.freeFlow ? composingText(hosted.composing ?? []) : null;
 
   useEffect(() => {
     if (!unsaved) return;
@@ -305,6 +308,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
         </div>
       )}
 
+      {composingNote && <p className="composing-note" role="status" aria-live="polite">{composingNote}</p>}
       {tab === "mesa" && (
         <Composer
           name={sheet?.name ?? seat.name}
@@ -474,4 +478,16 @@ function Ending({ recorded, ending, status, detail, turns, onRestart, onLeave }:
       </div>
     </section>
   );
+}
+
+function composingText(seats: readonly { name: string; kind: "typing" | "talking" }[]) {
+  if (!seats.length) return null;
+  const clause = (kind: "typing" | "talking") => {
+    const names = seats.filter((seat) => seat.kind === kind).map(({ name }) => name);
+    if (!names.length) return null;
+    const verb = kind === "talking" ? "hablando" : "escribiendo";
+    return names.length === 1 ? `${names[0]} está ${verb}`
+      : `${names.slice(0, -1).join(", ")} y ${names.at(-1)} están ${verb}`;
+  };
+  return `${[clause("talking"), clause("typing")].filter(Boolean).join(" · ")}…`;
 }
