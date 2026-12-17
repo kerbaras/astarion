@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
-import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { activeEffects, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+  tablesInScope } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 type Zone = CharacterSheet["zone"];
-import { idSchema } from "@astarion/package-schema";
-import type { StakesCheckDefinition } from "@astarion/package-schema";
+import { idSchema, tableEffectSchema } from "@astarion/package-schema";
+import type { StakesCheckDefinition, TableEntry } from "@astarion/package-schema";
 import { z } from "zod";
 import type { ContextBundle, ContextTranscript, DmContextSystem } from "./context-system.js";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
@@ -252,6 +253,20 @@ export const sceneChangeProposalSchema = z.strictObject({
 });
 export type SceneChangeProposal = z.infer<typeof sceneChangeProposalSchema>;
 
+const tableReason = z.string().trim().min(1).max(300);
+/** What the Game Master asks of the kit's roll tables, the clock and lasting effects; the engine rolls and validates. */
+export const tableActionsSchema = z.strictObject({
+  rolls: z.array(z.strictObject({
+    tableId: idSchema.optional(), rumors: z.literal(true).optional(), actorId: idSchema.optional(),
+    reveal: z.literal(true).optional(), reason: tableReason,
+  })).max(4).optional(),
+  reveals: z.array(z.strictObject({ rollSeq: z.int().positive() })).max(4).optional(),
+  inventions: z.array(z.strictObject({ rollSeq: z.int().positive(), effect: tableEffectSchema })).max(2).optional(),
+  endEffects: z.array(z.strictObject({ effectId: idSchema, reason: tableReason })).max(4).optional(),
+  passTime: z.strictObject({ minutes: z.int().positive().max(7 * MINUTES_PER_DAY), reason: tableReason }).optional(),
+});
+export type TableActions = z.infer<typeof tableActionsSchema>;
+
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
   dispositions: z.array(dispositionSchema.extend({ input: z.int().nonnegative() })).optional(),
@@ -271,6 +286,7 @@ export const turnPlanDraftSchema = z.strictObject({
   consumedInputIds: z.array(z.string().min(1)).optional(),
   frustrated: z.boolean().optional(),
   sceneChanges: z.array(sceneChangeProposalSchema).max(4).optional(),
+  tableActions: tableActionsSchema.optional(),
 }).superRefine((plan, ctx) => {
   const seen = new Set<string>();
   for (let i = 0; i < plan.intents.length; i++) {
@@ -343,6 +359,7 @@ export const turnPlanSchema = z.strictObject({
   consumedInputIds: z.array(z.string().min(1)).optional(),
   frustrated: z.boolean().optional(),
   sceneChanges: z.array(sceneChangeProposalSchema).optional(),
+  tableActions: tableActionsSchema.optional(),
 });
 
 export type TurnPlan = z.infer<typeof turnPlanSchema>;
@@ -420,6 +437,7 @@ Reglas estrictas:
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - frustrated: true solo si en los mensajes de este beat los jugadores muestran frustración por no avanzar (se quejan de estar trabados, dicen que no saben qué hacer o repiten con fastidio intentos que no llevan a nada). No lo uses por dudas normales, miedo de los personajes ni una pregunta suelta. No cambia los intents ni la decisión.
 - locations lista otras locaciones con su escena actual. Si la ficción exige que el mundo se mueva fuera de escena (una amenaza avanza, un pueblo celebra o cae), proponé sceneChanges con locationId, sceneId de esa locación y reason breve. El motor valida y registra el cambio; usalo poco, nunca para la locación donde está el grupo ni para anunciarle nada a la mesa.
+- tables (si está) es solo para vos: el reloj del juego, las tablas que valen donde está el grupo, las tiradas recientes con su resultado (known:false si el grupo todavía no lo sabe) y los efectos activos. Para tirar una (roll_table) agregá a tableActions.rolls su tableId, o rumors:true cuando alguien sale a buscar rumores, con reason breve; reveal:true solo si la mesa se entera ya (un rumor que le cuentan). El motor tira el dado, rechaza tablas que no valen acá y no repite rumores ya oídos. Cuando el grupo descubra un resultado oculto, revelalo con tableActions.reveals {rollSeq}. Una fila "invención del DM" (needsInvention) pide tableActions.inventions {rollSeq, effect {name, text, target actor|party|location, durationMinutes?, endsWhen?}}: un efecto acotado que respete su guía; el Rulekeeper lo valida antes de que el motor lo registre. Cuando se cumple el fin de un efecto (por ejemplo, quitar maldición), tableActions.endEffects {effectId, reason}. Cuando en la ficción pasa tiempo (un descanso largo, un viaje, una noche), tableActions.passTime {minutes, reason}: los efectos vencen solos y en cada amanecer el motor tira las tablas del día.
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
 - Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes.
@@ -907,10 +925,12 @@ export function buildPlanContext(
   });
 
   const locations = world?.atlas.authored ? offscreenLocations(state, sessionId) : [];
+  const tables = world?.tables.tables.size ? tableView(state, sessionId) : undefined;
   return {
     sequence: events.at(-1)?.seq ?? state.seq,
     scene: sceneContext,
     ...(locations.length && { locations }),
+    ...(tables && { tables }),
     combat: combatContext,
     party,
     heldDepartures: heldContext,
@@ -919,6 +939,49 @@ export function buildPlanContext(
     inputs: inputs.map((input) => clarification?.seat === input.seat
       ? { ...input, clarification: clarificationContext(clarification, input.text) }
       : input),
+  };
+}
+
+/** What a table entry does, in the Brain's words. */
+export function tableEntryText(state: Projection, entry: TableEntry): string {
+  switch (entry.kind) {
+    case "none": return "nada";
+    case "cue": return entry.cue;
+    case "effect": return `${entry.effect.name}: ${entry.effect.text}`;
+    case "move_entity": {
+      const entity = state.sceneWorld?.atlas.entities.get(entry.entityId)?.definition.name ?? entry.entityId;
+      const place = state.sceneWorld?.atlas.locations.get(entry.toLocationId)?.definition.name ?? entry.toLocationId;
+      return entry.cue ?? `${entity} va a ${place}`;
+    }
+    case "invention": return `invención del DM${entry.guidance ? `: ${entry.guidance}` : ""}`;
+  }
+}
+
+const RECENT_TABLE_ROLLS = 6;
+
+/** GM-only view of the kit's roll tables where the party is: clock, rollable tables, recent hidden results, effects. */
+function tableView(state: Projection, sessionId: string) {
+  const book = state.sceneWorld!.tables;
+  const day = Math.floor(book.minute / MINUTES_PER_DAY) + 1;
+  const hour = Math.floor((book.minute % MINUTES_PER_DAY) / 60);
+  const rolls = [...book.rolls.values()].filter((roll) => roll.sessionId === sessionId).slice(-RECENT_TABLE_ROLLS);
+  return {
+    clock: { day, hour },
+    rollable: tablesInScope(state, sessionId).map(({ id, name, die, scope, triggers }) =>
+      ({ id, name, die: `d${die}`, scope: scope.kind, ...(triggers?.length && { rollsOn: triggers.map(({ on }) => on) }) })),
+    recentRolls: rolls.map((roll) => {
+      const entry = book.tables.get(roll.tableId)!.entries[roll.entryIndex];
+      return {
+        rollSeq: roll.seq, tableId: roll.tableId, face: roll.face, result: tableEntryText(state, entry),
+        known: roll.revealedSeq !== undefined,
+        ...(entry.kind === "invention" && roll.inventedSeq === undefined && { needsInvention: true }),
+      };
+    }),
+    effects: activeEffects(state).map(({ id, effect, target, endsAtMinute }) => ({
+      effectId: id, name: effect.name, text: effect.text, target,
+      ...(endsAtMinute !== undefined && { minutesLeft: endsAtMinute - book.minute }),
+      ...(effect.endsWhen && { endsWhen: effect.endsWhen }),
+    })),
   };
 }
 
@@ -2242,6 +2305,7 @@ export async function planTurn(
         ...(clarification && { clarification }),
         ...(parsed.data.frustrated && { frustrated: true }),
         ...(parsed.data.sceneChanges?.length && { sceneChanges: parsed.data.sceneChanges }),
+        ...(parsed.data.tableActions && Object.keys(parsed.data.tableActions).length && { tableActions: parsed.data.tableActions }),
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
         && params.inputs.every(({ id }) => id !== undefined))) {

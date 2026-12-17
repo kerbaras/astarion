@@ -55,8 +55,32 @@ export function gmOnlyPassages(state: Projection): string[] {
     ...places.flatMap(({ gmNotes }) => gmNotes?.match(/[^.!?…\n]+[.!?…]?/gu) ?? []),
     ...places.flatMap(({ images }) => (images ?? []).flatMap(({ audience, caption }) => audience === "gm" && caption ? [caption] : [])),
     ...world.atlas.connections.flatMap(({ hidden, crossing }) => hidden && crossing ? [crossing] : []),
+    ...unheardTableTexts(state),
   ].map((passage) => passage.trim()).filter((passage) => passage.length >= MIN_PRIVATE_PASSAGE);
   return [...new Set(passages)];
+}
+
+/** Texts of table entries the party never learned, and of the entities tables move behind the screen. */
+function unheardTableTexts(state: Projection): string[] {
+  const world = state.sceneWorld!;
+  const heard = new Map<string, Set<number>>();
+  for (const { tableId, entryIndex, revealedSeq } of world.tables.rolls.values()) {
+    if (revealedSeq !== undefined) heard.set(tableId, (heard.get(tableId) ?? new Set()).add(entryIndex));
+  }
+  const texts = [...world.tables.tables.values()].flatMap(({ id, entries }) => entries.flatMap((entry, index) => {
+    if (heard.get(id)?.has(index)) return [];
+    switch (entry.kind) {
+      case "cue": return [entry.cue];
+      case "effect": return [entry.effect.text];
+      case "move_entity": return entry.cue ? [entry.cue] : [];
+      default: return [];
+    }
+  }));
+  const invented = [...world.tables.effects.values()].filter(({ rollSeq }) => world.tables.rolls.get(rollSeq)?.revealedSeq === undefined)
+    .map(({ effect }) => effect.text);
+  const hiddenEntities = [...world.atlas.entities.values()].flatMap(({ definition }) =>
+    [definition.gmNotes, definition.hidden ? definition.description : undefined].filter((text): text is string => Boolean(text)));
+  return [...texts, ...invented, ...hiddenEntities];
 }
 
 const fold = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
