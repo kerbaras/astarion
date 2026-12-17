@@ -858,6 +858,18 @@ function partyDeparture(
   const sameDestination = (other: TurnPlanIntent) => other.kind === "travel" && travelDestination(state, other) === destination;
   const departures = plan.intents.filter((other) => present.has(other.actor) && sameDestination(other)
     && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId))));
+  const headingThere = (other: TurnPlanIntent) => sameDestination(other)
+    && !other.dependsOn?.some((id) => resolved.has(id) && resolved.get(id)!.status !== "applied")
+    && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)));
+  const departed = results.find((result) => result.kind === "travel" && result.status === "applied"
+    && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
+  const arrival = state.sceneWorld?.visits.get(sessionId)?.at(-1);
+  if (departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId)) {
+    return {
+      intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+      eventSeqs: [...departed.eventSeqs], spentAction: false,
+    };
+  }
   const completedHandoffs = handoffDepartures(state, events, sessionId, plan, true);
   const prerequisite = (other: TurnPlanIntent) => {
     const handoff = completedHandoffs
@@ -878,23 +890,6 @@ function partyDeparture(
     || noteConditions.some((held) => held.actor === other.actor && held.destinationId === destination)) && !prerequisite(other))) {
     const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
-  }
-  const headingThere = (other: TurnPlanIntent) => other.kind === "travel"
-    && travelDestination(state, other) === destination
-    && !other.dependsOn?.some((id) => resolved.has(id) && resolved.get(id)!.status !== "applied")
-    && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)));
-  const departed = results.find((result) => result.kind === "travel" && result.status === "applied"
-    && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
-  const arrival = state.sceneWorld?.visits.get(sessionId)?.at(-1);
-  if (departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId)) {
-    return {
-      intentId: intent.id,
-      kind: intent.kind,
-      actor: intent.actor,
-      status: "applied",
-      eventSeqs: [...departed.eventSeqs],
-      spentAction: false,
-    };
   }
   const dependencies = new Set(intent.dependsOn);
   for (const id of dependencies) {

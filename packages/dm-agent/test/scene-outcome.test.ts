@@ -4900,7 +4900,10 @@ test("an explicit departure with the letter in hand follows its narrative handof
   for (const turn of [1, 2]) {
     const current = plan(store, turn, [ask]);
     current.inputs[0].text += " Con la carta en mano, vamos a la Sala de cadenas.";
-    executeTurnPlan(current, store, ctx);
+    current.inputs.push({ seat: "bea", text: "Con la carta en mano, vamos a la Sala de cadenas." });
+    const result = executeTurnPlan(current, store, ctx);
+    assert.deepEqual(result.results.filter(({ kind }) => kind === "travel").map(({ status }) => status),
+      turn === 1 ? ["rejected", "rejected"] : ["applied", "applied"]);
     assert.equal(store.read().filter(({ type }) => type === "scene_traveled").length, turn - 1);
   }
   const events = store.read();
