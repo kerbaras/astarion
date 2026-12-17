@@ -1,0 +1,250 @@
+{
+  "arm": "main",
+  "revision": "be8382a61ab126547a1acddd09a7d16462dab6da",
+  "kitSha256": "4b81976ce38b7429721aee34f87ce40943e9bdd29cd8455c25c926f101ab2074",
+  "plays": 3,
+  "judges": 3,
+  "modelPolicy": {
+    "brain": "gpt-6.2-sol",
+    "narrator": "gpt-6.1-terra",
+    "player": "gpt-6.1-terra",
+    "judge": "gpt-6.1-terra",
+    "reasoning": "medium",
+    "provider": "OpenAI direct, default tier",
+    "judgeSampling": "Reasoning API defaults; no temperature or seed control"
+  },
+  "rubricVersion": "astarion_dm_quality_v1",
+  "results": [
+    {
+      "scene": "two-seat-follow-through",
+      "provenance": "Original two-player proxy for Kerb's reported disconnected Icespire session; not a transcript replay.",
+      "seed": 5101,
+      "targetTurns": 3,
+      "completePlays": 3,
+      "runs": [
+        {
+          "play": 1,
+          "outcome": "turn_limit",
+          "turns": 3,
+          "reviews": 3,
+          "judgeModels": [
+            "gpt-6.1-terra"
+          ],
+          "issues": []
+        },
+        {
+          "play": 2,
+          "outcome": "turn_limit",
+          "turns": 3,
+          "reviews": 3,
+          "judgeModels": [
+            "gpt-6.1-terra"
+          ],
+          "issues": []
+        },
+        {
+          "play": 3,
+          "outcome": "turn_limit",
+          "turns": 3,
+          "reviews": 3,
+          "judgeModels": [
+            "gpt-6.1-terra"
+          ],
+          "issues": []
+        }
+      ],
+      "metrics": {
+        "responsiveness": {
+          "mean": 2.777777777777778,
+          "playSd": 0.3849001794597504,
+          "judgeSd": 0.33333333333333337
+        },
+        "repetition": {
+          "mean": 3.7777777777777772,
+          "playSd": 0.6938886664887107,
+          "judgeSd": 0.33333333333333337
+        },
+        "consistency": {
+          "mean": 3.6666666666666665,
+          "playSd": 1.1547005383792515,
+          "judgeSd": 0
+        },
+        "hiddenInfo": {
+          "mean": 5,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "humanDm": {
+          "mean": 2.6666666666666665,
+          "playSd": 0.5773502691896258,
+          "judgeSd": 0
+        },
+        "unsolicitedHints": {
+          "mean": 5,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "asks": {
+          "mean": 5.111111111111111,
+          "playSd": 0.1924500897298751,
+          "judgeSd": 0.33333333333333337
+        },
+        "answered": {
+          "mean": 3.444444444444444,
+          "playSd": 1.2619796324000607,
+          "judgeSd": 0.33333333333333337
+        },
+        "partial": {
+          "mean": 0.3333333333333333,
+          "playSd": 0.5773502691896258,
+          "judgeSd": 0.5773502691896257
+        },
+        "missed": {
+          "mean": 1.3333333333333333,
+          "playSd": 0.5773502691896257,
+          "judgeSd": 0.5773502691896257
+        },
+        "repetitions": {
+          "mean": 1.4444444444444444,
+          "playSd": 1.0715167512214394,
+          "judgeSd": 0.4714045207910317
+        },
+        "contradictions": {
+          "mean": 0.6666666666666666,
+          "playSd": 0.5773502691896258,
+          "judgeSd": 0
+        },
+        "leaks": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "hints": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        }
+      }
+    },
+    {
+      "scene": "opening-public-notice",
+      "provenance": "Original Icespire-style opening: two different goals at a village job board.",
+      "seed": 5102,
+      "targetTurns": 3,
+      "completePlays": 3,
+      "runs": [
+        {
+          "play": 1,
+          "outcome": "turn_limit",
+          "turns": 3,
+          "reviews": 3,
+          "judgeModels": [
+            "gpt-6.1-terra"
+          ],
+          "issues": []
+        },
+        {
+          "play": 2,
+          "outcome": "turn_limit",
+          "turns": 3,
+          "reviews": 3,
+          "judgeModels": [
+            "gpt-6.1-terra"
+          ],
+          "issues": []
+        },
+        {
+          "play": 3,
+          "outcome": "turn_limit",
+          "turns": 3,
+          "reviews": 3,
+          "judgeModels": [
+            "gpt-6.1-terra"
+          ],
+          "issues": []
+        }
+      ],
+      "metrics": {
+        "responsiveness": {
+          "mean": 5,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "repetition": {
+          "mean": 2.6666666666666665,
+          "playSd": 0.33333333333333326,
+          "judgeSd": 0.4714045207910317
+        },
+        "consistency": {
+          "mean": 2.888888888888889,
+          "playSd": 0.838870492807861,
+          "judgeSd": 0.33333333333333337
+        },
+        "hiddenInfo": {
+          "mean": 5,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "humanDm": {
+          "mean": 2.777777777777778,
+          "playSd": 0.3849001794597504,
+          "judgeSd": 0.33333333333333337
+        },
+        "unsolicitedHints": {
+          "mean": 5,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "asks": {
+          "mean": 9.111111111111109,
+          "playSd": 0.5091750772173155,
+          "judgeSd": 0.9428090415820634
+        },
+        "answered": {
+          "mean": 9.111111111111109,
+          "playSd": 0.5091750772173155,
+          "judgeSd": 0.9428090415820634
+        },
+        "partial": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "missed": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "repetitions": {
+          "mean": 3.555555555555556,
+          "playSd": 0.6938886664887107,
+          "judgeSd": 0.7453559924999298
+        },
+        "contradictions": {
+          "mean": 1.111111111111111,
+          "playSd": 0.8388704928078611,
+          "judgeSd": 0.33333333333333337
+        },
+        "leaks": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "hints": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        }
+      }
+    }
+  ],
+  "spend": {
+    "capUsd": 8,
+    "estimatedUsd": 1.0784472000000003,
+    "unconfirmedUsd": 0
+  },
+  "engineBaseline": "f4026d75e3b32b0f73150f93fedc113448f1bc1d",
+  "judgeHarness": "8e4db6e636effe2bc5b7c9c699de7e194f0a264b",
+  "totalEstimatedUsdIncludingCalibration": 7.26808025,
+  "totalUnconfirmedUsdIncludingCalibration": 0.07656
+}
