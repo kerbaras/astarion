@@ -101,6 +101,36 @@ test("Chroma uses distinct game collections and rechecks indexed memories agains
   assert.equal([...collections.values()][0].size, 4);
 });
 
+test("Chroma narrator uses the unresolved action, not the manual roll reply, to retrieve memories", async () => {
+  const { inputs, factory } = inMemoryIndex();
+  const context = factory({ sessionId: "one", model });
+  const action = "Busco la llave debajo de la mesa.";
+  const history: ContextTranscript = {
+    ...transcript,
+    narration: [
+      { cursor: 1, turn: 1, seq: 1, text: "La llave abre el cofre." },
+      { cursor: 2, turn: 1, seq: 2, text: "Cae la tarde." },
+      { cursor: 3, turn: 2, seq: 5, text: "buscar: roll(1d20). Respondé /tirar con el total (entre 1 y 20), o /tirar solo para que tire la mesa." },
+      { cursor: 4, turn: 2, seq: 8, text: "examinar: roll(2d20 (la más alta) + 2 (INT)). Respondé /tirar con los 2 dados por separado, sin modificadores (cada dado entre 1 y 20), o /tirar solo para que tire la mesa." },
+    ],
+    players: [
+      { afterNarration: 2, afterRoll: 2, playerId: "ana", text: action },
+      { afterNarration: 3, afterRoll: 5, playerId: "ana", text: "/tirar 12" },
+      { afterNarration: 4, afterRoll: 8, playerId: "ana", text: "/tirar 9 15" },
+    ],
+    rolls: [],
+  };
+  const result = await context.buildNarratorContext({
+    ...request("one", history), turn: 2, state: {} as NarratorContextRequest["state"],
+    outcome: {} as NarratorContextRequest["outcome"], isPublicText: () => true,
+  });
+  assert.deepEqual(inputs, [
+    { kind: "passage", texts: ["DM: La llave abre el cofre."] },
+    { kind: "query", texts: [action] },
+  ]);
+  assert.match(JSON.stringify(result.messages), /La llave abre el cofre/);
+});
+
 test("Chroma errors log once per outage and preserve the default narrator context", async () => {
   let logs = 0;
   const init = { sessionId: "one", model };
