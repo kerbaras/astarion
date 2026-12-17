@@ -278,6 +278,8 @@ export type IntentResult = {
   rejection?: IntentRejection;
   queryAnswer?: string;
   summary?: string;
+  approach?: { targetId: string; arrived: boolean };
+  visibleInspection?: string;
   deferredAttack?: string;
   heldIntent?: TurnPlanIntent;
   combatConstraint?: string;
@@ -353,7 +355,10 @@ Reglas estrictas:
 - Consentimiento de viaje: el grupo sigue al héroe que declara viajar por una salida abierta salvo que otro declare quedarse o elija otro camino abierto. El silencio, pasar y resolver una acción local antes de partir no son objeciones. No generes intents travel para los que no lo dijeron. heldDepartures contiene la decisión previa y vetoIds identifica a quien dijo que se queda. No repitas intents de beats anteriores. Si un jugador dice que va con alguien de heldDepartures, usá la routeId de esa persona aunque haya varias salidas abiertas. Si nombra el destino sin elegir camino y hay una sola ruta pendiente hacia allí, usá esa routeId.
 - Itinerario compartido: si hay un destino final acordado y alguien pide una visita breve antes de partir, no la trates como destino alternativo. Emití travel con intermediateStop:true para la escala, luego los actos/preguntas que ocurren allí con dependsOn apuntando a esa escala. Para cada declaración de viaje al destino final, usá la misma ruta desde la escala (podés indicar destinationId si no ves su routeId) y hacé depender el viaje de la escala y de los actos allí. Si el destino final es disputado o alguien no acepta la escala, no supongas que hay itinerario compartido.
 - Conocimiento local práctico: ante una pregunta sobre dónde conseguir provisiones comunes, si hay un comercio pertinente entre las salidas abiertas de la localidad, usá talk con dialogueKind:"local_guidance" y su routeId. Usá questionOutcome:"answered" si solo pregunta adónde ir, o status:"partially_answered" con unresolved sobre el inventario no confirmado si pregunta por existencias. No inventes stock, precios o ventas ni uses "known" sin un answerId.
-- En questionOutcome.reason nombrá la fuente concreta en la ficción («los avisos no dicen cuánto pagan»), nunca «la información disponible» ni otras fórmulas de sistema.
+- Identificá a la persona con los detalles públicos pertinentes; al preguntar cómo ayudar, empezá por lo que la gente puede hacer. Revisá answers, lo que el PNJ ya dijo, sensoryFrame y los askClues de gate abierto. Usá partially_answered cuando la fuente solo contesta una parte. Por ejemplo, si los hechos lo respaldan: «La boticaria vive ahí arriba. Si suben, fíjense cómo está, ¿sí? Yo no sé si necesita remedios». No inventes nombres, sucesos ni conocimiento local. No uses «no te puedo confirmar» ni otras fórmulas de sistema.
+- Una pista amplia sobre los encargos se comparte una sola vez. Si distintas personas piden la misma información, usá el mismo clueId o answerId para compartir la réplica; no agregues un segundo resumen de lo mismo como charla social. Reservá las frases adicionales para información nueva o un saludo breve.
+- Las réplicas de unresolved, reason y reply se oyen tal cual. Escribí como quien vive en el lugar: breve, cálido y sin repetir fórmulas. Contá de primera mano lo que se sabe; para lo demás, usá una duda personal («No sé cómo anda ahora», «Eso se lo preguntaría al alguacil» si es una fuente pertinente), no «el papel no dice» ni «el aviso no indica». No inventes hechos. Cubrí cada matiz en pocas palabras que puedan leerse juntas como una conversación con todo el grupo; no repitas la pista común. Mantené el saludo corto si ya hay conversación.
+- Si el aviso o el texto público ya da el dato que preguntan, contá lo que leen: no pidas una prueba para repetir algo que el grupo ya sabe o le acaban de decir. Reservá una prueba de leer o examinar para las declaraciones explícitas que van más allá del texto ya compartido.
 - Si scene.resolutionRouteId está presente, esa ruta ya está abierta por lo que el grupo resolvió en canon. Usala para avanzar hacia su destino si los jugadores no eligen otra ruta. No repitas la maniobra resuelta ni conviertas una pregunta sobre el paso en consentimiento para cruzar.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
@@ -681,7 +686,7 @@ export function buildPlanContext(
         archetype: npc.archetype,
         disposition: npc.disposition,
         escorting: npc.escorting,
-        answers: npc.answers?.map(({ id, topic }) => ({ id, topic })) ?? [],
+        answers: npc.answers?.map(({ id, topic, line }) => ({ id, topic, line })) ?? [],
         offers: npc.offers.map(({ id, terms, cost }) => {
           const history = world.npcs.get(npc.id);
           const proposed = history?.utterances.some((entry) => entry.sessionId === sessionId

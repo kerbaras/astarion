@@ -1,13 +1,13 @@
 import { tokenCost, tokenRates } from "./pricing.js";
 import type { RequestInterceptor } from "./providers.js";
 
-type ModelRole = "brain" | "narrator" | "player" | "judge";
+type ModelRole = "brain" | "narrator" | "player" | "judge" | "prose-gate";
 type Usage = { input: number; cached: number; output: number };
 type Call = { role: ModelRole; model: string; reservedUsd: number; estimatedUsd?: number; usage?: Usage };
 export type SpendLedger = {
   exhausted(): boolean;
-  reserve(usd: number): boolean;
-  settle(deltaUsd: number): void;
+  reserve(usd: number, role: ModelRole): boolean;
+  settle(deltaUsd: number, role: ModelRole): void;
 };
 export type StopKind = "spend_cap" | "stall" | "exception" | "dead_end";
 
@@ -64,7 +64,7 @@ export class EvalBudget {
       // Reserve uncached UTF-8 bytes plus framing headroom, and all allowed output (including reasoning).
       const maxInput = Buffer.byteLength(body) + 8192;
       const reservedUsd = tokenCost(rates, maxInput, maxOutput).total;
-      if (this.ledger ? !this.ledger.reserve(reservedUsd) : this.#committed + reservedUsd >= this.capUsd) {
+      if (this.ledger ? !this.ledger.reserve(reservedUsd, role) : this.#committed + reservedUsd >= this.capUsd) {
         this.#halt("spend_cap", `Stopped before ${role} (${model}); next reservation $ ${reservedUsd.toFixed(6)} would reach the cap`);
       }
       const call: Call = { role, model, reservedUsd };
@@ -90,7 +90,7 @@ export class EvalBudget {
       }
       call.usage = usage;
       call.estimatedUsd = tokenCost(rates, usage.input, usage.output, usage.cached).total;
-      this.ledger?.settle(call.estimatedUsd - reservedUsd);
+      this.ledger?.settle(call.estimatedUsd - reservedUsd, role);
       this.#committed += call.estimatedUsd - reservedUsd;
       if (usage.input > maxInput || usage.output > maxOutput) {
         this.#halt("exception", `${role} (${model}) usage exceeded the request estimate bound`);

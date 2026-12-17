@@ -6,6 +6,12 @@ export type RequestInterceptor = <T>(
   body: string, send: (signal?: AbortSignal) => Promise<T>,
 ) => Promise<T>;
 
+export class ProviderRejection extends Error {
+  constructor(message: string, readonly reason: `HTTP ${number}` | "refusal" | "empty response") {
+    super(message);
+  }
+}
+
 async function request(
   url: string, headers: Record<string, string>, body: object, provider: string, intercept?: RequestInterceptor,
 ) {
@@ -16,7 +22,7 @@ async function request(
       method: "POST", headers: { "content-type": "application/json", ...headers },
       body: encoded, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    if (!response.ok) throw new Error(`${provider}: HTTP ${response.status}`);
+    if (!response.ok) throw new ProviderRejection(`${provider}: HTTP ${response.status}`, `HTTP ${response.status}`);
     return response.json();
   };
   return intercept ? intercept(encoded, send) : send();
@@ -105,8 +111,8 @@ type ResponsesItem = { id?: string } & (
 );
 
 export function openaiResponses(key: string, model: string, reasoningEffort?: ReasoningEffort,
-  serviceTier: "default" | "priority" = "default", intercept?: RequestInterceptor): DmModel {
-  const parameters = { service_tier: serviceTier, max_output_tokens: 4096 };
+  serviceTier: "default" | "priority" = "default", intercept?: RequestInterceptor, maxOutputTokens = 4096): DmModel {
+  const parameters = { service_tier: serviceTier, max_output_tokens: maxOutputTokens };
   return withActionIntentCheck({
     generate: observeGeneration("OpenAI", model, {
       ...parameters, ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
@@ -123,9 +129,9 @@ export function openaiResponses(key: string, model: string, reasoningEffort?: Re
         ...(tools.length && { tools: tools.map((tool) => ({ ...tool, type: "function", strict: false })) }),
       }, "OpenAI Responses", intercept);
       const output: ResponsesItem[] | undefined = data.output;
-      if (!output?.length || (data.status && data.status !== "completed")
-        || output.some((item) => item.type === "message" && item.content.some(({ type }) => type === "refusal"))) {
-        throw new Error("OpenAI Responses no devolvió contenido");
+      const refused = output?.some((item) => item.type === "message" && item.content.some(({ type }) => type === "refusal"));
+      if (refused || !output?.length || (data.status && data.status !== "completed")) {
+        throw new ProviderRejection("OpenAI Responses no devolvió contenido", refused ? "refusal" : "empty response");
       }
       const calls: ToolCall[] = output.flatMap((item) => {
         if (item.type !== "function_call") return [];
@@ -197,7 +203,9 @@ function chatCompletions(
         ...(tools.length && { tools: tools.map((tool) => ({ type: "function", function: tool })) }),
       }, provider, intercept);
       const reply: OpenAiMessage | undefined = data.choices?.[0]?.message;
-      if (!reply || reply.refusal) throw new Error(`${provider} no devolvió contenido`);
+      if (!reply || reply.refusal) {
+        throw new ProviderRejection(`${provider} no devolvió contenido`, reply?.refusal ? "refusal" : "empty response");
+      }
       const calls: ToolCall[] = (reply.tool_calls ?? []).map(({ id, function: call }) => {
         let args: unknown;
         try { args = JSON.parse(call.arguments); } catch { args = null; }

@@ -1241,7 +1241,7 @@ test("several askers in one turn never repeat a rules line, and an unmatched que
   const narrator: DmModel = {
     async generate(): Promise<Reply> {
       const invitation = "El agua de la esclusa golpea las piedras mientras la mesa decide.";
-      return { text: JSON.stringify({ ambience: null, beats: [], callback: null, invitation }), calls: [] };
+      return { text: JSON.stringify({ ambience: null, segments: [], callback: null, invitation }), calls: [] };
     },
   };
   const prose = await narrateTurnOutcome(narrator, {
@@ -3224,7 +3224,8 @@ test("a short rescue step and subsequent movement refusal tell the hero how to f
     assert.match(guidance?.fact ?? "", /Ana.*movimiento.*Esquivar.*Pasar turno/u);
     const draft = {
       ambience: null, callback: null, invitation: null,
-      beats: outcome.beats.map(({ ref, fact }) => ({ ref, text: ref === guidance?.ref ? "¿Qué hacés?" : fact })),
+      segments: outcome.beats.map(({ ref, fact, quote }) => quote === undefined
+        ? { kind: "narration", text: ref === guidance?.ref ? "¿Qué hacés?" : fact } : { kind: "reply", replyId: ref }),
     };
     assert.ok(checkNarration(outcome, draft).some((problem) => problem.includes(guidance!.fact)));
   }
@@ -3967,11 +3968,9 @@ test("NPCs acknowledge a commitment and honor it after a scene change instead of
   assert.match(sealed.beats[0].quote ?? "", /trato hecho/i);
   assert.doesNotMatch(sealed.beats[0].fact, /Esperar inspección/);
   assert.ok(!sealed.callbacks.some(({ ref }) => ref === `callback:e${offer.seq}`));
-  const draft = (text: string) => ({
-    ambience: null, beats: [{ ref: sealed.beats[0].ref, text }], callback: null, invitation: null,
-  });
-  assert.deepEqual(checkNarration(sealed, draft(sealed.beats[0].fact)), []);
-  assert.match(checkNarration(sealed, draft("Sereno: «Todavía no hay trato.»")).join(" "), /trato sellado/);
+  const draft = { ambience: null, segments: [{ kind: "reply", replyId: sealed.beats[0].ref, lead: "Sereno cierra el acuerdo" }], callback: null, invitation: null };
+  assert.deepEqual(checkNarration(sealed, draft), []);
+  assert.match(checkNarration(sealed, { ...draft, segments: [{ kind: "narration", text: "Sereno: «Todavía no hay trato.»" }] }).join(" "), /réplica sellada/);
 
   assert.equal(play("bea", { kind: "travel", routeId: "talk" }).results[0].status, "applied");
   const context = buildPlanContext(state(), store.read(), ctx.sessionId, []);
@@ -3999,7 +3998,7 @@ test("an agreed escort is shown in arrival narration and remains available to th
   const arrival = outcome(journey);
   assert.match(arrival.beats[0].fact, /junto a centinela/i);
   const incomplete = {
-    ambience: null, beats: [{ ref: arrival.beats[0].ref, text: "El grupo llega a la sala de cadenas." }],
+    ambience: null, segments: [{ kind: "narration", text: "El grupo llega a la sala de cadenas." }],
     callback: null, invitation: null,
   };
   assert.match(checkNarration(arrival, incomplete).join(" "), /falta el resultado confirmado: junto a centinela/);

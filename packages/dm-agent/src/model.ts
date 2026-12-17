@@ -43,6 +43,7 @@ export interface DmModel {
   verifyActionIntent?(intent: ActionIntent): Promise<boolean>;
   verifyTravelIntent?(intent: TravelIntent): Promise<boolean>;
   narrator?: Pick<DmModel, "generate">;
+  proseGate?: Pick<DmModel, "generate">;
   observability?: DmTracer;
 }
 

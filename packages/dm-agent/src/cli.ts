@@ -11,7 +11,7 @@ import { loadExternalKit } from "./kit.js";
 import { configureLangfuse } from "./langfuse.js";
 import { importLangfuse } from "./langfuse-import.js";
 import { tokenRates } from "./pricing.js";
-import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
+import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openaiResponses, openrouter } from "./providers.js";
 import type { RequestInterceptor } from "./providers.js";
 import { serve } from "./serve.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
@@ -202,6 +202,11 @@ async function main() {
   const model = brain.create(spend?.budget.intercept("brain", brain.name));
   const narration = narrator === brain ? model : narrator.create(spend?.budget.intercept("narrator", narrator.name));
   model.narrator = { generate: narration.generate.bind(narration) };
+  if (action === "host" && provider === "openai") {
+    const sol = /^gpt-6\.\d+-sol(?:-|$)/u.test(brain.name) ? brain.name : "gpt-6.2-sol";
+    model.proseGate = openaiResponses(process.env.OPENAI_API_KEY!, sol, "low", "default",
+      spend?.budget.intercept("prose-gate", sol), 1024);
+  }
   const langfuseEnv = host ? hostLangfuseEnv() : process.env;
   model.observability = configureLangfuse(langfuseEnv);
   if (hosted) {
@@ -236,6 +241,7 @@ async function main() {
       action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind, seats, resumeGame } : undefined,
       defaultRuntime, kitCampaign, {
         pauseReason: spend && (() => spend.exhausted() ? spendCapNotice : undefined), checkpointsDir: values["checkpoints-dir"],
+        strictNarration: action === "host",
       });
     return;
   }

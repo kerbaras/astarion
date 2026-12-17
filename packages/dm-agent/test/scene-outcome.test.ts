@@ -14,6 +14,8 @@ import type { DmModel, Message, Reply, Tool } from "../src/model.js";
 import { d20Canon } from "../src/d20.js";
 import { committedFindings, publicFinding } from "../src/findings.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
+import { ProviderRejection } from "../src/providers.js";
+import { readGroupSpeech } from "../src/prose-gate.js";
 import { buildNarrationContext } from "../src/narration-context.js";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
@@ -39,7 +41,7 @@ test("narration cannot omit or contradict a sealed partial answer", () => {
   for (const text of ["Bea mira los avisos.", "Bea: el consejo firma los avisos.",
     "Bea: el consejo paga.", fact + " El consejo paga."]) {
     const draft = goodDraft(outcome);
-    draft.beats[0].text = text;
+    draft.segments[0].text = text;
     assert.match(checkNarration(outcome, draft).join(), /question:notice/u);
   }
 });
@@ -209,7 +211,7 @@ test("a grounded partial NPC reply is told once and cannot acquire a contradicto
   assert.match(replies[0].quote ?? "", /Yo no vi al dragón.*No puedo confirmar/u);
   const draft = goodDraft(outcome);
   assert.deepEqual(checkNarration(outcome, draft), []);
-  draft.beats.find(({ ref }) => ref === replies[0].ref)!.text += " Pero le asegura que sí vio al dragón.";
+  draft.segments[outcome.beats.indexOf(replies[0])].lead = "Pero le asegura que sí vio al dragón: «Sí lo vi»";
   assert.notDeepEqual(checkNarration(outcome, draft), []);
 });
 
@@ -226,7 +228,7 @@ test("a public clue can disclose a name and the narrator cannot use it earlier",
   assert.match(renderSceneOutcome(outcome), /identifica a Ilse/);
   const draft = goodDraft(outcome);
   assert.deepEqual(checkNarration(outcome, draft), []);
-  draft.beats[0].text = "Ilse escribió esto. " + draft.beats[0].text;
+  draft.segments[0].text = "Ilse escribió esto. " + draft.segments[0].text;
   assert.notDeepEqual(checkNarration(outcome, draft), []);
 });
 
@@ -337,7 +339,7 @@ test("repeated farewells are voiced once and mechanical prose is rejected", (t) 
   })));
   assert.equal(outcome.beats.filter(({ quote }) => quote).length, 1);
   const draft = goodDraft(outcome);
-  draft.beats[0].text += " La información disponible indica que sigue lloviendo.";
+  draft.segments[0].lead = "La información disponible indica que sigue lloviendo.";
   assert.match(checkNarration(outcome, draft).join(), /voz de sistema/iu);
 });
 
@@ -351,6 +353,23 @@ test("post-travel perception with no applicable finding does not reuse the depar
   assert.doesNotMatch(renderSceneOutcome(outcome), /desde donde está/iu);
 });
 
+test("Terra references a shared NPC answer without copying its text", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
+    ...firstTurn[1], id: actor, actor, questionOutcome: { status: "answered" },
+  })));
+  const beat = outcome.beats[0];
+  const reply = { kind: "reply", replyId: beat.ref, lead: "La herbolaria se inclina hacia Ana y Bea" };
+  const draft = { ambience: null, segments: [reply], callback: null, invitation: "¿Qué hacen ahora?" };
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  assert.match(checkNarration(outcome, { ...draft, segments: [{ kind: "reply", replyId: beat.ref }] }).join(), /enlace/u);
+  assert.notDeepEqual(checkNarration(outcome, { ...draft, segments: [reply, reply] }), []);
+  assert.notDeepEqual(checkNarration(outcome, { ...draft, segments: [{ ...reply, lead: beat.quote }] }), []);
+  const narration = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.equal(narration.text, `La herbolaria se inclina hacia Ana y Bea. «${beat.quote}» ¿Qué hacen ahora?`);
+});
+
 test("a shared NPC answer must be voiced by the NPC and addressed to every asker", (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
@@ -358,13 +377,42 @@ test("a shared NPC answer must be voiced by the NPC and addressed to every asker
   })));
   const beat = outcome.beats.find(({ questionOutcome }) => questionOutcome?.status === "answered")!;
   const draft = goodDraft(outcome);
-  const line = draft.beats.find(({ ref }) => ref === beat.ref)!;
-  line.text = `«${beat.quote}» —responde Ana a Bea ante la herbolaria.`;
+  const index = outcome.beats.indexOf(beat);
+  draft.segments[index] = { kind: "narration", text: `«${beat.quote}» —responde Ana a Bea ante la herbolaria.` };
   assert.notDeepEqual(checkNarration(outcome, draft), []);
-  line.text = `«${beat.quote}» —responde la herbolaria a Ana.`;
+  draft.segments[index] = { kind: "reply", replyId: "otro" };
   assert.notDeepEqual(checkNarration(outcome, draft), []);
-  line.text = `La herbolaria responde a Ana y Bea: «${beat.quote}»`;
+  draft.segments[index] = { kind: "reply", replyId: beat.ref, lead: "Se vuelve hacia Ana y Bea" };
   assert.deepEqual(checkNarration(outcome, draft), []);
+});
+
+test("a shared answer keeps each follow-up with its asker without overfilling a sealed beat", async (t) => {
+  const { store, ctx } = setup(t);
+  const followUp = "El aviso no dice " + "todo lo ocurrido cerca del molino, ".repeat(9) + "ni quién sigue allí.";
+  const { execution, outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor, i) => ({
+    ...firstTurn[1], id: actor, actor,
+    questionOutcome: { status: "partially_answered", unresolved: i ? "El aviso no indica cómo ayudar." : followUp },
+  })));
+  const answers = outcome.beats.filter(({ questionOutcome }) => questionOutcome);
+  assert.deepEqual(answers.map(({ questionOutcome }) => questionOutcome?.askers), [["Ana", "Bea"], ["Ana"], ["Bea"]]);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const events = store.read();
+  const narration = await narrateTurnOutcome(narratorReturning(draft).model, {
+    execution, events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, delivered: [],
+  });
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(followUp));
+});
+
+test("a shared conversation follows the approaches of everyone it answers", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].flatMap((actor) => [
+    { id: `near_${actor}`, actor, kind: "move_local" as const, span: "Me acerco", targetId: "herbalist" },
+    { ...firstTurn[1], id: actor, actor, questionOutcome: { status: "answered" as const } },
+  ]));
+  assert.deepEqual(outcome.beats.slice(0, 2).map(({ approach }) => approach?.actor), ["Ana", "Bea"]);
+  assert.deepEqual(outcome.beats[2].questionOutcome?.askers, ["Ana", "Bea"]);
 });
 
 test("a first inspection after an NPC shares the clue credits the spoken answer, not a prior inspection", (t) => {
@@ -381,6 +429,99 @@ test("a first inspection after an NPC shares the clue credits the spoken answer,
   const text = renderSceneOutcome(outcome);
   assert.match(text, /Herbolaria ya compartió ese dato/iu);
   assert.doesNotMatch(text, /ya se intentó|nada cambió|ya es conocida/iu);
+});
+
+test("reply segments follow reveal order and allow brief connectives", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: ["Ana", "Bea", "Caio"], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: ["Ana", "Bea", "Caio"].map((asker, index) => {
+      const quote = ["El molino queda al sur.", "La boticaria vive allí.", "El aviso pide que comprueben que está a salvo."][index];
+      const fact = `«${quote}» —le dice la vecina a ${asker}.`;
+      return { ref: asker, kind: "utterance", fact, numbers: [], quote,
+        questionOutcome: { status: "answered", text: fact, speaker: "vecina", askers: [asker] } };
+    }),
+  };
+  const draft = goodDraft(outcome);
+  assert.match(checkNarration(outcome, { ...draft, segments: [...draft.segments].reverse() }).join(), /orden/u);
+  draft.segments[1].lead = "Se vuelve hacia Bea";
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const result = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.ok(result.text.includes("Se vuelve hacia Bea. «La boticaria vive allí.»"));
+  assert.doesNotMatch(result.text, /vecina|—/iu);
+  draft.segments[1].lead = undefined;
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[2].lead = undefined;
+  assert.match(checkNarration(outcome, draft).join(), /enlace/u);
+  draft.segments[2].lead = "La voz apenas se oye";
+  draft.segments[1].lead = "- Se vuelve hacia Bea";
+  assert.match(checkNarration(outcome, draft).join(), /lista/u);
+});
+
+test("a low prose score spends the one repair, then rejects the draft", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
+  };
+  const narrator = narratorReturning({ ambience: null, segments: [{ kind: "narration", text: "Llueve." }], callback: null, invitation: null });
+  let checks = 0;
+  const reason = "Repite la misma frase de plantilla.";
+  const model = { ...narrator.model, proseGate: { async generate() {
+    checks++;
+    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2 },
+      reasons: { stubs: reason } }) };
+  } } };
+  const result = await narrateSceneOutcome(model, outcome, []);
+  assert.equal(checks, 2);
+  assert.equal(result.fallback, true);
+  assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.stubs]), [[false, 0], [false, 0]]);
+  assert.match(JSON.stringify(narrator.seen[1]?.messages), new RegExp(reason, "u"));
+});
+
+test("Sol's grouped sentences must cover all question IDs without leaking a hidden term", () => {
+  const ids = ["q1", "q2"];
+  const allowed = (text: string) => !text.includes("Nombre oculto");
+  const sentence = { text: "Ahí arriba vive la boticaria.", questionIds: ["q1"] };
+  assert.throws(() => readGroupSpeech({ speeches: [[sentence]] }, ids, allowed), /coverage/u);
+  assert.throws(() => readGroupSpeech({ speeches: [[sentence, { text: "Se llama Nombre oculto.", questionIds: ["q2"] }]] },
+    ids, allowed), /content/u);
+  const grouped = [[sentence, { text: "Suban a ver cómo está.", questionIds: ["q2"] }]];
+  assert.deepEqual(readGroupSpeech({ speeches: grouped }, ids, allowed), grouped);
+});
+
+test("the hosted draft weaves approaches and seals one Sol speech before scoring", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].flatMap((actor) => [
+    { id: `near_${actor}`, actor, kind: "move_local" as const, span: "Me acerco", targetId: "herbalist" },
+    { ...firstTurn[1], id: actor, actor, questionOutcome: { status: "answered" as const } },
+  ]));
+  const quote = "Bajo el musgo hay un pestillo, tocalo despacio.";
+  const actions = "Al pie de la reja, Ana y Bea se arriman a la herbolaria.";
+  const lead = "La mujer les señala el musgo:";
+  const model: DmModel = {
+    async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      const { questions } = JSON.parse(message.text);
+      assert.deepEqual(questions.map(({ id }: { id: string }) => id), ["q1", "q2"]);
+      return { text: JSON.stringify({ speeches: [[{ text: quote, questionIds: ["q1", "q2"] }]] }) };
+    },
+    narrator: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      const { beats } = JSON.parse(message.text);
+      assert.equal(beats.length, 2);
+      assert.equal(beats[0].actions.length, 2);
+      assert.ok(!message.text.includes(quote));
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: "¿Qué hacen ahora?",
+        segments: [{ kind: "narration", text: actions }, { kind: "reply", replyId: beats[1].replyId, lead }] }) };
+    } },
+    proseGate: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      assert.equal(JSON.parse(message.text).draft, `${actions} ${lead} «${quote}» ¿Qué hacen ahora?`);
+      return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":1},"reasons":{}}' };
+    } },
+  };
+  const result = await narrateSceneOutcome(model, outcome, []);
+  assert.equal(result.fallback, false);
+  assert.equal(result.proseReviews?.[0]?.accepted, true);
 });
 
 test("question fallback does not reveal an unvisited destination from a social reply", async (t) => {
@@ -446,8 +587,8 @@ test("a gated question retains the NPC's committed prerequisite", (t) => {
   }]);
   assert.match(renderSceneOutcome(outcome), /Primero prendan el farol/);
   const draft = goodDraft(outcome);
-  const reply = draft.beats.find(({ text }) => text.includes("Primero prendan el farol"))!;
-  reply.text = "La herbolaria le responde a Ana: «No se puede pasar.»";
+  const reply = draft.segments[outcome.beats.findIndex(({ quote }) => quote?.includes("Primero prendan el farol"))];
+  reply.lead = "La herbolaria le responde a Ana: «No se puede pasar.»";
   assert.notDeepEqual(checkNarration(outcome, draft), []);
 });
 
@@ -479,16 +620,19 @@ test("a hero sharing an undisclosed NPC's name keeps it in action narration", (t
 });
 
 /** A draft that satisfies the outcome check, as a well-behaved narrator would write it. */
-function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" | "invitation">) {
+type DraftSegment = { kind: "reply" | "narration"; text?: string; lead?: string; replyId?: string };
+function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" | "invitation" | "stayPromptKeys">) {
   return {
     ambience: outcome.motifs[0] ? { motifId: outcome.motifs[0].id, text: `${outcome.motifs[0].text}, lenta.` } : null,
-    beats: outcome.beats.map((beat) => ({
-      ref: beat.ref,
-      text: beat.questionOutcome?.text ?? (beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.confirmedResult ?? beat.requiredText
-        ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro.")),
-    })),
+    segments: outcome.beats.map((beat): DraftSegment => {
+      const replyId = "replyId" in beat ? String(beat.replyId) : beat.quote !== undefined ? beat.ref : undefined;
+      return replyId ? { kind: "reply", replyId, lead: "La voz se abre paso entre los ruidos" } : { kind: "narration",
+        text: beat.questionOutcome?.text ?? beat.confirmedResult ?? beat.requiredText
+          ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro.") };
+    }),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
-    invitation: outcome.invitation?.addressedTo ? `¿${outcome.invitation.addressedTo}, qué hacés ahora?`
+    invitation: outcome.invitation?.addressedTo ? outcome.stayPromptKeys?.length
+      ? `${outcome.invitation.addressedTo}, ${outcome.invitation.question}` : `¿${outcome.invitation.addressedTo}, qué hacés ahora?`
       : outcome.invitation ? "¿Qué hacen ahora?" : null,
   };
 }
@@ -604,14 +748,14 @@ test("outcome check rejects missing, reordered, invented-number, invented-dialog
     patch(draft);
     return checkNarration(outcome, draft, withheld);
   };
-  assert.ok(broken((d) => { d.beats.pop(); }).length, "missing outcome");
-  assert.ok(broken((d) => { d.beats.reverse(); }).length, "wrong order");
-  assert.ok(broken((d) => { d.beats.push({ ...d.beats[0] }); }).length, "duplicate outcome");
-  assert.ok(broken((d) => { d.beats[0].text = "Bea enciende el farol y gana 7 de vida."; }).length, "invented number");
-  assert.match(broken((d) => { d.beats[0].text = "La escena responde sin apuro."; }).join(), /falta el resultado confirmado: .*Encender el farol/);
-  assert.ok(broken((d) => { d.beats[0].text = "El farol prende. «Pasen», dice alguien."; }).length, "dialogue outside an utterance");
-  assert.ok(broken((d) => { d.beats[1].text = "Ilse asiente en silencio."; }).length, "utterance without voice");
-  assert.ok(broken((d) => { d.beats[3].text = "La Reina Ceniza bloquea el paso."; }).length, "hidden NPC");
+  assert.ok(broken((d) => { d.segments.pop(); }).length, "missing outcome");
+  assert.ok(broken((d) => { d.segments.reverse(); }).length, "wrong order");
+  assert.ok(broken((d) => { d.segments.push({ ...d.segments[0] }); }).length, "duplicate outcome");
+  assert.ok(broken((d) => { d.segments[0].text = "Bea enciende el farol y gana 7 de vida."; }).length, "invented number");
+  assert.match(broken((d) => { d.segments[0].text = "La escena responde sin apuro."; }).join(), /falta el resultado confirmado: .*Encender el farol/);
+  assert.ok(broken((d) => { d.segments[0].text = "El farol prende. «Pasen», dice alguien."; }).length, "dialogue outside an utterance");
+  assert.ok(broken((d) => { d.segments[1].text = "Ilse asiente en silencio."; }).length, "utterance without voice");
+  assert.ok(broken((d) => { d.segments[3].text = "La Reina Ceniza bloquea el paso."; }).length, "hidden NPC");
   assert.ok(broken((d) => { d.ambience = { motifId: "inventado#9", text: "Truenos." }; }).length, "unknown motif");
 });
 
@@ -622,7 +766,7 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   const params = { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] };
   const outcome = buildSceneOutcome(params);
 
-  const repaired = narratorReturning({ ...goodDraft(outcome), beats: [] }, goodDraft(outcome));
+  const repaired = narratorReturning({ ...goodDraft(outcome), segments: [] }, goodDraft(outcome));
   const accepted = await narrateTurnOutcome(repaired.model, params);
   assert.equal(repaired.seen.length, 2);
   assert.deepEqual(repaired.seen.map(({ tools }) => tools), [[], []]);
@@ -641,6 +785,18 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   assert.deepEqual(fallback.fallbackReasons, [{ stage: "provider" }, { stage: "provider" }]);
 
   const stubborn = narratorReturning({ ...goodDraft(outcome), callback: { ref: "callback:e999", text: "Recordás algo." } });
+  const wrongShape = narratorReturning({ ...goodDraft(outcome), invitation: [] });
+  const malformed = await narrateTurnOutcome(wrongShape.model, params);
+  assert.match(malformed.fallbackReasons?.[0].reasons?.join() ?? "", /invitation.*invalid_type/u);
+  const timedOut = narratorReturning(new DOMException("host details", "TimeoutError"));
+  const timeout = await narrateTurnOutcome(timedOut.model, params);
+  assert.deepEqual(timeout.fallbackReasons?.[0], { stage: "provider", reasons: ["timeout"] });
+  const provider = narratorReturning(new ProviderRejection("private response", "HTTP 503"),
+    new ProviderRejection("private refusal", "refusal"));
+  const unavailable = await narrateTurnOutcome(provider.model, params);
+  assert.deepEqual(unavailable.fallbackReasons, [
+    { stage: "provider", reasons: ["HTTP 503"] }, { stage: "provider", reasons: ["refusal"] },
+  ]);
   const rejected = await narrateTurnOutcome(stubborn.model, params);
   assert.equal(rejected.fallback, true);
   assert.deepEqual(rejected.fallbackReasons, [
@@ -747,7 +903,7 @@ test("hosted scene compaction runs in the background, persists across resume and
         const outcome: SceneOutcome = JSON.parse(first.text);
         const draft = goodDraft(outcome);
         for (const [i, beat] of outcome.beats.entries()) {
-          if (/El grupo llega a /u.test(beat.fact)) draft.beats[i].text = beat.fact;
+          if (/El grupo llega a /u.test(beat.fact)) draft.segments[i].text = beat.fact;
         }
         return { text: JSON.stringify(draft) };
       },
@@ -983,9 +1139,8 @@ test("NPC privacy: withheld names stay out of narrator metadata and repair histo
     { id: "talk", kind: "talk", actor: "ana", span: "Pregunto por el pestillo.", npcId: npc.id, dialogueKind: "answer", clueId: "latch" },
   ]);
   const good = goodDraft(outcome);
-  good.beats[0].text = "La herbolaria dice: «Bajo el musgo hay un pestillo, tocalo despacio.»";
   const bad = structuredClone(good);
-  bad.beats[0].text = good.beats[0].text.replace("La herbolaria", npc.name);
+  bad.segments[0].lead = `Se acerca ${npc.name}`;
   const narrator = narratorReturning(bad, good);
   const events = store.read();
   const result = await narrateTurnOutcome(narrator.model, {
@@ -1016,7 +1171,7 @@ test("NPC privacy: replayed private dialogue cannot teach a name or return via t
   } };
   const good = goodDraft(buildSceneOutcome({ ...params, delivered: [] }));
   const bad = structuredClone(good);
-  bad.beats[0].text = `Dice: «${npc.want}»`;
+  bad.segments[0].text = `Dice: «${npc.want}»`;
   const narrator = narratorReturning(bad, good);
   const narration = await narrateTurnOutcome(narrator.model, params);
   assert.equal(narration.fallback, false);
@@ -1054,7 +1209,7 @@ test("a public introduction unlocks an NPC's name only after its spoken reveal",
   const draft = goodDraft(outcome);
   assert.deepEqual(checkNarration(outcome, draft), []);
   draft.ambience = null;
-  draft.beats[0].text = "Sereno responde a Ana: «Llovió toda la noche.»";
+  draft.segments[0].lead = "Sereno se vuelve hacia Ana";
   assert.match(checkNarration(outcome, draft).join(), /antes de/u);
 });
 
@@ -1062,11 +1217,11 @@ test("a completed feature allows natural narration and a natural deterministic r
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [firstTurn[0]]);
   const draft = goodDraft(outcome);
-  draft.beats[0].text = "Bea prende el farol.";
+  draft.segments[0].text = "Bea prende el farol.";
   const narrated = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
   assert.equal(narrated.fallback, false);
   assert.match(narrated.text, /Bea prende el farol/);
-  draft.beats[0].text = "Ana prende el farol.";
+  draft.segments[0].text = "Ana prende el farol.";
   assert.notDeepEqual(checkNarration(outcome, draft), []);
   for (const text of [
     "Bea toca el farol, pero la tapa sigue cerrada.",
@@ -1074,7 +1229,7 @@ test("a completed feature allows natural narration and a natural deterministic r
     "Bea empuja el farol, pero no se mueve.",
     "Bea toca el farol y nada cambia.",
   ]) {
-    draft.beats[0].text = text;
+    draft.segments[0].text = text;
     assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/, text);
   }
   const recap = await narrateSceneOutcome(narratorReturning(new Error("offline")).model, outcome, []);
@@ -1145,9 +1300,9 @@ test("informational questions in one or several messages leave a primary action 
   assert.match(renderSceneOutcome(outcome), /Prefiero guardarme eso.*De eso no quiero hablar/is);
   assert.doesNotMatch(renderSceneOutcome(outcome), /ya usó su acción/i);
   const draft = goodDraft(outcome);
-  draft.beats.at(-1)!.text = "Bea prende el farol.";
+  draft.segments.at(-1)!.text = "Bea prende el farol.";
   assert.deepEqual(checkNarration(outcome, draft), []);
-  draft.beats.at(-1)!.text = "Bea no logra prender el farol.";
+  draft.segments.at(-1)!.text = "Bea no logra prender el farol.";
   assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/);
 
   const secondTable = setup(t);
@@ -1192,7 +1347,7 @@ test("a grounded NPC answer suppresses a generic refusal but keeps a separate un
     assert.match(outcome.beats[0].fact, /Centinela admite que no lo sabe/i);
     const draft = goodDraft(outcome);
     assert.deepEqual(checkNarration(outcome, draft), []);
-    draft.beats[0].text = "Sereno: «No sé lo suficiente de eso para contestarte.»";
+    draft.segments[0].text = "Sereno: «No sé lo suficiente de eso para contestarte.»";
     assert.notEqual(checkNarration(outcome, draft).length, 0);
   }
 });
@@ -1582,7 +1737,7 @@ test("an authored prop changes custody and the public outcome must show each han
   const first = hand(2, "herbalist", "ana");
   assert.equal(first.execution.results[0].status, "applied");
   assert.equal(first.outcome.beats[0].confirmedResult, "Herbolaria le entrega la llave de hierro a Ana.");
-  assert.match(checkNarration(first.outcome, { ...goodDraft(first.outcome), beats: [{ ref: first.outcome.beats[0].ref, text: "Herbolaria le muestra la llave a Ana." }] }).join(" "), /resultado confirmado/);
+  assert.match(checkNarration(first.outcome, { ...goodDraft(first.outcome), segments: [{ kind: "narration", text: "Herbolaria le muestra la llave a Ana." }] }).join(" "), /resultado confirmado/);
   assert.equal(hand(3, "herbalist", "guard").execution.results[0].status, "rejected", "Ilse no longer has it");
   assert.equal(hand(4, "ana", "guard").outcome.beats[0].confirmedResult, "Ana le entrega la llave de hierro a centinela.");
 });
@@ -1682,7 +1837,9 @@ test("hosted runtime 2 opens with the action, recaps once on resume and falls ba
       const outcome = payload as unknown as SceneOutcome;
       offered.push(outcome.motifs.map(({ id }) => id));
       if (narratorDown) throw new Error("narrator offline");
-      return { text: JSON.stringify(goodDraft(outcome)) };
+      const draft = goodDraft(outcome);
+      if (draft.segments[0]?.kind === "reply") draft.segments[0].lead = "Herbolaria dice:";
+      return { text: JSON.stringify(draft) };
     },
   };
   const audit = () => {};
@@ -1697,8 +1854,8 @@ test("hosted runtime 2 opens with the action, recaps once on resume and falls ba
   game.submit(bea.token, 1, "Enciendo el farol");
   await waitTurn(game, 2);
   const turnOne = game.state(0, 0, 0, null).narration.filter(({ kind, turn }) => kind === "dm" && turn === 1).at(-1)!;
-  assert.match(turnOne.text, /^Herbolaria baja la voz:/u);
-  assert.match(turnOne.text, /Herbolaria baja la voz: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
+  assert.match(turnOne.text, /^Herbolaria dice:/u);
+  assert.match(turnOne.text, /Herbolaria dice: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
   assert.ok(!("motifs" in turnOne), "delivered motif ids stay server-side");
 
   for (let restart = 0; restart < 2; restart++) {
@@ -1969,10 +2126,10 @@ test("a natural-one failure with two ticks of the same clock tells the horn once
   const text = renderSceneOutcome(buildSceneOutcome({ events, state, sessionId: ctx.sessionId, execution, delivered: [] }));
   assert.equal(text.match(/Retumba el cuerno/g)?.length, 1, text);
   assert.match(text, /El agua desborda el patio/);
-  assert.match(text, /2 de 2 segmentos/u);
+  assert.doesNotMatch(text, /segmentos/u);
 });
 
-test("a failed Portal check gives the actual clock progress without announcing a fill", (t) => {
+test("a failed Portal check narrates the clock signal without raw segments or announcing a fill", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
   topology.entrySceneId = "camara_del_portal";
@@ -1984,8 +2141,75 @@ test("a failed Portal check gives the actual clock progress without announcing a
     resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [2] } } });
   const events = store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.ok(outcome.beats.some(({ requiredText }) => /1 de 3 segmentos/u.test(requiredText ?? "")));
+  assert.doesNotMatch(renderSceneOutcome(outcome), /\d+ de \d+ segmentos/u);
   assert.ok(!outcome.beats.some(({ complicationCue }) => complicationCue));
+});
+
+test("a failed stakes check that grants a clue narrates discovery at a cost without exposing the clue", (t) => {
+  const campaign = checkKit();
+  const [force, inspect] = campaign.kit.topologies[0].scenes[0].checks!;
+  force.failure.push(inspect.success[0]);
+  const { store, ctx } = setup(t, campaign);
+  const proposal = plan(store, 1, [{ id: "force", kind: "check", actor: "ana", span: "Fuerzo el farol", checkId: "forzar" }]);
+  const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll);
+  const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [2] } } });
+  const events = store.read();
+  const text = renderSceneOutcome(buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] }));
+  assert.match(text, /Ana.*consigue.*pista.*pero/iu);
+  assert.match(text, /El agua sube por la reja/u);
+  assert.doesNotMatch(text, /no consigue|se guarda una pista|segmentos|gana Inspiración|Una carta sellada/iu);
+});
+
+test("a notice read at a cost gives Terra ink on the notice instead of a generic rain signal", (t) => {
+  const campaign = checkKit();
+  const yard = campaign.kit.topologies[0].scenes[0];
+  const [force, inspect] = yard.checks!;
+  yard.clocks![0].signal = "La lluvia aumenta; se pierden detalles pequeños del paisaje.";
+  yard.checks![0] = { ...force, observation: true, reason: "Leer un aviso con las letras corridas.",
+    success: inspect.success, failure: [{ type: "clock", clockId: "crecida", amount: 1 }, ...inspect.success], natural20: [] };
+  const { store, ctx } = setup(t, campaign);
+  const proposal = plan(store, 1, [{ id: "read", kind: "check", actor: "ana", span: "Leo el aviso", checkId: "forzar" }]);
+  const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll, JSON.stringify(pending.results));
+  const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [2] } } });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  const cost = outcome.beats.find((beat) => beat.clueAtCost)?.clueAtCost?.cost.join(" ") ?? "";
+  assert.match(cost, /tinta.*aviso.*entender lo esencial/u);
+  assert.doesNotMatch(cost, /detalles pequeños/u);
+});
+
+test("a live host pauses rather than publishing deterministic narration when Terra stays unavailable", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-narration-pause-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let calls = 0;
+  const model: DmModel = {
+    narrator: { async generate() { calls++; throw new Error("Terra offline"); } },
+    async generate() { return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] }; },
+  };
+  const audit: Record<string, unknown>[] = [];
+  const host = { strictNarration: true, checkpointsDir: dir };
+  const game = new MultiplayerGame(model, "narration-pause", join(dir, "game.sqlite"), (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: checkKit(),
+  }, host);
+  t.after(() => game.close());
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+  game.submit(ana.token, 1, "Espero.");
+  game.submit(bea.token, 1, "Espero.");
+  for (let i = 0; i < 200 && !audit.some(({ event }) => event === "narration_fallback"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const state = game.state(0, 0, 0, null);
+  assert.equal(calls, 2);
+  assert.equal(state.turn, 1);
+  assert.equal(state.phase, "retryable");
+  assert.equal(state.paused, true);
+  assert.equal(state.narration.filter(({ kind }) => kind === "dm").length, 1, "only the opening scene is public");
+  assert.ok(!audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 1));
 });
 
 test("an exploration step in the current zone gives the hero a beat without location bookkeeping", (t) => {
@@ -2030,9 +2254,9 @@ test("a stakes check narrates its outcome and committed effects while the roll f
     { id: "m1", kind: "check", actor: "bea", span: "Reviso la puerta", checkId: "mirar" },
   ]).outcome.beats.map(({ fact }) => fact);
   assert.equal(first[0], "Ana no consigue forzar el farol oxidado.");
-  assert.ok(first.includes("La crecida: 2 de 2 segmentos. El agua sube por la reja."), first.join("\n"));
+  assert.ok(first.includes("El agua sube por la reja."), first.join("\n"));
   assert.ok(first.includes("El agua desborda el patio."), first.join("\n"));
-  assert.ok(first.includes("Ana gana Inspiración."), first.join("\n"));
+  assert.ok(!first.some((fact) => fact.includes("Inspiración")), first.join("\n"));
   assert.ok(first.includes("Bea se guarda una pista."), first.join("\n"));
   assert.ok(!first.some((fact) => fact.includes("Una carta sellada")), "a clue only some seats found stays off the shared narration");
 
@@ -2062,8 +2286,8 @@ test("committed payoff: a repeatable check tells its Feature result, not just th
   const [roll, payoff] = outcome.beats;
   assert.deepEqual(roll.numbers, []);
   assert.equal(payoff.featureResult?.actor, "Ana");
-  draft.beats[0].text = "Ana alcanza el farol.";
-  draft.beats[1].text = "Ana prende el farol.";
+  draft.segments[0].text = "Ana alcanza el farol.";
+  draft.segments[1].text = "Ana prende el farol.";
   const natural = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
   assert.equal(natural.fallback, false);
   assert.match(natural.text, /Ana alcanza el farol\. Ana prende el farol\./);
@@ -2104,7 +2328,7 @@ test("committed payoff: the natural 20 tells both Feature transitions, including
   const outcome = buildSceneOutcome({ events, state, sessionId: ctx.sessionId, execution, delivered: [] });
   const draft = goodDraft(outcome);
   assert.deepEqual(checkNarration(outcome, draft), []);
-  const disarm = draft.beats.find(({ text }) => /Calzar el pasador para dejar muda la campana/i.test(text));
+  const disarm = draft.segments.find(({ text }) => /Calzar el pasador para dejar muda la campana/i.test(text ?? ""));
   assert.ok(disarm);
   disarm.text = "Ana solo intenta calzar el pasador para dejar muda la campana; la baldosa sigue activa.";
   assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/);
@@ -2169,7 +2393,7 @@ test("the Vault clock's committed cue uses the unmet Queen's role without allowi
   assert.ok(withheld.includes("Reina Druida"));
   const draft = goodDraft(outcome);
   const visibleCue = complication.cue.replace("Reina Druida", "soberana del calabozo del sur");
-  const cue = draft.beats.find(({ text }) => text === visibleCue);
+  const cue = draft.segments.find(({ text }) => text === visibleCue);
   assert.ok(cue);
   assert.deepEqual(checkNarration(outcome, draft), []);
   const { model, seen } = narratorReturning(draft);
@@ -2215,7 +2439,7 @@ for (const pinned of [false, true]) test(`the ${pinned ? "previously pinned" : "
       const draft = goodDraft(outcome);
       const cue = outcome.beats.find(({ fact }) => /El pilar caído/iu.test(fact));
       assert.ok(cue);
-      draft.beats.find(({ ref }) => ref === cue.ref)!.text = cue.fact.replace("el rastreador", "Tomás");
+      draft.segments[outcome.beats.indexOf(cue)].text = cue.fact.replace("el rastreador", "Tomás");
       assert.match(checkNarration(outcome, draft, withheldNames(state, ctx.sessionId)).join(), /no conoce: Tomás/iu);
     }
     return;
@@ -3384,7 +3608,7 @@ test("terminal arrival and ending account for downed heroes carried through the 
   assert.ok(ending.some((line) => /Ana cruza cargando a Bea y Caio, inconscientes/i.test(line)), ending.join("\n"));
 
   const glossed = goodDraft(outcome);
-  glossed.beats[0].text = "Ana, Bea y Caio llegan a Salida del dique.";
+  glossed.segments[0].text = "Ana, Bea y Caio llegan a Salida del dique.";
   assert.match(checkNarration(outcome, glossed).join(" "), /cargando a Bea y Caio, inconscientes/i);
 
   const honest = goodDraft(outcome);
@@ -3953,9 +4177,9 @@ test("runtime 2 narration respects hero gender in entangle, partyGenders and che
     state, sessionId: ctx.sessionId, execution: execFor(93), delivered: [],
   });
   assert.match(dodgeOutcome.beats[0].fact, /^Mara /u);
-  const wrongGender = { ...goodDraft(dodgeOutcome), beats: [{ ref: dodgeOutcome.beats[0].ref, text: "Mara adopta una postura defensiva, listo para esquivar." }] };
+  const wrongGender = { ...goodDraft(dodgeOutcome), segments: [{ kind: "narration", text: "Mara adopta una postura defensiva, listo para esquivar." }] };
   assert.notEqual(checkNarration(dodgeOutcome, wrongGender).length, 0);
-  const rightGender = { ...goodDraft(dodgeOutcome), beats: [{ ref: dodgeOutcome.beats[0].ref, text: "Mara adopta una postura defensiva, lista para esquivar." }] };
+  const rightGender = { ...goodDraft(dodgeOutcome), segments: [{ kind: "narration", text: "Mara adopta una postura defensiva, lista para esquivar." }] };
   assert.deepEqual(checkNarration(dodgeOutcome, rightGender), []);
 });
 
@@ -4177,7 +4401,7 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   assert.match(refused?.fact ?? "", /cubrir a Ana.*se ocupa de lo anterior/u);
   assert.doesNotMatch(renderSceneOutcome(cover.outcome), /no llega a hacer otra cosa/u);
   const draft = goodDraft(cover.outcome);
-  const coverLine = draft.beats.find(({ ref }) => ref === refused?.ref)!;
+  const coverLine = draft.segments[cover.outcome.beats.indexOf(refused!)];
   coverLine.text = "Bea sigue con el centinela, sin poder cubrir a Ana.";
   assert.deepEqual(checkNarration(cover.outcome, draft), []);
   coverLine.text = "Bea se pone delante de Ana y la cubre.";
@@ -4309,7 +4533,7 @@ test("an earned finding stays public even when its text overlaps private NPC mot
 
   const good = goodDraft(outcome);
   const bad = structuredClone(good);
-  const otherBeat = bad.beats.find(({ text }) => !text.includes(finding));
+  const otherBeat = bad.segments.find(({ text }) => text && !text.includes(finding));
   assert.ok(otherBeat);
   otherBeat.text += ` ${npc.fear}.`;
   const narrator = narratorReturning(bad, good);
@@ -4788,7 +5012,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   ]) {
     const valid = {
       ...base,
-      beats: base.beats.map((b, i) => i === arrivalIndex ? { ...b, text: goodText } : b),
+      segments: base.segments.map((b, i) => i === arrivalIndex ? { ...b, text: goodText } : b),
     };
     assert.deepEqual(checkNarration(back.outcome, valid), [], goodText);
   }
@@ -4796,7 +5020,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   // Rewriting the arrival as "Mara e Ivo llegan" must fail.
   const movedBoth = {
     ...base,
-    beats: base.beats.map((b, i) => i === arrivalIndex
+    segments: base.segments.map((b, i) => i === arrivalIndex
       ? { ...b, text: "Mara e Ivo llegan a Cámara del Portal." }
       : b),
   };
@@ -4813,7 +5037,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   ]) {
     const bad = {
       ...base,
-      beats: base.beats.map((b, i) => i === arrivalIndex ? { ...b, text: badText } : b),
+      segments: base.segments.map((b, i) => i === arrivalIndex ? { ...b, text: badText } : b),
     };
     assert.notEqual(checkNarration(back.outcome, bad).length, 0, badText);
   }
@@ -4827,7 +5051,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   ]) {
     const badReaction = {
       ...base,
-      beats: base.beats.map((b, i) => i === reactionIndex ? { ...b, text: badReactionText } : b),
+      segments: base.segments.map((b, i) => i === reactionIndex ? { ...b, text: badReactionText } : b),
     };
     assert.notEqual(checkNarration(back.outcome, badReaction).length, 0, badReactionText);
   }

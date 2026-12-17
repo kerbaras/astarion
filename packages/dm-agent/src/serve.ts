@@ -138,7 +138,7 @@ function lockDataDir(dataDir: string) {
   }
 }
 
-type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string };
+type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean };
 
 export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;

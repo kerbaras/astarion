@@ -122,8 +122,11 @@ type Journal = {
   plan?: TurnPlan;
   plannerFallback?: true;
   planResults?: IntentResult[];
+  narrationPending?: PlanExecutionResult;
   suspendedRollId?: string;
 };
+
+class NarrationUnavailableError extends Error {}
 
 export class MultiplayerGame {
   readonly #store: SqliteCanonLog;
@@ -165,7 +168,7 @@ export class MultiplayerGame {
   constructor(
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
-    private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; seatRevocations?: SeatRevocations } = {},
+    private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean; seatRevocations?: SeatRevocations } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -1072,6 +1075,7 @@ export class MultiplayerGame {
         ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
         : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
       this.#phase = "retryable";
+      if (error instanceof NarrationUnavailableError) this.setPaused(true);
       this.#publishRecaps(journal);
     });
   }
@@ -1300,6 +1304,10 @@ export class MultiplayerGame {
   async #narrateOutcome(execution: PlanExecutionResult) {
     const journal = this.#journal!;
     if (journal.outcomeNarrated) return;
+    if (this.host.strictNarration && !journal.narrationPending) {
+      journal.narrationPending = execution;
+      this.#save();
+    }
     const events = this.#store.read();
     const state = replay(events);
     const table = this.#view(events, state);
@@ -1318,12 +1326,19 @@ export class MultiplayerGame {
         ...(summary && summary.through === visits?.at(-2)?.exited?.seq && { publishedSummary: summary.text }),
       },
     });
-    if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn, attempts: narration.fallbackReasons });
+    for (const review of narration.proseReviews ?? []) {
+      this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });
+    }
+    if (narration.fallback) {
+      this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn, attempts: narration.fallbackReasons });
+      if (this.host.strictNarration) throw new NarrationUnavailableError("El narrador no entregó un relato válido; la mesa queda en pausa.");
+    }
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq);
     for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
     journal.outcomeNarrated = true;
+    journal.narrationPending = undefined;
   }
 
   /** Recaps visible canon once per canon head when a runtime-2 table resumes between turns. */
@@ -1338,6 +1353,11 @@ export class MultiplayerGame {
   }
 
   async #playRuntime2(journal: Journal): Promise<"done" | "awaiting_roll" | "held"> {
+    if (journal.narrationPending) {
+      await this.#narrateOutcome(journal.narrationPending);
+      this.#publishRecaps(journal);
+      return "done";
+    }
     const events = this.#store.read();
     const state = replay(events);
     const view = this.#view(events, state);

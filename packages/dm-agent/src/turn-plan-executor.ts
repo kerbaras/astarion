@@ -996,6 +996,7 @@ function adjudicateIntent(
                 actor: intent.actor,
                 status: "applied",
                 eventSeqs: [],
+                approach: { targetId: approached.id, arrived: true },
                 summary: `${hero?.name ?? intent.actor} se acerca a ${npcName(approached.id, approached.name)}.`,
                 spentAction: false,
               },
@@ -1028,6 +1029,7 @@ function adjudicateIntent(
                 actor: intent.actor,
                 status: "applied",
                 eventSeqs: step ? [step.seq] : [],
+                approach: { targetId: approachedFeature.id, arrived },
                 summary,
                 spentAction: false,
               },
@@ -1817,8 +1819,14 @@ function adjudicateIntent(
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof StakesCheckClueAlreadyKnownError) {
       const source = error.discovery.method === "ask" ? scene?.npcs.get(error.discovery.sourceId) : undefined;
-      const obstacle = source ? `${npcName(source.id, source.name)} ya compartió ese dato` : "el grupo ya recibió esa información por otra vía";
-      return { result: reject(intent, "already_resolved", message, state, sessionId, obstacle) };
+      const check = state.sceneWorld?.scenes.get(scene?.id ?? "")?.definition.checks?.find(({ id }) => id === intent.checkId);
+      const feature = check?.target.type === "feature" && scene?.features.get(check.target.featureId);
+      const observation = check?.observation && feature;
+      const obstacle = observation ? undefined
+        : source ? `${npcName(source.id, source.name)} ya compartió ese dato`
+          : "la información que busca ya salió a la luz por otra vía";
+      return { result: { ...reject(intent, "already_resolved", message, state, sessionId, obstacle),
+        ...(observation && { visibleInspection: observation.id }) } };
     }
     if (error instanceof StakesCheckAlreadySucceededError) {
       const successfulHero = sheets.get(error.playerId)?.name;
@@ -2050,7 +2058,8 @@ export async function narrateTurnOutcome(
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
-    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms);
+    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms,
+    knowledge.isPublicTranscriptText);
   const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const publicAnswers = outcome.beats.flatMap(({ quote, disclosures, requiredText }) => [quote, requiredText, ...disclosures ?? []])
     .filter((text): text is string => Boolean(text)).map(normalize);
