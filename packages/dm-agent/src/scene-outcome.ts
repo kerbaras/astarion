@@ -2363,13 +2363,22 @@ function combatNarrationInput<T>(input: T, descriptor: string): T {
     : value) as T;
 }
 
-function combatNarrationOutcome(outcome: SceneOutcome): SceneOutcome {
-  if (JSON.stringify(outcome).search(combatPlaceholder) === -1) return outcome;
-  const details = outcome.visibleCombatDetails?.join(" ") ?? "";
-  const descriptors = [
+function combatDescriptors(cues: readonly string[]) {
+  const details = cues.join(" ");
+  return [
     ...(/\balas\b/iu.test(details) ? ["la criatura alada"] : []),
     ...(/\bcola espinosa\b/iu.test(details) ? ["la criatura de cola espinosa"] : []),
   ];
+}
+
+export function publicCombatLabel(text: string, cues: readonly string[]) {
+  const descriptor = combatDescriptors(cues)[0] ?? "la criatura";
+  return text.replace(combatPlaceholder, (match) => match.startsWith("L") ? `L${descriptor.slice(1)}` : descriptor);
+}
+
+function combatNarrationOutcome(outcome: SceneOutcome): SceneOutcome {
+  if (JSON.stringify(outcome).search(combatPlaceholder) === -1) return outcome;
+  const descriptors = combatDescriptors(outcome.visibleCombatDetails ?? []);
   return combatNarrationInput({ ...outcome, ...(descriptors.length && { visibleCombatDescriptors: descriptors }) },
     descriptors[0] ?? "la criatura");
 }

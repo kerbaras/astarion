@@ -21,7 +21,7 @@ import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
 import { tableKnowledge } from "../src/table-knowledge.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
-import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
+import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, publicCombatLabel, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 
@@ -3573,6 +3573,14 @@ test("an empty selection does not bypass declaration coverage for a hosted comba
     { inputs: [{ seat: "hero_1", text }], mustAdvance: true },
     { inputs: [{ seat: "hero_1", text }], mustAdvance: true },
   ]);
+});
+
+test("combat roll labels replace the placeholder with the revealed creature descriptor", () => {
+  const line = "La criatura que embiste la puerta · Golpe 2 sobre Maia: 1d20 vs DEF 13 → impacto";
+  assert.equal(publicCombatLabel(line, ["La criatura abre las alas."]),
+    "La criatura alada · Golpe 2 sobre Maia: 1d20 vs DEF 13 → impacto");
+  assert.equal(publicCombatLabel(line, []),
+    "La criatura · Golpe 2 sobre Maia: 1d20 vs DEF 13 → impacto");
 });
 
 test("runtime 2 refuses a combat move sent after its own turn timed out but keeps later asides", async (t) => {

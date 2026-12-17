@@ -25,7 +25,7 @@ import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from ".
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
 import { departureStayVetoes, heldDepartures, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
-import { adventureEnding, sessionRecap } from "./scene-outcome.js";
+import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
@@ -542,7 +542,8 @@ export class MultiplayerGame {
   #publicRollResults(events: readonly CanonEvent[], afterRoll: number, view: TableView,
     knowledge?: ReturnType<typeof tableKnowledge>) {
     const rolls = tableRollResults(events, afterRoll, this.id, view, knowledge?.npcNameForText);
-    return knowledge ? rolls.map((line) => ({ ...line, text: knowledge.visibleText(line.text) })) : rolls;
+    const cues = events.flatMap((event) => event.sessionId === this.id && event.type === "boss_tactic_used" ? [event.payload.cue] : []);
+    return rolls.map((line) => ({ ...line, text: publicCombatLabel(knowledge?.visibleText(line.text) ?? line.text, cues) }));
   }
 
   #pollState(cursor: number, afterRoll: number, afterAction: number, state: ReturnType<typeof replay>,
