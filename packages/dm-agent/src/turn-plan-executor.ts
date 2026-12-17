@@ -2417,7 +2417,7 @@ export async function narrateTurnOutcome(
   const clarificationReplies = execution.plan.messageReplies?.filter(({ clarification, status }) => clarification && status === "intent");
   const resolvedClarifications = () => (clarificationReplies ?? [])
     .filter(({ intentIds }) => intentIds?.some((id) => answeredIntents.has(id))).map(({ id }) => id);
-  if (privateQueries.length && !execution.plan.dispositions?.length && !execution.plan.replyAnswers?.length
+  if (privateQueries.length && !execution.plan.dispositions?.some(({ status }) => status !== "ooc") && !execution.plan.replyAnswers?.length
     && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
     const answeredReplyIds = resolvedClarifications();

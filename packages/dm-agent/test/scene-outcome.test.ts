@@ -6195,6 +6195,60 @@ test("crossing audio keeps sentence punctuation outside the closing quotation ma
   assert.match(narration.speech?.map(({ text }) => text).join(" ") ?? "", /Pisen las secas\. El grupo cruza por el puente\./u);
 });
 
+test("strict narration advances a mixed beat without putting a mic check into the fiction", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-ooc-"));
+  const mic = "Estoy probando el micrófono.";
+  const comment = "¡Qué noche más fría!";
+  const acknowledgment = "Recibimos la prueba de micrófono.";
+  const fiction = "Ana comenta el frío de la noche.";
+  const audit: Record<string, unknown>[] = [];
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+          decision: "advance", intents: [],
+          dispositions: [
+            { input: 0, span: mic, status: "ooc", reason: acknowledgment },
+            { input: 0, span: comment, status: "table_talk", reason: fiction },
+          ],
+        } }] };
+      }
+      const outcome = JSON.parse((messages[0] as { text: string }).text);
+      return { text: JSON.stringify(goodDraft(outcome)) };
+    },
+    proseGate: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      const rejected = message.text.includes(acknowledgment);
+      return { text: JSON.stringify({ scores: { stubs: rejected ? 0 : 2, rollCall: 2, repetition: 2, localVoice: 2,
+        failForward: 2, grounding: 2, droppedAction: 2, flat: 2 },
+        ...(rejected && { reasons: { stubs: "El relato incluye un comentario fuera de personaje." } }) }) };
+    } },
+  };
+  const game = new MultiplayerGame(model, "ooc", join(dir, "game.sqlite"), (event) => audit.push(event), {
+    size: 1, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit(),
+  }, { strictNarration: true });
+  try {
+    const ana = game.join("Ana", "guerrero");
+    const openingCursor = game.state(0, 0, 0, null).cursor;
+    game.submit(ana.token, 1, `${mic} ${comment}`);
+    let state = game.state(0, 0, 0, null);
+    for (let i = 0; i < 200 && state.turn === 1 && !state.paused; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      state = game.state(0, 0, 0, null);
+    }
+    assert.equal(state.paused, false, JSON.stringify(audit.filter(({ event }) => event === "prose_gate")));
+    assert.equal(state.turn, 2);
+    const narration = state.narration.filter(({ kind, cursor }) => kind === "dm" && cursor > openingCursor)
+      .map(({ text }) => text).join(" ");
+    assert.ok(narration.includes(fiction));
+    assert.ok(!narration.includes(acknowledgment));
+    assert.deepEqual(audit.filter(({ event }) => event === "prose_gate").map(({ accepted }) => accepted), [true]);
+  } finally {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("runtime 2 retries a rejected crossing draft after restart without paying the travel reward twice", async (t) => {
   const campaign = kit();
   const topology = campaign.kit.topologies[0];
