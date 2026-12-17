@@ -2391,19 +2391,19 @@ export async function narrateTurnOutcome(
     const results = new Map(execution.results.map((result) => [result.intentId, result]));
     const intents = new Map(execution.plan.intents.map((intent) => [intent.id, intent]));
     const published = (intentId: string) => {
-        const result = results.get(intentId);
-        if (result?.status !== "applied" || result.heldIntent || result.deferredAttack || result.unansweredQuery) return false;
-        const status = intents.get(intentId)?.questionOutcome?.status;
-        if (status === "unknown" || status === "partially_answered") return false;
-        const seqs = result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf];
-        if (seqs.some((seq) => {
-          const event = events.get(seq);
-          return event?.type === "npc_utterance" && event.payload.response?.kind === "refusal";
-        })) return false;
-        return outcome.beats.some((beat) => (
-          beat.ref === `r:${intentId}` || seqs.some((seq) => beat.ref === `e${seq}` || beat.ref.startsWith(`e${seq}.`))
-        ) && beat.kind !== "rejected" && beat.kind !== "pending" && !beat.unansweredBy
-          && beat.questionOutcome?.status !== "unknown" && beat.questionOutcome?.status !== "partially_answered");
+      const result = results.get(intentId);
+      if (result?.status !== "applied" || result.heldIntent || result.deferredAttack || result.unansweredQuery) return false;
+      const status = intents.get(intentId)?.questionOutcome?.status;
+      if (status === "unknown" || status === "partially_answered") return false;
+      const seqs = result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf];
+      if (seqs.some((seq) => {
+        const event = events.get(seq);
+        return event?.type === "npc_utterance" && event.payload.response?.kind === "refusal";
+      })) return false;
+      return outcome.beats.some((beat) => beat.answeredIntentIds?.includes(intentId) || ((
+        beat.ref === `r:${intentId}` || seqs.some((seq) => beat.ref === `e${seq}` || beat.ref.startsWith(`e${seq}.`))
+      ) && beat.kind !== "rejected" && beat.kind !== "pending" && !beat.unansweredBy
+        && beat.questionOutcome?.status !== "unknown" && beat.questionOutcome?.status !== "partially_answered"));
     };
     for (const intentId of new Set(clarificationReplies.flatMap(({ intentIds }) => intentIds ?? []))) {
       if (!answeredIntents.has(intentId) && published(intentId)) answeredIntents.add(intentId);

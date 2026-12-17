@@ -3385,6 +3385,40 @@ test("a private rules answer pays the original clarified question", async (t) =>
   assert.deepEqual(table.seen[2].owedReplies ?? [], []);
 });
 
+test("a shared NPC reply pays the fully answered clarified clause, not the partial one", async (t) => {
+  const original = "¿Cómo se abre la reja?";
+  const partial = "¿Cómo se abre la reja y quién hizo el pestillo?";
+  const ask = { id: "ask", kind: "talk", actor: "hero_1", span: original, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" };
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].text === original) return { intents: [], clarification: {
+      seat: "hero_1", question: "¿A quién le preguntás?",
+      options: [{ label: "A Ilse", intent: ask }, { label: "Al Sereno",
+        intent: { id: "other", kind: "talk", actor: "hero_1", span: original, npcId: "guard", dialogueKind: "agenda" } }],
+    } };
+    if (inputs[0].text !== "1") return { intents: [] };
+    return { intents: [
+      { ...ask, questionOutcome: { status: "answered" } },
+      { ...ask, id: "part", actor: "hero_2", span: partial,
+        questionOutcome: { status: "partially_answered", unresolved: "La reja no indica quién hizo el pestillo." } },
+    ] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, original, "ask");
+  table.ready(bea, "ready");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "1", "choice");
+  table.submit(bea, partial, "partial");
+  await table.until(({ turn }) => turn === 3);
+  const text = table.player(ana).narration.filter(({ turn }) => turn === 2).map(({ text }) => text).join(" ");
+  assert.match(text, /Bajo el musgo hay un pestillo/);
+  assert.match(text, /La reja no indica quién hizo el pestillo/);
+  table.submit(ana, "Gracias.", "next");
+  table.ready(bea, "ready-next");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [partial]);
+});
+
 test("a structured partial answer leaves the original clause owed", async (t) => {
   const question = "¿Qué abre el pestillo y quién lo puso?";
   const unresolved = "El pestillo no indica quién lo colocó.";
