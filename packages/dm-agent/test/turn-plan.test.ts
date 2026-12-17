@@ -2343,6 +2343,22 @@ test("Maia's opening call-out leaves her one primary action for the gaze check",
   assert.match(story, /intento esquivar.*ya usó su acción/iu);
 });
 
+test("an off-turn opening warning is delivered before any held action is confirmed", (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const intents: TurnPlanIntent[] = [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: "Ataco al centinela" },
+    { id: "warning", actor: "bea", kind: "talk", npcId: "guard", dialogueKind: "callout", span: "¡Quédese adentro y trabe la puerta!" },
+    { id: "defend", actor: "bea", kind: "defend", span: "Me preparo para esquivar" },
+  ];
+  const opening = executeTurnPlan({ runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+  }, store, ctx, { waitForHeldConfirmation: true });
+  const story = renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution: opening, delivered: [] }));
+  assert.match(story, /Quédese adentro y trabe la puerta/u);
+  assert.deepEqual(opening.heldDeclarations?.map(({ intent }) => intent.id), ["defend"]);
+});
+
 test("a confirmed opening Help cannot spend a turn without an ally retreating", (t) => {
   const { store, ctx, combat } = combatTable(t);
   const run = (turn: number, intents: TurnPlanIntent[], heldDeclarations?: PlanExecutionResult["heldDeclarations"], confirmHeld?: string) =>

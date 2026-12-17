@@ -541,7 +541,7 @@ export function executeTurnPlan(
     const linked = intent.findingFromIntentId ? resultsById.get(intent.findingFromIntentId) : undefined;
     if ((linked?.actor === intent.actor && linked.deferredAttack) || (combat?.round === 1 && openingInPlan(events)
       && turnIndex(combat, intent.actor) > turnIndex(combat, combat.actor)
-      && intent.kind !== "query" && intent.kind !== "scene_question" && !freeReply)) {
+      && intent.kind !== "query" && intent.kind !== "scene_question" && intent.dialogueKind !== "callout" && !freeReply)) {
       const hero = projectCharacterSheets(state).get(intent.actor);
       if (hero && intent.kind !== "attack" && intent.kind !== "skill") {
         const result = holdForTurn(intent, hero.name, undefined, [], "").result;
