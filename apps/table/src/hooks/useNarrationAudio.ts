@@ -2,6 +2,31 @@ import { useEffect, useRef, useState } from "react";
 import type { TableSource } from "../sources/source";
 import type { FeedEntry } from "../state/table";
 
+type AudioCue = NonNullable<Extract<FeedEntry, { kind: "narration" }>["audio"]>;
+
+export class NarrationQueue {
+  #cursor?: number;
+  #segment = 0;
+
+  start(cursor: number) {
+    this.#cursor ??= cursor;
+  }
+
+  next(cues: readonly AudioCue[]) {
+    const cursor = this.#cursor;
+    return cursor === undefined ? undefined : cues.find((cue) => cue.cursor >= cursor);
+  }
+
+  segment({ cursor }: AudioCue) {
+    return cursor === this.#cursor ? this.#segment : 0;
+  }
+
+  complete({ cursor, segments }: AudioCue, index: number) {
+    this.#cursor = index + 1 === segments ? cursor + 1 : cursor;
+    this.#segment = index + 1 === segments ? 0 : index + 1;
+  }
+}
+
 function play(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) return resolve();
@@ -27,21 +52,21 @@ function play(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal) {
 export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[]) {
   const context = useRef<AudioContext | null>(null);
   const session = useRef<AbortController | null>(null);
-  const through = useRef<number | null>(null);
+  const queue = useRef(new NarrationQueue());
   const [enabled, setEnabled] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [nextRevision, advance] = useState(0);
   const ready = feed.flatMap((entry) => entry.kind === "narration" && entry.audio ? [entry.audio] : []);
   const latest = ready.at(-1);
-  const next = ready.find(({ cursor }) => cursor > (through.current ?? 0));
+  const next = queue.current.next(ready);
 
   useEffect(() => () => {
     session.current?.abort();
     void context.current?.close();
     context.current = null;
     session.current = null;
-    through.current = null;
+    queue.current = new NarrationQueue();
   }, [source]);
 
   useEffect(() => {
@@ -53,8 +78,9 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
     void (async () => {
       let failed = false;
       const load = (index: number) => read(next.cursor, index, signal).catch(() => null);
-      let pending = load(0);
-      for (let index = 0; index < next.segments && !signal.aborted; index++) {
+      const first = queue.current.segment(next);
+      let pending = load(first);
+      for (let index = first; index < next.segments && !signal.aborted; index++) {
         try {
           const bytes = await pending;
           if (signal.aborted) break;
@@ -68,11 +94,13 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
           if (signal.aborted) return;
           failed = true;
         } finally {
-          if (!signal.aborted) setSpeaking(false);
+          if (!signal.aborted) {
+            queue.current.complete(next, index);
+            setSpeaking(false);
+          }
         }
       }
       if (!signal.aborted) {
-        through.current = next.cursor;
         setUnavailable(failed);
         advance((revision) => revision + 1);
       }
@@ -83,7 +111,6 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
     if (session.current) {
       session.current.abort();
       session.current = null;
-      through.current = latest?.cursor ?? through.current;
       setEnabled(false);
       setSpeaking(false);
       setUnavailable(false);
@@ -96,7 +123,7 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
       const audio = context.current ??= new AudioContext();
       await audio.resume();
       if (current.signal.aborted) return;
-      through.current = Math.max(through.current ?? 0, latest.cursor - 1);
+      queue.current.start(latest.cursor);
       setUnavailable(false);
       setEnabled(true);
     } catch {
