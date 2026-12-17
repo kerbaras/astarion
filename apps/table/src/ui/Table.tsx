@@ -6,6 +6,7 @@ import { DM_IDENTITY } from "../protocol/table";
 import type { ConnectionStatus, TableSource } from "../sources/source";
 import { useComposerDraft } from "../hooks/useComposerDraft";
 import { useMotion } from "../hooks/useMotion";
+import { useNarrationAudio } from "../hooks/useNarrationAudio";
 import { useShake } from "../hooks/useShake";
 import { useTable } from "../hooks/useTable";
 import { useViewportHeight } from "../hooks/useViewport";
@@ -57,6 +58,7 @@ type Props = {
 export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, recoveryLink }: Props) {
   const { state, connection, send, isMine } = useTable(source);
   const voice = useVoice(source.voice);
+  const narrationAudio = useNarrationAudio(source, state.feed);
   const motion = useMotion();
   const short = useViewportHeight() < SHORT_VIEWPORT_PX;
   const [tab, setTab] = useState<Tab>("mesa");
@@ -196,6 +198,18 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           <span className="eyebrow">{state.turn > 0 ? `Turno ${state.turn}` : source.label}</span>
           <h1>{state.scene?.name ?? source.label}</h1>
         </div>
+        {narrationAudio.available && (
+          <button
+            type="button"
+            className={`icon-button dm-voice${narrationAudio.speaking ? " speaking" : ""}`}
+            onClick={narrationAudio.toggle}
+            aria-label="Narración en voz alta"
+            aria-pressed={narrationAudio.enabled}
+            title={narrationAudio.enabled ? "Silenciar narración" : "Escuchar narración"}
+          >
+            {narrationAudio.enabled ? <Volume2 size={19} /> : <VolumeX size={19} />}
+          </button>
+        )}
         {voice.available && playing && (voice.playback ? (
           <button
             type="button"
@@ -215,6 +229,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           <span className="dot" /> {STATUS_LABEL[status]}
         </span>
       </header>
+      {narrationAudio.unavailable && <p className="table-note" role="status">No se pudo reproducir toda la narración en voz alta. Podés leerla en la mesa.</p>}
 
       {hosted && <HostedTurnBar state={hosted} playerId={seat.id} seconds={seconds} />}
       {sheet ? (
