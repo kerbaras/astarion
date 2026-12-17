@@ -680,6 +680,7 @@ img { display: block; max-width: 100%; }
 .hosted-scene { flex: none; max-height: 20%; overflow: auto; padding: 4px 12px; font-size: 13px; color: var(--muted); }
 .hosted-scene summary { cursor: pointer; }
 .hosted-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.composing-note { flex: none; margin: 0 16px; font-size: 13px; font-style: italic; color: var(--muted); }
 .table-note { margin: 0 8px; padding: 8px 12px; border-left: 2px solid var(--line-2); font-size: 13px; color: var(--muted); }
 .mic,
 .send { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; transition: background 0.2s, opacity 0.2s, box-shadow 0.2s; }

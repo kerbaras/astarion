@@ -46,6 +46,8 @@ Send {"kind":"query","turn":1,"text":"¿Cuántos PV tengo?"} for a private HTTP 
 with kind, current turn and answer. Queries work outside your turn and do not submit an action.
 POST /games/$GAME/transcribe with a held voice clip (audio/webm, ogg, mp4, mpeg or wav; up to 4 MB) and your token
 returns {"text":"..."} to send as your action; the audio is transcribed in memory and never stored.
+POST /games/$GAME/activity with {"activity":"typing"|"talking"|"idle"} and your token while you compose;
+outside combat the narrator waits for you before closing a burst of table talk (at most 20 seconds).
 POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /recover with {"code":"..."}.
 Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
 Hosts can POST /games/$GAME/pause and /games/$GAME/resume with the host token to freeze and rearm a waiting round. A round already resolving cannot be paused.
@@ -81,9 +83,10 @@ const actionInput = z.strictObject({
   commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
 });
 const retryInput = z.strictObject({ turn: tableTurn });
+const activityInput = z.strictObject({ activity: z.enum(["typing", "talking", "idle"]) });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const seatInput = recoveryInput.extend({ character: joinInput.optional() });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio))?$/;
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio|activity))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -349,6 +352,12 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           if (pauseReason && message.kind !== "query") throw new GameError(409, pauseReason);
           const result = game.message(token, message);
           return send(response, result.kind === "query" ? 200 : 202, result);
+        }
+        if (route === "activity" && method === "POST") {
+          const { activity } = await body(request, activityInput);
+          game.activity(token, activity);
+          auditRequest = false;
+          return send(response, 202, { accepted: true });
         }
         if (route === "transcribe" && method === "POST") {
           if (!options.transcribe) throw new GameError(404, "Voice input is not enabled on this host.");
