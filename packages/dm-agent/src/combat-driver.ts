@@ -3,6 +3,7 @@ import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import { combatDistance, createMonster } from "@astarion/engine/rulesets/d20";
 import type { MonsterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
+import { recordTravel } from "./terminal-reward.js";
 import { projectCharacterSheets, routeNeed } from "./turn-plan.js";
 
 /** Records one engine command; `key` is stable for the canon head it was decided at, so a retry never applies it twice. */
@@ -119,7 +120,7 @@ export function advanceCombat(
         ? { type: "end_combat", reason: "partial_retreat", survivors, fallen }
         : { type: "end_combat", reason: "party_defeated" }, "loss-end");
       const travel = survivors.length ? retreatTravel(read(), sessionId, survivors[0]) : undefined;
-      if (travel) apply(travel, "retreat-travel");
+      if (travel) recordTravel(travel, "retreat-travel", read, apply);
       return events;
     }
     const actor = combat.actor;
@@ -150,7 +151,7 @@ export function advanceCombat(
  * Takes the heroes who escaped through one exit, carried allies included, to where they fled; anyone who did not
  * escape stays behind in the room. Undefined when the escapes split across exits or that route is closed.
  */
-export function retreatTravel(state: Projection, sessionId: string, sourceId: string): Command | undefined {
+export function retreatTravel(state: Projection, sessionId: string, sourceId: string): Extract<Command, { type: "travel" }> | undefined {
   const escapes = state.sessions.get(sessionId)?.escapePositions;
   const escaped = presentHeroes(state, sessionId).filter((id) => escapes?.has(id));
   const positions = escaped.map((id) => escapes!.get(id)!);

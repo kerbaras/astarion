@@ -1,6 +1,7 @@
 import { DEFEATED_DISPOSITION, objectiveOutcome, presentHeroes, projectScene } from "@astarion/engine";
 import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import { z } from "zod";
+import { tableKnowledge } from "./table-knowledge.js";
 
 export const terminalRewardConfig = z.strictObject({
   sceneId: z.string().min(1),
@@ -44,7 +45,7 @@ function payReward(state: Projection, questId: string, party: string[], presente
   ];
 }
 
-export function jobRewardCommands(state: Projection, arrival: Extract<CanonEvent, { type: "scene_traveled" }>,
+function jobRewardCommands(state: Projection, arrival: Extract<CanonEvent, { type: "scene_traveled" }>,
   recipientLabel: (npcId: string) => string): Command[] {
   const { sessionId, payload: { routeId, actorIds, cause } } = arrival;
   const job = state.sceneWorld?.topology.jobRewards?.find(({ routeIds }) => routeIds.includes(routeId));
@@ -53,6 +54,19 @@ export function jobRewardCommands(state: Projection, arrival: Extract<CanonEvent
   if (!npc || npc.disposition === DEFEATED_DISPOSITION) return [];
   const party = presentHeroes(state, sessionId).filter((id) => actorIds?.includes(id));
   return payReward(state, `job_reward_${job.id}`, party, cause.sourceId, recipientLabel(job.npcId), job.amount, job.proof);
+}
+
+export function recordTravel(travel: Extract<Command, { type: "travel" }>, key: string, read: () => Projection,
+  record: (command: Command, key: string) => CanonEvent): CanonEvent[] {
+  const arrival = record(travel, key);
+  const events = [arrival];
+  if (arrival.type !== "scene_traveled") return events;
+  const state = read();
+  if (!state.sceneWorld?.topology.jobRewards?.length) return events;
+  const knowledge = tableKnowledge(state, arrival.sessionId);
+  const rewards = jobRewardCommands(state, arrival, (id) => knowledge.npcLabel(id) ?? id);
+  for (const [i, command] of rewards.entries()) events.push(record(command, `${key}-job-reward-${i}`));
+  return events;
 }
 
 export function terminalRewardCommands(config: TerminalReward, state: Projection, sessionId: string,
