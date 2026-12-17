@@ -433,6 +433,62 @@ test("the host inserts a player’s direct shout in guillemets", async (t) => {
   assert.doesNotMatch(JSON.stringify(facts), /Estoy acá para ayudar/u);
 });
 
+for (const { actor, targetId, shout, refusal, attribution } of [
+  { actor: "ana", targetId: "bea", shout: "¡Aguantá, Bea!", refusal: "Ana no alcanza a alentar a Bea.",
+    attribution: "Ana le grita a Bea:" },
+  { actor: "bea", shout: "¡Vamos, equipo!", refusal: "Desde el cerco, Bea no alcanza a alentar al grupo.",
+    attribution: "Bea grita:" },
+  { actor: "cai", targetId: "ana", shout: "¡Dale, Ana!", refusal: "Caio no alcanza a alentar a Ana.",
+    attribution: "Caio le grita a Ana:" },
+]) test(`the narrator cannot turn a resolved callout into a failed attempt: ${shout}`, async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome, execution } = play(store, ctx, 1, [
+    { id: "shout", kind: "callout", actor, targetId, span: shout },
+  ]);
+  assert.equal(execution.results[0].spentAction, false);
+  const draft = goodDraft(outcome);
+  draft.segments[outcome.beats.findIndex(({ ref }) => ref === "r:shout")].lead = refusal;
+  const narration = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.ok(narration.text.includes(`${attribution} «${shout}»`), narration.text);
+  assert.ok(!narration.text.includes(refusal), narration.text);
+});
+
+test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "stay_close", kind: "support", supportAction: "position", actor: "ana", targetId: "bea", span: "Sigo pegada a Bea." },
+  ]);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[outcome.beats.findIndex(({ ref }) => ref === "r:stay_close")].text =
+    "Ana no alcanza a ajustar su posición junto a Bea.";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+});
+
+test("knocking resolves without changing scenery; actual distance has a reason", (t) => {
+  const campaign = kit();
+  Object.assign(campaign.kit.topologies[0].scenes[0].features.find(({ id }) => id === "door")!,
+    { zone: "cuerpo_a_cuerpo", approach: "bajar los escalones del patio" });
+  const { store, ctx } = setup(t, campaign);
+  const knock = () => play(store, ctx, store.project().seq, [
+    { id: "knock", kind: "improvise", actor: "ana", targetId: "door", span: "Golpeo la puerta.",
+      improvisation: { id: "knock_door", name: "Golpear la puerta", target: "any", roll: "none" } },
+  ]);
+  const far = knock();
+  assert.equal(far.execution.results[0].rejection?.code, "out_of_range");
+  assert.match(renderSceneOutcome(far.outcome), /bajar los escalones del patio/iu);
+  play(store, ctx, store.project().seq, [{ id: "step", kind: "move_local", actor: "ana", targetId: "door", span: "Me acerco a la puerta." }]);
+  const { execution, outcome } = knock();
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[0].spentAction, false);
+  assert.ok(!store.read().some(({ type }) => type === "feature_transitioned"));
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[outcome.beats.findIndex(({ ref }) => ref === `e${execution.results[0].eventSeqs[0]}`)].text =
+    "Ana no alcanza la puerta y no llega a golpearla.";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+});
+
 test("Terra gets visible alternatives to the combat placeholder and the gate rejects it even if Sol misses it", async () => {
   const label = "La criatura que embiste la puerta";
   const outcome: SceneOutcome = {
