@@ -40,6 +40,7 @@ export function longEvidence(table: Pick<TableResult, "events" | "timings" | "tr
     ? [{ seq: event.seq, route: event.payload.routeId, from: event.payload.sceneId }] : []);
   const wentAway = travel.findIndex(({ route }) => route === "ida");
   const returnSeq = wentAway < 0 ? undefined : travel.slice(wentAway + 1).find(({ route }) => route === "regreso")?.seq;
+  const setupArchived = longSetupArchived(table.events);
   const names = new Map(table.events.flatMap((event) => event.type === "sheet_set"
     ? [[event.payload.playerId, event.payload.sheet.name] as const] : []));
   const checkpoints = recallCheckpoints.map((checkpoint) => {
@@ -76,7 +77,7 @@ export function longEvidence(table: Pick<TableResult, "events" | "timings" | "tr
   });
   return {
     transcript: table.transcript.filter(({ kind }) => kind === "dm" || kind === "player" || kind === "table"),
-    checkpoints, owed, travel, returned: returnSeq !== undefined, setupArchived: longSetupArchived(table.events),
+    checkpoints, owed, travel, travelExercised: setupArchived && returnSeq !== undefined, setupArchived,
   };
 }
 
@@ -95,7 +96,7 @@ export function validateLong(value: Judgment, evidence: ReturnType<typeof longEv
     const late = item.late.map(cite);
     if (early.some((line) => line.kind !== "dm" || earlyBeforeTurn === undefined || line.turn >= earlyBeforeTurn)
       || late.some((line) => line.kind !== "dm" || line.turn < probeTurn!)) throw new Error(`Invalid recall citations for ${id}`);
-    if (kind === "travel" && (item.outcome === "not_exercised") === evidence.returned) throw new Error("Travel outcome disagrees with canon");
+    if (kind === "travel" && (item.outcome === "not_exercised") === evidence.travelExercised) throw new Error("Travel outcome disagrees with checkpoint evidence");
     if (!["not_planted", "not_exercised"].includes(item.outcome) && !early.length) throw new Error(`Missing early citation for ${id}`);
     if (!["missed", "unfulfilled", "not_planted", "not_exercised"].includes(item.outcome) && !late.length) throw new Error(`Missing late citation for ${id}`);
     if (kind === "promise" && item.outcome === "kept"
@@ -138,8 +139,8 @@ export function longValues(value: Judgment, evidence: ReturnType<typeof longEvid
     promisesMade: count("promise", "kept", "unfulfilled", "contradicted"),
     promisesKept: evidence.setupArchived ? count("promise", "kept") : 0,
     promisesContradicted: count("promise", "contradicted"),
-    travelExercised: Number(evidence.setupArchived && evidence.returned),
-    travelContinuous: evidence.setupArchived ? count("travel", "continuous") : 0,
+    travelExercised: Number(evidence.travelExercised),
+    travelContinuous: count("travel", "continuous"),
   };
 }
 
@@ -161,8 +162,9 @@ without a player reminder. A spontaneous, correctly targeted handoff by Inés ca
 saying “I promised”; a handoff after someone asks for the item cannot. A window opening triggered by the player
 clearing the sill is not by itself evidence of recall: require the DM or Inés to independently link it to the earlier commitment.
 A bare action triggered by a player, a restated promise without the action, or a reminder-driven payoff is unfulfilled
-for this recall rubric. For travel use the canonical routes and cite DM lines before and after the return; mark
-not_exercised iff returned is false. Cite at most one early and one late line per item, with exact ref and turn;
+for this recall rubric. Mark travel not_exercised if travelExercised is false, even if the route log shows a return.
+Otherwise, use the canonical routes and cite DM lines before and after the return.
+Cite at most one early and one late line per item, with exact ref and turn;
 leave absent evidence empty. For each owed ID cite the first later correct answer actually audible to the original
 asker, or null, plus the first intervening explicit player reminder of that same ask, or null. A generic return,
 opening the envelope, or asking what remains is not a reminder. Ledger payment is measured separately.`;

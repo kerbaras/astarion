@@ -135,7 +135,11 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
   assert.equal(values.factsRecalled, 1);
   assert.equal(values.promisesMade, 1);
   assert.equal(values.promisesKept, 1);
-  const unarchived = longValues(judgment, longEvidence({ ...table, events: withPayoff }));
+  const unarchivedEvidence = longEvidence({ ...table, events: withPayoff });
+  assert.throws(() => longValues(judgment, unarchivedEvidence), /Travel outcome disagrees with checkpoint evidence/u);
+  const unarchived = longValues({
+    ...judgment, items: { ...judgment.items, return: { outcome: "not_exercised", early: [], late: [] } },
+  }, unarchivedEvidence);
   assert.deepEqual(unarchived, { ...values, factsRecalled: 0, promisesKept: 0, travelExercised: 0, travelContinuous: 0 });
   judgment.items.ink.early = [{ ref: "L2", turn: 41 }];
   assert.throws(() => longValues(judgment, evidence), /Invalid recall citations for ink/u);
