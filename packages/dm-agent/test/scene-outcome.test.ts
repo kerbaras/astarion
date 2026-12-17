@@ -2199,7 +2199,7 @@ test("a planner cannot replay a completed feature action on a fresh declaration 
   assert.ok(!table.state().narration.some(({ turn, text }) => turn === 2 && /ya (?:está|quedó)/u.test(text)));
 });
 
-test("standalone cheers cannot give travel consent, but explicit follow-ups can", async (t) => {
+test("standalone cheers cannot give travel consent or block a declared departure", async (t) => {
   const table = hostedBeats(t, ({ inputs }) => {
     const attempt = table.seen.length;
     const leader = inputs.find(({ seat }) => seat === "hero_1")!;
@@ -2214,19 +2214,17 @@ test("standalone cheers cannot give travel consent, but explicit follow-ups can"
   table.action(ivo, "cheer", "¡Dale, vamos!");
   table.action(noa, "cheer", "¡Vamos, equipo!");
   await table.until(({ turn }) => turn === 2);
-  assert.equal(table.state().sceneId, "yard");
-  assert.equal(table.seen.length, 3);
-  table.action(mara, "go-again", "Cruzo a la sala de cadenas.");
-  table.action(ivo, "follow", "Voy con Mara.");
-  table.action(noa, "follow", "Voy a la sala con el grupo.");
-  await table.until(({ turn }) => turn === 3);
   assert.equal(table.state().sceneId, "inside");
+  assert.equal(table.seen.length, 3);
 });
 
-test("hosted route consent counts from any seat and is not asked for again", async (t) => {
+test("a stay veto asks only its speaker once, survives a restart, and can be withdrawn", async (t) => {
   const table = hostedBeats(t, ({ inputs }) => ({
-    intents: inputs.filter(({ text }) => text.startsWith("Voy")).map(({ seat, text }) =>
-      ({ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" })),
+    declarations: inputs.filter(({ text }) => text.startsWith("Me quedo"))
+      .map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
+    intents: inputs.flatMap(({ seat, text }) => text.startsWith("Voy")
+      ? [{ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" }]
+      : text.startsWith("Me quedo") ? [{ id: seat, kind: "stay", actor: seat, span: text }] : []),
   }), 3);
   const mara = table.join("Mara");
   const ivo = table.join("Ivo");
@@ -2236,16 +2234,16 @@ test("hosted route consent counts from any seat and is not asked for again", asy
     table.action(ivo, `ivo-${table.state().turn}`, ivoText);
     table.action(noa, `noa-${table.state().turn}`, noaText);
   };
-  beat("Voy hacia la sala de cadenas.", "Voy con Mara.", "Escucho.");
+  beat("Voy hacia la sala de cadenas.", "Voy con Mara.", "Me quedo acá.");
   await table.until(({ turn }) => turn === 2);
   assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
-  assert.match(table.outcomes[0].invitation?.question ?? "", /¿Van con Mara/u);
+  assert.equal(table.outcomes[0].invitation?.question, "¿Te quedás o vas con el grupo?");
   await table.restart();
 
-  beat("Me ajusto la capa.", "Voy hacia la sala de cadenas, ya lo dije.", "Escucho el agua.");
+  beat("Me ajusto la capa.", "Voy hacia la sala de cadenas, ya lo dije.", "Me quedo acá.");
   await table.until(({ turn }) => turn === 3);
-  assert.equal(table.outcomes[1].invitation?.addressedTo, "Noa");
-  assert.match(table.outcomes[1].invitation?.question ?? "", /¿Van con Ivo/u);
+  assert.equal(table.state().sceneId, "yard");
+  assert.notEqual(table.outcomes[1].invitation?.question, "¿Te quedás o vas con el grupo?");
 
   beat("Miro mi farol.", "Me ajusto la capa.", "Voy con Ivo.");
   await table.until(({ turn }) => turn === 4);
@@ -2253,15 +2251,82 @@ test("hosted route consent counts from any seat and is not asked for again", asy
   assert.doesNotMatch(table.outcomes[2].invitation?.question ?? "", /¿Van con/u);
 });
 
-test("an exploration beat with only passes preserves pending travel consent", async (t) => {
+test("a stay veto gets its first named prompt when a blocked route opens", async (t) => {
+  const stay = "Me quedo acá.";
+  const go = "Voy por el pestillo.";
+  const ask = "Ilse, ¿dónde está el pestillo?";
   const table = hostedBeats(t, ({ inputs }) => ({
-    intents: inputs.filter(({ text }) => text.startsWith("Voy")).map(({ seat, text }) =>
-      ({ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" })),
+    declarations: inputs.filter(({ text }) => text === stay)
+      .map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
+    intents: inputs.flatMap(({ seat, text }) => text === go
+      ? [{ id: "go", kind: "travel", actor: seat, span: text, routeId: "search" }]
+      : text === stay ? [{ id: "stay", kind: "stay", actor: seat, span: text }]
+        : [{ id: "ask", kind: "talk", actor: seat, span: text, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" }]),
+  }), 2);
+  const mara = table.join("Mara");
+  const noa = table.join("Noa");
+  table.action(mara, "blocked", go);
+  table.action(noa, "stay", stay);
+  await table.until(({ turn }) => turn === 2);
+  const namedPrompt = /Noa, ¿Te quedás o vas con el grupo\?/iu;
+  assert.doesNotMatch(table.state().narration.map(({ text }) => text).join("\n"), namedPrompt);
+
+  table.action(mara, "open", ask);
+  table.ready(noa, "wait-for-open");
+  await table.until(({ turn }) => turn === 3);
+  table.action(mara, "retry", go);
+  table.ready(noa, "wait-for-retry");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "yard");
+  assert.match(table.state().narration.filter(({ turn }) => turn === 3).map(({ text }) => text).join("\n"), namedPrompt);
+
+  table.action(mara, "retry-again", go);
+  table.ready(noa, "wait-again");
+  await table.until(({ turn }) => turn === 5);
+  assert.equal(table.state().sceneId, "yard");
+  assert.doesNotMatch(table.state().narration.filter(({ turn }) => turn === 4).map(({ text }) => text).join("\n"), namedPrompt);
+});
+
+test("two stay vetoes can be withdrawn on separate beats", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => ({
+    declarations: inputs.filter(({ text }) => text === "Me quedo acá.")
+      .map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
+    intents: inputs.flatMap(({ seat, text }) => text.startsWith("Voy")
+      ? [{ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" }]
+      : text === "Me quedo acá." ? [{ id: seat, kind: "stay", actor: seat, span: text }] : []),
+  }), 3);
+  const mara = table.join("Mara");
+  const ivo = table.join("Ivo");
+  const noa = table.join("Noa");
+  table.action(mara, "go", "Voy por el sendero.");
+  table.action(ivo, "stay-ivo", "Me quedo acá.");
+  table.action(noa, "stay-noa", "Me quedo acá.");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.outcomes[0].invitation?.addressedTo, "Ivo y Noa");
+  table.ready(mara, "pass-mara");
+  table.action(ivo, "follow-ivo", "Voy con Mara.");
+  table.ready(noa, "pass-noa");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.state().sceneId, "yard");
+  table.ready(mara, "pass-mara-again");
+  table.ready(ivo, "pass-ivo");
+  table.action(noa, "follow-noa", "Voy con Mara.");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "inside");
+});
+
+test("an exploration beat with only passes preserves an explicit travel veto", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => ({
+    declarations: inputs.filter(({ text }) => text.startsWith("Me quedo"))
+      .map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
+    intents: inputs.flatMap(({ seat, text }) => text.startsWith("Voy")
+      ? [{ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" }]
+      : text.startsWith("Me quedo") ? [{ id: seat, kind: "stay", actor: seat, span: text }] : []),
   }), 2);
   const mara = table.join("Mara");
   const noa = table.join("Noa");
   table.action(mara, "propose", "Voy hacia la sala de cadenas.");
-  table.action(noa, "listen", "Escucho.");
+  table.action(noa, "stay", "Me quedo acá.");
   await table.until(({ turn }) => turn === 2);
   assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
 
@@ -2280,18 +2345,20 @@ test("a blocked fallback does not erase consent for the pending primary route", 
   const primary = "Voy hacia la sala de cadenas por el sendero.";
   const fallback = "Si no, cruzo con el Sereno.";
   const table = hostedBeats(t, ({ inputs }) => ({
+    declarations: inputs.filter(({ text }) => text.startsWith("Me quedo"))
+      .map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
     intents: inputs.flatMap(({ seat, text }) => text.includes(primary) ? [
       { id: "primary", kind: "travel", actor: seat, span: primary, routeId: "walk" },
       { id: "backup", kind: "travel", actor: seat, span: fallback, routeId: "bargain",
-        fallbackFor: { intentId: "primary", onRejection: ["party_split"] } },
+        fallbackFor: { intentId: "primary", onRejection: ["party_stayed"] } },
     ] : text.startsWith("Voy") ? [
       { id: "follow", kind: "travel", actor: seat, span: text, routeId: "walk" },
-    ] : []),
+    ] : text.startsWith("Me quedo") ? [{ id: "stay", kind: "stay", actor: seat, span: text }] : []),
   }), 2);
   const mara = table.join("Mara");
   const noa = table.join("Noa");
   table.action(mara, "propose", `${primary} ${fallback}`);
-  table.action(noa, "listen", "Escucho.");
+  table.action(noa, "stay", "Me quedo acá.");
   await table.until(({ turn }) => turn === 2);
   assert.equal(table.outcomes[0].invitation?.addressedTo, "Noa");
   assert.ok(table.outcomes[0].beats.some(({ ref, fact }) => ref === "r:backup" && /falta cerrar el trato/u.test(fact)));
@@ -3823,13 +3890,13 @@ test("two standing players asking distinct questions to the same NPC both get an
   assert.match(text, /glifo exterior/iu);
 });
 
-test("departure invitation addresses every undecided companion instead of asking one player to answer for two", (t) => {
+test("departure invitation addresses both explicit vetoes instead of asking one player to answer for two", (t) => {
   const { store, ctx } = setup(t);
   const execution = executeTurnPlan(
     plan(store, 1, [
       { id: "go", kind: "travel", actor: "ana", span: "Voy hacia la sala de cadenas", routeId: "walk" },
-      { id: "stay_q", kind: "scene_question", actor: "bea", span: "¿Qué hay acá?" },
-      { id: "stay_q2", kind: "scene_question", actor: "cai", span: "¿Quién vigila?" },
+      { id: "stay_q", kind: "stay", actor: "bea", span: "Me quedo acá." },
+      { id: "stay_q2", kind: "stay", actor: "cai", span: "Yo también me quedo." },
     ]),
     store,
     ctx,
@@ -3851,7 +3918,7 @@ test("departure invitation addresses every undecided companion instead of asking
     [],
   );
   assert.deepEqual(
-    checkNarration(outcome, { ...goodDraft(outcome), invitation: "Bea y Caio, ¿van con Ana hacia Sala de cadenas o se quedan acá?" }),
+    checkNarration(outcome, { ...goodDraft(outcome), invitation: "Bea y Caio, ¿se quedan o van con el grupo?" }),
     [],
   );
 });

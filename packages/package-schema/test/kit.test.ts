@@ -82,6 +82,18 @@ test("rejects unsupported d20 stat and skill names in authored checks", () => {
   }
 });
 
+test("an observation check cannot perform a physical transition, even on a natural 20", () => {
+  const { input, scene, check } = kitWithCheck();
+  check.observation = true;
+  const [push] = check.success;
+  assert.throws(() => parseAdventurePackage(input), /is observational and cannot perform transition push/);
+  check.success = [check.natural20[0]];
+  check.natural20 = [push];
+  assert.throws(() => parseAdventurePackage(input), /is observational and cannot perform transition push/);
+  scene.features[0].transitions![0].observation = true;
+  assert.doesNotThrow(() => parseAdventurePackage(input));
+});
+
 test("rejects the summed clock advances of an outcome, including critical add-ons", () => {
   const { input, scene, check } = kitWithCheck();
   const tick = { type: "clock", clockId: "bell", amount: 1 } as const;
