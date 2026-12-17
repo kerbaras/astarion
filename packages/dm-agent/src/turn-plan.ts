@@ -724,7 +724,9 @@ export function buildPlanContext(
         archetype: npc.archetype,
         disposition: npc.disposition,
         escorting: npc.escorting,
-        answers: npc.answers?.map(({ id, topic, line }) => ({ id, topic, line })) ?? [],
+        answers: npc.answers?.map(({ id, topic, line, afterFeature: after }) => ({
+          id, topic, line: after && scene.features.get(after.featureId)?.state === after.state ? after.line : line,
+        })) ?? [],
         offers: npc.offers.map(({ id, terms, cost }) => {
           const history = world.npcs.get(npc.id);
           const proposed = history?.utterances.some((entry) => entry.sessionId === sessionId
