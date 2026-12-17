@@ -4532,6 +4532,25 @@ test("asking for help in combat answers privately without reopening exploration"
   assert.match(narration.combatGuidance?.[0].text ?? "", /Esquivar.*Pasar turno/iu);
 });
 
+test("an off-turn combat question privately tells the asking seat to wait", async (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 3 }, { id: "bea", isPlayer: true, agi: 1 },
+    { id: "guard", isPlayer: false, agi: 1, monster: createMonster("E", { id: "guard", name: "Sereno" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "bea", initiative: 10 }, { id: "guard", initiative: 5 }],
+    resume: { actor: "ana", round: 1 } }, ctx);
+  const { execution } = play(store, ctx, 1, [
+    { id: "help", kind: "scene_question", actor: "bea", span: "¿Qué puedo hacer?" },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  const events = store.read();
+  const narration = await narrateTurnOutcome({ async generate() { assert.fail("no public narration needed"); } },
+    { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
+  assert.equal(narration.text, "");
+  assert.deepEqual(narration.combatGuidance, [{ seat: "bea", text: "Todavía no es tu turno en el combate." }]);
+});
+
 test("a sealed combat scene answer keeps movement controls private", (t) => {
   const { store, ctx } = setup(t);
   store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "bea", initiative: 10 }],

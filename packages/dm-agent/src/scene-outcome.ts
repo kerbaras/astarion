@@ -655,10 +655,11 @@ const openQuestion = "¿Qué hacen ahora?";
 const asksForHelp = (text: string) =>
   /\b(?:qu[eé] (?:m[aá]s )?(?:puedo|podemos) hacer|qu[eé] opciones (?:hay|tenemos|tengo)|no s[eé] qu[eé] hacer|no sabemos qu[eé] hacer|estamos trabados)\b/iu.test(text);
 
-function combatHelp(state: Projection, sessionId: string): string | undefined {
+function combatHelp(state: Projection, sessionId: string, asker: string): string | undefined {
   const combat = state.sessions.get(sessionId)?.combat;
   if (!combat) return undefined;
   const actor = combat.actor;
+  if (actor && actor !== asker) return "Todavía no es tu turno en el combate.";
   const hero = actor ? projectCharacterSheets(state).get(actor) : undefined;
   if (!actor || !hero || hero.hp <= 0 || hero.caido || hero.deathSaves.dead) {
     return "Esperen a que la iniciativa vuelva a alguien del grupo que pueda actuar.";
@@ -1401,7 +1402,7 @@ export function buildSceneOutcome(params: {
         continue;
       }
       if (!result.summary && asksForHelp(question)) {
-        const fact = combatHelp(state, sessionId);
+        const fact = combatHelp(state, sessionId, result.actor);
         if (fact) combatGuidance?.push({ seat: result.actor, text: fact });
         continue;
       }
