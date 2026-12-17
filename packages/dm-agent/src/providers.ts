@@ -13,11 +13,11 @@ export class ProviderRejection extends Error {
 }
 
 async function request(
-  url: string, headers: Record<string, string>, body: object, provider: string, intercept?: RequestInterceptor,
+  url: string, headers: Record<string, string>, body: object, provider: string, intercept?: RequestInterceptor, timeoutMs = 45_000,
 ) {
   const encoded = JSON.stringify(body);
   const send = async (signal?: AbortSignal) => {
-    const timeout = AbortSignal.timeout(45_000);
+    const timeout = AbortSignal.timeout(timeoutMs);
     const response = await fetch(url, {
       method: "POST", headers: { "content-type": "application/json", ...headers },
       body: encoded, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -112,7 +112,7 @@ type ResponsesItem = { id?: string } & (
 
 export function openaiResponses(key: string, model: string, reasoningEffort?: ReasoningEffort,
   serviceTier: "default" | "priority" = "default", intercept?: RequestInterceptor, maxOutputTokens = 4096,
-  format?: { name: string; schema: object }): DmModel {
+  format?: { name: string; schema: object }, timeoutMs?: number): DmModel {
   const parameters = { service_tier: serviceTier, max_output_tokens: maxOutputTokens };
   return withActionIntentCheck({
     generate: observeGeneration("OpenAI", model, {
@@ -129,7 +129,7 @@ export function openaiResponses(key: string, model: string, reasoningEffort?: Re
           return [{ type: "function_call_output", call_id: message.call.id, output: JSON.stringify(message.result) }];
         }),
         ...(tools.length && { tools: tools.map((tool) => ({ ...tool, type: "function", strict: false })) }),
-      }, "OpenAI Responses", intercept);
+      }, "OpenAI Responses", intercept, timeoutMs);
       const output: ResponsesItem[] | undefined = data.output;
       const refused = output?.some((item) => item.type === "message" && item.content.some(({ type }) => type === "refusal"));
       if (refused || !output?.length || (data.status && data.status !== "completed")) {

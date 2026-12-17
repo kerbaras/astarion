@@ -42,7 +42,7 @@ export async function runQuality(
     },
     player: openai(key, terra, "medium", budget.intercept("player", terra)),
   };
-  const judge = openaiResponses(key, terra, "medium", "default", budget.intercept("judge", terra), 8192, qualityFormat);
+  const judge = openaiResponses(key, terra, "medium", "default", budget.intercept("judge", terra), 8192, qualityFormat, timeoutMs);
   const save = (path: string, data: unknown) => writeFileSync(path, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
   const results = [];
   let interrupted = false;
@@ -60,20 +60,16 @@ export async function runQuality(
       if (table.outcome !== "interrupted") {
         try {
           const evidence = qualityEvidence(table);
-          for (let sample = 0; sample < judges; sample++) {
-            try {
-              budget.signal = AbortSignal.timeout(timeoutMs);
-              reviews.push(await judgeQuality(judge, evidence));
-            } catch (error) {
-              issues.push(evalIssue(error, table.timings.at(-1)?.turn ?? 0, "review"));
-              budget.signal = undefined;
-              budget.check();
-            } finally {
-              budget.signal = undefined;
-            }
+          budget.signal = AbortSignal.timeout(timeoutMs);
+          const samples = await Promise.allSettled(Array.from({ length: judges }, () => judgeQuality(judge, evidence)));
+          for (const sample of samples) {
+            if (sample.status === "fulfilled") reviews.push(sample.value);
+            else issues.push(evalIssue(sample.reason, table.timings.at(-1)?.turn ?? 0, "review"));
           }
         } catch (error) {
           issues.push(evalIssue(error, table.timings.at(-1)?.turn ?? 0, "review"));
+        } finally {
+          budget.signal = undefined;
         }
       }
       save(join(runDir, "details.json"), { table, reviews, issues });
