@@ -19,7 +19,7 @@ import type { NarrationTranscript } from "./narration-context.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
-import type { Narration, PrivatePayoff } from "./scene-outcome.js";
+import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
 import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
@@ -1195,9 +1195,18 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_actor", "El personaje no puede observar desde acá.", state, sessionId) };
         }
         const feature = intent.featureId && scene.features.get(intent.featureId);
+        const knowledge = tableKnowledge(state, sessionId);
+        const safeObservation = intent.observationResult
+          && !knowledge.hiddenTerms.some((term) => mentionsTableTerm(intent.observationResult!, term))
+          && !knowledge.withheldNames.some((term) => mentionsTableTerm(intent.observationResult!, term))
+          ? intent.observationResult
+          : undefined;
+        const summary = feature && !hiddenFeature(feature)
+          ? `${hero.name} examina ${feature.name}.`
+          : safeObservation ?? `${hero.name} revisa el lugar, pero no encuentra nada nuevo ni fuera de lo visible.`;
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
-          ...(feature && { summary: `${hero.name} examina ${feature.name}.` }), spentAction: false,
+          summary, spentAction: false,
         } };
       }
 
@@ -2337,6 +2346,7 @@ export async function narrateTurnOutcome(
     delivered?: readonly string[];
     plannerFallback?: boolean;
     transcript?: NarrationTranscript;
+    onRepetition?: (event: RepetitionAudit) => void;
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
