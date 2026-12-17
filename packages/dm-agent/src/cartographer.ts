@@ -1,0 +1,368 @@
+import { locationExits } from "@astarion/engine";
+import type { CanonEvent, EntityState, Projection } from "@astarion/engine";
+import type { KitConnection, SceneCondition } from "@astarion/package-schema";
+import { z } from "zod";
+import type {
+  BrainContextRequest, ContextBundle, ContextTool, DmContextSystem, DmContextSystemFactory,
+} from "./context-system.js";
+import type { DmModel, Tool } from "./model.js";
+import { observeTool, withModelRole } from "./observability.js";
+
+
+type EntityMoved = Extract<CanonEvent, { type: "entity_moved" }>;
+
+/** One connection walked in one direction, with whether canon meets its requirements now. */
+export type MapLeg = {
+  connectionId: string;
+  kind: KitConnection["kind"];
+  fromLocationId: string;
+  toLocationId: string;
+  hours: number;
+  open: boolean;
+  /** A passage the kit hides: the party only knows it once its requirements are met in play. */
+  hidden?: true;
+  requires?: SceneCondition[];
+};
+
+export type MapRoute = { locationIds: string[]; legs: MapLeg[]; hours: number };
+
+/** Where a roaming entity stands relative to a route or to the party. */
+export type EntitySighting = {
+  entityId: string;
+  name: string;
+  locationId: string;
+  where: "here" | "on_route" | "destination" | "adjacent";
+  hidden?: true;
+  movedAtSeq?: number;
+};
+
+export type RoutePlan =
+  | { status: "here"; locationId: string; sightings: EntitySighting[] }
+  | { status: "open"; route: MapRoute; sightings: EntitySighting[] }
+  | { status: "blocked"; route: MapRoute; blockedBy: MapLeg[]; sightings: EntitySighting[] }
+  | { status: "unreachable"; fromLocationId: string; toLocationId: string };
+
+/** A change since the Game Master last looked that puts a roaming entity in the party's way. */
+export type CartographerAlert = {
+  kind: "entity_at_party" | "entity_approaching" | "crossed_paths";
+  entityId: string;
+  name: string;
+  locationId: string;
+  seq: number;
+  hidden?: true;
+};
+
+const DEFAULT_LEG_HOURS = 1;
+
+const atlasOf = (state: Projection) => state.sceneWorld?.atlas;
+
+/** The location the session's party stands in, if it has entered the map. */
+export function partyLocationId(state: Projection, sessionId: string): string | undefined {
+  const sceneId = state.sessions.get(sessionId)?.sceneId;
+  return sceneId ? atlasOf(state)?.sceneLocation.get(sceneId) : undefined;
+}
+
+function legsFrom(state: Projection, locationId: string): MapLeg[] {
+  return locationExits(state, locationId).map(({ connection, toLocationId, open }) => ({
+    connectionId: connection.id, kind: connection.kind, fromLocationId: locationId, toLocationId,
+    hours: connection.travelHours ?? DEFAULT_LEG_HOURS, open,
+    ...(connection.hidden && { hidden: true as const }),
+    ...(connection.requires?.length && { requires: connection.requires }),
+  }));
+}
+
+/** Fastest route by travel hours (fewest legs on ties); `openOnly` skips connections whose requirements fail. */
+export function findRoute(
+  state: Projection, fromLocationId: string, toLocationId: string, { openOnly }: { openOnly: boolean },
+): MapRoute | undefined {
+  const atlas = atlasOf(state);
+  if (!atlas?.locations.has(fromLocationId) || !atlas.locations.has(toLocationId)) return undefined;
+  const best = new Map<string, { hours: number; legs: MapLeg[] }>([[fromLocationId, { hours: 0, legs: [] }]]);
+  const done = new Set<string>();
+  for (;;) {
+    let current: string | undefined;
+    for (const [id, entry] of best) {
+      if (done.has(id)) continue;
+      const lead = current === undefined ? undefined : best.get(current)!;
+      if (!lead || entry.hours < lead.hours || (entry.hours === lead.hours && entry.legs.length < lead.legs.length)) current = id;
+    }
+    if (current === undefined) return undefined;
+    const { hours, legs } = best.get(current)!;
+    if (current === toLocationId) {
+      return { locationIds: [fromLocationId, ...legs.map(({ toLocationId: id }) => id)], legs, hours };
+    }
+    done.add(current);
+    for (const leg of legsFrom(state, current)) {
+      if ((openOnly && !leg.open) || done.has(leg.toLocationId)) continue;
+      const known = best.get(leg.toLocationId);
+      const next = { hours: hours + leg.hours, legs: [...legs, leg] };
+      if (!known || next.hours < known.hours || (next.hours === known.hours && next.legs.length < known.legs.length)) {
+        best.set(leg.toLocationId, next);
+      }
+    }
+  }
+}
+
+function sighting(entity: EntityState, where: EntitySighting["where"], locationId: string): EntitySighting {
+  return {
+    entityId: entity.definition.id, name: entity.definition.name, locationId, where,
+    ...(entity.definition.hidden && { hidden: true as const }),
+    ...(entity.movedBy && { movedAtSeq: entity.movedBy.seq }),
+  };
+}
+
+const neighbours = (state: Projection, locationId: string) => new Set(legsFrom(state, locationId).map(({ toLocationId }) => toLocationId));
+
+/** Roaming entities standing on a route (start, stops, destination) or one connection away from any of its locations. */
+export function routeSightings(state: Projection, locationIds: readonly string[]): EntitySighting[] {
+  const atlas = atlasOf(state);
+  if (!atlas || !locationIds.length) return [];
+  const [start] = locationIds;
+  const destination = locationIds.at(-1)!;
+  const onRoute = new Set(locationIds);
+  const near = new Set(locationIds.flatMap((id) => [...neighbours(state, id)]).filter((id) => !onRoute.has(id)));
+  return [...atlas.entities.values()].flatMap((entity) => {
+    const { locationId } = entity;
+    if (locationId === start) return [sighting(entity, "here", locationId)];
+    if (locationId === destination) return [sighting(entity, "destination", locationId)];
+    if (onRoute.has(locationId)) return [sighting(entity, "on_route", locationId)];
+    return near.has(locationId) ? [sighting(entity, "adjacent", locationId)] : [];
+  });
+}
+
+/**
+ * The route a party at `fromLocationId` would take to `toLocationId`: the fastest open one, or else the fastest
+ * route with the legs whose requirements still fail, and every roaming entity it would meet or pass near.
+ */
+export function planRoute(state: Projection, fromLocationId: string, toLocationId: string): RoutePlan {
+  if (fromLocationId === toLocationId) {
+    return { status: "here", locationId: fromLocationId, sightings: routeSightings(state, [fromLocationId]) };
+  }
+  const open = findRoute(state, fromLocationId, toLocationId, { openOnly: true });
+  if (open) return { status: "open", route: open, sightings: routeSightings(state, open.locationIds) };
+  const any = findRoute(state, fromLocationId, toLocationId, { openOnly: false });
+  if (!any) return { status: "unreachable", fromLocationId, toLocationId };
+  return {
+    status: "blocked", route: any, blockedBy: any.legs.filter(({ open: legOpen }) => !legOpen),
+    sightings: routeSightings(state, any.locationIds),
+  };
+}
+
+/** The route behind a scene exit the party could take, from its scene's location to the destination scene's location. */
+export function planSceneRoute(state: Projection, sessionId: string, routeId: string): RoutePlan | { error: string } {
+  const world = state.sceneWorld;
+  const route = world?.topology.routes.find(({ id }) => id === routeId);
+  if (!world || !route) return { error: `Ruta desconocida: ${routeId}` };
+  const from = partyLocationId(state, sessionId);
+  const to = world.atlas.sceneLocation.get(route.to);
+  if (!from || !to) return { error: `La ruta ${routeId} no une locaciones del mapa.` };
+  if (world.atlas.sceneLocation.get(route.from) !== from) return { error: `La ruta ${routeId} no sale de la locación del grupo.` };
+  return planRoute(state, from, to);
+}
+
+/** Brain-only map: where the party and every roaming entity stand, the exits from here, and every place's current scene. */
+export function mapOverview(state: Projection, sessionId: string) {
+  const atlas = atlasOf(state);
+  if (!atlas) return { error: "Esta partida no tiene mapa." };
+  const here = partyLocationId(state, sessionId);
+  const leftBehind = [...state.sessions.get(sessionId)?.leftBehind ?? []].flatMap(([heroId, sceneId]) => {
+    const locationId = atlas.sceneLocation.get(sceneId);
+    return locationId ? [{ heroId, locationId }] : [];
+  });
+  return {
+    party: { ...(here && { locationId: here }), ...(leftBehind.length && { leftBehind }) },
+    exits: here ? legsFrom(state, here) : [],
+    entities: [...atlas.entities.values()].map((entity) => {
+      const route = here ? findRoute(state, here, entity.locationId, { openOnly: false }) : undefined;
+      return {
+        ...sighting(entity, entity.locationId === here ? "here" : "adjacent", entity.locationId),
+        ...(route && { hoursAway: route.hours, legsAway: route.legs.length }),
+      };
+    }).map(({ where, ...entity }) => entity),
+    locations: [...atlas.locations.values()].map(({ definition, currentSceneId }) => ({
+      id: definition.id, name: definition.name, regionId: definition.regionId, currentSceneId,
+    })),
+  };
+}
+
+const isEntityMove = (event: CanonEvent): event is EntityMoved => event.type === "entity_moved";
+
+/**
+ * What changed after `sinceSeq` that puts a roaming entity in the party's way: an entity now standing where the
+ * party is (it arrived, or the party walked in), one that moved next to the party, or one that took the same
+ * connection the opposite way as the party, passing it on the road. With no `sinceSeq` every current one is new.
+ */
+export function cartographerAlerts(
+  state: Projection, events: readonly CanonEvent[], sessionId: string, sinceSeq?: number,
+): CartographerAlert[] {
+  const atlas = atlasOf(state);
+  const here = partyLocationId(state, sessionId);
+  if (!atlas || !here || !atlas.entities.size) return [];
+  const recent = sinceSeq === undefined ? [] : events.filter(({ seq }) => seq > sinceSeq);
+  const partyArrivedAt = state.sceneWorld!.visits.get(sessionId)?.at(-1)?.entered.seq ?? 0;
+  const fresh = (seq: number) => sinceSeq === undefined || seq > sinceSeq;
+  const near = neighbours(state, here);
+  const alerts: CartographerAlert[] = [];
+  const raise = (kind: CartographerAlert["kind"], entity: EntityState, seq: number) => alerts.push({
+    kind, entityId: entity.definition.id, name: entity.definition.name, locationId: entity.locationId, seq,
+    ...(entity.definition.hidden && { hidden: true as const }),
+  });
+
+  const partyLegs = recent.flatMap((event) => {
+    if (event.type !== "scene_traveled" || event.sessionId !== sessionId) return [];
+    const route = state.sceneWorld!.topology.routes.find(({ id }) => id === event.payload.routeId);
+    const from = atlas.sceneLocation.get(event.payload.sceneId);
+    const to = route && atlas.sceneLocation.get(route.to);
+    return from && to && from !== to ? [{ from, to, seq: event.seq }] : [];
+  });
+  const moves = recent.filter(isEntityMove);
+
+  for (const entity of atlas.entities.values()) {
+    const movedAt = entity.movedBy?.seq ?? 0;
+    const crossing = moves.find(({ payload }) => payload.entityId === entity.definition.id
+      && partyLegs.some(({ from, to }) => payload.fromLocationId === to && payload.toLocationId === from));
+    if (entity.locationId === here && (fresh(movedAt) || fresh(partyArrivedAt))) {
+      raise("entity_at_party", entity, Math.max(movedAt, partyArrivedAt));
+    } else if (crossing) {
+      raise("crossed_paths", entity, crossing.seq);
+    } else if (near.has(entity.locationId) && fresh(movedAt) && movedAt > 0) {
+      raise("entity_approaching", entity, movedAt);
+    }
+  }
+  return alerts.sort((a, b) => a.seq - b.seq);
+}
+
+const ALERT_TEXT: Record<CartographerAlert["kind"], (alert: CartographerAlert) => string> = {
+  entity_at_party: ({ name, locationId }) => `${name} está en ${locationId}, donde está el grupo.`,
+  entity_approaching: ({ name, locationId }) => `${name} se movió a ${locationId}, a un tramo del grupo.`,
+  crossed_paths: ({ name, locationId }) => `${name} se cruzó con el grupo en el camino y ahora está en ${locationId}.`,
+};
+
+export function alertText(alert: CartographerAlert): string {
+  return `${ALERT_TEXT[alert.kind](alert)}${alert.hidden ? " (la mesa no sabe que existe)" : ""}`;
+}
+
+const jsonSchema = (schema: z.ZodType) => {
+  const { $schema: _dialect, ...parameters } = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
+  return parameters;
+};
+
+const routeArgs = z.strictObject({
+  toLocationId: z.string().min(1).optional().describe("Locación de destino."),
+  routeId: z.string().min(1).optional().describe("O una salida de reachableExits que el grupo quiere tomar."),
+}).refine(({ toLocationId, routeId }) => Boolean(toLocationId) !== Boolean(routeId), "Indicá toLocationId o routeId, no ambos.");
+const askArgs = z.strictObject({
+  question: z.string().trim().min(1).max(300).describe("La pregunta sobre el mapa, en tus palabras."),
+});
+const answerSchema = z.strictObject({
+  answer: z.string().trim().min(1).max(600).describe("Respuesta breve para el Game Master, solo con hechos del mapa recibido."),
+  locationIds: z.array(z.string()).max(8).describe("ids de las locaciones que la respuesta menciona."),
+  entityIds: z.array(z.string()).max(8).describe("ids de las entidades que la respuesta menciona."),
+});
+
+const ANSWER_TOOL: Tool = {
+  name: "submit_map_answer",
+  description: "Entregá la respuesta del Cartographer al Game Master.",
+  parameters: jsonSchema(answerSchema),
+};
+
+export const CARTOGRAPHER_SYSTEM = `Sos el Cartographer de una mesa de rol: conocés el mapa, sus pasajes ocultos y dónde está cada criatura que se mueve por él. Respondés al Game Master, nunca a los jugadores.
+- Usá solo los hechos del mapa que recibís (rutas, horas, tramos cerrados y sus requisitos, entidades y avistamientos). No inventes lugares, pasajes ni posiciones.
+- Decí primero lo que cambia la decisión del Game Master: si la ruta está cerrada y qué falta, si cruza o termina donde hay una entidad, cuánto tarda.
+- Marcá como secreto todo pasaje hidden o entidad hidden: el Game Master no debe nombrarlos ante la mesa hasta que la ficción los revele.
+- Dos o tres frases, en castellano rioplatense. Listá en locationIds y entityIds los ids que mencionás.`;
+
+export const CARTOGRAPHER_ADDENDUM = `Cartographer: conoce el mapa completo, los pasajes ocultos y dónde está cada entidad errante; es solo para vos, nunca para la mesa.
+- map_overview: dónde está el grupo, las salidas desde acá (open, hidden, requires) y a cuántas horas está cada entidad.
+- map_route: antes de proponer un travel, consultá la ruta a una locación o por una routeId: si está abierta, qué tramo falta y qué entidades encontraría o pasaría cerca. Si cruza una entidad, decidí vos cómo reacciona el mundo.
+- ask_cartographer: preguntas libres sobre el mapa; responde con hechos, no narra.
+Un pasaje o una entidad hidden no se nombra ante la mesa hasta que la ficción lo revele.`;
+
+/** The Cartographer's Brain tools for one planning request: deterministic graph queries plus a model that phrases answers. */
+export function cartographerTools(model: Pick<DmModel, "generate">, request: Pick<BrainContextRequest, "state" | "sessionId" | "turn">): ContextTool[] {
+  const { state, sessionId } = request;
+  const traced = (name: string, args: unknown, run: () => Promise<object> | object) =>
+    withModelRole("cartographer", () => observeTool({ id: `cartographer-${name}-${request.turn}`, name: `cartographer.${name}`, args }, run));
+  return [
+    {
+      tool: { name: "map_overview", description: "Dónde está el grupo, sus salidas, cada entidad errante y la escena actual de cada locación.", parameters: { type: "object", additionalProperties: false, properties: {} } },
+      execute: (args) => traced("overview", args, () => mapOverview(state, sessionId)),
+    },
+    {
+      tool: { name: "map_route", description: "Valida una ruta del grupo y avisa qué entidades cruza o pasa cerca.", parameters: jsonSchema(routeArgs) },
+      execute: (args) => traced("route", args, () => {
+        const parsed = routeArgs.safeParse(args);
+        if (!parsed.success) return { error: z.prettifyError(parsed.error) };
+        const { toLocationId, routeId } = parsed.data;
+        if (routeId) return planSceneRoute(state, sessionId, routeId);
+        const from = partyLocationId(state, sessionId);
+        if (!from) return { error: "El grupo todavía no está en el mapa." };
+        if (!state.sceneWorld?.atlas.locations.has(toLocationId!)) return { error: `Locación desconocida: ${toLocationId}` };
+        return planRoute(state, from, toLocationId!);
+      }),
+    },
+    {
+      tool: { name: "ask_cartographer", description: "Pregunta libre al Cartographer sobre el mapa; responde con hechos para vos.", parameters: jsonSchema(askArgs) },
+      execute: (args) => traced("ask", args, async () => {
+        const parsed = askArgs.safeParse(args);
+        if (!parsed.success) return { error: z.prettifyError(parsed.error) };
+        const overview = mapOverview(state, sessionId);
+        if ("error" in overview) return overview;
+        const from = overview.party.locationId;
+        const routes = from ? overview.locations.filter(({ id }) => id !== from).map(({ id }) => ({ to: id, ...planRoute(state, from, id) })) : [];
+        const brief = { question: parsed.data.question, map: overview, routes };
+        const reply = await model.generate(CARTOGRAPHER_SYSTEM, [{ role: "user", text: JSON.stringify(brief) }], [ANSWER_TOOL]);
+        const call = reply.calls?.find(({ name }) => name === ANSWER_TOOL.name);
+        const answer = answerSchema.safeParse(call?.args);
+        if (!answer.success) return { error: "El Cartographer no entregó una respuesta." };
+        const knownLocations = new Set(overview.locations.map(({ id }) => id));
+        const knownEntities = new Set(overview.entities.map(({ entityId }) => entityId));
+        const unknown = [
+          ...answer.data.locationIds.filter((id) => !knownLocations.has(id)),
+          ...answer.data.entityIds.filter((id) => !knownEntities.has(id)),
+        ];
+        if (unknown.length) return { error: `El Cartographer citó ids que no están en el mapa: ${unknown.join(", ")}` };
+        return answer.data;
+      }),
+    },
+  ];
+}
+
+/**
+ * Adds the Cartographer to any context system's Brain bundle: map tools, and alerts for roaming entities that
+ * reached the party, moved next to it or crossed its path since the Brain's previous turn. The narrator never sees it.
+ */
+export function withCartographer(createBase: DmContextSystemFactory): DmContextSystemFactory {
+  return (init) => {
+    const base = createBase(init);
+    let seen: { turn: number; sinceSeq: number | undefined; seq: number } | undefined;
+    const system: DmContextSystem = {
+      id: `${base.id}+cartographer`,
+      async buildBrainContext(request): Promise<ContextBundle> {
+        const bundle = await base.buildBrainContext(request);
+        if (!request.state.sceneWorld) return bundle;
+        const sinceSeq = seen?.turn === request.turn ? seen.sinceSeq : seen?.seq;
+        seen = { turn: request.turn, sinceSeq, seq: request.state.seq };
+        const alerts = withModelRole("cartographer", () => observeTool(
+          { id: `cartographer-alerts-${request.turn}`, name: "cartographer.alerts", args: { sinceSeq: sinceSeq ?? null } },
+          () => cartographerAlerts(request.state, request.events, request.sessionId, sinceSeq),
+        ));
+        const alertLines = alerts.length
+          ? `\nAlertas del Cartographer desde tu último turno:\n${alerts.map((alert) => `- ${alertText(alert)}`).join("\n")}`
+          : "";
+        return {
+          ...bundle,
+          systemAddendum: [bundle.systemAddendum, `${CARTOGRAPHER_ADDENDUM}${alertLines}`].filter(Boolean).join("\n\n"),
+          tools: [...bundle.tools ?? [], ...cartographerTools(init.model, request)],
+          maxToolRounds: Math.max(bundle.maxToolRounds ?? 0, 3),
+        };
+      },
+      buildNarratorContext: (request) => base.buildNarratorContext(request),
+      ...(base.chimeInCues && { chimeInCues: (request) => base.chimeInCues!(request) }),
+      ...(base.onTurnEnd && { onTurnEnd: (request) => base.onTurnEnd!(request) }),
+      ...(base.exportState && { exportState: () => base.exportState!() }),
+      ...(base.close && { close: () => base.close!() }),
+    };
+    return system;
+  };
+}
