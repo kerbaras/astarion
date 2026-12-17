@@ -211,7 +211,7 @@ export type IntentRejection = {
   message: string;
   alternatives: string[];
   obstacle?: string;
-  waitingFor?: string[];
+  routeId?: string;
   vetoIds?: string[];
 };
 

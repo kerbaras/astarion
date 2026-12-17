@@ -770,7 +770,7 @@ function partyDeparture(
       eventSeqs: [],
       rejection: {
         code: "party_stayed", message: "El grupo se queda acá.", alternatives: [],
-        vetoIds, waitingFor: vetoIds.filter((actor) => !priorVetoes.has(actor)),
+        routeId: route.id, vetoIds,
       },
       spentAction: false,
     };

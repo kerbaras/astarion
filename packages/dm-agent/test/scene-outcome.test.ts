@@ -2238,6 +2238,42 @@ test("a stay veto asks only its speaker once, survives a restart, and can be wit
   assert.doesNotMatch(table.outcomes[2].invitation?.question ?? "", /¿Van con/u);
 });
 
+test("a stay veto gets its first named prompt when a blocked route opens", async (t) => {
+  const stay = "Me quedo acá.";
+  const go = "Voy por el pestillo.";
+  const ask = "Ilse, ¿dónde está el pestillo?";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    declarations: inputs.filter(({ text }) => text === stay)
+      .map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
+    intents: inputs.flatMap(({ seat, text }) => text === go
+      ? [{ id: "go", kind: "travel", actor: seat, span: text, routeId: "search" }]
+      : text === stay ? [{ id: "stay", kind: "stay", actor: seat, span: text }]
+        : [{ id: "ask", kind: "talk", actor: seat, span: text, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" }]),
+  }), 2);
+  const mara = table.join("Mara");
+  const noa = table.join("Noa");
+  table.action(mara, "blocked", go);
+  table.action(noa, "stay", stay);
+  await table.until(({ turn }) => turn === 2);
+  const namedPrompt = /Noa, ¿Te quedás o vas con el grupo\?/iu;
+  assert.doesNotMatch(table.state().narration.map(({ text }) => text).join("\n"), namedPrompt);
+
+  table.action(mara, "open", ask);
+  table.ready(noa, "wait-for-open");
+  await table.until(({ turn }) => turn === 3);
+  table.action(mara, "retry", go);
+  table.ready(noa, "wait-for-retry");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "yard");
+  assert.match(table.state().narration.filter(({ turn }) => turn === 3).map(({ text }) => text).join("\n"), namedPrompt);
+
+  table.action(mara, "retry-again", go);
+  table.ready(noa, "wait-again");
+  await table.until(({ turn }) => turn === 5);
+  assert.equal(table.state().sceneId, "yard");
+  assert.doesNotMatch(table.state().narration.filter(({ turn }) => turn === 4).map(({ text }) => text).join("\n"), namedPrompt);
+});
+
 test("two stay vetoes can be withdrawn on separate beats", async (t) => {
   const table = hostedBeats(t, ({ inputs }) => ({
     declarations: inputs.filter(({ text }) => text === "Me quedo acá.")

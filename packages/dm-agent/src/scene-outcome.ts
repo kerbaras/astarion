@@ -46,6 +46,7 @@ export type SceneOutcome = {
   callbacks: Pick<OutcomeBeat, "ref" | "fact" | "settled">[];
   invitation: { question: string; choices: string[]; addressedTo?: string; destination?: string } | null;
   invitationKey?: string;
+  stayPromptKeys?: string[];
   guidanceKeys?: string[];
   invitationGuidance?: { choice: string; key: string }[];
 };
@@ -1125,8 +1126,8 @@ export function buildSceneOutcome(params: {
     .find((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
       event?.type === "exploration_turn_completed" && Boolean(event.payload.invitedId))
     ?.payload.invitedId;
-  const departure = departureInvitation(execution, state, nameOf);
-  const baseInvitation = ending || execution.pendingRoll ? null : departure
+  const departure = departureInvitation(execution, state, nameOf, sceneVisit, deliveredKeys);
+  const baseInvitation = ending || execution.pendingRoll ? null : departure?.invitation
     ?? (execution.plan.clarification ? null : invitationFor(state, sessionId, blocked,
       execution.plan.inputs.some(({ text }) => asksForHelp(text)), knowledge));
   const sceneChecks = scene ? state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [] : [];
@@ -1141,7 +1142,7 @@ export function buildSceneOutcome(params: {
     transitions?.some(({ from }) => from === state))
     ? `invitation:${JSON.stringify([sceneVisit, baseInvitation.question, baseInvitation.choices])}`
     : undefined;
-  const addressedTo = departure ? departure.addressedTo : (invitedId && nameOf(invitedId));
+  const addressedTo = departure ? departure.invitation.addressedTo : (invitedId && nameOf(invitedId));
   const invitation = !baseInvitation ? null : invitationKey && deliveredKeys.has(invitationKey)
     ? addressedTo ? { question: "¿Qué hacés ahora?", choices: [], addressedTo }
       : { question: openQuestion, choices: [] }
@@ -1163,6 +1164,7 @@ export function buildSceneOutcome(params: {
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
     invitation,
     ...(invitationKey && { invitationKey }),
+    ...(invitation && departure?.stayPromptKeys && { stayPromptKeys: departure.stayPromptKeys }),
     ...(guidance.size && { guidanceKeys: [...guidance.keys()] }),
     ...(invitationGuidance.length && { invitationGuidance }),
   }, knowledge);
@@ -1196,12 +1198,18 @@ function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText
   };
 }
 
-function departureInvitation(execution: PlanExecutionResult, state: Projection, nameOf: (id: string) => string): NonNullable<SceneOutcome["invitation"]> | undefined {
-  const veto = execution.results.find(({ rejection }) => rejection?.code === "party_stayed")?.rejection;
-  if (veto?.waitingFor?.length) {
-    const addressedTo = listed(veto.waitingFor.map(nameOf));
-    const question = veto.waitingFor.length > 1 ? "¿Se quedan o van con el grupo?" : "¿Te quedás o vas con el grupo?";
-    return { question, addressedTo, choices: [] };
+function departureInvitation(execution: PlanExecutionResult, state: Projection, nameOf: (id: string) => string,
+  sceneVisit: number, delivered: ReadonlySet<string>,
+): { invitation: NonNullable<SceneOutcome["invitation"]>; stayPromptKeys?: string[] } | undefined {
+  for (const { rejection } of execution.results) {
+    if (rejection?.code !== "party_stayed" || !rejection.routeId) continue;
+    const pending = (rejection.vetoIds ?? []).map((actor) => ({
+      actor, key: `stay-prompt:${JSON.stringify([sceneVisit, rejection.routeId, actor])}`,
+    })).filter(({ key }) => !delivered.has(key));
+    if (!pending.length) continue;
+    const addressedTo = listed(pending.map(({ actor }) => nameOf(actor)));
+    const question = pending.length > 1 ? "¿Se quedan o van con el grupo?" : "¿Te quedás o vas con el grupo?";
+    return { invitation: { question, addressedTo, choices: [] }, stayPromptKeys: pending.map(({ key }) => key) };
   }
   const held = execution.results.find(({ rejection }) => rejection?.code === "party_split");
   const travel = held && execution.plan.intents.find(({ id }) => id === held.intentId);
@@ -1209,7 +1217,7 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
   if (!held?.rejection || !destination) return undefined;
   const name = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
   const question = `¿Por dónde van hacia ${name}?`;
-  return { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] };
+  return { invitation: { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] } };
 }
 
 /** Names not disclosed to the table in this session. */
@@ -1217,11 +1225,15 @@ export function withheldNames(state: Projection, sessionId: string): string[] {
   return tableKnowledge(state, sessionId).withheldNames;
 }
 
+function invitationPrompt(invitation: NonNullable<SceneOutcome["invitation"]>): string {
+  return [invitation.addressedTo, invitation.question].filter(Boolean).join(", ");
+}
+
 /** Deterministic narration when no valid draft is available. */
 export function renderSceneOutcome(outcome: SceneOutcome): string {
   const motif = outcome.motifs[0];
   const invitation = outcome.invitation;
-  const prompt = invitation && [invitation.addressedTo, invitation.question].filter(Boolean).join(", ");
+  const prompt = invitation && invitationPrompt(invitation);
   return [
     motif && sentence(motif.text),
     ...outcome.beats.map(({ fact, frame, alternatives }) => [
@@ -1233,6 +1245,7 @@ export function renderSceneOutcome(outcome: SceneOutcome): string {
 
 export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
   return [...outcome.motifs.slice(0, 1).map(({ id }) => id), ...(outcome.guidanceKeys ?? []),
+    ...(outcome.stayPromptKeys ?? []),
     ...(outcome.invitation && outcome.invitationKey ? [outcome.invitationKey] : []),
     ...(outcome.invitationGuidance ?? []).map(({ key }) => key)];
 }
@@ -1483,11 +1496,12 @@ export async function narrateSceneOutcome(
       if (!problems.length) {
         const draft = narrationSchema.parse(raw);
         const spoken = (choice: string) => Boolean(draft.invitation && mentionsChoice(draft.invitation, choice));
-        const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.guidanceKeys ?? []),
+        const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.guidanceKeys ?? []), ...(outcome.stayPromptKeys ?? []),
           outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken) ? outcome.invitationKey : undefined,
           ...(outcome.invitationGuidance ?? []).filter(({ choice }) => spoken(choice)).map(({ key }) => key)]
           .filter((id) => id !== undefined);
-        return { text: assemble(draft), motifIds, fallback: false };
+        const invitation = outcome.stayPromptKeys?.length && outcome.invitation ? invitationPrompt(outcome.invitation) : draft.invitation;
+        return { text: assemble({ ...draft, invitation }), motifIds, fallback: false };
       }
       const draftText = [reply.text, ...problems].join(" ");
       const unsafe = [...withheld, ...hidden].some((term) => mentionsTableTerm(draftText, term))
