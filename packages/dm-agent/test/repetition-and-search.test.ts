@@ -619,7 +619,7 @@ test("planTurn falls back to the valid pre-critique plan when retry drafts fail 
   assert.equal(plan.intents[0].id, "search_door");
 });
 
-function setupBreach(t: TestContext, options?: { gatedByCheck?: boolean }) {
+function setupBreach(t: TestContext, options?: { gatedByCheck?: boolean; breachZone?: "cuerpo_a_cuerpo" | "cerca" | "lejos" }) {
   const pkg = templeKit();
   const courtyard = pkg.kit.topologies[0].scenes[0];
   courtyard.features.push(
@@ -628,6 +628,7 @@ function setupBreach(t: TestContext, options?: { gatedByCheck?: boolean }) {
       name: "Brecha del muro",
       initialState: "open",
       states: ["open", "sealed"],
+      ...(options?.breachZone && { zone: options.breachZone }),
       transitions: [
         { id: "seal_breach", from: "open", to: "sealed", action: "Sellar la brecha del muro" },
       ],
@@ -921,4 +922,88 @@ test("critiqueTurnPlan still flags a real repeat when the feature change runs af
     onCritique: (c) => unrelatedCritiques.push(c),
   });
   assert.equal(unrelatedCritiques[0]?.kind, "repeated_npc_reply", "unrelated feature change must not suppress repeat detection");
+});
+
+test("critiqueTurnPlan still flags a repeat when an earlier interact is out of range, unless preceded by move_local into reach", async (t) => {
+  const { store, ctx } = setupBreach(t, { breachZone: "lejos" });
+  executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "bea", text: "¿Qué hacemos con la brecha?" }],
+    intents: [{
+      id: "ask_open",
+      kind: "talk",
+      actor: "bea",
+      span: "¿Qué hacemos con la brecha?",
+      npcId: "dazlyn",
+      dialogueKind: "known",
+      answerId: "brecha",
+    }],
+  }, store, ctx, { manualRolls: false });
+
+  // Ana starts in zone "cerca", breach is in "lejos": interact without moving will be rejected out_of_range.
+  const sealSpan = "Sello la brecha del muro.";
+  const askSpan = "¿Qué hacemos con la brecha?";
+  const outOfRangeCritiques: PlanCritique[] = [];
+  await planTurn({
+    async generate() {
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [
+              { id: "seal_far", kind: "interact", actor: "ana", span: sealSpan, featureId: "breach", transitionId: "seal_breach" },
+              { id: "ask_same", kind: "talk", actor: "bea", span: askSpan, npcId: "dazlyn", dialogueKind: "known", answerId: "brecha" },
+            ],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: sealSpan }, { seat: "bea", text: askSpan }],
+    onCritique: (c) => outOfRangeCritiques.push(c),
+  });
+  assert.equal(outOfRangeCritiques[0]?.kind, "repeated_npc_reply", "out-of-range interact must not mask a repeated reply");
+
+  // With move_local into "lejos" first, interact succeeds and the afterFeature reply is fresh.
+  const moveAndSealSpan = "Me acerco a la brecha y sello la brecha del muro.";
+  const inRangeCritiques: PlanCritique[] = [];
+  let inRangeAttempts = 0;
+  await planTurn({
+    async generate() {
+      inRangeAttempts += 1;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [
+              { id: "move_to_breach", kind: "move_local", actor: "ana", span: "Me acerco a la brecha", targetId: "breach" },
+              { id: "seal_near", kind: "interact", actor: "ana", span: "sello la brecha del muro", featureId: "breach", transitionId: "seal_breach" },
+              { id: "ask_fresh", kind: "talk", actor: "bea", span: askSpan, npcId: "dazlyn", dialogueKind: "known", answerId: "brecha" },
+            ],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: moveAndSealSpan }, { seat: "bea", text: askSpan }],
+    onCritique: (c) => inRangeCritiques.push(c),
+  });
+  assert.equal(inRangeAttempts, 1, "move_local into reach followed by interact must allow the fresh afterFeature reply");
+  assert.deepEqual(inRangeCritiques, []);
 });

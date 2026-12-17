@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
-import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+type Zone = CharacterSheet["zone"];
 import { idSchema } from "@astarion/package-schema";
 import type { StakesCheckDefinition } from "@astarion/package-schema";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
-import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -1798,7 +1799,48 @@ function advanceProjectedFeatures(
   scene: NonNullable<ReturnType<typeof projectScene>>,
   checks: readonly StakesCheckDefinition[],
   featureStates: Map<string, Set<string>>,
+  positions: Map<string, Set<Zone>>,
+  reachAssists: Map<string, Set<string>>,
+  inCombat: boolean,
 ) {
+  const canReach = (actorId: string, feature: NonNullable<ReturnType<typeof scene.features.get>>) =>
+    feature.zone === undefined || hiddenFeature(feature)
+    || reachAssists.get(actorId)?.has(feature.id) === true
+    || positions.get(actorId)?.has(feature.zone) === true;
+
+  if (intent.kind === "move_local") {
+    const current = positions.get(intent.actor);
+    if (!current) return;
+    const action = intent.moveAction ?? "step";
+    const approachedFeature = !inCombat && intent.targetId && action === "step"
+      ? scene.features.get(intent.targetId)
+      : undefined;
+    const targetZone = approachedFeature?.zone !== undefined && !hiddenFeature(approachedFeature)
+      ? approachedFeature.zone
+      : action === "engage"
+        ? "cuerpo_a_cuerpo"
+        : intent.zone;
+    if (!targetZone) return;
+    const next = new Set<Zone>();
+    for (const zone of current) {
+      const diff = ZONE_ORDER[targetZone] - ZONE_ORDER[zone];
+      const stepped = approachedFeature
+        ? ZONES[ZONE_ORDER[zone] + Math.sign(diff)]
+        : Math.abs(diff) <= 1 ? targetZone : zone;
+      if (intent.fallbackFor) next.add(zone);
+      next.add(stepped);
+    }
+    positions.set(intent.actor, next);
+    return;
+  }
+
+  if (intent.kind === "improvise" && intent.reachFeatureId && intent.targetId) {
+    const target = reachAssists.get(intent.targetId) ?? new Set<string>();
+    target.add(intent.reachFeatureId);
+    reachAssists.set(intent.targetId, target);
+    return;
+  }
+
   const featureId = intent.kind === "interact"
     ? intent.featureId
     : intent.kind === "stunt" && intent.stuntSource?.kind === "feature"
@@ -1807,7 +1849,7 @@ function advanceProjectedFeatures(
   if (featureId) {
     const feature = scene.features.get(featureId);
     const current = featureStates.get(featureId);
-    if (!feature || !current) return;
+    if (!feature || !current || !canReach(intent.actor, feature)) return;
     const transitionId = intent.kind === "stunt"
       ? intent.stuntSource?.transitionId ?? intent.transitionId
       : intent.transitionId;
@@ -1836,6 +1878,10 @@ function advanceProjectedFeatures(
           && entry.skill === (intent.dialogueKind === "threat" ? "intimidar" : "persuadir"))
       : undefined;
   if (!check) return;
+  if (check.requiresReach && check.target.type === "feature") {
+    const targetFeature = scene.features.get(check.target.featureId);
+    if (targetFeature && !canReach(intent.actor, targetFeature)) return;
+  }
 
   for (const branch of [check.success, check.natural20, check.failure, check.natural1]) {
     const branchStates = new Map([...featureStates].map(([id, states]) => [id, new Set(states)]));
@@ -1863,10 +1909,18 @@ function critiqueTurnPlan(
 ): { key: string; kind: PlanCritique["kind"]; intentId: string; detail: string; nudge: string } | undefined {
   const scene = projectScene(state, sessionId);
   if (!scene) return undefined;
-  const partyIds = [...projectCharacterSheets(state).keys()];
+  const sheets = projectCharacterSheets(state);
+  const partyIds = [...sheets.keys()];
+  const inCombat = Boolean(state.sessions.get(sessionId)?.combat);
   const sceneChecks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
   const featureStates = new Map(
     [...scene.features.entries()].map(([id, feature]) => [id, new Set([feature.state])]),
+  );
+  const positions = new Map<string, Set<Zone>>(
+    [...sheets.entries()].map(([id, sheet]) => [id, new Set([scene.positions.get(id) ?? sheet.zone])]),
+  );
+  const reachAssists = new Map<string, Set<string>>(
+    [...scene.reachAssists.entries()].map(([heroId, assist]) => [heroId, new Set([assist.featureId])]),
   );
 
   for (const intent of departureLast(intents)) {
@@ -1906,18 +1960,18 @@ function critiqueTurnPlan(
             }
           }
           if (failed || !resolved.length) {
-            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates);
+            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat);
             continue;
           }
           candidates = resolved;
         }
         const targetKey = critiqueResponseKey(response);
-        if (!state.sessions.get(sessionId)?.combat && response.kind === "known" && candidates?.length) {
+        if (!inCombat && response.kind === "known" && candidates?.length) {
           const priorHandoff = npc.utterances.find((entry) => entry.narrativeHandoff?.answerId === response.answerId
             && recipients.every((id) => entry.recipients.includes(id)));
           if (!priorHandoff && candidates.some(({ state: candidateState, line }) =>
             authoredHandoff(candidateState, sessionId, scene.id, line, intent.span))) {
-            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates);
+            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat);
             continue;
           }
         }
@@ -1941,7 +1995,7 @@ function critiqueTurnPlan(
         }
       }
     }
-    advanceProjectedFeatures(intent, scene, sceneChecks, featureStates);
+    advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat);
   }
   return undefined;
 }
