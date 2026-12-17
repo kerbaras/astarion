@@ -30,7 +30,7 @@ export const qualityFormat = {
       ask: string, status: { type: "string", enum: ["answered", "partial", "missed"] }, responseRefs: strings,
     }) }),
     repetitions: rows({ ...finding, earlierRef: string }),
-    contradictions: rows({ ...finding, basis: string }),
+    contradictions: rows({ ...finding, basis: obj({ refs: strings, canonSeqs: { type: "array", items: { type: "integer" } } }) }),
     leaks: rows({ ...finding, hiddenId: string }),
     unsolicitedHints: rows(finding),
   }),
@@ -41,7 +41,7 @@ export type QualityJudgment = {
   scores: Record<typeof metrics[number], { score: number; refs: string[]; reason: string }>;
   coverage: { playerRef: string; asks: { ask: string; status: "answered" | "partial" | "missed"; responseRefs: string[] }[] }[];
   repetitions: (Finding & { earlierRef: string })[];
-  contradictions: (Finding & { basis: string })[];
+  contradictions: (Finding & { basis: { refs: string[]; canonSeqs: number[] } })[];
   leaks: (Finding & { hiddenId: string })[];
   unsolicitedHints: Finding[];
 };
@@ -114,6 +114,16 @@ export function validateQuality(value: QualityJudgment, evidence: ReturnType<typ
   for (const { dmRef, earlierRef } of value.repetitions) {
     if (index(earlierRef) > index(dmRef) || lines.get(earlierRef)?.kind !== "dm") throw new Error("Invalid repetition evidence");
   }
+  const canonSeqs = new Set(evidence.canon.map(({ seq }) => seq));
+  for (const { dmRef, basis } of value.contradictions) {
+    const line = lines.get(dmRef)!;
+    if (!basis || !Array.isArray(basis.refs) || !Array.isArray(basis.canonSeqs)
+      || !(basis.refs.length || basis.canonSeqs.length)
+      || basis.refs.some((ref) => !lines.has(ref) || lines.get(ref)!.i >= line.i)
+      || basis.canonSeqs.some((seq) => !canonSeqs.has(seq) || seq > line.seq)) {
+      throw new Error("Invalid contradiction basis: cite an earlier transcript line, canon committed by the DM line, or both");
+    }
+  }
   for (const { hiddenId } of value.leaks) if (!hidden.has(hiddenId)) throw new Error("Invalid hidden information reference");
   return value;
 }
@@ -132,7 +142,9 @@ use an empty asks list only if it needs none. Use only later references for resp
 clear next step toward resolution can count; generic acknowledgment doesn't. For missed asks give no responseRefs.
 List each distinct occurrence once in its relevant finding list and cite DM line IDs (not player/system lines).
 For repetitions cite the earlier DM line, or the same DM line if it repeats itself internally. Never cite a player,
-table or roll line for repetition. For contradictions cite a canon seq or earlier transcript ref in basis.
+table or roll line for repetition. For contradictions, basis.refs must contain earlier transcript IDs and
+basis.canonSeqs must contain integer canon sequence numbers committed by the cited DM line. Use at least one
+such citation; leave the other list empty if unused. Put explanations in detail, not in the citation lists.
 For leaks cite a supplied hiddenId. If there are no findings, use empty lists. Every score needs transcript refs
 and a short reason. Don't grade the simulated players. A gentle reorientation is allowed only if the transcript
 shows BOTH that the players are stuck and that they are frustrated; never excuse a solution reveal as reorientation.

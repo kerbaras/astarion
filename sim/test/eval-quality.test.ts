@@ -68,3 +68,25 @@ test("quality summary separates judge noise from play variance and counts unsoli
   assert.equal(summary.hints.mean, 0.25);
   assert.equal(summarizeQuality([[judgment(5)]]).humanDm.playSd, null);
 });
+
+test("contradictions need an earlier transcript line or already committed canon", () => {
+  const evidence = { openingScene: "test", hiddenInfo: [],
+    canon: [{ seq: 2, type: "rule_resolved", payload: {} }, { seq: 3, type: "rule_resolved", payload: {} }],
+    transcript: [
+      { ref: "L1", kind: "dm" as const, turn: 1, seq: 1, speaker: "DM", text: "La puerta está cerrada." },
+      { ref: "L2", kind: "dm" as const, turn: 1, seq: 2, speaker: "DM", text: "La puerta siempre estuvo abierta." },
+      { ref: "L3", kind: "dm" as const, turn: 2, seq: 3, speaker: "DM", text: "La puerta se abre." },
+    ],
+  } as Parameters<typeof validateQuality>[1];
+  const value = { ...judgment(3), coverage: [] };
+  for (const basis of [{ refs: ["L1"], canonSeqs: [] }, { refs: [], canonSeqs: [2] }]) {
+    assert.doesNotThrow(() => validateQuality({ ...value, contradictions: [{ dmRef: "L2", detail: "Door state", basis }] }, evidence));
+  }
+  for (const basis of [undefined, { refs: [], canonSeqs: [] }, { refs: ["L9"], canonSeqs: [] },
+    { refs: [], canonSeqs: [99] }, { refs: ["L2"], canonSeqs: [] }, { refs: ["L3"], canonSeqs: [] },
+    { refs: [], canonSeqs: [3] }]) {
+    assert.throws(() => validateQuality({
+      ...value, contradictions: [{ dmRef: "L2", detail: "Door state", basis: basis! }],
+    }, evidence), /Invalid contradiction basis/u);
+  }
+});
