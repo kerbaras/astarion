@@ -65,7 +65,8 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const queryDraft = useComposerDraft(draftKey && `${draftKey}:query`);
   const [focusDraft, setFocusDraft] = useState(0);
   const [composing, setComposing] = useState(false);
-  const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string; commandDraft?: string } | null>(null);
+  const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string } | null>(null);
+  const rollCommandDraft = useRef<{ rollId: string; text: string } | null>(null);
   const [viewing, setViewing] = useState<Handout | null>(null);
   const [toast, setToast] = useState<Handout | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
@@ -291,9 +292,10 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           reportFailure={!hosted}
           onSend={async (text) => {
             const command = !query && hostedRoll ? rollCommand(text) : null;
-            if (command) {
+            if (command && hostedRoll) {
               hostedInput.clearReceipt();
-              setDice({ initialAnswer: command.answer, commandDraft: draft.text });
+              rollCommandDraft.current = { rollId: hostedRoll.rollId, text: draft.text };
+              setDice({ initialAnswer: command.answer });
               return;
             }
             if (!hosted) await send({ kind: "action", playerId: seat.id, text });
@@ -333,8 +335,12 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           autoRoll={Boolean(dice.autoRoll)} initialAnswer={dice.initialAnswer} sending={hostedInput.sending}
           error={hostedInput.receipt?.kind === "rejected" && !hostedInput.receipt.pendingRoll ? receiptText : null}
           onSubmit={async (answer) => {
+            const commandDraft = rollCommandDraft.current;
             const accepted = await hostedInput.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer });
-            if (accepted && dice.commandDraft !== undefined) actionDraft.clearSent(dice.commandDraft);
+            if (accepted && commandDraft?.rollId === hostedRoll.rollId) {
+              actionDraft.clearSent(commandDraft.text);
+              rollCommandDraft.current = null;
+            }
             return accepted;
           }} onClose={() => setDice(null)} />
       )}
