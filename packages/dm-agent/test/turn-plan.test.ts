@@ -205,6 +205,228 @@ function setupStore(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   return { store, ctx };
 }
 
+test("both seats and both halves of a question receive a public disposition", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { id: "msg-ana", seat: "ana", text: "Estoy hablando y no me están escuchando." },
+    { id: "msg-bea", seat: "bea", text: "¿Qué hace el sereno? ¿Por qué vino Ana?" },
+  ];
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: inputs.map(({ id }) => id),
+        intents: [{ id: "yard", kind: "scene_question", actor: "bea", span: "¿Qué hace el sereno?", targetId: "guard",
+          questionOutcome: { status: "visible", description: "El sereno vigila la entrada." } }],
+        dispositions: [
+          { input: 0, span: inputs[0].text, status: "acknowledged", reason: "Ana, te escucho. Vamos por partes." },
+          { input: 1, span: "¿Por qué vino Ana?", status: "held", reason: "Bea, solo Ana puede decir por qué vino." },
+        ],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  const execution = executeTurnPlan(plan, store, ctx);
+  const outcome = buildSceneOutcome({ events: store.read(), state: replay(store.read()),
+    sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(renderSceneOutcome(outcome), /Ana, te escucho/);
+  assert.match(renderSceneOutcome(outcome), /vigila la entrada/);
+  assert.match(renderSceneOutcome(outcome), /solo Ana puede decir por qué vino/);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Estoy hablando y no me están escuchando|¿Por qué vino Ana\?/);
+  const draft = { ambience: null, callback: null, invitation: outcome.invitation?.question,
+    segments: outcome.beats.map(({ fact }) => ({ kind: "narration", text: fact })) };
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[outcome.beats.findIndex(({ fact }) => fact.includes("te escucho"))].text = "Sigue lloviendo.";
+  assert.ok(checkNarration(outcome, draft).some((problem) => problem.includes("falta el resultado confirmado")));
+});
+
+test("an uncited clause requires planner repair, without answering messages left in the inbox", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { id: "now", seat: "ana", text: "Bueno, miro al sereno. ¿Por qué vino Bea?" },
+    { id: "later", seat: "bea", text: "Ya les voy a contar." },
+  ];
+  const observed = "Bueno, miro al sereno.";
+  const questioned = "¿Por qué vino Bea?";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      attempts++;
+      if (attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[0\] «¿Por qué vino Bea\?»/u);
+        assert.doesNotMatch(repair.text, /«Bueno|Ya les voy a contar/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: ["now"],
+        intents: [{ id: "look", kind: "observe", actor: "ana", span: observed,
+          observationResult: "El centinela sigue en la entrada." }],
+        declarations: [{ kind: "observe", actor: "ana", span: observed }],
+        ...(attempts === 2 && { dispositions: [
+          { input: 0, span: questioned, status: "held", reason: "Bea puede contarte por qué vino cuando quiera." },
+        ] }),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.deepEqual(plan.dispositions?.map(({ seat, span, status }) => [seat, span, status]), [
+    ["ana", "¿Por qué vino Bea?", "held"],
+  ]);
+  assert.equal(attempts, 2);
+});
+
+test("an uncovered short command before a question requires planner repair", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const command = "Huyo";
+  const question = "¿qué dado tiro?";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[0\] «Huyo,»/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "die", kind: "query", actor: "ana", span: question, question }],
+        ...(attempts === 2 && { dispositions: [
+          { input: 0, span: command, status: "held", reason: "Primero decime por dónde querés salir." },
+        ] }),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: `${command}, ${question}` }] });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.dispositions?.map(({ span }) => span), [command]);
+});
+
+test("only after exhausting planner repair does an uncovered clause get a natural hold", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ seat: "ana", text: "¿Por qué vino Bea?" }, { seat: "bea", text: "Examino la puerta trabada." }];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "look", kind: "observe", actor: "bea", span: inputs[1].text, featureId: "door" }],
+        declarations: [{ kind: "observe", actor: "bea", span: inputs[1].text }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.dispositions?.map(({ seat, span, status }) => [seat, span, status]), [
+    ["ana", inputs[0].text, "held"],
+  ]);
+  const execution = executeTurnPlan(plan, store, ctx);
+  const outcome = buildSceneOutcome({ events: store.read(), state: replay(store.read()), sessionId: ctx.sessionId, execution, delivered: [] });
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /Bea examina la puerta trabada\./);
+  assert.match(narration, /Ana.*¿Lo retomamos\?/);
+  assert.ok(!narration.includes(inputs[0].text));
+});
+
+test("exhausted repairs keep the partial draft with the most covered input", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { seat: "ana", text: "Examino la puerta trabada." },
+    { seat: "bea", text: "Miro el farol." },
+    { seat: "bea", text: "¿Por qué vino Ana?" },
+  ];
+  const observations = inputs.slice(0, 2).map(({ seat, text }, i) => ({
+    id: `look${i}`, kind: "observe", actor: seat, span: text, featureId: i === 0 ? "door" : "lantern",
+  }));
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const intents = ++attempts === 2 ? observations : observations.slice(0, 1);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents,
+        declarations: intents.map(({ kind, actor, span }) => ({ kind, actor, span })),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.intents.map(({ id }) => id), ["look0", "look1"]);
+  assert.deepEqual(plan.dispositions?.map(({ span, status }) => [span, status]), [[inputs[2].text, "held"]]);
+});
+
+test("exhausted repairs prefer executing an action to holding the same words", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const action = "Examino la puerta trabada.";
+  const question = "¿Por qué vino Ana?";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const execute = ++attempts === 2;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: execute ? {
+        intents: [{ id: "look", kind: "observe", actor: "ana", span: action, featureId: "door" }],
+        declarations: [{ kind: "observe", actor: "ana", span: action }],
+      } : {
+        intents: [], dispositions: [
+          { input: 0, span: action, status: "held", reason: "Primero hay que acercarse a la puerta." },
+        ],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: action }, { seat: "bea", text: question }] });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.intents.map(({ id }) => id), ["look"]);
+  assert.deepEqual(plan.dispositions?.map(({ span, status }) => [span, status]), [[question, "held"]]);
+});
+
+test("exhausted repairs prefer total coverage over intent coverage and favor the later draft on a tie", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { seat: "ana", text: "Examino la puerta trabada." },
+    { seat: "bea", text: "Miro alrededor." },
+    { seat: "bea", text: "¿Por qué vino Ana?" },
+  ];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const first = ++attempts === 1;
+      const { seat: actor, text: span } = inputs[first ? 0 : 1];
+      const declaration = { kind: "observe", actor, span };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ ...declaration, id: `look${attempts}` }],
+        declarations: [declaration],
+        ...(first ? {} : { dispositions: [
+          { input: 0, span: inputs[0].text, status: "held", reason: "Primero hay que acercarse a la puerta." },
+        ] }),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.intents.map(({ id }) => id), ["look3"]);
+  assert.deepEqual(plan.dispositions?.map(({ span, status }) => [span, status]), [
+    [inputs[0].text, "held"], [inputs[2].text, "held"],
+  ]);
+});
+
+test("a targetless search gets a result without disclosing hidden contents", (t) => {
+  const { store, ctx } = setupStore(t);
+  const inputs = [{ seat: "ana", text: "Busco un pasadizo oculto." }, { seat: "bea", text: "Me quedo acá." }];
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq, inputs,
+    intents: [
+      { id: "search", kind: "observe", actor: "ana", span: inputs[0].text },
+      { id: "stay", kind: "stay", actor: "bea", span: inputs[1].text },
+    ],
+  }, store, ctx);
+  const events = store.read();
+  assert.deepEqual(execution.committedSeqs, []);
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /Ana .*no distingue nada nuevo a simple vista/);
+  assert.match(narration, /Bea dice que quiere quedarse/);
+  assert.doesNotMatch(narration, /pestillo oculto/);
+});
+
 test("a beat cannot consume authored transitions as observation or unrelated dialogue", async (t) => {
   const kit = sluiceKit();
   kit.kit.topologies[0].scenes[0].features.push({
@@ -296,6 +518,8 @@ for (const staleGuard of [false, true]) {
         ];
         return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
           decision: "advance", consumedInputIds: inputs.map(({ id }) => id), intents,
+          ...(attempts > 1 && { dispositions: [{ input: 0, span: inputs[0].text, status: "acknowledged",
+            reason: staleGuard ? "El intento de curar tiene prioridad sobre la guardia." : "El sereno oye la advertencia sobre Mara." }] }),
         } }] };
       },
     }, { runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events, inputs });
@@ -430,7 +654,10 @@ for (const [cue, text, intents] of [
     const plan = await planTurn({
       async generate(_system, messages) {
         assert.equal(messages.length, 1);
-        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, dispositions: [{
+          input: 0, span: intents.length ? text.slice(intents[0].span.length).replace(/^\. /u, "") : text,
+          status: "acknowledged", reason: "Entendido, queda retirada esa declaración.",
+        }] } }] };
       },
     }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
     assert.deepEqual(plan.intents, intents);
@@ -464,6 +691,234 @@ test("a valid target clarification covers the named skill, not another declarati
   }), /ana declaró.*curacion_mayor/u);
 });
 
+test("a numbered clarification choice leaves a new question for planner repair", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Le pregunto qué está pasando.";
+  const selected = { id: "ask", kind: "talk" as const, actor: "ana", span: originalText, npcId: "guard", dialogueKind: "agenda" as const };
+  const question = "¿Por qué vino Bea?";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[0\] «¿Por qué vino Bea\?»/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [selected],
+        ...(attempts === 2 && { dispositions: [
+          { input: 0, span: question, status: "held", reason: "Bea puede contarte por qué vino." },
+        ] }),
+      } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: `Opción 1. ${question}` }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le preguntás?", readings: ["Al sereno", "A la herbolaria"],
+      plannedSpans: [], optionIntents: [selected, { ...selected, id: "other", npcId: "herbalist" }] },
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.intents, [selected]);
+  assert.deepEqual(plan.dispositions?.map(({ span }) => span), [question]);
+});
+
+test("a displayed clarification label repairs a draft that resolves the wrong option", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Le pregunto cómo abrir la reja.";
+  const other = { id: "first", kind: "talk" as const, actor: "ana", span: originalText, npcId: "guard", dialogueKind: "agenda" as const };
+  const selected = { id: "second", kind: "talk" as const, actor: "ana", span: originalText,
+    npcId: "herbalist", dialogueKind: "answer" as const, clueId: "latch" };
+  const label = "A herbolaria";
+  let attempts = 0;
+  let plannerContext: unknown;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const first = messages[0];
+      assert.ok(first.role === "user");
+      plannerContext = JSON.parse(first.text).inputs[0].clarification.options;
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[0\].*A herbolaria/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [attempts === 1 ? { ...other, id: selected.id } : { ...selected, id: "ask" }],
+      } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: label }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le preguntás?", readings: ["Al Sereno", "A Ilse"],
+      displayedReadings: ["Al centinela", label], plannedSpans: [], optionIntents: [other, selected] },
+  });
+  assert.deepEqual(plan.intents, [{ ...selected, id: "ask" }]);
+  assert.equal(attempts, 2);
+  assert.deepEqual(plannerContext, [
+    { label: "Al Sereno", displayedLabel: "Al centinela", intent: other },
+    { label: "A Ilse", displayedLabel: label, intent: selected },
+  ]);
+  assert.deepEqual(plan.dispositions, []);
+});
+
+test("a numeric clarification reply answers the saved NPC question with its original span", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Le pregunto qué está pasando.";
+  const selected = { id: "option1", kind: "talk" as const, actor: "ana", span: originalText,
+    npcId: "herbalist", dialogueKind: "answer" as const, clueId: "latch" };
+  const answer = { ...selected, id: "ask", questionOutcome: { status: "answered" as const } };
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [answer] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "1" }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le preguntás?", readings: ["A la herbolaria", "Al sereno"],
+      plannedSpans: [], optionIntents: [selected, { id: "option2", kind: "talk", actor: "ana", span: originalText,
+        npcId: "guard", dialogueKind: "agenda" }] },
+  });
+  assert.deepEqual(plan.intents, [answer]);
+  assert.deepEqual(plan.dispositions, []);
+  assert.equal(attempts, 1);
+});
+
+test("a numeric clarification reply can repeat an independent action from the original input", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inspection = "Examino la puerta trabada.";
+  const question = "Le pregunto qué está pasando.";
+  const selected = { id: "ask", kind: "talk" as const, actor: "ana", span: question,
+    npcId: "guard", dialogueKind: "agenda" as const };
+  const observe = { kind: "observe" as const, actor: "ana", span: inspection };
+  const intents = [selected, { ...observe, id: "look", featureId: "door" }];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, declarations: [observe] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: `1. ${inspection}` }],
+    clarification: { seat: "ana", originalText: `${question} ${inspection}`,
+      question: "¿A quién le preguntás?", readings: ["Al sereno", "A la herbolaria"],
+      plannedSpans: [inspection], optionIntents: [selected, { ...selected, id: "other", npcId: "herbalist" }] },
+  });
+  assert.deepEqual(plan.intents, intents);
+  assert.deepEqual(plan.dispositions, []);
+  assert.equal(attempts, 1);
+});
+
+test("a numbered clarification and a new social question to the same NPC both get answers", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "¿Cómo te va hoy?";
+  const followUp = "¿Cómo está tu familia?";
+  const selected = { id: "option", kind: "talk" as const, actor: "ana", span: originalText,
+    npcId: "guard", dialogueKind: "banter" as const };
+  const intents = [
+    { ...selected, id: "first", span: "1", questionOutcome: { status: "social", reply: "Me va bien, gracias." } },
+    { ...selected, id: "second", span: followUp, questionOutcome: { status: "social", reply: "Prefiero no hablar de mi familia." } },
+  ];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: `1. ${followUp}` }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le preguntás?", readings: ["Al sereno", "A la herbolaria"],
+      plannedSpans: [], optionIntents: [selected, { ...selected, id: "other", npcId: "herbalist" }] },
+  });
+  assert.deepEqual(plan.intents, [{ ...intents[0], span: originalText }, intents[1]]);
+  assert.deepEqual(plan.dispositions, []);
+  assert.equal(attempts, 1);
+});
+
+const savedOptionCases: {
+  name: string;
+  action: Omit<TurnPlanIntent, "id" | "actor">;
+  declarations?: { kind: "observe" | "guard"; actor: string; span: string }[];
+  otherInput?: TurnPlan["inputs"][number];
+  otherIntent?: TurnPlanIntent;
+}[] = [
+  { name: "an inspection", action: { kind: "observe", span: "Examino la puerta.", featureId: "door" },
+    declarations: [{ kind: "observe", actor: "ana", span: "Examino la puerta." }] },
+  { name: "a guard stance", action: { kind: "support", span: "Me quedo de guardia.", supportAction: "guard" },
+    declarations: [{ kind: "guard", actor: "ana", span: "Me quedo de guardia." }] },
+  { name: "a move with a gesture", action: { kind: "move_local", span: "Me acerco al sereno y levanto el escudo.",
+    targetId: "guard", gestureSpan: "levanto el escudo" } },
+  { name: "an independent feature interaction", action: { kind: "interact", span: "Enciendo el farol.", featureId: "lantern", transitionId: "light" },
+    otherInput: { seat: "bea", text: "Enciendo el farol." },
+    otherIntent: { id: "light", actor: "bea", kind: "interact", span: "Enciendo el farol.", featureId: "lantern", transitionId: "light" } },
+];
+for (const { name, action, declarations, otherInput, otherIntent } of savedOptionCases) {
+  test(`a numbered clarification can resolve ${name} with the original span`, async (t) => {
+    const { store, ctx } = setupStore(t);
+    const events = store.read();
+    const selected = { id: "selected", actor: "ana", ...action };
+    const intents = otherIntent ? [selected, otherIntent] : [selected];
+    const inputs = [{ seat: "ana", text: "1" }, ...(otherInput ? [otherInput] : [])];
+    const plan = await planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, declarations } }] };
+      },
+    }, {
+      runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events, inputs,
+      clarification: { seat: "ana", originalText: action.span, question: "¿Qué querés hacer primero?",
+        readings: ["La primera acción", "La segunda acción"], plannedSpans: [], optionIntents: [
+          selected,
+          { id: "other", actor: "ana", kind: "defend", span: action.span },
+        ] },
+    });
+    assert.deepEqual(plan.intents, intents);
+  });
+}
+
+test("an observation critique can revise a selected option without dropping the other seat's disposition", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const selected = { id: "search", kind: "observe" as const, actor: "ana", span: "Busco una entrada disimulada." };
+  const other = "¿Por qué Ana se quedó acá?";
+  const reason = "Ana te puede contar por qué se quedó.";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /ni trae observationResult/u);
+      }
+      if (attempts === 3) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[1\] «¿Por qué Ana se quedó acá\?»/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ ...selected, ...(attempts > 1 && { observationResult: "Ana no ve otra entrada desde el patio." }) }],
+        declarations: [{ kind: "observe", actor: "ana", span: selected.span }],
+        ...(attempts !== 2 && { dispositions: [{ input: 1, span: other, status: "held", reason }] }),
+      } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "1" }, { seat: "bea", text: other }],
+    clarification: { seat: "ana", originalText: selected.span, question: "¿Qué buscás?",
+      readings: ["Una entrada", "Un farol"], plannedSpans: [],
+      optionIntents: [selected, { ...selected, id: "other", featureId: "lantern" }] },
+  });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.intents, [{ ...selected, observationResult: "Ana no ve otra entrada desde el patio." }]);
+  assert.deepEqual(plan.dispositions, [{ seat: "bea", span: other, status: "held", reason }]);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -490,6 +945,8 @@ test("the Brain sees the ordered stream and returns a beat decision with known m
       return { calls: [{ id: "advance", name: "submit_turn_plan", args: {
         decision: "advance", intents: [],
         consumedInputIds: ++attempts === 1 ? ["not-received"] : ["m1", "m3"],
+        dispositions: attempts === 1 ? [] : [{ input: 0, span: inputs[0].text, status: "held",
+          reason: "Para entrar, primero hace falta elegir cómo acercarse." }],
         clarification: { seat: "ana", question: "¿A qué te acercás?", options: [
           { label: "A la puerta", intent: { id: "door", actor: "ana", kind: "move_local", span: "Por esa puerta.", targetId: "door" } },
           { label: "Al farol", intent: { id: "lantern", actor: "ana", kind: "move_local", span: "Por esa puerta.", targetId: "lantern" } },
@@ -933,6 +1390,7 @@ test("an inspection beside the party cannot be spent on guard duty", async (t) =
       return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: {
         declarations: [{ actor: "ana", span, kind: "observe" }],
         intents: attempts++ === 0 ? [{ id: "guard", actor: "ana", span: text, kind: "support", supportAction: "guard" }] : [observation],
+        dispositions: [{ input: 0, span: "Me quedo junto al grupo y", status: "acknowledged", reason: "Ana no se separa del grupo." }],
       } }] };
     },
   }, { runId: "run_1", turn: 1, sessionId: ctx.sessionId,
@@ -1289,6 +1747,13 @@ test("each asker gets their own rules line once, and an unmatched question adds 
     state: replay(store.read(), d20Ruleset), events: store.read(), sessionId: ctx.sessionId, execution: unanswered,
   });
   assert.equal(scene.text, "El agua de la esclusa golpea las piedras mientras la mesa decide.");
+  const covered = await narrateTurnOutcome(narrator, {
+    state: replay(store.read(), d20Ruleset), events: store.read(), sessionId: ctx.sessionId,
+    execution: { ...unanswered, plan: { ...unmatched, dispositions: [] } },
+  });
+  assert.deepEqual(covered.privateQueries, [
+    { seat: "ana", text: "No encontré una respuesta para esa consulta. ¿Podés hacerla más específica?" },
+  ]);
 });
 
 test("authorized fallback runs only on matching typed rejection and is not_chosen when primary succeeds", (t) => {
@@ -1346,6 +1811,15 @@ test("authorized fallback runs only on matching typed rejection and is not_chose
   const scene = projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)!;
   assert.equal(scene.id, "yard");
   assert.equal(scene.clues.get("latch")?.discoveries.length, 1);
+  const events = store.read();
+  const [primary, alternative] = planPrimarySucceeds.intents;
+  const [input] = planPrimarySucceeds.inputs;
+  const plan = { ...planPrimarySucceeds, dispositions: [], intents: [primary, { ...alternative, span: "si no responde, entro" }] };
+  assert.ok(input.text.includes(plan.intents[1].span));
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId,
+    execution: { ...exec2, plan }, delivered: [] });
+  assert.match(renderSceneOutcome(outcome), /Alternativa no usada: la acción principal ya se ejecutó/);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /si no responde, entro/);
 });
 
 test("an unaffordable Inspiración spend is rejected before dice and leaves the check available", (t) => {
@@ -1827,8 +2301,8 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
               name: "submit_turn_plan",
               args: {
                 intents: [
-                  { id: "h1", kind: "help", actor: "hero_2", span: "ayudo", checkId: "force_door", helpedPlayerId: "hero_1", participation: "Sostengo la hoja" },
-                  { id: "c1", kind: "check", actor: "hero_1", span: "fuerzo", checkId: "force_door", dependsOn: ["h1"] },
+                  { id: "h1", kind: "help", actor: "hero_2", span: "ayudo a Ana", checkId: "force_door", helpedPlayerId: "hero_1", participation: "Sostengo la hoja" },
+                  { id: "c1", kind: "check", actor: "hero_1", span: "fuerzo la puerta", checkId: "force_door", dependsOn: ["h1"] },
                 ],
               },
             }],
@@ -1842,7 +2316,7 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
               name: "submit_turn_plan",
               args: {
                 intents: [
-                  { id: "d1", kind: "talk", actor: "hero_1", span: "pregunto al Sereno", npcId: "guard", dialogueKind: "answer", clueId: "latch" },
+                  { id: "d1", kind: "talk", actor: "hero_1", span: "le pregunto al Sereno por el pestillo", npcId: "guard", dialogueKind: "answer", clueId: "latch" },
                   { id: "t0", kind: "travel", actor: "hero_1", span: "y entramos", routeId: "enter_travel", dependsOn: ["d1"] },
                   { id: "t1", kind: "travel", actor: "hero_2", span: "entramos usando el pestillo", routeId: "enter_travel", dependsOn: ["d1"] },
                 ],
@@ -1857,7 +2331,7 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
             name: "submit_turn_plan",
             args: {
               intents: [
-                { id: "t2", kind: "travel", actor: "hero_1", span: "caminamos hacia la salida", routeId: "walk" },
+                { id: "t2", kind: "travel", actor: "hero_1", span: "caminamos hacia la salida del dique", routeId: "walk" },
               ],
             },
           }],

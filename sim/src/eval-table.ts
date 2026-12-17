@@ -1,5 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
+import type { DmContextSystemOption } from "@astarion/dm-agent/context";
 import type { DmModel } from "@astarion/dm-agent";
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
@@ -47,7 +48,7 @@ export function evalIssue(error: unknown, turn: number, phase: Issue["phase"]): 
 export async function playTable(
   models: { dm: DmModel; player: DmModel }, budget: EvalBudget, options: {
     path: string; seed: number; turns: number; personas: Persona[]; timeoutMs: number; runtime?: 1 | 2; now?: () => number;
-    kitCampaign?: CampaignPackageV2;
+    kitCampaign?: CampaignPackageV2; contextSystem?: DmContextSystemOption;
   },
 ) {
   const now = options.now ?? (() => performance.now());
@@ -98,7 +99,7 @@ export async function playTable(
         firstRecaps.set(entry.turn, now());
       }
     }, { seed: options.seed, runtime, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false,
-      kitCampaign: options.kitCampaign });
+      kitCampaign: options.kitCampaign }, { contextSystem: options.contextSystem });
     for (const [i, persona] of options.personas.entries()) {
       const { name, job, gender } = players[i];
       seats.push({ name, persona, ...game.join(name, job, gender) });

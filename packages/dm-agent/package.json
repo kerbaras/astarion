@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./dist/src/index.js",
+    "./context": "./dist/src/context-system.js",
     "./kit": "./dist/src/kit.js",
     "./multiplayer": "./dist/src/multiplayer.js",
     "./pricing": "./dist/src/pricing.js",

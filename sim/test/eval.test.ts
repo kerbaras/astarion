@@ -165,11 +165,15 @@ test("the party retreat recap and subsequent exploration leave the combat segmen
   models.player.generate = async () => ({ text: "Ataco a Mireya o, si estamos peleando, huyo por el sendero." });
   models.dm.generate = async (_system, [message]) => {
     assert.equal(message.role, "user");
-    const { inputs: [{ seat: actor, text: span }], combat } = JSON.parse(message.text);
+    const { inputs, combat } = JSON.parse(message.text) as { inputs: { seat: string; text: string }[]; combat: { active: boolean } };
+    const [{ seat: actor, text: span }] = inputs;
     const intents = combat.active ? [{ id: "flee", kind: "flee", actor, span, exitId: "bajar_al_umbral" }]
       : attacked ? [] : [{ id: "attack", kind: "attack", actor, span, targetId: "vigia" }];
     attacked = true;
-    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    const dispositions = inputs.flatMap(({ text }, input) => input === 0 && intents.length ? [] : [
+      { input, span: text, status: "acknowledged", reason: "La declaración queda registrada sin otra maniobra." },
+    ]);
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, dispositions } }] };
   };
   const table = await playTable(models, new EvalBudget(1), {
     ...options(t), seed: 43, turns: 4, personas: ["cautious", "social"], timeoutMs: 5000,
