@@ -1690,8 +1690,8 @@ export async function planTurn(
         problem = clarificationProblem;
       } else {
         if (!uncovered.length || (plan.decision === "wait" && !params.mustAdvance && params.inputs.every(({ id }) => id !== undefined))) return plan;
-        if (!partial || intentWords > partial.intentWords
-          || (intentWords === partial.intentWords && coveredWords >= partial.coveredWords)) {
+        if (!partial || coveredWords > partial.coveredWords
+          || (coveredWords === partial.coveredWords && intentWords >= partial.intentWords)) {
           partial = { plan, uncovered, intentWords, coveredWords };
         }
         problem = `Quedaron fragmentos de mensajes consumidos sin respuesta: ${uncovered.map(({ input, span }) =>

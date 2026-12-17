@@ -377,6 +377,36 @@ test("exhausted repairs prefer executing an action to holding the same words", a
   assert.deepEqual(plan.dispositions?.map(({ span, status }) => [span, status]), [[question, "held"]]);
 });
 
+test("exhausted repairs prefer total coverage over intent coverage and favor the later draft on a tie", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { seat: "ana", text: "Examino la puerta trabada." },
+    { seat: "bea", text: "Miro alrededor." },
+    { seat: "bea", text: "¿Por qué vino Ana?" },
+  ];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const first = ++attempts === 1;
+      const { seat: actor, text: span } = inputs[first ? 0 : 1];
+      const declaration = { kind: "observe", actor, span };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ ...declaration, id: `look${attempts}` }],
+        declarations: [declaration],
+        ...(first ? {} : { dispositions: [
+          { input: 0, span: inputs[0].text, status: "held", reason: "Primero hay que acercarse a la puerta." },
+        ] }),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.intents.map(({ id }) => id), ["look3"]);
+  assert.deepEqual(plan.dispositions?.map(({ span, status }) => [span, status]), [
+    [inputs[0].text, "held"], [inputs[2].text, "held"],
+  ]);
+});
+
 test("a targetless search gets a result without disclosing hidden contents", (t) => {
   const { store, ctx } = setupStore(t);
   const inputs = [{ seat: "ana", text: "Busco un pasadizo oculto." }, { seat: "bea", text: "Me quedo acá." }];
