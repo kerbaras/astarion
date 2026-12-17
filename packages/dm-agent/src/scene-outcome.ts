@@ -703,14 +703,16 @@ function combatHelp(state: Projection, sessionId: string, asker: string): string
 
 const STEER_AFTER_IDLE_TURNS = 2;
 
-/** Exploration turns where someone acted since the party arrived here or last made canon progress in this scene. */
+/** Exploration turns where someone acted without canon progress, counted since arrival like the engine Director's stall counter. */
 function idleTurns(events: readonly CanonEvent[], state: Projection, sessionId: string, sceneVisit: number) {
   const scene = projectScene(state, sessionId);
   const world = scene && state.sceneWorld?.scenes.get(scene.id);
   if (!world) return 0;
-  const since = Math.max(sceneVisit, world.progressSeq, world.sessionProgress.get(sessionId) ?? 0);
-  return events.filter((event) => event.sessionId === sessionId && event.seq > since
-    && event.type === "exploration_turn_completed" && event.payload.actedIds.length > 0).length;
+  const progress = Math.max(world.progressSeq, world.sessionProgress.get(sessionId) ?? 0);
+  const turns = events.flatMap((event) => event.sessionId === sessionId && event.type === "exploration_turn_completed"
+    && event.seq > Math.max(sceneVisit, progress) ? [event.payload] : []);
+  // The first turn completed after progress is the turn that made it.
+  return turns.slice(progress > sceneVisit ? 1 : 0).filter(({ actedIds }) => actedIds.length > 0).length;
 }
 
 /** What a stuck, frustrated table should notice again: the open exit of a resolved scene, an unsolved feature, a present NPC, an exit. */

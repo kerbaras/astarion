@@ -6601,21 +6601,22 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
 
 test("a frustrated table that keeps getting nowhere is steered in the fiction, never handed a hint", (t) => {
   const { store, ctx } = setup(t);
-  const stuck = (turn: number) => store.record({ type: "complete_exploration_turn", sceneId: "yard", turn,
+  const completeTurn = (turn: number) => store.record({ type: "complete_exploration_turn", sceneId: "yard", turn,
     seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [] }, ctx);
-  const vent = (turn: number, frustrated: boolean) => {
-    const intents: TurnPlanIntent[] = [{ id: `q${turn}`, kind: "scene_question", actor: "ana", span: "No sé qué hacer, estamos trabados" }];
-    const execution = executeTurnPlan({ ...plan(store, turn, intents), ...(frustrated && { frustrated }) }, store, ctx, { manualRolls: false });
+  // Like the hosted game: the turn's actions commit, the Director closes the turn, then the outcome is narrated.
+  const turn = (n: number, intent: TurnPlanIntent, frustrated = false) => {
+    const execution = executeTurnPlan({ ...plan(store, n, [intent]), ...(frustrated && { frustrated }) }, store, ctx, { manualRolls: false });
+    completeTurn(n);
     const events = store.read();
     return buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
   };
+  const vent = (n: number, frustrated = true) =>
+    turn(n, { id: `q${n}`, kind: "scene_question", actor: "ana", span: "No sé qué hacer, estamos trabados" }, frustrated);
   const steers = (outcome: ReturnType<typeof vent>) => outcome.beats.filter(({ steer }) => steer);
 
-  assert.deepEqual(steers(vent(1, true)), [], "frustration before the table has been stuck steers nothing");
-  stuck(1);
-  stuck(2);
-  assert.deepEqual(steers(vent(3, false)), [], "being stuck without frustration steers nothing");
-  const steered = vent(4, true);
+  assert.deepEqual(steers(vent(1)), [], "one turn without progress is not being stuck yet");
+  assert.deepEqual(steers(vent(2, false)), [], "being stuck without frustration steers nothing");
+  const steered = vent(3);
   const [beat] = steers(steered);
   assert.equal(beat?.steer, "Farol del patio");
   assert.equal(beat?.fact, "La atención vuelve a Farol del patio.");
@@ -6623,6 +6624,8 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
   assert.doesNotMatch(renderSceneOutcome(steered), /Ahora pueden|Por ejemplo|Encender|Para seguir/u);
   assert.deepEqual(checkNarration(steered, goodDraft(steered)), []);
 
-  play(store, ctx, 5, [{ id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }]);
-  assert.deepEqual(steers(vent(6, true)), [], "progress resets the count");
+  const lit = turn(4, { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }, true);
+  assert.deepEqual(steers(lit), [], "the turn that makes progress is not idle");
+  assert.deepEqual(steers(vent(5)), [], "progress resets the count: one idle turn after it is not enough");
+  assert.equal(steers(vent(6)).length, 1, "two idle turns after progress steer again");
 });
