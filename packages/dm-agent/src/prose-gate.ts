@@ -58,9 +58,10 @@ export function readGroupSpeech(raw: unknown, questionIds: readonly string[], pu
 }
 
 export async function reviewProse(model: NonNullable<DmModel["proseGate"]>, draft: string,
-  evidence: { facts: unknown; sealedReplies: readonly { text: string }[]; committedAttacks: unknown; authoredNames?: readonly string[] }, attempt: number,
+  evidence: { facts: unknown; sealedReplies: readonly { text: string; renderedText?: string }[];
+    committedAttacks: unknown; authoredNames?: readonly string[] }, attempt: number,
   publicText: (text: string) => boolean): Promise<ProseReview> {
-  const narration = evidence.sealedReplies.reduce((text, reply) => text.replace(`«${reply.text}»`, " "), draft);
+  const narration = evidence.sealedReplies.reduce((text, reply) => text.replace(reply.renderedText ?? `«${reply.text}»`, " "), draft);
   const placeholder = narration.search(combatPlaceholder) !== -1;
   const placeholderReason = "Nombrá al adversario por sus rasgos visibles, no por su etiqueta de escena.";
   const engineWording = /\bno puede volver a moverse por ahora\b/iu.test(narration);
