@@ -134,7 +134,7 @@ export function safeTargetlessObservation(
   knowledge = tableKnowledge(state, sessionId),
 ): string | undefined {
   if (!text) return undefined;
-  const cleaned = text.replace(dialogueQuotes, "").replace(/\s+/gu, " ").trim();
+  const cleaned = text.replace(/\s+/gu, " ").trim();
   if (!cleaned || !/[\p{L}\p{N}]/u.test(cleaned)) return undefined;
   if (dialogueMark.test(cleaned)) return undefined;
   if (FORBIDDEN_OBSERVATION_TEXT.some((pattern) => pattern.test(cleaned))) return undefined;

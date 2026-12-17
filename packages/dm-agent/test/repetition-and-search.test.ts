@@ -630,20 +630,20 @@ test("targetless observationResult with quotes or dialogue marks stays publishab
     {
       label: "double quotes",
       observationResult: 'Ana revisa las marcas "Norte" en la piedra y no encuentra ninguna puerta secreta.',
-      expectKept: /Norte.*ninguna puerta secreta/iu,
+      forbidden: /Norte/iu,
     },
     {
-      label: "guillemets",
-      observationResult: "Ana lee el grabado «Salida» en la pared y descarta cualquier trampa.",
-      expectKept: /Salida.*descarta cualquier trampa/iu,
+      label: "quoted speech with guillemets",
+      observationResult: "Ana oye a un guardia decir «No pasen» detrás del muro.",
+      forbidden: /No pasen/iu,
     },
     {
       label: "em-dash dialogue",
       observationResult: "Ana escucha —¿hay alguien ahí?— y no ve nada en el patio.",
-      expectKept: /mira alrededor y no distingue nada nuevo a simple vista/iu,
+      forbidden: /hay alguien/iu,
     },
   ];
-  for (const { label, observationResult, expectKept } of cases) {
+  for (const { label, observationResult, forbidden } of cases) {
     const plan: TurnPlan = {
       runId: "run_1",
       turn: 1,
@@ -659,7 +659,8 @@ test("targetless observationResult with quotes or dialogue marks stays publishab
       execution,
       delivered: [],
     });
-    assert.match(outcome.beats[0].fact, expectKept, `${label}: expected sanitized or fallback fact`);
+    assert.equal(outcome.beats[0].fact, "Ana mira alrededor y no distingue nada nuevo a simple vista.", `${label}: must fall back instead of publishing quoted text`);
+    assert.doesNotMatch(outcome.beats[0].fact, forbidden, `${label}: must not leak quoted text`);
     assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), [], `${label}: outcome must be publishable`);
     const narration = await narrateSceneOutcome({
       async generate() {
@@ -833,7 +834,7 @@ test("strict hosted game completes and replays cleanly when planner returns a qu
   assert.ok(!audit.some(({ event }) => event === "narration_fallback"), "no narration_fallback should occur");
 
   const dmLines = settled.narration.filter(({ kind, cursor }) => kind === "dm" && cursor > openingCursor).map(({ text }) => text).join(" ");
-  assert.match(dmLines, /Norte.*ninguna puerta secreta/iu);
+  assert.match(dmLines, /Ana mira alrededor y no distingue nada nuevo a simple vista/iu);
   assert.doesNotMatch(dmLines, /["«»“”]/u);
   assert.doesNotMatch(dmLines, /compuerta.*abierta/iu);
   assert.match(dmLines, /Bea mira alrededor y no distingue nada nuevo a simple vista/iu);
