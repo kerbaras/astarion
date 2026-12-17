@@ -382,7 +382,7 @@ export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[],
   const scene = projectScene(state, sessionId);
   const heroes = new Set(spotlightSeats(state, sessionId));
   const held = new Map((plan.heldDepartures ?? []).map((departure) => [departure.actor, { ...departure }]));
-  const withdrawn = new Set<string>();
+  const withdrawn = new Map<string, Set<string>>();
   for (const result of results) {
     if (result.kind !== "travel" || result.status !== "rejected") continue;
     const travel = plan.intents.find(({ id }) => id === result.intentId);
@@ -393,7 +393,9 @@ export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[],
       && !routeNeed(state, sessionId, route));
     if (exit) {
       if (plan.heldDepartures?.some(({ routeId, vetoIds }) => routeId === exit.id && vetoIds?.includes(result.actor))) {
-        withdrawn.add(result.actor);
+        const actors = withdrawn.get(exit.id) ?? new Set<string>();
+        actors.add(result.actor);
+        withdrawn.set(exit.id, actors);
       }
       held.set(result.actor, { actor: result.actor, routeId: exit.id, destinationId: exit.to,
         ...(result.rejection?.vetoIds?.length && { vetoIds: result.rejection.vetoIds }) });
@@ -401,7 +403,8 @@ export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[],
   }
   const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
   if (stays.length || withdrawn.size) for (const departure of held.values()) {
-    departure.vetoIds = [...new Set([...(departure.vetoIds ?? []).filter((actor) => !withdrawn.has(actor)), ...stays])];
+    departure.vetoIds = [...new Set([...(departure.vetoIds ?? []).filter((actor) =>
+      !withdrawn.get(departure.routeId)?.has(actor)), ...stays])];
   }
   return [...held.values()].filter(({ actor, routeId }) => heroes.has(actor)
     && scene?.reachableExits.some((route) => route.id === routeId && !routeNeed(state, sessionId, route)));

@@ -752,7 +752,8 @@ function partyDeparture(
   const sheets = projectCharacterSheets(state);
   const present = new Set(presentHeroes(state, sessionId));
   const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
-  const vetoIds = [...new Set([...stays, ...(plan.heldDepartures ?? []).flatMap(({ vetoIds }) => vetoIds ?? [])])]
+  const priorVetoes = new Set((plan.heldDepartures ?? []).flatMap(({ routeId, vetoIds }) => routeId === route.id ? vetoIds ?? [] : []));
+  const vetoIds = [...new Set([...stays, ...priorVetoes])]
     .filter((actor) => present.has(actor) && (sheets.get(actor)?.hp ?? 0) > 0
       && (stays.includes(actor) || !plan.intents.some((other) => other.actor === actor && headingThere(other)
         && openTravelRoute(state, sessionId, other)?.id === route.id)));
@@ -765,7 +766,7 @@ function partyDeparture(
       eventSeqs: [],
       rejection: {
         code: "party_stayed", message: "El grupo se queda acá.", alternatives: [],
-        vetoIds, waitingFor: vetoIds.filter((actor) => !plan.heldDepartures?.some((departure) => departure.vetoIds?.includes(actor))),
+        vetoIds, waitingFor: vetoIds.filter((actor) => !priorVetoes.has(actor)),
       },
       spentAction: false,
     };

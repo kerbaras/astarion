@@ -1092,6 +1092,33 @@ test("a rejected open route does not compete with its travel fallback", (t) => {
   assert.equal(projectScene(store.project(), ctx.sessionId)?.id, "inside");
 });
 
+test("agreeing to one held route preserves that player's veto on the other route", (t) => {
+  const { store, ctx } = setupStore(t);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: makeSheet("cai", "Caio") }, ctx);
+  store.record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "door",
+    recipients: ["bea"], cause: { sourceId: "setup" } }, ctx);
+  const plan: TurnPlan = {
+    runId: "run_1", turn: 2, sequence: store.project().seq,
+    inputs: [{ seat: "cai", text: "Voy por la puerta" }],
+    heldDepartures: [
+      { actor: "ana", routeId: "enter_travel", destinationId: "inside", vetoIds: ["cai", "bea"] },
+      { actor: "bea", routeId: "search", destinationId: "inside", vetoIds: ["cai"] },
+    ],
+    intents: [{ id: "follow-door", kind: "travel", actor: "cai", span: "Voy por la puerta", routeId: "enter_travel" }],
+  };
+  const execution = executeTurnPlan(plan, store, ctx);
+  assert.equal(execution.results[0].rejection?.code, "party_stayed");
+  const held = heldDepartures(plan, execution.results, store.project(), ctx.sessionId);
+  assert.deepEqual(held.find(({ routeId }) => routeId === "search")?.vetoIds, ["cai"]);
+  assert.deepEqual(held.find(({ routeId }) => routeId === "enter_travel")?.vetoIds, ["bea"]);
+  const later = executeTurnPlan({
+    ...plan, turn: 3, inputs: [{ seat: "bea", text: "Voy por el pestillo" }], heldDepartures: held,
+    intents: [{ id: "go-latch", kind: "travel", actor: "bea", span: "Voy por el pestillo", routeId: "search" }],
+  }, store, ctx);
+  assert.equal(later.results[0].rejection?.code, "party_stayed");
+  assert.deepEqual(later.results[0].rejection?.vetoIds, ["cai"]);
+});
+
 test("a companion's fallback shares the party's committed travel on the same route", (t) => {
   const { store, ctx } = setupStore(t);
   const execution = executeTurnPlan({
