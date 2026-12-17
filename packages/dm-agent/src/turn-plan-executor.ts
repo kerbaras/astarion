@@ -9,12 +9,12 @@ import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
+import { createDefaultContextSystem } from "./context-system.js";
+import type { ContextTranscript, DmContextSystem } from "./context-system.js";
 import { toImprovisation } from "./d20.js";
 import { recallPresetPrefix } from "./findings.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
-import { buildNarrationContext } from "./narration-context.js";
-import type { NarrationTranscript } from "./narration-context.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
@@ -2346,7 +2346,8 @@ export async function narrateTurnOutcome(
     execution: PlanExecutionResult;
     delivered?: readonly string[];
     plannerFallback?: boolean;
-    transcript?: NarrationTranscript;
+    transcript?: ContextTranscript;
+    contextSystem?: DmContextSystem;
     onRepetition?: (event: RepetitionAudit) => void;
   },
 ): Promise<Narration> {
@@ -2382,13 +2383,41 @@ export async function narrateTurnOutcome(
   const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
     !disclosed.some((text) => mentionsTableTerm(text, name)))];
   if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return { ...plain, ...followUp };
-  const narration = params.plannerFallback && !defeated ? {
-    text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
-    motifIds: renderedOutcomeKeys(outcome),
-    fallback: false,
-  } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
-    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms,
-    knowledge.isPublicTranscriptText, { gameId: sessionId, turn: execution.plan.turn });
+  let narration: Narration;
+  if (params.plannerFallback && !defeated) {
+    narration = {
+      text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
+      motifIds: renderedOutcomeKeys(outcome),
+      fallback: false,
+    };
+  } else {
+    const forbidden = [...knowledge.withheldNames, ...hidden, ...knowledge.privateNpcTerms];
+    const isPublicText = (text: string) => knowledge.isPublicTranscriptText(text)
+      && !forbidden.some((term) => mentionsTableTerm(text, term));
+    const contextSystem = params.contextSystem ?? createDefaultContextSystem({ sessionId, model });
+    const rawNarratorContext = contextSystem.buildNarratorContext({
+      sessionId,
+      turn: execution.plan.turn,
+      state,
+      events: params.events,
+      outcome,
+      transcript: params.transcript,
+      knowledge,
+      isPublicText,
+    });
+    const narratorContext = rawNarratorContext instanceof Promise ? await rawNarratorContext : rawNarratorContext;
+    narration = await narrateSceneOutcome(
+      model,
+      outcome,
+      knowledge.withheldNames,
+      hidden,
+      narratorContext.narrationContext,
+      knowledge.privateNpcTerms,
+      knowledge.isPublicTranscriptText,
+      { gameId: sessionId, turn: execution.plan.turn },
+      narratorContext,
+    );
+  }
   const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const publicAnswers = outcome.beats.flatMap(({ quote, disclosures, requiredText }) => [quote, requiredText, ...disclosures ?? []])
     .filter((text): text is string => Boolean(text)).map(normalize);
