@@ -473,7 +473,7 @@ export function resolveAttack(
       attackTerms: [{ label: "ataque", value: attacker.sheet.attackBonus }],
       damageDice: attacker.sheet.damageDice,
       damageTerms: [{ label: "daño", value: attacker.sheet.damageBonus }],
-      maxRange: "cuerpo_a_cuerpo",
+      maxRange: attacker.sheet.attackRange ?? "cuerpo_a_cuerpo",
       advantage: proposal.advantage,
       disadvantage: proposal.disadvantage,
       engaged: proposal.engaged,

@@ -260,17 +260,21 @@ export function createMonster(
     telegraphedSpecial?: string | null;
     zone?: MonsterSheet["zone"];
     attackRange?: MonsterSheet["attackRange"];
+    maxHp?: number;
+    def?: number;
+    attackBonus?: number;
+    damageDice?: MonsterSheet["damageDice"];
+    damageBonus?: number;
+    actionsPerRound?: number;
+    xp?: number;
+    agi?: number;
   },
 ): MonsterSheet {
   const spec = MONSTER_RANKS[rank];
   const isBoss = options.isBoss ?? rank === "S";
   const applyBossTemplate = isBoss && rank !== "S";
-  const maxHp = applyBossTemplate ? spec.hp * 5 : spec.hp;
-  const def = applyBossTemplate ? spec.def + 2 : spec.def;
-  const attackBonus = applyBossTemplate ? spec.attackBonus + 2 : spec.attackBonus;
-  const damageDice = { ...spec.damageDice };
-  const damageBonus = spec.damageBonus;
-  const actionsPerRound = applyBossTemplate ? 3 : spec.actionsPerRound;
+  const maxHp = options.maxHp ?? (applyBossTemplate ? spec.hp * 5 : spec.hp);
+  const { telegraphedSpecial = "Golpe devastador telegrafiado" } = options;
   return {
     id: options.id,
     name: options.name,
@@ -278,17 +282,17 @@ export function createMonster(
     isBoss,
     maxHp,
     hp: maxHp,
-    def,
-    attackBonus,
-    damageDice,
-    damageBonus,
+    def: options.def ?? (applyBossTemplate ? spec.def + 2 : spec.def),
+    attackBonus: options.attackBonus ?? (applyBossTemplate ? spec.attackBonus + 2 : spec.attackBonus),
+    damageDice: { ...(options.damageDice ?? spec.damageDice) },
+    damageBonus: options.damageBonus ?? spec.damageBonus,
     ...(options.attackRange && { attackRange: options.attackRange }),
-    actionsPerRound,
-    xp: spec.xp,
+    actionsPerRound: options.actionsPerRound ?? (applyBossTemplate ? 3 : spec.actionsPerRound),
+    xp: options.xp ?? spec.xp,
     traits: (options.traits ?? []).slice(0, 2),
-    telegraphedSpecial: isBoss ? (options.telegraphedSpecial ?? "Golpe devastador telegrafiado") : null,
+    telegraphedSpecial: isBoss ? telegraphedSpecial : null,
     conditions: [],
     zone: options.zone ?? "cerca",
-    agi: spec.agi,
+    agi: options.agi ?? spec.agi,
   };
 }

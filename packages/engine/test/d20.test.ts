@@ -303,6 +303,24 @@ test("zones, standing up from Derribado, and Asustado movement rules", () => {
   }, scriptedDraw([15])), /out of range/);
 });
 
+test("monster attacks use the sheet's range and default to melee", () => {
+  const monster = createMonster("E", { id: "sentry", name: "Sentry", zone: "cuerpo_a_cuerpo" });
+  const target = { actorKind: "character" as const, sheet: { ...makeCharacter(), zone: "cerca" as const } };
+  const attack = (sheet: typeof monster, rolls: number[]) => d20Ruleset.resolve({
+    kind: "attack", attacker: { actorKind: "monster", sheet }, target,
+  }, scriptedDraw(rolls));
+  assert.throws(() => attack(monster, [15]), /out of range/);
+  const outcome = attack({ ...monster, attackRange: "cerca" }, [15, 5]);
+  assert.equal(outcome.kind, "attack_resolved");
+  assert.equal(outcome.damage, 7);
+});
+
+test("a boss can explicitly disable its default telegraphed special", () => {
+  const options = { id: "boss", name: "Jefe", isBoss: true };
+  assert.ok(createMonster("E", options).telegraphedSpecial);
+  assert.equal(createMonster("E", { ...options, telegraphedSpecial: null }).telegraphedSpecial, null);
+});
+
 test("attacks, crits, signature skills, potions, conditions, Caído death saves, Medicina, and rests", () => {
   const guerrero = { ...makeCharacter(), zone: "cuerpo_a_cuerpo" as const };
   const goblin = createMonster("E", { id: "goblin", name: "Goblin", zone: "cuerpo_a_cuerpo" });

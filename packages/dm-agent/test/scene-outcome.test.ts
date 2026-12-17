@@ -1792,6 +1792,27 @@ test("the resolved finale prefers the Queen's open pact when it fulfils the resc
   assert.deepEqual([ending?.route.id, ending?.achieved], ["pacto_con_reina", true]);
 });
 
+test("runtime 2 spawns a boss with the kit's exact stats", (t) => {
+  const campaign = kit();
+  const stats: NonNullable<CampaignPackageV2["kit"]["bosses"][number]["stats"]> = {
+    rank: "D", hp: 81, def: 15, attackBonus: 7, damageDice: { count: 2, sides: 6 },
+    damageBonus: 4, attackRange: "cerca", actionsPerRound: 2, xp: 0, agi: -1,
+    traits: ["Vigilante", "Veloz"], telegraphedSpecial: "Golpe de escudo",
+  };
+  campaign.kit.bosses.push({ id: "captain", npcId: "guard", motive: "Proteger el dique",
+    tactics: [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }], stats });
+  const { store, ctx } = setup(t, campaign);
+  play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  const opening = store.read().find((event) => event.type === "rule_resolved" && event.payload.action === "roll_initiative");
+  assert.ok(opening?.type === "rule_resolved");
+  const { combatants } = opening.payload.args as { combatants: { id: string; monster?: unknown }[] };
+  assert.deepEqual(combatants.find(({ id }) => id === "guard")?.monster, {
+    ...stats, id: "guard", name: "Sereno", isBoss: true, maxHp: stats.hp, zone: "cuerpo_a_cuerpo", conditions: [],
+  });
+});
+
 test("the Queen reacts when negotiation turns to combat and when she agrees to a ceasefire", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;

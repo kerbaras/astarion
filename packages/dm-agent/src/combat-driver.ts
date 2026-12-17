@@ -27,11 +27,6 @@ export function combatRecovery(state: Projection, participants: readonly string[
 const REACH: Record<ZoneId, number> = { cuerpo_a_cuerpo: 0, cerca: 1, lejos: 2 };
 const cause = { sourceId: "combat" };
 
-function kitBosses(state: Projection): ReadonlySet<string> {
-  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
-  return new Set(campaign?.schemaVersion === 2 ? campaign.kit.bosses.map(({ npcId }) => npcId) : []);
-}
-
 /** The NPCs present in the active scene that can still be fought. */
 export function hostileTargets(state: Projection, sessionId: string): Map<string, string> {
   const scene = projectScene(state, sessionId);
@@ -41,7 +36,10 @@ export function hostileTargets(state: Projection, sessionId: string): Map<string
 
 /** Kit NPCs fight with the same rank-E stat blocks the legacy demo used; authored bosses get the boss template. */
 function encounterMonster(state: Projection, id: string, name: string): MonsterSheet {
-  return createMonster("E", { id, name, isBoss: kitBosses(state).has(id), zone: "cuerpo_a_cuerpo" });
+  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
+  const boss = campaign?.schemaVersion === 2 ? campaign.kit.bosses.find(({ npcId }) => npcId === id) : undefined;
+  const { rank = "E", hp: maxHp, ...stats } = boss?.stats ?? {};
+  return createMonster(rank, { ...stats, maxHp, id, name, isBoss: boss !== undefined, zone: "cuerpo_a_cuerpo" });
 }
 
 /** Rolls initiative for the standing party against present scene NPCs and starts the engine's turn order. */

@@ -122,6 +122,33 @@ test("parses a v2 kit with three independent ways to meet its objective", () => 
   assert.match(JSON.stringify(adventurePackageJsonSchema), /"const":2/);
 });
 
+test("boss stats accept authored overrides and an empty block", () => {
+  for (const stats of [{}, {
+    rank: "D", hp: 80, def: 14, attackBonus: -1, damageDice: { count: 1, sides: 10 },
+    damageBonus: 0, attackRange: "cerca", actionsPerRound: 2, xp: 0, agi: -2,
+    traits: ["Watchful", "Swift"], telegraphedSpecial: null,
+  }]) {
+    const input = kit();
+    const boss = Object.assign(input.kit.bosses[0], { stats });
+    const parsed = parseAdventurePackage(input);
+    assert.equal(parsed.schemaVersion, 2);
+    assert.deepEqual(parsed.kit.bosses[0], boss);
+  }
+});
+
+test("boss stats reject invalid overrides", () => {
+  for (const stats of [
+    { rank: "F" }, { hp: 0 }, { def: -1 }, { attackBonus: 1.5 }, { damageDice: { count: 0, sides: 6 } },
+    { damageDice: { count: 1, sides: 1 } }, { damageBonus: 0.5 }, { attackRange: "anywhere" },
+    { actionsPerRound: 0 }, { xp: -1 }, { agi: 0.5 }, { traits: ["One", "Two", "Three"] },
+    { telegraphedSpecial: "" }, { unknown: true },
+  ]) {
+    const input = kit();
+    Object.assign(input.kit.bosses[0], { stats });
+    assert.throws(() => parseAdventurePackage(input), /"stats"/);
+  }
+});
+
 test("rejects unreachable scenes and reachable scenes without an ending", () => {
   const input = kit();
   const layout = input.kit.topologies[0];
