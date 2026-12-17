@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { objectiveOutcome, replay, resumeRule } from "@astarion/engine";
@@ -3781,7 +3782,12 @@ test("runtime 2 restores the quiet window and never extends it past the collecti
 });
 
 test("a held beat stays silent and keeps its messages across restart until a follow-up", async (t) => {
-  const table = hostedBeats(t, ({ inputs }) => ({ decision: inputs.length > 1 ? "advance" : "wait", intents: [] }), 1);
+  const table = hostedBeats(t, ({ inputs }) => inputs.length > 1 ? { decision: "advance", intents: [] }
+    : { decision: "wait", consumedInputIds: [], intents: [] }, 1);
+  const db = new DatabaseSync(table.path, { readOnly: true });
+  t.after(() => db.close());
+  const journal = () => JSON.parse(String(db.prepare("SELECT journal FROM turn_journal WHERE turn = 1").get()?.journal));
+  const holdReasons = [{ decision: "wait", consumedInputIds: [] }];
   const ana = table.join("Ana");
   const before = table.state();
   table.action(ana, "first", "¿Qué hacemos?");
@@ -3790,11 +3796,15 @@ test("a held beat stays silent and keeps its messages across restart until a fol
   assert.equal(table.state().cursor, before.cursor);
   assert.equal(table.state().rollCursor, before.rollCursor);
   assert.ok(table.state().deadline);
+  assert.equal(journal().held, true);
+  assert.deepEqual(journal().holdReasons, holdReasons);
   await table.restart();
   assert.equal(table.seen.length, 1);
   table.action(ana, "next", "Miro el camino");
   await table.until(({ turn }) => turn === 2);
   assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m1", "m2"]);
+  assert.equal(journal().held, undefined);
+  assert.deepEqual(journal().holdReasons, holdReasons);
 });
 
 test("the collection deadline forces a held beat to advance even if the Brain asks to wait again", async (t) => {

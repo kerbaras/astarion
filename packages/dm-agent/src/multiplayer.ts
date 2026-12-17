@@ -104,6 +104,7 @@ type Journal = {
   timedOut?: boolean;
   readyAt?: number;
   held?: true;
+  holdReasons?: Pick<TurnPlan, "decision" | "consumedInputIds">[];
   eligible: string[];
   /** The hero whose combat turn this journal collects. */
   combatActor?: string;
@@ -220,11 +221,8 @@ export class MultiplayerGame {
       this.#nextMessageId = saved?.nextMessageId ?? 1;
       this.#heldDeclarations = saved?.heldDeclarations ?? [];
       this.#legacyResolutionStartSeq = saved?.resolutionStartSeq;
-      const journal = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(this.#turn);
-      if (journal) {
-        const savedJournal = JSON.parse(String(journal.journal)) as Journal;
-        if (savedJournal.stage !== "narrated" && !savedJournal.held) this.#journal = savedJournal;
-      }
+      const savedJournal = this.#readJournal(this.#turn);
+      if (savedJournal && savedJournal.stage !== "narrated" && !savedJournal.held) this.#journal = savedJournal;
       this.#passed = new Set(saved?.passed);
       this.#receipts = new Map(saved?.receipts);
       this.#asideCommandReceipts = new Map(saved?.asideCommandReceipts);
@@ -398,10 +396,12 @@ export class MultiplayerGame {
   #collect(eligible: string[]) {
     if (this.#journal) return this.#journal;
     const { combat, pendingRolls } = this.#view();
+    const holdReasons = this.#runtimeVersion === 2 ? this.#readJournal(this.#turn)?.holdReasons : undefined;
     return this.#journal = {
       turn: this.#turn, stage: "collected",
       inputs: [...this.#pending].filter(([playerId]) => !this.#inbox.some((message) => message.playerId === playerId)),
       eligible, deadline: this.#deadline,
+      ...(holdReasons && { holdReasons }),
       ...(combat.active && combat.currentActor && { combatActor: combat.currentActor }),
       startSeq: this.#store.read().at(-1)?.seq ?? 0,
       pendingRollIds: pendingRolls.map(({ rollId }) => rollId), steps: [], entries: [],
@@ -418,6 +418,10 @@ export class MultiplayerGame {
   #journalFor(turn: number): Journal | undefined {
     if (turn === this.#journal?.turn) return this.#journal;
     if (turn >= this.#turn || this.#released) return undefined;
+    return this.#readJournal(turn);
+  }
+
+  #readJournal(turn: number): Journal | undefined {
     const row = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(turn);
     return row ? JSON.parse(String(row.journal)) as Journal : undefined;
   }
@@ -1060,6 +1064,7 @@ export class MultiplayerGame {
         this.#arm(journal.deadline ?? undefined);
         this.#save();
         this.#journal = undefined;
+        this.audit({ event: "turn_held", gameId: this.id, turn: journal.turn, ...journal.holdReasons?.at(-1) });
         return;
       }
       if (outcome === "awaiting_roll") {
@@ -1513,7 +1518,10 @@ export class MultiplayerGame {
     if (journal.inboxInputs?.length) {
       const { consumedInputIds, decision } = plan;
       const emptySelection = consumedInputIds?.length === 0;
-      if (!mustAdvance && !journal.inputs.length && (decision === "wait" || emptySelection)) return "held";
+      if (!mustAdvance && !journal.inputs.length && (decision === "wait" || emptySelection)) {
+        (journal.holdReasons ??= []).push({ decision, consumedInputIds });
+        return "held";
+      }
       if (emptySelection && standing) {
         plan = { ...plan, consumedInputIds: undefined, inputs, intents: [] };
       } else if (emptySelection && mustAdvance) {
