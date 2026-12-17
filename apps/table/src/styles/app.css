@@ -957,6 +957,10 @@ img { display: block; max-width: 100%; }
 .table.short .medal { width: 42px; height: 42px; margin-top: -8px; }
 .table.short .medal .die-glyph { width: 26px; height: 26px; }
 .table.short .request-banner { margin-top: 2px; padding: 6px 8px 6px 10px; }
+.table.short .pause-banner { margin: 2px 12px 0; padding: 5px 10px; gap: 1px; max-height: 56px; overflow: auto; }
+.table.short .pause-banner .eyebrow { display: none; }
+.table.short .pause-banner strong { font-size: 14px; line-height: 1.2; }
+.table.short .pause-banner p { font-size: 11.5px; line-height: 1.25; }
 .table.short.composing .vitals,
 .table.short.composing .tabbar { display: none; }
 .table.short .die-stage { height: 124px; }
