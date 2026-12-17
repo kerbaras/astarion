@@ -1512,14 +1512,19 @@ function critiqueTurnPlan(
     }
 
     const response = plannedRepeatableDialogue(intent);
-    if (!response || !intent.npcId) continue;
+    if (!response || !intent.npcId || !scene.npcs.has(intent.npcId)) continue;
     const npc = state.sceneWorld?.npcs.get(intent.npcId);
     if (!npc) continue;
     const recipients = [...new Set([intent.actor, ...partyIds])];
-    const currentLine = response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
-      || (response.kind === "refusal" && response.reason === "boundary")
-      ? resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist
-      : undefined;
+    let currentLine: string | undefined;
+    if (response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
+      || (response.kind === "refusal" && response.reason === "boundary")) {
+      try {
+        currentLine = resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist;
+      } catch {
+        continue;
+      }
+    }
     const targetKey = critiqueResponseKey(response);
     const earlier = [...npc.utterances].reverse().find((entry) => entry.response && entry.seq <= state.seq
       && critiqueResponseKey(entry.response) === targetKey

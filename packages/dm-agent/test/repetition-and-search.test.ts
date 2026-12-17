@@ -491,5 +491,41 @@ test("resolution invitation is offered once per scene visit and falls back to an
   assert.doesNotMatch(second.outcome.invitation?.question ?? "", /o quieren hacer algo antes\?/iu);
   assert.equal(second.outcome.invitation?.question, "¿Qué hacen ahora?");
   assert.equal(second.outcome.invitation?.destination, undefined);
-  assert.ok(second.repetitions.some((rep) => (rep as { kind?: string }).kind === "repeated_invitation"));
+  assert.ok(second.repetitions.some((rep) => rep.kind === "repeated_invitation"));
+});
+
+test("critiqueTurnPlan does not abort the turn when a talk intent names an invalid answerId", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  const span = "¿Qué sabés del mapa?";
+  const plan = await planTurn({
+    async generate() {
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [{
+              id: "bad_answer",
+              kind: "talk",
+              actor: "ana",
+              span,
+              npcId: "dazlyn",
+              dialogueKind: "known",
+              answerId: "nonexistent_answer",
+            }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 1,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: span }],
+  });
+  assert.equal(plan.intents.length, 1);
+  assert.equal(plan.intents[0].answerId, "nonexistent_answer");
 });
