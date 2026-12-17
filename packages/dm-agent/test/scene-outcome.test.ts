@@ -2163,6 +2163,34 @@ test("a stay veto asks only its speaker once, survives a restart, and can be wit
   assert.doesNotMatch(table.outcomes[2].invitation?.question ?? "", /¿Van con/u);
 });
 
+test("two stay vetoes can be withdrawn on separate beats", async (t) => {
+  const table = hostedBeats(t, ({ inputs }) => ({
+    declarations: inputs.filter(({ text }) => text === "Me quedo acá.")
+      .map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
+    intents: inputs.flatMap(({ seat, text }) => text.startsWith("Voy")
+      ? [{ id: seat, kind: "travel", actor: seat, span: text, routeId: "walk" }]
+      : text === "Me quedo acá." ? [{ id: seat, kind: "stay", actor: seat, span: text }] : []),
+  }), 3);
+  const mara = table.join("Mara");
+  const ivo = table.join("Ivo");
+  const noa = table.join("Noa");
+  table.action(mara, "go", "Voy por el sendero.");
+  table.action(ivo, "stay-ivo", "Me quedo acá.");
+  table.action(noa, "stay-noa", "Me quedo acá.");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.outcomes[0].invitation?.addressedTo, "Ivo y Noa");
+  table.ready(mara, "pass-mara");
+  table.action(ivo, "follow-ivo", "Voy con Mara.");
+  table.ready(noa, "pass-noa");
+  await table.until(({ turn }) => turn === 3);
+  assert.equal(table.state().sceneId, "yard");
+  table.ready(mara, "pass-mara-again");
+  table.ready(ivo, "pass-ivo");
+  table.action(noa, "follow-noa", "Voy con Mara.");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "inside");
+});
+
 test("an exploration beat with only passes preserves an explicit travel veto", async (t) => {
   const table = hostedBeats(t, ({ inputs }) => ({
     declarations: inputs.filter(({ text }) => text.startsWith("Me quedo"))
