@@ -26,6 +26,8 @@ import type { RecordedArrival, RecordedTravel } from "./travel-guard.js";
 
 export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
+export { createStoryToolsContextSystem } from "./story-tools-context.js";
+export type { StoryBeat, StoryTranscriptLine, StoryTranscriptScope } from "./story-tools-context.js";
 
 type CheckedNarration = GuardedNarration & { departed?: boolean };
 const combatActionTools = new Set(["act", "improvise", "request_check", "attack", "dodge", "use_skill", "use_item", "medicina_revive"]);

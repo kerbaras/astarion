@@ -134,7 +134,11 @@ export function openaiResponses(key: string, model: string, reasoningEffort?: Re
         ...(format && { text: { format: { ...format, type: "json_schema", strict: true } } }),
         store: false, include: ["reasoning.encrypted_content"],
         input: messages.flatMap<object>((message) => {
-          if (message.role === "assistant") return message.reply.providerData as ResponsesItem[];
+          if (message.role === "assistant") {
+            const { providerData, text } = message.reply;
+            if (Array.isArray(providerData)) return providerData as ResponsesItem[];
+            return text ? [{ role: "assistant", content: text }] : [];
+          }
           if (message.role === "user") return [{ role: "user", content: message.text }];
           return [{ type: "function_call_output", call_id: message.call.id, output: JSON.stringify(message.result) }];
         }),

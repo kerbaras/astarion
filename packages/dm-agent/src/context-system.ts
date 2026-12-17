@@ -17,6 +17,8 @@ export type {
   NarratorBrief,
   StorytellerState,
 } from "./gm-storyteller-context.js";
+export { createStoryToolsContextSystem } from "./story-tools-context.js";
+export type { StoryBeat, StoryTranscriptLine, StoryTranscriptScope } from "./story-tools-context.js";
 
 export type TableKnowledge = ReturnType<typeof tableKnowledge>;
 

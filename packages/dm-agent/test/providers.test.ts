@@ -70,6 +70,45 @@ test("OpenAI Sol rejects refusals and incomplete reasoning rather than treating 
   }
 });
 
+test("OpenAI Terra routes tools with reasoning to Responses and preserves endpoint-specific history", async (t) => {
+  const reasoning = { id: "rs_1", type: "reasoning", encrypted_content: "opaque" };
+  const fn = { type: "function_call", call_id: "call_1", name: "inspect", arguments: "{}" };
+  const outputs = [
+    { choices: [{ message: { content: "Hola." } }] },
+    { status: "completed", output: [reasoning, fn] },
+    { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "Listo." }] }] },
+    { choices: [{ message: { content: "Hola de nuevo." } }] },
+  ];
+  const fetchMock = t.mock.method(globalThis, "fetch", async (_url: unknown, _init: unknown) =>
+    Response.json(outputs.shift()));
+  const model = openai("test", "gpt-6.1-terra", "medium");
+  const tools = [{ name: "inspect", description: "Inspect", parameters: { type: "object" } }];
+  const hello = await model.generate("DM", [], []);
+  const history = [{ role: "assistant", reply: hello }, { role: "user", text: "Miro." }] as const;
+  const reply = await model.generate("DM", history, tools);
+  const call = { id: "call_1", name: "inspect", args: {} };
+  assert.deepEqual(reply.calls, [call]);
+  const final = await model.generate("DM", [...history, { role: "assistant", reply },
+    { role: "tool", call, result: { ok: true } }], []);
+  assert.equal(final.text, "Listo.");
+  assert.equal((await model.generate("DM", [], [])).text, "Hola de nuevo.");
+
+  const requests = fetchMock.mock.calls.map(({ arguments: [url, init] }) =>
+    ({ url, body: JSON.parse(String((init as RequestInit).body)) }));
+  assert.deepEqual(requests.map(({ url }) => url), [
+    "https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/responses",
+    "https://api.openai.com/v1/responses", "https://api.openai.com/v1/chat/completions",
+  ]);
+  assert.equal(requests[0].body.reasoning_effort, "medium");
+  assert.equal(requests[0].body.tools, undefined);
+  assert.deepEqual(requests[1].body.reasoning, { effort: "medium" });
+  assert.deepEqual(requests[1].body.tools, [{ ...tools[0], type: "function", strict: false }]);
+  assert.deepEqual(requests[2].body.input, [
+    { role: "assistant", content: "Hola." }, { role: "user", content: "Miro." }, reasoning, fn,
+    { type: "function_call_output", call_id: "call_1", output: '{"ok":true}' },
+  ]);
+});
+
 test("OpenRouter sends reasoning effort and preserves tool reply history", async (t) => {
   const providerReply = {
     role: "assistant", content: null, reasoning_details: [{ type: "reasoning.encrypted", data: "opaque" }],
