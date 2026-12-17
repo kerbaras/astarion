@@ -41,7 +41,7 @@ for (const reasons of [undefined, {}, { grounding: "Un resultado inventado.", ex
 }
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import { buildPlanContext, planTurn, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
-import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
+import type { TurnPlan, TurnPlanDraft, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
 
@@ -3195,12 +3195,16 @@ test("a numbered clarification reply uses that player's previous options after a
       if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
       const inputs = JSON.parse((messages[0] as { text: string }).text).inputs as Input[];
       contexts.push(inputs);
-      const args = contexts.length === 1
+      const plan = contexts.length === 1
         ? { intents: [], clarification: { seat: "hero_1", question, options } }
         : { intents: inputs.flatMap(({ seat, clarification }) => clarification?.selectedReading === "A Ilse" ? [
           { id: "ask", kind: "talk", actor: seat, span: originalText, npcId: "herbalist", dialogueKind: "answer", clueId: "latch" },
         ] : []) };
-      return { calls: [{ id: "plan", name: "submit_turn_plan", args }] };
+      const dispositions = inputs.flatMap(({ seat, text, clarification }, input) =>
+        !clarification?.selectedReading && contexts.length > 1
+          ? [{ input, span: text, status: "acknowledged", reason: seat === "hero_1" ? "Ana, te escucho." : "Bea, te escucho." }]
+          : []);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { ...plan, dispositions } }] };
     },
   };
   let game = new MultiplayerGame(model, "reply", path, () => {}, {
@@ -3227,7 +3231,8 @@ test("a numbered clarification reply uses that player's previous options after a
   game.submit(bea.token, 2, "1");
   await untilTurn(3);
   assert.deepEqual(contexts[1], [
-    { id: "m2", seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse", selectedIntent: options[0].intent } },
+    { id: "m2", seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse",
+      selectedIntent: options[0].intent, options: options.map((option, i) => ({ ...option, displayedLabel: ["A herbolaria", "Al centinela"][i] })) } },
     { id: "m3", seat: "hero_2", text: "1" },
   ]);
   const narration = game.playerState(0, 0, 0, ana.token).narration;
@@ -3259,7 +3264,16 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
         return { text: JSON.stringify(goodDraft(payload)) };
       }
       seen.push(payload);
-      return { calls: [{ id: "beat", name: "submit_turn_plan", args: await brain(payload) }] };
+      const args = await brain(payload) as TurnPlanDraft;
+      if (Array.isArray(args.intents) && args.decision !== "wait" && !args.dispositions) {
+        args.dispositions = (payload as BeatContext).inputs.flatMap(({ id, text, seat, clarification }, input) =>
+          (id === undefined || args.consumedInputIds === undefined || args.consumedInputIds.includes(id))
+            && seat !== args.clarification?.seat
+            && !args.intents.some(({ actor, span }) => actor === seat && (text.includes(span) || clarification))
+            ? [{ input, span: text, status: "acknowledged" as const, reason: "Entendido; lo tengo en cuenta." }]
+            : []);
+      }
+      return { calls: [{ id: "beat", name: "submit_turn_plan", args }] };
     },
   };
   let game = new MultiplayerGame(model, sessionId, path, () => {}, {
@@ -4111,7 +4125,9 @@ test("a held beat stays silent and keeps its messages across restart until a fol
 });
 
 test("the collection deadline forces a held beat to advance even if the Brain asks to wait again", async (t) => {
-  const table = hostedBeats(t, () => ({ decision: "wait", intents: [] }), 1, 600);
+  const table = hostedBeats(t, ({ inputs, mustAdvance }) => ({ decision: "wait", intents: [],
+    ...(mustAdvance && { dispositions: [{ input: 0, span: inputs[0].text, status: "held", reason: "La decisión sigue en manos del grupo." }] }),
+  }), 1, 600);
   const ana = table.join("Ana");
   table.action(ana, "first", "¿Qué hacemos?");
   await table.until(({ turn }) => turn === 2);
@@ -4373,6 +4389,7 @@ test("planTurn repairs a clarification turn that drops another seat's independen
         intents: calls === 1 ? [] : [
           { id: "inspect", kind: "move_local", actor: "bea", span: "Me agacho a mirar el farol del patio", targetId: "lantern" },
         ],
+        dispositions: calls === 1 ? [] : [{ input: 1, span: "¿Qué lo traba?", status: "held", reason: "Primero hay que examinarlo de cerca." }],
         clarification: { seat: "ana", question: "¿A quién le preguntás?", options },
       } }] };
     },
@@ -4441,8 +4458,35 @@ test("a clarification reply by option label can resolve the original action", as
   await table.until(({ turn }) => turn === 3);
   assert.equal(table.seen.length, 2);
   assert.equal(table.seen[1].inputs[0].clarification?.originalText, originalText);
-  assert.equal(table.seen[1].inputs[0].clarification?.selectedReading, undefined);
+  assert.equal(table.seen[1].inputs[0].clarification?.selectedReading, "A Ilse");
   assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 2 && text.includes("Bajo el musgo hay un pestillo")));
+});
+
+test("copying the displayed clarification label resolves the action without a hold", async (t) => {
+  const originalText = "Le pregunto cómo abrir la reja.";
+  const intent = { id: "ask", kind: "talk", actor: "hero_1", span: originalText, npcId: "herbalist",
+    dialogueKind: "answer", clueId: "latch" };
+  const table = hostedBeats(t, ({ inputs }) => ({
+    consumedInputIds: inputs.map(({ id }) => id),
+    ...(inputs[0].text === originalText ? { intents: [], clarification: {
+      seat: "hero_1", question: "¿A quién le preguntás?",
+      options: [{ label: "A Ilse", intent }, { label: "Al Sereno", intent: {
+        ...intent, id: "ask_guard", npcId: "guard", dialogueKind: "agenda", clueId: undefined,
+      } }],
+    } } : { intents: [intent] }),
+  }), 1);
+  const ana = table.join("Ana");
+  table.action(ana, "ask", originalText);
+  await table.until(({ turn }) => turn === 2);
+  const label = table.player(ana).narration.map(({ text }) => text.match(/1\) (.+?) 2\)/u)?.[1]).find(Boolean);
+  assert.equal(label, "A herbolaria");
+  await table.restart();
+  table.action(ana, "choice", label);
+  await table.until(({ turn }) => turn === 3);
+  const reply = table.player(ana).narration.filter(({ turn }) => turn === 2).map(({ text }) => text).join(" ");
+  assert.match(reply, /Bajo el musgo hay un pestillo/u);
+  assert.doesNotMatch(reply, /Me quedó algo pendiente/u);
+  assert.equal(table.seen.length, 2);
 });
 
 test("check-gated feature transitions are rejected as direct clarification actions and omitted from move_local observation", async (t) => {
@@ -4557,6 +4601,8 @@ test("table chatter naming a feature during another seat's clarification is not 
         calls: [{
           id: "plan", name: "submit_turn_plan", args: {
             intents: [],
+            dispositions: [{ input: 1, span: "Ojo con el farol del patio, mejor no tocarlo todavía",
+              status: "acknowledged", reason: "Por ahora nadie toca el farol." }],
             clarification: {
               seat: "ana", question: "¿A quién le hablás?",
               options: [
@@ -4749,6 +4795,8 @@ test("table chatter using paso as a noun next to a feature is not flagged as a d
         calls: [{
           id: "plan", name: "submit_turn_plan", args: {
             intents: [],
+            dispositions: [{ input: 1, span: "No vayan por el paso junto al farol del patio",
+              status: "acknowledged", reason: "Queda hecha la advertencia al grupo." }],
             clarification: {
               seat: "ana", question: "¿A quién le hablás?",
               options: [
@@ -5308,6 +5356,40 @@ test("a renewed request completes an authored narrative handoff without repeatin
   })));
   assert.match(renderSceneOutcome(third.outcome), /El grupo cruza el canal/u);
   assert.doesNotMatch(renderSceneOutcome(third.outcome), /carta sellada/u);
+});
+
+test("a numbered clarification preserves the authored handoff request when it executes", async (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "En cuanto pueda bajar sin peligro, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "Con la entrada despejada, la herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const originalText = "¿Podés bajar ahora y darnos la carta?";
+  const selected: TurnPlanIntent = { id: "option", kind: "talk", actor: "ana", span: originalText,
+    npcId: "herbalist", dialogueKind: "known", answerId: "constancia" };
+  const first = play(store, ctx, 1, [{ ...selected, span: "¿Puede bajar con la carta?" }]);
+  assert.match(renderSceneOutcome(first.outcome), /sin peligro/u);
+
+  const planned = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ ...selected, span: "1", questionOutcome: { status: "answered" } }],
+      } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: store.project(), events: store.read(),
+    inputs: [{ seat: "ana", text: "1" }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le pedís la carta?",
+      readings: ["A la herbolaria", "Al sereno"], plannedSpans: [], optionIntents: [
+        selected, { id: "other", kind: "talk", actor: "ana", span: originalText, npcId: "guard", dialogueKind: "agenda" },
+      ] },
+  });
+  executeTurnPlan(planned, store, ctx, { manualRolls: false });
+  assert.ok(store.read().some((event) => event.type === "npc_utterance"
+    && event.payload.narrativeHandoff?.answerId === "constancia"));
+  assert.equal(planned.intents[0].span, originalText);
 });
 
 test("an explicit departure with the letter in hand follows its narrative handoff without another declaration", (t) => {

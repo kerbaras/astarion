@@ -6,6 +6,8 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
+import { sanitizeNarratorBundle } from "./context-system.js";
+import type { NarratorContextResult } from "./context-system.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel, Message, Reply } from "./model.js";
@@ -93,11 +95,17 @@ export type SceneOutcome = {
   visibleCombatDetails?: string[];
   visibleCombatDescriptors?: string[];
 };
+export interface RepetitionAudit {
+  kind: "repeated_scene_frame" | "repeated_invitation";
+  detail: string;
+}
+
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
   speech?: SpokenSegment[];
   privateQueries?: { seat: string; text: string }[];
   combatGuidance?: { seat: string; text: string }[];
   clarification?: string;
+  clarificationReadings?: string[];
   proseReviews?: ProseReview[];
   fallbackReasons?: { stage: "provider" | "parse" | "validator"; reasons?: string[] }[] };
 
@@ -320,7 +328,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
           .filter(Boolean).join(" ");
         return beat(confirmedResult, { ...extra, confirmedResult });
       }
-      return beat(arrival, { ...extra, ...(target.sensoryFrame && { frame: target.sensoryFrame }) });
+      const visits = state.sceneWorld?.visits.get(sessionId) ?? [];
+      const revisited = visits.some((visit) => visit.sceneId === target.id && visit.entered.seq < event.seq);
+      return beat(arrival, { ...extra, ...(!revisited && target.sensoryFrame && { frame: target.sensoryFrame }) });
     }
     case "local_moved":
       if (event.payload.action === "step" && event.payload.targetId)
@@ -1070,8 +1080,9 @@ export function buildSceneOutcome(params: {
   privatePayoffs?: PrivatePayoff[];
   combatGuidance?: NonNullable<Narration["combatGuidance"]>;
   transcript?: { narration: readonly HeardLine[] };
+  onRepetition?: (event: RepetitionAudit) => void;
 }): SceneOutcome {
-  const { events, state, sessionId, execution, delivered, privatePayoffs, combatGuidance } = params;
+  const { events, state, sessionId, execution, delivered, privatePayoffs, combatGuidance, onRepetition } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const before = tableKnowledge(stateAt(state, events, execution.plan.sequence), sessionId);
   const bySeq = new Map(events.map((event) => [event.seq, event]));
@@ -1216,6 +1227,12 @@ export function buildSceneOutcome(params: {
       .replace(/\bno se sabe en (?:el )?canon\b/giu, (part) => voice(part, observer ? "no sabe" : "no sé"));
   };
   const publicAnswer = (text: string, observer?: string) => publicQuestionText(inWorldAnswer(text, observer));
+  const clauseBeat = (ref: string, seat: string, reason: string) => {
+    const actor = nameOf(seat);
+    const safeReason = publicAnswer(reason) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
+    const fact = sentence(mentionsPhrase(safeReason, actor) ? safeReason : `${actor}: ${safeReason}`);
+    return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
+  };
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
   const crossingByActor = new Map<string, number>();
   for (const result of execution.results) {
@@ -1316,13 +1333,25 @@ export function buildSceneOutcome(params: {
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
   let currentVisit = execution.plan.sequence;
   for (const result of execution.results) {
-    if (result.kind === "query" || result.status === "not_chosen") continue;
+    if (result.kind === "query") continue;
     const ref = `r:${result.intentId}`;
+    const intent = intents.get(result.intentId);
+    if (result.status === "not_chosen") {
+      if (execution.plan.dispositions && intent
+        && execution.plan.inputs.some(({ seat, text }) => seat === result.actor && text.includes(intent.span))
+        && !execution.results.some((other) => other.actor === result.actor && other.status !== "not_chosen"
+          && intents.get(other.intentId)?.span === intent.span)) {
+        const reason = result.summary ?? (intent.fallbackFor
+          ? "No se cumplió la condición para hacer esa alternativa."
+          : "Quedó sin hacerse porque se le dio prioridad a la otra acción.");
+        beats.push(clauseBeat(ref, result.actor, reason));
+      }
+      continue;
+    }
     if (result.combatConstraint) {
       const fact = result.combatConstraint;
       beats.push({ ref: `${ref}:constraint`, ...eventBeat(fact) });
     }
-    const intent = intents.get(result.intentId);
     const plannedQuestion = intent?.questionOutcome;
     for (const seq of result.eventSeqs) {
       if (bySeq.get(seq)?.type === "scene_traveled") currentVisit = Math.max(currentVisit, seq);
@@ -1614,7 +1643,12 @@ export function buildSceneOutcome(params: {
         if (!obstacle && (result.kind === "attack" || result.kind === "skill")) {
           obstacle = "no puede lanzar el golpe porque no logró preparar la maniobra anterior";
         }
-        if (!obstacle) continue;
+        if (!obstacle) {
+          if (intent && execution.plan.dispositions) {
+            beats.push(clauseBeat(ref, result.actor, "No se pudo hacer porque el paso anterior quedó sin resolver."));
+          }
+          continue;
+        }
       }
       if (destination && !destinations?.has(destination)
         && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
@@ -1715,7 +1749,7 @@ export function buildSceneOutcome(params: {
       }) });
     }
     if (beats.length === before && !suppressed && result.summary) {
-      const positioning = (result.kind === "move_local" || result.kind === "observe")
+      const positioning = (result.kind === "move_local" || (result.kind === "observe" && Boolean(intent?.featureId)))
         && result.status === "applied" && !result.eventSeqs.length
         && !intent?.dependsOn?.length && !intent?.fallbackFor && !result.combatConstraint
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
@@ -1724,7 +1758,7 @@ export function buildSceneOutcome(params: {
       beats.push(result.kind === "pass_turn"
         ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
         : { ref, kind: "result", fact, numbers: numbersIn(result.summary),
-          ...(confirmedStep && { confirmedResult: fact }),
+          ...((confirmedStep || result.kind === "stay" || result.kind === "observe" && !intent?.featureId) && { confirmedResult: fact }),
           ...(positioning && !confirmedStep && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
       const gesture = confirmedStep && intent?.gestureSpan && publicQuestionText(intent.gestureSpan);
       if (gesture) {
@@ -1796,6 +1830,9 @@ export function buildSceneOutcome(params: {
       ...(spent && { occupiedActors: actorNames }),
       ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: obstacle }) });
   }
+  for (const [i, { seat, reason }] of (execution.plan.dispositions ?? []).entries()) {
+    beats.push(clauseBeat(`clause:${i}`, seat, reason));
+  }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);
   const actor = combat?.actor;
@@ -1835,12 +1872,22 @@ export function buildSceneOutcome(params: {
     })) : [];
   const heardChoices = new Set([...guidance.values(), ...featureChoices.filter(({ key }) => deliveredKeys.has(key)).map(({ choice }) => choice)]);
   const choices = baseInvitation?.choices.filter((choice) => !heardChoices.has(choice));
-  const invitationKey = baseInvitation?.choices.length && !departure && scene && [...scene.features.values()].some(({ state, transitions }) =>
-    transitions?.some(({ from }) => from === state))
+  const invitationKey = !departure && scene && baseInvitation && (
+    (baseInvitation.choices.length && [...scene.features.values()].some(({ state, transitions }) =>
+      transitions?.some(({ from }) => from === state)))
+    || Boolean(baseInvitation.destination)
+  )
     ? `invitation:${JSON.stringify([sceneVisit, baseInvitation.question, baseInvitation.choices])}`
     : undefined;
+  const repeatedInvitation = Boolean(invitationKey && deliveredKeys.has(invitationKey));
+  if (repeatedInvitation && baseInvitation) {
+    onRepetition?.({
+      kind: "repeated_invitation",
+      detail: `Se omitió repetir la invitación «${baseInvitation.question}» sin cambios de escena.`,
+    });
+  }
   const addressedTo = victory && sameScene ? undefined : departure ? departure.invitation.addressedTo : (invitedId && nameOf(invitedId));
-  const invitation = !baseInvitation ? null : invitationKey && deliveredKeys.has(invitationKey)
+  const invitation = !baseInvitation ? null : repeatedInvitation
     ? addressedTo ? { question: "¿Qué hacés ahora?", choices: [], addressedTo }
       : { question: openQuestion, choices: [] }
     : { ...baseInvitation, choices: choices ?? [], ...(addressedTo && {
@@ -1857,9 +1904,17 @@ export function buildSceneOutcome(params: {
     : [];
   const combatFacts = committedCombatFacts(events, execution, state, sessionId,
     (id) => knowledge.visibleText(nameOf(id)), (text) => knowledge.visibleText(knowledge.publicNpcText(text)));
+  const visits = state.sceneWorld?.visits.get(sessionId) ?? [];
+  const revisitedScene = Boolean(scene && !sameScene && visits.filter((visit) => visit.sceneId === scene.id).length > 1);
+  if (revisitedScene && scene?.sensoryFrame) {
+    onRepetition?.({
+      kind: "repeated_scene_frame",
+      detail: `Reingreso a ${scene.name}: se omitió repetir el marco inicial de escena.`,
+    });
+  }
   const outcome = visibleOutcome({
     scene: scene ? { name: scene.name, question: openQuestion,
-      ...(!sameScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
+      ...(!sameScene && !revisitedScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
     party: sheets.map(({ name }) => name),
     authoredNames: knowledge.publicNames,
     ...(Object.keys(partyGenders).length && { partyGenders }),
@@ -2590,6 +2645,7 @@ export async function narrateSceneOutcome(
   model: DmModel, outcome: SceneOutcome, withheld: readonly string[], hidden: readonly string[] = [], context?: NarrationContext,
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
   draftContext?: { gameId: string; turn: number },
+  contextBundle?: NarratorContextResult,
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messageHistory: Message[] = [];
@@ -2597,6 +2653,14 @@ export async function narrateSceneOutcome(
   const proseReviews: ProseReview[] = [];
   const forbidden = [...withheld, ...hidden, ...privateNpcTerms];
   const publicText = (text: string) => (publicFactText?.(text) ?? true) && !forbidden.some((term) => mentionsTableTerm(text, term));
+  const sanitizedBundle = contextBundle ? sanitizeNarratorBundle(contextBundle, publicText, publicFactText ?? publicText) : undefined;
+  const activeContext = sanitizedBundle?.narrationContext ?? context;
+  const instructions = sanitizedBundle?.systemAddendum
+    ? `${narratorInstructions}\n\n${sanitizedBundle.systemAddendum}`
+    : narratorInstructions;
+  const contextTools = new Map(sanitizedBundle?.tools?.map((entry) => [entry.tool.name, entry.execute]) ?? []);
+  const tools = contextTools.size ? sanitizedBundle!.tools!.map(({ tool }) => tool) : [];
+  const maxToolRounds = Math.max(0, sanitizedBundle?.maxToolRounds ?? 4);
   let repair: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     let stage: "provider" | "parse" = "provider";
@@ -2615,12 +2679,34 @@ export async function narrateSceneOutcome(
       }
       current = combatNarrationOutcome(current);
       const evidence = proseGateEvidence(current);
+      const descriptor = current.visibleCombatDescriptors?.[0] ?? "la criatura";
       const messages: Message[] = [{ role: "user", text: JSON.stringify(evidence.facts) }];
-      if (context) messages.push({ role: "user", text: JSON.stringify(combatNarrationInput(context,
-        current.visibleCombatDescriptors?.[0] ?? "la criatura")) });
+      if (activeContext) messages.push({ role: "user", text: JSON.stringify(combatNarrationInput(activeContext, descriptor)) });
+      if (sanitizedBundle?.messages?.length) {
+        for (const msg of sanitizedBundle.messages) {
+          messages.push(msg.role === "user" ? { role: "user", text: combatNarrationInput(msg.text, descriptor) } : msg);
+        }
+      }
       if (model.proseGate && repair) messages.push({ role: "user", text: `Antes de publicar, corregí: ${repair}` });
       messages.push(...messageHistory);
-      const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, []));
+      let reply = await withModelRole("narrator", () => narrator.generate(instructions, messages, tools));
+      for (let round = 0; contextTools.size > 0 && round < maxToolRounds; round++) {
+        const calls = reply.calls ?? [];
+        if (!calls.length) break;
+        const handled = calls.filter((call) => contextTools.has(call.name));
+        if (!handled.length) break;
+        messages.push({ role: "assistant", reply });
+        for (const call of handled) {
+          let result: object;
+          try {
+            result = await contextTools.get(call.name)!(call.args);
+          } catch (error) {
+            result = { error: error instanceof Error ? error.message : "Context tool failed" };
+          }
+          messages.push({ role: "tool", call, result });
+        }
+        reply = await withModelRole("narrator", () => narrator.generate(instructions, messages, tools));
+      }
       stage = "parse";
       candidate = reply.text;
       const raw = draftFrom(reply);
@@ -2629,7 +2715,10 @@ export async function narrateSceneOutcome(
         const draft = narrationSchema.parse(raw);
         const spoken = (choice: string) => Boolean(draft.invitation && mentionsChoice(draft.invitation, choice));
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.guidanceKeys ?? []), ...(outcome.stayPromptKeys ?? []),
-          outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken) ? outcome.invitationKey : undefined,
+          outcome.invitationKey && (
+            (outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken))
+            || Boolean(outcome.invitation?.destination && draft.invitation)
+          ) ? outcome.invitationKey : undefined,
           ...(outcome.invitationGuidance ?? []).filter(({ choice }) => spoken(choice)).map(({ key }) => key)]
           .filter((id) => id !== undefined);
         const { text, speech } = assemble(draft, current);
