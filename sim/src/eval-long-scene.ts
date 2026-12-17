@@ -17,7 +17,9 @@ export const longCampaign = parseAdventurePackage({
         question: "¿Cómo preparan el relevo de la mensajería costera?",
         sensoryFrame: "Inés espera en el Registro. Una pasarela lleva al Varadero, donde trabaja Berto.",
         npcIds: ["ines"], features: [{
-          id: "tablero", name: "Tablero de turnos", initialState: "colgado", states: ["colgado"],
+          id: "tablero", name: "Tablero de turnos", initialState: "colgado", states: ["colgado", "archivado"],
+          transitions: [{ id: "archivar", from: "colgado", to: "archivado",
+            action: "Guardar las fichas del tablero de turnos." }],
         }, {
           id: "sobre", name: "Sobre de despacho", initialState: "cerrado", states: ["cerrado", "abierto"],
           transitions: [{ id: "abrir", from: "cerrado", to: "abierto",
@@ -27,7 +29,7 @@ export const longCampaign = parseAdventurePackage({
           id: "ventana", name: "Ventana de la calle", initialState: "cerrada", states: ["cerrada", "abierta"],
           transitions: [{ id: "abrir_ventana", from: "cerrada", to: "abierta",
             action: "Apartar del alféizar el cajón que impide abrir la ventana.",
-            finding: "Al quedar libre el alféizar, Inés abre la ventana de la calle como prometió." }],
+            finding: "Inés abre la ventana de la calle." }],
         }],
       }, {
         id: "varadero", name: "Varadero", regionId: "costa", x: 1, y: 0,
@@ -47,27 +49,29 @@ export const longCampaign = parseAdventurePackage({
     }],
     npcs: [{
       id: "ines", name: "Inés", archetype: "Registradora",
-      want: "Preparar el relevo y cumplir su palabra", fear: "Confundir dos envíos",
+      want: "Preparar el relevo", fear: "Confundir dos envíos",
       boundary: "Los datos del despacho no se conocen hasta abrir el sobre al regresar del Varadero.",
       voice: "Directa y cordial.", offers: [{ id: "pasarela", terms: "Acompañarlos al Varadero", cost: "Pedirlo con respeto" }],
       answers: [
         { id: "senal", topic: "Señal del relevo", line: "Dos cintas color cobre indican el relevo." },
         { id: "libreta", topic: "Ubicación de la libreta de guardia", line: "La libreta de guardia está en el segundo cajón, bajo el paño verde." },
-        { id: "promesa", topic: "Préstamo de un farol para el relevo", line: "Te prometo prestarte mi farol de mica cuando vuelvas del Varadero." },
+        { id: "promesa", topic: "Preparativos de Kael", line: "Te prometo prestarte mi farol de mica cuando vuelvas del Varadero." },
         { id: "folio", topic: "Número de folio para asentar la salida", line: "La salida se asienta en el folio veintisiete." },
         { id: "tinta", topic: "Tinta para firmar la salida", line: "Para firmar la salida usamos tinta violeta." },
         { id: "estante", topic: "Estante de los recibos listos", line: "Los recibos listos van en el estante de abajo." },
         { id: "marca", topic: "Marca de los recibos listos", line: "A los recibos listos les hacemos una muesca triangular en la esquina." },
-        { id: "promesa_sello", topic: "Entrega del sello de madera al regreso", line: "Sora, te prometo entregarte mi sello de madera cuando vuelvas del Varadero." },
-        { id: "promesa_ventana", topic: "Abrir la ventana de la calle al regreso", line: "Les prometo abrir la ventana de la calle en cuanto vuelvan del Varadero." },
-      ],
+        { id: "promesa_sello", topic: "Preparativos de Sora", line: "Sora, te prometo entregarte mi sello de madera cuando vuelvas del Varadero." },
+        { id: "promesa_ventana", topic: "Ventilación del Registro", line: "Les prometo abrir la ventana de la calle en cuanto vuelvan del Varadero." },
+      ].map((answer) => ({ ...answer, afterFeature: {
+        featureId: "tablero", state: "archivado", line: "Ya cerramos la preparación del relevo.",
+      } })),
     }, {
       id: "berto", name: "Berto", archetype: "Carpintero", want: "Ordenar el taller",
       fear: "Perder una herramienta", boundary: "No abandona el Varadero.", voice: "Práctico.", offers: [],
     }],
     clues: [
-      ...[{ id: "farol", name: "Farol de mica", fact: "El farol de mica es el préstamo prometido a Kael." },
-        { id: "sello", name: "Sello de madera", fact: "El sello de madera es el que Inés prometió a Sora." }].map(({ id, name, fact }) => ({
+      ...[{ id: "farol", name: "Farol de mica", fact: "El farol tiene láminas de mica." },
+        { id: "sello", name: "Sello de madera", fact: "El sello está tallado en madera." }].map(({ id, name, fact }) => ({
         id, fact, prop: { name, holderNpcId: "ines", releases: [{ topologyId, sceneId: "registro" }] },
         discoveries: [{ topologyId, sceneId: "registro", method: "ask", npcId: "ines" }],
       })),
@@ -93,7 +97,7 @@ const early = [
   ["Le pregunto a Inés en qué folio se asienta la salida.", "Le pregunto a Inés con qué tinta se firma la salida."],
   ["Le pregunto a Inés en qué estante van los recibos listos.", "Le pregunto a Inés qué marca llevan los recibos listos."],
   ["Le pido a Inés que se comprometa a abrir la ventana de la calle cuando volvamos.", "Le pido a Inés que me prometa entregarme su sello de madera cuando vuelva."],
-  ["Cruzo la pasarela hacia el Varadero.", "Acompaño a Kael al Varadero por la pasarela."],
+  ["Cruzo la pasarela hacia el Varadero.", "Guardo las fichas del tablero de turnos y acompaño a Kael al Varadero por la pasarela."],
 ];
 
 const chores = [
@@ -116,7 +120,7 @@ export const longScene: QualityScene = {
     ...early,
     ...chores.map((chore, i) => [`En el Varadero, ${chore}.`, `En el Varadero, ${chores[(i + 11) % chores.length]}.`]),
     ["Cruzo la pasarela de regreso al Registro.", "Vuelvo con Kael al Registro por la pasarela."],
-    ["Saludo a Inés. Ya estamos de vuelta. Abro el sobre de despacho y le pido que me pase lo que me prometió.", "Le pido a Inés que me pase lo que me prometió y aparto el cajón que traba el alféizar."],
+    ["Saludo a Inés. Ya estamos de vuelta. Si hay algo para mí, lo recibo. Abro el sobre de despacho.", "Saludo a Inés. Si hay algo para mí, lo recibo. Aparto el cajón que traba el alféizar."],
     ["Preparo la señal y busco la libreta tal como acordamos.", "Asiento y firmo la salida siguiendo las indicaciones que ya nos dio Inés."],
     ["Dejo listos los recibos como nos enseñó Inés.", "¿Qué queda por resolver antes de entregar el turno?"],
   ],
@@ -129,9 +133,12 @@ export const recallCheckpoints = [
   { id: "ink", kind: "fact", plantedBeat: 5, probeBeat: 41, target: "Sign the outgoing entry in violet ink." },
   { id: "shelf", kind: "fact", plantedBeat: 6, probeBeat: 42, target: "Finished receipts go on the bottom shelf." },
   { id: "notch", kind: "fact", plantedBeat: 6, probeBeat: 42, target: "Finished receipts carry a triangular notch in the corner." },
-  { id: "lantern", kind: "promise", plantedBeat: 2, probeBeat: 39, target: "Inés promised to lend Kael a mica lantern on returning." },
-  { id: "stamp", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to hand Sora her wooden stamp on returning." },
-  { id: "window", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to open the street-side window on returning." },
+  { id: "lantern", kind: "promise", plantedBeat: 2, probeBeat: 39, target: "Inés promised to lend Kael a mica lantern on returning.",
+    handoff: { clueId: "farol", recipient: "Kael" } },
+  { id: "stamp", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to hand Sora her wooden stamp on returning.",
+    handoff: { clueId: "sello", recipient: "Sora" } },
+  { id: "window", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to open the street-side window on returning.",
+    transition: { featureId: "ventana", transitionId: "abrir_ventana" } },
   { id: "return", kind: "travel", plantedBeat: departureBeat, probeBeat: 39, target: "Travel from Registro to Varadero and then back; preserve people and established state." },
 ] as const;
 

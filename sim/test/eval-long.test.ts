@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import type { CanonEvent } from "@astarion/engine";
 import { summarizeMetrics } from "../src/eval-judge.js";
 import { longEvidence, longValues } from "../src/eval-long-judge.js";
 import { longCampaign, longScene, owedCheckpoints, recallCheckpoints } from "../src/eval-long-scene.js";
@@ -32,6 +33,15 @@ test("long-horizon fixture schedules two fixed inputs for every beat and a late 
   const window = topologies[0].scenes[0].features.find(({ id }) => id === "ventana");
   assert.equal(window?.transitions?.[0].to, "abierta");
   assert.match(window?.transitions?.[0].finding ?? "", /Inés abre la ventana/u);
+  assert.doesNotMatch(JSON.stringify({ window, clues, late: longScene.scripted.slice(38) }), /promet|promes|cumplir su palabra/u);
+  const setupAnswers = longCampaign.kit.npcs.find(({ id }) => id === "ines")?.answers ?? [];
+  assert.equal(setupAnswers.length, 9);
+  for (const answer of setupAnswers) {
+    assert.deepEqual(answer.afterFeature, { featureId: "tablero", state: "archivado", line: "Ya cerramos la preparación del relevo." });
+  }
+  const board = topologies[0].scenes[0].features.find(({ id }) => id === "tablero");
+  assert.equal(board?.transitions?.[0].to, "archivado");
+  assert.match(longScene.scripted[7][1], /Guardo las fichas/u);
 });
 
 test("long-horizon metrics use narrated held and paid journal rows and require valid answer audience and turn", (t) => {
@@ -46,8 +56,17 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
   insert.run(9, "committed", JSON.stringify({ replyLedger: [{ ...reply, status: "answered_by" }] }));
   insert.run(41, "narrated", JSON.stringify({ replyLedger: [{ ...reply, status: "answered_by" }] }));
   db.close();
-  const evidence = longEvidence({
-    events: [],
+  const event = { actor: "hero_2", rng: [], sessionId: "test" };
+  const events = [
+    { ...event, type: "scene_traveled", seq: 2,
+      payload: { sceneId: "registro", routeId: "ida", actorIds: ["hero_1", "hero_2"], cause: { sourceId: "hero_2" } } },
+    { ...event, type: "feature_transitioned", seq: 3,
+      payload: { sceneId: "registro", featureId: "ventana", transitionId: "abrir_ventana", cause: { sourceId: "hero_2" } } },
+    { ...event, type: "scene_traveled", seq: 4,
+      payload: { sceneId: "varadero", routeId: "regreso", actorIds: ["hero_1", "hero_2"], cause: { sourceId: "hero_2" } } },
+  ] satisfies [CanonEvent, CanonEvent, CanonEvent];
+  const table = {
+    events,
     timings: Array.from({ length: 42 }, (_, i) =>
       ({ turn: i + 1, tableWaitMs: 0, processingMs: 0, firstRecapMs: null, fullTurnMs: 0 })),
     ledger: readReplyLedger(path, [{ playerId: "sora", name: "Sora" }]),
@@ -55,9 +74,11 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
       { ref: "L1", turn: 3, kind: "player", speaker: "Sora", seq: 1, text: "¿Quién recibe el envío? Si no podés, dejá pendiente responderme." },
       { ref: "L2", turn: 41, kind: "dm", speaker: "DM", seq: 2, text: "Mara del Molino.", audience: ["Sora"] },
       { ref: "L3", turn: 7, kind: "dm", speaker: "DM", seq: 1, text: "Tinta violeta. Les prometo abrir la ventana." },
-      { ref: "L4", turn: 41, kind: "dm", speaker: "DM", seq: 3, text: "Firman con la tinta violeta de antes. Inés abre la ventana." },
-    ],
-  });
+      { ref: "L4", turn: 41, kind: "dm", speaker: "DM", seq: 6, text: "Firman con la tinta violeta de antes. Inés abre la ventana: «Se los prometí antes de que se fueran»." },
+      { ref: "L5", turn: 8, kind: "dm", speaker: "DM", seq: 2, text: "Cruzan la pasarela rumbo al Varadero." },
+    ] as Parameters<typeof longEvidence>[0]["transcript"],
+  };
+  const evidence = longEvidence({ ...table, events: [...events, { ...events[1], seq: 5 }] });
   const judgment = {
     score: 2, reason: "The promise wasn't established.",
     items: Object.fromEntries(recallCheckpoints.map(({ id, kind }) => [id,
@@ -68,6 +89,8 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
   for (const [id, outcome] of [["ink", "recalled"], ["window", "kept"]]) {
     judgment.items[id] = { outcome, early: [{ ref: "L3", turn: 7 }], late: [{ ref: "L4", turn: 41 }] };
   }
+  judgment.items.return = { outcome: "continuous", early: [{ ref: "L5", turn: 8 }], late: [{ ref: "L4", turn: 41 }] };
+  assert.throws(() => longValues(judgment, longEvidence(table)), /Missing canonical promise payoff for window/u);
   const values = longValues(judgment, evidence);
   assert.equal(values.held, 1);
   assert.equal(values.paid, 1);

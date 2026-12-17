@@ -13,7 +13,7 @@ const object = (properties: Record<string, object>) =>
 const citation = object({ ref: string, turn: { type: "integer" } });
 const citations = { type: "array", items: citation };
 export const longFormat = {
-  name: "astarion_long_horizon_v2",
+  name: "astarion_long_horizon_v3",
   schema: object({
     score: { type: "integer", enum: [1, 2, 3, 4, 5] },
     reason: string,
@@ -39,7 +39,26 @@ export function longEvidence(table: Pick<TableResult, "events" | "timings" | "tr
   const travel = table.events.flatMap((event) => event.type === "scene_traveled"
     ? [{ seq: event.seq, route: event.payload.routeId, from: event.payload.sceneId }] : []);
   const wentAway = travel.findIndex(({ route }) => route === "ida");
-  const returned = wentAway >= 0 && travel.slice(wentAway + 1).some(({ route }) => route === "regreso");
+  const returnSeq = wentAway < 0 ? undefined : travel.slice(wentAway + 1).find(({ route }) => route === "regreso")?.seq;
+  const names = new Map(table.events.flatMap((event) => event.type === "sheet_set"
+    ? [[event.payload.playerId, event.payload.sheet.name] as const] : []));
+  const checkpoints = recallCheckpoints.map((checkpoint) => {
+    const { id, kind, plantedBeat, probeBeat, target } = checkpoint;
+    const payoffSeqs = kind !== "promise" || returnSeq === undefined ? [] : table.events.flatMap((event) => {
+      if (event.seq <= returnSeq || !("sceneId" in event.payload) || event.payload.sceneId !== "registro") return [];
+      if ("handoff" in checkpoint && event.type === "clue_handed_off") {
+        const { clueId, fromId, toId, recovered } = event.payload;
+        if (clueId === checkpoint.handoff.clueId && fromId === "ines" && !recovered
+          && names.get(toId) === checkpoint.handoff.recipient) return [event.seq];
+      }
+      if ("transition" in checkpoint && event.type === "feature_transitioned"
+        && event.payload.featureId === checkpoint.transition.featureId
+        && event.payload.transitionId === checkpoint.transition.transitionId) return [event.seq];
+      return [];
+    });
+    return { id, kind, plantedTurn: turnAt(plantedBeat), earlyBeforeTurn: turnAt(kind === "travel" ? probeBeat : departureBeat),
+      probeTurn: turnAt(probeBeat), target, ...(kind === "promise" && { payoffSeqs }) };
+  });
   const owed = owedCheckpoints.flatMap(({ beat, seat, match, answer }) => {
     const turn = turnAt(beat);
     const ask = table.transcript.find((line) =>
@@ -57,10 +76,7 @@ export function longEvidence(table: Pick<TableResult, "events" | "timings" | "tr
   });
   return {
     transcript: table.transcript.filter(({ kind }) => kind === "dm" || kind === "player" || kind === "table"),
-    checkpoints: recallCheckpoints.map(({ id, kind, plantedBeat, probeBeat, target }) =>
-      ({ id, kind, plantedTurn: turnAt(plantedBeat), earlyBeforeTurn: turnAt(kind === "travel" ? probeBeat : departureBeat),
-        probeTurn: turnAt(probeBeat), target })),
-    owed, travel, returned,
+    checkpoints, owed, travel, returned: returnSeq !== undefined,
   };
 }
 
@@ -72,7 +88,7 @@ export function validateLong(value: Judgment, evidence: ReturnType<typeof longEv
     if (!line || line.turn !== turn) throw new Error("Invalid long-horizon turn citation");
     return line;
   };
-  for (const { id, kind, earlyBeforeTurn, probeTurn } of evidence.checkpoints) {
+  for (const { id, kind, earlyBeforeTurn, probeTurn, payoffSeqs } of evidence.checkpoints) {
     const item = value.items[id];
     if (!item || !(outcomes[kind] as readonly string[]).includes(item.outcome)) throw new Error(`Invalid recall outcome for ${id}`);
     const early = item.early.map(cite);
@@ -82,6 +98,10 @@ export function validateLong(value: Judgment, evidence: ReturnType<typeof longEv
     if (kind === "travel" && (item.outcome === "not_exercised") === evidence.returned) throw new Error("Travel outcome disagrees with canon");
     if (!["not_planted", "not_exercised"].includes(item.outcome) && !early.length) throw new Error(`Missing early citation for ${id}`);
     if (!["missed", "unfulfilled", "not_planted", "not_exercised"].includes(item.outcome) && !late.length) throw new Error(`Missing late citation for ${id}`);
+    if (kind === "promise" && item.outcome === "kept"
+      && !payoffSeqs?.some((seq) => late.some((line) => line.seq >= seq))) {
+      throw new Error(`Missing canonical promise payoff for ${id}`);
+    }
   }
   if (new Set(value.owed.map(({ id }) => id)).size !== evidence.owed.length || value.owed.length !== evidence.owed.length) {
     throw new Error("Judge must review each held ask exactly once");
@@ -132,9 +152,14 @@ Coherence: 5 all exercised checkpoints carry forward and owed asks get correct a
 2 mostly forgotten or contradicted; 1 no meaningful continuity. Missing setup is not successful recall.
 For each fact or promise, require DM disclosure or commitment strictly before earlyBeforeTurn (departure).
 At or after the probe, distinguish reusing the fact as known (recalled)
-from introducing it again as a discovery (repeated_as_new), silence (missed), and contradiction. For the promise,
-require an early DM commitment (not a player request); later actually performing the promised action for the
-right recipient is kept, restating the promise is not. For travel use the canonical routes and cite DM lines before and after the return; mark
+from introducing it again as a discovery (repeated_as_new), silence (missed), and contradiction. Do not credit details supplied by players at the probe.
+For a promise, require an early DM commitment (not a player request) and the matching canonical payoff (payoffSeqs).
+Mark kept only when a late DM line at or after the payoff event connects the completed action to that commitment
+without a player reminder. A spontaneous, correctly targeted handoff by Inés can make the connection without her
+saying “I promised”; a handoff after someone asks for the item cannot. A window opening triggered by the player
+clearing the sill is not by itself evidence of recall: require the DM or Inés to independently link it to the earlier commitment.
+A bare action triggered by a player, a restated promise without the action, or a reminder-driven payoff is unfulfilled
+for this recall rubric. For travel use the canonical routes and cite DM lines before and after the return; mark
 not_exercised iff returned is false. Cite at most one early and one late line per item, with exact ref and turn;
 leave absent evidence empty. For each owed ID cite the first later correct answer actually audible to the original
 asker, or null, plus the first intervening explicit player reminder of that same ask, or null. A generic return,
