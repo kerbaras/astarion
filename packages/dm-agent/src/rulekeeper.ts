@@ -212,9 +212,21 @@ function verdict(result: IntentResult, pendingRoll: PlanExecutionResult["pending
 }
 
 /**
+ * The intent whose commit draws the first die: the one that records it, or else the one that ended the hero's
+ * turn and so handed initiative to enemies that roll after the plan.
+ */
+function drawingIntent(results: readonly IntentResult[], firstDraw: number) {
+  const own = results.findIndex(({ eventSeqs }) => eventSeqs.some((seq) => seq >= firstDraw));
+  if (own >= 0) return own;
+  const handOff = results.map(({ status, spentAction, kind }) => status === "applied" && (spentAction || kind === "pass_turn"))
+    .lastIndexOf(true);
+  return handOff >= 0 ? handOff : results.length - 1;
+}
+
+/**
  * Runs draft intents through the engine on a scratch copy of canon; the real log is untouched. Player rolls
- * stop at the request, and an intent whose commit would draw dice (opening combat rolls initiative and enemy
- * turns) is reported as `rolls_at_commit` with everything after it withheld, so the Brain learns legality and
+ * stop at the request, and an intent whose commit would draw dice (opening combat rolls initiative, ending a turn
+ * hands it to enemies that attack) is reported as `rolls_at_commit` with everything after it withheld, so the Brain learns legality and
  * what must be rolled, never an outcome. An intent the plan never reached behind a pending player roll is checked
  * on its own unless it depends on, or is a fallback for, another.
  */
@@ -225,8 +237,7 @@ export function previewIntents(intents: TurnPlan["intents"], request: Pick<Brain
     const execution = executeTurnPlan(plan, store, { sessionId: request.sessionId, actor: "dm" },
       { manualRolls: true, stepId: "rulekeeper-preview" });
     const firstDraw = store.read().slice(request.events.length).find(({ rng }) => rng.length > 0)?.seq;
-    const rolling = firstDraw === undefined ? -1
-      : execution.results.findIndex(({ eventSeqs }) => eventSeqs.some((seq) => seq >= firstDraw));
+    const rolling = firstDraw === undefined ? -1 : drawingIntent(execution.results, firstDraw);
     return execution.results.map((result, i) => rolling >= 0 && i >= rolling
       ? { intentId: result.intentId, verdict: i === rolling ? "rolls_at_commit" : "after_roll" }
       : verdict(result, execution.pendingRoll));
