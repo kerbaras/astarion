@@ -23,6 +23,7 @@ export const TURN_PLAN_KINDS = [
   "check_condition",
   "search_body",
   "talk",
+  "callout",
   "handoff",
   "help",
   "flee",
@@ -349,6 +350,7 @@ Reglas estrictas:
 - Si alguien declara Esquivar y solo expresa que queda disponible, alerta o cerca para ayudar si hace falta, eso describe su postura al esquivar, no una segunda acción de support o help. Emití solo defend para la postura; conservá por separado cualquier movimiento que realmente haya declarado. No hagas depender Esquivar de ese movimiento salvo que el jugador lo haya condicionado.
   - Antes de resolver, listá en declarations cada observación y cada guardia explícita, con actor, kind ("observe" o "guard") y su span textual. Citá exactamente ese mismo span al resolverla: observe se resuelve con observe o check y guard con supportAction:"guard". Proximidad, cautela, tener el arma lista, estar atento mientras viaja o examina no son montar guardia. No emitas support para una inspección. Una finalidad del viaje no se ejecuta antes de partir.
 - Posición en combate: clasificá por el efecto declarado, no por las palabras. Mantenerse donde ya está, seguir pegado a un aliado o no moverse de su lado es kind:"support", supportAction:"position": no mueve, no cambia alcance ni gasta acción. «Me quedo al lado de Bea para cubrirla», «la protejo» o «cubro a Bea sin moverme» sí declara protección: usá supportAction:"cover" o la Ayuda aplicable, aunque no haya movimiento. Si se pone junto a un aliado o avanza, usá kind:"move_local", moveAction:"step" y targetId como referencia; solo usá "engage" si busca trabarse.
+- Un grito breve dirigido a otro héroe o al grupo es kind:"callout", targetId del héroe si es individual y span textual con sus palabras. Es habla libre; no uses talk, npcId ni questionOutcome, ni le atribuyas un efecto de juego.
   - Para avanzar hacia una zona, usá moveAction:"step" con zone del próximo tramo desde la posición del héroe; no pongas targetId de un feature en combate.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
@@ -1163,6 +1165,14 @@ export function stationaryPosition(intent: TurnPlanIntent): boolean {
   return intent.kind === "support" && intent.supportAction === "position";
 }
 
+function normalizeAllyCallout(intent: TurnPlanIntent, party: PlanContext["party"]): TurnPlanIntent {
+  const target = intent.targetId ?? intent.npcId;
+  if (intent.kind !== "talk" || intent.dialogueKind !== "callout"
+    || (target && !party.some(({ id }) => id === target && id !== intent.actor))) return intent;
+  const { id, actor, span, dependsOn, fallbackFor } = intent;
+  return { kind: "callout", id, actor, span, targetId: target, dependsOn, fallbackFor };
+}
+
 export function attackCallout(span: string, text: string): boolean {
   if (!declarationContains(text, span)) return false;
   const words = declarationWords(span);
@@ -1486,14 +1496,14 @@ export async function planTurn(
         seat: parsed.data.clarification.seat,
         question: parsed.data.clarification.question,
         readings: parsed.data.clarification.options.map(({ label }) => label),
-        optionIntents: parsed.data.clarification.options.map(({ intent }) => intent),
+        optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
       return turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,
         sequence: context.sequence,
         inputs: [...params.inputs],
-        intents: parsed.data.intents.map((intent) => stationaryPosition(intent) ? { ...intent, supportAction: "position" } : intent),
+        intents: parsed.data.intents.map((intent) => normalizeAllyCallout(intent, context.party)),
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),

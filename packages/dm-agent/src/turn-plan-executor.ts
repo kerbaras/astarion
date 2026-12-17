@@ -542,7 +542,7 @@ export function executeTurnPlan(
     if ((linked?.actor === intent.actor && linked.deferredAttack) || (combat?.round === 1 && openingInPlan(events)
       && turnIndex(combat, intent.actor) > turnIndex(combat, combat.actor)
       && intent.kind !== "query" && intent.kind !== "scene_question" && intent.dialogueKind !== "callout"
-      && !freeReply && !stationaryPosition(intent))) {
+      && intent.kind !== "callout" && !freeReply && !stationaryPosition(intent))) {
       const hero = projectCharacterSheets(state).get(intent.actor);
       if (hero && intent.kind !== "attack" && intent.kind !== "skill") {
         const result = holdForTurn(intent, hero.name, undefined, [], "").result;
@@ -1364,6 +1364,15 @@ function adjudicateIntent(
         };
       }
 
+      case "callout": {
+        const ally = intent.targetId && sheets.get(intent.targetId);
+        if (!scene || (intent.targetId && (!ally || ally.id === intent.actor || session?.escapePositions?.has(ally.id)))) {
+          return { result: reject(intent, "invalid_target", "No hay un aliado presente a quien llamar.", state, sessionId) };
+        }
+        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+          eventSeqs: [], spentAction: false } };
+      }
+
       case "stay":
         return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], spentAction: false } };
 
@@ -1888,7 +1897,7 @@ const turnIndex = (combat: Combat, actor: string | null) => combat.order.findInd
 
 /** Keeps an action declared before its hero's round-1 turn, to resolve when that turn comes. */
 function freeCombatIntent(intent: TurnPlanIntent) {
-  return intent.kind === "talk" && intent.dialogueKind === "callout" || intent.kind === "improvise" && intent.quickLook
+  return intent.kind === "callout" || intent.kind === "talk" && intent.dialogueKind === "callout" || intent.kind === "improvise" && intent.quickLook
     || stationaryPosition(intent);
 }
 

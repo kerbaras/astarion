@@ -1264,11 +1264,19 @@ export function buildSceneOutcome(params: {
         reason ? "partially_answered" : "answered", speaker, [asker]));
       continue;
     }
-    if (intent?.npcId && ((result.status === "applied" && intent.dialogueKind === "callout" && !result.deferredAttack) || recoveredCallout(result))) {
+    const allyCallout = intent?.kind === "callout" || (intent?.kind === "talk" && intent.dialogueKind === "callout"
+      && result.rejection?.code === "invalid_target" && !result.eventSeqs.length);
+    const allyTarget = allyCallout && (intent.targetId ?? intent.npcId);
+    const calloutTarget = allyTarget && allyTarget !== result.actor && state.party.has(allyTarget) ? allyTarget : intent?.npcId;
+    const generalCallout = allyCallout && !allyTarget;
+    if (intent && (calloutTarget || generalCallout) && ((result.status === "applied" && !result.deferredAttack
+      && (intent.kind === "callout" || intent.dialogueKind === "callout"))
+      || (intent.kind === "talk" && allyCallout && (generalCallout || calloutTarget === allyTarget))
+      || recoveredCallout(result))) {
       const span = publicQuestionText(intent.span);
       const speaker = nameOf(result.actor);
-      const target = nameOf(intent.npcId);
-      const lead = `${speaker} le grita a ${target}`;
+      const target = calloutTarget ? nameOf(calloutTarget) : "el grupo";
+      const lead = calloutTarget ? `${speaker} le grita a ${target}` : `${speaker} grita`;
       const fact = sentence(span ? `${lead}: «${span}»` : lead);
       beats.push({ ref, ...eventBeat(fact, span
         ? { kind: "utterance", quote: span, playerCallout: { speaker, target } } : { requiredText: fact }) });
