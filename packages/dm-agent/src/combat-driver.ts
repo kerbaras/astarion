@@ -229,7 +229,9 @@ function playMonster(read: () => Projection, sessionId: string, id: string, appl
       ?? inReach.find(({ id: heroId }) => !attacked.has(heroId)) ?? inReach[0];
     attacked.add(target.id);
     try {
-      apply({ type: "resolve_rule", action: "act", args: { actorId: id, targetId: target.id, presetId: "atacar" } });
+      const special = combat.round >= 2 && monster.isBoss && monster.telegraphedSpecial;
+      apply({ type: "resolve_rule", action: "act",
+        args: { actorId: id, targetId: target.id, presetId: "atacar", ...(special && { special: true }) } });
     } catch {
       return;
     }

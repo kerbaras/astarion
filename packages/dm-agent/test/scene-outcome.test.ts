@@ -12,6 +12,7 @@ import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { DmModel, Message, Reply, Tool } from "../src/model.js";
+import { advanceCombat } from "../src/combat-driver.js";
 import { d20Canon } from "../src/d20.js";
 import { committedFindings, publicFinding } from "../src/findings.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
@@ -1828,6 +1829,46 @@ test("runtime 2 spawns the selected boss variant when two variants share an NPC"
   const monster = store.project().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard");
   assert.equal(monster?.maxHp, 81);
   assert.equal(monster.damageBonus, 5);
+});
+
+test("runtime 2 announces a kit boss special, then fires and consumes it once", (t) => {
+  const campaign = kit();
+  const special = "Golpe de escudo";
+  campaign.kit.bosses.push({ id: "captain", npcId: "guard", motive: "Proteger el dique",
+    tactics: [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }],
+    stats: { hp: 100, attackRange: "cerca", telegraphedSpecial: special } });
+  const { store, ctx } = setup(t, campaign);
+  for (const id of ["ana", "bea", "cai"]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...sheet(id, id), hp: 100, maxHp: 100 } }, ctx);
+  }
+  const read = () => store.project();
+  const combat = () => read().sessions.get(ctx.sessionId)?.combat;
+  const pending = () => read().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard")?.telegraphedSpecial;
+  const { outcome } = play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  assert.ok(outcome.beats.some(({ requiredText }) => requiredText?.includes(`«${special}» en la próxima ronda`)));
+  assert.equal(combat()?.round, 1);
+  assert.equal(pending(), special);
+  for (let turn = 0; turn < 7; turn++) {
+    const actor = combat()?.actor;
+    assert.ok(actor);
+    advanceCombat(read, ctx.sessionId, (command) => store.record(command, ctx), { handOff: actor });
+  }
+  assert.ok(combat()!.round >= 3);
+  assert.equal(pending(), null);
+  let round = 0;
+  const fired: { round: number; name: string }[] = [];
+  for (const event of store.read()) {
+    if (event.type === "turn_started") round = event.payload.round;
+    if (event.type !== "rule_resolved" || event.payload.args.actorId !== "guard") continue;
+    const action = event.payload.outcome as { attack?: { special?: { name: string } } };
+    if (action.attack?.special) fired.push({ round, name: action.attack.special.name });
+  }
+  assert.deepEqual(fired, [{ round: 2, name: special }]);
+  const events = store.read();
+  const rolls = tableRollResults(events, 0, ctx.sessionId, d20Canon(read(), events, ctx.sessionId));
+  assert.ok(rolls.some(({ text }) => text.includes(special)));
 });
 
 test("the Queen reacts when negotiation turns to combat and when she agrees to a ceasefire", (t) => {
