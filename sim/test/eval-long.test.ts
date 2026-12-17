@@ -22,6 +22,16 @@ test("long-horizon fixture schedules two fixed inputs for every beat and a late 
   assert.equal(recallCheckpoints.filter(({ kind }) => kind === "fact").length, 6);
   assert.equal(recallCheckpoints.filter(({ kind }) => kind === "promise").length, 3);
   assert.ok(recallCheckpoints.every(({ plantedBeat, probeBeat }) => probeBeat - plantedBeat >= 30));
+  if (longCampaign.schemaVersion !== 2) assert.fail("Expected a runtime 2 campaign");
+  const { clues, topologies } = longCampaign.kit;
+  for (const id of ["farol", "sello"]) {
+    assert.deepEqual(clues.find((clue) => clue.id === id)?.prop?.releases,
+      [{ topologyId: longScene.topologyId, sceneId: "registro" }]);
+    assert.equal(clues.find((clue) => clue.id === id)?.prop?.holderNpcId, "ines");
+  }
+  const window = topologies[0].scenes[0].features.find(({ id }) => id === "ventana");
+  assert.equal(window?.transitions?.[0].to, "abierta");
+  assert.match(window?.transitions?.[0].finding ?? "", /Inés abre la ventana/u);
 });
 
 test("long-horizon metrics use narrated held and paid journal rows and require valid answer audience and turn", (t) => {

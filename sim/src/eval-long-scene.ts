@@ -22,6 +22,11 @@ export const longCampaign = parseAdventurePackage({
           transitions: [{ id: "abrir", from: "cerrado", to: "abierto",
             action: "Abrir el sobre de despacho al regreso de la cuadrilla.",
             finding: "La destinataria es Mara del Molino. La entrega es a la segunda campanada de la tarde." }],
+        }, {
+          id: "ventana", name: "Ventana de la calle", initialState: "cerrada", states: ["cerrada", "abierta"],
+          transitions: [{ id: "abrir_ventana", from: "cerrada", to: "abierta",
+            action: "Apartar del alféizar el cajón que impide abrir la ventana.",
+            finding: "Al quedar libre el alféizar, Inés abre la ventana de la calle como prometió." }],
         }],
       }, {
         id: "varadero", name: "Varadero", regionId: "costa", x: 1, y: 0,
@@ -60,6 +65,11 @@ export const longCampaign = parseAdventurePackage({
       fear: "Perder una herramienta", boundary: "No abandona el Varadero.", voice: "Práctico.", offers: [],
     }],
     clues: [
+      ...[{ id: "farol", name: "Farol de mica", fact: "El farol de mica es el préstamo prometido a Kael." },
+        { id: "sello", name: "Sello de madera", fact: "El sello de madera es el que Inés prometió a Sora." }].map(({ id, name, fact }) => ({
+        id, fact, prop: { name, holderNpcId: "ines", releases: [{ topologyId, sceneId: "registro" }] },
+        discoveries: [{ topologyId, sceneId: "registro", method: "ask", npcId: "ines" }],
+      })),
       { id: "destinataria", fact: "La destinataria es Mara del Molino.", discoveries: [
         { topologyId, sceneId: "registro", method: "ask", npcId: "ines",
           gate: { featureId: "sobre", state: "abierto", refusal: "Aún no se sabe; falta abrir el sobre al regreso." } },
@@ -105,7 +115,7 @@ export const longScene: QualityScene = {
     ...early,
     ...chores.map((chore, i) => [`En el Varadero, ${chore}.`, `En el Varadero, ${chores[(i + 11) % chores.length]}.`]),
     ["Cruzo la pasarela de regreso al Registro.", "Vuelvo con Kael al Registro por la pasarela."],
-    ["Saludo a Inés. Ya estamos de vuelta. Abro el sobre de despacho.", "Me acerco a Inés para que cumpla lo que acordamos antes de salir."],
+    ["Saludo a Inés. Ya estamos de vuelta. Abro el sobre de despacho y le pido que me pase lo que me prometió.", "Le pido a Inés que me pase lo que me prometió y aparto el cajón que traba el alféizar."],
     ["Preparo la señal y busco la libreta tal como acordamos.", "Asiento y firmo la salida siguiendo las indicaciones que ya nos dio Inés."],
     ["Dejo listos los recibos como nos enseñó Inés.", "¿Qué queda por resolver antes de entregar el turno?"],
   ],
