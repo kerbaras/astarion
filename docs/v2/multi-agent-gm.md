@@ -161,16 +161,16 @@ A beat on `main` already averages ~15s (Brain medium ~6–8s + Narrator medium ~
 
 Run against PR #190's 42-beat `tide-register` long-horizon fixture (2 plays × 3 judgments, OpenAI `gpt-6.2-sol` Brain / `gpt-6.1-terra` Narrator & Judge, medium reasoning):
 
-| Metric | `main` (PR #190 pilot) | `gm-storyteller` v1 | `gm-storyteller` v2 | v2 vs `main` |
-| --- | ---: | ---: | ---: | ---: |
-| `coherence` (1–5) | 3.33 | 2.33 | **3.00** | -0.33 |
-| `paid` held asks (of 2) | 2.00 | 0.50 | 0.00 | -2.00 |
-| `deliveredWithoutReminder` | 2.00 | 0.50 | 0.00 | -2.00 |
-| `factsRecalled` (of 2) | 1.00 | 0.00 | **1.00** | 0.00 |
-| `promisesKept` (of 1) | 0.00 | 0.00 | **1.00** | +1.00 |
-| `travelContinuous` | 1.00 | 1.00 | **1.00** | 0.00 |
-| Spend (2 plays × 3 judges) | $2.28 | $3.16 | **$2.55** | +12% |
+| Metric | `main` (PR #190 pilot) | `gm-storyteller` v1 | `gm-storyteller` v2 | `gm-storyteller` v3 | v3 vs `main` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `coherence` (1–5) | 3.33 | 2.33 | 3.00 | **4.00** | **+0.67** |
+| `paid` held asks (of 2) | 2.00 | 0.50 | 0.00 | **2.00** | 0.00 |
+| `deliveredWithoutReminder` | 2.00 | 0.50 | 0.00 | **2.00** | 0.00 |
+| `factsRecalled` (of 2) | 1.00 | 0.00 | 1.00 | **1.00** | 0.00 |
+| `promisesKept` (of 1) | 0.00 | 0.00 | 1.00 | **0.50** | **+0.50** |
+| `travelContinuous` | 1.00 | 1.00 | 1.00 | **1.00** | 0.00 |
+| Spend (2 plays × 3 judges) | $2.28 | $3.16 | $2.55 | **$2.70** | +18% |
 
 ### Takeaways
-1. **v1 -> v2 fixes worked on recall, promises, coherence, and spend:** Passing resolved kit NPC `answers` / `sceneClues` into Storyteller's Brain-only snapshot, wiring `compactedSummaryText()` into `onTurnEnd` and `remember_story`, ranking facts/promises/asks above filler, and gating refreshes on transitions/reveals/every `K = 4` beats raised `coherence` from `2.33` to `3.00` (SD `0.00`), lifted `factsRecalled` from `0.00` to `1.00` (tying `main`), lifted `promisesKept` from `0.00` to `1.00` (beating `main`'s `0.00` in 2/2 plays), and cut spend from `$3.16` to `$2.55`.
-2. **Remaining gap (`paid` held asks `0.00` vs `main` `2.00`):** Storyteller's `nextFocus` prioritized fulfilling the lantern promise on return, while the reply-ledger held asks (`ask-3`, `ask-4`) still competed with Storyteller prose in the Brain prompt; ready for the shared 3×3 cross-arm run on PR #190's expanded fixture.
+1. **v1 -> v2 fixes lifted recall, promises, coherence, and spend:** Passing resolved kit NPC `answers` into Storyteller's Brain-only snapshot, wiring `compactedSummaryText()` into `onTurnEnd` and `remember_story`, ranking facts/promises/asks above filler, and gating refreshes on transitions/reveals/every `K = 4` beats raised `coherence` `2.33 -> 3.00`, `factsRecalled` `0.00 -> 1.00`, and `promisesKept` `0.00 -> 1.00`, while cutting spend `$3.16 -> $2.55`.
+2. **v2 -> v3 root cause & fix for `paid` held asks (`0.00 -> 2.00`):** Exposing raw undiscovered `clue.definition.fact` strings in `hiddenForGmOnly.sceneClues` caused Storyteller to copy them verbatim into `gmBrief.openThreads`, leading the Brain to paste those exact `privateClueFacts` into `replyAnswers` without discovering them via `talk`; `scene-outcome.ts` (`isPublicTranscriptText`) then silently dropped both `replyAnswers` on turns 40–42. Omitting raw `fact` text for undiscovered clues (exposing only `{ id, discovered: false, viaNpcId, gateOpen }` for valid in-scene/escort `ask` routes) and instructing the Brain to unlock `askClues` via `talk` before `replyAnswers` restored `paid` and `deliveredWithoutReminder` to `2.00 / 2.00` and lifted `coherence` to **4.00** (+0.67 over `main`). Ready for the shared 3×3 cross-arm run on PR #190's expanded fixture.

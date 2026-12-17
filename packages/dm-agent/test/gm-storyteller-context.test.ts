@@ -325,9 +325,17 @@ test("Storyteller receives kit NPC answers/clues in hiddenForGmOnly and gates re
   await runBeat(baseState.seq + 1);
   assert.equal(payloads.length, 1);
   const firstPayload = payloads[0] as {
-    world?: { hiddenForGmOnly?: { npcs?: { answers?: unknown[]; offers?: unknown[] }[]; sceneClues?: unknown[] } };
+    world?: {
+      hiddenForGmOnly?: {
+        npcs?: { answers?: unknown[]; offers?: unknown[] }[];
+        sceneClues?: { id: string; discovered: boolean; fact?: string; gateOpen?: boolean }[];
+      };
+    };
   };
   assert.ok(Array.isArray(firstPayload.world?.hiddenForGmOnly?.sceneClues));
+  for (const clue of firstPayload.world?.hiddenForGmOnly?.sceneClues ?? []) {
+    if (!clue.discovered) assert.equal(clue.fact, undefined);
+  }
   for (const npc of firstPayload.world?.hiddenForGmOnly?.npcs ?? []) {
     assert.ok(Array.isArray(npc.answers));
     assert.ok(Array.isArray(npc.offers));
