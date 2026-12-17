@@ -72,13 +72,37 @@ const PHASES: Record<HostedTurn["phase"], string> = {
 };
 
 export function HostedTurnBar({ state, playerId, seconds }: { state: HostedTurn; playerId: string; seconds: number | null }) {
+  const phaseLabel = state.paused
+    ? state.pause?.cause === "narration"
+      ? "Pausa del narrador · Tu asiento sigue activo"
+      : "Mesa en pausa · Tu asiento sigue activo"
+    : state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase];
   return (
     <div className="hosted-turn">
-      <span>{state.paused ? "Mesa en pausa" : state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase]}{!state.paused && !state.freeFlow && state.ready && state.phase === "waiting" && " · Confirmaste"}</span>
+      <span>{phaseLabel}{!state.paused && !state.freeFlow && state.ready && state.phase === "waiting" && " · Confirmaste"}</span>
       {state.combat && <strong>{state.combat.actorId === playerId ? "Combate · Tu turno" : `Combate · ${state.combat.actorName ?? "DM"} · Acción bloqueada`}</strong>}
       {state.combat?.initiative && state.combat.actorId !== playerId && <span>Iniciativa: {state.combat.initiative}</span>}
       {!state.paused && state.phase === "waiting" && <span className="hosted-clock">{seconds === null ? "Sin plazo activo" : `${seconds} s`}</span>}
     </div>
+  );
+}
+
+export function HostedPauseBanner({ state }: { state: HostedTurn }) {
+  if (!state.paused) return null;
+  const narration = state.pause?.cause === "narration";
+  const retryNote = state.pause?.narrationOnly
+    ? "El anfitrión puede reintentar solo la narración desde el estado guardado, sin repetir acciones ni tiradas."
+    : "El anfitrión puede reintentar el turno desde el estado guardado, sin repetir acciones.";
+  return (
+    <section className={`pause-banner${narration ? " narration" : ""}`} role="status" aria-live="polite" tabIndex={0}>
+      <span className="eyebrow">{narration ? "Pausa del narrador · Asiento conectado" : "Mesa en pausa · Asiento conectado"}</span>
+      <strong>{narration ? "Tu asiento y tus acciones están a salvo" : "Tu asiento sigue activo"}</strong>
+      <p>
+        {narration
+          ? `El narrador no pudo validar el relato de este turno y la mesa se pausó para no inventar nada. No te desconectaste ni tenés que volver a entrar. ${retryNote}`
+          : "El anfitrión pausó la mesa por un momento. Tus acciones están a salvo; no hace falta volver a entrar ni reenviar nada."}
+      </p>
+    </section>
   );
 }
 

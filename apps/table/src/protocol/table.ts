@@ -85,6 +85,14 @@ export type HostedRoll = {
   dice: { count: number; sides: number; keep?: "highest" | "lowest"; terms: RollTerm[] };
 };
 
+export type HostedPause = {
+  cause: "host" | "narration";
+  retryable: boolean;
+  narrationOnly: boolean;
+  seatSafe: boolean;
+  actionsSaved: boolean;
+};
+
 export type HostedTurn = {
   phase: "lobby" | "waiting" | "resolving" | "retryable" | "finished";
   canAct: boolean;
@@ -92,6 +100,7 @@ export type HostedTurn = {
   /** The host transcribes held voice clips into typed messages. */
   speech?: boolean;
   pauseReason?: string;
+  pause?: HostedPause;
   freeFlow?: boolean;
   paused?: boolean;
   ready: boolean;

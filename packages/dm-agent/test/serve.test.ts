@@ -32,7 +32,7 @@ function tempGameDir() {
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
   existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string,
-  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio">) {
+  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio" | "strictNarration" | "defaultRuntime">) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
   const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, ...runOptions, audit: (event) => {
@@ -3402,4 +3402,187 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.deepEqual(await request(rollPath, 202, input, current.token), receipt);
   assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),
     JSON.stringify(audit.filter(({ event }) => event === "tool")));
+});
+
+test("narrator-failure pause distinguishes itself from disconnect and host retry never reruns mechanics or skips hard failures", async (t) => {
+  const password = "pause-test-password-1";
+  let planCalls = 0;
+  let narratorCalls = 0;
+  let narratorMode: "offline" | "invalid" | "ok" = "offline";
+  let spendPause: string | undefined;
+  const makeModel = (): DmModel => ({
+    async generate() {
+      planCalls++;
+      return {
+        calls: [{
+          id: "plan", name: "submit_turn_plan",
+          args: {
+            intents: [
+              { id: "i1", kind: "move_local", actor: "hero_1", span: "Me acerco a observar la plaza." },
+              { id: "i2", kind: "move_local", actor: "hero_2", span: "Cubro a mi compañera." },
+            ],
+          },
+        }],
+      };
+    },
+    narrator: {
+      async generate(_system, [message]) {
+        narratorCalls++;
+        if (narratorMode === "offline") throw new Error("Terra offline");
+        assert.equal(message?.role, "user");
+        const { beats } = JSON.parse(message.text) as { beats?: { kind: string }[] };
+        if (narratorMode === "invalid") {
+          // Violates the hard dialogue-mark validator rule on prose segments.
+          return {
+            text: JSON.stringify({
+              ambience: null,
+              callback: null,
+              invitation: "¿Qué hacen?",
+              segments: (beats ?? [{}]).map(() => ({
+                kind: "narration",
+                text: "«¡Esto rompe la validación de diálogo inventado!»",
+              })),
+            }),
+          };
+        }
+        return {
+          text: JSON.stringify({
+            ambience: null,
+            callback: null,
+            invitation: "¿Qué hacen ahora?",
+            segments: (beats ?? [{}]).map(() => ({
+              kind: "narration",
+              text: "Ana avanza con cautela por la plaza mientras Bea le cubre la espalda.",
+            })),
+          }),
+        };
+      },
+    },
+  });
+
+  const first = await setup(t, makeModel(), 30_000, undefined, false, undefined, 7, password, undefined, {
+    defaultRuntime: 2,
+    strictNarration: true,
+    pauseReason: () => spendPause,
+  });
+  const game = await first.create(2);
+  const path = `/games/${game.gameId}`;
+  const authed = (suffix: string, body?: object, token?: string, usePassword = true) => fetch(first.base + path + suffix, {
+    method: body ? "POST" : "GET",
+    headers: {
+      ...(usePassword && { "x-astarion-password": password }),
+      ...(body && { "content-type": "application/json" }),
+      ...(token && { authorization: `Bearer ${token}` }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  const ana = await (await authed("/join", { name: "Ana", job: "guerrero" })).json();
+  const bea = await (await authed("/join", { name: "Bea", job: "sanador" })).json();
+  assert.equal((await authed("/actions", { turn: 1, text: "Me acerco a observar la plaza." }, ana.token)).status, 202);
+  assert.equal((await authed("/actions", { turn: 1, text: "Cubro a mi compañera." }, bea.token)).status, 202);
+
+  const pausedHost = await poll(
+    async () => (await authed("", undefined, hostToken)).json(),
+    ({ paused, phase }) => paused === true && phase === "retryable",
+  );
+  assert.equal(planCalls, 1);
+  assert.equal(narratorCalls, 2);
+  assert.deepEqual(pausedHost.pause, {
+    cause: "narration",
+    retryable: true,
+    narrationOnly: true,
+    seatSafe: true,
+    actionsSaved: true,
+  });
+  const canonSeqAtPause = pausedHost.rollCursor;
+
+  // Both seats stay connected (HTTP 200) and receive the reassuring narrator-pause metadata.
+  for (const seat of [ana, bea]) {
+    const res = await authed("?after=0&afterRoll=0&afterAction=0", undefined, seat.token);
+    assert.equal(res.status, 200);
+    const view = await res.json();
+    assert.equal(view.paused, true);
+    assert.equal(view.phase, "retryable");
+    assert.equal(view.canAct, false);
+    assert.deepEqual(view.pause, {
+      cause: "narration",
+      retryable: true,
+      narrationOnly: true,
+      seatSafe: true,
+      actionsSaved: true,
+    });
+    // Players cannot act or bypass the pause via /retry while paused.
+    assert.equal((await authed("/actions", { turn: 1, text: "Pruebo otra cosa." }, seat.token)).status, 409);
+    assert.equal((await authed("/retry", { turn: 1 }, seat.token)).status, 409);
+  }
+  await first.stop();
+
+  // Pause metadata and pending narration survive a server restart without auto-retrying.
+  const second = await setup(t, makeModel(), 30_000, undefined, false, first.dataDir, 7, password, undefined, {
+    defaultRuntime: 2,
+    strictNarration: true,
+    pauseReason: () => spendPause,
+  });
+  const authed2 = (suffix: string, body?: object, token?: string, usePassword = true) => fetch(second.base + path + suffix, {
+    method: body ? "POST" : "GET",
+    headers: {
+      ...(usePassword && { "x-astarion-password": password }),
+      ...(body && { "content-type": "application/json" }),
+      ...(token && { authorization: `Bearer ${token}` }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  const afterRestart = await (await authed2("", undefined, hostToken)).json();
+  assert.equal(afterRestart.paused, true);
+  assert.equal(afterRestart.phase, "retryable");
+  assert.deepEqual(afterRestart.pause, {
+    cause: "narration",
+    retryable: true,
+    narrationOnly: true,
+    seatSafe: true,
+    actionsSaved: true,
+  });
+  assert.equal(planCalls, 1);
+
+  // Spend cap still blocks host retry.
+  spendPause = "Mesa en pausa por gasto.";
+  assert.equal((await authed2("/retry", { turn: 1 }, hostToken, false)).status, 409);
+  spendPause = undefined;
+
+  // Wrong turn is rejected.
+  assert.equal((await authed2("/retry", { turn: 2 }, hostToken, false)).status, 409);
+
+  // Host retry when narrator still hits a hard validation failure does NOT bypass it or rerun mechanics.
+  narratorMode = "invalid";
+  const failedRetry = await authed2("/retry", { turn: 1 }, hostToken, false);
+  assert.equal(failedRetry.status, 202);
+  assert.deepEqual(await failedRetry.json(), { accepted: true, turn: 1, narrationOnly: true, retryFromCanon: true });
+  const stillPaused = await poll(
+    async () => (await authed2("", undefined, hostToken)).json(),
+    ({ paused, phase }) => paused === true && phase === "retryable",
+  );
+  assert.equal(planCalls, 1, "planner never reruns on narration-only host retry");
+  assert.equal(stillPaused.rollCursor, canonSeqAtPause, "canon mechanics never rerun on host retry");
+  assert.equal(stillPaused.narration.filter(({ kind }: { kind: string }) => kind === "dm").length, 1, "hard failure never publishes fallback narration");
+  assert.deepEqual(stillPaused.pause, {
+    cause: "narration",
+    retryable: true,
+    narrationOnly: true,
+    seatSafe: true,
+    actionsSaved: true,
+  });
+
+  // Once the narrator delivers valid prose, host retry finishes the turn from saved canon without rerunning mechanics.
+  narratorMode = "ok";
+  const okRetry = await authed2("/retry", { turn: 1 }, hostToken, false);
+  assert.equal(okRetry.status, 202);
+  const recovered = await poll(
+    async () => (await authed2("", undefined, hostToken)).json(),
+    ({ turn, phase, paused }) => turn === 2 && phase === "waiting" && paused === false,
+  );
+  assert.equal(planCalls, 1, "planner still never reran");
+  assert.equal(recovered.pause, undefined);
+  assert.equal(recovered.narration.filter(({ kind }: { kind: string }) => kind === "dm").length, 2);
+  assert.ok(second.audit.some(({ event, narrationOnly }) => event === "host_retry" && narrationOnly === true));
+  assert.equal((await authed2("/retry", { turn: 1 }, hostToken, false)).status, 409);
 });

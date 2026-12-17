@@ -483,6 +483,40 @@ describe("Hosted Mesa", () => {
     }
   });
 
+  it("explains a narrator-failure pause clearly without looking disconnected", () => {
+    const source = new HostedSource(new HostedApi(game, password), seat);
+    const table = vi.spyOn(tableHooks, "useTable");
+    vi.stubGlobal("window", { innerHeight: 768 });
+    try {
+      const state = hostedEvents({
+        ...hostedState(),
+        phase: "retryable",
+        paused: true,
+        canAct: false,
+        canAside: false,
+        freeFlow: false,
+        pause: { cause: "narration", retryable: true, narrationOnly: true, seatSafe: true, actionsSaved: true },
+      }, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+      table.mockReturnValue({ state, connection: { status: "live" }, send: vi.fn(), isMine: () => false });
+      const html = renderToStaticMarkup(createElement(Table, {
+        seat: { id: seat.playerId, name: seat.name, job: "mago" }, source, recorded: false, onLeave: vi.fn(), onRestart: vi.fn(),
+      }));
+      expect(html).toContain("En vivo");
+      expect(html).not.toContain("Sin conexión");
+      expect(html).not.toContain("Ya no estás en la sala");
+      expect(html).toContain("Pausa del narrador · Tu asiento sigue activo");
+      expect(html).toContain("Tu asiento y tus acciones están a salvo");
+      expect(html).toContain("No te desconectaste ni tenés que volver a entrar.");
+      expect(html).toContain("El anfitrión puede reintentar solo la narración desde el estado guardado, sin repetir acciones ni tiradas.");
+      expect(html).toContain("Consulta privada");
+      expect(html).not.toContain("Retomar turno");
+      expect(html).not.toContain("Pasar turno");
+    } finally {
+      table.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends the modified total for ordinary phone dice or each face when the host keeps one", () => {
     expect(makeRollAnswer(roll, () => 13)).toBe("17");
     const advantage = { ...roll, dice: { ...dice, count: 2, keep: "highest" as const } };
