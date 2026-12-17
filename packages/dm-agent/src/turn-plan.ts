@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
@@ -442,7 +443,7 @@ Reglas estrictas:
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
 - Si varios héroes declaran hacer por su cuenta la misma maniobra directa disponible sin prueba, conservá los intentos kind:"interact" con el mismo transitionId explícito. El motor aplica el cambio una sola vez; no inventes otro paso ni una aclaración.
 - Ambigüedad genuina: usá clarification SOLO cuando una declaración tenga 2-4 lecturas distintas y TODAS sean ejecutables ahora mismo en canon. Cada entrada de options lleva { label, intent } con un intent distinto y ejecutable para ese seat (PNJ presente y no derrotado, transición cuyo from coincida con feature.state, prueba disponible, salida con open:true, objetivo existente). Si solo una lectura es ejecutable ahora (p. ej. una compuerta trabada solo admite calzar el pasador, no levantarla), ejecutala directamente sin preguntar. No inventes alternativas que el jugador no mencionó, ni pidas aclaración para un seat que ya viaja a otra escena en este turno. La mesa lee question y los label textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones e inspecciones independientes y claras del turno, incluso de otros seats y otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
-- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
+- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. options vincula cada displayedLabel con su opción. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Para ejecutar la opción elegida, conservá los campos de selectedIntent; podés cambiar su id. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
 
 export function projectCharacterSheets(state: Projection): Map<string, CharacterSheet> {
   const result = new Map<string, CharacterSheet>();
@@ -494,20 +495,27 @@ function numberedClarificationChoice(reply: string) {
 }
 
 function clarificationContext(
-  { seat: _seat, originalText, question, readings, optionIntents, plannedSpans }: PendingClarification,
+  { seat: _seat, originalText, question, readings, displayedReadings, optionIntents, plannedSpans }: PendingClarification,
   reply: string,
 ) {
   const trimmed = reply.toLowerCase().trim();
   const number = numberedClarificationChoice(reply)?.[1];
   const choice = trimmed.replace(/[.!)]$/u, "");
-  const index = number ? Number(number) - 1
+  const ordinal = number ? Number(number) - 1
     : ["primera", "segunda", "tercera", "cuarta"].indexOf(choice.replace(/^la\s+/u, ""));
+  const words = declarationWords(reply);
+  const matches = readings.flatMap((label, i) =>
+    [label, displayedReadings?.[i]].some((name) => name && declarationWords(name) === words) ? [i] : []);
+  const index = ordinal >= 0 ? ordinal : matches.length === 1 ? matches[0] : -1;
   const selectedReading = readings[index];
   const selectedIntent = selectedReading ? optionIntents?.[index] : undefined;
   return {
     originalText,
     question,
     readings,
+    ...(displayedReadings && { options: readings.map((label, i) => ({
+      label, displayedLabel: displayedReadings[i] ?? label, intent: optionIntents?.[i],
+    })) }),
     plannedSpans,
     ...(selectedReading && { selectedReading }),
     ...(selectedIntent && { selectedIntent }),
@@ -1428,13 +1436,20 @@ function inputCoverage(
   const uncovered: UncoveredSpan[] = [];
   let intentWords = 0;
   let coveredWords = 0;
+  let clarificationProblem: string | undefined;
   inputs.forEach(({ id, seat, text }, input) => {
     if (!isSelected(id)) return;
     const explicit = dispositions.filter((entry) => entry.input === input);
     const reply = pending?.seat === seat ? clarificationContext(pending, text) : undefined;
-    const selectsPending = reply && (reply.selectedReading
-      || [...pending!.readings, ...pending!.displayedReadings ?? []].some((reading) => declarationWords(reading) === declarationWords(text)))
-      && intents.some(({ actor, span }) => actor === seat && declarationContains(pending!.originalText, span));
+    const option = reply?.selectedIntent;
+    const prefix = numberedClarificationChoice(text)?.[0];
+    const choice = prefix ?? text;
+    const matchesOption = (intent: TurnPlanIntent) => option && isDeepStrictEqual({ ...intent, id: option.id }, option);
+    const selectsPending = intents.some(matchesOption);
+    if (option && intents.some((intent) => intent.actor === seat && !matchesOption(intent)
+      && (intent.id === option.id || declarationContains(reply.originalText, intent.span) || declarationContains(choice, intent.span)))) {
+      clarificationProblem ??= `inputs[${input}] «${choice}» elige «${reply.selectedReading}». Usá el selectedIntent de esa opción, no otro intent.`;
+    }
     const covered = new Uint8Array(text.length);
     const tokens = [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
     const cover = (span: string, literal = false) => {
@@ -1455,7 +1470,6 @@ function inputCoverage(
       tokens.filter(({ 0: word, index }) => covered.subarray(index, index + word.length).every(Boolean)).length;
 
     if (selectsPending) {
-      const prefix = numberedClarificationChoice(text)?.[0];
       covered.fill(1, 0, prefix ? text.length - text.trimStart().length + prefix.length : text.length);
     }
     for (const { actor, span, gestureSpan } of intents) {
@@ -1485,7 +1499,7 @@ function inputCoverage(
       start = end;
     }
   });
-  return { coveredDispositions, uncovered, intentWords, coveredWords };
+  return { coveredDispositions, uncovered, intentWords, coveredWords, clarificationProblem };
 }
 
 function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[],
@@ -1656,14 +1670,15 @@ export async function planTurn(
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
-      const { coveredDispositions, uncovered, intentWords, coveredWords } = inputCoverage(params.inputs, parsed.data.intents, parsed.data.dispositions,
+      const intents = parsed.data.intents.map((intent) => normalizeAllyCallout(intent, context.party));
+      const { coveredDispositions, uncovered, intentWords, coveredWords, clarificationProblem } = inputCoverage(params.inputs, intents, parsed.data.dispositions,
         parsed.data.clarification, parsed.data.consumedInputIds, params.clarification);
       const plan = turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,
         sequence: context.sequence,
         inputs: [...params.inputs],
-        intents: parsed.data.intents.map((intent) => normalizeAllyCallout(intent, context.party)),
+        intents,
         dispositions: coveredDispositions,
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
@@ -1671,13 +1686,17 @@ export async function planTurn(
         ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
       });
-      if (!uncovered.length || (plan.decision === "wait" && !params.mustAdvance && params.inputs.every(({ id }) => id !== undefined))) return plan;
-      if (!partial || intentWords > partial.intentWords
-        || (intentWords === partial.intentWords && coveredWords >= partial.coveredWords)) {
-        partial = { plan, uncovered, intentWords, coveredWords };
+      if (clarificationProblem) {
+        problem = clarificationProblem;
+      } else {
+        if (!uncovered.length || (plan.decision === "wait" && !params.mustAdvance && params.inputs.every(({ id }) => id !== undefined))) return plan;
+        if (!partial || intentWords > partial.intentWords
+          || (intentWords === partial.intentWords && coveredWords >= partial.coveredWords)) {
+          partial = { plan, uncovered, intentWords, coveredWords };
+        }
+        problem = `Quedaron fragmentos de mensajes consumidos sin respuesta: ${uncovered.map(({ input, span }) =>
+          `inputs[${input}] «${span}»`).join("; ")}. Cubrí cada uno con un intent o una disposición específica.`;
       }
-      problem = `Quedaron fragmentos de mensajes consumidos sin respuesta: ${uncovered.map(({ input, span }) =>
-        `inputs[${input}] «${span}»`).join("; ")}. Cubrí cada uno con un intent o una disposición específica.`;
     }
     const reason = problem ?? "El planificador no devolvió un TurnPlan válido.";
     rejections.push(reason);

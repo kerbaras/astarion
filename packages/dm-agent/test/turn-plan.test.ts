@@ -692,6 +692,45 @@ test("a numbered clarification choice leaves a new question for planner repair",
   assert.deepEqual(plan.dispositions?.map(({ span }) => span), [question]);
 });
 
+test("a displayed clarification label repairs a draft that resolves the wrong option", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Le pregunto cómo abrir la reja.";
+  const other = { id: "first", kind: "talk" as const, actor: "ana", span: originalText, npcId: "guard", dialogueKind: "agenda" as const };
+  const selected = { id: "second", kind: "talk" as const, actor: "ana", span: originalText,
+    npcId: "herbalist", dialogueKind: "answer" as const, clueId: "latch" };
+  const label = "A herbolaria";
+  let attempts = 0;
+  let plannerContext: unknown;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const first = messages[0];
+      assert.ok(first.role === "user");
+      plannerContext = JSON.parse(first.text).inputs[0].clarification.options;
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[0\].*A herbolaria/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [attempts === 1 ? { ...other, id: selected.id } : { ...selected, id: "ask" }],
+      } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: label }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le preguntás?", readings: ["Al Sereno", "A Ilse"],
+      displayedReadings: ["Al centinela", label], plannedSpans: [], optionIntents: [other, selected] },
+  });
+  assert.deepEqual(plan.intents, [{ ...selected, id: "ask" }]);
+  assert.equal(attempts, 2);
+  assert.deepEqual(plannerContext, [
+    { label: "Al Sereno", displayedLabel: "Al centinela", intent: other },
+    { label: "A Ilse", displayedLabel: label, intent: selected },
+  ]);
+  assert.deepEqual(plan.dispositions, []);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();

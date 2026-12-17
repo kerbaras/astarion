@@ -3231,7 +3231,8 @@ test("a numbered clarification reply uses that player's previous options after a
   game.submit(bea.token, 2, "1");
   await untilTurn(3);
   assert.deepEqual(contexts[1], [
-    { id: "m2", seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse", selectedIntent: options[0].intent } },
+    { id: "m2", seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse",
+      selectedIntent: options[0].intent, options: options.map((option, i) => ({ ...option, displayedLabel: ["A herbolaria", "Al centinela"][i] })) } },
     { id: "m3", seat: "hero_2", text: "1" },
   ]);
   const narration = game.playerState(0, 0, 0, ana.token).narration;
@@ -4457,7 +4458,7 @@ test("a clarification reply by option label can resolve the original action", as
   await table.until(({ turn }) => turn === 3);
   assert.equal(table.seen.length, 2);
   assert.equal(table.seen[1].inputs[0].clarification?.originalText, originalText);
-  assert.equal(table.seen[1].inputs[0].clarification?.selectedReading, undefined);
+  assert.equal(table.seen[1].inputs[0].clarification?.selectedReading, "A Ilse");
   assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 2 && text.includes("Bajo el musgo hay un pestillo")));
 });
 
