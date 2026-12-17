@@ -1,4 +1,4 @@
-import type { Handout, HostedTurn, RollRequest, Seat, Sheet, TableEvent } from "../protocol/table";
+import type { Handout, HostedTurn, RollRequest, Seat, Sheet, TableEnding, TableEvent } from "../protocol/table";
 
 export type SceneEntry = { kind: "scene"; id: string; name: string; turn: number };
 
@@ -15,6 +15,7 @@ export type TableState = {
   sheets: Record<string, Sheet>;
   handouts: Handout[];
   requests: RollRequest[];
+  ending?: TableEnding;
 };
 
 export const emptyTable: TableState = {
@@ -45,6 +46,8 @@ export function applyTableEvent(state: TableState, event: TableEvent): TableStat
       return { ...state, turn: event.turn, phase: event.phase, deadline: event.deadline ?? null, ...(event.hosted && { hosted: event.hosted }) };
     case "sheet":
       return { ...state, sheets: { ...state.sheets, [event.sheet.id]: event.sheet } };
+    case "ending":
+      return { ...state, ending: event.ending };
     case "roll_request":
       return state.requests.some(({ id }) => id === event.request.id)
         ? state

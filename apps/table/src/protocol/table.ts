@@ -103,6 +103,9 @@ export type Receipt =
   | { kind: "rejected"; error: string; pendingRoll?: true }
   | { kind: "query"; answer: string };
 
+/** How a hosted game finished and what the party achieved, told on every seat's closing screen. */
+export type TableEnding = { outcome: "completed" | "defeated" | "stalled" | "closed"; recap: string[] };
+
 export type TableEvent =
   | { kind: "seats"; seats: Seat[] }
   | { kind: "scene"; name: string; frame?: string; clues?: string[]; options?: string[]; snapshot?: true }
@@ -129,7 +132,8 @@ export type TableEvent =
     }
   | { kind: "roll_request"; request: RollRequest }
   | { kind: "sheet"; sheet: Sheet }
-  | { kind: "handout"; handout: Handout };
+  | { kind: "handout"; handout: Handout }
+  | { kind: "ending"; ending: TableEnding };
 
 /** What the player submits. `inputId` is unique per submission; the DM echoes it back. */
 export type PlayerIntent =

@@ -92,6 +92,12 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
   assert.match(narration.join(" "), /soberana del calabozo del sur recibe el tributo/i);
   assert.equal(narration[2]!.match(/El grupo llega a Bóveda de Raíces\./gu)?.length, 1, "both heroes going is one journey, told once");
   assert.doesNotMatch(narration[2]!, /ya está en/u);
+  const { outcome, recap } = state.ending as { outcome: string; recap: string[] };
+  assert.equal(outcome, "completed");
+  assert.match(recap[0]!, /^Recorrieron .+, Bóveda de Raíces, .+ y El Portal del Sur\.$/u);
+  assert.match(recap[1]!, /^Sellaron el trato con .+\.$/u);
+  assert.ok(narration.at(-1)!.includes(recap[1]!), "the recap names the NPC as the table heard it");
+  assert.match(recap.at(-1)!, /^Objetivo cumplido: /u);
 });
 
 test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which has no travel exit", async (t) => {

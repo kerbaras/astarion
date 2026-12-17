@@ -30,7 +30,7 @@ import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { DeparturePlan, HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
-import { terminalRewardCommands } from "./terminal-reward.js";
+import { terminalRewardCommands, terminalRewardText } from "./terminal-reward.js";
 import type { TerminalReward } from "./terminal-reward.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
@@ -591,7 +591,29 @@ export class MultiplayerGame {
         publicCombatLabel(name, this.#combatCues(events))),
       rollCursor: events.at(-1)?.seq ?? 0,
       rollResults: this.#publicRollResults(events, afterRoll, view, knowledge),
+      ending: this.#phase === "finished" ? this.#closingRecap(state, view, events) : null,
     };
+  }
+
+  /** How a finished game ended and what the party achieved, for the seats' closing screen. */
+  #closingRecap(state: Projection, view: TableView, events: readonly CanonEvent[]): {
+    outcome: "completed" | "defeated" | "stalled" | "closed"; recap: string[];
+  } {
+    if (view.party.length && !view.party.some(({ hp }) => hp > 0)) return { outcome: "defeated", recap: [] };
+    if (this.#runtimeVersion === 2 && projectScene(state, this.id)?.terminal) {
+      const world = state.sceneWorld!;
+      const scenes = [...new Set(world.visits.get(this.id)?.map(({ sceneId }) => sceneId))]
+        .map((id) => world.scenes.get(id)?.definition.name ?? id);
+      const journey = scenes.length > 1 && `Recorrieron ${scenes.slice(0, -1).join(", ")} y ${scenes.at(-1)}.`;
+      const reward = events.flatMap((event) => event.sessionId === this.id && event.type === "quest_set"
+        ? [terminalRewardText(event)] : []).at(-1);
+      const { visibleText } = tableKnowledge(state, this.id, undefined, this.#entries);
+      const recap = [journey, ...adventureEnding(state, this.id, false, events) ?? [], reward];
+      return { outcome: "completed", recap: recap.flatMap((line) => line ? [visibleText(line)] : []) };
+    }
+    const beatId = state.sessions.get(this.id)?.sceneId;
+    if (this.#runtimeVersion !== 2 && beatId && findBeat(this.#dm!.campaign, beatId)?.terminal) return { outcome: "completed", recap: [] };
+    return { outcome: this.#idleCombatTurns >= this.#settings.size ? "stalled" : "closed", recap: [] };
   }
 
   state(cursor: number, afterRoll: number, afterAction: number, _host: null) {

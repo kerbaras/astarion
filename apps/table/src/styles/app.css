@@ -410,6 +410,17 @@ img { display: block; max-width: 100%; }
 .ending-mark { display: block; font-size: 20px; color: var(--gold); }
 .ending h2 { margin: 6px 0 6px; font: 600 28px/1.1 var(--serif); }
 .ending p { margin: 0 auto 18px; max-width: 30ch; font-size: 14.5px; color: #cfc4ad; }
+.ending-recap {
+  margin: -4px 0 20px;
+  padding: 14px 4px 0;
+  list-style: none;
+  text-align: left;
+  border-top: 1px solid rgba(216, 178, 106, 0.22);
+}
+.ending-recap li { position: relative; padding-left: 20px; font: 17px/1.35 var(--serif); color: #e9dfc8; }
+.ending-recap li + li { margin-top: 10px; }
+.ending-recap li::before { content: "✦"; position: absolute; left: 0; top: 1px; font-size: 11px; color: var(--gold); }
+.ending .cta:only-child { grid-column: 1 / -1; }
 .sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .sheet-actions .ghost { justify-content: center; height: 54px; font-size: 15px; font-weight: 600; }
 
