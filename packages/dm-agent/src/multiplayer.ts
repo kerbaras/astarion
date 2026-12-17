@@ -82,6 +82,7 @@ type Checkpoint = {
   nextMessageId?: number;
   resolutionStartSeq?: number;
   deadline: number | null;
+  pausedAt?: number;
   idleCombatTurns: number;
   retryFromCanon?: boolean;
   passed?: string[];
@@ -150,6 +151,7 @@ export class MultiplayerGame {
   readonly #legacyResolutionStartSeq?: number;
   #timer?: ReturnType<typeof setTimeout>;
   #deadline: number | null = null;
+  #pausedAt?: number;
   #work?: Promise<void>;
   #compactionWork?: Promise<void>;
   #compactThrough = 0;
@@ -233,6 +235,7 @@ export class MultiplayerGame {
         }
       }
       this.#deadline = saved?.deadline ?? null;
+      this.#pausedAt = saved?.pausedAt;
       this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
       this.#retryFromCanon = saved?.retryFromCanon ?? false;
       const requestedRuntime = create
@@ -272,7 +275,7 @@ export class MultiplayerGame {
   }
 
   resume() {
-    if (this.host.pauseReason?.()) return;
+    if (this.#pausedAt !== undefined || this.host.pauseReason?.()) return;
     if (this.#phase === "waiting" && !this.#journal && !this.#inbox.length && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
     if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2) this.#scheduleCompaction(replay(this.#store.read()));
     if (this.#phase === "resolving") {
@@ -320,11 +323,11 @@ export class MultiplayerGame {
       ...(this.#sceneCompaction && { sceneCompaction: this.#sceneCompaction }),
       ...(this.#runtimeVersion === 2 && { inbox: this.#inbox, nextMessageId: this.#nextMessageId }),
       deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
+      ...(this.#pausedAt !== undefined && { pausedAt: this.#pausedAt }),
       ...(this.#retryFromCanon && { retryFromCanon: true }),
       passed: [...this.#passed], receipts: [...this.#receipts],
       ...(this.#asideCommandReceipts.size && { asideCommandReceipts: [...this.#asideCommandReceipts] }),
       recovery: [...this.#recovery], revisions: [...this.#revisions],
-      ...(this.#heldDeclarations.length && { heldDeclarations: this.#heldDeclarations }),
     };
     const write = () => {
       if (this.#journal) {
@@ -337,6 +340,7 @@ export class MultiplayerGame {
         this.#db.prepare("INSERT INTO hosted_command_receipts VALUES (?, ?, ?, ?)")
           .run(receipt.playerId, receipt.id, receipt.turn, receipt.digest);
       }
+      if (this.#heldDeclarations.length) checkpoint.heldDeclarations = this.#heldDeclarations;
       this.#db.prepare("INSERT OR REPLACE INTO hosted_game (id, checkpoint) VALUES (1, ?)").run(JSON.stringify(checkpoint));
     };
     if (canon) {
@@ -543,8 +547,9 @@ export class MultiplayerGame {
     const now = Date.now();
     const knowledge = state.sceneWorld && afterRoll < (events.at(-1)?.seq ?? 0) ? tableKnowledge(state, this.id) : undefined;
     return {
-      gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn, deadline: this.#deadline,
-      eligible: this.#phase === "waiting" ? this.#journal?.eligible ?? this.#eligible(view) : [],
+      gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn,
+      deadline: this.#pausedAt === undefined ? this.#deadline : null, paused: this.#pausedAt !== undefined,
+      eligible: this.#phase === "waiting" && this.#pausedAt === undefined ? this.#journal?.eligible ?? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
       readiness: view.party.map(({ id }) => ({
         playerId: id,
@@ -629,6 +634,7 @@ export class MultiplayerGame {
       }
     }
     const receipt = commandId ? { playerId: player.id, id: commandId, turn, digest } : undefined;
+    this.#requireUnpaused();
     const afterRoll = events.at(-1)?.seq ?? 0;
     const action = !/^\/tirar(?:\s|$)/i.test(text);
     if (action && this.#missedCombatTurn(player.id, turn)) throw new GameError(409, lateCombatMove);
@@ -669,6 +675,7 @@ export class MultiplayerGame {
     if (previous) {
       if (JSON.stringify(previous) !== JSON.stringify(input)) throw new GameError(409, "That input ID is already in use.");
     } else {
+      this.#requireUnpaused();
       let text: string | undefined;
       if (kind === "roll") {
         const pending = openRoll(state, player.id);
@@ -705,14 +712,14 @@ export class MultiplayerGame {
   }
 
   #freeFlow(view: TableView & { pendingRolls: { playerId: string }[] }, playerId: string) {
-    return this.#runtimeVersion === 2 && !view.combat.active
+    return this.#pausedAt === undefined && this.#runtimeVersion === 2 && !view.combat.active
       && this.#eligible(view).includes(playerId)
       && !view.pendingRolls.some((roll) => roll.playerId === playerId)
       && (this.#phase === "waiting" || this.#phase === "resolving");
   }
 
   #canAside(view: TableView & { pendingRolls: { playerId: string }[] }, playerId: string) {
-    return this.#runtimeVersion === 2 && view.combat.active && playerId !== view.combat.currentActor
+    return this.#pausedAt === undefined && this.#runtimeVersion === 2 && view.combat.active && playerId !== view.combat.currentActor
       && !view.pendingRolls.some((roll) => roll.playerId === playerId)
       && (this.#phase === "waiting" || this.#phase === "resolving") && !this.#missedCombatTurn(playerId, this.#turn);
   }
@@ -876,8 +883,50 @@ export class MultiplayerGame {
     return { phase: this.#phase };
   }
 
+  setPaused(paused: boolean) {
+    const pausedAt = this.#pausedAt;
+    if (paused === (pausedAt !== undefined)) return { paused, turn: this.#turn };
+    if (this.#phase !== "waiting" && this.#phase !== "retryable") {
+      throw new GameError(409, "Only a waiting or retryable table can be paused.");
+    }
+    const now = Date.now();
+    const deadline = this.#deadline;
+    const journalDeadline = this.#journal?.deadline;
+    const readyAt = this.#journal?.readyAt;
+    this.#pausedAt = paused ? now : undefined;
+    if (pausedAt !== undefined) {
+      const shift = now - pausedAt;
+      if (deadline !== null) this.#deadline = deadline + shift;
+      if (this.#journal) {
+        if (journalDeadline != null) this.#journal.deadline = journalDeadline + shift;
+        if (readyAt !== undefined) this.#journal.readyAt = readyAt + shift;
+      }
+    }
+    try { this.#save(); }
+    catch (error) {
+      this.#pausedAt = pausedAt;
+      this.#deadline = deadline;
+      if (this.#journal) {
+        this.#journal.deadline = journalDeadline ?? null;
+        this.#journal.readyAt = readyAt;
+      }
+      throw error;
+    }
+    if (paused) {
+      clearTimeout(this.#timer);
+      this.#timer = undefined;
+    } else this.resume();
+    this.audit({ event: paused ? "game_paused" : "game_resumed", gameId: this.id, turn: this.#turn });
+    return { paused, turn: this.#turn };
+  }
+
+  #requireUnpaused() {
+    if (this.#pausedAt !== undefined) throw new GameError(409, "La mesa está en pausa.");
+  }
+
   retry(token: string | undefined, turn: number) {
     this.#seat(token, this.#view(this.#events()).party);
+    this.#requireUnpaused();
     if (turn !== this.#turn || this.#phase !== "retryable") {
       throw new GameError(409, "That turn is not waiting to be retried. Poll state for the current turn.");
     }
@@ -931,7 +980,7 @@ export class MultiplayerGame {
     if (this.#timer && readyAt === undefined) return;
     clearTimeout(this.#timer);
     this.#deadline = deadline;
-    if (this.#closing) return;
+    if (this.#closing || this.#pausedAt !== undefined) return;
     const closeAt = Math.min(deadline, readyAt ?? deadline);
     this.#timer = setTimeout(() => this.#resolve("play", closeAt === deadline), Math.max(0, closeAt - Date.now()));
     this.#timer.unref();
@@ -944,6 +993,7 @@ export class MultiplayerGame {
   }
 
   #resolve(mode: "play" | "interrupted" | "retryFromCanon" = "play", timedOut = false) {
+    if (this.#pausedAt !== undefined) return;
     if (this.host.pauseReason?.()) { this.#clearTimer(); return; }
     const view = this.#view();
     const journal = this.#collect(this.#eligible(view));
@@ -1078,7 +1128,13 @@ export class MultiplayerGame {
       this.#turn++;
       const hero = view.party.find(({ id }) => id === view.combat.currentActor);
       if (hero) {
-        if (!view.pendingRolls.some(({ playerId }) => playerId === hero.id)) this.#say("dm", `¿Qué hacés, ${hero.name}?`, hero.id);
+        const pending = this.#heldDeclarations.filter(({ intent }) => intent.actor === hero.id)
+          .map(({ intent }) => `«${intent.span}»`).join("; ");
+        if (!view.pendingRolls.some(({ playerId }) => playerId === hero.id)) {
+          this.#say("dm", pending
+            ? `${hero.name}, quedó pendiente: ${pending}. Escribí «Confirmo» para intentarlo, o decí qué hacés en cambio.`
+            : `¿Qué hacés, ${hero.name}?`, hero.id);
+        }
         this.#arm();
       }
       this.#phase = "waiting";
@@ -1262,7 +1318,7 @@ export class MultiplayerGame {
         ...(summary && summary.through === visits?.at(-2)?.exited?.seq && { publishedSummary: summary.text }),
       },
     });
-    if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn });
+    if (narration.fallback) this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn, attempts: narration.fallbackReasons });
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq);
@@ -1338,7 +1394,6 @@ export class MultiplayerGame {
         const read = () => replay(this.#store.read());
         if (view.combat.currentActor === id) record({ type: "next_turn" }, `pass-${read().seq}`);
         if (this.#heldDeclarations.length) {
-          // A hero's held opening action may come due on the turns this timeout hands over.
           journal.plan ??= { runId: this.id, turn: this.#turn, sequence: read().seq, inputs: [], intents: [] };
           const execution = this.#executePlan(journal, journal.plan);
           if (execution.pendingRoll) {
@@ -1374,7 +1429,9 @@ export class MultiplayerGame {
       const previous = this.#previousTurn();
       const departure = previous && !previous.plan && !previous.combatActor ? this.#previousTurn(true) : previous;
       try {
-        plan = await planTurn(this.#model, {
+        plan = this.#heldConfirmation(journal, inputs)
+          ? { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [] }
+          : await planTurn(this.#model, {
           runId: this.id,
           turn: this.#turn,
           sessionId: this.id,
@@ -1460,24 +1517,32 @@ export class MultiplayerGame {
    */
   #executePlan(journal: Journal, plan: TurnPlan, resumedRoll?: { rollId: string; answer?: RollAnswer; cancel?: true }): PlanExecutionResult {
     let execution!: PlanExecutionResult;
-    this.#save(undefined, (record) => {
-      if (resumedRoll?.cancel) {
-        const { rollId } = resumedRoll;
-        const roll = replay(this.#store.read()).rolls.get(rollId);
-        if (roll?.status === "pending") record({ type: "cancel_roll", rollId }, this.#context);
-      }
-      execution = executeTurnPlan(plan, { read: () => this.#store.read(), record,
-        committedCommand: (sessionId, id) => this.#store.committedCommand(sessionId, id),
-      }, this.#context, {
-        manualRolls: this.#settings.manualRolls,
-        stepId: "plan",
-        existingResults: structuredClone(journal.planResults ?? []),
-        heldDeclarations: this.#heldDeclarations,
-        ...(resumedRoll && { resumedRoll }),
+    const priorHeld = this.#heldDeclarations;
+    try {
+      this.#save(undefined, (record) => {
+        if (resumedRoll?.cancel) {
+          const { rollId } = resumedRoll;
+          const roll = replay(this.#store.read()).rolls.get(rollId);
+          if (roll?.status === "pending") record({ type: "cancel_roll", rollId }, this.#context);
+        }
+        execution = executeTurnPlan(plan, { read: () => this.#store.read(), record,
+          committedCommand: (sessionId, id) => this.#store.committedCommand(sessionId, id),
+        }, this.#context, {
+          manualRolls: this.#settings.manualRolls,
+          stepId: "plan",
+          existingResults: structuredClone(journal.planResults ?? []),
+          heldDeclarations: this.#heldDeclarations,
+          waitForHeldConfirmation: true,
+          confirmHeld: this.#heldConfirmation(journal, plan.inputs),
+          ...(resumedRoll && { resumedRoll }),
+        });
+        journal.planResults = execution.results;
+        if (execution.heldDeclarations) this.#heldDeclarations = execution.heldDeclarations;
       });
-      journal.planResults = execution.results;
-    });
-    if (execution.heldDeclarations) this.#heldDeclarations = execution.heldDeclarations;
+    } catch (error) {
+      this.#heldDeclarations = priorHeld;
+      throw error;
+    }
     if (execution.pendingRoll) return execution;
     // A restart after the roll request committed finds its intent already awaiting that roll.
     const waiting = execution.results.find(({ status, rollId }) => status === "awaiting_roll" && rollId);
@@ -1487,6 +1552,12 @@ export class MultiplayerGame {
     return { ...execution, pendingRoll: { rollId, playerId, label, roll: notation, instructions, intentId: waiting.intentId } };
   }
 
+  #heldConfirmation(journal: Journal, inputs: TurnPlan["inputs"]) {
+    const actor = journal.combatActor;
+    return actor && inputs.length === 1 && inputs[0].seat === actor && /^confirmo[.!]?$/iu.test(inputs[0].text.trim())
+      && this.#heldDeclarations.some(({ intent }) => intent.actor === actor) ? actor : undefined;
+  }
+
   /** Closes a resolved exploration turn with the Director, which commits authored pressure once the scene stalls. */
   #completeExplorationTurn(journal: Journal, execution: PlanExecutionResult): number[] {
     const state = replay(this.#store.read());
@@ -1494,6 +1565,8 @@ export class MultiplayerGame {
     const sceneId = session?.sceneId;
     const scene = sceneId ? state.sceneWorld?.scenes.get(sceneId) : undefined;
     if (!sceneId || !scene || scene.definition.terminal || session.combat) return [];
+    if (this.#store.read().some((event) => event.seq > journal.startSeq && event.sessionId === this.id
+      && event.type === "combat_ended")) return [];
     // An arrival turn is not a stalled turn in the destination: its count starts with the next turn there.
     if ((state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0) > journal.startSeq) return [];
     const seatIds = spotlightSeats(state, this.id);

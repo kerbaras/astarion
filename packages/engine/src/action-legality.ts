@@ -39,7 +39,8 @@ export function localActions(state: Projection, sessionId: string): ActionState 
 
 const actorArgs = { actorId: idSchema, targetId: idSchema.optional(), stat: statIdSchema.optional() };
 const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema });
-const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional() });
+const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional(),
+  quickLook: z.literal(true).optional() });
 const stuntArgs = z.strictObject({
   ...actorArgs,
   source: z.strictObject({ kind: z.enum(["skill", "item", "weapon", "monster"]), id: idSchema }),
@@ -122,7 +123,7 @@ export function applyTurnStun(local: ActionState, id: string, losesAction: boole
   if ((losesAction || deferred) && !helped) spendAction(local, id);
 }
 
-function ready(state: Projection, sessionId: string, id: string, use: "action" | "move"): Combatant {
+function ready(state: Projection, sessionId: string, id: string, use: "action" | "move" | "quickLook"): Combatant {
   const session = state.sessions.get(sessionId);
   if (!session?.sceneId) throw new Error("No active scene");
   const actor = combatant(state, sessionId, id);
@@ -173,8 +174,15 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const input = rule.action === "improvise" ? improviseArgs.parse(rule.args)
     : rule.action === "stunt" ? stuntArgs.parse(rule.args) : actArgs.parse(rule.args);
   const { actorId, targetId, stat } = input;
-  const actor = ready(state, sessionId, actorId, "action");
   const improvised = "improvisation" in input;
+  const quickLook = improvised && input.quickLook === true;
+  if (quickLook) {
+    const { roll, target, effects, range, itemId, consumedItemIds, requiredItems, requiredSkills } = input.improvisation;
+    if (!targetId || targetId === actorId || target !== "any" || roll?.kind !== "check" || roll.stat !== "PER"
+      || roll.skill !== "percibir" || effects.length || range || itemId || consumedItemIds || requiredItems || requiredSkills
+      || input.reachFeatureId || stat) throw new Error("A quick look must be an unmodified Perception check without effects");
+  }
+  const actor = ready(state, sessionId, actorId, quickLook ? "quickLook" : "action");
   if (improvised && state.sessions.get(sessionId)?.leftBehind?.has(actorId)) {
     throw new Error(`Actor ${actorId} is not present`);
   }
@@ -357,7 +365,9 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
         if (rule.action === "improvise" && typeof rule.args.reachFeatureId === "string" && check?.success) {
           localActions(state, sessionId).reachAssists.set(target.sheet.id, { helperId: actor.sheet.id, featureId: rule.args.reachFeatureId });
         }
-        if (state.sessions.get(sessionId)?.combat) spendAction(localActions(state, sessionId), actor.sheet.id);
+        if (state.sessions.get(sessionId)?.combat && !(rule.action === "improvise" && rule.args.quickLook === true)) {
+          spendAction(localActions(state, sessionId), actor.sheet.id);
+        }
       } else if (rule.action === "roll_initiative") {
         const result = rosterArgs.safeParse(rule.args);
         if (!result.success) return;

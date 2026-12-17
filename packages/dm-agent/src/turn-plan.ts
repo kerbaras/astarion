@@ -63,7 +63,15 @@ export type RejectionCode = (typeof REJECTION_CODES)[number];
 
 const zoneSchema = z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]);
 const statSchema = z.enum(["FUE", "AGI", "PER", "VIT", "INT"]);
-const dialogueKindSchema = z.enum(["answer", "identity", "known", "agenda", "fear", "refusal_boundary", "refusal_gated", "refusal_unknown", "offer", "deal", "acknowledge", "escort", "part", "threat", "plea", "banter", "farewell"]);
+const dialogueKindSchema = z.enum(["answer", "identity", "known", "local_guidance", "agenda", "fear", "refusal_boundary", "refusal_gated", "refusal_unknown", "offer", "deal", "acknowledge", "escort", "part", "threat", "plea", "banter", "farewell", "callout"]);
+const questionOutcomeSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("answered") }),
+  z.strictObject({ status: z.literal("partially_answered"), confirmed: z.string().trim().min(1).max(240).optional(),
+    unresolved: z.string().trim().min(1).max(240) }),
+  z.strictObject({ status: z.literal("unknown"), reason: z.string().trim().min(1).max(240), voice: z.literal("narrator").optional() }),
+  z.strictObject({ status: z.literal("social"), reply: z.string().trim().min(1).max(240) }),
+  z.strictObject({ status: z.literal("visible"), description: z.string().trim().min(1).max(240) }),
+]);
 
 export const stuntSourceSchema = z.strictObject({
   kind: z.enum(["skill", "item", "feature"]),
@@ -95,6 +103,7 @@ export const turnPlanIntentSchema = z.strictObject({
   findingRef: z.string().min(1).max(160).optional(),
   findingFromIntentId: idSchema.optional(),
   inspiration: z.literal(true).optional(),
+  shieldUp: z.literal(true).optional().describe("El jugador declara alzar su escudo como parte de este ataque."),
   participation: z.string().trim().min(1).max(160).optional(),
   supportAction: z.enum(["cover", "guard", "watch", "listen", "assist"]).optional(),
   helpedPlayerId: idSchema.optional(),
@@ -109,6 +118,7 @@ export const turnPlanIntentSchema = z.strictObject({
   offerId: idSchema.optional(),
   escort: z.literal(true).optional(),
   routeId: idSchema.optional(),
+  intermediateStop: z.literal(true).optional(),
   exitId: idSchema.optional(),
   carryId: idSchema.optional(),
   destinationId: idSchema.optional(),
@@ -117,9 +127,14 @@ export const turnPlanIntentSchema = z.strictObject({
   restKind: z.enum(["corto", "largo"]).optional(),
   stat: statSchema.optional(),
   question: z.string().trim().min(1).max(400).optional(),
+  questionOutcome: questionOutcomeSchema.optional(),
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
-}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor }, ctx) => {
+  quickLook: z.literal(true).optional(),
+}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop }, ctx) => {
+  if (intermediateStop && kind !== "travel") {
+    ctx.addIssue({ code: "custom", path: ["intermediateStop"], message: "Solo un viaje puede ser una escala." });
+  }
   const message = kind === "improvise"
     ? recallId ? (improvisation || targetId) && "Un recuerdo canónico solo requiere recallId."
       : improvisation ? improvisationCheckError(improvisation) : "Falta describir la maniobra improvisada."
@@ -138,6 +153,16 @@ export const turnPlanIntentSchema = z.strictObject({
   if (findingFromIntentId && (kind !== "scene_question" || findingRef)) {
     ctx.addIssue({ code: "custom", path: ["findingFromIntentId"],
       message: "Solo kind:scene_question sin findingRef lleva findingFromIntentId." });
+  }
+  if (questionOutcome?.status === "visible" && (kind !== "scene_question" || !targetId || findingRef)) {
+    ctx.addIssue({ code: "custom", path: ["questionOutcome"], message: "Describí un objetivo visible de la escena, no una pista." });
+  }
+  if (questionOutcome && (kind !== "talk" && kind !== "scene_question"
+    || questionOutcome.status === "social" && (kind !== "talk" || dialogueKind !== "banter")
+    || kind === "talk" && questionOutcome.status !== "social"
+      && (questionOutcome.status === "unknown" ? !["refusal_unknown", "refusal_gated", "agenda", "fear"].includes(dialogueKind ?? "")
+        : !["known", "answer", "identity", "local_guidance"].includes(dialogueKind ?? "")))) {
+    ctx.addIssue({ code: "custom", path: ["questionOutcome"], message: "El resultado debe corresponder a la pregunta y al tipo de respuesta canónica." });
   }
 });
 
@@ -169,11 +194,16 @@ export type Clarification = z.infer<typeof clarificationSchema>;
 
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
-  declarations: z.array(z.strictObject({
+  declarations: z.array(z.union([z.strictObject({
     actor: idSchema,
     span: z.string().trim().min(1).max(400),
-    kind: z.enum(["observe", "guard", "stay"]),
-  })).max(24).optional(),
+    kind: z.enum(["observe", "guard", "stay", "attack"]),
+  }), z.strictObject({
+    actor: idSchema,
+    span: z.string().trim().min(1).max(400),
+    kind: z.literal("skill"),
+    abilityId: idSchema,
+  })])).max(24).optional(),
   clarification: clarificationDraftSchema.optional(),
   decision: z.enum(["advance", "wait"]).optional(),
   consumedInputIds: z.array(z.string().min(1)).optional(),
@@ -249,9 +279,13 @@ export type IntentResult = {
   queryAnswer?: string;
   summary?: string;
   deferredAttack?: string;
+  heldIntent?: TurnPlanIntent;
+  combatConstraint?: string;
   spentAction?: boolean;
   /** Seq of the earlier utterance a repeated question is answered with, instead of a new line. */
   repeatOf?: number;
+  guidanceDestinationId?: string;
+  questionSequence?: number;
 };
 
 export const PRIMARY_ACTION_KINDS: ReadonlySet<TurnPlanKind> = new Set([
@@ -300,11 +334,16 @@ Reglas estrictas:
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
+- Pedir tirar para percibir algo concreto en la ficción es intentar encontrarlo ahora, no pedir una referencia de reglas. Si hay una prueba pertinente y accesible, emití check o una maniobra improvisada con roll:"check" si hay un hallazgo incierto sin prueba canónica. Sin algo que se pueda descubrir con esa maniobra, usá scene_question con una respuesta breve y concreta. Después de un travel, usá dependsOn para las acciones y preguntas que ocurren después de salir; no las respondas con lo que había en la escena de partida.
+- Al preguntar por el tamaño de una criatura a la vista, usá scene_question con targetId del PNJ y questionOutcome:{status:"visible",description:"…"}: compará su bulto aparente con algo cotidiano, sin medir con precisión ni crear una pista. Si también preguntan hacia dónde mira, separá los fragmentos: para la mirada usá un improvise con targetId del mismo PNJ, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos. Con el fragmento de la mirada, agregá scene_question con questionOutcome:"visible", una descripción de lo que notaría con éxito y findingFromIntentId apuntando al improvise. No uses una prueba que identifique la especie para averiguar su mirada.
+- Una pregunta durante un viaje se responde desde el destino o con lo que se vio al pasar, no desde el punto de partida. Si no hay señales visibles del camino en la llegada, decilo desde la llegada sin nombrar la escena anterior.
+- Para status:"partially_answered", usá unresolved para lo que falta y, si no hay una fuente canónica ejecutada que ya lo cuenta, confirmed para el dato visible. Nunca juntes ambos en una sola frase. Para una respuesta desconocida que solo puede describir el DM, usá status:"unknown" y voice:"narrator". Si un PNJ responde, hablá en primera persona y desde su propia posición, nunca describas al PNJ desde la perspectiva de los héroes.
 - Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
 - Para intentar recordar algo que coincide con scene.recalls, usá kind:"improvise" con recallId, sin improvisation ni targetId. Si pregunta qué se leyó, identificó o recordó, usá kind:"scene_question" con findingRef de scene.knownFindings que conteste esa pregunta, incluso si alguien vuelve a intentar la acción este turno; no tires de nuevo. Solo si todavía no hay un hallazgo conocido que responda y la lectura, identificación o recuerdo es una acción de este mismo plan, usá findingFromIntentId con el id de esa acción; no supongas que tuvo éxito. Si solo pregunta si puede intentar una prueba canónica, usá kind:"scene_question" con checkId de scene.checks. Si pide intentar la prueba ahora, usá kind:"check" con ese checkId.
 - Revisar si un aliado responde o respira es kind:"check_condition" con su targetId; no requiere herramienta, no cura ni estabiliza. Si declara también una curación, planificala por separado con la habilidad o consumible disponible; no inventes un tratamiento ni Esquivar.
 - Revisar, inspeccionar o saquear a un PNJ caído fuera de combate: usá kind:"search_body" con npcId de scene.bodies y bodyAction:"inspect", "search" o "take". «Reviso el cuerpo» es "search": si hay un solo cuerpo presente, usá ese npcId; si hay varios y no se identifica cuál, pedí aclaración. Buscar o inspeccionar no cambia la custodia y es válido aunque no haya objetos. Usá "take" solo si pide llevarse algo o saquear. Si nombra un objeto, copiá su nombre textual de span en itemSpan, incluso si el cuerpo no lo tiene. Agregá clueId solo si corresponde a ese mismo objeto en scene.props y el cuerpo lo tiene. Omití tanto itemSpan como clueId solo si pide saquear el cuerpo en general. No inventes objetos, no abras objetos ni reveles su contenido. No uses talk, check_condition, move_local ni handoff para registrar un cuerpo.
 - Posturas y apoyo: no omitas las declaraciones claras que no requieren tirar. Usá kind:"support" con supportAction:"cover" para cubrir al grupo, "guard" para montar guardia o mantenerse cerca protegiendo a alguien, "watch" para hacer de vigía, "listen" para ponerse a escuchar y "assist" para apoyar una maniobra sin una Ayuda autorizada. Conservá el detalle declarado en span. No son ataques, Esquivar ni maniobras que cambien el estado del lugar. En combate, "me cubro de los bastonazos" o esquivar para protegerse a sí mismo es kind:"defend".
+- Plantarse entre un aliado y un peligro es un movimiento local si el héroe se desplaza, no una postura de guardia que gasta la acción. Ponerse detrás de un cerco visible también es movimiento, salvo que la ficción haga incierto llegar al cerco. No gastes una acción en la postura del escudo o en la descripción de cómo se mueve.
 - Si alguien declara Esquivar y solo expresa que queda disponible, alerta o cerca para ayudar si hace falta, eso describe su postura al esquivar, no una segunda acción de support o help. Emití solo defend para la postura; conservá por separado cualquier movimiento que realmente haya declarado. No hagas depender Esquivar de ese movimiento salvo que el jugador lo haya condicionado.
   - Antes de resolver, listá en declarations cada observación y cada guardia explícita, con actor, kind ("observe" o "guard") y su span textual. Citá exactamente ese mismo span al resolverla: observe se resuelve con observe o check y guard con supportAction:"guard". Proximidad, cautela, tener el arma lista, estar atento mientras viaja o examina no son montar guardia. No emitas support para una inspección. Una finalidad del viaje no se ejecuta antes de partir.
 - Posición en combate: si dice que se pone junto a un aliado o que avanza un tramo hacia un enemigo, usá kind:"move_local", moveAction:"step" y targetId como referencia (zone opcional; sin zone, el motor da un paso hacia esa referencia). Esto no traba combate, incluso en la misma zona. Solo si explícitamente busca trabarse cuerpo a cuerpo con un enemigo, usá moveAction:"engage" con ese targetId. Si se queda donde ya está para cubrir o vigilar, es support, no un movimiento obligatorio.
@@ -312,6 +351,9 @@ Reglas estrictas:
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
 - Consentimiento de viaje: el grupo sigue al héroe que declara viajar por una salida abierta salvo que otro declare quedarse o elija otro camino abierto. El silencio, pasar y resolver una acción local antes de partir no son objeciones. No generes intents travel para los que no lo dijeron. heldDepartures contiene la decisión previa y vetoIds identifica a quien dijo que se queda. No repitas intents de beats anteriores. Si un jugador dice que va con alguien de heldDepartures, usá la routeId de esa persona aunque haya varias salidas abiertas. Si nombra el destino sin elegir camino y hay una sola ruta pendiente hacia allí, usá esa routeId.
+- Itinerario compartido: si hay un destino final acordado y alguien pide una visita breve antes de partir, no la trates como destino alternativo. Emití travel con intermediateStop:true para la escala, luego los actos/preguntas que ocurren allí con dependsOn apuntando a esa escala. Para cada declaración de viaje al destino final, usá la misma ruta desde la escala (podés indicar destinationId si no ves su routeId) y hacé depender el viaje de la escala y de los actos allí. Si el destino final es disputado o alguien no acepta la escala, no supongas que hay itinerario compartido.
+- Conocimiento local práctico: ante una pregunta sobre dónde conseguir provisiones comunes, si hay un comercio pertinente entre las salidas abiertas de la localidad, usá talk con dialogueKind:"local_guidance" y su routeId. Usá questionOutcome:"answered" si solo pregunta adónde ir, o status:"partially_answered" con unresolved sobre el inventario no confirmado si pregunta por existencias. No inventes stock, precios o ventas ni uses "known" sin un answerId.
+- En questionOutcome.reason nombrá la fuente concreta en la ficción («los avisos no dicen cuánto pagan»), nunca «la información disponible» ni otras fórmulas de sistema.
 - Si scene.resolutionRouteId está presente, esa ruta ya está abierta por lo que el grupo resolvió en canon. Usala para avanzar hacia su destino si los jugadores no eligen otra ruta. No repitas la maniobra resuelta ni conviertas una pregunta sobre el paso en consentimiento para cruzar.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
@@ -329,12 +371,20 @@ Reglas estrictas:
   - Escolta: si un trato que se acaba de aceptar incluye que ese PNJ se suma al grupo para viajar juntos, agregá escort:true al mismo "deal". Una pregunta por el nombre no impide cerrar un trato en la misma intervención. Si el héroe se compromete explícitamente a acompañar al PNJ al destino por la ruta del trato («te cubro hasta el refugio si nos guiás por el puente»), eso cuenta como su propia decisión de viajar cuando se cumpla esa condición: emití su "travel" con dependsOn en el "deal" de esa ruta. Nunca infieras el viaje de un ofrecimiento ambiguo, de pedirle al PNJ viajar solo, o de una condición que todavía no se cumple. Si ya tiene escorting:true, sellá cualquier trato nuevo sin volver a sumarlo. Para un acuerdo explícito de viajar juntos sin sellar un trato nuevo, usá "escort"; no lo uses para una propuesta todavía abierta ni si contradice los límites del PNJ. Un PNJ con escorting:true sigue al grupo sin declaraciones nuevas, hasta que explícitamente acuerden separarse con "part" (p. ej. al dejarlo en un lugar seguro tras cumplir el trato). Nunca lo despidas solo porque cambió la escena.
   - "threat" para intimidar y "plea" para suplicar o persuadir al PNJ de ceder. El motor usa su prueba de intimidar o persuadir si existe, o su boundary si no.
   - Si varios héroes le preguntan lo mismo al mismo PNJ en un turno, emití un solo talk: la respuesta es para todo el grupo. Si varios héroes hacen preguntas distintas al mismo PNJ en un turno, emití un talk separado por cada pregunta distinta. No uses "refusal_unknown" para una pregunta que ya tiene respuesta. Si hay otra pregunta realmente desconocida, usá "refusal_unknown" con un span textual del input que contenga solo esa pregunta. Acercarse a un PNJ presente es kind:"move_local" con targetId = id del PNJ.
-  - Si el mismo héroe hace dos preguntas informativas distintas al mismo PNJ en un solo mensaje, emití un talk por pregunta con su propio span textual, sin incluir la otra pregunta. Es una sola conversación; una amenaza, súplica o negociación no es una pregunta informativa.
+  - En exploración, mantené juntos en el mismo momento el saludo, las preguntas y la acción que tengan un propósito común. No conviertas un saludo que acompaña preguntas en otro intento, pero una pregunta concreta sobre cómo está alguien no es un saludo. Conservá un talk por cada pregunta distinta con su propio span, incluso si también hay una prueba. Si una oración pide dos datos separables, citá cada fragmento por separado para poder dar una respuesta parcial sin ocultar el otro dato. Hablar y preguntar no gastan la acción primaria; amenazar, suplicar o negociar no son preguntas informativas.
+  - Para cada pregunta de ficción en exploración, marcá questionOutcome en talk o scene_question, con span textual de esa pregunta. Si hay respuesta, status:"answered" y seleccioná su fuente canónica; no inventes la respuesta. Si una fuente responde solo parte, status:"partially_answered" con unresolved que diga concretamente qué dato falta y por qué esa fuente no lo aclara. Si no hay respuesta, status:"unknown" con reason: escribí una oración lista para decir que precise el dato y la limitación de la fuente, no una muletilla ni una repetición de la pregunta. Compará todas las fuentes antes de declarar un dato desconocido, sin confundir roles distintos (por ejemplo quien firma algo no necesariamente paga). No inventes hechos para justificar que no se sabe. Para un cómo estás, cortesía u otro interés social, usá talk con dialogueKind:"banter" y questionOutcome:{status:"social",reply:"…"}: una réplica breve, en primera persona y en la voz del PNJ, que acuse recibo sin revelar información privada ni presentar hechos nuevos del mundo; no lo trates como un dato desconocido. Si más de un héroe pregunta lo mismo, emití un intent por héroe con la misma fuente; la respuesta canónica se contará una sola vez.
   - Llamar al aire o a una presencia desconocida («¿Hay alguien ahí?»): nunca preguntes «¿a quién llamás?» ni inventes un PNJ ausente; usá talk con el PNJ presente que corresponda o move_local hacia el feature mencionado.
+  - Para un ofrecimiento amable o charla dirigida al PNJ que no sea un trato canónico, usá "banter" con questionOutcome:{status:"social",reply:"…"} aunque no sea una pregunta. Respondé al gesto concreto en voz del PNJ sin inventar hechos ni compromisos. Una razón dicha por un PNJ debe estar escrita en su voz, no en tercera persona.
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
   - Si varios héroes ayudan en la misma prueba, agregá un intent help para cada uno y una sola prueba para quien la lidera; la Ventaja no se acumula.
   - outOfReachFor indica quién está lejos al empezar el turno, no quién puede tirar después de moverse. Si un héroe declara acercarse y luego hacer la prueba o ayudar, ordená su move_local hacia el feature antes de su check o help. Si declara la prueba o la ayuda sin acercarse, conservá el intento para que el motor explique el alcance; no inventes el movimiento.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
+- En combate y al abrirlo, una exclamación o aviso breve a un PNJ (p. ej. «¡Quédese arriba!»), sin negociación, pregunta ni prueba social, es talk con dialogueKind:"callout" y sin questionOutcome; se oye junto con la acción. Conversar, persuadir o negociar sí consume la acción. Una ojeada a un combatiente visible para ver hacia dónde mira o lo herido que parece es improvise con quickLook:true, targetId, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos ni coste; no gasta la acción. Una inspección detenida o identificación no es una ojeada.
+- Si hay varias acciones primarias de un héroe en combate, ordená primero la que el jugador priorizó. Si no priorizó ninguna, respetá el orden en que las escribió. Conservá las demás para explicar cuáles no ejecuta y por qué. Conservá los movimientos previos requeridos y colocá cada pregunta vinculada después de su prueba.
+- Si el jugador describe cómo se acerca como parte de un ataque o habilidad, conservá ambas partes en un solo span del ataque o habilidad; no conviertas el acercamiento en una segunda acción primaria. Si es un movimiento local distinto, separalo como move_local. No reemplaces el ataque declarado con una improvisación de acercamiento.
+- Si el jugador declara atacar con escudo en alto, conservá toda la declaración en el span del attack y poné shieldUp:true, incluso si no tiene escudo. Retené por separado cualquier otra maniobra explícita de cubrir a un compañero, moverse o examinar.
+- Si un héroe con golpe_en_las_sombras decide usar «ataque furtivo» o «Golpe en las sombras», registrá la invocación en declarations con kind:"skill", abilityId y el span textual, y conservala en un intent skill con los mismos campos, no un attack. No registres menciones, preguntas ni renuncias como invocaciones. Si describe rodear al blanco para clavársela, conservá el flanqueo en el span de esa única habilidad; la iniciativa y la posición determinan si sorprende o flanquea al blanco.
+- Para un héroe con golpe_en_las_sombras, clasificá cada ataque en declarations incluso si el mensaje no tiene verbo («Ataque furtivo»). Si eligió un ataque común, usá kind:"attack" en declarations e intents con el mismo span textual.
 - combat.movementSpent indica que currentActor ya usó el movimiento de su turno de iniciativa. Si insiste en moverse, registrá lo que pidió para que el motor le explique el límite; no inventes una acción ni descartes otra acción independiente que sí declaró.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource si la maniobra usa la transición canónica. Asigná la transición al héroe que declara hacer la maniobra concreta. Pedirle a otro héroe que la haga ("Ivo, invertí el pulso"), apoyarlo o compartir su objetivo no es hacer la maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
@@ -1126,7 +1176,7 @@ function explicitDeclarations(text: string, scene: PlanContext["scene"]) {
     if (resource) {
       const object = declarationObject(resource);
       const skill = namedSkill(object);
-      if (skill) {
+      if (skill && skill.id !== "golpe_en_las_sombras") {
         declarations.push({ span, object, kind: "skill", id: skill.id });
         continue;
       }
@@ -1192,7 +1242,7 @@ function declaredActionProblem(
   const freshActors = new Set(declarations.filter(({ carriedOver, actions }) => !carriedOver && actions.length)
     .map(({ seat }) => seat));
   for (const intent of intents) {
-    if (intent.kind === "talk" && intent.dialogueKind === "banter"
+    if (intent.kind === "talk" && intent.dialogueKind === "banter" && intent.questionOutcome?.status !== "social"
         && freshActors.has(intent.actor) && !retracting.has(intent.actor)) {
       return `El comentario de ${intent.actor} («${intent.span}») no es un pedido al PNJ. No lo incluyas como talk junto a su acción concreta.`;
     }
@@ -1249,10 +1299,28 @@ function intentSourceProblem(
   }
 }
 
-function declaredObservationProblem(
+function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[],
+  scene: PlanContext["scene"]) {
+  if (!scene?.npcs.length) return undefined;
+  const asksGaze = (text: string) => /\b(?:(?:hacia )?(?:a )?donde mira|a quien mira|(?:esta|sigue) mirando\p{L}*|(?:en que|a que) tiene (?:puesta )?la (?:vista|mirada|atencion))\b/u.test(declarationWords(text));
+  for (const { seat, text } of inputs) {
+    for (const [clause] of text.matchAll(/¿[^?]+\?/gu)) {
+      if (!asksGaze(clause)) continue;
+      const valid = intents.some((question, index) => question.actor === seat && question.kind === "scene_question"
+        && asksGaze(question.span) && clause.includes(question.span) && question.questionOutcome?.status === "visible"
+        && scene.npcs.some(({ id }) => id === question.targetId)
+        && intents.slice(0, index).some((check) => check.id === question.findingFromIntentId
+          && check.actor === seat && check.targetId === question.targetId && check.kind === "improvise"
+          && check.quickLook && check.improvisation?.roll === "check" && check.improvisation.stat === "PER" && check.improvisation.skill === "percibir"));
+      if (!valid) return `Para «${clause}» de ${seat}, resolvé la mirada del PNJ visible con improvise quickLook:true PER/percibir y vinculá la respuesta visible con findingFromIntentId.`;
+    }
+  }
+}
+
+function structuredDeclarationProblem(
   declarations: TurnPlanDraft["declarations"], intents: readonly TurnPlanIntent[],
   inputs: readonly TurnPlan["inputs"][number][], clarification: ClarificationDraft | undefined,
-  scene: PlanContext["scene"],
+  scene: PlanContext["scene"], party: PlanContext["party"],
 ) {
   const options = clarification?.options.map(({ intent }) => intent) ?? [];
   const planned = [...intents, ...options];
@@ -1260,8 +1328,13 @@ function declaredObservationProblem(
     intent.actor === declaration.actor && intent.span === declaration.span;
   const isGuard = (intent: TurnPlanIntent) => intent.kind === "support" && intent.supportAction === "guard";
   for (const intent of planned) {
-    const kind = isGuard(intent) ? "guard" : intent.kind === "observe" || intent.kind === "stay" ? intent.kind : undefined;
-    if (kind && !declarations?.some((declaration) => declaration.kind === kind && matches(intent, declaration))) {
+    const sneak = intent.kind === "skill" && intent.abilityId === "golpe_en_las_sombras";
+    const basic = intent.kind === "attack" && party.some(({ id, jobSkills }) => id === intent.actor
+      && jobSkills.some((skill) => skill.id === "golpe_en_las_sombras"));
+    const kind = sneak ? "skill" : basic ? "attack"
+      : isGuard(intent) ? "guard" : intent.kind === "observe" || intent.kind === "stay" ? intent.kind : undefined;
+    if (kind && !declarations?.some((declaration) => declaration.kind === kind && matches(intent, declaration)
+      && (!sneak || (declaration.kind === "skill" && declaration.abilityId === intent.abilityId)))) {
       return `La acción de ${intent.actor} («${intent.span}») requiere una declaración textual de tipo ${kind}.`;
     }
   }
@@ -1271,7 +1344,9 @@ function declaredObservationProblem(
       return `Copiá el span textual de ${actor} para la declaración ${kind}.`;
     }
     const mapped = planned.filter((intent) => matches(intent, declaration));
-    const valid = (intent: TurnPlanIntent) => kind === "guard" ? isGuard(intent) : kind === "stay" ? intent.kind === "stay"
+    const valid = (intent: TurnPlanIntent) => declaration.kind === "skill"
+      ? intent.kind === "skill" && intent.abilityId === declaration.abilityId
+      : kind === "guard" ? isGuard(intent) : kind === "stay" || kind === "attack" ? intent.kind === kind
       : intent.kind === "observe" || (intent.kind === "check" && scene?.checks.some(({ id, observation }) => id === intent.checkId && observation));
     if (!mapped.length || mapped.some((intent) => !valid(intent)) || (kind === "observe" && planned.some((intent) =>
       intent.actor === actor && intent.kind === "support"
@@ -1343,10 +1418,14 @@ export async function planTurn(
           ?? (intents.some(({ kind, actor, span }) => kind === "scene_question"
             && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
             ? 'Para scene_question, copiá en span la pregunta textual del propio jugador.' : undefined)
+          ?? (intents.some(({ questionOutcome, actor, span }) => questionOutcome
+            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+            ? "Cada questionOutcome tiene que apuntar al fragmento literal del mensaje de quien pregunta." : undefined)
           ?? (consumedInputIds?.length === 0
             ? undefined : intentSourceProblem(intents, beatInputs, params.clarification))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
-          ?? declaredObservationProblem(parsed.data.declarations, intents, beatInputs, clarification, context.scene)
+          ?? structuredDeclarationProblem(parsed.data.declarations, intents, beatInputs, clarification, context.scene, context.party)
+          ?? gazeQuestionProblem(beatInputs, intents, context.scene)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(intents, context.scene, beatInputs)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)

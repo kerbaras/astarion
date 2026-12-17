@@ -4,9 +4,7 @@ import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protoco
 import type { SourceListener, TableSource } from "./source";
 
 type PlayerState = ReturnType<MultiplayerGame["playerState"]>;
-export type HostedState = Omit<PlayerState, "canAct" | "canAside" | "freeFlow"> & Partial<Pick<PlayerState, "canAct" | "canAside" | "freeFlow">> & {
-  pauseReason?: string;
-};
+export type HostedState = Omit<PlayerState, "canAct" | "canAside" | "freeFlow" | "paused"> & Partial<Pick<PlayerState, "canAct" | "canAside" | "freeFlow" | "paused">> & { pauseReason?: string };
 type Message = Parameters<MultiplayerGame["message"]>[1];
 type Reply = ReturnType<MultiplayerGame["message"]>;
 export type HostedSeat = ReturnType<MultiplayerGame["recover"]>;
@@ -153,12 +151,16 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
     {
       kind: "turn", turn, deadline, phase: phase === "resolving" ? "resolving" : turnOrder ? "combat" : "collecting",
       hosted: {
-        phase, ready,
+        phase, ready, paused: state.paused,
         pauseReason: state.pauseReason,
         canAct: state.canAct ?? (phase === "waiting" && !ready && state.eligible.includes(playerId)),
         canAside: state.canAside,
         freeFlow: state.freeFlow,
-        combat: turnOrder ? { actorId: turnOrder.current?.id ?? null, actorName: turnOrder.current?.name ?? null } : null,
+        combat: turnOrder ? {
+          actorId: turnOrder.current?.id ?? null,
+          actorName: turnOrder.current?.name ?? null,
+          initiative: turnOrder.order.length ? turnOrder.order.map(({ name }) => name).join(" → ") : undefined,
+        } : null,
         manualRolls: state.manualRolls,
         roll: state.pendingRolls.find((roll) => roll.playerId === playerId) ?? null,
       },

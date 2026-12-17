@@ -15,7 +15,7 @@ type Submission<T = Intent> = T extends Intent ? Omit<T, "inputId" | "turn" | "p
 export function useHostedControls(source: TableSource, turn: number, playerId: string, rollId?: string) {
   const [sending, setSending] = useState(false);
   const pending = useRef(false);
-  const [receipt, setReceipt] = useState<Exclude<Receipt, { kind: "query" }> | null>(null);
+  const [receipt, setReceipt] = useState<{ turn: number; result: Exclude<Receipt, { kind: "query" }> } | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
   const [acknowledged, setAcknowledged] = useState<string | null>(null);
   const key = `${turn}:${rollId ?? ""}`;
@@ -29,7 +29,7 @@ export function useHostedControls(source: TableSource, turn: number, playerId: s
       const inputId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
       const result = await source.submit({ ...submission, inputId, turn, playerId });
       if (result.kind === "query") setAnswer(result.answer);
-      else setReceipt(result);
+      else setReceipt({ turn, result });
       if (result.kind === "accepted") setAcknowledged(key);
       return result.kind !== "rejected";
     } finally {
@@ -44,10 +44,11 @@ export function useHostedControls(source: TableSource, turn: number, playerId: s
     setSending(true);
     setReceipt(null);
     try { await source.retry(turn); }
-    catch (error) { setReceipt({ kind: "rejected", error: error instanceof Error ? error.message : "No se pudo retomar el turno." }); }
+    catch (error) { setReceipt({ turn, result: { kind: "rejected", error: error instanceof Error ? error.message : "No se pudo retomar el turno." } }); }
     finally { pending.current = false; setSending(false); }
   };
-  return { submit, retry, sending, receipt, clearReceipt: () => setReceipt(null), answer, closeAnswer: () => setAnswer(null), confirmed: key === acknowledged };
+  return { submit, retry, sending, receipt: receipt?.turn === turn ? receipt.result : null,
+    clearReceipt: () => setReceipt(null), answer, closeAnswer: () => setAnswer(null), confirmed: key === acknowledged };
 }
 
 export function useTurnClock(deadline: number | null) {
@@ -73,9 +74,10 @@ const PHASES: Record<HostedTurn["phase"], string> = {
 export function HostedTurnBar({ state, playerId, seconds }: { state: HostedTurn; playerId: string; seconds: number | null }) {
   return (
     <div className="hosted-turn">
-      <span>{state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase]}{!state.freeFlow && state.ready && state.phase === "waiting" && " · Confirmaste"}</span>
+      <span>{state.paused ? "Mesa en pausa" : state.freeFlow ? "Recibiendo mensajes" : PHASES[state.phase]}{!state.paused && !state.freeFlow && state.ready && state.phase === "waiting" && " · Confirmaste"}</span>
       {state.combat && <strong>{state.combat.actorId === playerId ? "Combate · Tu turno" : `Combate · ${state.combat.actorName ?? "DM"} · Acción bloqueada`}</strong>}
-      {state.phase === "waiting" && <span className="hosted-clock">{seconds === null ? "Sin plazo activo" : `${seconds} s`}</span>}
+      {state.combat?.initiative && state.combat.actorId !== playerId && <span>Iniciativa: {state.combat.initiative}</span>}
+      {!state.paused && state.phase === "waiting" && <span className="hosted-clock">{seconds === null ? "Sin plazo activo" : `${seconds} s`}</span>}
     </div>
   );
 }

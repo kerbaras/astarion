@@ -40,6 +40,7 @@ Send {"kind":"query","turn":1,"text":"¿Cuántos PV tengo?"} for a private HTTP 
 with kind, current turn and answer. Queries work outside your turn and do not submit an action.
 POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /recover with {"code":"..."}.
 Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
+Hosts can POST /games/$GAME/pause and /games/$GAME/resume with the host token to freeze and rearm a waiting round. A round already resolving cannot be paused.
 Once the lobby fills, submit one action for your playerId if it appears in eligible but not in submitted.
 Use the current turn from state, not the example's turn. An accepted action returns HTTP 202.
 Supply an optional commandId (1–128 URL-safe characters) to safely retry the same action.
@@ -73,7 +74,7 @@ const actionInput = z.strictObject({
 const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const seatInput = recoveryInput.extend({ character: joinInput.optional() });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close))?$/;
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -248,10 +249,11 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         route = match[2] ?? "state";
         const token = bearer(request);
         const host = isHost(token);
-        if (route === "close" && method === "POST" && !host) {
+        const hostCommand = method === "POST" && (route === "close" || route === "pause" || route === "resume");
+        if (hostCommand && !host) {
           throw new GameError(401, "Supply the host token as a Bearer credential.");
         }
-        if (passwordDigest && !(route === "close" && method === "POST" && host)) {
+        if (passwordDigest && !hostCommand) {
           const password = request.headers["x-astarion-password"];
           if (typeof password !== "string" || !timingSafeEqual(passwordDigest, digest(password))) {
             throw new GameError(401, "Contraseña de la mesa incorrecta.", "invalid_password");
@@ -313,6 +315,9 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           return send(response, 200, game.recover(code));
         }
         if (route === "close" && method === "POST") return send(response, 200, game.closeLobby());
+        if ((route === "pause" || route === "resume") && method === "POST") {
+          return send(response, 200, game.setPaused(route === "pause"));
+        }
       }
       throw new GameError(route === "unknown" ? 404 : 405, "See GET / for available endpoints.");
     } catch (error) {

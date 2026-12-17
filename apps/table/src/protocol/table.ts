@@ -91,8 +91,9 @@ export type HostedTurn = {
   canAside?: boolean;
   pauseReason?: string;
   freeFlow?: boolean;
+  paused?: boolean;
   ready: boolean;
-  combat: { actorId: string | null; actorName: string | null } | null;
+  combat: { actorId: string | null; actorName: string | null; initiative?: string } | null;
   manualRolls: boolean;
   roll: HostedRoll | null;
 };

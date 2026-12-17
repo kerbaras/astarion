@@ -158,6 +158,14 @@ describe("Hosted Mesa", () => {
     };
   }
 
+  it("shows a waiting seat its place in initiative", () => {
+    const order = [turnOrder.current, { id: "hero_3", name: "Nara" }, { id: seat.playerId, name: seat.name }];
+    const table = hostedEvents({ ...hostedState(), turnOrder: { ...turnOrder, order } },
+      { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+    const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
+    expect(bar).toContain(`Iniciativa: Luz → Nara → ${seat.name}`);
+  });
+
   it.each(["waiting", "resolving"] as const)("keeps a ready seat open to messages while %s in free flow", (phase) => {
     const state: HostedState = {
       ...hostedState(), phase, freeFlow: true, canAct: true, turnOrder: null,
@@ -169,6 +177,14 @@ describe("Hosted Mesa", () => {
     const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
     expect(bar).toContain("Recibiendo mensajes");
     expect(bar).not.toContain("Confirmaste");
+  });
+
+  it("shows an explicit host pause instead of advertising that the table is collecting actions", () => {
+    const table = hostedEvents({ ...hostedState(), paused: true, canAct: false, freeFlow: false },
+      { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+    const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
+    expect(bar).toContain("Mesa en pausa");
+    expect(bar).not.toContain("Recibiendo acciones");
   });
 
   it.each(["waiting", "resolving"] as const)("opens the off-turn composer but not Pass while %s", (phase) => {
