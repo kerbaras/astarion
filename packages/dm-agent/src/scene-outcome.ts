@@ -50,7 +50,7 @@ export type OutcomeBeat = {
     status: NonNullable<TurnPlanIntent["questionOutcome"]>["status"]; text: string; speaker?: string; askers?: string[];
   };
   occupiedActors?: string[];
-  rejectedAction?: { actor: string; reason: "action_used"; declaration?: string };
+  rejectedAction?: { actor: string; reason: "action_used" | "out_of_reach" | "movement_unavailable"; declaration?: string; target?: string };
   complicationCue?: true;
   notMoved?: string[];
   approach?: { actor: string; target: string; arrived: boolean };
@@ -87,6 +87,7 @@ export type SceneOutcome = {
 };
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
   privateQueries?: { seat: string; text: string }[];
+  combatGuidance?: { seat: string; text: string }[];
   proseReviews?: ProseReview[];
   fallbackReasons?: { stage: "provider" | "parse" | "validator"; reasons?: string[] }[] };
 
@@ -1003,9 +1004,10 @@ export function buildSceneOutcome(params: {
   execution: PlanExecutionResult;
   delivered: readonly string[];
   privatePayoffs?: PrivatePayoff[];
+  combatGuidance?: NonNullable<Narration["combatGuidance"]>;
   transcript?: { narration: readonly HeardLine[] };
 }): SceneOutcome {
-  const { events, state, sessionId, execution, delivered, privatePayoffs } = params;
+  const { events, state, sessionId, execution, delivered, privatePayoffs, combatGuidance } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const before = tableKnowledge(stateAt(state, events, execution.plan.sequence), sessionId);
   const bySeq = new Map(events.map((event) => [event.seq, event]));
@@ -1236,7 +1238,7 @@ export function buildSceneOutcome(params: {
     const ref = `r:${result.intentId}`;
     if (result.combatConstraint) {
       const fact = result.combatConstraint;
-      beats.push({ ref: `${ref}:constraint`, ...eventBeat(fact, { confirmedResult: fact }) });
+      beats.push({ ref: `${ref}:constraint`, ...eventBeat(fact) });
     }
     const intent = intents.get(result.intentId);
     const plannedQuestion = intent?.questionOutcome;
@@ -1372,7 +1374,7 @@ export function buildSceneOutcome(params: {
       }
       if (!result.summary && asksForHelp(question)) {
         const fact = combatHelp(state, sessionId);
-        if (fact) sceneReply(fact);
+        if (fact) combatGuidance?.push({ seat: result.actor, text: fact });
         continue;
       }
       if (result.summary) {
@@ -1454,6 +1456,24 @@ export function buildSceneOutcome(params: {
         }
       }
       const destination = intent && result.kind === "travel" ? travelDestination(state, intent) : undefined;
+      if (intent && stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat
+        && (result.rejection.code === "out_of_range" || result.rejection.code === "movement_budget_exhausted")) {
+        const actor = nameOf(result.actor);
+        const targetId = intent.kind === "flee" ? intent.carryId : intent.targetId ?? intent.featureId;
+        const targetZone = targetId && (scene?.positions.get(targetId) ?? state.party.get(targetId)?.sheet.zone
+          ?? state.sceneWorld?.actions.get(sessionId)?.monsters.get(targetId)?.zone ?? scene?.features.get(targetId)?.zone);
+        const target = targetId && !(intent.kind === "move_local" && intent.zone && intent.zone !== targetZone)
+          && (scene?.features.get(targetId)?.name ?? (targetZone ? nameOf(targetId) : undefined));
+        const tooFar = result.rejection.code === "out_of_range";
+        const fact = tooFar
+          ? target ? `${target} está fuera de alcance para ${actor}` : `${actor} no alcanza su objetivo`
+          : `${actor} no avanza más`;
+        beats.push({ ref, ...eventBeat(fact, { kind: "rejected",
+          rejectedAction: { actor, reason: tooFar ? "out_of_reach" : "movement_unavailable", ...(target && { target }) },
+          ...(tooFar && result.rejection.alternatives.length && { alternatives: result.rejection.alternatives.map(knowledge.routeText) }),
+        }) });
+        continue;
+      }
       let obstacle = result.rejection.obstacle ?? (intent && sameScene
         ? featureObstacle(state, sessionId, intent, result.rejection.code) : undefined);
       if (!obstacle && result.rejection.code === "action_budget_exhausted"
@@ -1577,14 +1597,20 @@ export function buildSceneOutcome(params: {
       }
       told.add(seq);
     }
-    if (result.deferredAttack) beats.push({ ref, ...eventBeat(result.deferredAttack, { requiredText: result.deferredAttack }) });
+    if (result.deferredAttack) {
+      const actor = nameOf(result.actor);
+      const declaration = intent && publicQuestionText(intent.span);
+      beats.push({ ref, ...eventBeat(`${actor} se prepara, pero todavía no actúa`, {
+        ...(declaration && { localActions: [{ actor, declaration: `Se prepara sin llegar a realizar esta acción: «${declaration}»` }] }),
+      }) });
+    }
     if (beats.length === before && !suppressed && result.summary) {
       const positioning = (result.kind === "move_local" || result.kind === "observe")
         && result.status === "applied" && !result.eventSeqs.length
         && !intent?.dependsOn?.length && !intent?.fallbackFor && !result.combatConstraint
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
       beats.push(result.kind === "pass_turn"
-        ? { ref, ...eventBeat(result.summary, { confirmedResult: result.summary }) }
+        ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
         : { ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary),
           ...(positioning && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
     }
@@ -1662,7 +1688,7 @@ export function buildSceneOutcome(params: {
       const fact = available
         ? `${hero.name}, ya usaste tu movimiento de este turno; todavía podés usar tu acción para Esquivar o elegir Pasar turno.`
         : `${hero.name}, ya usaste tu movimiento de este turno; elegí Pasar turno para ceder la iniciativa.`;
-      beats.push({ ref: "combat:finish-turn", ...eventBeat(fact, { confirmedResult: fact }) });
+      combatGuidance?.push({ seat: actor, text: fact });
     }
   }
   const exclude = new Set([...delivered, ...beats.map(({ ref }) => ref)]);
@@ -1925,6 +1951,7 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
         ...(beat.localActions && { localActions: beat.localActions.map(({ actor, declaration }) =>
           ({ actor: text(actor), declaration: text(declaration) })) }),
         ...(beat.rejectedAction && { rejectedAction: { ...beat.rejectedAction, actor: text(beat.rejectedAction.actor),
+          ...(beat.rejectedAction.target && { target: text(beat.rejectedAction.target) }),
           ...(beat.rejectedAction.declaration && { declaration: text(beat.rejectedAction.declaration) }) } }),
         ...(beat.frightened && { frightened: { ...beat.frightened, target: text(beat.frightened.target),
           cue: authoredText(beat.frightened.cue), cause: authoredText(beat.frightened.cause) } }),
@@ -2293,6 +2320,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Si un segmento de narración trae questionOutcome, copiá questionOutcome.text.
 - featureResult: contá con tus palabras quién completó la maniobra y qué cambió; no copies un rótulo ni lo cuentes como si todavía quedara por hacer.
 - unansweredBy: contá que ese PNJ admite que no sabe la respuesta; no presentes un silencio inexplicable. Aprovechá las palabras del jugador en el contexto para hacer comprensible qué dato se desconoce, sin citar toda la pregunta ni inventar una respuesta. rejectedAction con reason:"action_used": ese personaje hizo lo anterior, no lo que dice declaration. Mostrá qué quedó sin hacer en la ficción; no copies la declaración como una cita ni menciones el turno o el presupuesto de acciones.
+- rejectedAction con reason:"out_of_reach": el personaje no llega a su blanco, sin impacto ni tirada. Con reason:"movement_unavailable" no avanzó más. Mostrá ambas cosas desde la escena, sin medir zonas ni explicar el presupuesto de movimiento; no inventes una barrera ni una reacción del blanco.
 - introduces: no uses el nombre del PNJ antes del segmento de su presentación, ni en el lead de ese segmento.
 - playerCallout: presentá en el lead quién le grita a quién; el servidor inserta las palabras del jugador entre comillas.
 - Si una réplica trae price, no copies el precio en el lead: el anfitrión lo añade después de la cita.

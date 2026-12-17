@@ -2065,7 +2065,11 @@ export async function narrateTurnOutcome(
     return { ...plain(followUp || ""), privateQueries };
   }
   const privatePayoffs: PrivatePayoff[] = [];
-  const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
+  const combatGuidance: NonNullable<Narration["combatGuidance"]> = [];
+  const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs, combatGuidance });
+  if (combatGuidance.length && !outcome.beats.length && !outcome.invitation) {
+    return { ...plain(followUp || ""), combatGuidance, ...(privateQueries.length && { privateQueries }) };
+  }
   const disclosed = outcome.beats.flatMap(({ fact, frame, quote, disclosures }) => [fact, frame ?? "", quote ?? "", ...disclosures ?? []]);
   const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
     !disclosed.some((text) => mentionsTableTerm(text, name)))];
@@ -2087,5 +2091,6 @@ export async function narrateTurnOutcome(
   });
   return { ...narration, ...(params.plannerFallback && !defeated && { text: publicEntry(narration.text) }),
     ...(privateQueries.length && { privateQueries }),
+    ...(combatGuidance.length && { combatGuidance }),
     ...(untoldPayoffs.length && { privatePayoffs: untoldPayoffs }) };
 }

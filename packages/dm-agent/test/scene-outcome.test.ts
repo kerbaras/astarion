@@ -4418,7 +4418,7 @@ test("off-turn combat support is rejected as timing without phantom paralysis, a
     `expected named dodge beat for ${activeName}, got ${JSON.stringify(dodgeTurn.outcome.beats)}`);
 });
 
-test("asking for help in combat answers with visible actions without reopening exploration", (t) => {
+test("asking for help in combat answers privately without reopening exploration", async (t) => {
   const { store, ctx } = setup(t);
   store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
     { id: "ana", isPlayer: true, agi: 3 },
@@ -4431,8 +4431,14 @@ test("asking for help in combat answers with visible actions without reopening e
   assert.equal(execution.results[0].status, "applied");
   assert.equal(outcome.invitation, null);
   const text = renderSceneOutcome(outcome);
-  assert.match(text, /Esquivar.*Pasar turno/iu);
+  assert.doesNotMatch(text, /Esquivar|Pasar turno/iu);
   assert.doesNotMatch(text, /Sereno|Encender el farol|Sala de cadenas/iu);
+  const events = store.read();
+  const narration = await narrateTurnOutcome({ async generate() { assert.fail("no public narration needed"); } },
+    { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
+  assert.equal(narration.text, "");
+  assert.equal(narration.combatGuidance?.[0].seat, "ana");
+  assert.match(narration.combatGuidance?.[0].text ?? "", /Esquivar.*Pasar turno/iu);
 });
 
 test("combat banter spends the active hero's action and hands off initiative", (t) => {
