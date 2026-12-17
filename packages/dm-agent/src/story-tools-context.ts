@@ -4,7 +4,7 @@ import { createDefaultContextSystem } from "./context-system.js";
 import type {
   BrainContextRequest, ContextBundle, ContextTool, DmContextSystem, DmContextSystemInit, NarratorContextRequest,
 } from "./context-system.js";
-import { hiddenFeature, mentionsTableTerm, tableTermPattern } from "./table-knowledge.js";
+import { hiddenFeature, mentionsTableTerm } from "./table-knowledge.js";
 import { projectCharacterSheets } from "./turn-plan.js";
 
 type StoryRequest = BrainContextRequest | NarratorContextRequest;
@@ -25,18 +25,11 @@ function publicStory(request: StoryRequest) {
   const { state, sessionId, knowledge } = request;
   const world = state.sceneWorld;
   const visits = world?.visits.get(sessionId) ?? [];
-  const visited = new Set(visits.map(({ sceneId }) => sceneId));
   const scene = projectScene(state, sessionId);
-  if (scene) visited.add(scene.id);
-  const unvisited = [...world?.scenes ?? []].flatMap(([id, { definition }]) => visited.has(id) ? [] : [definition.name]);
-  const unvisitedPattern = unvisited.length ? tableTermPattern(unvisited) : undefined;
   const hiddenNames = [...world?.scenes.values() ?? []].flatMap(({ features }) =>
     [...features.values()].filter(hiddenFeature).map(({ name }) => name));
   const withheld = [...knowledge.withheldNames, ...hiddenNames];
-  const routeText = (text: string) => {
-    const redacted = knowledge.routeText(text);
-    return unvisitedPattern ? redacted.replace(unvisitedPattern, "ese lugar") : redacted;
-  };
+  const { routeText } = knowledge;
   const isPublic = (text: string) => knowledge.isPublicTranscriptText(text)
     && (!("isPublicText" in request) || request.isPublicText(text))
     && routeText(text) === text

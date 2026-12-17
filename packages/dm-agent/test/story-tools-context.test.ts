@@ -60,7 +60,9 @@ test("the four tools search ordered shared story, track multi-seat beats, and ex
   const speaker = world.npcs.get("rastreador")!;
   const feature = world.scenes.get("crossroads")!.features.get("hito_del_sur")!;
   feature.state = "oculto";
-  const unvisited = world.scenes.get("boveda_de_raices")!.definition.name;
+  const announced = world.scenes.get("boveda_de_raices")!.definition.name;
+  const unheard = world.scenes.get("camara_del_portal")!.definition.name;
+  const previousNarration = `Ana cruzó el puente. El sendero lleva a ${announced}.`;
   const clue = world.clues.get("paso_de_la_compuerta")!;
   const secretClue = world.clues.get("mecanismo_baldosa")!;
   const provenance = { sessionId, seq: 2, actor: "dm", cause: { sourceId: "test" }, sceneId: "crossroads" };
@@ -76,14 +78,15 @@ test("the four tools search ordered shared story, track multi-seat beats, and ex
       response: { kind: "deal", offerId: "salvoconducto_contencion" } },
   );
   const secretTexts = [npc.name.split(", ")[0], speaker.name.split(", ")[0], npc.want, npc.fear, npc.boundary,
-    feature.name, secretClue.definition.fact, unvisited, "La contraseña es trébol.", "El mensaje de la otra mesa.", "Mensaje privado.", "Dato fuera del narrador."];
+    feature.name, secretClue.definition.fact, unheard, "La contraseña es trébol.", "El mensaje de la otra mesa.", "Mensaje privado.", "Dato fuera del narrador."];
   const transcript: ContextTranscript = {
     enteredAt: 10,
     narration: [
-      { cursor: 1, seq: 5, text: "Ana cruzó el puente." },
+      { cursor: 1, seq: 5, text: previousNarration },
       { cursor: 2, seq: 14, text: "Ana encuentra el pasador; Bea oye agua." },
       { cursor: 3, seq: 15, text: "Mensaje privado.", recipients: ["ana"], kind: "table" },
-      ...secretTexts.slice(0, 8).map((text, i) => ({ cursor: i + 4, seq: i + 16, text })),
+      ...secretTexts.slice(0, 7).map((text, i) => ({ cursor: i + 4, seq: i + 16, text })),
+      { cursor: 11, seq: 23, text: unheard, recipients: ["ana"], kind: "table" },
       { cursor: 12, seq: 24, text: "Dato fuera del narrador." },
     ],
     players: [
@@ -94,7 +97,8 @@ test("the four tools search ordered shared story, track multi-seat beats, and ex
     names: new Map([["ana", "Ana"], ["bea", "Bea"]]),
   };
   const knowledge = tableKnowledge(state, sessionId, undefined, transcript.narration);
-  assert.equal(knowledge.sceneName("boveda_de_raices"), unvisited);
+  assert.equal(knowledge.sceneName("boveda_de_raices"), announced);
+  assert.ok(knowledge.withheldSceneNames.includes(unheard));
   const system = createStoryToolsContextSystem({ sessionId, model: idle });
   const request = { sessionId, turn: 2, state, events, transcript, knowledge };
   const brain = await system.buildBrainContext({ ...request, inputs, planContext: buildPlanContext(state, events, sessionId, inputs) });
@@ -110,13 +114,13 @@ test("the four tools search ordered shared story, track multi-seat beats, and ex
     assert.deepEqual(await invoke(bundle, tools[0], { query: "PASADOR", scope: "current", speaker: "ana" }),
       { matches: [{ kind: "player", speaker: "Ana", text: "¿Dónde está el pasador?" }] });
     assert.deepEqual(await invoke(bundle, tools[0], { scope: "previous", limit: 1 }),
-      { matches: [{ kind: "dm", speaker: "DM", text: "Ana cruzó el puente." }] });
+      { matches: [{ kind: "dm", speaker: "DM", text: previousNarration }] });
   }
   const table = await invoke(narrator, tools[1]);
   assert.deepEqual(table, {
     currentScene: { name: "Encrucijada", features: [
       { name: "Cadena de Hierro", state: "tendida" }, { name: "Compuerta de Servicio", state: "trabada" },
-    ], exits: ["ese lugar"] },
+    ], exits: [announced] },
     visitedScenes: ["Encrucijada"],
     knownNpcs: [
       { name: knowledge.npcLabel(npc.id), here: true, utterances: [
@@ -137,7 +141,7 @@ test("the four tools search ordered shared story, track multi-seat beats, and ex
   ] }] });
   assert.deepEqual(await invoke(narrator, tools[2], { scope: "current" }), beats);
   assert.deepEqual(await invoke(narrator, tools[2], { scope: "previous" }),
-    { beats: [{ exchanges: [{ kind: "dm", speaker: "DM", text: "Ana cruzó el puente." }] }] });
+    { beats: [{ exchanges: [{ kind: "dm", speaker: "DM", text: previousNarration }] }] });
   const history = await invoke(narrator, tools[3], { name: "aNa", limit: 2 });
   assert.deepEqual(history, {
     knownNpcs: [], party: [{ name: "Ana", job: "guerrero", hp: 10, maxHp: 10, conditions: [], zone: "cerca" }],
@@ -155,6 +159,22 @@ test("the four tools search ordered shared story, track multi-seat beats, and ex
   for (const hidden of secretTexts.slice(0, -1)) assert.ok(!brainResults.includes(hidden), hidden);
   assert.equal(feature.state, "oculto");
   assert.equal(npc.utterances.length, 4);
+});
+
+test("an accessible route stays masked until its unvisited destination is heard", async (t) => {
+  const { events } = setup(t);
+  const state = replay(events, d20Ruleset);
+  const destination = state.sceneWorld!.scenes.get("boveda_de_raices")!.definition.name;
+  const transcript: ContextTranscript = { enteredAt: 0, narration: [], rolls: [], names: new Map([["ana", "Ana"]]),
+    players: [{ afterNarration: 0, afterRoll: 0, playerId: "ana", text: `¿Podemos ir a ${destination}?` }] };
+  const knowledge = tableKnowledge(state, sessionId, undefined, transcript.narration);
+  assert.ok(knowledge.withheldSceneNames.includes(destination));
+  const system = createStoryToolsContextSystem({ sessionId, model: idle });
+  const bundle = await system.buildBrainContext({
+    sessionId, turn: 1, state, events, transcript, knowledge, inputs, planContext: buildPlanContext(state, events, sessionId, inputs),
+  });
+  assert.deepEqual((await invoke(bundle, tools[1]) as { currentScene: { exits: string[] } }).currentScene.exits, ["ese lugar"]);
+  assert.deepEqual(await invoke(bundle, tools[0], { query: destination }), { matches: [] });
 });
 
 test("empty data and malformed arguments return stable results without enabling the default arm", async () => {
