@@ -36,7 +36,7 @@ function makeSheet(id: string, name: string): CharacterSheet {
   };
 }
 
-function templeKit(): CampaignPackageV2 {
+function templeKit(options?: { routeCrossing?: string }): CampaignPackageV2 {
   return {
     schemaVersion: 2,
     id: "temple_repetition_kit",
@@ -119,7 +119,7 @@ function templeKit(): CampaignPackageV2 {
           { id: "bargain_altar", from: "courtyard", to: "altar", method: "social", npcId: "dazlyn", offerId: "escort", requires: [] },
           { id: "search_altar", from: "courtyard", to: "altar", method: "investigation", clueId: "mark", requires: [] },
           { id: "exit_altar", from: "altar", to: "courtyard", method: "travel", requires: [] },
-          { id: "to_hall", from: "altar", to: "hall", method: "travel", requires: [] },
+          { id: "to_hall", from: "altar", to: "hall", method: "travel", requires: [], ...(options?.routeCrossing && { crossing: options.routeCrossing }) },
         ],
       }],
       npcs: [
@@ -133,6 +133,7 @@ function templeKit(): CampaignPackageV2 {
           boundary: "No firma nada mientras haya peligro cerca.",
           answers: [
             { id: "constancia", topic: "constancia", line: "Cuando podamos salir del templo sin peligro, te firmo una hoja para el alcalde." },
+            { id: "entrega", topic: "carta", line: "Cuando despejen el templo te doy la carta firmada para el alcalde." },
           ],
           offers: [
             { id: "escort", terms: "Acompañar al grupo hasta la cámara", cost: "Revisar el paso primero" },
@@ -155,11 +156,11 @@ function templeKit(): CampaignPackageV2 {
   };
 }
 
-function setupTemple(t: TestContext) {
+function setupTemple(t: TestContext, options?: { routeCrossing?: string }) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
   const ctx = { sessionId: "run_1", actor: "setup" };
-  store.initialize(templeKit(), 7, ctx, { topologyId: "main" });
+  store.initialize(templeKit(options), 7, ctx, { topologyId: "main" });
   store.record({ type: "enter_scene", sceneId: "courtyard", cause: { sourceId: "setup" } }, ctx);
   store.record({ type: "set_sheet", playerId: "ana", sheet: makeSheet("ana", "Ana") }, ctx);
   store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, ctx);
@@ -528,4 +529,67 @@ test("critiqueTurnPlan does not abort the turn when a talk intent names an inval
   });
   assert.equal(plan.intents.length, 1);
   assert.equal(plan.intents[0].answerId, "nonexistent_answer");
+});
+
+test("critiqueTurnPlan does not nudge a known reply when it fulfills a promised handoff", async (t) => {
+  const { store, ctx } = setupTemple(t, {
+    routeCrossing: "Dazlyn les pone en la mano una carta firmada: «Lleven esto al alcalde.»",
+  });
+  store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: 1,
+    inputs: [{ seat: "ana", text: "¿Cuándo nos das la carta?" }],
+    intents: [{
+      id: "promise_talk",
+      kind: "talk",
+      actor: "ana",
+      span: "¿Cuándo nos das la carta?",
+      npcId: "dazlyn",
+      dialogueKind: "known",
+      answerId: "entrega",
+    }],
+  }, store, ctx, { manualRolls: false });
+
+  let attempts = 0;
+  const critiques: PlanCritique[] = [];
+  const span = "Dazlyn, entregame la carta firmada antes de salir.";
+  const plan = await planTurn({
+    async generate() {
+      attempts += 1;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [{
+              id: "handoff_req",
+              kind: "talk",
+              actor: "ana",
+              span,
+              npcId: "dazlyn",
+              dialogueKind: "known",
+              answerId: "entrega",
+            }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: span }],
+    onCritique: (c) => critiques.push(c),
+  });
+  assert.equal(attempts, 1, "promised handoff request must not be nudged as a repeated reply");
+  assert.equal(critiques.length, 0);
+  assert.equal(plan.intents[0].dialogueKind, "known");
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[0].eventSeqs.length, 1, "executor must record the narrative handoff event");
 });

@@ -6,9 +6,10 @@ import { idSchema } from "@astarion/package-schema";
 import { z } from "zod";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
 import { committedFindings, publicFinding } from "./findings.js";
+import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { withModelRole } from "./observability.js";
-import { tableKnowledge } from "./table-knowledge.js";
+import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -1491,6 +1492,18 @@ function plannedRepeatableDialogue(intent: TurnPlanIntent): DialogueResponse | u
   return undefined;
 }
 
+export function authoredHandoff(state: Projection, sessionId: string, sceneId: string, line: string, request: string) {
+  const promise = line.match(/\b(?:te|les) (?:doy|daré|entrego|entregaré|paso|pasaré) ((?:un|una|el|la) [^.!?;]+)/iu);
+  const item = promise && handoffItem(promise[1]);
+  if (!item || !mentionsTableTerm(request, item)
+    || !/\b(?:baj\p{L}*|darnos|dar[nm]e|entreg\p{L}*|pas\p{L}*|tir\p{L}*|esper\p{L}*)\b/iu.test(request)) return;
+  for (const route of state.sceneWorld?.topology.routes ?? []) {
+    if (route.from !== sceneId || routeNeed(state, sessionId, route)) continue;
+    const handoff = crossingHandoff(route.crossing);
+    if (handoff?.item === item) return handoff;
+  }
+}
+
 function critiqueTurnPlan(
   intents: readonly TurnPlanIntent[],
   state: Projection,
@@ -1526,6 +1539,11 @@ function critiqueTurnPlan(
       }
     }
     const targetKey = critiqueResponseKey(response);
+    if (!state.sessions.get(sessionId)?.combat && response.kind === "known" && currentLine) {
+      const priorHandoff = npc.utterances.find((entry) => entry.narrativeHandoff?.answerId === response.answerId
+        && recipients.every((id) => entry.recipients.includes(id)));
+      if (!priorHandoff && authoredHandoff(state, sessionId, scene.id, currentLine, intent.span)) continue;
+    }
     const earlier = [...npc.utterances].reverse().find((entry) => entry.response && entry.seq <= state.seq
       && critiqueResponseKey(entry.response) === targetKey
       && (currentLine === undefined || entry.gist === currentLine)

@@ -11,7 +11,6 @@ import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { toImprovisation } from "./d20.js";
 import { recallPresetPrefix } from "./findings.js";
-import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
@@ -22,7 +21,7 @@ import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcom
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
-import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -459,18 +458,6 @@ export function completedConditionalDepartures(state: Projection, events: readon
   }
   return [...chosen.values()];
 }
-
-const authoredHandoff = (state: Projection, sessionId: string, sceneId: string, line: string, request: string) => {
-  const promise = line.match(/\b(?:te|les) (?:doy|daré|entrego|entregaré|paso|pasaré) ((?:un|una|el|la) [^.!?;]+)/iu);
-  const item = promise && handoffItem(promise[1]);
-  if (!item || !mentionsTableTerm(request, item)
-    || !/\b(?:baj\p{L}*|darnos|dar[nm]e|entreg\p{L}*|pas\p{L}*|tir\p{L}*|esper\p{L}*)\b/iu.test(request)) return;
-  for (const route of state.sceneWorld?.topology.routes ?? []) {
-    if (route.from !== sceneId || routeNeed(state, sessionId, route)) continue;
-    const handoff = crossingHandoff(route.crossing);
-    if (handoff?.item === item) return handoff;
-  }
-};
 
 const responseKey = (response: DialogueResponse) => [
   response.kind,
