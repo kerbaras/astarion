@@ -2565,6 +2565,29 @@ test("a same-zone exploration step toward an ally is confirmed without a movemen
   assert.deepEqual(checkNarration(outcome, draft), ["r:step: falta el resultado confirmado: Ana se coloca junto a Bea."]);
 });
 
+test("a same-zone ally step can narrate a declared gesture without losing the positioning result", async (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "cover", kind: "move_local", actor: "cai", span: "Me cubro detrás de la reja." },
+    { id: "step", kind: "move_local", actor: "ana", targetId: "bea", span: "Me coloco al lado de Bea y levanto el escudo." },
+  ]);
+  assert.equal(execution.results[1].status, "applied");
+  assert.deepEqual(execution.results[1].eventSeqs, []);
+  const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
+  assert.notEqual(index, -1);
+  assert.deepEqual(outcome.beats[index].localActions, [
+    { actor: "Ana", declaration: "Me coloco al lado de Bea y levanto el escudo." },
+  ]);
+  const draft = goodDraft(outcome);
+  draft.segments[index].text = "Ana se coloca junto a Bea. Alza el escudo.";
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const narration = await narrateSceneOutcome({ ...narratorReturning(draft).model, proseGate: { async generate() {
+    return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":2,"droppedAction":2,"flat":2},"reasons":{}}' };
+  } } }, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(draft.segments[index].text), narration.text);
+});
+
 test("Terra gets same-moment positioning together even across a sealed reply", async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [

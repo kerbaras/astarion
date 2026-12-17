@@ -1691,7 +1691,8 @@ export function buildSceneOutcome(params: {
       beats.push(result.kind === "pass_turn"
         ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
         : { ref, kind: "result", fact, numbers: numbersIn(result.summary),
-          ...(allyStep && result.status === "applied" && !result.eventSeqs.length && { confirmedResult: fact }),
+          ...(allyStep && result.status === "applied" && !result.eventSeqs.length
+            && (positioning ? { requiredText: fact } : { confirmedResult: fact })),
           ...(positioning && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
     }
     const checked = result.kind === "check" && result.eventSeqs.map((seq) => bySeq.get(seq))
@@ -1888,7 +1889,7 @@ function weaveActions(beats: readonly OutcomeBeat[]) {
   const woven: OutcomeBeat[] = [];
   for (let i = 0; i < beats.length;) {
     const first = beats[i++];
-    if (first.localActions && !first.confirmedResult) {
+    if (first.localActions && !first.confirmedResult && !first.requiredText) {
       const deferred: OutcomeBeat[] = [];
       const run = [first];
       let next = i;
@@ -1896,6 +1897,7 @@ function weaveActions(beats: readonly OutcomeBeat[]) {
         const beat = beats[next];
         if (beat.confirmedResult) break;
         if (beat.localActions) {
+          if (beat.requiredText) break;
           if (deferred.some(({ introduces }) => introduces?.some((name) =>
             beat.localActions!.some(({ declaration }) => mentionsTableTerm(declaration, name))))) break;
           run.push(beat);
