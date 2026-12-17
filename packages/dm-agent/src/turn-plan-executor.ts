@@ -18,7 +18,7 @@ import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
-import { hiddenFeature, tableKnowledge } from "./table-knowledge.js";
+import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
@@ -98,8 +98,8 @@ function legalAlternatives(state: Projection, sessionId: string, actorId: string
   for (const npc of scene.npcs.values()) options.push(`Hablar con ${knowledge.npcNameForText(npc.id, npc.name)}`);
   for (const exit of scene.reachableExits) {
     if (!routeNeed(state, sessionId, exit)) {
-      const dest = state.sceneWorld?.scenes.get(exit.to)?.definition.name ?? exit.to;
-      options.push(`Viajar a ${dest}`);
+      const dest = knowledge.sceneName(exit.to);
+      options.push(dest ? `Viajar a ${dest}` : "Seguir por el camino");
     }
   }
   return options.slice(0, 5);
@@ -1921,15 +1921,15 @@ export async function narrateTurnOutcome(
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
-  const knowledge = tableKnowledge(state, sessionId);
+  const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const defeated = isPartyDefeated(state);
   const plain = (text: string): Narration => ({ text: knowledge.visibleText(text), motifIds: [], fallback: false });
   const clarification = !defeated && execution.plan.clarification;
   const name = clarification && projectCharacterSheets(state).get(clarification.seat)?.name;
-  const followUp = clarification && [
+  const followUp = clarification && knowledge.routeText([
     name ? `${name}, ${clarification.question}` : clarification.question,
     clarification.readings.map((reading, i) => `${i + 1}) ${reading}`).join(" "),
-  ].join(" ");
+  ].join(" "));
   const queryParts = execution.results
     .filter((r) => r.kind === "query" && r.queryAnswer)
     .map((r) => r.queryAnswer!);
@@ -1939,12 +1939,15 @@ export async function narrateTurnOutcome(
   }
   const privatePayoffs: PrivatePayoff[] = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
+  const disclosed = outcome.beats.flatMap(({ fact, frame, quote, disclosures }) => [fact, frame ?? "", quote ?? "", ...disclosures ?? []]);
+  const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
+    !disclosed.some((text) => mentionsTableTerm(text, name)))];
   if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
   const narration = params.plannerFallback && !defeated ? {
     text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
-  } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, knowledge.hiddenTerms,
+  } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
     params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText));
   return { ...narration, text: [...queryParts.map(knowledge.visibleText), narration.text, followUp && knowledge.visibleText(followUp)]
     .filter(Boolean).join("\n\n"),

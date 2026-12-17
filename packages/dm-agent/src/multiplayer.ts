@@ -542,7 +542,7 @@ export class MultiplayerGame {
     const { abilities: _abilities, ...character } = player;
     const { active, currentActor, monsters, initiative } = view.combat;
     const poll = this.#pollState(cursor, afterRoll, afterAction, state, view, events, player.id);
-    const scene = poll.phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm?.campaign);
+    const scene = poll.phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm?.campaign, this.#entries);
     const freeFlow = this.#freeFlow(view, player.id);
     const canAct = freeFlow || (poll.eligible.includes(player.id) && !this.#ready(player.id)
       && (poll.deadline === null || poll.deadline > Date.now()));
@@ -1204,7 +1204,7 @@ export class MultiplayerGame {
     const events = this.#store.read();
     const marker = `recap:${events.at(-1)?.seq ?? 0}`;
     if (this.#delivered().includes(marker)) return;
-    const recap = sessionRecap(events, replay(events), this.id);
+    const recap = sessionRecap(events, replay(events), this.id, this.#entries);
     if (!recap) return;
     this.#say("dm", recap, undefined, undefined, [marker]);
     this.#save();

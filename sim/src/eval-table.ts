@@ -22,11 +22,9 @@ export type Line = { ref: string; turn: number; seq: number; kind: "player" | "d
 type Timing = { turn: number; tableWaitMs: number; processingMs: number; firstRecapMs: number | null; fullTurnMs: number };
 type TableState = ReturnType<MultiplayerGame["state"]>;
 
-function visibleState(state: TableState, id: string) {
+function visibleState(state: TableState, id: string, scene: ReturnType<MultiplayerGame["playerState"]>["panels"]["scene"]) {
   return {
-    location: state.locations.find(({ id }) => id === state.locationId)?.name,
-    exits: state.travel.filter(({ from }) => from === state.locationId)
-      .map(({ to }) => state.locations.find(({ id }) => id === to)?.name),
+    scene,
     ownSheet: state.party.find((hero) => hero.id === id),
     companions: state.party.filter((hero) => hero.id !== id).map(({ name, caido, zone }) => ({ name, caido, zone })),
     combat: state.combat.active ? {
@@ -107,18 +105,15 @@ export async function playTable(
         throw new EvalStop("dead_end", "The table has no eligible player or is not accepting actions");
       }
       const start = now();
-      const opening = transcript[0]?.text;
-      const recent = transcript.slice(-12);
       budget.signal = AbortSignal.timeout(options.timeoutMs);
       const actions = await Promise.allSettled(before.eligible.map(async (id) => {
         const seat = seats.find(({ playerId }) => playerId === id);
         if (!seat) throw new EvalStop("dead_end", "Eligible actor has no player seat");
-        const visible = {
-          ...visibleState(before, id),
-          ...(runtime === 2 && {
-            scene: tableGame.playerState(narrationCursor, before.rollCursor, before.actionCursor, seat.token).panels.scene,
-          }),
-        };
+        const { panels, narration } = tableGame.playerState(0, before.rollCursor, before.actionCursor, seat.token);
+        const visible = visibleState(before, id, panels.scene);
+        const opening = narration[0]?.text;
+        const recent = transcript.filter(({ kind, seq, text }) => kind === "player" || kind === "roll"
+          || narration.some((line) => line.kind === kind && line.seq === seq && line.text === text)).slice(-12);
         const reply = await models.player.generate(
           `Sos ${seat.name}, una persona jugando rol. ${personaStyles[seat.persona]}
 Contestá en español rioplatense con una sola intención o pregunta, en una o dos frases, sin inventar resultados.

@@ -84,7 +84,7 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
     ] },
   ]);
   assert.deepEqual(scenes, ["crossroads", "boveda_de_raices", "camara_del_portal", "portal_del_sur"]);
-  assert.deepEqual(options[0], ["Ir a Bóveda de Raíces"], "the open stealth route and the travel route share one destination");
+  assert.deepEqual(options[0], ["Seguir por el camino"], "the open stealth route and the travel route share one unnamed destination");
   assert.equal(state.phase, "finished");
   assert.match(narration.at(-1)!, /Sellaron el trato con .+\.\s+Objetivo cumplido: /);
   assert.equal(narration.join(" ").match(/Objetivo cumplido:/gu)?.length, 1, "the crossing and finale share one verdict");

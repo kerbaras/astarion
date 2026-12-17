@@ -10,6 +10,7 @@ import type { DmModel, Message, Reply } from "./model.js";
 import type { NarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
+import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { projectCharacterSheets, routeNeed, spotlightSeats, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
@@ -550,8 +551,9 @@ function combatHelp(state: Projection, sessionId: string): string | undefined {
 function resolutionInvitation(state: Projection, sessionId: string, knowledge: ReturnType<typeof tableKnowledge>) {
   if (state.sessions.get(sessionId)?.combat) return;
   const route = sceneResolutionRoute(state, sessionId);
-  const name = route && state.sceneWorld?.scenes.get(route.to)?.definition.name;
-  if (!name) return;
+  if (!route) return;
+  const name = knowledge.sceneName(route.to);
+  if (!name) return { question: "¿Siguen por el camino o quieren hacer algo antes?", choices: [] };
   const destination = knowledge.authoredText(name);
   return { question: `¿Siguen hacia ${destination} o quieren hacer algo antes?`, choices: [], destination };
 }
@@ -569,14 +571,16 @@ function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySe
   knowledge: ReturnType<typeof tableKnowledge>): SceneOutcome["invitation"] {
   const scene = projectScene(state, sessionId);
   if (!scene || scene.terminal || state.sessions.get(sessionId)?.combat) return null;
-  const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
   const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
   const destinations = openDestinations(state, sessionId, scene);
   const features = [...scene.features.values()];
   const currentFeatures = features.filter((feature) => !hiddenFeature(feature)
     && (!feature.passageTo || !destinations.has(feature.passageTo)));
   const choices = hints ? [
-    ...[...destinations].filter((to) => !blocked.has(to)).map((to) => `Ir hacia ${sceneName(to)}`),
+    ...new Set([...destinations].filter((to) => !blocked.has(to)).map((to) => {
+      const name = knowledge.sceneName(to);
+      return name ? `Ir hacia ${name}` : "Seguir por el camino";
+    })),
     ...currentFeatures.flatMap((feature) =>
       [...new Set((feature.transitions ?? []).filter(({ from }) => from === feature.state).map((transition) =>
         checks.find((check) => isCheckSuccessTransition(check, feature.id, transition.id))?.reason
@@ -885,9 +889,10 @@ export function buildSceneOutcome(params: {
   execution: PlanExecutionResult;
   delivered: readonly string[];
   privatePayoffs?: PrivatePayoff[];
+  transcript?: { narration: readonly HeardLine[] };
 }): SceneOutcome {
   const { events, state, sessionId, execution, delivered, privatePayoffs } = params;
-  const knowledge = tableKnowledge(state, sessionId);
+  const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const bySeq = new Map(events.map((event) => [event.seq, event]));
   const truceEnded = execution.combatSeqs?.some((seq) => {
     const event = bySeq.get(seq);
@@ -1019,7 +1024,8 @@ export function buildSceneOutcome(params: {
         : availableCheck
           ? `${nameOf(result.actor)} ${firstCrossing ? "podía intentarlo antes de salir, con" : "puede intentarlo con"} una prueba de ${check.skill ? SKILL_LABELS[check.skill] : check.stat}`
           : sceneQuestionAnswer(state, sessionId, question, knowledge, intent.targetId, crossedFrom);
-      const undisclosed = [...knowledge.withheldNames, ...knowledge.hiddenTerms].some((term) => mentionsTableTerm(question, term));
+      const undisclosed = [...knowledge.withheldNames, ...knowledge.withheldSceneNames, ...knowledge.hiddenTerms]
+        .some((term) => mentionsTableTerm(question, term));
       const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta${undisclosed ? "" : `: ${question}`}`;
       beats.push({ ref, ...eventBeat(fact, { confirmedResult: sentence(fact) }) });
       continue;
@@ -1038,7 +1044,7 @@ export function buildSceneOutcome(params: {
           const routes = scene.reachableExits.filter((route) => intent?.routeId ? route.id === intent.routeId : route.to === destination);
           const needs = routes.map((route) => routeNeed(state, sessionId, route));
           const need = needs.every(Boolean) ? needs[0] : undefined;
-          const target = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
+          const target = knowledge.sceneName(destination) ?? "ese lugar";
           const route = routes[0];
           const hasOpenRoute = destinations?.has(destination);
           if (need && !hasOpenRoute) blocked.add(destination);
@@ -1050,11 +1056,12 @@ export function buildSceneOutcome(params: {
       }
       if (destination && !destinations?.has(destination)
         && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
-      const cause = obstacle ?? refusalLine(result.kind, result.rejection);
+      if (obstacle) obstacle = knowledge.routeText(obstacle);
+      const cause = obstacle ?? knowledge.routeText(refusalLine(result.kind, result.rejection));
       const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle,
         spent: result.rejection.code === "action_budget_exhausted" };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
-      if (state.sessions.get(sessionId)?.combat) group.alternatives.push(...result.rejection.alternatives);
+      if (state.sessions.get(sessionId)?.combat) group.alternatives.push(...result.rejection.alternatives.map(knowledge.routeText));
       refusals.set(cause, group);
       continue;
     }
@@ -1206,7 +1213,7 @@ export function buildSceneOutcome(params: {
     .find((event): event is Extract<CanonEvent, { type: "exploration_turn_completed" }> =>
       event?.type === "exploration_turn_completed" && Boolean(event.payload.invitedId))
     ?.payload.invitedId;
-  const departure = departureInvitation(execution, state, nameOf, sceneVisit, deliveredKeys);
+  const departure = departureInvitation(execution, state, nameOf, sceneVisit, deliveredKeys, knowledge);
   const baseInvitation = ending || execution.pendingRoll ? null : departure?.invitation
     ?? (execution.plan.clarification ? null : invitationFor(state, sessionId, blocked,
       execution.plan.inputs.some(({ text }) => asksForHelp(text)), knowledge));
@@ -1302,7 +1309,7 @@ function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText
 }
 
 function departureInvitation(execution: PlanExecutionResult, state: Projection, nameOf: (id: string) => string,
-  sceneVisit: number, delivered: ReadonlySet<string>,
+  sceneVisit: number, delivered: ReadonlySet<string>, knowledge: ReturnType<typeof tableKnowledge>,
 ): { invitation: NonNullable<SceneOutcome["invitation"]>; stayPromptKeys?: string[] } | undefined {
   for (const { rejection } of execution.results) {
     if (rejection?.code !== "party_stayed" || !rejection.routeId) continue;
@@ -1318,9 +1325,9 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
   const travel = held && execution.plan.intents.find(({ id }) => id === held.intentId);
   const destination = travel && travelDestination(state, travel);
   if (!held?.rejection || !destination) return undefined;
-  const name = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
-  const question = `¿Por dónde van hacia ${name}?`;
-  return { invitation: { question, choices: [...held.rejection.alternatives, "Quedarse y seguir acá"] } };
+  const name = knowledge.sceneName(destination);
+  const question = name ? `¿Por dónde van hacia ${name}?` : "¿Por dónde siguen?";
+  return { invitation: { question, choices: [...held.rejection.alternatives.map(knowledge.routeText), "Quedarse y seguir acá"] } };
 }
 
 /** Names not disclosed to the table in this session. */
@@ -1354,12 +1361,13 @@ export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
 }
 
 /** Resume recap from visible canon: where the party is, the latest relevant choices and the open question. */
-export function sessionRecap(events: readonly CanonEvent[], state: Projection, sessionId: string): string | undefined {
+export function sessionRecap(events: readonly CanonEvent[], state: Projection, sessionId: string,
+  narration?: readonly HeardLine[]): string | undefined {
   const scene = projectScene(state, sessionId);
   if (!scene || scene.terminal || isPartyDefeated(state)) return undefined;
   const choices = callbackCandidates(events, state, sessionId, new Set()).slice(0, 2).sort((a, b) => a.seq - b.seq);
   const thread = [...scene.clocks.values()].find(({ progress, segments }) => progress > 0 && progress < segments);
-  const knowledge = tableKnowledge(state, sessionId);
+  const knowledge = tableKnowledge(state, sessionId, undefined, narration);
   const { visibleText, authoredText } = knowledge;
   const resolution = resolutionInvitation(state, sessionId, knowledge);
   return [

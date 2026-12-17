@@ -1089,6 +1089,7 @@ test("heroes who pick different open routes to the same scene are asked which wa
   assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "yard");
   const outcome = buildSceneOutcome({
     events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+    transcript: { narration: [{ text: "Estos pasos llevan a la Sala de cadenas." }] },
   });
   assert.deepEqual(outcome.invitation, {
     question: "¿Por dónde van hacia Sala de cadenas?",
@@ -2486,12 +2487,15 @@ test("a second rescue attempt names the ally already out of the fight", (t) => {
   play("bea", { kind: "attack", targetId: "guard" });
   const first = combat()!.actor!;
   const { carryId, allyName } = downedBeside(store, ctx, state, first);
-  assert.equal(play(first, { kind: "flee", exitId: "enter_travel", carryId }).results[0].status, "applied");
+  const flight = play(first, { kind: "flee", exitId: "enter_travel", carryId });
+  assert.equal(flight.results[0].status, "applied");
+  const firstOutcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: flight, delivered: [] });
   const second = combat()!.actor!;
   assert.notEqual(second, first);
   const execution = play(second, { kind: "flee", exitId: "enter_travel", carryId });
   assert.equal(execution.results[0].status, "rejected");
-  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [],
+    transcript: { narration: firstOutcome.beats.map(({ fact }) => ({ text: fact })) } });
   assert.match(outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "",
     new RegExp(`${allyName} ya salió.*Sala de cadenas`));
 });
