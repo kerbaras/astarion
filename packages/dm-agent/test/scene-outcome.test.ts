@@ -692,6 +692,19 @@ test("a direct scene reply seals its unresolved clause exactly once", (t) => {
   assert.equal(renderSceneOutcome(outcome).split(reason).length - 1, 1);
 });
 
+test("a saved visible-state answer names its observer before being sealed", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "ask", kind: "scene_question", actor: "ana", span: "¿Sigue respirando?",
+    questionOutcome: { status: "partially_answered", confirmed: "La criatura está caída.",
+      unresolved: "Desde donde estás no distinguís si sigue respirando." },
+  }]);
+  const rendered = renderSceneOutcome(outcome);
+  assert.match(rendered, /Desde donde está, Ana no distingue si sigue respirando/u);
+  assert.doesNotMatch(rendered, /estás|distinguís/u);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+});
+
 test("a gated question retains the NPC's committed prerequisite", (t) => {
   const campaign = kit();
   const discovery = campaign.kit.clues[0].discoveries[0];
