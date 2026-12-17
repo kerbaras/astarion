@@ -826,7 +826,7 @@ function crossingBeats(text: string): Omit<OutcomeBeat, "ref">[] {
     beats.push({ kind: "utterance", fact, quote, crossingQuote: true, numbers: numbersIn(quote) });
     from = index + fact.length;
   }
-  if (!beats.length) return [eventBeat(text, { confirmedResult: sentence(text) })];
+  if (!beats.length && !dialogueMark.test(text)) return [eventBeat(text, { confirmedResult: sentence(text) })];
   action(text.slice(from).trim());
   return beats;
 }
@@ -2336,7 +2336,8 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
   }
   const sealedText = outcome.beats.flatMap(({ quote, quoteParts }) => quoteParts ?? (quote ? [quote] : []));
   for (const { text, beat } of draftTexts) {
-    if (dialogueMark.test(text) || sealedText.some((quote) => mentionsPhrase(text, quote))) {
+    const copiedCrossing = beat.kind === "crossing" && text.toLowerCase() === beat.confirmedResult?.toLowerCase();
+    if (!copiedCrossing && (dialogueMark.test(text) || sealedText.some((quote) => mentionsPhrase(text, quote)))) {
       problems.push(`${beat.ref}: no escribas diálogo ni copies réplicas selladas.`);
     }
   }

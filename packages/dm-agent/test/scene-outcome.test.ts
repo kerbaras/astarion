@@ -5834,6 +5834,29 @@ test("a crossing narrates its committed action and host-inserted dialogue withou
   assert.match(checkNarration(outcome, draft).join(), /no escribas diálogo/u);
 });
 
+for (const [shape, crossing] of [
+  ["dash attribution", "La guardiana levanta el rastrillo. —Dice ella—: «Pisen las tablas secas.»"],
+  ["dash dialogue", "—Pisen las tablas secas —dice la guardiana. El grupo cruza por el puente."],
+  ["repeated words", "La guardiana señala las tablas secas: «Las tablas secas». El grupo cruza por el puente."],
+]) {
+  test(`an exact authored crossing with ${shape} passes without allowing new dialogue`, async (t) => {
+    const campaign = kit();
+    campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing = crossing;
+    const { store, ctx } = setup(t, campaign);
+    const { outcome } = play(store, ctx, 1, [
+      { id: "go", kind: "travel", actor: "ana", routeId: "walk", span: "Vamos a la Sala de cadenas." },
+    ]);
+    const draft = goodDraft(outcome);
+    draft.invitation = outcome.invitation?.question ?? null;
+    assert.deepEqual(checkNarration(outcome, draft), []);
+    const narration = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+    assert.equal(narration.fallback, false);
+    assert.ok(narration.text.includes(crossing));
+    draft.segments[0].text += " —Pero ya es tarde.";
+    assert.match(checkNarration(outcome, draft).join(), /no escribas diálogo/u);
+  });
+}
+
 test("runtime 2 retries a rejected crossing draft after restart without paying the travel reward twice", async (t) => {
   const campaign = kit();
   const topology = campaign.kit.topologies[0];
