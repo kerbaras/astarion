@@ -66,7 +66,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const [focusDraft, setFocusDraft] = useState(0);
   const [composing, setComposing] = useState(false);
   const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string } | null>(null);
-  const rollCommandDraft = useRef<{ rollId: string; text: string } | null>(null);
+  const rollCommandDraft = useRef<{ rollId: string; text: string; answer: string } | null>(null);
   const [viewing, setViewing] = useState<Handout | null>(null);
   const [toast, setToast] = useState<Handout | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
@@ -294,7 +294,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
             const command = !query && hostedRoll ? rollCommand(text) : null;
             if (command && hostedRoll) {
               hostedInput.clearReceipt();
-              rollCommandDraft.current = { rollId: hostedRoll.rollId, text: draft.text };
+              rollCommandDraft.current = { rollId: hostedRoll.rollId, text: draft.text, answer: command.answer };
               setDice({ initialAnswer: command.answer });
               return;
             }
@@ -338,7 +338,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
             const commandDraft = rollCommandDraft.current;
             const accepted = await hostedInput.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer });
             if (accepted && commandDraft?.rollId === hostedRoll.rollId) {
-              actionDraft.clearSent(commandDraft.text);
+              if (commandDraft.answer === (answer ?? "")) actionDraft.clearSent(commandDraft.text);
               rollCommandDraft.current = null;
             }
             return accepted;
