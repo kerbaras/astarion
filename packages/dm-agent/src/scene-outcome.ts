@@ -34,7 +34,7 @@ export type OutcomeBeat = {
   npc?: Npc;
   npcId?: string;
   quote?: string;
-  crossingQuote?: true;
+  crossingQuote?: { trailingPunctuation: string };
   quoteParts?: string[];
   handoffLead?: string;
   playerCallout?: { speaker: string; target?: string };
@@ -814,16 +814,16 @@ function distrustBeat(state: Projection, sessionId: string, npcId: string, retur
 }
 
 function crossingBeats(text: string): Omit<OutcomeBeat, "ref">[] {
-  const quotes = text.matchAll(/(?:«([^»]+)»|“([^”]+)”|"([^"]+)")[.!?,;:]*/gu);
+  const quotes = text.matchAll(/(?:«([^»]+)»|“([^”]+)”|"([^"]+)")([.!?,;:]*)/gu);
   const beats: Omit<OutcomeBeat, "ref">[] = [];
   const action = (fact: string) => {
     if (fact) beats.push({ kind: "crossing", fact, confirmedResult: fact, numbers: numbersIn(fact) });
   };
   let from = 0;
-  for (const { index, 0: fact, 1: angled, 2: curly, 3: straight } of quotes) {
+  for (const { index, 0: fact, 1: angled, 2: curly, 3: straight, 4: trailingPunctuation } of quotes) {
     action(text.slice(from, index).trim());
     const quote = angled ?? curly ?? straight;
-    beats.push({ kind: "utterance", fact, quote, crossingQuote: true, numbers: numbersIn(quote) });
+    beats.push({ kind: "utterance", fact, quote, crossingQuote: { trailingPunctuation }, numbers: numbersIn(quote) });
     from = index + fact.length;
   }
   if (!beats.length && !dialogueMark.test(text)) return [eventBeat(text, { confirmedResult: sentence(text) })];
@@ -2555,7 +2555,9 @@ const assemble = ({ ambience, segments, callback, invitation }: NarrationDraft, 
     else if (beat.playerCallout) narrate(`${playerCalloutLead(beat.playerCallout)}:`);
     else if (part.lead) narrate(/[:;]$/u.test(part.lead) ? part.lead : sentence(part.lead));
     prose.push(beat.crossingQuote ? beat.fact : `«${beat.quote}»`);
-    speech.push({ text: beat.quote!, ...(beat.npcId && { npcId: beat.npcId }) });
+    const quote = beat.quote!;
+    const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(quote) ? quote + beat.crossingQuote.trailingPunctuation : quote;
+    speech.push({ text: spokenQuote, ...(beat.npcId && { npcId: beat.npcId }) });
     if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
   }
   if (callback) narrate(sentence(callback.text));

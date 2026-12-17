@@ -5857,6 +5857,22 @@ for (const [shape, crossing] of [
   });
 }
 
+test("crossing audio keeps sentence punctuation outside the closing quotation mark", async (t) => {
+  const campaign = kit();
+  const crossing = "La guardiana señala las tablas: «Pisen las secas». El grupo cruza por el puente.";
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing = crossing;
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "go", kind: "travel", actor: "ana", routeId: "walk", span: "Vamos a la Sala de cadenas." },
+  ]);
+  const draft = goodDraft(outcome);
+  draft.invitation = outcome.invitation?.question ?? null;
+  const narration = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(crossing));
+  assert.match(narration.speech?.map(({ text }) => text).join(" ") ?? "", /Pisen las secas\. El grupo cruza por el puente\./u);
+});
+
 test("runtime 2 retries a rejected crossing draft after restart without paying the travel reward twice", async (t) => {
   const campaign = kit();
   const topology = campaign.kit.topologies[0];
