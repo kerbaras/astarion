@@ -17,7 +17,7 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
-import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
+import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
@@ -2369,13 +2369,16 @@ export async function narrateTurnOutcome(
       ? "No encontré una respuesta para esa consulta. ¿Podés hacerla más específica?" : undefined);
     return text ? [{ seat: actor, text: knowledge.visibleText(text) }] : [];
   });
-  if (privateQueries.length && !execution.plan.dispositions?.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
+  if (privateQueries.length && !execution.plan.dispositions?.length && !execution.plan.replyAnswers?.length
+    && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
     return { ...plain, ...followUp, privateQueries };
   }
   const privatePayoffs: PrivatePayoff[] = [];
   const combatGuidance: NonNullable<Narration["combatGuidance"]> = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs, combatGuidance });
+  const refs = new Set(outcome.beats.map(({ ref }) => ref));
+  const answeredReplyIds = execution.plan.replyAnswers?.filter(({ id }) => refs.has(replyAnswerRef(id))).map(({ id }) => id);
   if (combatGuidance.length && !outcome.beats.length && !outcome.invitation) {
     return { ...plain, ...followUp, combatGuidance, ...(privateQueries.length && { privateQueries }) };
   }
@@ -2426,6 +2429,7 @@ export async function narrateTurnOutcome(
     return !key || !publicAnswers.some((answer) => ` ${answer} `.includes(` ${key} `));
   });
   return { ...narration, ...followUp,
+    ...(answeredReplyIds?.length && { answeredReplyIds }),
     ...(privateQueries.length && { privateQueries }),
     ...(combatGuidance.length && { combatGuidance }),
     ...(untoldPayoffs.length && { privatePayoffs: untoldPayoffs }) };

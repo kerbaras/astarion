@@ -101,6 +101,7 @@ export interface RepetitionAudit {
 }
 
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
+  answeredReplyIds?: string[];
   speech?: SpokenSegment[];
   privateQueries?: { seat: string; text: string }[];
   combatGuidance?: { seat: string; text: string }[];
@@ -1833,6 +1834,13 @@ export function buildSceneOutcome(params: {
   for (const [i, { seat, reason }] of (execution.plan.dispositions ?? []).entries()) {
     beats.push(clauseBeat(`clause:${i}`, seat, reason));
   }
+  for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
+    const safeAnswer = publicAnswer(answer);
+    if (!safeAnswer || safeAnswer !== answer || before.visibleText(answer) !== answer) continue;
+    const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
+    const beat = clauseBeat(replyAnswerRef(id), seat, safeAnswer);
+    beats.push({ ...beat, ...(question && { questions: [{ asker: nameOf(seat), text: question }] }) });
+  }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);
   const actor = combat?.actor;
@@ -1934,6 +1942,8 @@ export function buildSceneOutcome(params: {
   }, knowledge, before, bySeq);
   return { ...outcome, beats: conversationalBeats(outcome.beats) };
 }
+
+export const replyAnswerRef = (id: string) => `owed:${id}`;
 
 const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc" | "playerCallout">) =>
   beat.playerCallout?.speaker ?? beat.questionOutcome?.speaker ?? beat.npc?.name;
