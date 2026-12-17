@@ -4830,6 +4830,17 @@ test("victory keeps XP out of the story and returns the decision to the party", 
   assert.notDeepEqual(checkNarration(outcome, draft), []);
 });
 
+test("the first exploration turn after victory closes to the party", (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] }, ctx);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  store.record({ type: "end_combat", reason: "party_won" }, ctx);
+  const { outcome } = play(store, ctx, 2, []);
+  assert.equal(outcome.afterVictory, true);
+  assert.equal(outcome.invitation?.question, "¿Qué hacen ahora?");
+});
+
 test("reading the South Marker says what its trail marks show, and the table can ask again", (t) => {
   const { store, ctx } = setup(t, loadDemoKitCampaign());
   const question = (turn: number, seq: number) => {

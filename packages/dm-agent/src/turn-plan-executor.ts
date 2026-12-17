@@ -1224,6 +1224,8 @@ function adjudicateIntent(
         if (!intent.bodyAction) {
           return { result: reject(intent, "invalid_source", "Indicá cómo querés revisar el cuerpo.", state, sessionId) };
         }
+        const monster = world.actions.get(sessionId)?.monsters.get(body.id);
+        const bodyState = monster && monster.hp <= 0 ? " El cuerpo no respira." : "";
         const taking = intent.bodyAction === "take";
         if (taking && intent.itemSpan && !declarationContains(intent.span, intent.itemSpan)) {
           return { result: reject(intent, "invalid_source", "Indicá el objeto que se mencionó al revisar el cuerpo.", state, sessionId) };
@@ -1258,9 +1260,10 @@ function adjudicateIntent(
         if (taking && intent.clueId && !eventSeqs.length) {
           return { result: reject(intent, "missing_item", "Ese objeto no se puede recuperar de este cuerpo.", state, sessionId) };
         }
-        const summary = eventSeqs.length ? undefined : names.length
+        const found = eventSeqs.length ? undefined : names.length
           ? `${actor.name} revisa el cuerpo y encuentra: ${names.join(", ")}.`
           : `${actor.name} revisa el cuerpo y no encuentra nada${taking ? " que pueda llevarse" : ""}.`;
+        const summary = found && `${found}${taking ? "" : bodyState}`;
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs, summary, spentAction: false,
         } };

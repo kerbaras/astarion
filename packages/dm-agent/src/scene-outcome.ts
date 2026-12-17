@@ -1016,7 +1016,10 @@ export function buildSceneOutcome(params: {
     const event = bySeq.get(seq);
     return event?.type === "combat_ended" && event.payload.reason === "truce";
   });
-  const victory = [...execution.combatSeqs ?? [], ...execution.committedSeqs].some((seq) => {
+  const priorBoundary = [...events].reverse().find((event) => event.sessionId === sessionId && event.seq <= execution.plan.sequence
+    && ["exploration_turn_completed", "combat_started", "combat_ended", "scene_traveled", "scene_entered"].includes(event.type));
+  const victory = (priorBoundary?.type === "combat_ended" && priorBoundary.payload.reason === "party_won")
+    || [...execution.combatSeqs ?? [], ...execution.committedSeqs].some((seq) => {
     const event = bySeq.get(seq);
     return event?.type === "combat_ended" && event.payload.reason === "party_won";
   });
@@ -1711,7 +1714,7 @@ export function buildSceneOutcome(params: {
       event?.type === "exploration_turn_completed" && Boolean(event.payload.invitedId))
     ?.payload.invitedId;
   const departure = departureInvitation(execution, state, nameOf, sceneVisit, deliveredKeys, knowledge);
-  const baseInvitation = ending || execution.pendingRoll ? null : victory ? { question: openQuestion, choices: [] } : departure?.invitation
+  const baseInvitation = ending || execution.pendingRoll ? null : victory && sameScene ? { question: openQuestion, choices: [] } : departure?.invitation
     ?? (execution.plan.clarification ? null : invitationFor(state, sessionId, blocked,
       execution.plan.inputs.some(({ text }) => asksForHelp(text)), knowledge));
   const sceneChecks = scene ? state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [] : [];
@@ -1728,7 +1731,7 @@ export function buildSceneOutcome(params: {
     transitions?.some(({ from }) => from === state))
     ? `invitation:${JSON.stringify([sceneVisit, baseInvitation.question, baseInvitation.choices])}`
     : undefined;
-  const addressedTo = victory ? undefined : departure ? departure.invitation.addressedTo : (invitedId && nameOf(invitedId));
+  const addressedTo = victory && sameScene ? undefined : departure ? departure.invitation.addressedTo : (invitedId && nameOf(invitedId));
   const invitation = !baseInvitation ? null : invitationKey && deliveredKeys.has(invitationKey)
     ? addressedTo ? { question: "¿Qué hacés ahora?", choices: [], addressedTo }
       : { question: openQuestion, choices: [] }
@@ -1756,7 +1759,7 @@ export function buildSceneOutcome(params: {
     callbacks: ending || refusalOnly || state.sessions.get(sessionId)?.combat ? [] : callbackCandidates(priorCallbacks, state, sessionId, exclude)
       .slice(0, OFFERED_CALLBACKS).map(({ ref, fact, settled }) => ({ ref, fact, ...(settled && { settled }) })),
     invitation,
-    ...(victory && { afterVictory: true as const }),
+    ...(victory && sameScene && { afterVictory: true as const }),
     ...(invitationKey && { invitationKey }),
     ...(invitation && departure?.stayPromptKeys && { stayPromptKeys: departure.stayPromptKeys }),
     ...(guidance.size && { guidanceKeys: [...guidance.keys()] }),
