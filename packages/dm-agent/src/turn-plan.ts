@@ -5,8 +5,10 @@ import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { idSchema } from "@astarion/package-schema";
 import { z } from "zod";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
+import { committedFindings, publicFinding } from "./findings.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { withModelRole } from "./observability.js";
+import { tableKnowledge } from "./table-knowledge.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -89,6 +91,9 @@ export const turnPlanIntentSchema = z.strictObject({
   reachQuestion: z.literal(true).optional().describe("Pregunta al DM sobre cómo alcanzar el feature indicado por targetId."),
   transitionId: idSchema.optional(),
   checkId: idSchema.optional(),
+  recallId: idSchema.optional(),
+  findingRef: z.string().min(1).max(160).optional(),
+  findingFromIntentId: idSchema.optional(),
   inspiration: z.literal(true).optional(),
   participation: z.string().trim().min(1).max(160).optional(),
   supportAction: z.enum(["cover", "guard", "watch", "listen", "assist"]).optional(),
@@ -114,14 +119,25 @@ export const turnPlanIntentSchema = z.strictObject({
   question: z.string().trim().min(1).max(400).optional(),
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
-}).superRefine(({ kind, improvisation, reachFeatureId, targetId, actor }, ctx) => {
+}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor }, ctx) => {
   const message = kind === "improvise"
-    ? improvisation ? improvisationCheckError(improvisation) : "Falta describir la maniobra improvisada."
+    ? recallId ? (improvisation || targetId) && "Un recuerdo canónico solo requiere recallId."
+      : improvisation ? improvisationCheckError(improvisation) : "Falta describir la maniobra improvisada."
     : improvisation && "Solo kind:improvise lleva improvisation.";
   if (message) ctx.addIssue({ code: "custom", path: ["improvisation"], message });
   if (reachFeatureId && (kind !== "improvise" || improvisation?.roll !== "check"
     || improvisation.target !== "ally" || !targetId || targetId === actor)) {
     ctx.addIssue({ code: "custom", path: ["reachFeatureId"], message: "Indicá una prueba improvisada para ayudar a otro héroe a alcanzar un feature." });
+  }
+  if (recallId && kind !== "improvise") {
+    ctx.addIssue({ code: "custom", path: ["recallId"], message: "Solo kind:improvise lleva recallId." });
+  }
+  if (findingRef && kind !== "scene_question") {
+    ctx.addIssue({ code: "custom", path: ["findingRef"], message: "Solo kind:scene_question lleva findingRef." });
+  }
+  if (findingFromIntentId && (kind !== "scene_question" || findingRef)) {
+    ctx.addIssue({ code: "custom", path: ["findingFromIntentId"],
+      message: "Solo kind:scene_question sin findingRef lleva findingFromIntentId." });
   }
 });
 
@@ -285,6 +301,7 @@ Reglas estrictas:
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
 - Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
+- Para intentar recordar algo que coincide con scene.recalls, usá kind:"improvise" con recallId, sin improvisation ni targetId. Si pregunta qué se leyó, identificó o recordó, usá kind:"scene_question" con findingRef de scene.knownFindings que conteste esa pregunta, incluso si alguien vuelve a intentar la acción este turno; no tires de nuevo. Solo si todavía no hay un hallazgo conocido que responda y la lectura, identificación o recuerdo es una acción de este mismo plan, usá findingFromIntentId con el id de esa acción; no supongas que tuvo éxito. Si solo pregunta si puede intentar una prueba canónica, usá kind:"scene_question" con checkId de scene.checks. Si pide intentar la prueba ahora, usá kind:"check" con ese checkId.
 - Revisar si un aliado responde o respira es kind:"check_condition" con su targetId; no requiere herramienta, no cura ni estabiliza. Si declara también una curación, planificala por separado con la habilidad o consumible disponible; no inventes un tratamiento ni Esquivar.
 - Revisar, inspeccionar o saquear a un PNJ caído fuera de combate: usá kind:"search_body" con npcId de scene.bodies y bodyAction:"inspect", "search" o "take". «Reviso el cuerpo» es "search": si hay un solo cuerpo presente, usá ese npcId; si hay varios y no se identifica cuál, pedí aclaración. Buscar o inspeccionar no cambia la custodia y es válido aunque no haya objetos. Usá "take" solo si pide llevarse algo o saquear. Si nombra un objeto, copiá su nombre textual de span en itemSpan, incluso si el cuerpo no lo tiene. Agregá clueId solo si corresponde a ese mismo objeto en scene.props y el cuerpo lo tiene. Omití tanto itemSpan como clueId solo si pide saquear el cuerpo en general. No inventes objetos, no abras objetos ni reveles su contenido. No uses talk, check_condition, move_local ni handoff para registrar un cuerpo.
 - Posturas y apoyo: no omitas las declaraciones claras que no requieren tirar. Usá kind:"support" con supportAction:"cover" para cubrir al grupo, "guard" para montar guardia o mantenerse cerca protegiendo a alguien, "watch" para hacer de vigía, "listen" para ponerse a escuchar y "assist" para apoyar una maniobra sin una Ayuda autorizada. Conservá el detalle declarado en span. No son ataques, Esquivar ni maniobras que cambien el estado del lugar. En combate, "me cubro de los bastonazos" o esquivar para protegerse a sí mismo es kind:"defend".
@@ -529,6 +546,7 @@ export function buildPlanContext(
     trainedSkills: hero.trainedSkills,
   }));
 
+  const knowledge = tableKnowledge(state, sessionId);
   const sceneContext = scene && world ? {
     id: scene.id,
     name: scene.name,
@@ -537,6 +555,13 @@ export function buildPlanContext(
     terminal: scene.terminal,
     reachAssists: [...scene.reachAssists].map(([heroId, assist]) => ({ heroId, ...assist })),
     ...(resolutionRoute && { resolutionRouteId: resolutionRoute.id }),
+    recalls: (world.scenes.get(scene.id)?.definition.recalls ?? [])
+      .map(({ id, subject }) => ({ id, subject: knowledge.authoredText(subject) })),
+    knownFindings: committedFindings(state, events, sessionId, state.seq)
+      .flatMap(({ ref, fact }) => {
+        const known = publicFinding(fact, knowledge);
+        return known ? [{ ref, fact: known }] : [];
+      }),
     features: [...scene.features.values()].map((feature) => ({
       id: feature.id,
       name: feature.name,
@@ -944,7 +969,9 @@ function clarificationIntentProblem(
         : `La opción «${label}» usa un objeto que ${hero.name} no tiene.`;
     }
     case "improvise": {
-      if (!scene || !intent.improvisation) return `La opción «${label}» requiere una improvisación en una escena activa.`;
+      if (!scene || (intent.recallId ? !scene.recalls.some(({ id }) => id === intent.recallId) : !intent.improvisation)) {
+        return `La opción «${label}» requiere una improvisación en una escena activa.`;
+      }
       if (combat.active && combat.currentActor !== intent.actor) return `No es el turno de ${hero.name}.`;
       if (intent.targetId && !party.some(({ id }) => id === intent.targetId)
         && !monsters.some(({ id }) => id === intent.targetId)
@@ -969,7 +996,7 @@ function clarificationIntentProblem(
 function optionSignature(intent: TurnPlanIntent): string {
   return JSON.stringify([
     intent.kind, intent.targetId, intent.npcId, intent.dialogueKind, intent.clueId, intent.offerId,
-    intent.featureId, intent.transitionId, intent.checkId, intent.routeId, intent.exitId,
+    intent.featureId, intent.transitionId, intent.checkId, intent.recallId, intent.routeId, intent.exitId,
     intent.destinationId, intent.abilityId, intent.itemId, intent.helpedPlayerId, intent.zone,
     intent.moveAction, intent.restKind, intent.stuntSource, intent.question, intent.improvisation, intent.reachFeatureId, intent.bodyAction, intent.itemSpan,
   ]);

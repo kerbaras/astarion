@@ -48,7 +48,7 @@
                 "initialState": "cubierto",
                 "states": ["cubierto", "despejado"],
                 "transitions": [
-                  { "id": "despejar_hito", "from": "cubierto", "to": "despejado", "action": "Apartar la corteza y leer las marcas del sendero" }
+                  { "id": "despejar_hito", "from": "cubierto", "to": "despejado", "action": "Apartar la corteza y leer las marcas del sendero", "finding": "Las marcas indican que el sendero baja hacia la Bóveda de Raíces." }
                 ]
               },
               {
@@ -130,6 +130,16 @@
             "y": -8,
             "question": "¿Cómo cruzan el umbral de la Bóveda de Raíces hacia la cámara del portal?",
             "sensoryFrame": "Raíces negras abrazan el arco de piedra del calabozo del sur. Por los barrotes húmedos de la reja se cuela una bocanada de aire frío.",
+            "recalls": [
+              {
+                "id": "raices_negras",
+                "subject": "Recordar saber arcano sobre las raíces negras",
+                "stat": "INT",
+                "skill": "saber_arcano",
+                "difficulty": "media",
+                "finding": "Las raíces negras que abrazan el arco se tensan al compás del pulso del portal."
+              }
+            ],
             "npcIds": ["vigia", "herbalista"],
             "features": [
               {
@@ -259,7 +269,7 @@
                 "initialState": "inestable",
                 "states": ["inestable", "leido", "sellado"],
                 "transitions": [
-                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Seguir la grieta de la runa partida al pie del arco", "observation": true },
+                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Seguir la grieta de la runa partida al pie del arco", "observation": true, "finding": "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha." },
                   { "id": "invertir_sello", "from": "leido", "to": "sellado", "action": "Invertir el pulso del sello para estabilizar el portal" }
                 ]
               }
@@ -491,7 +501,7 @@
                 "initialState": "inestable",
                 "states": ["inestable", "leido", "sellado"],
                 "transitions": [
-                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Identificar la runa de contención que está cediendo" },
+                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Identificar la runa de contención que está cediendo", "finding": "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha." },
                   { "id": "invertir_sello", "from": "leido", "to": "sellado", "action": "Cerrar la grieta del sello sin romper el arco" }
                 ]
               }
