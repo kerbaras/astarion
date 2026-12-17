@@ -83,6 +83,7 @@ export function advanceCombat(
   read: () => Projection, sessionId: string, record: CombatRecorder, { handOff }: { handOff?: string } = {},
 ): CanonEvent[] {
   const events: CanonEvent[] = [];
+  const allowSpecial = (read().sessions.get(sessionId)?.combat?.round ?? 0) >= 2;
   const apply = (command: Command, key = `c${read().seq}`) => {
     if (command.type === "next_turn") handOff = undefined;
     const event = record(command, key);
@@ -137,7 +138,7 @@ export function advanceCombat(
       continue;
     }
     if (monster) {
-      playMonster(read, sessionId, actor, (command) => apply(command));
+      playMonster(read, sessionId, actor, allowSpecial, (command) => apply(command));
       apply({ type: "next_turn" });
       continue;
     }
@@ -184,7 +185,7 @@ function finish(
 }
 
 /** A monster closes on the nearest standing hero it can reach and strikes with each of its actions, preferring fresh targets. */
-function playMonster(read: () => Projection, sessionId: string, id: string, apply: (command: Command) => CanonEvent) {
+function playMonster(read: () => Projection, sessionId: string, id: string, allowSpecial: boolean, apply: (command: Command) => CanonEvent) {
   const attacked = new Set<string>();
   let moved = false;
   for (;;) {
@@ -229,7 +230,7 @@ function playMonster(read: () => Projection, sessionId: string, id: string, appl
       ?? inReach.find(({ id: heroId }) => !attacked.has(heroId)) ?? inReach[0];
     attacked.add(target.id);
     try {
-      const special = combat.round >= 2 && monster.isBoss && monster.telegraphedSpecial;
+      const special = allowSpecial && monster.isBoss && monster.telegraphedSpecial;
       apply({ type: "resolve_rule", action: "act",
         args: { actorId: id, targetId: target.id, presetId: "atacar", ...(special && { special: true }) } });
     } catch {

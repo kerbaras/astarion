@@ -1872,6 +1872,39 @@ test("runtime 2 announces a kit boss special, then fires and consumes it once", 
   assert.ok(rolls.some(({ text }) => text.includes(special)));
 });
 
+test("a solo hero gets the boss warning before the special, even if opening combat reaches round two", (t) => {
+  const campaign = kit();
+  const special = "Golpe de escudo";
+  campaign.kit.bosses.push({ id: "captain", npcId: "guard", motive: "Proteger el dique",
+    tactics: [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }],
+    stats: { hp: 100, agi: 40, actionsPerRound: 1, attackRange: "cerca", telegraphedSpecial: special } });
+  const { store, ctx } = setup(t, campaign);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...sheet("ana", "Ana"), hp: 100, maxHp: 100 } }, ctx);
+  for (const id of ["bea", "cai"]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...sheet(id, id), hp: 0, caido: true } }, ctx);
+  }
+  const bossAttacks = () => store.read().flatMap((event) =>
+    event.type === "rule_resolved" && event.payload.action === "act" && event.payload.args.actorId === "guard"
+      ? [event.payload.args] : []);
+  const pending = () => store.project().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard")?.telegraphedSpecial;
+
+  const opening = play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  const combat = store.project().sessions.get(ctx.sessionId)?.combat;
+  assert.equal(combat?.round, 2);
+  assert.equal(combat.actor, "ana");
+  assert.equal(bossAttacks().length, 2);
+  assert.equal(bossAttacks().some(({ special }) => special === true), false);
+  assert.equal(pending(), special);
+  assert.ok(opening.outcome.beats.some(({ requiredText }) => requiredText?.includes(special)));
+  assert.deepEqual(checkNarration(opening.outcome, goodDraft(opening.outcome)), []);
+
+  play(store, ctx, 2, [{ id: "pass", kind: "pass_turn", actor: "ana", span: "Paso turno" }]);
+  assert.equal(bossAttacks().filter(({ special }) => special === true).length, 1);
+  assert.equal(pending(), null);
+});
+
 test("the Queen reacts when negotiation turns to combat and when she agrees to a ceasefire", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
