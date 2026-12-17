@@ -153,8 +153,11 @@ export function safeTargetlessObservation(
     }
     const world = state.sceneWorld;
     if (world) {
+      const openDestIds = new Set(
+        scene.reachableExits.filter((route) => !routeBlocker(world, sessionId, route)).map(({ to }) => to),
+      );
       for (const route of scene.reachableExits) {
-        if (!routeBlocker(world, sessionId, route)) continue;
+        if (openDestIds.has(route.to) || !routeBlocker(world, sessionId, route)) continue;
         const dest = world.scenes.get(route.to)?.definition.name.trim();
         if (dest && mentionsTableTerm(cleaned, dest)) return undefined;
       }

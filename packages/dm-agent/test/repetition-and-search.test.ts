@@ -702,6 +702,7 @@ test("targetless observationResult with quotes or dialogue marks stays publishab
 
 test("targetless observationResult cannot contradict visible scene features, blocked exits, or private NPC terms", (t) => {
   const kit = templeKit();
+  kit.kit.topologies[0].scenes[1].name = "Santuario del altar";
   kit.kit.topologies[0].scenes[0].features.push({
     id: "service_gate",
     name: "Compuerta de servicio",
@@ -709,12 +710,37 @@ test("targetless observationResult cannot contradict visible scene features, blo
     states: ["closed", "open"],
     transitions: [{ id: "open_gate", from: "closed", to: "open", action: "Abrir la compuerta de servicio" }],
   });
+  kit.kit.topologies[0].scenes.push({
+    id: "vault",
+    name: "Bóveda sellada",
+    regionId: "valley",
+    x: 0,
+    y: 1,
+    sensoryFrame: "Un cuarto sellado detrás de la compuerta.",
+    question: "¿Qué hacen ahora?",
+    npcIds: [],
+    features: [],
+    clocks: [],
+  });
   kit.kit.topologies[0].routes.push({
     id: "sneak_altar",
     from: "courtyard",
     to: "altar",
     method: "stealth",
     featureId: "service_gate",
+    requires: [],
+  }, {
+    id: "blocked_vault",
+    from: "courtyard",
+    to: "vault",
+    method: "stealth",
+    featureId: "service_gate",
+    requires: [],
+  }, {
+    id: "vault_to_hall",
+    from: "vault",
+    to: "hall",
+    method: "travel",
     requires: [],
   });
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
@@ -730,6 +756,7 @@ test("targetless observationResult cannot contradict visible scene features, blo
     "La compuerta está abierta hacia el interior.",
     "Ana nota que la estatua ya se derrumbó por completo.",
     "Ana deduce que Dazlyn teme Quedarse atrapado en las ruinas.",
+    "Ana distingue el paso despejado hacia la Bóveda sellada.",
   ];
   for (const observationResult of rejectedClaims) {
     const plan: TurnPlan = {
@@ -751,8 +778,22 @@ test("targetless observationResult cannot contradict visible scene features, blo
       delivered: [],
     });
     assert.equal(outcome.beats[0].confirmedResult, "Ana mira alrededor y no distingue nada nuevo a simple vista.");
-    assert.doesNotMatch(renderSceneOutcome(outcome), /compuerta.*abierta|derrumbó|atrapado/iu);
+    assert.doesNotMatch(renderSceneOutcome(outcome), /compuerta.*abierta|derrumbó|atrapado|Bóveda sellada/iu);
   }
+
+  // A known destination that already has an open route must not be hidden just because a closed side route also leads there.
+  store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  store.record({ type: "travel", sceneId: "altar", routeId: "exit_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  const openDestObservation = "Ana observa el pasaje libre que conduce hacia el Santuario del altar sin ver emboscadas.";
+  const openDestPlan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "Miro hacia el Santuario del altar." }],
+    intents: [{ id: "survey_open", kind: "observe", actor: "ana", span: "Miro hacia el Santuario del altar.", observationResult: openDestObservation }],
+  };
+  const openDestExecution = executeTurnPlan(openDestPlan, store, ctx, { manualRolls: false });
+  assert.equal(openDestExecution.results[0].summary, openDestObservation);
 });
 
 test("strict hosted game completes and replays cleanly when planner returns a quoted or contradictory targetless observationResult", async (t) => {
@@ -877,11 +918,12 @@ test("pre-travel targetless observationResult is validated against the departure
         span: "Escucho si suena algo",
         observationResult: "Ana revisa el patio y no escucha ninguna campana ni señal de alarma.",
       },
-      { id: "go_ana", kind: "travel", actor: "ana", span: "entramos al altar.", routeId: "to_altar", sharedDeparture: true },
-      { id: "go_bea", kind: "travel", actor: "bea", span: "Vamos al altar.", routeId: "to_altar", sharedDeparture: true },
+      { id: "go_ana", kind: "travel", actor: "ana", span: "entramos al altar.", routeId: "enter_altar", sharedDeparture: true },
+      { id: "go_bea", kind: "travel", actor: "bea", span: "Vamos al altar.", routeId: "enter_altar", sharedDeparture: true },
     ],
   };
   const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(projectScene(store.project(), ctx.sessionId)?.id, "altar", "party must have traveled to altar");
   const outcome = buildSceneOutcome({
     events: store.read(),
     state: store.project(),
