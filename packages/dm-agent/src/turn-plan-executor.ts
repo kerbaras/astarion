@@ -151,6 +151,16 @@ function featureReachLine(scene: SceneView, actor: CharacterSheet, feature: NonN
   return `${feature.name} queda a distancia (${distance} ${distance === 1 ? "tramo" : "tramos"}); para llegar hay que ${approach}`;
 }
 
+function observeFeature(actor: string, feature: NonNullable<ReturnType<SceneView["features"]["get"]>>, span: string) {
+  const label = feature.name.toLowerCase();
+  if (/^(?:el|la|los|las)\s/u.test(label)) return `${actor} examina ${label}.`;
+  const noun = label.match(/^\p{L}+/u)?.[0];
+  const article = noun && [...(feature.transitions ?? []).map(({ action }) => action), span].flatMap((text) =>
+    [...text.toLowerCase().matchAll(/(?<!\p{L})(el|la|los|las)\s+(\p{L}+)/gu)]
+      .filter(([, , word]) => word === noun).map(([, determiner]) => determiner))[0];
+  return article ? `${actor} examina ${article} ${label}.` : `${actor} se detiene a examinar un detalle: ${label}.`;
+}
+
 function reject(
   intent: TurnPlanIntent,
   code: RejectionCode,
@@ -1170,6 +1180,7 @@ function adjudicateIntent(
             status: "applied",
             eventSeqs: [],
             queryAnswer,
+            ...(!own.length && !rules.length && { unansweredQuery: true as const }),
             summary: queryAnswer,
             spentAction: false,
           },
@@ -1189,8 +1200,8 @@ function adjudicateIntent(
           ? intent.observationResult
           : undefined;
         const summary = feature && !hiddenFeature(feature)
-          ? `${hero.name} examina ${feature.name}.`
-          : safeObservation ?? `${hero.name} revisa el lugar, pero no encuentra nada nuevo ni fuera de lo visible.`;
+          ? observeFeature(hero.name, feature, intent.span)
+          : safeObservation ?? `${hero.name} mira alrededor y no distingue nada nuevo a simple vista.`;
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
           summary, spentAction: false,
@@ -1629,8 +1640,11 @@ function adjudicateIntent(
           eventSeqs: [], spentAction: false } };
       }
 
-      case "stay":
-        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], spentAction: false } };
+      case "stay": {
+        const hero = sheets.get(intent.actor);
+        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+          summary: hero && `${hero.name} dice que quiere quedarse.`, spentAction: false } };
+      }
 
       case "check_condition": {
         const actor = sheets.get(intent.actor);
@@ -2343,13 +2357,19 @@ export async function narrateTurnOutcome(
   const plain: Narration = { text: "", motifIds: [], fallback: false };
   const clarification = !defeated && execution.plan.clarification;
   const name = clarification && projectCharacterSheets(state).get(clarification.seat)?.name;
-  const followUp = clarification && { clarification: knowledge.visibleText(knowledge.routeText([
-    name ? `${name}, ${clarification.question}` : clarification.question,
-    clarification.readings.map((reading, i) => `${i + 1}) ${reading}`).join(" "),
-  ].join(" "))) };
-  const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer }) => kind === "query" && queryAnswer
-    ? [{ seat: actor, text: knowledge.visibleText(queryAnswer) }] : []);
-  if (privateQueries.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
+  const publicText = (text: string) => knowledge.visibleText(knowledge.routeText(text));
+  const numberedReadings = clarification ? clarification.readings.map((reading, i) => publicText(`${i + 1}) ${reading}`)) : [];
+  const followUp = clarification && {
+    clarification: [publicText(name ? `${name}, ${clarification.question}` : clarification.question), ...numberedReadings].join(" "),
+    clarificationReadings: numberedReadings.map((reading) => reading.slice(reading.indexOf(") ") + 2)),
+  };
+  const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer, unansweredQuery }) => {
+    if (kind !== "query") return [];
+    const text = queryAnswer ?? (unansweredQuery && execution.plan.dispositions
+      ? "No encontré una respuesta para esa consulta. ¿Podés hacerla más específica?" : undefined);
+    return text ? [{ seat: actor, text: knowledge.visibleText(text) }] : [];
+  });
+  if (privateQueries.length && !execution.plan.dispositions?.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
     return { ...plain, ...followUp, privateQueries };
   }
