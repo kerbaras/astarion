@@ -773,8 +773,13 @@ function partyDeparture(
   const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
   const leader = sheets.get(intent.actor)?.name ?? intent.actor;
   const conflicts = [...new Set(plan.intents.flatMap((other) => {
+    const prior = resolved.get(other.id);
     if (other.kind !== "travel" || other.actor === intent.actor || !present.has(other.actor)
       || (sheets.get(other.actor)?.hp ?? 0) <= 0
+      || prior?.status === "not_chosen"
+      || (prior?.status === "rejected" && (prior.rejection?.code !== "party_split"
+        || plan.intents.some((fallback) => fallback.kind === "travel" && fallback.fallbackFor?.intentId === other.id
+          && fallbackActivated(fallback.fallbackFor, prior) && openTravelRoute(state, sessionId, fallback))))
       || other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
       || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) return [];
     const alternative = openTravelRoute(state, sessionId, other);
