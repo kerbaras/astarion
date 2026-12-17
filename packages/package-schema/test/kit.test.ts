@@ -42,6 +42,15 @@ function kit(): CampaignPackageV2 {
   };
 }
 
+test("a job's combat proof route cannot require defeating its payer", () => {
+  const input = kit();
+  const topology = input.kit.topologies[0];
+  topology.scenes[1].npcIds.push("guard");
+  topology.routes[0].crossing = "The party returns with proof of victory.";
+  topology.jobRewards = [{ id: "sluice", routeIds: ["fight"], npcId: "guard", amount: 25, proof: "the guard's banner" }];
+  assert.throws(() => parseAdventurePackage(input), /Job reward sluice cannot use route fight to defeat its payer guard/u);
+});
+
 function kitWithCheck() {
   const input = kit();
   input.ruleset = { id: "astarion-d20", version: "0.3.0" };

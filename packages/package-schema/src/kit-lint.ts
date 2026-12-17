@@ -184,6 +184,9 @@ export function lintAdventureKit(kit: Kit): string[] {
         if (!route.crossing || !scenes.get(route.to)?.npcIds.includes(reward.npcId)) {
           issues.push(`${rewardOwner} needs a proof crossing on route ${routeId} and its NPC ${reward.npcId} at the destination`);
         }
+        if (route.method === "combat" && route.npcId === reward.npcId) {
+          issues.push(`${rewardOwner} cannot use route ${routeId} to defeat its payer ${reward.npcId}`);
+        }
       }
     }
     reference(scenes, entrySceneId, owner, "entry scene");
