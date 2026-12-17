@@ -413,21 +413,28 @@ function buildStorytellerWorldSnapshot(state: Projection, sessionId: string, kno
     .map(([id, clue]) => {
       const discovered = clue.discoveries.some((entry) => entry.sessionId === sessionId);
       if (discovered) return { id, discovered: true as const, fact: clue.definition.fact };
-      const askRoutes = clue.definition.discoveries.filter(
-        (d): d is Extract<typeof d, { method: "ask" }> => d.topologyId === world?.topology.id && d.method === "ask",
-      );
-      const localAsk = askRoutes.find((d) => d.sceneId === sceneId && sceneNpcIds.has(d.npcId));
-      const carriedAsk = localAsk ? undefined : askRoutes.find((d) => sceneNpcIds.has(d.npcId) && !d.gate);
-      const askRoute = localAsk ?? carriedAsk;
+      const availableAskRoutes = [...projected?.npcs.values() ?? []].flatMap((npc) => {
+        const local = clue.definition.discoveries.filter(
+          (d): d is Extract<typeof d, { method: "ask" }> =>
+            d.topologyId === world?.topology.id && d.sceneId === sceneId && d.method === "ask" && d.npcId === npc.id,
+        );
+        const routes = local.length ? local
+          : npc.escorting ? clue.definition.discoveries.filter(
+            (d): d is Extract<typeof d, { method: "ask" }> =>
+              d.topologyId === world?.topology.id && d.method === "ask" && d.npcId === npc.id && !d.gate,
+          ).slice(0, 1) : [];
+        return routes.map((route) => ({
+          viaNpcId: route.npcId,
+          gateOpen: !route.gate || scene?.features.get(route.gate.featureId)?.state === route.gate.state,
+        }));
+      });
+      const askRoute = availableAskRoutes.find((r) => r.gateOpen) ?? availableAskRoutes[0];
       if (!askRoute) return { id, discovered: false as const, gateOpen: false };
-      const gateOpen = askRoute.gate
-        ? scene?.features.get(askRoute.gate.featureId)?.state === askRoute.gate.state
-        : true;
       return {
         id,
         discovered: false as const,
-        viaNpcId: askRoute.npcId,
-        gateOpen,
+        viaNpcId: askRoute.viaNpcId,
+        gateOpen: askRoute.gateOpen,
       };
     });
   const undiscoveredChecks = scene
