@@ -39,7 +39,7 @@ export function localActions(state: Projection, sessionId: string): ActionState 
 }
 
 const actorArgs = { actorId: idSchema, targetId: idSchema.optional(), stat: statIdSchema.optional() };
-const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema });
+const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema, special: z.boolean().optional() });
 const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional(),
   quickLook: z.literal(true).optional() });
 const stuntArgs = z.strictObject({
@@ -241,6 +241,7 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const args: Record<string, JsonValue> = {
     actor, [improvised ? "improvisation" : "preset"]: action,
     ...(stat && { stat }), ...(rule.inspiration && { advantage: true }),
+    ...("special" in input && input.special && { special: true }),
     ...(roll?.kind === "attack" && target && state.sessions.get(sessionId)?.escapeCombat?.dodging.has(target.sheet.id)
       && { disadvantage: true }),
     ...(target && {

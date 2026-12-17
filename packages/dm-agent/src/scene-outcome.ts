@@ -1,6 +1,6 @@
 import { escortedNpcs, hasFeatureReach, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
-import { CONSUMABLES, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { CONSUMABLES, initiativeProposalSchema, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { ActOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -569,7 +569,7 @@ type ActedOutcome = {
   preset: { name: string };
   actor: { sheet: { id: string } };
   target: { sheet: { id: string } };
-  attack: { total: number; targetDef: number; hit: boolean; critical: boolean } | null;
+  attack: { total: number; targetDef: number; hit: boolean; critical: boolean; special?: { name: string } } | null;
   check?: { total: number; dc: number; success: boolean } | null;
   effects: { targetId: string; stat: string; op: string; value: unknown; amount: number | null; before: number | null; after: number | null }[];
   targetDowned: boolean;
@@ -602,7 +602,7 @@ function committedCombatFacts(events: readonly CanonEvent[], execution: PlanExec
       const items = Object.entries(itemsSpent ?? {}).filter(([, amount]) => amount > 0)
         .map(([id]) => CONSUMABLES[id as keyof typeof CONSUMABLES]?.name).filter(Boolean);
       if (attack || items.length || preset.kind === "skill") equipment.push({
-        seq, actor: attacker, target: defender, technique: visible(preset.name),
+        seq, actor: attacker, target: defender, technique: visible(attack?.special?.name ?? preset.name),
         ...(weapon && { weapon, weaponUse }), ...(items.length && { items }),
       });
       continue;
@@ -633,7 +633,7 @@ const RESOURCE = { hp: "PV", mp: "PM" } as Record<string, string>;
 function describeCombatStrike({ actor, target, attack, targetDowned, effects }: ActedOutcome, nameOf: (id: string) => string): string {
   const attacker = nameOf(actor.sheet.id);
   const defender = nameOf(target.sheet.id);
-  const blow = `el ataque de ${attacker}`;
+  const blow = attack?.special ? `«${attack.special.name}» de ${attacker}` : `el ataque de ${attacker}`;
   const knockedDown = effects.some(({ targetId, stat, op, value }) =>
     targetId === target.sheet.id && stat === "condition" && op === "set" && value === "derribado");
   return `${defender} ${attack?.hit ? "recibe" : "evita"} ${blow}${targetDowned ? " y cae" : knockedDown ? " y queda en el suelo" : ""}`;
@@ -858,6 +858,15 @@ function tell(
           ? `${label} corta la negociación y se pone en guardia ante el ataque del grupo.`
           : `${label} se pone en guardia ante el ataque del grupo.`;
         beats.push(eventBeat(fact, wasNegotiating ? { requiredText: fact } : { combatOpening: true }));
+      }
+    }
+    if (event.type === "rule_resolved" && event.payload.action === "roll_initiative") {
+      const initiative = initiativeProposalSchema.safeParse({ kind: "roll_initiative", ...event.payload.args });
+      for (const { id, monster } of initiative.data?.combatants ?? []) {
+        if (!monster?.isBoss || !monster.telegraphedSpecial) continue;
+        const special = tableKnowledge(state, sessionId).authoredText(monster.telegraphedSpecial);
+        const fact = `${names(state, sessionId)(id)} se prepara para usar ${special} en la próxima ronda`;
+        beats.push(eventBeat(fact, { requiredText: fact }));
       }
     }
     if (beat?.kind === "utterance" && event.type === "npc_utterance" && event.payload.response?.kind === "known"

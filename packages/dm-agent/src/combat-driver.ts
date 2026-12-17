@@ -27,11 +27,6 @@ export function combatRecovery(state: Projection, participants: readonly string[
 const REACH: Record<ZoneId, number> = { cuerpo_a_cuerpo: 0, cerca: 1, lejos: 2 };
 const cause = { sourceId: "combat" };
 
-function kitBosses(state: Projection): ReadonlySet<string> {
-  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
-  return new Set(campaign?.schemaVersion === 2 ? campaign.kit.bosses.map(({ npcId }) => npcId) : []);
-}
-
 /** The NPCs present in the active scene that can still be fought. */
 export function hostileTargets(state: Projection, sessionId: string): Map<string, string> {
   const scene = projectScene(state, sessionId);
@@ -41,7 +36,13 @@ export function hostileTargets(state: Projection, sessionId: string): Map<string
 
 /** Kit NPCs fight with the same rank-E stat blocks the legacy demo used; authored bosses get the boss template. */
 function encounterMonster(state: Projection, id: string, name: string): MonsterSheet {
-  return createMonster("E", { id, name, isBoss: kitBosses(state).has(id), zone: "cuerpo_a_cuerpo" });
+  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
+  const bosses = campaign?.schemaVersion === 2 ? campaign.kit.bosses : [];
+  const selected = state.generatedWorld?.bossId;
+  const boss = bosses.find((variant) => variant.id === selected && variant.npcId === id)
+    ?? bosses.find(({ npcId }) => npcId === id);
+  const { rank = "E", hp: maxHp, ...stats } = boss?.stats ?? {};
+  return createMonster(rank, { ...stats, maxHp, id, name, isBoss: boss !== undefined, zone: "cuerpo_a_cuerpo" });
 }
 
 /** Rolls initiative for the standing party against present scene NPCs and starts the engine's turn order. */
@@ -79,7 +80,8 @@ export function openEncounter(read: () => Projection, sessionId: string, npcIds:
  * plays monster turns, takes out the dead, and on victory grants XP and marks beaten NPCs.
  */
 export function advanceCombat(
-  read: () => Projection, sessionId: string, record: CombatRecorder, { handOff }: { handOff?: string } = {},
+  read: () => Projection, sessionId: string, record: CombatRecorder,
+  { handOff, allowSpecial = true }: { handOff?: string; allowSpecial?: boolean } = {},
 ): CanonEvent[] {
   const events: CanonEvent[] = [];
   const apply = (command: Command, key = `c${read().seq}`) => {
@@ -136,7 +138,7 @@ export function advanceCombat(
       continue;
     }
     if (monster) {
-      playMonster(read, sessionId, actor, (command) => apply(command));
+      playMonster(read, sessionId, actor, allowSpecial, (command) => apply(command));
       apply({ type: "next_turn" });
       continue;
     }
@@ -183,7 +185,7 @@ function finish(
 }
 
 /** A monster closes on the nearest standing hero it can reach and strikes with each of its actions, preferring fresh targets. */
-function playMonster(read: () => Projection, sessionId: string, id: string, apply: (command: Command) => CanonEvent) {
+function playMonster(read: () => Projection, sessionId: string, id: string, allowSpecial: boolean, apply: (command: Command) => CanonEvent) {
   const attacked = new Set<string>();
   let moved = false;
   for (;;) {
@@ -228,7 +230,9 @@ function playMonster(read: () => Projection, sessionId: string, id: string, appl
       ?? inReach.find(({ id: heroId }) => !attacked.has(heroId)) ?? inReach[0];
     attacked.add(target.id);
     try {
-      apply({ type: "resolve_rule", action: "act", args: { actorId: id, targetId: target.id, presetId: "atacar" } });
+      const special = allowSpecial && combat.round >= 2 && monster.isBoss && monster.telegraphedSpecial;
+      apply({ type: "resolve_rule", action: "act",
+        args: { actorId: id, targetId: target.id, presetId: "atacar", ...(special && { special: true }) } });
     } catch {
       return;
     }

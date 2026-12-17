@@ -121,6 +121,20 @@ export const campaignPackageV2Schema = z.strictObject({
     })),
     bosses: z.array(z.strictObject({
       ...identified, npcId: idSchema, motive: text,
+      stats: z.strictObject({
+        rank: z.enum(["E", "D", "C", "B", "A", "S"]).optional(),
+        hp: z.int().positive().optional(),
+        def: z.int().positive().optional(),
+        attackBonus: z.int().optional(),
+        damageDice: z.strictObject({ count: z.int().positive(), sides: z.int().min(2) }).optional(),
+        damageBonus: z.int().optional(),
+        attackRange: z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]).optional(),
+        actionsPerRound: z.int().positive().optional(),
+        xp: z.int().nonnegative().optional(),
+        agi: z.int().optional(),
+        traits: z.array(text).max(2).optional(),
+        telegraphedSpecial: text.nullable().optional(),
+      }).optional(),
       tactics: z.array(z.strictObject({
         cue: text, tactic: text,
         effect: z.discriminatedUnion("kind", [

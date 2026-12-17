@@ -12,6 +12,7 @@ import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { DmModel, Message, Reply, Tool } from "../src/model.js";
+import { advanceCombat } from "../src/combat-driver.js";
 import { d20Canon } from "../src/d20.js";
 import { committedFindings, publicFinding } from "../src/findings.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
@@ -1790,6 +1791,151 @@ test("the resolved finale prefers the Queen's open pact when it fulfils the resc
   play(store, ctx, 2, departure);
   const ending = objectiveOutcome(store.project(), ctx.sessionId);
   assert.deepEqual([ending?.route.id, ending?.achieved], ["pacto_con_reina", true]);
+});
+
+test("runtime 2 spawns a boss with the kit's exact stats", (t) => {
+  const campaign = kit();
+  const stats: NonNullable<CampaignPackageV2["kit"]["bosses"][number]["stats"]> = {
+    rank: "D", hp: 81, def: 15, attackBonus: 7, damageDice: { count: 2, sides: 6 },
+    damageBonus: 4, attackRange: "cerca", actionsPerRound: 2, xp: 0, agi: -1,
+    traits: ["Vigilante", "Veloz"], telegraphedSpecial: "Golpe de escudo",
+  };
+  campaign.kit.bosses.push({ id: "captain", npcId: "guard", motive: "Proteger el dique",
+    tactics: [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }], stats });
+  const { store, ctx } = setup(t, campaign);
+  play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  const opening = store.read().find((event) => event.type === "rule_resolved" && event.payload.action === "roll_initiative");
+  assert.ok(opening?.type === "rule_resolved");
+  const { combatants } = opening.payload.args as { combatants: { id: string; monster?: unknown }[] };
+  assert.deepEqual(combatants.find(({ id }) => id === "guard")?.monster, {
+    ...stats, id: "guard", name: "Sereno", isBoss: true, maxHp: stats.hp, zone: "cuerpo_a_cuerpo", conditions: [],
+  });
+});
+
+test("runtime 2 spawns the selected boss variant when two variants share an NPC", (t) => {
+  const campaign = kit();
+  const tactics = [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }];
+  campaign.kit.bosses.push(
+    { id: "sentry", npcId: "guard", motive: "Vigilar", tactics, stats: { hp: 30 } },
+    { id: "captain", npcId: "guard", motive: "Proteger el dique", tactics, stats: { hp: 81, damageBonus: 5 } },
+  );
+  const { store, ctx } = setup(t, campaign);
+  assert.equal(store.project().generatedWorld?.bossId, "captain");
+  play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  const monster = store.project().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard");
+  assert.equal(monster?.maxHp, 81);
+  assert.equal(monster.damageBonus, 5);
+});
+
+test("runtime 2 announces a kit boss special, then fires and consumes it once", (t) => {
+  const campaign = kit();
+  const special = "Golpe de escudo";
+  campaign.kit.bosses.push({ id: "captain", npcId: "guard", motive: "Proteger el dique",
+    tactics: [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }],
+    stats: { hp: 100, attackRange: "cerca", telegraphedSpecial: special } });
+  const { store, ctx } = setup(t, campaign);
+  for (const id of ["ana", "bea", "cai"]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...sheet(id, id), hp: 100, maxHp: 100 } }, ctx);
+  }
+  const read = () => store.project();
+  const combat = () => read().sessions.get(ctx.sessionId)?.combat;
+  const pending = () => read().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard")?.telegraphedSpecial;
+  const { outcome } = play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  assert.ok(outcome.beats.some(({ requiredText }) => requiredText?.includes(`${special} en la próxima ronda`)));
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+  assert.equal(combat()?.round, 1);
+  assert.equal(pending(), special);
+  for (let turn = 0; turn < 7; turn++) {
+    const actor = combat()?.actor;
+    assert.ok(actor);
+    advanceCombat(read, ctx.sessionId, (command) => store.record(command, ctx), { handOff: actor });
+  }
+  assert.ok(combat()!.round >= 3);
+  assert.equal(pending(), null);
+  let round = 0;
+  const fired: { round: number; name: string }[] = [];
+  for (const event of store.read()) {
+    if (event.type === "turn_started") round = event.payload.round;
+    if (event.type !== "rule_resolved" || event.payload.args.actorId !== "guard") continue;
+    const action = event.payload.outcome as { attack?: { special?: { name: string } } };
+    if (action.attack?.special) fired.push({ round, name: action.attack.special.name });
+  }
+  assert.deepEqual(fired, [{ round: 2, name: special }]);
+  const events = store.read();
+  const rolls = tableRollResults(events, 0, ctx.sessionId, d20Canon(read(), events, ctx.sessionId));
+  assert.ok(rolls.some(({ text }) => text.includes(special)));
+});
+
+test("a solo hero gets the boss warning before the special, even if opening combat reaches round two", (t) => {
+  const campaign = kit();
+  const special = "Golpe de escudo";
+  campaign.kit.bosses.push({ id: "captain", npcId: "guard", motive: "Proteger el dique",
+    tactics: [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }],
+    stats: { hp: 100, agi: 40, actionsPerRound: 1, attackRange: "cerca", telegraphedSpecial: special } });
+  const { store, ctx } = setup(t, campaign);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...sheet("ana", "Ana"), hp: 100, maxHp: 100 } }, ctx);
+  for (const id of ["bea", "cai"]) {
+    store.record({ type: "set_sheet", playerId: id, sheet: { ...sheet(id, id), hp: 0, caido: true } }, ctx);
+  }
+  const bossAttacks = () => store.read().flatMap((event) =>
+    event.type === "rule_resolved" && event.payload.action === "act" && event.payload.args.actorId === "guard"
+      ? [event.payload.args] : []);
+  const pending = () => store.project().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard")?.telegraphedSpecial;
+
+  const opening = play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  const combat = store.project().sessions.get(ctx.sessionId)?.combat;
+  assert.equal(combat?.round, 2);
+  assert.equal(combat.actor, "ana");
+  assert.equal(bossAttacks().length, 2);
+  assert.equal(bossAttacks().some(({ special }) => special === true), false);
+  assert.equal(pending(), special);
+  assert.ok(opening.outcome.beats.some(({ requiredText }) => requiredText?.includes(special)));
+  assert.deepEqual(checkNarration(opening.outcome, goodDraft(opening.outcome)), []);
+
+  play(store, ctx, 2, [{ id: "pass", kind: "pass_turn", actor: "ana", span: "Paso turno" }]);
+  assert.equal(bossAttacks().filter(({ special }) => special === true).length, 1);
+  assert.equal(pending(), null);
+});
+
+test("the boss fires its announced special when the last hero ends round one", (t) => {
+  const campaign = kit();
+  const special = "Golpe de escudo";
+  campaign.kit.bosses.push({ id: "captain", npcId: "guard", motive: "Proteger el dique",
+    tactics: [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }],
+    stats: { hp: 100, agi: 40, actionsPerRound: 1, attackRange: "cerca", telegraphedSpecial: special } });
+  const { store, ctx } = setup(t, campaign);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...sheet("ana", "Ana"), hp: 100, maxHp: 100 } }, ctx);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: { ...sheet("bea", "Bea"), hp: 100, maxHp: 100 } }, ctx);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: { ...sheet("cai", "Caio"), hp: 0, caido: true } }, ctx);
+  const pending = () => store.project().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard")?.telegraphedSpecial;
+
+  const opening = play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "bea", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  assert.equal(opening.execution.results[0]?.spentAction, true);
+  assert.ok(opening.outcome.beats.some(({ requiredText }) => requiredText?.includes(special)));
+  assert.deepEqual(checkNarration(opening.outcome, goodDraft(opening.outcome)), []);
+  assert.equal(pending(), special);
+  const before = store.project().sessions.get(ctx.sessionId)?.combat;
+  assert.equal(before?.round, 1);
+  assert.equal(before.actor, "ana");
+
+  const seq = store.project().seq;
+  play(store, ctx, 2, [{ id: "pass", kind: "pass_turn", actor: "ana", span: "Paso turno" }]);
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.combat?.round, 2);
+  const attacks = store.read().flatMap((event) => event.seq > seq && event.type === "rule_resolved"
+    && event.payload.action === "act" && event.payload.args.actorId === "guard"
+    ? [(event.payload.outcome as { attack?: { special?: { name: string } } }).attack?.special?.name] : []);
+  assert.deepEqual(attacks, [special]);
+  assert.equal(pending(), null);
 });
 
 test("the Queen reacts when negotiation turns to combat and when she agrees to a ceasefire", (t) => {

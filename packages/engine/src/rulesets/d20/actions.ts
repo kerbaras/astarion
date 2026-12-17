@@ -11,6 +11,7 @@ import {
   isActorIncapacitated,
   pickWeaponStat,
   removeConditionFromList,
+  resolveAttack,
   rollAttack,
   weaponTerms,
   withConditions,
@@ -19,7 +20,7 @@ import type { AttackRoll } from "./combat.js";
 import { rollDice } from "./dice.js";
 import type { Dice, DiceRollResult, RollOwner } from "./dice.js";
 import { parseDiceExpr } from "./expressions.js";
-import { BUILTIN_PRESET_IDS, improvisationRevision, priceImprovisation, registeredPresetRevision } from "./presets.js";
+import { BUILTIN_PRESET_IDS, builtinPresets, improvisationRevision, priceImprovisation, registeredPresetRevision } from "./presets.js";
 import type { CharacterSheet, Combatant, D20Proposal, Preset, PresetEffect } from "./schemas.js";
 
 /** One effect as applied: the dice rolled for it and the stat before and after. */
@@ -37,7 +38,7 @@ export type ActOutcome = {
   improvised: boolean;
   actor: Combatant;
   target: Combatant;
-  attack: (AttackRoll & { stat: StatId | null; critical: boolean }) | null;
+  attack: (AttackRoll & { stat: StatId | null; critical: boolean; special?: { name: string } }) | null;
   check: CheckOutcome | null;
   success: boolean | null;
   mpSpent: number;
@@ -48,7 +49,7 @@ export type ActOutcome = {
 
 export type PresetRegisteredOutcome = { kind: "preset_registered"; preset: Preset };
 
-type ActOptions = Omit<Extract<D20Proposal, { kind: "act" }>, "kind" | "actor" | "preset">;
+type ActOptions = Omit<Extract<D20Proposal, { kind: "act" }>, "kind" | "actor" | "preset" | "special">;
 
 function pickTarget(actor: Combatant, preset: Preset, requested: Combatant | null | undefined): Combatant {
   const id = actor.sheet.id;
@@ -301,8 +302,26 @@ export function resolvePreset(
 }
 
 export function resolveAct(proposal: Extract<D20Proposal, { kind: "act" }>, dice: Dice): ActOutcome {
-  const { kind: _kind, actor, preset, ...options } = proposal;
-  return resolvePreset(actor, preset, options, dice);
+  const { kind: _kind, actor, preset, special, ...options } = proposal;
+  if (!special) return resolvePreset(actor, preset, options, dice);
+  if (preset.id !== "atacar" || actor.actorKind !== "monster" || !actor.sheet.isBoss) {
+    throw new Error("A special requires a boss's basic attack");
+  }
+  const [strike] = builtinPresets(actor);
+  const target = pickTarget(actor, strike, options.target);
+  const { advantage, disadvantage, engaged } = options;
+  const result = resolveAttack({ kind: "attack", attacker: actor, target, special, advantage, disadvantage, engaged }, dice);
+  const { roll, attackBonus, total, targetDef, hit, critical, stat, damageRolls, targetDowned } = result;
+  const { name, attacker } = result.special!;
+  const effects = damageRolls ? [{
+    ...strike.effects[0], targetId: target.sheet.id, rolls: [damageRolls],
+    amount: damageRolls.total + result.damageBonus, before: target.sheet.hp, after: result.target.sheet.hp,
+  }] : [];
+  return {
+    kind: "acted", preset: strike, improvised: false, actor: { actorKind: "monster", sheet: attacker }, target: result.target,
+    attack: { roll, attackBonus, total, targetDef, hit, critical, stat, special: { name } },
+    check: null, success: hit, mpSpent: 0, itemsSpent: {}, effects, targetDowned,
+  };
 }
 
 export function resolveImprovise(proposal: Extract<D20Proposal, { kind: "improvise" }>, dice: Dice, revision = improvisationRevision): ActOutcome {

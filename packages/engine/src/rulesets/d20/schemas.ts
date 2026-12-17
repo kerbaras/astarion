@@ -246,6 +246,7 @@ export const actProposalSchema = z.strictObject({
   kind: z.literal("act"),
   actor: combatantSchema,
   preset: presetSchema,
+  special: z.boolean().optional(),
   ...actOptions,
 });
 

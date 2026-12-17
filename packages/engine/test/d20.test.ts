@@ -12,6 +12,7 @@ import {
   DIFFICULTIES,
   JOBS,
   MONSTER_RANKS,
+  builtinPresets,
   calcDefense,
   calcInventorySlots,
   createMonster,
@@ -301,6 +302,45 @@ test("zones, standing up from Derribado, and Asustado movement rules", () => {
     attacker: { actorKind: "character", sheet: meleeAttacker },
     target: retreated.actor,
   }, scriptedDraw([15])), /out of range/);
+});
+
+test("monster attacks use the sheet's range and default to melee", () => {
+  const monster = createMonster("E", { id: "sentry", name: "Sentry", zone: "cuerpo_a_cuerpo" });
+  const target = { actorKind: "character" as const, sheet: { ...makeCharacter(), zone: "cerca" as const } };
+  const attack = (sheet: typeof monster, rolls: number[]) => d20Ruleset.resolve({
+    kind: "attack", attacker: { actorKind: "monster", sheet }, target,
+  }, scriptedDraw(rolls));
+  assert.throws(() => attack(monster, [15]), /out of range/);
+  const outcome = attack({ ...monster, attackRange: "cerca" }, [15, 5]);
+  assert.equal(outcome.kind, "attack_resolved");
+  assert.equal(outcome.damage, 7);
+});
+
+test("a boss can explicitly disable its default telegraphed special", () => {
+  const options = { id: "boss", name: "Jefe", isBoss: true };
+  assert.ok(createMonster("E", options).telegraphedSpecial);
+  assert.equal(createMonster("E", { ...options, telegraphedSpecial: null }).telegraphedSpecial, null);
+});
+
+test("a boss's basic act resolves and consumes a special even when it misses", () => {
+  const actor = { actorKind: "monster" as const, sheet: createMonster("E", {
+    id: "boss", name: "Jefe", isBoss: true, telegraphedSpecial: "Barrido", zone: "cuerpo_a_cuerpo",
+  }) };
+  const target = { actorKind: "character" as const, sheet: { ...makeCharacter(), zone: actor.sheet.zone } };
+  const preset = builtinPresets(actor)[0];
+  const proposal = { kind: "act" as const, actor, preset, target, special: true };
+  const missed = d20Ruleset.resolve(proposal, scriptedDraw([1]));
+  assert.equal(missed.kind, "acted");
+  assert.deepEqual(missed.attack?.special, { name: "Barrido" });
+  assert.equal(missed.attack?.hit, false);
+  assert.deepEqual(missed.effects, []);
+  assert.deepEqual(missed.target, target);
+  assert.equal(missed.actor.actorKind, "monster");
+  assert.equal(missed.actor.sheet.telegraphedSpecial, null);
+  assert.throws(() => d20Ruleset.resolve({ ...proposal, actor: missed.actor }, scriptedDraw([])), /No telegraphed special/);
+  assert.throws(() => d20Ruleset.resolve({
+    ...proposal, actor: { ...actor, sheet: { ...actor.sheet, isBoss: false } },
+  }, scriptedDraw([])), /requires a boss's basic attack/);
 });
 
 test("attacks, crits, signature skills, potions, conditions, Caído death saves, Medicina, and rests", () => {

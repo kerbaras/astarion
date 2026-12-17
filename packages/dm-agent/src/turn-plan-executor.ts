@@ -894,7 +894,8 @@ export function executeTurnPlan(
     && (plan.sequence >= turnStart || r.eventSeqs.some((seq) => seq > turnStart))) ? turnActor : undefined;
   let continuing = Boolean(options.confirmHeld && options.confirmHeld === turnActor && handOff);
   for (;;) {
-    const turns = continuing ? [] : advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff })
+    const turns = continuing ? [] : advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key),
+      { handOff, allowSpecial: !openingInPlan(store.read()) })
       .map(({ seq }) => seq);
     if (!continuing) handOff = undefined;
     const state = read();
@@ -2238,7 +2239,7 @@ function adjudicateAct(
     }
     if (typeof action !== "string") actionCosts(actor, preset);
     opening.push(...openEncounter(read, sessionId, [targetId], record).map(({ seq }) => seq));
-    opening.push(...advanceCombat(read, sessionId, record).map(({ seq }) => seq));
+    opening.push(...advanceCombat(read, sessionId, record, { allowSpecial: false }).map(({ seq }) => seq));
     current = read();
     const turn = current.sessions.get(sessionId)?.combat?.actor;
     if (!turn) {
