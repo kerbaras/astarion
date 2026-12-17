@@ -1,4 +1,4 @@
-import { effectiveNpcWant, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, stakesCheckBlocker } from "@astarion/engine";
+import { effectiveNpcWant, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
@@ -44,7 +44,7 @@ export type SceneOutcome = {
   motifs: { id: string; text: string }[];
   recentImagery: string[];
   callbacks: Pick<OutcomeBeat, "ref" | "fact" | "settled">[];
-  invitation: { question: string; choices: string[]; addressedTo?: string } | null;
+  invitation: { question: string; choices: string[]; addressedTo?: string; destination?: string } | null;
   invitationKey?: string;
   guidanceKeys?: string[];
   invitationGuidance?: { choice: string; key: string }[];
@@ -536,6 +536,15 @@ function combatHelp(state: Projection, sessionId: string): string | undefined {
     : `${hero.name}, podés elegir Pasar turno para ceder la iniciativa.`;
 }
 
+function resolutionInvitation(state: Projection, sessionId: string, knowledge: ReturnType<typeof tableKnowledge>) {
+  if (state.sessions.get(sessionId)?.combat) return;
+  const route = sceneResolutionRoute(state, sessionId);
+  const name = route && state.sceneWorld?.scenes.get(route.to)?.definition.name;
+  if (!name) return;
+  const destination = knowledge.authoredText(name);
+  return { question: `¿Siguen hacia ${destination} o quieren hacer algo antes?`, choices: [], destination };
+}
+
 function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySet<string>, hints: boolean,
   knowledge: ReturnType<typeof tableKnowledge>): SceneOutcome["invitation"] {
   const scene = projectScene(state, sessionId);
@@ -554,7 +563,8 @@ function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySe
     ...[...scene.npcs.values()].filter(({ disposition }) => disposition !== DEFEATED)
       .map(({ id }) => `Hablar con ${knowledge.npcLabel(id)}`),
   ].filter((choice) => !knowledge.hiddenTerms.some((term) => mentionsTableTerm(choice, term))) : [];
-  return { question: openQuestion, choices: choices.slice(0, 2).map(knowledge.visibleText) };
+  return resolutionInvitation(state, sessionId, knowledge)
+    ?? { question: openQuestion, choices: choices.slice(0, 2).map(knowledge.visibleText) };
 }
 
 function pinnedKit(state: Projection) {
@@ -1141,7 +1151,7 @@ export function buildSceneOutcome(params: {
     ? addressedTo ? { question: "¿Qué hacés ahora?", choices: [], addressedTo }
       : { question: openQuestion, choices: [] }
     : { ...baseInvitation, choices: choices ?? [], ...(addressedTo && {
-      addressedTo, ...(!departure && { question: "¿Qué hacés ahora?" }),
+      addressedTo, ...(!departure && !baseInvitation.destination && { question: "¿Qué hacés ahora?" }),
     }) };
   const invitationGuidance = featureChoices.filter(({ choice }) => invitation?.choices.includes(choice));
   const refusalOnly = beats.length > 0 && beats.every(({ kind }) => kind === "rejected");
@@ -1192,7 +1202,7 @@ function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText
 }
 
 /** A hero heading out while others have not said they follow: ask the table whether everyone goes. */
-function departureInvitation(execution: PlanExecutionResult, state: Projection, nameOf: (id: string) => string) {
+function departureInvitation(execution: PlanExecutionResult, state: Projection, nameOf: (id: string) => string): NonNullable<SceneOutcome["invitation"]> | undefined {
   const held = execution.results.find(({ rejection }) => rejection?.code === "party_split");
   const travel = held && execution.plan.intents.find(({ id }) => id === held.intentId);
   const destination = travel && travelDestination(state, travel);
@@ -1244,12 +1254,14 @@ export function sessionRecap(events: readonly CanonEvent[], state: Projection, s
   if (!scene || scene.terminal || isPartyDefeated(state)) return undefined;
   const choices = callbackCandidates(events, state, sessionId, new Set()).slice(0, 2).sort((a, b) => a.seq - b.seq);
   const thread = [...scene.clocks.values()].find(({ progress, segments }) => progress > 0 && progress < segments);
-  const { visibleText, authoredText } = tableKnowledge(state, sessionId);
+  const knowledge = tableKnowledge(state, sessionId);
+  const { visibleText, authoredText } = knowledge;
+  const resolution = resolutionInvitation(state, sessionId, knowledge);
   return [
     `Hasta acá: están en ${authoredText(scene.name)}.`,
     ...choices.map(({ fact }) => fact),
-    ...(thread ? [sentence(authoredText(`${thread.name}: ${thread.signal}`))] : []),
-    openQuestion,
+    ...(thread && !resolution ? [sentence(authoredText(`${thread.name}: ${thread.signal}`))] : []),
+    resolution?.question ?? openQuestion,
   ].map(visibleText).join(" ");
 }
 
@@ -1350,6 +1362,10 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     else problems.push(`Callback no ofrecido: ${draft.callback.ref}`);
   }
   if (draft.invitation && !outcome.invitation) problems.push("No invites a actuar: no hay decisión abierta");
+  const destination = outcome.invitation?.destination;
+  if (destination && (!draft.invitation || !mentionsPhrase(draft.invitation, destination))) {
+    problems.push(`Nombrá ${destination} en la invitación, sin dar por hecho que el grupo cruza`);
+  }
   const addressedTo = outcome.invitation?.addressedTo;
   const addressedNames = addressedTo
     ? addressedTo.split(/,\s*|\s+[ye]\s+/u).map((part) => part.trim()).filter(Boolean)
@@ -1433,7 +1449,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Género gramatical: respetá outcome.partyGenders para concordar adjetivos y participios de cada personaje (femenino: «lista», «enredada»; masculino: «listo», «enredado»; neutro: formulaciones sin marca de género).
 - ambience: una oración sensorial propia inspirada en uno de motifs (con su motifId), que no repita recentImagery; null si motifs está vacío.
 - callback: recordá uno de callbacks (con su ref) solo si conecta con lo que acaba de pasar; si no, null. El fact de un callback settled ya está contado como recuerdo, no como diálogo actual. Para los demás, usá una sola oración.
-- invitation: si outcome.invitation existe, cerrá con una pregunta abierta y breve. Si choices está vacío, no sugieras acciones. Si hay sugerencias, presentalas como ejemplos, no como las únicas opciones. Si la pregunta resuelve una salida del grupo, conservá esa decisión. Si trae addressedTo, dirigila naturalmente a quien(es) nombra, sin fórmulas mecánicas ni pedir que una persona responda por otra. No ofrezcas un camino bloqueado. Si es null, null, sin invitaciones en otros campos.
+- invitation: si outcome.invitation existe, cerrá con una pregunta abierta y breve. Si trae destination, nombrá ese lugar como una salida disponible, sin dar por hecho que se van ni apurarlos a cruzar. Si choices está vacío y no hay destination, no sugieras acciones. Si hay sugerencias, presentalas como ejemplos, no como las únicas opciones. Si la pregunta resuelve una salida del grupo, conservá esa decisión. Si trae addressedTo, dirigila naturalmente a quien(es) nombra, sin fórmulas mecánicas ni pedir que una persona responda por otra. No ofrezcas un camino bloqueado. Si es null, null, sin invitaciones en otros campos.
 Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 
 function draftFrom(reply: Reply): unknown {
