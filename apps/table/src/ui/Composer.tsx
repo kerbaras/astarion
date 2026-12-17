@@ -20,11 +20,18 @@ type Props = {
 };
 
 const MAX_HEIGHT_PX = 120;
+const MAX_TEXT = 1000;
 
 export function Composer({ name, text, onText, voice, closed, focusToken, onFocus, onSend, query, prompt, reportFailure = true }: Props) {
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [tooLong, setTooLong] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const latest = useRef(text);
+
+  useLayoutEffect(() => {
+    latest.current = text;
+  }, [text]);
 
   useLayoutEffect(() => {
     const element = field.current!;
@@ -44,6 +51,7 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
     if (!action || sending || closed) return;
     setSending(true);
     setFailed(false);
+    setTooLong(false);
     try {
       await onSend(action);
     } catch {
@@ -53,25 +61,28 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
     }
   };
 
-  // A transcribed clip joins whatever is already typed and goes out exactly like a typed message.
+  // A transcribed clip joins whatever is typed by the time it returns and goes out exactly like a typed message.
   const releaseMic = async () => {
     const heard = await voice.release();
     if (!heard) return;
-    const spoken = [text.trim(), heard].filter(Boolean).join(" ");
+    const spoken = [latest.current.trim(), heard].filter(Boolean).join(" ");
     onText(spoken);
-    await submit(undefined, spoken);
+    if (spoken.length > MAX_TEXT) setTooLong(true);
+    else await submit(undefined, spoken);
   };
+  const cancelMic = () => void voice.release(true);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) void submit(event);
   };
 
-  const notice = voice.error ?? (failed ? "No se pudo enviar. Revisá la conexión y probá de nuevo." : null);
+  const notice = voice.error ?? (tooLong ? `Tu mensaje supera los ${MAX_TEXT} caracteres: recortalo y envialo.`
+    : failed ? "No se pudo enviar. Revisá la conexión y probá de nuevo." : null);
 
   return (
     <form className="composer" onSubmit={submit}>
       {notice && (
-        <p className="composer-notice" role="alert" onClick={() => (voice.error ? voice.clearError() : setFailed(false))}>
+        <p className="composer-notice" role="alert" onClick={() => (voice.error ? voice.clearError() : (setFailed(false), setTooLong(false)))}>
           {notice}
         </p>
       )}
@@ -86,7 +97,7 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
               voice.press();
             }}
             onPointerUp={releaseMic}
-            onPointerCancel={releaseMic}
+            onPointerCancel={cancelMic}
             onKeyDown={(event) => {
               if ((event.key === " " || event.key === "Enter") && !event.repeat) {
                 event.preventDefault();
@@ -94,7 +105,7 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
               }
             }}
             onKeyUp={(event) => (event.key === " " || event.key === "Enter") && void releaseMic()}
-            onBlur={releaseMic}
+            onBlur={cancelMic}
             onContextMenu={(event) => event.preventDefault()}
             aria-pressed={voice.talking}
             aria-label="Mantené apretado para hablarle al DM"
@@ -113,7 +124,7 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
           placeholder={closed ?? (voice.transcribing ? "Pasando tu voz a texto…" : voice.talking ? "Te escucha el DM…" : prompt
             ?? (query ? "Consultá tu ficha o las reglas…" : `Contá qué hace ${name}`))}
           aria-label={query ? "Tu consulta" : "Tu acción"}
-          maxLength={1000}
+          maxLength={MAX_TEXT}
           enterKeyHint="send"
           disabled={Boolean(closed)}
         />

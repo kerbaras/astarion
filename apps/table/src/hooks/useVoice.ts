@@ -69,7 +69,8 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
     });
   }, [voice, transcribe, transcribing]);
 
-  const release = useCallback(async (): Promise<string | undefined> => {
+  /** Ends the hold; a discarded clip (canceled gesture, hidden tab) is dropped instead of transcribed. */
+  const release = useCallback(async (discard = false): Promise<string | undefined> => {
     if (!held.current) return;
     held.current = false;
     setTalking(false);
@@ -82,6 +83,7 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
     clip.current = null;
     if (!recorded || !transcribe) return;
     const { audio, duration } = await stopClip(recorded);
+    if (discard) return;
     if (duration < MIN_CLIP_MS || !audio.size) {
       setError("Mantené apretado el micrófono mientras hablás.");
       return;
@@ -100,20 +102,10 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
 
   // A backgrounded tab can miss the key or pointer release; never leave the mic open behind it.
   useEffect(() => {
-    const onHide = () => {
-      if (!document.hidden || !held.current) return;
-      if (voice) return void release();
-      held.current = false;
-      setTalking(false);
-      void opening.current?.then(() => {
-        const abandoned = clip.current;
-        clip.current = null;
-        if (abandoned) void stopClip(abandoned);
-      });
-    };
+    const onHide = () => document.hidden && void release(true);
     document.addEventListener("visibilitychange", onHide);
     return () => document.removeEventListener("visibilitychange", onHide);
-  }, [voice, release]);
+  }, [release]);
 
   const unlockAudio = useCallback(() => voice?.startAudio().catch(() => undefined), [voice]);
 

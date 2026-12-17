@@ -342,7 +342,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           } catch {
             throw new GameError(502, "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
           }
-          return send(response, 200, { text: text.trim().slice(0, 1000) });
+          return send(response, 200, { text: text.trim() });
         }
         if (route === "recovery" && method === "POST") return send(response, 201, game.recoveryLink(token));
         if (route === "recover" && method === "POST") {
