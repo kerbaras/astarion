@@ -1306,7 +1306,7 @@ test("host startup prints a fresh invite even after restoring eight unfinished l
     });
     process.kill(process.pid, "SIGTERM");
   `, first.dataDir, join(first.dataDir, "demo.jsonl")], { timeout: 5000 });
-  const invite = stdout.match(/^Invitación: https:\/\/demo\.example\/play\/(game_[a-f0-9]{32})$/m);
+  const invite = stdout.match(/^Invitación: https:\/\/demo\.example\/play\/(game_[a-f0-9]{32})\/$/m);
   assert.ok(invite, "Expected an invite on startup");
   assert.ok(/^Host token \(keep private\): [a-f0-9]{64}$/m.test(stdout), "Expected a generated host token on startup");
   assert.ok(!restoredIds.includes(invite[1]));
@@ -1341,7 +1341,6 @@ test("four dedicated seat invites bind seats and reopen the same characters afte
   const invites = host.seatInvites(gameId);
   assert.equal(new Set(invites.map(({ code }) => code)).size, 4);
   const character = { name: "Iria", job: "mago" };
-  assert.equal((await post(`${path}/join`, character, auth)).status, 403);
   assert.equal((await post(`${path}/seat`, { code: invites[3].code, character })).status, 401);
   assert.equal((await post(`${path}/seat`, { code: "z".repeat(43), character }, auth)).status, 401);
   const available = await post(`${path}/seat`, { code: invites[3].code }, auth);
@@ -1357,8 +1356,33 @@ test("four dedicated seat invites bind seats and reopen the same characters afte
     assert.equal(seat.playerId, `hero_${i + 1}`);
     occupied.set(i, seat);
   }
+  const mixedPath = `/games/${host.createLobby(3, 2, undefined, true).gameId}`;
+  const mixedInvites = host.seatInvites(mixedPath.split("/").at(-1)!);
+  const joinShared = (name: string) => post(`${mixedPath}/join`, { ...character, name }, auth);
+  const useInvite = (i: number, create?: typeof character) =>
+    post(`${mixedPath}/seat`, { code: mixedInvites[i].code, character: create }, auth);
+  assert.equal((await (await useInvite(1, character)).json()).playerId, "hero_2");
+  const firstShared = await joinShared("Ana");
+  assert.equal(firstShared.status, 201);
+  assert.equal((await firstShared.json()).playerId, "hero_1");
+  const conflicts = await Promise.all([useInvite(0), useInvite(1, { ...character, name: "Bela" })]);
+  for (const conflict of conflicts) {
+    assert.equal(conflict.status, 409);
+    const result = await conflict.json();
+    assert.equal(result.code, "seat_taken");
+    assert.equal("token" in result, false);
+  }
+  const lastShared = await joinShared("Luz");
+  assert.equal(lastShared.status, 201);
+  assert.equal((await lastShared.json()).playerId, "hero_3");
+  const full = await joinShared("Cora");
+  assert.equal(full.status, 409);
+  assert.equal((await full.json()).error, "La mesa ya no tiene asientos libres.");
   await stop();
   const restarted = await start();
+  const stillOccupied = await restarted.post(`${mixedPath}/seat`, { code: mixedInvites[0].code }, auth);
+  assert.equal(stillOccupied.status, 409);
+  assert.equal((await stillOccupied.json()).code, "seat_taken");
   assert.deepEqual(restarted.host.seatInvites(gameId), invites);
   for (const [i, seat] of occupied) {
     const response = await restarted.post(`${path}/seat`, { code: invites[i].code }, auth);

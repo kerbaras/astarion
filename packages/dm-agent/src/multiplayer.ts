@@ -55,7 +55,7 @@ const explorationQuietMs = 250;
 const lateCombatMove = "That turn's deadline has passed.";
 
 export class GameError extends Error {
-  constructor(readonly status: number, message: string, readonly code?: "invalid_password" | "invalid_seat") { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: "invalid_password" | "invalid_seat" | "seat_taken") { super(message); }
 }
 
 export type Audit = (event: Record<string, unknown>) => void;
@@ -473,7 +473,6 @@ export class MultiplayerGame {
   }
 
   join(name: string, job: JobId, gender?: Gender) {
-    if (this.#settings.seatInvites) throw new GameError(403, "Esta mesa requiere un enlace de asiento.");
     return this.#join(name, job, gender);
   }
 
@@ -490,8 +489,14 @@ export class MultiplayerGame {
       && timingSafeEqual(Buffer.from(code), Buffer.from(seat.code)));
     if (!invite) throw new GameError(401, "El enlace de asiento no es válido.");
     const { playerId } = invite;
-    const existing = this.#view(this.#events()).party.find(({ id }) => id === playerId);
-    if (existing) return { playerId, name: existing.name, token: this.#playerToken(playerId) };
+    const events = this.#events();
+    const existing = this.#view(events).party.find(({ id }) => id === playerId);
+    if (existing) {
+      if (character || events.some((event) => event.type === "sheet_set" && event.actor === "shared-seat" && event.payload.playerId === playerId)) {
+        throw new GameError(409, "Otra persona ya ocupó este asiento. Entrá con el enlace de la mesa.", "seat_taken");
+      }
+      return { playerId, name: existing.name, token: this.#playerToken(playerId) };
+    }
     if (this.#phase !== "lobby") throw new GameError(409, "La mesa ya no acepta personajes nuevos.");
     if (!character) return null;
     const { name, job, gender } = character;
@@ -499,14 +504,16 @@ export class MultiplayerGame {
   }
 
   #join(name: string, job: JobId, gender?: Gender, seatId?: string) {
-    if (this.#phase !== "lobby") throw new GameError(409, "The party is already full.");
+    if (this.#phase !== "lobby") throw new GameError(409, "La mesa ya no tiene asientos libres.");
     const displayName = formatCharacterName(name.normalize("NFC"));
     const { party } = this.#view();
     if (party.some((hero) => nameKey(hero.name) === nameKey(displayName))) {
       throw new GameError(409, "That character name is taken.");
     }
-    const playerId = seatId ?? `hero_${party.length + 1}`;
-    const setup = { sessionId: this.id, actor: "setup" };
+    const playerId = seatId ?? Array.from({ length: this.#settings.size }, (_, i) => `hero_${i + 1}`)
+      .find((id) => !party.some((hero) => hero.id === id));
+    if (!playerId) throw new GameError(409, "La mesa ya no tiene asientos libres.");
+    const setup = { sessionId: this.id, actor: !seatId && this.#settings.seatInvites ? "shared-seat" : "setup" };
     const event = this.#store.record({
       type: "resolve_rule", action: "create_character",
       args: {

@@ -86,14 +86,17 @@ export function HostedTable({ gameId }: { gameId: string }) {
           if (revision !== navigation.current) return;
           if (saved && "token" in saved) sit(client, saved);
           else if (lobby.phase === "lobby") setApi(client);
-          else throw new Error("La mesa ya empezó. Abrí un enlace para recuperar tu asiento.");
+          else throw new Error(lobby.phase === "finished"
+            ? "La mesa está cerrada. Abrí un enlace para recuperar tu asiento."
+            : "La mesa está completa. Abrí un enlace para recuperar tu asiento.");
         }
         setPassword("");
       }
     } catch (cause) {
       if (revision === navigation.current) {
         if (code !== null && !recovery && cause instanceof HostedError
-          && ((cause.status === 401 && cause.code !== "invalid_password") || (!api && cause.status === 400))) {
+          && (cause.code === "seat_taken" || (cause.status === 401 && cause.code !== "invalid_password")
+            || (!api && cause.status === 400))) {
           store.clear({ invite: code });
           setInvite(null);
           setApi(null);
