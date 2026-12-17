@@ -206,7 +206,7 @@ function setupStore(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   return { store, ctx };
 }
 
-test("both seats and both halves of a question receive a public disposition", async (t) => {
+test("clause bookkeeping preserves both seats without presenting disposition reasons as answers", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
   const inputs = [
@@ -229,15 +229,40 @@ test("both seats and both halves of a question receive a public disposition", as
   const execution = executeTurnPlan(plan, store, ctx);
   const outcome = buildSceneOutcome({ events: store.read(), state: replay(store.read()),
     sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.match(renderSceneOutcome(outcome), /Ana, te escucho/);
+  assert.deepEqual(plan.messageReplies?.map(({ seat, status }) => [seat, status]), [
+    ["ana", "table_talk"], ["bea", "intent"], ["bea", "held"],
+  ]);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Ana, te escucho/);
   assert.match(renderSceneOutcome(outcome), /vigila la entrada/);
-  assert.match(renderSceneOutcome(outcome), /solo Ana puede decir por qué vino/);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /solo Ana puede decir por qué vino/);
   assert.doesNotMatch(renderSceneOutcome(outcome), /Estoy hablando y no me están escuchando|¿Por qué vino Ana\?/);
   const draft = { ambience: null, callback: null, invitation: outcome.invitation?.question,
     segments: outcome.beats.map(({ fact }) => ({ kind: "narration", text: fact })) };
   assert.deepEqual(checkNarration(outcome, draft), []);
-  draft.segments[outcome.beats.findIndex(({ fact }) => fact.includes("te escucho"))].text = "Sigue lloviendo.";
+  draft.segments[outcome.beats.findIndex(({ fact }) => fact.includes("vigila la entrada"))].text = "Sigue lloviendo.";
   assert.ok(checkNarration(outcome, draft).some((problem) => problem.includes("falta el resultado confirmado")));
+});
+
+test("the Brain is instructed to treat chat as onroll unless it is explicitly marked offroll", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { seat: "ana", text: "Bea, ¿escuchás algo detrás de la puerta?" },
+    { seat: "bea", text: "offroll: enseguida vuelvo." },
+  ];
+  let instructions = "";
+  const plan = await planTurn({
+    async generate(system) {
+      instructions = system;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "ask", kind: "callout", actor: "ana", targetId: "bea", span: inputs[0].text, calloutMode: "ask" }],
+        dispositions: [{ input: 1, span: inputs[1].text, status: "ooc", reason: "Bea anuncia una pausa." }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.match(instructions, /onroll por defecto.*solo.*marcador literal «offroll»/u);
+  assert.deepEqual(plan.intents.map(({ kind, span }) => [kind, span]), [["callout", inputs[0].text]]);
+  assert.deepEqual(plan.messageReplies?.map(({ status }) => status), ["intent", "ooc"]);
 });
 
 test("an uncited clause requires planner repair, without answering messages left in the inbox", async (t) => {
@@ -302,7 +327,7 @@ test("an uncovered short command before a question requires planner repair", asy
   assert.deepEqual(plan.dispositions?.map(({ span }) => span), [command]);
 });
 
-test("only after exhausting planner repair does an uncovered clause get a natural hold", async (t) => {
+test("only after exhausting planner repair does an uncovered clause get held", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
   const inputs = [{ seat: "ana", text: "¿Por qué vino Bea?" }, { seat: "bea", text: "Examino la puerta trabada." }];
@@ -324,7 +349,7 @@ test("only after exhausting planner repair does an uncovered clause get a natura
   const outcome = buildSceneOutcome({ events: store.read(), state: replay(store.read()), sessionId: ctx.sessionId, execution, delivered: [] });
   const narration = renderSceneOutcome(outcome);
   assert.match(narration, /Bea examina la puerta trabada\./);
-  assert.match(narration, /Ana.*¿Lo retomamos\?/);
+  assert.doesNotMatch(narration, /¿Lo retomamos\?/);
   assert.ok(!narration.includes(inputs[0].text));
 });
 
@@ -5166,7 +5191,7 @@ test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats witho
     const shape = [29, 31, 44][group];
     pay = false;
     const held = await play(turn, asks[group].join(" "));
-    assert.ok(held.includes(group === 0 ? "Me quedó algo pendiente con vos." : "Lo retomamos en un momento."));
+    assert.doesNotMatch(held, /Me quedó algo pendiente con vos\.|Lo retomamos en un momento\./);
     if (group === 0) {
       await game.close();
       game = new MultiplayerGame(model, "reply-replay", path, () => {});
