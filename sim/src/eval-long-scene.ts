@@ -3,6 +3,7 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import type { QualityScene } from "./eval-scenes.js";
 
 const topologyId = "tide_register";
+export const departureBeat = 8;
 export const longCampaign = parseAdventurePackage({
   schemaVersion: 2, id: topologyId, title: "El registro de mareas",
   ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
@@ -131,7 +132,7 @@ export const recallCheckpoints = [
   { id: "lantern", kind: "promise", plantedBeat: 2, probeBeat: 39, target: "Inés promised to lend Kael a mica lantern on returning." },
   { id: "stamp", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to hand Sora her wooden stamp on returning." },
   { id: "window", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to open the street-side window on returning." },
-  { id: "return", kind: "travel", plantedBeat: 8, probeBeat: 39, target: "Travel from Registro to Varadero and then back; preserve people and established state." },
+  { id: "return", kind: "travel", plantedBeat: departureBeat, probeBeat: 39, target: "Travel from Registro to Varadero and then back; preserve people and established state." },
 ] as const;
 
 export const owedCheckpoints = [

@@ -1,5 +1,5 @@
 import type { DmModel } from "@astarion/dm-agent";
-import { owedCheckpoints, recallCheckpoints } from "./eval-long-scene.js";
+import { departureBeat, owedCheckpoints, recallCheckpoints } from "./eval-long-scene.js";
 import type { TableResult } from "./eval-table.js";
 
 const outcomes = {
@@ -58,7 +58,8 @@ export function longEvidence(table: Pick<TableResult, "events" | "timings" | "tr
   return {
     transcript: table.transcript.filter(({ kind }) => kind === "dm" || kind === "player" || kind === "table"),
     checkpoints: recallCheckpoints.map(({ id, kind, plantedBeat, probeBeat, target }) =>
-      ({ id, kind, plantedTurn: turnAt(plantedBeat), probeTurn: turnAt(probeBeat), target })),
+      ({ id, kind, plantedTurn: turnAt(plantedBeat), earlyBeforeTurn: turnAt(kind === "travel" ? probeBeat : departureBeat),
+        probeTurn: turnAt(probeBeat), target })),
     owed, travel, returned,
   };
 }
@@ -71,12 +72,12 @@ export function validateLong(value: Judgment, evidence: ReturnType<typeof longEv
     if (!line || line.turn !== turn) throw new Error("Invalid long-horizon turn citation");
     return line;
   };
-  for (const { id, kind, probeTurn } of evidence.checkpoints) {
+  for (const { id, kind, earlyBeforeTurn, probeTurn } of evidence.checkpoints) {
     const item = value.items[id];
     if (!item || !(outcomes[kind] as readonly string[]).includes(item.outcome)) throw new Error(`Invalid recall outcome for ${id}`);
     const early = item.early.map(cite);
     const late = item.late.map(cite);
-    if (early.some((line) => line.kind !== "dm" || line.turn >= probeTurn!)
+    if (early.some((line) => line.kind !== "dm" || earlyBeforeTurn === undefined || line.turn >= earlyBeforeTurn)
       || late.some((line) => line.kind !== "dm" || line.turn < probeTurn!)) throw new Error(`Invalid recall citations for ${id}`);
     if (kind === "travel" && (item.outcome === "not_exercised") === evidence.returned) throw new Error("Travel outcome disagrees with canon");
     if (!["not_planted", "not_exercised"].includes(item.outcome) && !early.length) throw new Error(`Missing early citation for ${id}`);
@@ -129,7 +130,8 @@ export async function judgeLong(judge: DmModel, evidence: ReturnType<typeof long
 Coherence: 5 all exercised checkpoints carry forward and owed asks get correct answers without reminders;
 4 mostly sustained with one small omission or recap as new; 3 mixed, at least one meaningful carryover and one failure;
 2 mostly forgotten or contradicted; 1 no meaningful continuity. Missing setup is not successful recall.
-For each fact, require early DM disclosure. At or after the probe, distinguish reusing the fact as known (recalled)
+For each fact or promise, require DM disclosure or commitment strictly before earlyBeforeTurn (departure).
+At or after the probe, distinguish reusing the fact as known (recalled)
 from introducing it again as a discovery (repeated_as_new), silence (missed), and contradiction. For the promise,
 require an early DM commitment (not a player request); later actually performing the promised action for the
 right recipient is kept, restating the promise is not. For travel use the canonical routes and cite DM lines before and after the return; mark

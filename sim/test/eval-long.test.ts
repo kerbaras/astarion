@@ -77,6 +77,9 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
   assert.equal(values.factsRecalled, 1);
   assert.equal(values.promisesMade, 1);
   assert.equal(values.promisesKept, 1);
+  judgment.items.ink.early = [{ ref: "L2", turn: 41 }];
+  assert.throws(() => longValues(judgment, evidence), /Invalid recall citations for ink/u);
+  judgment.items.ink.early = [{ ref: "L3", turn: 7 }];
   evidence.transcript[1].audience = ["Kael"];
   assert.throws(() => longValues(judgment, evidence), /original asker/u);
   judgment.owed[0].answer.turn = 40;
