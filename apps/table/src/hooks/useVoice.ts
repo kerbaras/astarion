@@ -4,7 +4,7 @@ import type { VoiceChannel } from "../sources/source";
 const CLIP_TYPES = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
 const MIN_CLIP_MS = 400;
 
-function micProblem(cause: unknown): string {
+export function micProblem(cause: unknown): string {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     return "La voz necesita una conexión segura: abrí la mesa con https:// o desde este mismo equipo.";
   }
@@ -42,6 +42,7 @@ async function stopClip({ recorder, chunks, startedAt }: Clip) {
  */
 export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: Blob) => Promise<string>) {
   const [talking, setTalking] = useState(false);
+  const [settling, setSettling] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [speakers, setSpeakers] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +58,7 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
   useEffect(() => voice?.setDmMuted(dmMuted), [voice, dmMuted]);
 
   const press = useCallback(() => {
-    if ((!voice && !transcribe) || held.current || transcribing) return;
+    if ((!voice && !transcribe) || held.current || settling || transcribing) return;
     held.current = true;
     setError(null);
     setTalking(true);
@@ -67,13 +68,14 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
       setTalking(false);
       setError(micProblem(cause));
     });
-  }, [voice, transcribe, transcribing]);
+  }, [voice, transcribe, settling, transcribing]);
 
   /** Ends the hold; a discarded clip (canceled gesture, hidden tab) is dropped instead of transcribed. */
   const release = useCallback(async (discard = false): Promise<string | undefined> => {
     if (!held.current) return;
     held.current = false;
     setTalking(false);
+    if (!voice) setSettling(true);
     await opening.current;
     if (voice) {
       await voice.setMicrophone(false).catch(() => undefined);
@@ -81,21 +83,22 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
     }
     const recorded = clip.current;
     clip.current = null;
-    if (!recorded || !transcribe) return;
-    const { audio, duration } = await stopClip(recorded);
-    if (discard) return;
-    if (duration < MIN_CLIP_MS || !audio.size) {
-      setError("Mantené apretado el micrófono mientras hablás.");
-      return;
-    }
-    setTranscribing(true);
     try {
+      if (!recorded || !transcribe) return;
+      const { audio, duration } = await stopClip(recorded);
+      if (discard) return;
+      if (duration < MIN_CLIP_MS || !audio.size) {
+        setError("Mantené apretado el micrófono mientras hablás.");
+        return;
+      }
+      setTranscribing(true);
       const text = (await transcribe(audio)).trim();
       if (!text) setError("No te escuchamos. Probá de nuevo más cerca del micrófono.");
       return text || undefined;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
     } finally {
+      setSettling(false);
       setTranscribing(false);
     }
   }, [voice, transcribe]);
@@ -113,6 +116,7 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
     available: Boolean(voice) || dictating,
     dictating,
     talking,
+    settling,
     transcribing,
     speakers,
     error,

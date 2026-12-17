@@ -1,9 +1,10 @@
-import { BookOpen, Backpack, ChevronLeft, Map as MapIcon, ScrollText, UserRound, Volume2, VolumeX } from "lucide-react";
+import { BookOpen, Backpack, ChevronLeft, Map as MapIcon, Mic, MicOff, ScrollText, UserRound, Volume2, VolumeX } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Handout, Seat, TableEnding } from "../protocol/table";
 import { DM_IDENTITY } from "../protocol/table";
 import type { ConnectionStatus, TableSource } from "../sources/source";
+import { useCallVoice } from "../hooks/useCallVoice";
 import { useComposerDraft } from "../hooks/useComposerDraft";
 import { useMotion } from "../hooks/useMotion";
 import { useNarrationAudio } from "../hooks/useNarrationAudio";
@@ -97,7 +98,6 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;
   const draft = query ? queryDraft : actionDraft;
   const unsaved = actionDraft.unsaved || queryDraft.unsaved;
-  useSeatActivity(source, Boolean(canAct && hosted?.freeFlow && !query), draft.text, voice.talking || voice.transcribing);
   const composingNote = tab === "mesa" && hosted?.freeFlow ? composingText(hosted.composing ?? []) : null;
 
   useEffect(() => {
@@ -186,6 +186,25 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
       ? (hosted.pause?.cause === "narration" ? "Pausa del narrador · Asiento activo" : "Mesa en pausa · Asiento activo")
       : canAct || hosted?.canAside ? null : "Esperá tu turno para actuar.";
   const sheetOpen = Boolean(dice || viewing || info || confirmLeave || hostedInput.answer !== null);
+  const callAvailable = voice.dictating && Boolean(hosted);
+  const callAllowed = status === "live" && !hostedClosed && !hostedRoll && !query && !sheetOpen;
+  const call = useCallVoice({
+    transcribe: callAvailable ? transcribe : undefined,
+    allowed: callAllowed,
+    blocksMic: narrationAudio.blocksMic,
+    send: async (text) => {
+      if (!(await hostedInput.submit({ kind: "action", text }))) throw new Error("No se pudo enviar tu mensaje de voz.");
+    },
+  });
+  useSeatActivity(source, Boolean(canAct && hosted?.freeFlow && !query), draft.text,
+    voice.talking || voice.transcribing || call.hearing || call.transcribing);
+  const callStatus = call.mic === "muted" ? "Micrófono silenciado"
+    : call.mic === "opening" ? "Abriendo micrófono…"
+    : narrationAudio.speaking ? "En pausa mientras habla el DM"
+    : !callAllowed ? "Micrófono en pausa"
+    : call.hearing ? "Te estamos escuchando…"
+    : call.transcribing ? "Pasando tu voz a texto…"
+    : "Micrófono abierto · Escuchando";
   const receiptText = hostedInput.receipt?.kind === "accepted" ? "Confirmado por la mesa."
     : hostedInput.receipt?.kind === "rejected" ? hostedInput.receipt.error : null;
   const createLink = async () => {
@@ -242,7 +261,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
 
       {hosted && <HostedTurnBar state={hosted} playerId={seat.id} seconds={seconds} />}
       {sheet ? (
-        <Vitals sheet={sheet} speaking={voice.talking} onInfo={setInfo} />
+        <Vitals sheet={sheet} speaking={voice.talking || call.hearing} onInfo={setInfo} />
       ) : (
         (status === "connecting" || status === "live") && <div className="vitals skeleton" aria-hidden />
       )}
@@ -315,6 +334,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           text={draft.text}
           onText={draft.setText}
           voice={voice}
+          callMode={call.enabled}
           closed={closed ?? (hosted ? hostedInput.sending ? "Enviando…" : hostedClosed : null)}
           focusToken={focusDraft}
           onFocus={setComposing}
@@ -334,6 +354,22 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
             draft.clearSent(text);
           }}
         />
+      )}
+      {callAvailable && (tab === "mesa" || call.enabled) && (
+        <div className="call-controls">
+          <button type="button" className="ghost" aria-pressed={call.enabled}
+            disabled={voice.talking || voice.settling || voice.transcribing} onClick={call.toggle}>Modo llamada</button>
+          {call.enabled && (
+            <>
+              <button type="button" className="ghost call-mute" onClick={call.toggleMute}
+                aria-label={call.mic === "muted" ? "Activar micrófono" : "Silenciar micrófono"}>
+                {call.mic === "muted" ? <MicOff size={17} /> : <Mic size={17} />}
+              </button>
+              <span className={call.hearing ? "hearing" : undefined} role="status">{callStatus}</span>
+            </>
+          )}
+          {call.error && <p className="composer-notice" role="alert">{call.error}</p>}
+        </div>
       )}
 
       <nav className="tabbar" aria-label="Secciones">
