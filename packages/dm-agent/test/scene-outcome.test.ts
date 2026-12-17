@@ -5104,6 +5104,81 @@ test("a prop transfer on the follow-up fulfills a hosted standing departure", (t
 test("a prop transfer cannot fulfill a compound hosted standing departure", (t) =>
   hostedPropDeparture(t, " y el farol encendido"));
 
+for (const dependency of [false, true]) {
+  test(dependency ? "a hosted retry cannot discard another traveler's rejected dependency" :
+    "standing travel waits for both travelers' separate conditions", async (t) => {
+    const campaign = kit();
+    campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+      releases: [{ topologyId: "dique", sceneId: "yard" }] };
+    if (dependency) {
+      const feature = campaign.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!;
+      feature.states.push("ready");
+      feature.transitions = [
+        { id: "prime", from: "unlit", to: "ready", action: "Preparar el farol" },
+        { id: "light", from: "ready", to: "lit", action: "Encender el farol" },
+      ];
+    }
+    const letter = "Con la carta en mano, cruzamos.";
+    const lantern = dependency ? "Enciendo el farol. Con la carta en mano, cruzamos." : "Con el farol encendido, cruzamos.";
+    const table = hostedBeats(t, ({ inputs }) => ({
+      intents: inputs.flatMap(({ seat, text }): TurnPlanIntent[] => {
+        const of = { actor: seat, span: text };
+        if (text === letter) return [{ ...of, id: "letter-trip", kind: "travel", routeId: "walk",
+          departureCondition: [{ kind: "item_received", clueId: "latch" }] }];
+        if (text === lantern) return [
+          ...(dependency ? [{ ...of, span: "Enciendo el farol.", id: "light", kind: "interact" as const,
+            featureId: "lantern", transitionId: "light" }] : []),
+          { ...of, id: "lantern-trip", kind: "travel", routeId: "walk",
+            ...(dependency ? { span: letter, departureCondition: [{ kind: "item_received", clueId: "latch" }], dependsOn: ["light"] }
+              : { departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit" }] }) },
+        ];
+        if (text === "Pasame la carta.") return [{ ...of, id: "transfer", kind: "handoff", clueId: "latch", fromId: "herbalist", targetId: seat }];
+        if (text === "Cruzamos.") return [{ ...of, id: "retry", kind: "travel", routeId: "walk" }];
+        if (text === "Preparo el farol.") return [{ ...of, id: "prime", kind: "interact", featureId: "lantern", transitionId: "prime" }];
+        return [{ ...of, id: "light-now", kind: "interact", featureId: "lantern", transitionId: "light" }];
+      }).sort((a, b) => Number(a.kind === "travel") - Number(b.kind === "travel")),
+    }), 2, 30_000, undefined, campaign);
+    const ana = table.join("Ana");
+    const bea = table.join("Bea");
+    table.submit(ana, letter, "letter");
+    table.submit(bea, lantern, "lantern");
+    await table.until(({ turn }) => turn === 2);
+    table.submit(ana, "Pasame la carta.", "transfer");
+    if (dependency) table.submit(bea, "Cruzamos.", "retry");
+    else table.ready(bea, "pass");
+    await table.until(({ turn, phase }) => turn >= 3 && phase === "waiting");
+    assert.equal(table.state().sceneId, "yard");
+    const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+    try {
+      assert.ok(canon.read().some(({ type }) => type === "clue_handed_off"));
+      assert.equal(canon.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "unlit");
+    } finally {
+      canon.close();
+    }
+    if (dependency) {
+      table.ready(ana, "pass-prime");
+      table.submit(bea, "Preparo el farol.", "prime");
+      await table.until(({ turn, phase }) => turn >= 4 && phase === "waiting");
+      assert.equal(table.state().sceneId, "yard");
+    }
+    table.ready(ana, "pass-light");
+    table.submit(bea, "Enciendo el farol.", "light");
+    await table.until(({ sceneId }) => sceneId === "inside");
+  });
+}
+
+test("a rejected explicit travel dependency blocks an unconditional companion", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol.", featureId: "lantern", transitionId: "missing" },
+    { id: "wait", kind: "travel", actor: "ana", span: "Después de encenderlo, cruzamos.", routeId: "walk", dependsOn: ["light"] },
+    { id: "follow", kind: "travel", actor: "bea", span: "Cruzamos.", routeId: "walk" },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "light")?.status, "rejected");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "follow")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
 test("a delivered handoff does not start a departure round while a stay veto remains", async (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [

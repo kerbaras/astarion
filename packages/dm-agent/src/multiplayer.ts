@@ -29,7 +29,7 @@ import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcom
 import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
-import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
+import type { DeparturePlan, HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 import { terminalRewardCommands } from "./terminal-reward.js";
 import type { TerminalReward } from "./terminal-reward.js";
 
@@ -1583,12 +1583,13 @@ export class MultiplayerGame {
     };
   }
 
-  #readyConditionalDeparture(events = this.#store.read(), state = replay(events), automatic = false, afterSeq = 0) {
-    if (this.#runtimeVersion !== 2 || state.sessions.get(this.id)?.combat) return undefined;
+  #pendingDeparturePlans(events: readonly CanonEvent[], state: Projection): DeparturePlan[] {
+    if (this.#runtimeVersion !== 2 || state.sessions.get(this.id)?.combat) return [];
     const entered = state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0;
     const boundary = events.filter((event) => event.sessionId === this.id
       && (event.type === "combat_started" || event.type === "combat_ended")).at(-1)?.seq ?? 0;
     const journals = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn < ? ORDER BY turn DESC");
+    const plans: DeparturePlan[] = [];
     for (const row of journals.iterate(this.#turn)) {
       const previous = JSON.parse(String(row.journal)) as Journal;
       if (previous.startSeq < Math.max(entered, boundary)) break;
@@ -1596,15 +1597,20 @@ export class MultiplayerGame {
       if (!plan || previous.plannerFallback) continue;
       if (plan.intents.some(({ kind }) => kind === "stay")
         || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) break;
-      let departures = completedConditionalDepartures(state, events, this.id, plan, previous.planResults ?? [], afterSeq);
-      if (automatic && departures.length) {
-        const { heldDepartures, stayVetoes } = this.#departureContext(state);
-        departures = departures.filter(({ routeId }) => !heldDepartures.some((held) => held.routeId === routeId && held.vetoIds?.length)
-          && !stayVetoes.some(({ agreedRouteIds }) => !routeId || !agreedRouteIds.includes(routeId)));
-      }
-      if (departures.length) return { departures, inputs: plan.inputs };
-      if (plan.intents.some(({ kind }) => kind === "travel")) break;
+      if (!plan.clarification && previous.planResults) plans.push({ plan, results: previous.planResults });
     }
+    return plans.reverse();
+  }
+
+  #readyConditionalDeparture(events = this.#store.read(), state = replay(events), automatic = false, afterSeq = 0,
+    plans = this.#pendingDeparturePlans(events, state)) {
+    let departures = completedConditionalDepartures(state, events, this.id, plans, afterSeq);
+    if (automatic && departures.length) {
+      const { heldDepartures, stayVetoes } = this.#departureContext(state);
+      departures = departures.filter(({ routeId }) => !heldDepartures.some((held) => held.routeId === routeId && held.vetoIds?.length)
+        && !stayVetoes.some(({ agreedRouteIds }) => !routeId || !agreedRouteIds.includes(routeId)));
+    }
+    if (departures.length) return { departures, inputs: plans.flatMap(({ plan }) => plan.inputs) };
   }
 
   /**
@@ -1621,7 +1627,10 @@ export class MultiplayerGame {
           const roll = replay(this.#store.read()).rolls.get(rollId);
           if (roll?.status === "pending") record({ type: "cancel_roll", rollId }, this.#context);
         }
-        const standing = this.#readyConditionalDeparture();
+        const events = this.#store.read();
+        const state = replay(events);
+        const pendingDepartures = this.#pendingDeparturePlans(events, state);
+        const standing = this.#readyConditionalDeparture(events, state, false, 0, pendingDepartures);
         if (standing && !plan.intents.some(({ kind }) => kind === "stay")) {
           const carry = standing.departures.filter(({ actor }) => !plan.inputs.some(({ seat }) => seat === actor));
           if (carry.length) {
@@ -1639,6 +1648,7 @@ export class MultiplayerGame {
           heldDeclarations: this.#heldDeclarations,
           waitForHeldConfirmation: true,
           confirmHeld: this.#heldConfirmation(journal, plan.inputs),
+          pendingDepartures,
           ...(resumedRoll && { resumedRoll }),
         });
         if (this.host.terminalReward) {
