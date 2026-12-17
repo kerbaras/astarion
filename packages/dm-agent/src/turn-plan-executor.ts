@@ -2363,29 +2363,34 @@ export async function narrateTurnOutcome(
     clarification: [publicText(name ? `${name}, ${clarification.question}` : clarification.question), ...numberedReadings].join(" "),
     clarificationReadings: numberedReadings.map((reading) => reading.slice(reading.indexOf(") ") + 2)),
   };
-  const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer, unansweredQuery }) => {
+  const answeredIntents = new Set<string>();
+  const privateQueries = execution.results.flatMap(({ intentId, kind, actor, status, queryAnswer, unansweredQuery }) => {
     if (kind !== "query") return [];
     const text = queryAnswer ?? (unansweredQuery && execution.plan.dispositions
       ? "No encontré una respuesta para esa consulta. ¿Podés hacerla más específica?" : undefined);
-    return text ? [{ seat: actor, text: knowledge.visibleText(text) }] : [];
+    const visible = text && knowledge.visibleText(text);
+    if (!visible) return [];
+    if (status === "applied" && queryAnswer && !unansweredQuery) answeredIntents.add(intentId);
+    return [{ seat: actor, text: visible }];
   });
+  const clarificationReplies = execution.plan.messageReplies?.filter(({ clarification, status }) => clarification && status === "intent");
+  const resolvedClarifications = () => (clarificationReplies ?? [])
+    .filter(({ intentIds }) => intentIds?.some((id) => answeredIntents.has(id))).map(({ id }) => id);
   if (privateQueries.length && !execution.plan.dispositions?.length && !execution.plan.replyAnswers?.length
     && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
-    return { ...plain, ...followUp, privateQueries };
+    const answeredReplyIds = resolvedClarifications();
+    return { ...plain, ...followUp, privateQueries, ...(answeredReplyIds.length && { answeredReplyIds }) };
   }
   const privatePayoffs: PrivatePayoff[] = [];
   const combatGuidance: NonNullable<Narration["combatGuidance"]> = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs, combatGuidance });
   const refs = new Set(outcome.beats.map(({ ref }) => ref));
-  const answeredReplyIds = (execution.plan.replyAnswers ?? []).filter(({ id }) => refs.has(replyAnswerRef(id))).map(({ id }) => id);
-  const clarificationReplies = execution.plan.messageReplies?.filter(({ clarification, status }) => clarification && status === "intent");
   if (clarificationReplies?.length) {
     const events = new Map(params.events.map((event) => [event.seq, event]));
     const results = new Map(execution.results.map((result) => [result.intentId, result]));
     const intents = new Map(execution.plan.intents.map((intent) => [intent.id, intent]));
-    for (const { id, intentIds } of clarificationReplies) {
-      const resolved = intentIds?.some((intentId) => {
+    const published = (intentId: string) => {
         const result = results.get(intentId);
         if (result?.status !== "applied" || result.heldIntent || result.deferredAttack || result.unansweredQuery) return false;
         const status = intents.get(intentId)?.questionOutcome?.status;
@@ -2399,12 +2404,18 @@ export async function narrateTurnOutcome(
           beat.ref === `r:${intentId}` || seqs.some((seq) => beat.ref === `e${seq}` || beat.ref.startsWith(`e${seq}.`))
         ) && beat.kind !== "rejected" && beat.kind !== "pending" && !beat.unansweredBy
           && beat.questionOutcome?.status !== "unknown" && beat.questionOutcome?.status !== "partially_answered");
-      });
-      if (resolved) answeredReplyIds.push(id);
+    };
+    for (const intentId of new Set(clarificationReplies.flatMap(({ intentIds }) => intentIds ?? []))) {
+      if (!answeredIntents.has(intentId) && published(intentId)) answeredIntents.add(intentId);
     }
   }
+  const answeredReplyIds = [
+    ...(execution.plan.replyAnswers ?? []).filter(({ id }) => refs.has(replyAnswerRef(id))).map(({ id }) => id),
+    ...resolvedClarifications(),
+  ];
   if (combatGuidance.length && !outcome.beats.length && !outcome.invitation) {
-    return { ...plain, ...followUp, combatGuidance, ...(privateQueries.length && { privateQueries }) };
+    return { ...plain, ...followUp, combatGuidance, ...(privateQueries.length && { privateQueries }),
+      ...(answeredReplyIds.length && { answeredReplyIds }) };
   }
   const disclosed = outcome.beats.flatMap(({ fact, frame, quote, disclosures }) => [fact, frame ?? "", quote ?? "", ...disclosures ?? []]);
   const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>

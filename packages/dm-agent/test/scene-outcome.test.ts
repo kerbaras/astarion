@@ -3361,6 +3361,30 @@ test("a partial answer to a numbered clarification does not create a debt for th
   assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [original]);
 });
 
+test("a private rules answer pays the original clarified question", async (t) => {
+  const original = "¿Qué tiro?";
+  const query = { id: "dice", kind: "query", actor: "hero_1", span: original, question: "¿Qué dado tiro?" };
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].text === original) return { intents: [], clarification: {
+      seat: "hero_1", question: "¿Qué querés consultar?",
+      options: [{ label: "El dado", intent: query }, { label: "La vida",
+        intent: { ...query, id: "hp", question: "¿Cuántos puntos de golpe tengo?" } }],
+    } };
+    return { intents: inputs[0].text === "1" ? [query] : [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  for (const [i, line] of [original, "1", "Gracias."].entries()) {
+    table.submit(ana, line, `ana-${i}`);
+    table.ready(bea, `bea-${i}`);
+    await table.until(({ turn }) => turn === i + 2);
+  }
+  assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 2 && text.includes("tirás un d20")));
+  assert.ok(!table.player(bea).narration.some(({ text }) => text.includes("tirás un d20")));
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [original]);
+  assert.deepEqual(table.seen[2].owedReplies ?? [], []);
+});
+
 test("a structured partial answer leaves the original clause owed", async (t) => {
   const question = "¿Qué abre el pestillo y quién lo puso?";
   const unresolved = "El pestillo no indica quién lo colocó.";
