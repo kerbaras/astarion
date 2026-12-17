@@ -30,6 +30,8 @@ import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { executeTurnPlan, handoffDepartures, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
+import { terminalRewardCommands } from "./terminal-reward.js";
+import type { TerminalReward } from "./terminal-reward.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
 const starters: Record<JobId, Starter> = {
@@ -168,7 +170,8 @@ export class MultiplayerGame {
   constructor(
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
-    private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean; seatRevocations?: SeatRevocations } = {},
+    private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
+      seatRevocations?: SeatRevocations; terminalReward?: TerminalReward } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -1612,6 +1615,11 @@ export class MultiplayerGame {
           confirmHeld: this.#heldConfirmation(journal, plan.inputs),
           ...(resumedRoll && { resumedRoll }),
         });
+        if (this.host.terminalReward) {
+          const events = this.#store.read();
+          const commands = terminalRewardCommands(this.host.terminalReward, replay(events), this.id, events, journal.startSeq);
+          for (const command of commands) execution.committedSeqs.push(record(command, this.#context).seq);
+        }
         journal.planResults = execution.results;
         if (execution.heldDeclarations) this.#heldDeclarations = execution.heldDeclarations;
       });

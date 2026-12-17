@@ -13,6 +13,7 @@ import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
 import { openSeatRevocations } from "./seat-revocations.js";
+import type { TerminalReward } from "./terminal-reward.js";
 
 const help = `Astarion multiplayer playtest
 
@@ -138,7 +139,8 @@ function lockDataDir(dataDir: string) {
   }
 }
 
-type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean };
+type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
+  terminalReward?: TerminalReward };
 
 export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;

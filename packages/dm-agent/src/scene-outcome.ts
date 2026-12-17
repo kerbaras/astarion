@@ -18,6 +18,7 @@ import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { attackCallout, projectCharacterSheets, routeNeed, spotlightSeats, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
+import { terminalRewardText } from "./terminal-reward.js";
 
 type Npc = { name: string; archetype: string; voice: string };
 type CommittedAttack = { seq: number; attacker: string; target: string; hit: boolean; damage: number };
@@ -187,6 +188,10 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
   const clueFact = (id: string) => world?.clues.get(id)?.definition.fact;
   const beat = eventBeat;
   switch (event.type) {
+    case "quest_set": {
+      const text = terminalRewardText(event);
+      return text ? beat(text, { confirmedResult: text }) : undefined;
+    }
     case "npc_utterance": {
       const npc = world?.npcs.get(event.payload.npcId);
       if (!npc) return undefined;
@@ -1717,7 +1722,8 @@ export function buildSceneOutcome(params: {
       }
     }
   }
-  for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? []]) {
+  const rewards = execution.committedSeqs.filter((seq) => bySeq.get(seq)?.type === "quest_set");
+  for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? [], ...rewards]) {
     const event = bySeq.get(seq);
     if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs, events));
     told.add(seq);

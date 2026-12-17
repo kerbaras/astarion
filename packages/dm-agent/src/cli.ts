@@ -18,6 +18,7 @@ import type { RequestInterceptor } from "./providers.js";
 import { serve } from "./serve.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
+import { terminalRewardConfig } from "./terminal-reward.js";
 
 const defaultBrain = { provider: "openai", name: "gpt-6.2-sol", effort: "medium" };
 const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "medium" };
@@ -258,11 +259,13 @@ async function main() {
     if (spend) console.log(`Límite de gasto del director: USD ${spend.budget.capUsd}.`);
     const password = process.env.ASTARION_GAME_PASSWORD;
     const defaultRuntime: 1 | 2 = values.runtime === "1" ? 1 : 2;
+    const terminalReward = process.env.ASTARION_TERMINAL_REWARD;
     await serve(model, hostedLog!, dataDir!, port, seed, timeout * 1000, manualRolls,
       action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind, seats, resumeGame } : undefined,
       defaultRuntime, kitCampaign, {
         pauseReason: spend && (() => spend.exhausted() ? spendCapNotice : undefined), checkpointsDir: values["checkpoints-dir"],
         strictNarration: action === "host",
+        terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
       });
     return;
   }

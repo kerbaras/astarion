@@ -24,6 +24,7 @@ import { loadDemoKitCampaign } from "../src/text-session.js";
 import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, publicCombatLabel, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import { terminalRewardCommands } from "../src/terminal-reward.js";
 
 for (const reasons of [undefined, {}, { grounding: "Un resultado inventado.", extra: "Comentario extra." }]) {
   test(`a hard score blocks with incomplete or extra reasons: ${JSON.stringify(reasons)}`, async () => {
@@ -4910,6 +4911,40 @@ test("an explicit departure with the letter in hand follows its narrative handof
   const handoff = events.find((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff);
   const arrival = events.find(({ type }) => type === "scene_traveled");
   assert.ok(handoff && arrival && handoff.seq < arrival.seq);
+});
+
+test("a terminal reward consumes the narrative proof once and credits the presenter the remainder", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  const topology = campaign.kit.topologies[0];
+  topology.scenes.find(({ id }) => id === "inside")!.terminal = true;
+  topology.scenes = topology.scenes.filter(({ id }) => id !== "end");
+  topology.routes = topology.routes.filter(({ id }) => id !== "finish");
+  topology.routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  campaign.kit.objectives[0].routeIds.push("walk");
+  const { store, ctx } = setup(t, campaign);
+  const ask: TurnPlanIntent = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist", dialogueKind: "known",
+    answerId: "constancia", span: "¿Podés bajar ahora y darnos la carta?" };
+  play(store, ctx, 1, [ask]);
+  play(store, ctx, 2, [ask]);
+  const { execution } = play(store, ctx, 3, [
+    { id: "go", actor: "ana", kind: "travel", routeId: "walk", span: "Vamos a la Sala de cadenas." },
+  ]);
+  const config = { fromSceneId: "yard", sceneId: "inside", npcId: "guard", recipientTitle: "el centinela", presenterId: "bea", amount: 25 };
+  const reward = () => terminalRewardCommands(config, store.project(), ctx.sessionId, store.read(), execution.plan.sequence);
+  const commands = reward();
+  assert.equal(commands.length, 4);
+  execution.committedSeqs.push(...commands.map((command) => store.record(command, ctx).seq));
+  assert.deepEqual(reward(), []);
+  assert.deepEqual([...store.project().party].map(([id, player]) => [id, player.inventory.get("coins")]),
+    [["ana", 8], ["bea", 9], ["cai", 8]]);
+  const outcome = buildSceneOutcome({ events: store.read(), state: store.project(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const rendered = renderSceneOutcome(outcome);
+  assert.match(rendered, /Bea le entrega la nota firmada al centinela.*25 po: 8 po para cada integrante y 1 po más para Bea/u);
+  assert.equal(rendered.match(/25 po/gu)?.length, 1);
 });
 
 for (const { openRoute, obstacle } of [
