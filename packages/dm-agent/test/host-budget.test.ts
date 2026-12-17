@@ -115,4 +115,5 @@ test("voice transcription is charged to the host cap by its reported usage", asy
   t.after(tight.close);
   await assert.rejects(openaiTranscriber("key", tight.budget)(clip, []), { kind: "spend_cap" });
   assert.equal(requests.length, 1, "a clip whose reservation would pass the cap never reaches OpenAI");
+  assert.equal(tight.exhausted(), false, "a refused clip does not pause the table for the director");
 });

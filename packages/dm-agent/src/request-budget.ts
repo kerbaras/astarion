@@ -98,7 +98,8 @@ export class EvalBudget {
   /** Meters a call outside the Responses API: reserves `reservedUsd` under the cap, then settles to what `send` says it cost. */
   async meter<T>(role: ModelRole, model: string, reservedUsd: number, send: () => Promise<{ value: T; usd: number }>) {
     this.check();
-    const call = this.#reserve(role, model, reservedUsd);
+    // A refused clip leaves the table open: only the director's own requests exhaust a host cap.
+    const call = this.#reserve(role, model, reservedUsd, false);
     this.#inFlight++;
     try {
       const { value, usd } = await send();
@@ -109,8 +110,8 @@ export class EvalBudget {
     }
   }
 
-  #reserve(role: ModelRole, model: string, reservedUsd: number) {
-    if (this.ledger ? !this.ledger.reserve(reservedUsd, role, this.#inFlight > 0) : this.#committed + reservedUsd >= this.capUsd) {
+  #reserve(role: ModelRole, model: string, reservedUsd: number, exhausts = true) {
+    if (this.ledger ? !this.ledger.reserve(reservedUsd, role, this.#inFlight > 0 || !exhausts) : this.#committed + reservedUsd >= this.capUsd) {
       const message = `Stopped before ${role} (${model}); next reservation $ ${reservedUsd.toFixed(6)} would reach the cap`;
       if (this.ledger) throw new EvalStop("spend_cap", message);
       this.#halt("spend_cap", message);
