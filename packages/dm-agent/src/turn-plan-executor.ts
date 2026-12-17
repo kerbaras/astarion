@@ -996,7 +996,7 @@ const supportDescriptions = {
   watch: "se queda de vigía y vigila los alrededores",
   listen: "se queda escuchando con atención",
   assist: "presta apoyo a la maniobra",
-  position: "sigue en el mismo sitio",
+  position: "se queda donde está",
 };
 
 function partyDeparture(
@@ -1134,7 +1134,12 @@ function adjudicateIntent(
       }
       const ally = intent.targetId && intent.targetId !== actor.id ? sheets.get(intent.targetId) : undefined;
       const feature = intent.featureId ? scene.features.get(intent.featureId) : undefined;
-      const posture = positioning ? supportDescriptions.position
+      const positionOf = (hero: CharacterSheet) => ZONE_ORDER[scene.positions.get(hero.id) ?? hero.zone];
+      const distance = ally && Math.abs(positionOf(actor) - positionOf(ally));
+      const alongside = ally && positioning && presentHeroes(state, sessionId).includes(ally.id)
+        && (distance === 0 || (distance === 1
+          && shareEngagedFoe(state.sceneWorld?.actions.get(sessionId)?.engagements, actor.id, ally.id)));
+      const posture = positioning ? alongside ? `se queda junto a ${ally.name}` : supportDescriptions.position
         : support === "cover" && ally ? `se queda cubriendo a ${ally.name}`
         : support === "guard" && ally ? `se queda de guardia junto a ${ally.name}`
         : support === "guard" && feature ? `se queda de guardia junto a ${feature.name}`
@@ -1619,7 +1624,8 @@ function adjudicateIntent(
         const ally = intent.targetId && sheets.get(intent.targetId);
         if (!scene || (intent.targetId && (!ally || ally.id === intent.actor
           || session?.leftBehind?.has(ally.id) || session?.escapePositions?.has(ally.id)))) {
-          return { result: reject(intent, "invalid_target", "No hay un aliado presente a quien llamar.", state, sessionId) };
+          const obstacle = ally && ally.id !== intent.actor ? `${ally.name} no está en este lugar para oír el llamado` : undefined;
+          return { result: reject(intent, "invalid_target", "No hay un aliado presente a quien llamar.", state, sessionId, obstacle) };
         }
         return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
           eventSeqs: [], spentAction: false } };
@@ -2307,6 +2313,14 @@ function adjudicateAct(
       return { result: reject(intent, "invalid_target", error.message, read(), sessionId, error.message) };
     }
     const message = error instanceof Error ? error.message : String(error);
+    if (intent.kind === "improvise" && targetId && message === "Feature is out of range") {
+      const scene = projectScene(current, sessionId);
+      const feature = scene?.features.get(targetId);
+      if (scene && feature?.zone !== undefined && !hiddenFeature(feature)) {
+        const obstacle = featureReachLine(scene, hero, feature);
+        return { result: reject(intent, "out_of_range", message, current, sessionId, obstacle) };
+      }
+    }
     return { result: reject(intent, classifyError(message), message, read(), sessionId) };
   }
 }
