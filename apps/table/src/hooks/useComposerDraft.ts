@@ -29,8 +29,10 @@ export function useComposerDraft(key: string | undefined) {
     text: draft.text,
     unsaved: Boolean(draft.text) && !draft.saved,
     setText,
+    /** Clears the draft unless the player kept typing after sending `sent`. */
     clearSent: (sent: string) => {
-      if (current.current.text === sent) setText("", sent);
+      const text = current.current.text;
+      if (text.trim() === sent.trim()) setText("", text);
     },
   };
 }

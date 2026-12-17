@@ -4,7 +4,7 @@ import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protoco
 import type { SourceListener, TableSource } from "./source";
 
 type PlayerState = ReturnType<MultiplayerGame["playerState"]>;
-export type HostedState = Omit<PlayerState, "canAct" | "canAside" | "freeFlow" | "paused"> & Partial<Pick<PlayerState, "canAct" | "canAside" | "freeFlow" | "paused">> & { pauseReason?: string };
+export type HostedState = Omit<PlayerState, "canAct" | "canAside" | "freeFlow" | "paused"> & Partial<Pick<PlayerState, "canAct" | "canAside" | "freeFlow" | "paused">> & { pauseReason?: string; speech?: boolean };
 type Message = Parameters<MultiplayerGame["message"]>[1];
 type Reply = ReturnType<MultiplayerGame["message"]>;
 export type HostedSeat = ReturnType<MultiplayerGame["recover"]>;
@@ -53,24 +53,25 @@ export class HostedApi {
     this.path = `/games/${gameId}`;
   }
 
-  private fetch(path: string, body?: object, token?: string, signal?: AbortSignal, timeout = 10_000) {
+  private fetch(path: string, body?: object | Blob, token?: string, signal?: AbortSignal, timeout = 10_000) {
+    const audio = body instanceof Blob;
     return this.fetcher(this.path + path, {
       method: body ? "POST" : "GET",
       headers: {
         "X-Astarion-Password": this.password,
         "ngrok-skip-browser-warning": "1",
         ...(token && { Authorization: `Bearer ${token}` }),
-        ...(body && { "Content-Type": "application/json" }),
+        ...(body && { "Content-Type": audio ? body.type : "application/json" }),
       },
-      body: body && JSON.stringify(body),
+      body: audio ? body : body && JSON.stringify(body),
       redirect: "error",
       cache: "no-store",
       signal: AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]),
     });
   }
 
-  private async request<T>(path: string, body?: object, token?: string, signal?: AbortSignal): Promise<T> {
-    const response = await this.fetch(path, body, token, signal);
+  private async request<T>(path: string, body?: object | Blob, token?: string, signal?: AbortSignal, timeout?: number): Promise<T> {
+    const response = await this.fetch(path, body, token, signal, timeout);
     const data = await response.json();
     if (!response.ok) throw new HostedError(response.status, data.error ?? "No se pudo conectar con la mesa.", data.code);
     return data as T;
@@ -89,6 +90,9 @@ export class HostedApi {
   retry(token: string, turn: number) { return this.request("/retry", { turn }, token); }
   message(token: string, message: Message, signal?: AbortSignal): Promise<Reply> {
     return this.request<Reply>("/messages", message, token, signal);
+  }
+  async transcribe(token: string, audio: Blob, signal?: AbortSignal) {
+    return (await this.request<{ text: string }>("/transcribe", audio, token, signal, 40_000)).text;
   }
   state(token: string, { cursor, rollCursor, actionCursor }: Cursor, signal?: AbortSignal) {
     return this.request<HostedState>(`?after=${cursor}&afterRoll=${rollCursor}&afterAction=${actionCursor}`, undefined, token, signal);
@@ -167,6 +171,7 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
         pauseReason: state.pauseReason,
         canAct: state.canAct ?? (phase === "waiting" && !ready && state.eligible.includes(playerId)),
         canAside: state.canAside,
+        speech: state.speech,
         freeFlow: state.freeFlow,
         combat: turnOrder ? {
           actorId: turnOrder.current?.id ?? null,
@@ -263,6 +268,18 @@ export class HostedSource implements TableSource {
     try { await this.api.retry(this.seat.token, turn); }
     catch (cause) {
       throw new Error(cause instanceof HostedError ? rejection(cause).error : "No se pudo retomar el turno.");
+    }
+  }
+
+  async transcribe(audio: Blob) {
+    try {
+      return await this.api.transcribe(this.seat.token, audio, this.#active?.signal);
+    } catch (cause) {
+      if (!(cause instanceof HostedError)) throw new Error("No llegó tu voz a la mesa. Revisá la conexión y probá de nuevo.");
+      if (cause.code === "invalid_seat") this.onInvalidSeat?.();
+      throw new Error(cause.code ? rejection(cause).error
+        : [400, 409, 413, 502].includes(cause.status) ? cause.message
+          : "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
     }
   }
 

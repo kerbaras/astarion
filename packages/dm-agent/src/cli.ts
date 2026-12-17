@@ -16,6 +16,7 @@ import { tokenRates } from "./pricing.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openaiResponses, openrouter } from "./providers.js";
 import type { RequestInterceptor } from "./providers.js";
 import { serve } from "./serve.js";
+import { openaiTranscriber } from "./speech.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 import { terminalRewardConfig } from "./terminal-reward.js";
@@ -264,6 +265,7 @@ async function main() {
       defaultRuntime, kitCampaign, {
         pauseReason: spend && (() => spend.exhausted() ? spendCapNotice : undefined), checkpointsDir: values["checkpoints-dir"],
         strictNarration: action === "host",
+        transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY, spend?.budget) : undefined,
         terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
       });
     return;

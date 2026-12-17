@@ -8,6 +8,18 @@ const standardRates = new Map<string, readonly [number, number, number]>([
   ["Gemini/gemini-3.1-flash-lite", [0.25, 0.025, 1.5]],
 ]);
 
+// USD per million audio input, text (prompt) input, and output tokens: OpenAI speech-to-text pricing.
+const transcriptionRates = new Map<string, readonly [number, number, number]>([
+  ["gpt-4o-transcribe", [6, 2.5, 10]],
+]);
+
+export function transcriptionCost(model: string, audioTokens: number, textTokens: number, outputTokens: number) {
+  const rates = transcriptionRates.get(model);
+  if (!rates) throw new Error(`No standard rate for ${model}`);
+  const [audioRate, textRate, outputRate] = rates;
+  return (audioTokens * audioRate + textTokens * textRate + outputTokens * outputRate) / 1_000_000;
+}
+
 export function tokenRates(provider: string, model: string, serviceTier?: string | number) {
   const alias = model.replace(/-\d{4}-\d{2}-\d{2}$/u, "");
   const rates = standardRates.get(`${provider}/${alias}`);

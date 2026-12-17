@@ -20,11 +20,18 @@ type Props = {
 };
 
 const MAX_HEIGHT_PX = 120;
+const MAX_TEXT = 1000;
 
 export function Composer({ name, text, onText, voice, closed, focusToken, onFocus, onSend, query, prompt, reportFailure = true }: Props) {
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [tooLong, setTooLong] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const latest = useRef(text);
+
+  useLayoutEffect(() => {
+    latest.current = text;
+  }, [text]);
 
   useLayoutEffect(() => {
     const element = field.current!;
@@ -39,10 +46,11 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
     element.setSelectionRange(element.value.length, element.value.length);
   }, [focusToken]);
 
-  const submit = async (event?: FormEvent) => {
+  const submit = async (event?: FormEvent, action = text.trim()) => {
     event?.preventDefault();
-    const action = text.trim();
     if (!action || sending || closed) return;
+    setTooLong(action.length > MAX_TEXT);
+    if (action.length > MAX_TEXT) return;
     setSending(true);
     setFailed(false);
     try {
@@ -54,16 +62,27 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
     }
   };
 
+  // A transcribed clip joins whatever is typed by the time it returns and goes out exactly like a typed message.
+  const releaseMic = async () => {
+    const heard = await voice.release();
+    if (!heard) return;
+    const spoken = [latest.current.trim(), heard].filter(Boolean).join(" ");
+    onText(spoken);
+    await submit(undefined, spoken);
+  };
+  const cancelMic = () => void voice.release(true);
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) void submit(event);
   };
 
-  const notice = voice.error ?? (failed ? "No se pudo enviar. Revisá la conexión y probá de nuevo." : null);
+  const notice = voice.error ?? (tooLong ? `Tu mensaje supera los ${MAX_TEXT} caracteres: recortalo y envialo.`
+    : failed ? "No se pudo enviar. Revisá la conexión y probá de nuevo." : null);
 
   return (
     <form className="composer" onSubmit={submit}>
       {notice && (
-        <p className="composer-notice" role="alert" onClick={() => (voice.error ? voice.clearError() : setFailed(false))}>
+        <p className="composer-notice" role="alert" onClick={() => (voice.error ? voice.clearError() : (setFailed(false), setTooLong(false)))}>
           {notice}
         </p>
       )}
@@ -71,22 +90,22 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
         {voice.available && (
           <button
             type="button"
-            className={`mic${voice.talking ? " on" : ""}`}
-            disabled={Boolean(closed)}
+            className={`mic${voice.talking ? " on" : ""}${voice.transcribing ? " busy" : ""}`}
+            disabled={Boolean(closed) || voice.transcribing || sending}
             onPointerDown={(event) => {
               event.currentTarget.setPointerCapture(event.pointerId);
               voice.press();
             }}
-            onPointerUp={voice.release}
-            onPointerCancel={voice.release}
+            onPointerUp={releaseMic}
+            onPointerCancel={cancelMic}
             onKeyDown={(event) => {
               if ((event.key === " " || event.key === "Enter") && !event.repeat) {
                 event.preventDefault();
                 voice.press();
               }
             }}
-            onKeyUp={(event) => (event.key === " " || event.key === "Enter") && voice.release()}
-            onBlur={voice.release}
+            onKeyUp={(event) => (event.key === " " || event.key === "Enter") && void releaseMic()}
+            onBlur={cancelMic}
             onContextMenu={(event) => event.preventDefault()}
             aria-pressed={voice.talking}
             aria-label="Mantené apretado para hablarle al DM"
@@ -102,9 +121,10 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
           onKeyDown={onKeyDown}
           onFocus={() => onFocus(true)}
           onBlur={() => onFocus(false)}
-          placeholder={closed ?? prompt ?? (query ? "Consultá tu ficha o las reglas…" : voice.talking ? "Te escucha el DM…" : `Contá qué hace ${name}`)}
+          placeholder={closed ?? (voice.transcribing ? "Pasando tu voz a texto…" : voice.talking ? "Te escucha el DM…" : prompt
+            ?? (query ? "Consultá tu ficha o las reglas…" : `Contá qué hace ${name}`))}
           aria-label={query ? "Tu consulta" : "Tu acción"}
-          maxLength={1000}
+          maxLength={MAX_TEXT}
           enterKeyHint="send"
           disabled={Boolean(closed)}
         />

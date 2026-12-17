@@ -14,6 +14,9 @@ import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
 import { openSeatRevocations } from "./seat-revocations.js";
+import { EvalStop } from "./request-budget.js";
+import { audioExtension, maxAudioBytes } from "./speech.js";
+import type { Transcriber } from "./speech.js";
 import type { TerminalReward } from "./terminal-reward.js";
 
 const help = `Astarion multiplayer playtest
@@ -40,6 +43,8 @@ Send {"kind":"action","turn":1,"inputId":"your-unique-id","text":"Escucho."}; us
 or roll with the pending rollId and optional answer (omit it for a table roll).
 Send {"kind":"query","turn":1,"text":"¿Cuántos PV tengo?"} for a private HTTP 200 reply
 with kind, current turn and answer. Queries work outside your turn and do not submit an action.
+POST /games/$GAME/transcribe with a held voice clip (audio/webm, ogg, mp4, mpeg or wav; up to 4 MB) and your token
+returns {"text":"..."} to send as your action; the audio is transcribed in memory and never stored.
 POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /recover with {"code":"..."}.
 Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
 Hosts can POST /games/$GAME/pause and /games/$GAME/resume with the host token to freeze and rearm a waiting round. A round already resolving cannot be paused.
@@ -76,7 +81,7 @@ const actionInput = z.strictObject({
 const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const seatInput = recoveryInput.extend({ character: joinInput.optional() });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|narration-audio))?$/;
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -111,6 +116,20 @@ async function body<S extends z.ZodType>(request: IncomingMessage, schema: S): P
   return result.data;
 }
 
+async function audioBody(request: IncomingMessage) {
+  const type = request.headers["content-type"];
+  if (!audioExtension(type)) throw new GameError(415, "Send the recording as audio/webm, ogg, mp4, mpeg or wav.");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxAudioBytes) throw new GameError(413, "La grabación es demasiado larga.");
+    chunks.push(chunk);
+  }
+  if (!size) throw new GameError(400, "La grabación está vacía.");
+  return new Blob([new Uint8Array(Buffer.concat(chunks))], { type });
+}
+
 function send(response: ServerResponse, status: number, data: unknown) {
   const plain = typeof data === "string";
   response.writeHead(status, {
@@ -141,7 +160,7 @@ function lockDataDir(dataDir: string) {
 }
 
 type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
-  terminalReward?: TerminalReward };
+  terminalReward?: TerminalReward; transcribe?: Transcriber };
 
 export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
@@ -281,8 +300,9 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           const state = host ? game.state(cursor, rollCursor, actionCursor, null)
             : game.playerState(cursor, rollCursor, actionCursor, token, Boolean(options.narrationAudio));
           const pauseReason = options.pauseReason?.();
+          const speech = Boolean(options.transcribe) && !host;
           return send(response, 200, pauseReason && state.phase !== "finished"
-            ? { ...state, pauseReason, deadline: null, canAct: false, canAside: false } : state);
+            ? { ...state, speech, pauseReason, deadline: null, canAct: false, canAside: false } : { ...state, speech });
         }
         if (route === "narration-audio" && method === "GET") {
           const cursor = Number(url.searchParams.get("cursor"));
@@ -325,6 +345,23 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           if (pauseReason && message.kind !== "query") throw new GameError(409, pauseReason);
           const result = game.message(token, message);
           return send(response, result.kind === "query" ? 200 : 202, result);
+        }
+        if (route === "transcribe" && method === "POST") {
+          if (!options.transcribe) throw new GameError(404, "Voice input is not enabled on this host.");
+          const pauseReason = options.pauseReason?.();
+          if (pauseReason) throw new GameError(409, pauseReason);
+          const names = game.speakerNames(token);
+          const audio = await audioBody(request);
+          let text: string;
+          try {
+            text = await options.transcribe(audio, names);
+          } catch (error) {
+            if (error instanceof EvalStop && error.kind === "spend_cap") {
+              throw new GameError(409, options.pauseReason?.() ?? "El límite de gasto no alcanza para transcribir ahora. Escribilo o probá en un momento.");
+            }
+            throw new GameError(502, "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
+          }
+          return send(response, 200, { text: text.trim() });
         }
         if (route === "recovery" && method === "POST") return send(response, 201, game.recoveryLink(token));
         if (route === "recover" && method === "POST") {

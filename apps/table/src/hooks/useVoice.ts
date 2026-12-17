@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { VoiceChannel } from "../sources/source";
 
+const CLIP_TYPES = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
+const MIN_CLIP_MS = 400;
+
 function micProblem(cause: unknown): string {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     return "La voz necesita una conexión segura: abrí la mesa con https:// o desde este mismo equipo.";
@@ -11,43 +14,95 @@ function micProblem(cause: unknown): string {
   return "No pudimos abrir el micrófono. Probá de nuevo.";
 }
 
-/** Hold-to-talk: only held speech reaches the DM, so table talk is never captured. */
-export function useVoice(voice: VoiceChannel | undefined) {
+type Clip = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number };
+
+/** Records one held clip in memory; nothing leaves the device until the player lets go. */
+async function startClip(): Promise<Clip> {
+  if (typeof MediaRecorder === "undefined") throw new Error("MediaRecorder unavailable");
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const mimeType = CLIP_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
+  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  const clip: Clip = { recorder, chunks: [], startedAt: performance.now() };
+  recorder.ondataavailable = (event) => event.data.size && clip.chunks.push(event.data);
+  recorder.start();
+  return clip;
+}
+
+async function stopClip({ recorder, chunks, startedAt }: Clip) {
+  const stopped = new Promise((resolve) => recorder.addEventListener("stop", resolve, { once: true }));
+  recorder.stop();
+  await stopped;
+  recorder.stream.getTracks().forEach((track) => track.stop());
+  return { audio: new Blob(chunks, { type: recorder.mimeType }), duration: performance.now() - startedAt };
+}
+
+/**
+ * Hold-to-talk: only held speech reaches the DM, so table talk is never captured. A live voice channel carries the
+ * speech itself; otherwise a source that can transcribe turns each held clip into text, returned on release.
+ */
+export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: Blob) => Promise<string>) {
   const [talking, setTalking] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [speakers, setSpeakers] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [playback, setPlayback] = useState(true);
   const [dmMuted, setDmMuted] = useState(false);
   const held = useRef(false);
   const opening = useRef<Promise<void> | null>(null);
+  const clip = useRef<Clip | null>(null);
+  const dictating = !voice && Boolean(transcribe);
 
   useEffect(() => voice?.onSpeakers(setSpeakers), [voice]);
   useEffect(() => voice?.onPlayback(setPlayback), [voice]);
   useEffect(() => voice?.setDmMuted(dmMuted), [voice, dmMuted]);
 
   const press = useCallback(() => {
-    if (!voice || held.current) return;
+    if ((!voice && !transcribe) || held.current || transcribing) return;
     held.current = true;
     setError(null);
     setTalking(true);
-    opening.current = voice.setMicrophone(true).catch((cause: unknown) => {
+    const open = voice ? voice.setMicrophone(true) : startClip().then((started) => { clip.current = started; });
+    opening.current = open.catch((cause: unknown) => {
       held.current = false;
       setTalking(false);
       setError(micProblem(cause));
     });
-  }, [voice]);
+  }, [voice, transcribe, transcribing]);
 
-  const release = useCallback(async () => {
-    if (!voice || !held.current) return;
+  /** Ends the hold; a discarded clip (canceled gesture, hidden tab) is dropped instead of transcribed. */
+  const release = useCallback(async (discard = false): Promise<string | undefined> => {
+    if (!held.current) return;
     held.current = false;
     setTalking(false);
     await opening.current;
-    await voice.setMicrophone(false).catch(() => undefined);
-  }, [voice]);
+    if (voice) {
+      await voice.setMicrophone(false).catch(() => undefined);
+      return;
+    }
+    const recorded = clip.current;
+    clip.current = null;
+    if (!recorded || !transcribe) return;
+    const { audio, duration } = await stopClip(recorded);
+    if (discard) return;
+    if (duration < MIN_CLIP_MS || !audio.size) {
+      setError("Mantené apretado el micrófono mientras hablás.");
+      return;
+    }
+    setTranscribing(true);
+    try {
+      const text = (await transcribe(audio)).trim();
+      if (!text) setError("No te escuchamos. Probá de nuevo más cerca del micrófono.");
+      return text || undefined;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
+    } finally {
+      setTranscribing(false);
+    }
+  }, [voice, transcribe]);
 
   // A backgrounded tab can miss the key or pointer release; never leave the mic open behind it.
   useEffect(() => {
-    const onHide = () => document.hidden && void release();
+    const onHide = () => document.hidden && void release(true);
     document.addEventListener("visibilitychange", onHide);
     return () => document.removeEventListener("visibilitychange", onHide);
   }, [release]);
@@ -55,8 +110,10 @@ export function useVoice(voice: VoiceChannel | undefined) {
   const unlockAudio = useCallback(() => voice?.startAudio().catch(() => undefined), [voice]);
 
   return {
-    available: Boolean(voice),
+    available: Boolean(voice) || dictating,
+    dictating,
     talking,
+    transcribing,
     speakers,
     error,
     clearError: useCallback(() => setError(null), []),

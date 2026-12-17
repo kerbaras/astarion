@@ -1,7 +1,7 @@
 import { tokenCost, tokenRates } from "./pricing.js";
 import type { RequestInterceptor } from "./providers.js";
 
-type ModelRole = "brain" | "narrator" | "player" | "judge" | "prose-gate";
+type ModelRole = "brain" | "narrator" | "player" | "judge" | "prose-gate" | "transcription";
 type Usage = { input: number; cached: number; output: number };
 type Call = { role: ModelRole; model: string; reservedUsd: number; estimatedUsd?: number; usage?: Usage };
 export type SpendLedger = {
@@ -64,15 +64,7 @@ export class EvalBudget {
       }
       // Reserve uncached UTF-8 bytes plus framing headroom, and all allowed output (including reasoning).
       const maxInput = Buffer.byteLength(body) + 8192;
-      const reservedUsd = tokenCost(rates, maxInput, maxOutput).total;
-      if (this.ledger ? !this.ledger.reserve(reservedUsd, role, this.#inFlight > 0) : this.#committed + reservedUsd >= this.capUsd) {
-        const message = `Stopped before ${role} (${model}); next reservation $ ${reservedUsd.toFixed(6)} would reach the cap`;
-        if (this.ledger) throw new EvalStop("spend_cap", message);
-        this.#halt("spend_cap", message);
-      }
-      const call: Call = { role, model, reservedUsd };
-      this.#calls.push(call);
-      this.#committed += reservedUsd;
+      const call = this.#reserve(role, model, tokenCost(rates, maxInput, maxOutput).total);
       let response;
       this.#inFlight++;
       try {
@@ -95,14 +87,45 @@ export class EvalBudget {
         this.#halt("exception", message);
       }
       call.usage = usage;
-      call.estimatedUsd = tokenCost(rates, usage.input, usage.output, usage.cached).total;
-      this.ledger?.settle(call.estimatedUsd - reservedUsd, role);
-      this.#committed += call.estimatedUsd - reservedUsd;
+      this.#settle(call, tokenCost(rates, usage.input, usage.output, usage.cached).total);
       if (usage.input > maxInput || usage.output > maxOutput) {
         this.#halt("exception", `${role} (${model}) usage exceeded the request estimate bound`);
       }
       return response;
     };
+  }
+
+  /** Meters a call outside the Responses API: reserves `reservedUsd` under the cap, then settles to what `send` says it cost. */
+  async meter<T>(role: ModelRole, model: string, reservedUsd: number, send: () => Promise<{ value: T; usd: number }>) {
+    this.check();
+    // A refused clip leaves the table open: only the director's own requests exhaust a host cap.
+    const call = this.#reserve(role, model, reservedUsd, false);
+    this.#inFlight++;
+    try {
+      const { value, usd } = await send();
+      this.#settle(call, usd);
+      return value;
+    } finally {
+      this.#inFlight--;
+    }
+  }
+
+  #reserve(role: ModelRole, model: string, reservedUsd: number, exhausts = true) {
+    if (this.ledger ? !this.ledger.reserve(reservedUsd, role, this.#inFlight > 0 || !exhausts) : this.#committed + reservedUsd >= this.capUsd) {
+      const message = `Stopped before ${role} (${model}); next reservation $ ${reservedUsd.toFixed(6)} would reach the cap`;
+      if (this.ledger) throw new EvalStop("spend_cap", message);
+      this.#halt("spend_cap", message);
+    }
+    const call: Call = { role, model, reservedUsd };
+    this.#calls.push(call);
+    this.#committed += reservedUsd;
+    return call;
+  }
+
+  #settle(call: Call, usd: number) {
+    call.estimatedUsd = usd;
+    this.ledger?.settle(usd - call.reservedUsd, call.role);
+    this.#committed += usd - call.reservedUsd;
   }
 
   report() {
