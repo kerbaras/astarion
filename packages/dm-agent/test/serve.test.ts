@@ -16,6 +16,7 @@ import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
 import type { DmModel } from "../src/index.js";
 import { createGameServer } from "../src/serve.js";
 import { maxAudioBytes } from "../src/speech.js";
+import { EvalStop } from "../src/request-budget.js";
 
 const hostToken = "test-host-token";
 const runCurl = promisify(execFile);
@@ -382,12 +383,14 @@ test("a seated player's held voice clip is transcribed in memory and only its te
   const password = "test-password-47";
   const heard: { type: string; bytes: number[]; names: readonly string[] }[] = [];
   let failing = false;
+  let capped = false;
   let pause: string | undefined;
   const { base, create, audit } = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } },
     15_000, undefined, false, undefined, 42, password, undefined, {
       pauseReason: () => pause,
       async transcribe(audio, names) {
         if (failing) throw new Error("provider down");
+        if (capped) throw new EvalStop("spend_cap", "next reservation would reach the cap");
         heard.push({ type: audio.type, bytes: [...new Uint8Array(await audio.arrayBuffer())], names });
         return "  Apoyo la oreja en la puerta del musgo.  ";
       },
@@ -426,6 +429,11 @@ test("a seated player's held voice clip is transcribed in memory and only its te
   assert.equal(failed.status, 502);
   assert.equal((await failed.json()).error, "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
   failing = false;
+  capped = true;
+  const overCap = await speak(token);
+  assert.equal(overCap.status, 409);
+  assert.match((await overCap.json()).error, /límite de gasto/);
+  capped = false;
   pause = "Mesa en pausa por gasto.";
   assert.equal((await speak(token)).status, 409);
   assert.equal(heard.length, 1);

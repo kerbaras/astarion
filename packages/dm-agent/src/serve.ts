@@ -13,6 +13,7 @@ import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
 import { openSeatRevocations } from "./seat-revocations.js";
+import { EvalStop } from "./request-budget.js";
 import { audioExtension, maxAudioBytes } from "./speech.js";
 import type { Transcriber } from "./speech.js";
 import type { TerminalReward } from "./terminal-reward.js";
@@ -339,7 +340,10 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           let text: string;
           try {
             text = await options.transcribe(audio, names);
-          } catch {
+          } catch (error) {
+            if (error instanceof EvalStop && error.kind === "spend_cap") {
+              throw new GameError(409, options.pauseReason?.() ?? "El límite de gasto no alcanza para transcribir ahora. Escribilo o probá en un momento.");
+            }
             throw new GameError(502, "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
           }
           return send(response, 200, { text: text.trim() });

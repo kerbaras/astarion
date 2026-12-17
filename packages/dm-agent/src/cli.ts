@@ -265,7 +265,7 @@ async function main() {
       defaultRuntime, kitCampaign, {
         pauseReason: spend && (() => spend.exhausted() ? spendCapNotice : undefined), checkpointsDir: values["checkpoints-dir"],
         strictNarration: action === "host",
-        transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY) : undefined,
+        transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY, spend?.budget) : undefined,
         terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
       });
     return;

@@ -1,10 +1,14 @@
+import { transcriptionCost } from "./pricing.js";
 import { ProviderRejection } from "./providers.js";
+import type { EvalBudget } from "./request-budget.js";
 
 /** Transcribes one held push-to-talk clip. Audio stays in memory and is never stored or logged. */
 export type Transcriber = (audio: Blob, names: readonly string[]) => Promise<string>;
 
 export const transcriptionModel = "gpt-4o-transcribe";
 export const maxAudioBytes = 4 * 1024 * 1024;
+/** Held against the host spend cap per clip until OpenAI reports its usage: about five minutes of speech and its transcript. */
+export const transcriptionReserveUsd = 0.05;
 
 const extensions = new Map([
   ["audio/webm", "webm"], ["audio/ogg", "ogg"], ["audio/mp4", "mp4"], ["audio/mpeg", "mp3"], ["audio/wav", "wav"],
@@ -15,8 +19,19 @@ export function audioExtension(contentType: string | undefined) {
   return extensions.get(contentType?.split(";")[0].trim().toLowerCase() ?? "");
 }
 
-export function openaiTranscriber(key: string, model = transcriptionModel): Transcriber {
-  return async (audio, names) => {
+type Usage = { input_tokens?: number; output_tokens?: number; input_token_details?: { audio_tokens?: number; text_tokens?: number } };
+
+/** What a transcription cost by its reported usage; the full reservation when OpenAI omits it. */
+function usageCost(model: string, usage: Usage | undefined) {
+  const { audio_tokens: audio, text_tokens: text = 0 } = usage?.input_token_details ?? {};
+  const output = usage?.output_tokens;
+  if (typeof audio !== "number" || typeof output !== "number") return transcriptionReserveUsd;
+  return transcriptionCost(model, audio, text, output);
+}
+
+/** OpenAI speech-to-text; with a host budget, each clip is charged against the same spend cap as the director. */
+export function openaiTranscriber(key: string, budget?: EvalBudget, model = transcriptionModel): Transcriber {
+  const transcribe = async (audio: Blob, names: readonly string[]) => {
     const extension = audioExtension(audio.type);
     if (!extension) throw new Error(`Unsupported audio type: ${audio.type}`);
     const form = new FormData();
@@ -30,7 +45,10 @@ export function openaiTranscriber(key: string, model = transcriptionModel): Tran
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new ProviderRejection(`OpenAI transcription: HTTP ${response.status}`, `HTTP ${response.status}`);
-    const { text } = await response.json() as { text?: unknown };
-    return typeof text === "string" ? text.trim() : "";
+    const { text, usage } = await response.json() as { text?: unknown; usage?: Usage };
+    return { value: typeof text === "string" ? text.trim() : "", usd: usageCost(model, usage) };
   };
+  return async (audio, names) => budget
+    ? budget.meter("transcription", model, transcriptionReserveUsd, () => transcribe(audio, names))
+    : (await transcribe(audio, names)).value;
 }

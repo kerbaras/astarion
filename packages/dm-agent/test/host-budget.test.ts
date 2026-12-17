@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openHostBudget } from "../src/host-budget.js";
+import { openaiTranscriber } from "../src/speech.js";
 
 test("host spend persists charges, unresolved reservations and the cap across restarts", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-budget-"));
@@ -86,4 +87,32 @@ test("prose gate charges are attributed separately inside the same persisted hos
   } finally {
     db.close();
   }
+});
+
+test("voice transcription is charged to the host cap by its reported usage", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-speech-budget-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    requests.push(url);
+    return Response.json({ text: " Prendo la antorcha. ", usage: {
+      input_tokens: 47, input_token_details: { audio_tokens: 47, text_tokens: 0 }, output_tokens: 18,
+    } });
+  });
+  const clip = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/webm" });
+  const host = openHostBudget(dir, 0.08)!;
+  assert.equal(await openaiTranscriber("key", host.budget)(clip, ["Vera"]), "Prendo la antorcha.");
+  host.close();
+  const db = new DatabaseSync(join(dir, ".model-spend.sqlite"), { readOnly: true });
+  try {
+    const charged = Number(db.prepare("SELECT committed_usd FROM spend_by_role WHERE role = 'transcription'").get()?.committed_usd);
+    assert.ok(Math.abs(charged - (47 * 6 + 18 * 10) / 1_000_000) < 1e-12);
+  } finally {
+    db.close();
+  }
+
+  const tight = openHostBudget(mkdtempSync(join(dir, "tight-")), 0.04)!;
+  t.after(tight.close);
+  await assert.rejects(openaiTranscriber("key", tight.budget)(clip, []), { kind: "spend_cap" });
+  assert.equal(requests.length, 1, "a clip whose reservation would pass the cap never reaches OpenAI");
 });
