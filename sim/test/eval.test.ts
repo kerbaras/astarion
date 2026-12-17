@@ -102,7 +102,7 @@ test("the default evaluation uses the hosted kit and segments review at a real s
   assert.doesNotMatch(message.text, /Bóveda de Raíces/u);
   assert.deepEqual(JSON.parse(message.text).visible.scene, {
     name: "Encrucijada", frame: table.events.find((event) => event.type === "world_generated")?.payload.topology.scenes[0].sensoryFrame,
-    clues: [], options: ["Seguir por el camino"],
+    clues: [],
   });
   const review = await reviewTable(table, models.judge, models.player, budget, 1000);
   assert.deepEqual(review.issues, []);

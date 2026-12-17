@@ -119,7 +119,7 @@ export type TableEnding = { outcome: "completed" | "defeated" | "stalled" | "clo
 
 export type TableEvent =
   | { kind: "seats"; seats: Seat[] }
-  | { kind: "scene"; name: string; frame?: string; clues?: string[]; options?: string[]; snapshot?: true }
+  | { kind: "scene"; name: string; frame?: string; clues?: string[]; snapshot?: true }
   | { kind: "turn"; turn: number; phase: "collecting" | "resolving" | "combat"; deadline?: number | null; hosted?: HostedTurn }
   | { kind: "table_note"; id: string; text: string; turn?: number }
   | { kind: "narration"; id: string; turn: number; text: string; audio?: { cursor: number; segments: number } }

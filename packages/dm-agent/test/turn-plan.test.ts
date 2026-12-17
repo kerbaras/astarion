@@ -692,6 +692,50 @@ test("a valid target clarification covers the named skill, not another declarati
   }), /ana declaró.*curacion_mayor/u);
 });
 
+test("the Brain hears the recent public table and NPC lines already told, never this turn's inputs or private lines", async (t) => {
+  const { store, ctx } = setupStore(t);
+  for (let i = 0; i < 2; i++) {
+    store.record({ type: "npc_dialogue", sceneId: "yard", npcId: "guard", recipients: ["ana", "bea"],
+      response: { kind: "offer", offerId: "proof" }, cause: { sourceId: "ana" } }, ctx);
+  }
+  const events = store.read();
+  const seq = events.at(-1)!.seq;
+  const transcript = {
+    enteredAt: seq,
+    names: new Map([["ana", "Ana"], ["bea", "Bea"]]),
+    rolls: [],
+    narration: [
+      { cursor: 1, seq, text: "Un centinela los mira desde el dique." },
+      { cursor: 2, seq, text: "Solo Bea oye un susurro.", recipients: ["bea"] },
+    ],
+    players: [
+      { afterNarration: 1, afterRoll: seq, playerId: "bea", text: "¿Nos dejás pasar?" },
+      { afterNarration: 2, afterRoll: seq, playerId: "ana", text: "Tranqui, ya te cubro." },
+      { afterNarration: 2, afterRoll: seq, playerId: "bea", text: "Dejá de ignorarme" },
+    ],
+  };
+  const heard: unknown[] = [];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      heard.push(JSON.parse((messages[0] as { text: string }).text).tableMemory);
+      return { calls: [{ id: "wait", name: "submit_turn_plan", args: { decision: "wait", intents: [] } }] };
+    },
+  };
+  const params = { runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ id: "m2", seat: "bea", text: "Dejá de ignorarme" }], mustAdvance: false };
+  await planTurn(model, { ...params, transcript });
+  await planTurn(model, params);
+  const [memory, none] = heard as [{ recentLines: unknown; alreadyTold: { npcId: string; line: string; times: number }[] }, unknown];
+  assert.deepEqual(memory.recentLines, [
+    { speaker: "DM", text: "Un centinela los mira desde el dique." },
+    { speaker: "Bea", text: "¿Nos dejás pasar?" },
+    { speaker: "Ana", text: "Tranqui, ya te cubro." },
+  ]);
+  assert.deepEqual(memory.alreadyTold.map(({ npcId, times }) => [npcId, times]), [["guard", 2]]);
+  assert.ok(memory.alreadyTold[0].line);
+  assert.equal(none, undefined);
+});
+
 test("a numbered clarification choice leaves a new question for planner repair", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -1452,7 +1496,7 @@ test("a natural 20 inspecting the Vault threshold reveals the pin without wedgin
   const state = store.project();
   assert.equal(projectScene(state, ctx.sessionId)?.features.get("baldosa_umbral")?.state, "encontrada");
   const outcome = buildSceneOutcome({ events: store.read(), state, sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.ok(outcome.beats.some(({ fact, featureResult }) => /Ahora pueden:.*pasador/u.test(fact) && !featureResult));
+  assert.ok(!outcome.beats.some(({ fact }) => /Ahora pueden|Para seguir/u.test(fact)));
   assert.ok(!outcome.beats.some(({ featureResult }) => /Calzar/u.test(featureResult?.action ?? "")));
 });
 
@@ -2293,7 +2337,7 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
       if (tools.some((tool) => tool.name === "submit_turn_plan")) {
         planCalls++;
         const userMessages = messages.filter((m): m is { role: "user"; text: string } => m.role === "user");
-        const lastUser = userMessages.at(-1)?.text ?? "";
+        const lastUser = JSON.stringify((JSON.parse(userMessages[0]?.text ?? "{}") as { inputs?: unknown }).inputs ?? []);
         if (lastUser.includes("fuerzo")) {
           return {
             text: "",
@@ -3687,29 +3731,15 @@ test("an NPC's repeated known answer confirms the canonical fact directly withou
   })();
 });
 
-test("examining the same feature does not rediscover its unchanged options", async (t) => {
-  const kit = sluiceKit();
-  const yard = kit.kit.topologies[0].scenes[0];
-  const lantern = yard.features.find(({ id }) => id === "lantern")!;
-  yard.features = [lantern, ...yard.features.filter((feature) => feature !== lantern)];
-  lantern.transitions!.push({
-    id: "dim", from: "lit", to: "unlit", action: "Apagar el farol",
-  });
-  const { store, ctx, state, play } = combatTable(t, 12, kit);
-  const inspect = () => play("ana", { kind: "move_local", targetId: "lantern" }, "Reviso el farol");
+test("examining a feature or asking what to do never lists the feature's maneuvers", async (t) => {
+  const { store, ctx, state, play } = combatTable(t, 12, sluiceKit());
   const narrator: DmModel = { generate: async () => ({ text: "not JSON" }) };
-  const narrate = (execution: PlanExecutionResult, delivered: string[] = []) => narrateTurnOutcome(narrator,
-    { events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered });
-  const first = await narrate(inspect());
-  assert.match(first.text, /Ahora pueden: Encender el farol/);
-  const repeat = await narrate(inspect(), first.motifIds);
-  assert.doesNotMatch(repeat.text, /Encender el farol/i);
-  const invited = await narrate(play("bea", { kind: "scene_question" }, "¿Qué puedo hacer?"));
-  assert.match(invited.text, /Encender el farol/i);
-  assert.doesNotMatch((await narrate(inspect(), invited.motifIds)).text, /Encender el farol/i);
-  await narrate(play("bea", { kind: "interact", featureId: "lantern", transitionId: "light" }));
-  const advanced = await narrate(inspect(), first.motifIds);
-  assert.match(advanced.text, /Ahora pueden: Apagar el farol/);
+  const narrate = (execution: PlanExecutionResult) => narrateTurnOutcome(narrator,
+    { events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const inspected = await narrate(play("ana", { kind: "move_local", targetId: "lantern" }, "Reviso el farol"));
+  assert.doesNotMatch(inspected.text, /Ahora pueden|Encender el farol/i);
+  const asked = await narrate(play("bea", { kind: "scene_question" }, "¿Qué puedo hacer?"));
+  assert.doesNotMatch(asked.text, /Encender el farol|Por ejemplo/i);
 });
 
 test("asking an NPC's name does not prevent striking the escort deal in the same beat", (t) => {
@@ -5217,4 +5247,18 @@ test("a held opening attack appears in the prompt and resolves on confirmation i
   assert.ok(strike, "Bea's declared attack resolved without her typing it again");
   const turn = events().filter((event) => event.type === "turn_started" && event.seq < strike.seq).at(-1);
   assert.deepEqual(turn?.payload, { actor: bea.playerId, round: 1 });
+});
+
+test("the planner flags table frustration without changing what it resolves", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ id: "m1", seat: "ana", text: "Ya no sé qué hacer, llevamos un rato dando vueltas." }];
+  const options = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs, mustAdvance: false };
+  const reply = (frustrated: boolean) => ({ async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { decision: "wait", intents: [], frustrated } }] };
+  } });
+  const flagged = await planTurn(reply(true), options);
+  assert.equal(flagged.frustrated, true);
+  assert.equal(flagged.decision, "wait");
+  assert.equal((await planTurn(reply(false), options)).frustrated, undefined);
 });
