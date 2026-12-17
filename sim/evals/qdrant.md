@@ -1,12 +1,12 @@
 # Qdrant memory arm vs. default context
 
-**Recommendation: keep Qdrant opt-in.** On the current baseline, retrieval reduced responsiveness in both scenes. It improved consistency in the two-seat scene but not the public-notice opening. Neither arm showed a hidden-info leak or an unsolicited hint in this round. Three plays per scene are too few to establish a general improvement.
+**Recommendation: keep Qdrant opt-in.** On the primary baseline, retrieval reduced responsiveness in both scenes. It improved consistency in the two-seat scene but not the public-notice opening. Neither arm showed a hidden-info leak or an unsolicited hint in this round. Three plays per scene are too few to establish a general improvement.
 
 Both arms in the primary comparison ran on checkout `0f079e5` (main `a20c83b` plus the arm and judged harness), with the same private external kit, fixture seeds, and three turns per play. Only context selection differed. The runtime 2 game server and Qdrant 1.16.3 ran on local loopback. Models were OpenAI direct at medium reasoning: `gpt-6.2-sol` for the brain and `gpt-6.1-terra` for narration, players, and judging.
 
 P1/P2/P3 are the means of the three judgments per play. SD is the sample SD across those play means. Scores are 1–5, higher is better. The earlier round used the same fixtures and was independently rejudged using the same updated evidence rubric. Its two-seat responsiveness improvement did not replicate after #181.
 
-## Current main with #181
+## Main with #181, before #179
 
 | Scene | Metric | Default mean ± SD | Qdrant mean ± SD | Default P1 / P2 / P3 | Qdrant P1 / P2 / P3 |
 | --- | --- | ---: | ---: | ---: | ---: |
