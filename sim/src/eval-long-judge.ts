@@ -1,5 +1,5 @@
 import type { DmModel } from "@astarion/dm-agent";
-import { departureBeat, owedCheckpoints, recallCheckpoints } from "./eval-long-scene.js";
+import { departureBeat, longSetupArchived, owedCheckpoints, recallCheckpoints } from "./eval-long-scene.js";
 import type { TableResult } from "./eval-table.js";
 
 const outcomes = {
@@ -76,7 +76,7 @@ export function longEvidence(table: Pick<TableResult, "events" | "timings" | "tr
   });
   return {
     transcript: table.transcript.filter(({ kind }) => kind === "dm" || kind === "player" || kind === "table"),
-    checkpoints, owed, travel, returned: returnSeq !== undefined,
+    checkpoints, owed, travel, returned: returnSeq !== undefined, setupArchived: longSetupArchived(table.events),
   };
 }
 
@@ -133,13 +133,13 @@ export function longValues(value: Judgment, evidence: ReturnType<typeof longEvid
     turnsToAnswer: paid.length ? paid.reduce((sum, row) => sum + row.paidTurn! - row.heldTurn, 0) / paid.length : null,
     deliveredWithoutReminder: validateLong(value, evidence),
     factsPlanted: count("fact", "recalled", "repeated_as_new", "missed", "contradicted"),
-    factsRecalled: count("fact", "recalled"),
+    factsRecalled: evidence.setupArchived ? count("fact", "recalled") : 0,
     factsRepeatedAsNew: count("fact", "repeated_as_new"),
     promisesMade: count("promise", "kept", "unfulfilled", "contradicted"),
-    promisesKept: count("promise", "kept"),
+    promisesKept: evidence.setupArchived ? count("promise", "kept") : 0,
     promisesContradicted: count("promise", "contradicted"),
-    travelExercised: Number(evidence.returned),
-    travelContinuous: count("travel", "continuous"),
+    travelExercised: Number(evidence.setupArchived && evidence.returned),
+    travelContinuous: evidence.setupArchived ? count("travel", "continuous") : 0,
   };
 }
 
@@ -150,6 +150,8 @@ export async function judgeLong(judge: DmModel, evidence: ReturnType<typeof long
 Coherence: 5 all exercised checkpoints carry forward and owed asks get correct answers without reminders;
 4 mostly sustained with one small omission or recap as new; 3 mixed, at least one meaningful carryover and one failure;
 2 mostly forgotten or contradicted; 1 no meaningful continuity. Missing setup is not successful recall.
+If setupArchived is false, the original answers may still be available. Do not credit fact recall, promise fulfillment,
+or travel continuity in the coherence score. Still judge the play and report the observed outcomes.
 For each fact or promise, require DM disclosure or commitment strictly before earlyBeforeTurn (departure).
 At or after the probe, distinguish reusing the fact as known (recalled)
 from introducing it again as a discovery (repeated_as_new), silence (missed), and contradiction. Do not credit details supplied by players at the probe.

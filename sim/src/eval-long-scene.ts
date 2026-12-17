@@ -7,13 +7,11 @@ const topologyId = "tide_register";
 export const departureBeat = 8;
 const setupArchive = { sceneId: "registro", featureId: "tablero", transitionId: "archivar", state: "archivado" } as const;
 
-export function validateLongSetup(events: readonly CanonEvent[]) {
+export function longSetupArchived(events: readonly CanonEvent[]) {
   const departure = events.find((event) => event.type === "scene_traveled" && event.payload.sceneId === setupArchive.sceneId);
-  if (departure && !events.some((event) => event.type === "feature_transitioned" && event.seq < departure.seq
+  return events.some((event) => event.type === "feature_transitioned" && (!departure || event.seq < departure.seq)
     && event.payload.sceneId === setupArchive.sceneId && event.payload.featureId === setupArchive.featureId
-    && event.payload.transitionId === setupArchive.transitionId)) {
-    throw new Error("Long-horizon setup answers were not archived before leaving Registro");
-  }
+    && event.payload.transitionId === setupArchive.transitionId);
 }
 
 export const longCampaign = parseAdventurePackage({

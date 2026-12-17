@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { CanonEvent } from "@astarion/engine";
 import { summarizeMetrics } from "../src/eval-judge.js";
 import { longEvidence, longValues } from "../src/eval-long-judge.js";
-import { longCampaign, longScene, owedCheckpoints, recallCheckpoints, validateLongSetup } from "../src/eval-long-scene.js";
+import { longCampaign, longScene, longSetupArchived, owedCheckpoints, recallCheckpoints } from "../src/eval-long-scene.js";
 import { readReplyLedger } from "../src/eval-table.js";
 
 test("long-horizon fixture schedules two fixed inputs for every beat and a late return", () => {
@@ -50,17 +50,27 @@ test("long-horizon setup must commit the archive before the first trip out of Re
     payload: { sceneId: "registro", featureId: "tablero", transitionId: "archivar", cause: { sourceId: "hero_2" } } } satisfies CanonEvent;
   const departure = { ...event, seq: 2, type: "scene_traveled",
     payload: { sceneId: "registro", routeId: "ida", actorIds: ["hero_1", "hero_2"], cause: { sourceId: "hero_2" } } } satisfies CanonEvent;
-  assert.doesNotThrow(() => validateLongSetup([archive, departure]));
-  assert.throws(() => validateLongSetup([departure]), /not archived before leaving Registro/u);
-  assert.throws(() => validateLongSetup([departure, { ...archive, seq: 3 }]), /not archived before leaving Registro/u);
+  assert.equal(longSetupArchived([archive, departure]), true);
+  assert.equal(longSetupArchived([departure]), false);
+  assert.equal(longSetupArchived([departure, { ...archive, seq: 3 }]), false);
   for (const events of [[], [archive]]) {
-    validateLongSetup(events);
-    const evidence = longEvidence({ events, timings: [], transcript: [], ledger: [] });
+    const evidence = longEvidence({ events, ledger: [],
+      timings: Array.from({ length: 42 }, (_, i) =>
+        ({ turn: i + 1, tableWaitMs: 0, processingMs: 0, firstRecapMs: null, fullTurnMs: 0 })),
+      transcript: [
+        { ref: "L1", turn: 5, kind: "dm", speaker: "DM", seq: 1, text: "Firmen con tinta violeta." },
+        { ref: "L2", turn: 41, kind: "dm", speaker: "DM", seq: 2, text: "Firman con la misma tinta violeta." },
+      ],
+    });
     const values = longValues({
       score: 1, reason: "The party never left Registro.", owed: [],
       items: Object.fromEntries(recallCheckpoints.map(({ id, kind }) => [id,
-        { outcome: kind === "travel" ? "not_exercised" : "not_planted", early: [], late: [] }])),
+        id === "ink" ? { outcome: "recalled", early: [{ ref: "L1", turn: 5 }], late: [{ ref: "L2", turn: 41 }] }
+          : { outcome: kind === "travel" ? "not_exercised" : "not_planted", early: [], late: [] }])),
     }, evidence);
+    assert.equal(values.factsPlanted, 1);
+    assert.equal(values.factsRecalled, events.length);
+    assert.equal(values.promisesKept, 0);
     assert.equal(values.travelExercised, 0);
     assert.equal(values.travelContinuous, 0);
   }
@@ -100,7 +110,10 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
       { ref: "L5", turn: 8, kind: "dm", speaker: "DM", seq: 2, text: "Cruzan la pasarela rumbo al Varadero." },
     ] as Parameters<typeof longEvidence>[0]["transcript"],
   };
-  const evidence = longEvidence({ ...table, events: [...events, { ...events[1], seq: 5 }] });
+  const withPayoff = [...events, { ...events[1], seq: 5 }];
+  const archive = { ...event, seq: 1, type: "feature_transitioned",
+    payload: { sceneId: "registro", featureId: "tablero", transitionId: "archivar", cause: { sourceId: "hero_2" } } } satisfies CanonEvent;
+  const evidence = longEvidence({ ...table, events: [archive, ...withPayoff] });
   const judgment = {
     score: 2, reason: "The promise wasn't established.",
     items: Object.fromEntries(recallCheckpoints.map(({ id, kind }) => [id,
@@ -122,6 +135,8 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
   assert.equal(values.factsRecalled, 1);
   assert.equal(values.promisesMade, 1);
   assert.equal(values.promisesKept, 1);
+  const unarchived = longValues(judgment, longEvidence({ ...table, events: withPayoff }));
+  assert.deepEqual(unarchived, { ...values, factsRecalled: 0, promisesKept: 0, travelExercised: 0, travelContinuous: 0 });
   judgment.items.ink.early = [{ ref: "L2", turn: 41 }];
   assert.throws(() => longValues(judgment, evidence), /Invalid recall citations for ink/u);
   judgment.items.ink.early = [{ ref: "L3", turn: 7 }];
