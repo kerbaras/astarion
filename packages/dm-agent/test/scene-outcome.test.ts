@@ -3792,12 +3792,26 @@ test("the table can ask about reading the failing rune without touching it, and 
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
   const finding = "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha.";
   assert.ok(outcome.beats.some(({ requiredText }) => requiredText === finding));
+  const approach = "acercarse a la runa partida al pie del arco, junto al glifo exterior";
+  const inversion = "Invertir el pulso del sello para estabilizar el portal";
+  assert.ok(outcome.beats.some(({ ref, fact }) => ref === "r:rune:guidance" && fact.includes(approach)));
+  assert.ok(!renderSceneOutcome(outcome).includes(inversion));
   const seq = execution.results[0].eventSeqs.at(-1)!;
   const followUp = play(store, ctx, 3, [
     { id: "question", kind: "scene_question", actor: "bea", span: "¿Cuál de las runas cede?",
       findingRef: `${seq}:sello_de_raices:leer_runas` },
   ]);
   assert.ok(renderSceneOutcome(followUp.outcome).includes(finding));
+
+  const invert = { id: "invert", kind: "interact", actor: "bea", span: "Invierto el pulso del sello",
+    featureId: "sello_de_raices", transitionId: "invertir_sello" } satisfies TurnPlanIntent;
+  const distant = play(store, ctx, 4, [invert]);
+  assert.equal(distant.execution.results[0].rejection?.code, "out_of_range");
+  const closer = play(store, ctx, 5, [
+    { id: "approach", kind: "move_local", actor: "bea", span: "Me acerco a la runa partida", targetId: "sello_de_raices" },
+  ], outcome.guidanceKeys);
+  assert.ok(renderSceneOutcome(closer.outcome).includes(inversion));
+  assert.equal(play(store, ctx, 6, [invert]).execution.results[0].status, "applied");
 });
 
 test("a check eligibility question is answered for the scene the party leaves that turn", (t) => {
