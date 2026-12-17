@@ -1714,6 +1714,10 @@ function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], inte
   for (const { seat, text } of inputs) {
     for (const [clause] of text.matchAll(/¿[^?]+\?/gu)) {
       if (!asksGaze(clause)) continue;
+      const sceneQuestion = intents.some((intent) => intent.actor === seat && intent.kind === "scene_question"
+        && asksGaze(intent.span) && clause.includes(intent.span));
+      if (!sceneQuestion && intents.some((intent) => intent.actor === seat && intent.kind === "callout"
+        && intent.calloutMode === "ask" && intent.targetId && declarationContains(intent.span, clause))) continue;
       const valid = intents.some((question, index) => question.actor === seat && question.kind === "scene_question"
         && asksGaze(question.span) && clause.includes(question.span) && (
           question.questionOutcome?.status === "unknown" && !question.targetId && !question.findingFromIntentId
@@ -2263,7 +2267,7 @@ export async function planTurn(
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
           ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
-          ?? gazeQuestionProblem(beatInputs, intents, context.scene)
+          ?? gazeQuestionProblem(beatInputs, normalizedIntents, context.scene)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(normalizedIntents, context.scene, hasLiteralSource)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)

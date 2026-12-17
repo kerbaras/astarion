@@ -3242,6 +3242,25 @@ test("a visible creature's gaze question cannot be answered without its committe
   assert.equal(rules("improvise").filter(({ payload }) => payload.args.targetId === "guard").length, 1);
 });
 
+test("a hero can ask an ally about an NPC's gaze without asking the DM to resolve it", async (t) => {
+  const { store, ctx, state, rules } = combatTable(t);
+  const span = "Bea, ¿hacia dónde mira el centinela?";
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "gaze", actor: "ana", targetId: "bea", kind: "callout", calloutMode: "ask", span },
+      ] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: span }] });
+  assert.equal(attempts, 1);
+  const execution = executeTurnPlan(planned, store, ctx);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(rules("improvise").length, 0);
+});
+
 test("an absent creature's gaze can be unknown without dropping a separate declared action", async (t) => {
   const { store, ctx, state, rules } = combatTable(t);
   const span = "¿Hacia dónde mira el dragón?";
