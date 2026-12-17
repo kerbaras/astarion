@@ -1267,7 +1267,11 @@ test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda
   moveHelper("cuerpo_a_cuerpo");
   const firstHelp = record(gateHelp, "bea");
   moveHelper("cerca");
-  assert.throws(() => record({ ...gateCheck, helpSeq: firstHelp.seq }), /Feature is out of range/);
+  const unaided = record({ ...gateCheck, helpSeq: firstHelp.seq });
+  assert.equal(unaided.type, "roll_requested");
+  assert.equal(unaided.payload.request.count, 1);
+  assert.equal(unaided.payload.pending.args.helpSeq, undefined);
+  record({ type: "cancel_roll", rollId: unaided.payload.rollId });
   moveHelper("cuerpo_a_cuerpo");
   const renewedHelp = record(gateHelp, "bea");
   const aided = record({ ...gateCheck, helpSeq: renewedHelp.seq });

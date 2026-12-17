@@ -310,13 +310,17 @@ function clearReachAssists(local: ActionState, actorId: string) {
   }
 }
 
-export function requireFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId) {
+export function hasFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId) {
   const actor = combatant(state, sessionId, actorId);
   const local = localActions(state, sessionId);
+  if (actor.sheet.zone === featureZone) return true;
   const assist = local.reachAssists.get(actorId);
   const helper = assist?.featureId === featureId && combatant(state, sessionId, assist.helperId);
-  if (actor.sheet.zone !== featureZone && (!helper || helper.actorKind !== "character" || helper.sheet.hp <= 0
-    || helper.sheet.caido || isActorIncapacitated(helper))) throw new Error("Feature is out of range");
+  return Boolean(helper && helper.actorKind === "character" && helper.sheet.hp > 0 && !isActorIncapacitated(helper));
+}
+
+export function requireFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId) {
+  if (!hasFeatureReach(state, sessionId, actorId, featureId, featureZone)) throw new Error("Feature is out of range");
 }
 
 export function consumeFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string) {
