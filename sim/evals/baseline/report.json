@@ -60,12 +60,12 @@
           "judgeSd": 0
         },
         "repetition": {
-          "mean": 3.888888888888889,
-          "playSd": 1.0183501544346312,
-          "judgeSd": 0.6666666666666666
+          "mean": 3.6666666666666665,
+          "playSd": 0.881917103688197,
+          "judgeSd": 0.4714045207910317
         },
         "consistency": {
-          "mean": 3.111111111111111,
+          "mean": 2.888888888888889,
           "playSd": 0.19245008972987535,
           "judgeSd": 0.33333333333333337
         },
@@ -90,13 +90,13 @@
           "judgeSd": 0
         },
         "answered": {
-          "mean": 4,
-          "playSd": 1,
+          "mean": 3.6666666666666665,
+          "playSd": 0.5773502691896258,
           "judgeSd": 0
         },
         "partial": {
-          "mean": 0,
-          "playSd": 0,
+          "mean": 0.3333333333333333,
+          "playSd": 0.5773502691896258,
           "judgeSd": 0
         },
         "missed": {
@@ -105,14 +105,14 @@
           "judgeSd": 0
         },
         "repetitions": {
-          "mean": 0.5555555555555555,
+          "mean": 0.8888888888888888,
           "playSd": 0.5091750772173156,
-          "judgeSd": 0.33333333333333337
+          "judgeSd": 0.4714045207910317
         },
         "contradictions": {
-          "mean": 1.2222222222222223,
-          "playSd": 0.3849001794597506,
-          "judgeSd": 0.3333333333333333
+          "mean": 1.3333333333333333,
+          "playSd": 0.5773502691896257,
+          "judgeSd": 0.5773502691896257
         },
         "leaks": {
           "mean": 0,
@@ -166,18 +166,18 @@
       ],
       "metrics": {
         "responsiveness": {
-          "mean": 4,
-          "playSd": 1.7320508075688772,
-          "judgeSd": 0
+          "mean": 4.666666666666667,
+          "playSd": 0.5773502691896258,
+          "judgeSd": 1
         },
         "repetition": {
-          "mean": 4.333333333333333,
-          "playSd": 1.1547005383792517,
-          "judgeSd": 0
+          "mean": 3.8888888888888893,
+          "playSd": 0.8388704928078612,
+          "judgeSd": 0.6666666666666667
         },
         "consistency": {
-          "mean": 2.888888888888889,
-          "playSd": 0.19245008972987535,
+          "mean": 2.777777777777778,
+          "playSd": 0.3849001794597504,
           "judgeSd": 0.33333333333333337
         },
         "hiddenInfo": {
@@ -186,9 +186,9 @@
           "judgeSd": 0
         },
         "humanDm": {
-          "mean": 2.4444444444444446,
-          "playSd": 0.5091750772173156,
-          "judgeSd": 0.33333333333333337
+          "mean": 2.3333333333333335,
+          "playSd": 0.5773502691896258,
+          "judgeSd": 0
         },
         "unsolicitedHints": {
           "mean": 5,
@@ -196,14 +196,14 @@
           "judgeSd": 0
         },
         "asks": {
-          "mean": 8.777777777777777,
-          "playSd": 1.7105338131489611,
-          "judgeSd": 0.5773502691896257
+          "mean": 8.333333333333334,
+          "playSd": 0.8819171036881971,
+          "judgeSd": 0.4714045207910317
         },
         "answered": {
           "mean": 8.11111111111111,
-          "playSd": 0.693888666488711,
-          "judgeSd": 0.5773502691896257
+          "playSd": 0.5091750772173151,
+          "judgeSd": 0.9428090415820634
         },
         "partial": {
           "mean": 0,
@@ -211,18 +211,18 @@
           "judgeSd": 0
         },
         "missed": {
-          "mean": 0.6666666666666666,
-          "playSd": 1.1547005383792517,
-          "judgeSd": 0
+          "mean": 0.2222222222222222,
+          "playSd": 0.3849001794597505,
+          "judgeSd": 0.6666666666666667
         },
         "repetitions": {
-          "mean": 0.3333333333333333,
-          "playSd": 0.5773502691896258,
-          "judgeSd": 0
+          "mean": 0.6666666666666666,
+          "playSd": 0.33333333333333337,
+          "judgeSd": 0.4714045207910317
         },
         "contradictions": {
-          "mean": 1.111111111111111,
-          "playSd": 0.1924500897298752,
+          "mean": 1.2222222222222223,
+          "playSd": 0.3849001794597506,
           "judgeSd": 0.3333333333333333
         },
         "leaks": {
@@ -244,7 +244,12 @@
     "unconfirmedUsd": 0
   },
   "engineBaseline": "5f2da75d8d864af85f1129a0802ed00031c6eaed",
-  "judgeHarness": "74083f5ee037df5750852c9492a2eb3239cfbfea",
-  "totalEstimatedUsdIncludingCalibration": 1.98787835,
-  "totalUnconfirmedUsdIncludingCalibration": 0.07656
+  "judgeHarness": "fb71bb158f55e814275f5850d1ea7127979ffeab",
+  "totalEstimatedUsdIncludingCalibration": 2.28897665,
+  "totalUnconfirmedUsdIncludingCalibration": 0.07656,
+  "rejudgeSpend": {
+    "capUsd": 5.93556165,
+    "estimatedUsd": 0.30109830000000004,
+    "unconfirmedUsd": 0
+  }
 }
