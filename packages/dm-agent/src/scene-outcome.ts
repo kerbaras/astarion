@@ -1836,7 +1836,9 @@ export function buildSceneOutcome(params: {
   }
   for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
     const safeAnswer = publicAnswer(answer);
-    if (!safeAnswer || safeAnswer !== answer || before.visibleText(answer) !== answer) continue;
+    if (!safeAnswer || safeAnswer !== answer.replace(dialogueQuotes, "").trim()
+      || before.visibleText(answer) !== answer || knowledge.visibleText(answer) !== answer
+      || !knowledge.isPublicTranscriptText(answer) || knowledge.routeText(answer) !== answer) continue;
     const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
     const beat = clauseBeat(replyAnswerRef(id), seat, safeAnswer);
     beats.push({ ...beat, ...(question && { questions: [{ asker: nameOf(seat), text: question }] }) });

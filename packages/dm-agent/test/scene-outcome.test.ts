@@ -3326,6 +3326,32 @@ test("a structured partial answer leaves the original clause owed", async (t) =>
   assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [question]);
 });
 
+test("a quoted public answer pays its debt without publishing a quoted private fact", async (t) => {
+  const publicQuestion = "¿Qué dice el cartel?";
+  const privateQuestion = "¿Qué explica la carta?";
+  const secret = "Una carta sellada explica cómo contener la crecida";
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => ({
+    intents: [],
+    dispositions: (owedReplies ? [inputs[0].text] : [publicQuestion, privateQuestion]).map((span) => ({
+      input: 0, span, status: owedReplies ? "acknowledged" : "held", reason: "Te escucho.",
+    })),
+    replyAnswers: owedReplies?.map(({ id, span }) => ({
+      id, span, answer: span === publicQuestion ? "El cartel dice «Entrada»." : `«${secret}».`,
+    })),
+  }), 1);
+  const ana = table.join("Ana");
+  table.submit(ana, `${publicQuestion} ${privateQuestion}`, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo escuchando.", "answer");
+  await table.until(({ turn }) => turn === 3);
+  const narration = table.state().narration.map(({ text }) => text).join(" ");
+  assert.match(narration, /El cartel dice Entrada\./);
+  assert.ok(!narration.includes(secret));
+  table.submit(ana, "Espero.", "next");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [privateQuestion]);
+});
+
 test("a future-turn message left over from a rewind does not enter the exploration inbox", (t) => {
   const table = hostedBeats(t, () => ({ intents: [] }), 1);
   const ana = table.join("Ana");
