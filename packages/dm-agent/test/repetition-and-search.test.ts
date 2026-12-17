@@ -1,0 +1,620 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { projectScene } from "@astarion/engine";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { buildSceneOutcome, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "../src/scene-outcome.js";
+import type { RepetitionAudit, SceneOutcome } from "../src/scene-outcome.js";
+import { planTurn } from "../src/turn-plan.js";
+import type { PlanCritique, TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
+import { executeTurnPlan } from "../src/turn-plan-executor.js";
+
+function makeSheet(id: string, name: string): CharacterSheet {
+  return {
+    id,
+    name,
+    job: "guerrero",
+    weapon: "espada",
+    armor: "ligera",
+    stats: { FUE: 2, AGI: 1, PER: 1, VIT: 2, INT: 1 },
+    trainedSkills: ["atletismo"],
+    jobSkills: [],
+    level: 1,
+    xp: 0,
+    hp: 20,
+    maxHp: 20,
+    mp: 8,
+    maxMp: 8,
+    inventory: { weapons: ["espada"], armors: ["ligera"], consumables: { pocion_vida: 1, pocion_mana: 0 }, coins: 0 },
+    conditions: [],
+    caido: false,
+    zone: "cerca",
+    deathSaves: { successes: 0, failures: 0, stabilized: false, dead: false },
+  };
+}
+
+function templeKit(options?: { routeCrossing?: string }): CampaignPackageV2 {
+  return {
+    schemaVersion: 2,
+    id: "temple_repetition_kit",
+    title: "Templo del Eco",
+    ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
+    language: "es",
+    toneNotes: ["Rioplatense voseo"],
+    contentToAvoid: [],
+    kit: {
+      regions: [{ id: "valley", name: "Valle" }],
+      topologies: [{
+        id: "main",
+        entrySceneId: "courtyard",
+        scenes: [
+          {
+            id: "courtyard",
+            name: "Patio de piedra",
+            regionId: "valley",
+            x: 0,
+            y: 0,
+            sensoryFrame: "El viento barre polvo seco sobre las losas rotas.",
+            question: "¿Qué hacen ahora?",
+            npcIds: ["dazlyn"],
+            features: [
+              {
+                id: "statue",
+                name: "Estatua agrietada",
+                initialState: "intact",
+                states: ["intact"],
+                transitions: [],
+              },
+            ],
+            clocks: [],
+          },
+          {
+            id: "altar",
+            name: "Cámara del altar",
+            regionId: "valley",
+            x: 1,
+            y: 0,
+            sensoryFrame: "La luz de afuera se achica y un resplandor amarillo tiembla sobre el altar de piedra.",
+            question: "¿Qué hacen ahora?",
+            resolutionRouteId: "to_hall",
+            npcIds: ["dazlyn"],
+            features: [
+              {
+                id: "altar_stone",
+                name: "Altar tallado",
+                initialState: "intact",
+                states: ["intact"],
+                transitions: [],
+              },
+              {
+                id: "secret_vault",
+                name: "Cámara oculta de gemas",
+                initialState: "oculta",
+                states: ["oculta", "abierta"],
+                transitions: [],
+              },
+            ],
+            clocks: [],
+          },
+          {
+            id: "hall",
+            name: "Salón del alcalde",
+            regionId: "valley",
+            x: 2,
+            y: 0,
+            sensoryFrame: "Una puerta gruesa da al salón tranquilo.",
+            question: "¿Qué hacen ahora?",
+            npcIds: [],
+            features: [],
+            clocks: [],
+            terminal: true,
+          },
+        ],
+        routes: [
+          { id: "enter_altar", from: "courtyard", to: "altar", method: "travel", requires: [] },
+          { id: "fight_altar", from: "courtyard", to: "altar", method: "combat", npcId: "dazlyn", requires: [] },
+          { id: "bargain_altar", from: "courtyard", to: "altar", method: "social", npcId: "dazlyn", offerId: "escort", requires: [] },
+          { id: "search_altar", from: "courtyard", to: "altar", method: "investigation", clueId: "mark", requires: [] },
+          { id: "exit_altar", from: "altar", to: "courtyard", method: "travel", requires: [] },
+          { id: "to_hall", from: "altar", to: "hall", method: "travel", requires: [], ...(options?.routeCrossing && { crossing: options.routeCrossing }) },
+        ],
+      }],
+      npcs: [
+        {
+          id: "dazlyn",
+          name: "Dazlyn",
+          archetype: "excavador con martillo",
+          voice: "seco y práctico",
+          want: "Volver sano al pueblo.",
+          fear: "Quedarse atrapado en las ruinas.",
+          boundary: "No firma nada mientras haya peligro cerca.",
+          answers: [
+            { id: "constancia", topic: "constancia", line: "Cuando podamos salir del templo sin peligro, te firmo una hoja para el alcalde." },
+            { id: "entrega", topic: "carta", line: "Cuando despejen el templo te doy la carta firmada para el alcalde." },
+          ],
+          offers: [
+            { id: "escort", terms: "Acompañar al grupo hasta la cámara", cost: "Revisar el paso primero" },
+          ],
+        },
+      ],
+      clues: [
+        {
+          id: "mark",
+          fact: "Una marca tallada indica el paso hacia el altar.",
+          discoveries: [{ topologyId: "main", sceneId: "courtyard", featureId: "statue", method: "inspect" }],
+        },
+      ],
+      objectives: [{ id: "report", topologyId: "main", goal: "Volver al Salón del alcalde", routeIds: ["fight_altar", "bargain_altar", "search_altar"] }],
+      complications: [],
+      twists: [],
+      bosses: [],
+      palettes: [],
+    },
+  };
+}
+
+function setupTemple(t: TestContext, options?: { routeCrossing?: string }) {
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "setup" };
+  store.initialize(templeKit(options), 7, ctx, { topologyId: "main" });
+  store.record({ type: "enter_scene", sceneId: "courtyard", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: makeSheet("ana", "Ana") }, ctx);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, ctx);
+  return { store, ctx };
+}
+
+function goodDraft(outcome: SceneOutcome) {
+  return {
+    ambience: null,
+    segments: outcome.beats.map((beat) => beat.quote
+      ? { kind: "reply" as const, replyId: beat.ref }
+      : { kind: "narration" as const, text: beat.fact }),
+    callback: null,
+    invitation: outcome.invitation?.question ?? null,
+  };
+}
+
+test("planTurn catches a repeated NPC reply with one validator nudge and critique callback, letting the planner say something new", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  const firstPlan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "¿Nos firmás la constancia?" }],
+    intents: [{
+      id: "ask1",
+      kind: "talk",
+      actor: "ana",
+      span: "¿Nos firmás la constancia?",
+      npcId: "dazlyn",
+      dialogueKind: "known",
+      answerId: "constancia",
+    }],
+  };
+  executeTurnPlan(firstPlan, store, ctx, { manualRolls: false });
+
+  const span = "Firmame la hoja ahora que ya limpiamos el templo.";
+  const critiques: PlanCritique[] = [];
+  const seenPrompts: string[] = [];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      seenPrompts.push(messages.map((message) => "text" in message ? message.text : "").join("\n"));
+      const attempt = attempts++;
+      if (attempt === 0) {
+        return {
+          text: "",
+          calls: [{
+            id: "plan",
+            name: "submit_turn_plan",
+            args: {
+              intents: [{
+                id: "repeat_talk",
+                kind: "talk",
+                actor: "ana",
+                span,
+                npcId: "dazlyn",
+                dialogueKind: "known",
+                answerId: "constancia",
+              }],
+            },
+          }],
+        };
+      }
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [{
+              id: "fresh_talk",
+              kind: "talk",
+              actor: "ana",
+              span,
+              npcId: "dazlyn",
+              dialogueKind: "banter",
+              questionOutcome: {
+                status: "social",
+                reply: "Bien, con el paso despejado ya puedo firmarte esa constancia apenas salgamos.",
+              },
+            }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: span }],
+    onCritique: (critique) => critiques.push(critique),
+  });
+
+  assert.equal(attempts, 2, "nudges once when the planner repeats an already-delivered NPC line");
+  assert.equal(critiques.length, 1);
+  assert.equal((critiques[0] as { kind?: string }).kind, "repeated_npc_reply");
+  assert.match(seenPrompts[1], /ya le dijo|No repitas/iu);
+  assert.equal(plan.intents[0].dialogueKind, "banter");
+});
+
+test("planTurn accepts a repeated NPC reply after one nudge instead of crashing the turn", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "¿Nos firmás la constancia?" }],
+    intents: [{
+      id: "ask1",
+      kind: "talk",
+      actor: "ana",
+      span: "¿Nos firmás la constancia?",
+      npcId: "dazlyn",
+      dialogueKind: "known",
+      answerId: "constancia",
+    }],
+  }, store, ctx, { manualRolls: false });
+
+  const span = "¿Me firmás la hoja?";
+  const critiques: PlanCritique[] = [];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [{
+              id: "repeat_talk",
+              kind: "talk",
+              actor: "ana",
+              span,
+              npcId: "dazlyn",
+              dialogueKind: "known",
+              answerId: "constancia",
+            }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: span }],
+    onCritique: (critique) => critiques.push(critique),
+  });
+
+  assert.equal(attempts, 2, "nudges at most once for the same repeated NPC reply");
+  assert.equal(critiques.filter((c) => (c as { nudged?: boolean }).nudged).length, 1);
+  assert.equal((critiques.at(-1) as { nudged?: boolean }).nudged, false);
+  assert.equal(plan.intents[0].kind, "talk");
+});
+
+test("planTurn catches an empty standalone observe search with one nudge and lets the planner provide a ruled-out finding", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  const span = "Busco si hay una puerta secreta en las paredes";
+  const critiques: PlanCritique[] = [];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const attempt = attempts++;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            declarations: [{ actor: "ana", span, kind: "observe" }],
+            intents: [attempt === 0
+              ? { id: "search", kind: "observe", actor: "ana", span }
+              : {
+                id: "search",
+                kind: "observe",
+                actor: "ana",
+                span,
+                observationResult: "Ana revisa las paredes y no encuentra ninguna puerta secreta, lo que descarta una salida oculta por ese lado.",
+              }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 1,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: `${span}.` }],
+    onCritique: (critique) => critiques.push(critique),
+  });
+
+  assert.equal(attempts, 2, "nudges once when standalone observe has no featureId or observationResult");
+  assert.equal(critiques.length, 1);
+  assert.equal((critiques[0] as { kind?: string }).kind, "empty_observe");
+
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[0].status, "applied");
+  assert.match(execution.results[0].summary ?? "", /ninguna puerta secreta/iu);
+  const outcome = buildSceneOutcome({
+    events: store.read(),
+    state: store.project(),
+    sessionId: ctx.sessionId,
+    execution,
+    delivered: [],
+  });
+  assert.ok(outcome.beats.some(({ fact }) => /ninguna puerta secreta/iu.test(fact)));
+  assert.equal(outcome.beats[0].localActions, undefined, "targetless observe must not attach localActions that strip fact from live narration");
+  let narratorPrompt = "";
+  await narrateSceneOutcome({
+    async generate(_system, messages) {
+      narratorPrompt = messages.map((m) => "text" in m ? m.text : "").join("\n");
+      return { text: JSON.stringify(goodDraft(outcome)) };
+    },
+  }, outcome, []);
+  assert.match(narratorPrompt, /ninguna puerta secreta/iu, "live narrator payload must include the ruled-out search finding");
+});
+
+test("standalone targetless observe still produces a narratable beat in executeTurnPlan and never leaks hidden features", (t) => {
+  const { store, ctx } = setupTemple(t);
+  store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  const plan: TurnPlan = {
+    runId: "run_1",
+    turn: 2,
+    sequence: store.project().seq,
+    inputs: [{ seat: "bea", text: "Busco un cofre oculto." }],
+    intents: [{ id: "search", kind: "observe", actor: "bea", span: "Busco un cofre oculto." }],
+  };
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[0].status, "applied");
+  assert.ok(execution.results[0].summary && execution.results[0].summary.length > 0, "standalone observe must not resolve applied with empty summary");
+  const outcome = buildSceneOutcome({
+    events: store.read(),
+    state: store.project(),
+    sessionId: ctx.sessionId,
+    execution,
+    delivered: [],
+  });
+  assert.ok(outcome.beats.length > 0, "standalone observe must emit a beat to narrate");
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Cámara oculta de gemas/iu);
+});
+
+test("re-entering a previously visited scene suppresses the opening sensoryFrame replay (T33)", (t) => {
+  const { store, ctx } = setupTemple(t);
+  const travel = (turn: number, routeId: string, span: string) => {
+    const plan: TurnPlan = {
+      runId: "run_1",
+      turn,
+      sequence: store.project().seq,
+      inputs: [{ seat: "ana", text: span }, { seat: "bea", text: span }],
+      intents: [
+        { id: `a${turn}`, kind: "travel", actor: "ana", span, routeId },
+        { id: `b${turn}`, kind: "travel", actor: "bea", span, routeId },
+      ] as TurnPlanIntent[],
+    };
+    const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+    const repetitions: RepetitionAudit[] = [];
+    const outcome = buildSceneOutcome({
+      events: store.read(),
+      state: store.project(),
+      sessionId: ctx.sessionId,
+      execution,
+      delivered: [],
+      onRepetition: (rep) => repetitions.push(rep),
+    });
+    return { execution, outcome, repetitions };
+  };
+
+  const firstEntry = travel(1, "enter_altar", "Entramos a la cámara del altar.");
+  assert.equal(projectScene(store.project(), ctx.sessionId)?.id, "altar");
+  assert.match(firstEntry.outcome.beats[0].frame ?? "", /resplandor amarillo/iu);
+  assert.match(firstEntry.outcome.scene?.frame ?? "", /resplandor amarillo/iu);
+
+  travel(2, "exit_altar", "Volvemos al patio.");
+  const reentry = travel(3, "enter_altar", "Volvemos a entrar a la cámara del altar.");
+  assert.equal(reentry.outcome.beats[0].frame, undefined, "re-entry must not replay the opening sensoryFrame");
+  assert.equal(reentry.outcome.scene?.frame, undefined, "re-entry scene must not re-offer the opening sensoryFrame");
+  assert.doesNotMatch(renderSceneOutcome(reentry.outcome), /resplandor amarillo/iu);
+  assert.ok(reentry.repetitions.some((rep) => (rep as { kind?: string }).kind === "repeated_scene_frame"));
+});
+
+test("a resolved scene hands back an open question instead of a destination prompt, turn after turn (T37-T43)", (t) => {
+  const { store, ctx } = setupTemple(t);
+  store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+
+  const runTurn = (turn: number, delivered: string[]) => {
+    const plan: TurnPlan = {
+      runId: "run_1",
+      turn,
+      sequence: store.project().seq,
+      inputs: [{ seat: "ana", text: "Miro el altar." }],
+      intents: [{ id: `obs${turn}`, kind: "observe", actor: "ana", span: "Miro el altar.", featureId: "altar_stone" }],
+    };
+    const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+    const repetitions: RepetitionAudit[] = [];
+    const outcome = buildSceneOutcome({
+      events: store.read(),
+      state: store.project(),
+      sessionId: ctx.sessionId,
+      execution,
+      delivered,
+      onRepetition: (rep) => repetitions.push(rep),
+    });
+    return { outcome, repetitions };
+  };
+
+  const first = runTurn(1, []);
+  const second = runTurn(2, renderedOutcomeKeys(first.outcome));
+  for (const { outcome, repetitions } of [first, second]) {
+    assert.deepEqual(outcome.invitation, { question: "¿Qué hacen ahora?", choices: [] });
+    assert.doesNotMatch(renderSceneOutcome(outcome), /o quieren hacer algo antes\?/iu);
+    assert.deepEqual(repetitions, []);
+  }
+});
+
+test("critiqueTurnPlan does not abort the turn when a talk intent names an invalid answerId", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  const span = "¿Qué sabés del mapa?";
+  const plan = await planTurn({
+    async generate() {
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [{
+              id: "bad_answer",
+              kind: "talk",
+              actor: "ana",
+              span,
+              npcId: "dazlyn",
+              dialogueKind: "known",
+              answerId: "nonexistent_answer",
+            }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 1,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: span }],
+  });
+  assert.equal(plan.intents.length, 1);
+  assert.equal(plan.intents[0].answerId, "nonexistent_answer");
+});
+
+test("critiqueTurnPlan does not nudge a known reply when it fulfills a promised handoff", async (t) => {
+  const { store, ctx } = setupTemple(t, {
+    routeCrossing: "Dazlyn les pone en la mano una carta firmada: «Lleven esto al alcalde.»",
+  });
+  store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: 1,
+    inputs: [{ seat: "ana", text: "¿Cuándo nos das la carta?" }],
+    intents: [{
+      id: "promise_talk",
+      kind: "talk",
+      actor: "ana",
+      span: "¿Cuándo nos das la carta?",
+      npcId: "dazlyn",
+      dialogueKind: "known",
+      answerId: "entrega",
+    }],
+  }, store, ctx, { manualRolls: false });
+
+  let attempts = 0;
+  const critiques: PlanCritique[] = [];
+  const span = "Dazlyn, entregame la carta firmada antes de salir.";
+  const plan = await planTurn({
+    async generate() {
+      attempts += 1;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [{
+              id: "handoff_req",
+              kind: "talk",
+              actor: "ana",
+              span,
+              npcId: "dazlyn",
+              dialogueKind: "known",
+              answerId: "entrega",
+            }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: span }],
+    onCritique: (c) => critiques.push(c),
+  });
+  assert.equal(attempts, 1, "promised handoff request must not be nudged as a repeated reply");
+  assert.equal(critiques.length, 0);
+  assert.equal(plan.intents[0].dialogueKind, "known");
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[0].eventSeqs.length, 1, "executor must record the narrative handoff event");
+});
+
+test("planTurn falls back to the valid pre-critique plan when retry drafts fail validation", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  const span = "Busco si hay alguna puerta secreta en las paredes.";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const attempt = attempts++;
+      if (attempt === 0) {
+        return {
+          text: "",
+          calls: [{
+            id: "plan",
+            name: "submit_turn_plan",
+            args: {
+              declarations: [{ actor: "ana", span, kind: "observe" }],
+              intents: [{ id: "search_door", kind: "observe", actor: "ana", span }],
+            },
+          }],
+        };
+      }
+      return { text: "no tool call", calls: [] };
+    },
+  }, {
+    runId: "run_1",
+    turn: 1,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: span }],
+  });
+  assert.equal(attempts, 3);
+  assert.equal(plan.intents.length, 1);
+  assert.equal(plan.intents[0].id, "search_door");
+});
