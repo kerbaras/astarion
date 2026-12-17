@@ -4822,6 +4822,12 @@ test("victory keeps XP out of the story and returns the decision to the party", 
   assert.equal(outcome.invitation?.destination, undefined);
   assert.doesNotMatch(renderSceneOutcome(outcome), /\bXP\b|el combate termina/iu);
   assert.match(renderSceneOutcome(outcome), /¿Qué hacen ahora\?/u);
+  const draft = goodDraft(outcome);
+  draft.invitation = "Ana, ¿seguís hacia el camino?";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+  draft.invitation = "¿Qué hacen ahora?";
+  draft.segments[0] = { kind: "narration", text: "Desde donde estás no se distingue si sigue en pie." };
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
 });
 
 test("reading the South Marker says what its trail marks show, and the table can ask again", (t) => {

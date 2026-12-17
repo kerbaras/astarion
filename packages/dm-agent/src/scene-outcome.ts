@@ -2232,6 +2232,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     problems.push(`Nombrá ${destination} en la invitación, sin dar por hecho que el grupo cruza`);
   }
   const addressedTo = outcome.invitation?.addressedTo;
+  if (outcome.afterVictory && outcome.invitation && draft.invitation !== outcome.invitation.question) {
+    problems.push("Cerrá con la pregunta del outcome para todo el grupo.");
+  }
   const addressedNames = addressedTo
     ? addressedTo.split(/,\s*|\s+[ye]\s+/u).map((part) => part.trim()).filter(Boolean)
     : [];
@@ -2248,6 +2251,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
   }
   const allTexts = [draft.ambience?.text, ...draftTexts.map(({ text }) => text), draft.callback?.text, draft.invitation].filter((t): t is string => Boolean(t));
   for (const text of allTexts) {
+    if (/\bdesde donde est[aá]s\b/iu.test(text)) {
+      problems.push("Narrá la perspectiva de la mesa o nombrá al personaje que observa.");
+    }
     if (/\bla informaci[oó]n disponible\b|\bya sabe lo que buscaba\b|\bcontra (?:CD|defensa)\b|\bmaniobra realizada\b|\b\d+\s*XP\b|\busa Atacar\b|\bqueda fuera de combate\b|\bel combate termina[^.!?]*\bvictoria\b|\b\d+\s+de\s+\d+\s+segmentos\b|\bgana(?:n)? Inspiraci[oó]n\b/iu.test(text)) {
       problems.push("Evitá la voz de sistema: contá lo que ven, oyen o dicen en la escena.");
     }
@@ -2339,7 +2345,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - combatEquipment: evidencia pública de quién empleó qué contra quién. Mostrá el arma, efecto visible de la técnica o consumible cuando ayude; nunca conviertas el nombre de una técnica en el anuncio de una regla. Con weaponUse:"melee" el atacante conserva el arma en la mano: podés mostrar una estocada o un tajo, no describir que la lanza o arroja.
 - En combate, narrá los impactos y los movimientos como parte de la escena. Variá cómo aludís a la criatura con sus rasgos visibles o un pronombre; no repitas su descripción de identificación como si fuera un nombre. No recites nombres de acciones, daño en cifras ni premios de experiencia.
 - frightened: uní la señal, el rugido y la reacción de quien lo oye en una sola imagen. Mostrá una sola vez que el miedo lo estorba y le corta el paso hacia la criatura; nunca nombres una condición de juego. identifyByKnowledge: distinguí lo que el personaje ve de lo que tendría que estudiar. Contalo desde la escena, sin mencionar una habilidad, prueba o turno; no reveles la identidad. failedDistraction: mostrá la maniobra y el resultado concreto: no le desvía la atención al blanco. Para una negativa de tregua, usá el lead para darle voz y actitud sin cambiar la cita ni inventar otro resultado.
-- afterVictory: devolvé la decisión a todo el grupo. Mirá currentSceneMessages y retomá la situación pública que quedó pendiente en este lugar; ganar la pelea no cumple automáticamente un rescate ni traslada al grupo.
+- afterVictory: copiá exactamente invitation.question para devolver la decisión a todo el grupo, sin nombrar a un héroe en particular. Retomá la situación pública que quedó pendiente; ganar la pelea no cumple automáticamente un rescate ni traslada al grupo.
 - questions vincula cada respuesta o falta de información con quien preguntó y el fragmento preciso de su pregunta. Hacé reconocible quién recibe la respuesta y qué dato aclara, sin repetir la pregunta literal. Cuando una respuesta se comparte entre varios héroes, contala una vez y vinculala con todos; si la respuesta confirma solo parte de una pregunta, dejá explícito qué parte sigue sin respuesta. Leé todos los hechos del outcome antes de narrar un dato desconocido: no digas que falta un dato que otra respuesta ya confirma. No repitas toda una lista para comunicar un solo dato nuevo.
 - Hilá las respuestas del mismo PNJ como un solo intercambio, no como una lista de personas y contestaciones. No uses voz de sistema ni fórmulas como «La información disponible indica», «ya sabe lo que buscaba» o «no te puedo confirmar».
 - Si un callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
