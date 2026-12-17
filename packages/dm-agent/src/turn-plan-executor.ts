@@ -17,7 +17,7 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
-import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef } from "./scene-outcome.js";
+import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef, safeTargetlessObservation } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
@@ -1194,14 +1194,10 @@ function adjudicateIntent(
         }
         const feature = intent.featureId && scene.features.get(intent.featureId);
         const knowledge = tableKnowledge(state, sessionId);
-        const safeObservation = intent.observationResult
-          && !knowledge.hiddenTerms.some((term) => mentionsTableTerm(intent.observationResult!, term))
-          && !knowledge.withheldNames.some((term) => mentionsTableTerm(intent.observationResult!, term))
-          ? intent.observationResult
-          : undefined;
+        const safeObservation = safeTargetlessObservation(intent.observationResult, state, sessionId, knowledge);
         const summary = feature && !hiddenFeature(feature)
           ? observeFeature(hero.name, feature, intent.span)
-          : safeObservation ?? `${hero.name} mira alrededor y no distingue nada nuevo a simple vista.`;
+          : safeObservation ?? defaultTargetlessObservation(hero.name);
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
           summary, spentAction: false,

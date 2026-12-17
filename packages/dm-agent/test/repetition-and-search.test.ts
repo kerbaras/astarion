@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { projectScene } from "@astarion/engine";
+import { projectScene, replay } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { buildSceneOutcome, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "../src/scene-outcome.js";
+import { MultiplayerGame } from "../src/multiplayer.js";
+import type { DmModel } from "../src/model.js";
+import { buildSceneOutcome, checkNarration, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "../src/scene-outcome.js";
 import type { RepetitionAudit, SceneOutcome } from "../src/scene-outcome.js";
 import { planTurn } from "../src/turn-plan.js";
 import type { PlanCritique, TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
@@ -617,4 +622,224 @@ test("planTurn falls back to the valid pre-critique plan when retry drafts fail 
   assert.equal(attempts, 3);
   assert.equal(plan.intents.length, 1);
   assert.equal(plan.intents[0].id, "search_door");
+});
+
+test("targetless observationResult with quotes or dialogue marks stays publishable and passes checkNarration", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  const cases = [
+    {
+      label: "double quotes",
+      observationResult: 'Ana revisa las marcas "Norte" en la piedra y no encuentra ninguna puerta secreta.',
+      expectKept: /Norte.*ninguna puerta secreta/iu,
+    },
+    {
+      label: "guillemets",
+      observationResult: "Ana lee el grabado «Salida» en la pared y descarta cualquier trampa.",
+      expectKept: /Salida.*descarta cualquier trampa/iu,
+    },
+    {
+      label: "em-dash dialogue",
+      observationResult: "Ana escucha —¿hay alguien ahí?— y no ve nada en el patio.",
+      expectKept: /mira alrededor y no distingue nada nuevo a simple vista/iu,
+    },
+  ];
+  for (const { label, observationResult, expectKept } of cases) {
+    const plan: TurnPlan = {
+      runId: "run_1",
+      turn: 1,
+      sequence: store.project().seq,
+      inputs: [{ seat: "ana", text: "Reviso las paredes del patio." }],
+      intents: [{ id: "search", kind: "observe", actor: "ana", span: "Reviso las paredes del patio.", observationResult }],
+    };
+    const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+    const outcome = buildSceneOutcome({
+      events: store.read(),
+      state: store.project(),
+      sessionId: ctx.sessionId,
+      execution,
+      delivered: [],
+    });
+    assert.match(outcome.beats[0].fact, expectKept, `${label}: expected sanitized or fallback fact`);
+    assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), [], `${label}: outcome must be publishable`);
+    const narration = await narrateSceneOutcome({
+      async generate() {
+        return { text: JSON.stringify(goodDraft(outcome)) };
+      },
+    }, outcome, []);
+    assert.equal(narration.fallback, false, `${label}: narration must not fall back`);
+  }
+
+  // Defense in depth: even a pre-saved pending execution whose targetless observe summary has quotes must be publishable.
+  const preSavedPlan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "Reviso las paredes." }],
+    intents: [{ id: "saved_search", kind: "observe", actor: "ana", span: "Reviso las paredes." }],
+  };
+  const preSavedOutcome = buildSceneOutcome({
+    events: store.read(),
+    state: store.project(),
+    sessionId: ctx.sessionId,
+    execution: {
+      plan: preSavedPlan,
+      results: [{
+        intentId: "saved_search",
+        kind: "observe",
+        actor: "ana",
+        status: "applied",
+        eventSeqs: [],
+        summary: 'Ana mira el letrero "Peligro" y no distingue nada oculto.',
+        spentAction: false,
+      }],
+      committedSeqs: [],
+    },
+    delivered: [],
+  });
+  assert.deepEqual(checkNarration(preSavedOutcome, goodDraft(preSavedOutcome)), []);
+});
+
+test("targetless observationResult cannot contradict visible scene features, blocked exits, or private NPC terms", (t) => {
+  const kit = templeKit();
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "service_gate",
+    name: "Compuerta de servicio",
+    initialState: "closed",
+    states: ["closed", "open"],
+    transitions: [{ id: "open_gate", from: "closed", to: "open", action: "Abrir la compuerta de servicio" }],
+  });
+  kit.kit.topologies[0].routes.push({
+    id: "sneak_altar",
+    from: "courtyard",
+    to: "altar",
+    method: "stealth",
+    featureId: "service_gate",
+    requires: [],
+  });
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "setup" };
+  store.initialize(kit, 7, ctx, { topologyId: "main" });
+  store.record({ type: "enter_scene", sceneId: "courtyard", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: makeSheet("ana", "Ana") }, ctx);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, ctx);
+
+  const rejectedClaims = [
+    "Ana ve que la compuerta de servicio está abierta y lista para pasar.",
+    "La compuerta está abierta hacia el interior.",
+    "Ana nota que la estatua ya se derrumbó por completo.",
+    "Ana deduce que Dazlyn teme Quedarse atrapado en las ruinas.",
+  ];
+  for (const observationResult of rejectedClaims) {
+    const plan: TurnPlan = {
+      runId: "run_1",
+      turn: 1,
+      sequence: store.project().seq,
+      inputs: [{ seat: "ana", text: "Busco por dónde pasar." }],
+      intents: [{ id: "survey", kind: "observe", actor: "ana", span: "Busco por dónde pasar.", observationResult }],
+    };
+    const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+    const summary = execution.results[0].summary ?? "";
+    assert.equal(summary, "Ana mira alrededor y no distingue nada nuevo a simple vista.",
+      `contradictory/private observationResult must fall back: ${observationResult}`);
+    const outcome = buildSceneOutcome({
+      events: store.read(),
+      state: store.project(),
+      sessionId: ctx.sessionId,
+      execution,
+      delivered: [],
+    });
+    assert.equal(outcome.beats[0].confirmedResult, "Ana mira alrededor y no distingue nada nuevo a simple vista.");
+    assert.doesNotMatch(renderSceneOutcome(outcome), /compuerta.*abierta|derrumbó|atrapado/iu);
+  }
+});
+
+test("strict hosted game completes and replays cleanly when planner returns a quoted or contradictory targetless observationResult", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-observe-replay-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "game.sqlite");
+  const kit = templeKit();
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "service_gate",
+    name: "Compuerta de servicio",
+    initialState: "closed",
+    states: ["closed", "open"],
+    transitions: [{ id: "open_gate", from: "closed", to: "open", action: "Abrir la compuerta de servicio" }],
+  });
+  const audit: Record<string, unknown>[] = [];
+  let anaId = "";
+  let beaId = "";
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        return {
+          calls: [{
+            id: "plan",
+            name: "submit_turn_plan",
+            args: {
+              declarations: [
+                { actor: anaId, span: "Busco marcas en las paredes.", kind: "observe" },
+                { actor: beaId, span: "Miro por dónde pasar.", kind: "observe" },
+              ],
+              intents: [
+                {
+                  id: "obs_quoted",
+                  kind: "observe",
+                  actor: anaId,
+                  span: "Busco marcas en las paredes.",
+                  observationResult: 'Ana revisa el grabado "Norte" y no encuentra ninguna puerta secreta.',
+                },
+                {
+                  id: "obs_contradict",
+                  kind: "observe",
+                  actor: beaId,
+                  span: "Miro por dónde pasar.",
+                  observationResult: "Bea ve que la compuerta de servicio está abierta.",
+                },
+              ],
+            },
+          }],
+        };
+      }
+      if (!payload.beats) return { text: "" };
+      const draft = goodDraft(payload as SceneOutcome);
+      draft.callback = null;
+      if (payload.invitation?.destination) draft.invitation = payload.invitation.question;
+      return { text: JSON.stringify(draft) };
+    },
+  };
+  const game = new MultiplayerGame(model, "observe-strict-replay", dbPath, (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit,
+  }, { strictNarration: true });
+  t.after(async () => { await game.close(); });
+
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+  anaId = ana.playerId;
+  beaId = bea.playerId;
+  const openingCursor = game.state(0, 0, 0, null).cursor;
+  game.submit(ana.token, 1, "Busco marcas en las paredes.");
+  game.submit(bea.token, 1, "Miro por dónde pasar.");
+
+  let settled = game.state(0, 0, 0, null);
+  for (let i = 0; i < 300 && !(settled.phase === "waiting" && settled.turn === 2) && settled.phase !== "retryable"; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    settled = game.state(0, 0, 0, null);
+  }
+  assert.equal(settled.phase, "waiting", "hosted turn must not pause in retryable state");
+  assert.equal(settled.paused, false, "hosted turn must not pause on quoted targetless observationResult");
+  assert.equal(settled.turn, 2);
+  assert.ok(!audit.some(({ event }) => event === "narration_fallback"), "no narration_fallback should occur");
+
+  const dmLines = settled.narration.filter(({ kind, cursor }) => kind === "dm" && cursor > openingCursor).map(({ text }) => text).join(" ");
+  assert.match(dmLines, /Norte.*ninguna puerta secreta/iu);
+  assert.doesNotMatch(dmLines, /["«»“”]/u);
+  assert.doesNotMatch(dmLines, /compuerta.*abierta/iu);
+  assert.match(dmLines, /Bea mira alrededor y no distingue nada nuevo a simple vista/iu);
+
+  const verifyStore = new SqliteCanonLog(dbPath, d20Ruleset, { readOnly: true });
+  t.after(() => verifyStore.close());
+  const replayed = replay(verifyStore.read(), d20Ruleset);
+  assert.equal(projectScene(replayed, "observe-strict-replay")?.features.get("service_gate")?.state, "closed");
 });
