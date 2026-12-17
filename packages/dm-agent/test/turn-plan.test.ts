@@ -260,7 +260,8 @@ test("an uncited clause requires planner repair, without answering messages left
       }
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         consumedInputIds: ["now"],
-        intents: [{ id: "look", kind: "observe", actor: "ana", span: observed }],
+        intents: [{ id: "look", kind: "observe", actor: "ana", span: observed,
+          observationResult: "El centinela sigue en la entrada." }],
         declarations: [{ kind: "observe", actor: "ana", span: observed }],
         ...(attempts === 2 && { dispositions: [
           { input: 0, span: questioned, status: "held", reason: "Bea puede contarte por qué vino cuando quiera." },
@@ -881,6 +882,43 @@ for (const { name, action, declarations, otherInput, otherIntent } of savedOptio
   });
 }
 
+test("an observation critique can revise a selected option without dropping the other seat's disposition", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const selected = { id: "search", kind: "observe" as const, actor: "ana", span: "Busco una entrada disimulada." };
+  const other = "¿Por qué Ana se quedó acá?";
+  const reason = "Ana te puede contar por qué se quedó.";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /ni trae observationResult/u);
+      }
+      if (attempts === 3) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[1\] «¿Por qué Ana se quedó acá\?»/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ ...selected, ...(attempts > 1 && { observationResult: "Ana no ve otra entrada desde el patio." }) }],
+        declarations: [{ kind: "observe", actor: "ana", span: selected.span }],
+        ...(attempts !== 2 && { dispositions: [{ input: 1, span: other, status: "held", reason }] }),
+      } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "1" }, { seat: "bea", text: other }],
+    clarification: { seat: "ana", originalText: selected.span, question: "¿Qué buscás?",
+      readings: ["Una entrada", "Un farol"], plannedSpans: [],
+      optionIntents: [selected, { ...selected, id: "other", featureId: "lantern" }] },
+  });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.intents, [{ ...selected, observationResult: "Ana no ve otra entrada desde el patio." }]);
+  assert.deepEqual(plan.dispositions, [{ seat: "bea", span: other, status: "held", reason }]);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -1345,7 +1383,7 @@ test("an inspection beside the party cannot be spent on guard duty", async (t) =
   const { store, ctx } = setupStore(t);
   const text = "Me quedo junto al grupo y examino las raíces negras, tratando de ver de dónde viene la tensión.";
   const span = "examino las raíces negras, tratando de ver de dónde viene la tensión";
-  const observation = { id: "look", kind: "observe", actor: "ana", span };
+  const observation = { id: "look", kind: "observe", actor: "ana", span, observationResult: "Ana examina las raíces negras sin ver movimiento nuevo." };
   let attempts = 0;
   const plan = await planTurn({
     async generate() {

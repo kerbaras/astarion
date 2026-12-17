@@ -93,6 +93,11 @@ export type SceneOutcome = {
   visibleCombatDetails?: string[];
   visibleCombatDescriptors?: string[];
 };
+export interface RepetitionAudit {
+  kind: "repeated_scene_frame" | "repeated_invitation";
+  detail: string;
+}
+
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
   speech?: SpokenSegment[];
   privateQueries?: { seat: string; text: string }[];
@@ -321,7 +326,9 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
           .filter(Boolean).join(" ");
         return beat(confirmedResult, { ...extra, confirmedResult });
       }
-      return beat(arrival, { ...extra, ...(target.sensoryFrame && { frame: target.sensoryFrame }) });
+      const visits = state.sceneWorld?.visits.get(sessionId) ?? [];
+      const revisited = visits.some((visit) => visit.sceneId === target.id && visit.entered.seq < event.seq);
+      return beat(arrival, { ...extra, ...(!revisited && target.sensoryFrame && { frame: target.sensoryFrame }) });
     }
     case "local_moved":
       if (event.payload.action === "step" && event.payload.targetId)
@@ -1071,8 +1078,9 @@ export function buildSceneOutcome(params: {
   privatePayoffs?: PrivatePayoff[];
   combatGuidance?: NonNullable<Narration["combatGuidance"]>;
   transcript?: { narration: readonly HeardLine[] };
+  onRepetition?: (event: RepetitionAudit) => void;
 }): SceneOutcome {
-  const { events, state, sessionId, execution, delivered, privatePayoffs, combatGuidance } = params;
+  const { events, state, sessionId, execution, delivered, privatePayoffs, combatGuidance, onRepetition } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const before = tableKnowledge(stateAt(state, events, execution.plan.sequence), sessionId);
   const bySeq = new Map(events.map((event) => [event.seq, event]));
@@ -1739,7 +1747,7 @@ export function buildSceneOutcome(params: {
       }) });
     }
     if (beats.length === before && !suppressed && result.summary) {
-      const positioning = (result.kind === "move_local" || result.kind === "observe")
+      const positioning = (result.kind === "move_local" || (result.kind === "observe" && Boolean(intent?.featureId)))
         && result.status === "applied" && !result.eventSeqs.length
         && !intent?.dependsOn?.length && !intent?.fallbackFor && !result.combatConstraint
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
@@ -1862,12 +1870,22 @@ export function buildSceneOutcome(params: {
     })) : [];
   const heardChoices = new Set([...guidance.values(), ...featureChoices.filter(({ key }) => deliveredKeys.has(key)).map(({ choice }) => choice)]);
   const choices = baseInvitation?.choices.filter((choice) => !heardChoices.has(choice));
-  const invitationKey = baseInvitation?.choices.length && !departure && scene && [...scene.features.values()].some(({ state, transitions }) =>
-    transitions?.some(({ from }) => from === state))
+  const invitationKey = !departure && scene && baseInvitation && (
+    (baseInvitation.choices.length && [...scene.features.values()].some(({ state, transitions }) =>
+      transitions?.some(({ from }) => from === state)))
+    || Boolean(baseInvitation.destination)
+  )
     ? `invitation:${JSON.stringify([sceneVisit, baseInvitation.question, baseInvitation.choices])}`
     : undefined;
+  const repeatedInvitation = Boolean(invitationKey && deliveredKeys.has(invitationKey));
+  if (repeatedInvitation && baseInvitation) {
+    onRepetition?.({
+      kind: "repeated_invitation",
+      detail: `Se omitió repetir la invitación «${baseInvitation.question}» sin cambios de escena.`,
+    });
+  }
   const addressedTo = victory && sameScene ? undefined : departure ? departure.invitation.addressedTo : (invitedId && nameOf(invitedId));
-  const invitation = !baseInvitation ? null : invitationKey && deliveredKeys.has(invitationKey)
+  const invitation = !baseInvitation ? null : repeatedInvitation
     ? addressedTo ? { question: "¿Qué hacés ahora?", choices: [], addressedTo }
       : { question: openQuestion, choices: [] }
     : { ...baseInvitation, choices: choices ?? [], ...(addressedTo && {
@@ -1884,9 +1902,17 @@ export function buildSceneOutcome(params: {
     : [];
   const combatFacts = committedCombatFacts(events, execution, state, sessionId,
     (id) => knowledge.visibleText(nameOf(id)), (text) => knowledge.visibleText(knowledge.publicNpcText(text)));
+  const visits = state.sceneWorld?.visits.get(sessionId) ?? [];
+  const revisitedScene = Boolean(scene && !sameScene && visits.filter((visit) => visit.sceneId === scene.id).length > 1);
+  if (revisitedScene && scene?.sensoryFrame) {
+    onRepetition?.({
+      kind: "repeated_scene_frame",
+      detail: `Reingreso a ${scene.name}: se omitió repetir el marco inicial de escena.`,
+    });
+  }
   const outcome = visibleOutcome({
     scene: scene ? { name: scene.name, question: openQuestion,
-      ...(!sameScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
+      ...(!sameScene && !revisitedScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
     party: sheets.map(({ name }) => name),
     authoredNames: knowledge.publicNames,
     ...(Object.keys(partyGenders).length && { partyGenders }),
@@ -2656,7 +2682,10 @@ export async function narrateSceneOutcome(
         const draft = narrationSchema.parse(raw);
         const spoken = (choice: string) => Boolean(draft.invitation && mentionsChoice(draft.invitation, choice));
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.guidanceKeys ?? []), ...(outcome.stayPromptKeys ?? []),
-          outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken) ? outcome.invitationKey : undefined,
+          outcome.invitationKey && (
+            (outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken))
+            || Boolean(outcome.invitation?.destination && draft.invitation)
+          ) ? outcome.invitationKey : undefined,
           ...(outcome.invitationGuidance ?? []).filter(({ choice }) => spoken(choice)).map(({ key }) => key)]
           .filter((id) => id !== undefined);
         const { text, speech } = assemble(draft, current);

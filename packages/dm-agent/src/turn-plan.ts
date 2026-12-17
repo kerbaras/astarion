@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -7,9 +7,10 @@ import { idSchema } from "@astarion/package-schema";
 import { z } from "zod";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
 import { committedFindings, publicFinding } from "./findings.js";
+import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { withModelRole } from "./observability.js";
-import { tableKnowledge } from "./table-knowledge.js";
+import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -97,6 +98,8 @@ export const turnPlanIntentSchema = z.strictObject({
   abilityId: idSchema.optional(),
   itemId: idSchema.optional(),
   featureId: idSchema.optional(),
+  observationResult: z.string().trim().min(1).max(240).optional()
+    .describe("Para observe sin featureId: qué ve o descarta el personaje en escena sin inventar secretos ni rasgos ocultos."),
   reachFeatureId: idSchema.optional().describe("Feature cuyo alcance otorga una prueba de ayuda física exitosa a targetId; solo para improvise."),
   reachQuestion: z.literal(true).optional().describe("Pregunta al DM sobre cómo alcanzar el feature indicado por targetId."),
   transitionId: idSchema.optional(),
@@ -143,7 +146,10 @@ export const turnPlanIntentSchema = z.strictObject({
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan }, ctx) => {
+}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult }, ctx) => {
+  if (observationResult && kind !== "observe") {
+    ctx.addIssue({ code: "custom", path: ["observationResult"], message: "observationResult solo se usa en intents kind:\"observe\"." });
+  }
   if (gestureSpan && (kind !== "move_local" || (moveAction ?? "step") !== "step" || !targetId
     || targetId === actor || gestureSpan === span || !span.includes(gestureSpan))) {
     ctx.addIssue({ code: "custom", path: ["gestureSpan"], message: "Citá solo el gesto adicional dentro del span del paso hacia un aliado." });
@@ -381,7 +387,7 @@ Reglas estrictas:
 - Una pregunta durante un viaje se responde desde el destino o con lo que se vio al pasar, no desde el punto de partida. Si no hay señales visibles del camino en la llegada, decilo desde la llegada sin nombrar la escena anterior.
 - Para status:"partially_answered", usá unresolved para lo que falta y, si no hay una fuente canónica ejecutada que ya lo cuenta, confirmed para el dato visible. Nunca juntes ambos en una sola frase. Para una respuesta desconocida que solo puede describir el DM, usá status:"unknown" y voice:"narrator". Si un PNJ responde, hablá en primera persona y desde su propia posición, nunca describas al PNJ desde la perspectiva de los héroes.
 - En scene_question, escribí la respuesta para la mesa: nombrá al héroe que observó el detalle y usá la tercera persona, nunca «desde donde estás» ni «distinguís».
-- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
+- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico; si no hay featureId, incluí observationResult con qué ve o qué queda descartado en la escena, sin inventar secretos ni rasgos ocultos. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
 - Para intentar recordar algo que coincide con scene.recalls, usá kind:"improvise" con recallId, sin improvisation ni targetId. Si pregunta qué se leyó, identificó o recordó, usá kind:"scene_question" con findingRef de scene.knownFindings que conteste esa pregunta, incluso si alguien vuelve a intentar la acción este turno; no tires de nuevo. Solo si todavía no hay un hallazgo conocido que responda y la lectura, identificación o recuerdo es una acción de este mismo plan, usá findingFromIntentId con el id de esa acción; no supongas que tuvo éxito. Si solo pregunta si puede intentar una prueba canónica, usá kind:"scene_question" con checkId de scene.checks. Si pide intentar la prueba ahora, usá kind:"check" con ese checkId.
 - Revisar si un aliado responde o respira es kind:"check_condition" con su targetId; no requiere herramienta, no cura ni estabiliza. Si declara también una curación, planificala por separado con la habilidad o consumible disponible; no inventes un tratamiento ni Esquivar.
 - Revisar, inspeccionar o saquear a un PNJ caído fuera de combate: usá kind:"search_body" con npcId de scene.bodies y bodyAction:"inspect", "search" o "take". «Reviso el cuerpo» es "search": si hay un solo cuerpo presente, usá ese npcId; si hay varios y no se identifica cuál, pedí aclaración. Buscar o inspeccionar no cambia la custodia y es válido aunque no haya objetos. Usá "take" solo si pide llevarse algo o saquear. Si nombra un objeto, copiá su nombre textual de span en itemSpan, incluso si el cuerpo no lo tiene. Agregá clueId solo si corresponde a ese mismo objeto en scene.props y el cuerpo lo tiene. Omití tanto itemSpan como clueId solo si pide saquear el cuerpo en general. No inventes objetos, no abras objetos ni reveles su contenido. No uses talk, check_condition, move_local ni handoff para registrar un cuerpo.
@@ -494,7 +500,7 @@ function numberedClarificationChoice(reply: string) {
   return /^(?:opci[oó]n\s+)?([1-4])(?:$|[).,:;-])/iu.exec(reply.trim());
 }
 
-function clarificationAction({ id: _id, span: _span, questionOutcome: _outcome, ...action }: TurnPlanIntent) {
+function clarificationAction({ id: _id, span: _span, questionOutcome: _outcome, observationResult: _observation, ...action }: TurnPlanIntent) {
   return action;
 }
 
@@ -1617,6 +1623,108 @@ function structuredDeclarationProblem(
   }
 }
 
+export interface PlanCritique {
+  kind: "repeated_npc_reply" | "empty_observe";
+  intentId: string;
+  detail: string;
+  nudged: boolean;
+}
+
+type DialogueResponse = Parameters<typeof resolveNpcDialogue>[2]["response"];
+
+const critiqueResponseKey = (response: DialogueResponse) => [
+  response.kind,
+  "reason" in response ? response.reason : "",
+  "clueId" in response ? response.clueId : "",
+  "offerId" in response ? response.offerId : "",
+  "answerId" in response ? response.answerId : "",
+].join(":");
+
+function plannedRepeatableDialogue(intent: TurnPlanIntent): DialogueResponse | undefined {
+  if (intent.kind !== "talk" || !intent.npcId) return undefined;
+  const { dialogueKind: mode, clueId, offerId, answerId } = intent;
+  if (mode === "acknowledge" || mode === "escort" || mode === "part" || mode === "farewell"
+    || mode === "callout" || mode === "banter" || mode === "refusal_unknown") return undefined;
+  if (mode === "known" && answerId) return { kind: "known", answerId };
+  if (mode === "identity") return { kind: "identity" };
+  if (mode === "agenda") return { kind: "agenda" };
+  if (mode === "fear") return { kind: "fear" };
+  if (mode === "refusal_boundary" || mode === "threat" || mode === "plea") return { kind: "refusal", reason: "boundary" };
+  if (mode === "refusal_gated" && clueId) return { kind: "refusal", reason: "gated", clueId };
+  if ((mode === "answer" || !mode) && clueId) return { kind: "answer", clueId };
+  if (mode === "offer" && offerId) return { kind: "offer", offerId };
+  return undefined;
+}
+
+export function authoredHandoff(state: Projection, sessionId: string, sceneId: string, line: string, request: string) {
+  const promise = line.match(/\b(?:te|les) (?:doy|daré|entrego|entregaré|paso|pasaré) ((?:un|una|el|la) [^.!?;]+)/iu);
+  const item = promise && handoffItem(promise[1]);
+  if (!item || !mentionsTableTerm(request, item)
+    || !/\b(?:baj\p{L}*|darnos|dar[nm]e|entreg\p{L}*|pas\p{L}*|tir\p{L}*|esper\p{L}*)\b/iu.test(request)) return;
+  for (const route of state.sceneWorld?.topology.routes ?? []) {
+    if (route.from !== sceneId || routeNeed(state, sessionId, route)) continue;
+    const handoff = crossingHandoff(route.crossing);
+    if (handoff?.item === item) return handoff;
+  }
+}
+
+function critiqueTurnPlan(
+  intents: readonly TurnPlanIntent[],
+  state: Projection,
+  sessionId: string,
+): { key: string; kind: PlanCritique["kind"]; intentId: string; detail: string; nudge: string } | undefined {
+  const scene = projectScene(state, sessionId);
+  if (!scene) return undefined;
+  const partyIds = [...projectCharacterSheets(state).keys()];
+
+  for (const intent of intents) {
+    if (intent.kind === "observe" && !intent.featureId && !intent.observationResult) {
+      return {
+        key: `empty_observe:${intent.actor}:${intent.span}`,
+        kind: "empty_observe",
+        intentId: intent.id,
+        detail: `observe sin featureId ni observationResult (${intent.span})`,
+        nudge: `El intent observe «${intent.span}» (${intent.id}) no apunta a ningún featureId ni trae observationResult, así que resolvería sin nada que narrar. Si corresponde a un elemento visible de scene.features, agregá su featureId; si no hay nada oculto ahí, agregá observationResult indicando brevemente qué revisa el personaje y qué queda descartado sin inventar secretos.`,
+      };
+    }
+
+    const response = plannedRepeatableDialogue(intent);
+    if (!response || !intent.npcId || !scene.npcs.has(intent.npcId)) continue;
+    const npc = state.sceneWorld?.npcs.get(intent.npcId);
+    if (!npc) continue;
+    const recipients = [...new Set([intent.actor, ...partyIds])];
+    let currentLine: string | undefined;
+    if (response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
+      || (response.kind === "refusal" && response.reason === "boundary")) {
+      try {
+        currentLine = resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist;
+      } catch {
+        continue;
+      }
+    }
+    const targetKey = critiqueResponseKey(response);
+    if (!state.sessions.get(sessionId)?.combat && response.kind === "known" && currentLine) {
+      const priorHandoff = npc.utterances.find((entry) => entry.narrativeHandoff?.answerId === response.answerId
+        && recipients.every((id) => entry.recipients.includes(id)));
+      if (!priorHandoff && authoredHandoff(state, sessionId, scene.id, currentLine, intent.span)) continue;
+    }
+    const earlier = [...npc.utterances].reverse().find((entry) => entry.response && entry.seq <= state.seq
+      && critiqueResponseKey(entry.response) === targetKey
+      && (currentLine === undefined || entry.gist === currentLine)
+      && recipients.every((id) => entry.recipients.includes(id)));
+    if (earlier) {
+      return {
+        key: `repeated_npc_reply:${npc.id}:${targetKey}`,
+        kind: "repeated_npc_reply",
+        intentId: intent.id,
+        detail: `${npc.name} repetiría la respuesta ${targetKey} ya entregada en #${earlier.seq}`,
+        nudge: `${npc.name} ya le dijo esa misma respuesta a la mesa («${earlier.gist}») y la situación de la escena no cambió. En vez de repetir la misma respuesta (${targetKey}), elegí un ángulo nuevo que responda a lo que preguntó el jugador (por ejemplo otra respuesta canónica, dialogueKind:"banter" con questionOutcome.status:"social", o questionOutcome.status:"unknown" si no sabe nada nuevo).`,
+      };
+    }
+  }
+  return undefined;
+}
+
 export async function planTurn(
   model: DmModel,
   params: {
@@ -1630,6 +1738,7 @@ export async function planTurn(
     stayVetoes?: readonly StayVeto[];
     clarification?: PendingClarification;
     mustAdvance?: boolean;
+    onCritique?: (critique: PlanCritique) => void;
   },
 ): Promise<TurnPlan> {
   const context = buildPlanContext(
@@ -1640,6 +1749,8 @@ export async function planTurn(
 
   const rejections: string[] = [];
   let partial: { plan: TurnPlan; uncovered: UncoveredSpan[]; intentWords: number; coveredWords: number } | undefined;
+  const nudgedCritiques = new Set<string>();
+  let fallbackPlan: TurnPlan | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     const reply = await withModelRole("brain", () =>
       model.generate(plannerInstructions, messages, planTools));
@@ -1713,7 +1824,7 @@ export async function planTurn(
       };
       const { coveredDispositions, uncovered, intentWords, coveredWords } = inputCoverage(params.inputs, normalizedIntents, selections,
         parsed.data.dispositions, parsed.data.clarification, parsed.data.consumedInputIds);
-      const plan = turnPlanSchema.parse({
+      const candidatePlan = turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,
         sequence: context.sequence,
@@ -1729,10 +1840,32 @@ export async function planTurn(
         ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
       });
-      if (!uncovered.length || (plan.decision === "wait" && !params.mustAdvance && params.inputs.every(({ id }) => id !== undefined))) return plan;
+      if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
+        && params.inputs.every(({ id }) => id !== undefined))) {
+        const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
+        if (critique) {
+          const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
+          params.onCritique?.({
+            kind: critique.kind,
+            intentId: critique.intentId,
+            detail: critique.detail,
+            nudged: shouldNudge,
+          });
+          if (shouldNudge) {
+            fallbackPlan = candidatePlan;
+            nudgedCritiques.add(critique.key);
+            messages.push({
+              role: "user",
+              text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): ${critique.nudge} Ajustalo y llamá a ${PLAN_TOOL_NAME}.`,
+            });
+            continue;
+          }
+        }
+        return candidatePlan;
+      }
       if (!partial || coveredWords > partial.coveredWords
         || (coveredWords === partial.coveredWords && intentWords >= partial.intentWords)) {
-        partial = { plan, uncovered, intentWords, coveredWords };
+        partial = { plan: candidatePlan, uncovered, intentWords, coveredWords };
       }
       problem = `Quedaron fragmentos de mensajes consumidos sin respuesta: ${uncovered.map(({ input, span }) =>
         `inputs[${input}] «${span}»`).join("; ")}. Cubrí cada uno con un intent o una disposición específica.`;
@@ -1744,6 +1877,7 @@ export async function planTurn(
       text: `El TurnPlan anterior (${JSON.stringify(raw ?? {})}) falló la validación: ${reason}. Corregilo y llamá a ${PLAN_TOOL_NAME}.`,
     });
   }
+  if (fallbackPlan) return fallbackPlan;
   if (partial) return { ...partial.plan, dispositions: [...partial.plan.dispositions!, ...partial.uncovered.map(holdUncovered)] };
   throw new TurnPlanRejectedError(rejections);
 }
