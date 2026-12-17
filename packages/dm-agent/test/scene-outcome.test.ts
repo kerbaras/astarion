@@ -884,7 +884,7 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
     ambience: outcome.motifs[0] ? { motifId: outcome.motifs[0].id, text: `${outcome.motifs[0].text}, lenta.` } : null,
     segments: outcome.beats.map((beat): DraftSegment => {
       const replyId = "replyId" in beat ? String(beat.replyId) : beat.quote !== undefined ? beat.ref : undefined;
-      return replyId ? { kind: "reply", replyId, ...(!beat.handoffLead && { lead: "La voz se abre paso entre los ruidos" }) } : { kind: "narration",
+      return replyId ? { kind: "reply", replyId, ...(!beat.handoffLead && !beat.crossingQuote && { lead: "La voz se abre paso entre los ruidos" }) } : { kind: "narration",
         text: beat.questionOutcome?.text ?? beat.confirmedResult ?? beat.requiredText
           ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro.") };
     }),
@@ -5805,6 +5805,121 @@ test("a job return pays once, keeps town open for questions, and lets the party 
   travel(8, "search", "Vuelvo a la Sala de cadenas.");
   assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
   assert.deepEqual([...store.project().party.values()].map(({ inventory }) => inventory.get("coins")), [8, 9, 8]);
+});
+
+test("a crossing narrates its committed action and host-inserted dialogue without allowing invented lines", async (t) => {
+  const campaign = kit();
+  const action = "La guardiana levanta el rastrillo:";
+  const quote = "Pisen las tablas secas.";
+  const crossing = `${action} «${quote}» El grupo cruza por el puente.`;
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing = crossing;
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "go", kind: "travel", actor: "ana", routeId: "walk", span: "Vamos a la Sala de cadenas." },
+  ]);
+  const draft = goodDraft(outcome);
+  draft.invitation = outcome.invitation?.question ?? null;
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const { model } = narratorReturning(draft);
+  const narration = await narrateSceneOutcome(model, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(crossing));
+  assert.ok(renderSceneOutcome(outcome).includes(crossing));
+  const sealed = outcome.beats.findIndex((beat) => beat.quote === quote);
+  assert.equal(outcome.beats[sealed].kind, "utterance");
+  assert.equal(outcome.beats[sealed - 1].confirmedResult, action);
+  draft.segments[sealed] = { kind: "narration", text: "«El puente está cerrado.»" };
+  assert.match(checkNarration(outcome, draft).join(), /réplica sellada/u);
+  draft.segments[sealed - 1] = { kind: "narration", text: `${action} «El puente está cerrado.»` };
+  assert.match(checkNarration(outcome, draft).join(), /no escribas diálogo/u);
+});
+
+test("runtime 2 retries a rejected crossing draft after restart without paying the travel reward twice", async (t) => {
+  const campaign = kit();
+  const topology = campaign.kit.topologies[0];
+  const quote = "El puente es suyo.";
+  topology.routes.find(({ id }) => id === "walk")!.crossing =
+    `La guardiana baja las cadenas: «${quote}». El paso queda abierto.`;
+  topology.openEnded = true;
+  topology.jobRewards = [{ id: "survey", routeIds: ["walk"], npcId: "guard", amount: 24, proof: "el mapa del canal" }];
+  const dir = mkdtempSync(join(tmpdir(), "astarion-crossing-retry-"));
+  const path = join(dir, "game.sqlite");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const audit: Record<string, unknown>[] = [];
+  let reject = true;
+  let planCalls = 0;
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        planCalls++;
+        const inputs = payload.inputs as { seat: string; text: string }[];
+        const intents = inputs.map(({ seat, text }, i): TurnPlanIntent => ({
+          id: `go${i}`, kind: "travel", actor: seat, span: text, routeId: "walk", sharedDeparture: true,
+        }));
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+      }
+      if (!payload.beats) return { text: "" };
+      const draft = goodDraft(payload);
+      draft.callback = null;
+      if (payload.invitation?.destination) draft.invitation = payload.invitation.question;
+      if (reject) draft.segments[0] = { kind: "narration", text: "«El puente se rompió.»" };
+      return { text: JSON.stringify(draft) };
+    },
+  };
+  const host = { strictNarration: true };
+  let game = new MultiplayerGame(model, "crossing-retry", path, (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: campaign,
+  }, host);
+  const state = () => game.state(0, 0, 0, null);
+  const until = async (phase: "retryable" | "waiting", turn: number) => {
+    for (let i = 0; i < 300; i++) {
+      const current = state();
+      if (current.phase === phase && current.turn === turn) return current;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail(`Expected turn ${turn} to be ${phase}; got turn ${state().turn} ${state().phase}`);
+  };
+  const travelAndReward = () => {
+    const store = new SqliteCanonLog(path, d20Ruleset, { readOnly: true });
+    try {
+      return store.read().filter((event) => event.type === "scene_traveled"
+        || (event.type === "inventory_set" && event.payload.itemId === "coins")
+        || (event.type === "quest_set" && event.payload.questId === "job_reward_survey"));
+    } finally { store.close(); }
+  };
+  try {
+    const ana = game.join("Ana", "guerrero");
+    const bea = game.join("Bea", "sanador");
+    const openingCursor = state().cursor;
+    game.submit(ana.token, 1, "Cruzamos juntos a la Sala de cadenas.");
+    game.submit(bea.token, 1, "Cruzo con Ana a la Sala de cadenas.");
+    const paused = await until("retryable", 1);
+    assert.equal(paused.paused, true);
+    assert.equal(paused.sceneId, "inside");
+    assert.ok(!paused.narration.some(({ kind, cursor }) => kind === "dm" && cursor > openingCursor));
+    assert.ok(audit.some(({ event }) => event === "narration_fallback"));
+    const before = travelAndReward();
+    assert.deepEqual(before.map(({ type }) => type), ["scene_traveled", "inventory_set", "inventory_set", "quest_set"]);
+    await game.close();
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      assert.equal(db.prepare("SELECT json_type(journal, '$.narrationPending') AS pending FROM turn_journal WHERE turn = 1")
+        .get()?.pending, "object");
+    } finally { db.close(); }
+    const committedPlanCalls = planCalls;
+    reject = false;
+    game = new MultiplayerGame(model, "crossing-retry", path, (event) => audit.push(event), undefined, host);
+    game.setPaused(false);
+    game.retry(ana.token, 1);
+    const resumed = await until("waiting", 2);
+    const published = resumed.narration.filter(({ kind, turn, cursor }) => kind === "dm" && turn === 1 && cursor > openingCursor);
+    assert.equal(published.length, 1);
+    assert.ok(published[0].text.includes(`«${quote}».`));
+    assert.match(published[0].text, /24 po/u);
+    assert.equal(planCalls, committedPlanCalls);
+    assert.deepEqual(travelAndReward(), before);
+  } finally { await game.close(); }
 });
 
 test("a legal terminal crossing without proof does not award coins", (t) => {
