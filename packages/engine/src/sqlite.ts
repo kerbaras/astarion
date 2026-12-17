@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { propose, replay, startRun } from "./index.js";
+import { commit, replay, startRun } from "./index.js";
 import type { RunSelection } from "./index.js";
 import { commandSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext } from "./events.js";
@@ -108,7 +108,7 @@ export class SqliteCanonLog {
   }
 
   #record(command: Command, context: EventContext, ruleset?: Ruleset, identity?: CommandIdentity): CanonEvent {
-    if (!identity) return this.#append((log) => [propose(log, command, context, ruleset)])[0];
+    if (!identity) return this.#append((log) => commit(log, command, context, ruleset))[0];
     const input = commandSchema.parse(command);
     const digest = (step = identity.step) => createHash("sha256").update(orderedJson({
       command: input, actor: context.actor, step,
@@ -141,7 +141,7 @@ export class SqliteCanonLog {
       if (identity.expectedSeq !== undefined && (log.at(-1)?.seq ?? 0) !== identity.expectedSeq) {
         throw new Error(`Canon head changed before command ${identity.id}`);
       }
-      return [propose(log, input, context, ruleset)];
+      return commit(log, input, context, ruleset);
     });
     this.#db.prepare(`
       INSERT INTO command_receipts (session_id, command_id, input_digest, event_seq, turn, step_id)

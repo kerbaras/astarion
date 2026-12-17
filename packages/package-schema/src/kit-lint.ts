@@ -1,4 +1,6 @@
 import type { CampaignPackageV2 } from "./kit.js";
+import { locationGraph } from "./locations.js";
+import type { SceneCondition } from "./locations.js";
 
 type Kit = CampaignPackageV2["kit"];
 type Topology = Kit["topologies"][number];
@@ -22,11 +24,27 @@ function reachableFeatureStates({ initialState, transitions = [] }: Feature): Se
 
 function trace(topology: Topology, routes: Route[]) {
   const usedAsPrerequisites = new Set(routes.flatMap((route) => route.requires));
-  const outgoing = new Map<string, Route[]>();
+  // A location's current scene can change, so a route reaches whichever of its destination's sibling scenes is current,
+  // and a kit trigger can move a party already there into the trigger's scene.
+  const { sceneLocation, sceneTriggers } = locationGraph(topology);
+  const siblings = (sceneId: string) => {
+    const locationId = sceneLocation.get(sceneId);
+    return topology.scenes.filter((scene) => scene.id === sceneId || (locationId && sceneLocation.get(scene.id) === locationId))
+      .map(({ id }) => id);
+  };
+  const outgoing = new Map<string, { id: string; to: string; requires: string[] }[]>();
+  const connect = (from: string, edge: { id: string; to: string; requires: string[] }) => {
+    const edges = outgoing.get(from) ?? [];
+    edges.push(edge);
+    outgoing.set(from, edges);
+  };
   for (const route of routes) {
-    const from = outgoing.get(route.from) ?? [];
-    from.push(route);
-    outgoing.set(route.from, from);
+    for (const to of siblings(route.to)) connect(route.from, { id: route.id, to, requires: route.requires });
+  }
+  for (const { id, setScene } of sceneTriggers) {
+    for (const from of siblings(setScene.sceneId)) {
+      if (from !== setScene.sceneId) connect(from, { id: `trigger:${id}`, to: setScene.sceneId, requires: [] });
+    }
   }
   const key = (sceneId: string, used: string[]) => JSON.stringify([sceneId, used]);
   const entry = key(topology.entrySceneId, []);
@@ -173,6 +191,7 @@ export function lintAdventureKit(kit: Kit): string[] {
     const scenes = scenesByTopology.get(id)!;
     const features = featuresByTopology.get(id)!;
     const routes = index(topology.routes, `route in topology ${id}`);
+    issues.push(...lintLocations(topology, kit));
     const jobRoutes = new Set<string>();
     for (const reward of index(topology.jobRewards ?? [], `job reward in topology ${id}`).values()) {
       const rewardOwner = `Job reward ${reward.id}`;
@@ -367,6 +386,112 @@ export function lintAdventureKit(kit: Kit): string[] {
         issues.push(`${objectiveOwner} needs a playable investigation or stealth path without combat`);
       }
     }
+  }
+  return issues;
+}
+
+function lintLocations(topology: Topology, kit: Kit): string[] {
+  const issues: string[] = [];
+  const owner = `Topology ${topology.id}`;
+  const scenes = new Map(topology.scenes.map((scene) => [scene.id, scene]));
+  const locations = new Map((topology.locations ?? []).map((location) => [location.id, location]));
+  if (!locations.size) {
+    if (topology.connections?.length || topology.sceneTriggers?.length) {
+      issues.push(`${owner} declares connections or scene triggers without locations`);
+    }
+    for (const scene of topology.scenes) {
+      if (scene.locationId) issues.push(`${owner} scene ${scene.id} names location ${scene.locationId} but the topology has no locations`);
+    }
+    return issues;
+  }
+  const duplicates = (items: readonly { id: string }[], kind: string) => {
+    const seen = new Set<string>();
+    for (const { id } of items) {
+      if (seen.has(id)) issues.push(`Duplicate ${kind} in topology ${topology.id}: ${id}`);
+      seen.add(id);
+    }
+  };
+  duplicates(topology.locations!, "location");
+  duplicates(topology.connections ?? [], "connection");
+  duplicates(topology.sceneTriggers ?? [], "scene trigger");
+  const regions = new Set(kit.regions.map(({ id }) => id));
+  for (const scene of topology.scenes) {
+    if (!scene.locationId) issues.push(`${owner} scene ${scene.id} has no locationId`);
+    else if (!locations.has(scene.locationId)) issues.push(`${owner} scene ${scene.id} references unknown location ${scene.locationId}`);
+  }
+  for (const location of locations.values()) {
+    if (!regions.has(location.regionId)) issues.push(`Location ${location.id} references unknown region ${location.regionId}`);
+    if (scenes.get(location.initialSceneId)?.locationId !== location.id) {
+      issues.push(`Location ${location.id} initial scene ${location.initialSceneId} is not one of its scenes`);
+    }
+  }
+  const entry = scenes.get(topology.entrySceneId);
+  const entryLocation = entry?.locationId && locations.get(entry.locationId);
+  if (entryLocation && entryLocation.initialSceneId !== entry.id) {
+    issues.push(`${owner} entry scene ${entry.id} must be the initial scene of location ${entryLocation.id}`);
+  }
+  const clues = new Map(kit.clues.map((clue) => [clue.id, clue]));
+  const npcs = new Map(kit.npcs.map((npc) => [npc.id, npc]));
+  const condition = (where: string, entry: SceneCondition) => {
+    const scene = "sceneId" in entry ? scenes.get(entry.sceneId) : undefined;
+    switch (entry.type) {
+      case "feature_state": {
+        const feature = scene?.features.find(({ id }) => id === entry.featureId);
+        if (!feature?.states.includes(entry.state)) {
+          issues.push(`${where} references unknown Feature state ${entry.sceneId}/${entry.featureId}/${entry.state}`);
+        }
+        return;
+      }
+      case "clock_filled":
+        if (!scene?.clocks?.some(({ id }) => id === entry.clockId)) {
+          issues.push(`${where} references unknown clock ${entry.sceneId}/${entry.clockId}`);
+        }
+        return;
+      case "scene_visited":
+        if (!scene) issues.push(`${where} references unknown scene ${entry.sceneId}`);
+        return;
+      case "clue_discovered":
+      case "prop_held":
+        if (!clues.has(entry.clueId)) issues.push(`${where} references unknown clue ${entry.clueId}`);
+        else if (entry.type === "prop_held" && !clues.get(entry.clueId)!.prop) {
+          issues.push(`${where} references clue ${entry.clueId}, which has no prop`);
+        }
+        return;
+      case "deal_struck":
+        if (!npcs.get(entry.npcId)?.offers.some(({ id }) => id === entry.offerId)) {
+          issues.push(`${where} references unknown offer ${entry.npcId}/${entry.offerId}`);
+        }
+        return;
+      case "npc_disposition":
+        if (!npcs.has(entry.npcId)) issues.push(`${where} references unknown NPC ${entry.npcId}`);
+        return;
+      case "location_scene":
+        if (scenes.get(entry.sceneId)?.locationId !== entry.locationId || !locations.has(entry.locationId)) {
+          issues.push(`${where} references scene ${entry.sceneId}, which is not in location ${entry.locationId}`);
+        }
+        return;
+      case "quest_flag":
+      case "item_held":
+        return;
+    }
+  };
+  for (const connection of topology.connections ?? []) {
+    const where = `Connection ${connection.id}`;
+    const [from, to] = connection.between;
+    if (from === to) issues.push(`${where} must join two different locations`);
+    for (const id of connection.between) {
+      if (!locations.has(id)) issues.push(`${where} references unknown location ${id}`);
+    }
+    for (const entry of connection.requires ?? []) condition(where, entry);
+  }
+  for (const trigger of topology.sceneTriggers ?? []) {
+    const where = `Scene trigger ${trigger.id}`;
+    const { locationId, sceneId } = trigger.setScene;
+    if (!locations.has(locationId)) issues.push(`${where} references unknown location ${locationId}`);
+    else if (scenes.get(sceneId)?.locationId !== locationId) {
+      issues.push(`${where} sets scene ${sceneId}, which is not in location ${locationId}`);
+    }
+    for (const entry of trigger.when) condition(where, entry);
   }
   return issues;
 }

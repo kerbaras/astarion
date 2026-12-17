@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -38,7 +38,11 @@ export type PlanExecutionResult = {
   directorSeqs?: number[];
   /** Opening actions still waiting for their hero's first combat turn, to carry into the next plan; absent until the plan finishes. */
   heldDeclarations?: HeldDeclaration[];
+  /** Brain-proposed off-screen scene switches the engine refused, with its reason. */
+  sceneChangeRejections?: SceneChangeRejection[];
 };
+
+export type SceneChangeRejection = { locationId: string; sceneId: string; reason: string };
 
 /** A hostile action declared before its hero's first turn, resolved when that turn comes in round 1 of the same fight. */
 export type HeldDeclaration = { turn: number; combatSeq: number; intent: TurnPlanIntent };
@@ -520,6 +524,7 @@ export function executeTurnPlan(
   const results: IntentResult[] = [...(options.existingResults ?? [])];
   const resultsById = new Map<string, IntentResult>(results.map((r) => [r.intentId, r]));
   const committedSeqs: number[] = [];
+  const sceneChangeRejections: SceneChangeRejection[] = [];
 
   if (plan.clarification && plan.intents.length === 0) {
     return { plan, results, committedSeqs };
@@ -541,7 +546,9 @@ export function executeTurnPlan(
     };
     const ctx: EventContext = actorOverride ? { ...context, actor: actorOverride } : context;
     const event = store.record(command, ctx, d20Ruleset, identity);
-    if (!committedSeqs.includes(event.seq)) committedSeqs.push(event.seq);
+    for (const { seq } of [event, ...triggeredSceneChanges(store.read(), event.seq)]) {
+      if (!committedSeqs.includes(seq)) committedSeqs.push(seq);
+    }
     return event;
   }, { previous: (intentId: string, subKey: string) => store.committedCommand?.(context.sessionId, commandId(intentId, subKey)) });
 
@@ -665,6 +672,15 @@ export function executeTurnPlan(
   }
 
   const heard = (seq: number) => seq <= plan.sequence || results.some(({ eventSeqs }) => eventSeqs.includes(seq));
+
+  for (const [index, { locationId, sceneId, reason }] of (plan.sceneChanges ?? []).entries()) {
+    try {
+      recordIdempotent({ type: "change_location_scene", locationId, sceneId, reason }, `scene-change:${index}`, "commit");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      sceneChangeRejections.push({ locationId, sceneId, reason: error.message });
+    }
+  }
 
   // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
   const submittingSeats = new Set(plan.inputs.map(({ seat }) => seat));
@@ -953,7 +969,18 @@ export function executeTurnPlan(
       : "no hizo la maniobra pendiente antes de ceder la iniciativa";
     results.push({ ...reject(intent, "invalid_timing", obstacle, state, context.sessionId, obstacle), heldIntent: intent });
   }
-  return { plan, results, committedSeqs, combatSeqs, heldDeclarations };
+  return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
+    ...(sceneChangeRejections.length && { sceneChangeRejections }) };
+}
+
+/** Scene switches the engine committed on its own right after the event at `seq`, through kit triggers. */
+function triggeredSceneChanges(events: readonly CanonEvent[], seq: number): CanonEvent[] {
+  const after: CanonEvent[] = [];
+  for (const event of events.filter((entry) => entry.seq > seq)) {
+    if (event.type !== "location_scene_changed" || event.actor !== ENGINE_ACTOR || event.seq !== seq + after.length + 1) break;
+    after.push(event);
+  }
+  return after;
 }
 
 function fallbackActivated(rule: NonNullable<TurnPlanIntent["fallbackFor"]>, primary: IntentResult | undefined) {

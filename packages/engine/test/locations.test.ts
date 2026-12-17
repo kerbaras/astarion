@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
+import type { CanonEvent, Command } from "../src/index.js";
+import type { CharacterSheet } from "../src/rulesets/d20/index.js";
+import { applyLocationSceneChange } from "../src/locations.js";
+import { SqliteCanonLog } from "../src/sqlite.js";
+
+const context = { sessionId: "first", actor: "dm" };
+const cause = { sourceId: "fixture" };
+
+function kit(): CampaignPackageV2 {
+  return {
+    schemaVersion: 2, id: "temple_kit", title: "The Temple",
+    ruleset: { id: "astarion-d20", version: "0.3.0" }, language: "en", toneNotes: [], contentToAvoid: [],
+    kit: {
+      regions: [{ id: "vale", name: "Vale" }],
+      topologies: [{
+        id: "vale", entrySceneId: "square",
+        locations: [
+          { id: "town", name: "Town", regionId: "vale", x: 0, y: 0, initialSceneId: "square",
+            description: "Low roofs around a muddy square.", gmNotes: "The mayor owes the gnomes money." },
+          { id: "temple", name: "Temple", regionId: "vale", x: 3, y: 1, initialSceneId: "nave" },
+          { id: "ranch", name: "Ranch", regionId: "vale", x: 5, y: 2, initialSceneId: "ranch_calm" },
+        ],
+        connections: [
+          { id: "temple_road", between: ["town", "temple"], kind: "road", travelHours: 2 },
+          { id: "crypt_tunnel", between: ["temple", "ranch"], kind: "hidden_passage", hidden: true,
+            requires: [{ type: "feature_state", sceneId: "nave", featureId: "altar", state: "cleansed" }] },
+        ],
+        sceneTriggers: [{
+          id: "town_celebrates",
+          when: [
+            { type: "feature_state", sceneId: "nave", featureId: "altar", state: "cleansed" },
+            { type: "item_held", itemId: "signed_note" },
+          ],
+          setScene: { locationId: "town", sceneId: "celebration" },
+        }],
+        scenes: [
+          { id: "square", locationId: "town", name: "Square", regionId: "vale", x: 0, y: 0, question: "Who needs help?",
+            mood: "wary", npcIds: ["warden"],
+            features: [{ id: "gate", name: "Gate", initialState: "shut", states: ["shut"] }] },
+          { id: "celebration", locationId: "town", name: "Feast", regionId: "vale", x: 0, y: 0,
+            question: "Who gets the credit?", mood: "jubilant", terminal: true, npcIds: [], features: [] },
+          { id: "nave", locationId: "temple", name: "Nave", regionId: "vale", x: 3, y: 1, question: "Can the altar be saved?",
+            npcIds: [], features: [{ id: "altar", name: "Altar", initialState: "defiled", states: ["defiled", "cleansed"],
+              transitions: [{ id: "cleanse", from: "defiled", to: "cleansed", action: "Cleanse it" }] }] },
+          { id: "ranch_calm", locationId: "ranch", name: "Ranch", regionId: "vale", x: 5, y: 2, question: "Is it quiet?",
+            npcIds: [], features: [] },
+          { id: "ranch_burning", locationId: "ranch", name: "Burning ranch", regionId: "vale", x: 5, y: 2,
+            question: "Who set the fire?", terminal: true, npcIds: [], features: [] },
+        ],
+        routes: [
+          { id: "to_temple", from: "square", to: "nave", method: "travel", requires: [] },
+          { id: "fight", from: "square", to: "nave", method: "combat", npcId: "warden", requires: [] },
+          { id: "talk", from: "square", to: "nave", method: "social", npcId: "warden", offerId: "escort", requires: [] },
+          { id: "search", from: "square", to: "nave", method: "investigation", clueId: "key", requires: [] },
+          { id: "ranch_back", from: "ranch_calm", to: "nave", method: "travel", requires: [] },
+          { id: "to_town", from: "nave", to: "square", method: "travel", requires: [] },
+          { id: "to_ranch", from: "nave", to: "ranch_calm", method: "travel", requires: [] },
+        ],
+      }],
+      npcs: [{ id: "warden", name: "Warden", archetype: "Guard", want: "Keep the road shut", fear: "Raiders",
+        boundary: "No strangers at night", voice: "Gruff",
+        offers: [{ id: "escort", terms: "Escort us", cost: "Pay the toll" }] }],
+      clues: [{ id: "key", fact: "The gate key hangs inside",
+        discoveries: [{ topologyId: "vale", sceneId: "square", featureId: "gate", method: "inspect" }] }],
+      objectives: [{ id: "save", topologyId: "vale", goal: "Save the temple", routeIds: ["fight", "talk", "search"] }],
+      complications: [], twists: [], bosses: [], palettes: [],
+    },
+  };
+}
+
+function hero(id: string): CharacterSheet {
+  return {
+    id, name: id, job: "guerrero", weapon: "mandoble", armor: "ninguna",
+    stats: { FUE: 3, VIT: 2, AGI: 1, PER: 0, INT: -1 },
+    trainedSkills: [], jobSkills: [], level: 1, xp: 0, hp: 10, maxHp: 10, mp: 1, maxMp: 1,
+    inventory: { weapons: [], armors: [], coins: 0, consumables: { pocion_vida: 0, pocion_mana: 0 } },
+    conditions: [], caido: false, zone: "cerca",
+    deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+  };
+}
+
+function table(t: TestContext, input = kit()) {
+  const log = new SqliteCanonLog(":memory:");
+  t.after(() => log.close());
+  const record = (command: unknown, actor = context.actor, sessionId = context.sessionId) =>
+    log.record(command as Command, { actor, sessionId });
+  log.initialize(input, 7, context);
+  record({ type: "enter_scene", sceneId: "square", cause });
+  record({ type: "set_sheet", playerId: "ana", sheet: hero("ana") });
+  const travel = (routeId: string) => record({ type: "travel", sceneId: log.project().sessions.get("first")!.sceneId, routeId,
+    actorIds: ["ana"], cause });
+  const cleanse = () => record({ type: "transition_feature", sceneId: "nave", featureId: "altar", transitionId: "cleanse", cause });
+  const note = () => record({ type: "set_inventory", playerId: "ana", itemId: "signed_note", quantity: 1 });
+  const switched = () => log.read().filter((event): event is Extract<CanonEvent, { type: "location_scene_changed" }> =>
+    event.type === "location_scene_changed");
+  return { log, record, travel, cleanse, note, switched };
+}
+
+test("a kit trigger switches the town to its win scene in the commit that satisfies it", (t) => {
+  const { log, travel, cleanse, note, switched } = table(t);
+  travel("to_temple");
+  cleanse();
+  assert.equal(switched().length, 0, "one condition is not enough");
+  const noteEvent = note();
+  assert.equal(noteEvent.type, "inventory_set", "the command's own event is returned");
+  const [fired] = switched();
+  assert.deepEqual(fired.payload, { locationId: "town", fromSceneId: "square", toSceneId: "celebration",
+    cause: { kind: "trigger", triggerId: "town_celebrates" } });
+  assert.equal(fired.seq, noteEvent.seq + 1);
+  assert.equal(fired.actor, ENGINE_ACTOR);
+  const state = log.project();
+  assert.equal(state.sceneWorld!.atlas.locations.get("town")!.currentSceneId, "celebration");
+  assert.equal(state.sessions.get("first")!.sceneId, "nave", "an off-screen switch leaves the party where it is");
+  note();
+  assert.equal(switched().length, 1, "a trigger fires once");
+});
+
+test("travel arrives at whatever is happening at the destination location now", (t) => {
+  const { log, travel, cleanse, note } = table(t);
+  travel("to_temple");
+  cleanse();
+  note();
+  travel("to_town");
+  const state = log.project();
+  assert.equal(state.sessions.get("first")!.sceneId, "celebration");
+  assert.equal(projectScene(state, "first")!.name, "Feast");
+  assert.equal(arrivalSceneId(state.sceneWorld!, "square"), "celebration");
+  assert.deepEqual(sessionsAtLocation(state, "town"), ["first"]);
+});
+
+test("a trigger that fires where the party stands moves the party into the new scene", (t) => {
+  const input = kit();
+  input.kit.topologies[0].sceneTriggers![0].when = [{ type: "item_held", itemId: "signed_note" }];
+  const { log, note } = table(t, input);
+  note();
+  const state = log.project();
+  assert.equal(state.sessions.get("first")!.sceneId, "celebration");
+  assert.deepEqual(state.sceneWorld!.visits.get("first")!.map(({ sceneId, exited }) => [sceneId, Boolean(exited)]),
+    [["square", true], ["celebration", false]]);
+});
+
+test("a trigger waits for the retreat travel of a party that fled together, not for a won fight or a scattered party", (t) => {
+  const input = kit();
+  input.kit.topologies[0].sceneTriggers![0].when = [{ type: "item_held", itemId: "signed_note" }];
+  const { log, record, note } = table(t, input);
+  record({ type: "set_sheet", playerId: "bruno", sheet: hero("bruno") });
+  note();
+  const beforeSwitch = replay(log.read().slice(0, -1));
+  const session = beforeSwitch.sessions.get("first")!;
+  session.escapePositions = new Map([["ana", { sceneId: "square", exitId: "to_temple", destinationId: "nave" }]]);
+  assert.deepEqual(dueSceneTriggers(beforeSwitch).map(({ id }) => id), ["town_celebrates"],
+    "bruno stood his ground and won, so ana's escape does not hold the trigger");
+  session.escapePositions.set("bruno", { sceneId: "square", exitId: "to_temple", destinationId: "nave" });
+  assert.deepEqual(dueSceneTriggers(beforeSwitch), [], "everyone standing fled: the retreat travel comes first");
+  session.escapePositions.set("bruno", { sceneId: "square", exitId: "back_alley", destinationId: "nave" });
+  assert.deepEqual(dueSceneTriggers(beforeSwitch).map(({ id }) => id), ["town_celebrates"],
+    "a party scattered through different exits stays, so nothing is held");
+  applyLocationSceneChange(beforeSwitch, log.read().at(-1) as Extract<CanonEvent, { type: "location_scene_changed" }>);
+  assert.equal(session.sceneId, "celebration");
+  assert.equal(session.escapePositions, undefined, "the old scene's exits mean nothing in the new one");
+});
+
+test("a trigger that ends the adventure where the party stands keeps the route that brought it there", (t) => {
+  const input = kit();
+  input.kit.topologies[0].sceneTriggers![0].when = [{ type: "item_held", itemId: "signed_note" }];
+  const { log, travel, note } = table(t, input);
+  travel("to_temple");
+  travel("to_town");
+  note();
+  const state = log.project();
+  assert.equal(state.sessions.get("first")!.sceneId, "celebration");
+  assert.equal(objectiveOutcome(state, "first")?.route.id, "to_town");
+});
+
+test("replay rejects a scene trigger whose conditions do not hold", (t) => {
+  const { log, travel, cleanse } = table(t);
+  travel("to_temple");
+  cleanse();
+  const forged = [...log.read(), {
+    seq: log.read().length + 1, sessionId: "first", actor: ENGINE_ACTOR, rng: [], type: "location_scene_changed",
+    payload: { locationId: "town", fromSceneId: "square", toSceneId: "celebration",
+      cause: { kind: "trigger", triggerId: "town_celebrates" } },
+  }];
+  assert.throws(() => replay(forged), /Scene trigger town_celebrates is not due/u);
+});
+
+test("a proposed off-screen switch is validated and committed like any other command", (t) => {
+  const { log, record, switched } = table(t);
+  assert.throws(() => record({ type: "change_location_scene", locationId: "town", sceneId: "celebration", reason: "Party time" }),
+    /Location town is on-screen/u);
+  assert.throws(() => record({ type: "change_location_scene", locationId: "ranch", sceneId: "nave", reason: "Fire" }),
+    /Scene nave does not belong to location ranch/u);
+  const event = record({ type: "change_location_scene", locationId: "ranch", sceneId: "ranch_burning",
+    reason: "The raiders reach the ranch while the party is away" });
+  assert.equal(event.type, "location_scene_changed");
+  assert.deepEqual(switched().map(({ payload }) => payload.cause),
+    [{ kind: "proposal", reason: "The raiders reach the ranch while the party is away" }]);
+  assert.equal(replay(log.read()).sceneWorld!.atlas.locations.get("ranch")!.currentSceneId, "ranch_burning");
+  assert.throws(() => record({ type: "change_location_scene", locationId: "ranch", sceneId: "ranch_burning", reason: "Again" }),
+    /already at scene ranch_burning/u);
+});
+
+test("connections are two-way unless one-way, and requirements open hidden passages", (t) => {
+  const { log, travel, cleanse } = table(t);
+  const exits = () => locationExits(log.project(), "temple").map(({ connection, toLocationId, open }) =>
+    [connection.id, toLocationId, open]);
+  assert.deepEqual(exits(), [["temple_road", "town", true], ["crypt_tunnel", "ranch", false]]);
+  travel("to_temple");
+  cleanse();
+  assert.deepEqual(exits(), [["temple_road", "town", true], ["crypt_tunnel", "ranch", true]]);
+});
+
+test("a kit without locations migrates on load to one location per scene", () => {
+  const input = kit();
+  const topology = input.kit.topologies[0];
+  delete topology.locations;
+  delete topology.connections;
+  delete topology.sceneTriggers;
+  topology.scenes = topology.scenes.filter(({ id }) => id !== "celebration" && id !== "ranch_burning");
+  topology.routes = topology.routes.filter(({ id }) => id !== "ranch_back");
+  for (const scene of topology.scenes) {
+    delete scene.locationId;
+    if (scene.id === "ranch_calm") scene.terminal = true;
+  }
+  const state = replay(startRun(input, 7, context));
+  const atlas = state.sceneWorld!.atlas;
+  assert.equal(atlas.authored, false);
+  assert.deepEqual([...atlas.locations.values()].map(({ definition, currentSceneId }) => [definition.id, currentSceneId]),
+    topology.scenes.map(({ id }) => [id, id]));
+  assert.deepEqual(atlas.connections.map(({ id, between, oneWay }) => [id, between, oneWay ?? false]),
+    [["to_temple", ["square", "nave"], false], ["to_ranch", ["nave", "ranch_calm"], true]]);
+});
+
+test("commit returns only the command's event when no trigger is due", () => {
+  const log = startRun(kit(), 7, context);
+  const events = commit(log, { type: "enter_scene", sceneId: "square", cause }, context);
+  assert.deepEqual(events.map(({ type }) => type), ["scene_entered"]);
+});

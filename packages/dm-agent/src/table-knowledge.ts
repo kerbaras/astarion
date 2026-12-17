@@ -1,4 +1,5 @@
 import type { Projection } from "@astarion/engine";
+import { gmOnlyPassages } from "./world-lore.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
 
 type Npc = { name: string; archetype: string };
@@ -112,8 +113,12 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const authoredText = (text: string) => redact(text, authoredPattern, false);
   const visibleText = (text: string) => redact(text, attributedPattern, true);
   const visitedScenes = new Set(world?.visits.get(sessionId)?.map(({ sceneId }) => sceneId));
+  const visitedLocations = new Set([...visitedScenes].map((id) => world?.atlas.sceneLocation.get(id)));
   const sceneNames = world
-    ? [...world.scenes].map(([id, { definition: { name } }]) => ({ id, name, visited: visitedScenes.has(id) }))
+    ? [...world.scenes].map(([id, { definition: { name } }]) => ({ id, name, visited: visitedScenes.has(id) })).concat(
+      world.atlas.authored ? [...world.atlas.locations.keys()].map((id) => ({
+        id: `location:${id}`, name: world.atlas.locations.get(id)!.definition.name, visited: visitedLocations.has(id),
+      })) : [])
     : [...state.world.locations.values()];
   const knownSceneNames = new Map(sceneNames.filter(({ name, visited }) =>
     visited || heard.some((text) => mentionsTableTerm(text, name))).map(({ id, name }) => [id, name]));
@@ -121,13 +126,15 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const scenePattern = tableTermPattern(withheldSceneNames);
   const privateClueFacts = [...world?.clues.values() ?? []].filter(({ definition }) => !publicClues.has(definition.id))
     .map(({ definition }) => definition.fact);
+  const gmPassages = gmOnlyPassages(state);
   const isPublicFactText = (text: string) => {
     if (authoredTerms.length) {
       for (const [term] of text.matchAll(attributedPattern)) {
         if (replacementFor(term, true) !== undefined) return false;
       }
     }
-    return !privateClueFacts.some((term) => mentionsTableTerm(text, term));
+    return !privateClueFacts.some((term) => mentionsTableTerm(text, term))
+      && !gmPassages.some((passage) => mentionsTableTerm(text, passage));
   };
   return {
     knowsName: (id: string) => known.has(id),
