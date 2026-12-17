@@ -51,6 +51,7 @@ test("quality arm lookup rejects unknown names and lists available implementatio
 });
 
 test("the hosted long-horizon fixture starts with the Qdrant arm selected", async (t) => {
+  assert.equal(longCampaign.schemaVersion, 2);
   const dir = mkdtempSync(join(tmpdir(), "astarion-qdrant-long-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const factory = resolveEvalArm("qdrant", { apiKey: "fixture" });
