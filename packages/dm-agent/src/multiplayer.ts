@@ -539,10 +539,15 @@ export class MultiplayerGame {
     return { phase: this.#phase };
   }
 
+  #combatCues(events: readonly CanonEvent[]) {
+    return events.flatMap((event) => event.sessionId === this.id && event.type === "boss_tactic_used" ? [event.payload.cue] : []);
+  }
+
   #publicRollResults(events: readonly CanonEvent[], afterRoll: number, view: TableView,
     knowledge?: ReturnType<typeof tableKnowledge>) {
     const rolls = tableRollResults(events, afterRoll, this.id, view, knowledge?.npcNameForText);
-    const cues = events.flatMap((event) => event.sessionId === this.id && event.type === "boss_tactic_used" ? [event.payload.cue] : []);
+    if (!rolls.length) return rolls;
+    const cues = this.#combatCues(events);
     return rolls.map((line) => ({ ...line, text: publicCombatLabel(knowledge?.visibleText(line.text) ?? line.text, cues) }));
   }
 
@@ -577,7 +582,8 @@ export class MultiplayerGame {
         || entry.kind === "table" && entry.text.startsWith("No se pudo completar el turno.")
           && (this.#pausedAt !== undefined || entry.turn < this.#turn) ? [] : [entry]),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
-      turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
+      turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id, (name) =>
+        publicCombatLabel(name, this.#combatCues(events))),
       rollCursor: events.at(-1)?.seq ?? 0,
       rollResults: this.#publicRollResults(events, afterRoll, view, knowledge),
     };

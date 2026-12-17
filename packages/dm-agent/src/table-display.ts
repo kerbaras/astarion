@@ -6,11 +6,12 @@ import type { d20Canon } from "./d20.js";
 
 type Table = Pick<ReturnType<typeof d20Canon>, "combat" | "party">;
 
-export function tableTurnOrder({ combat, party }: Table, state: Projection, sessionId: string) {
+export function tableTurnOrder({ combat, party }: Table, state: Projection, sessionId: string,
+  monsterLabel: (name: string) => string = (name) => name) {
   if (!combat.active) return null;
   const actors = new Map([
     ...party.map(({ id, name, deathSaves }) => [id, { id, name, alive: !deathSaves.dead }] as const),
-    ...combat.monsters.map(({ id, name, defeated }) => [id, { id, name, alive: !defeated }] as const),
+    ...combat.monsters.map(({ id, name, defeated }) => [id, { id, name: monsterLabel(name), alive: !defeated }] as const),
   ]);
   const turns = state.sessions.get(sessionId)?.combat ?? {
     actor: combat.currentActor,

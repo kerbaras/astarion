@@ -3584,7 +3584,7 @@ test("runtime 2 marks a movement-only continuation without changing the next ini
   const store = new SqliteCanonLog(table.path, d20Ruleset);
   try {
     const ctx = { sessionId: table.sessionId, actor: "dm" };
-    const raider = createMonster("E", { id: "raider", name: "Saqueador", zone: "cuerpo_a_cuerpo" });
+    const raider = createMonster("E", { id: "raider", name: "la criatura que embiste la puerta", zone: "cuerpo_a_cuerpo" });
     store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
       { id: "hero_1", isPlayer: true, agi: 1 }, { id: "hero_2", isPlayer: true, agi: 1 },
       { id: "raider", isPlayer: false, agi: raider.agi, monster: raider },
@@ -3601,6 +3601,8 @@ test("runtime 2 marks a movement-only continuation without changing the next ini
   const state = table.state();
   assert.equal(state.turnOrder?.current?.id, "hero_1");
   assert.equal(state.turnOrder?.next?.id, "hero_2");
+  assert.equal(state.turnOrder?.order.find(({ id }) => id === "raider")?.name, "la criatura");
+  assert.doesNotMatch(state.turnOrder?.text ?? "", /embiste la puerta/u);
   assert.match(state.narration.at(-1)?.text ?? "", /Ana, seguís en el mismo turno de iniciativa\. Todavía te queda la acción\./u);
 });
 
