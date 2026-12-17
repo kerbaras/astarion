@@ -3,18 +3,9 @@ import type { Projection } from "@astarion/engine";
 import { ARMORS, CONSUMABLES, JOBS, JOB_SKILLS, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
-import { explorationContext } from "./exploration.js";
 import { tableKnowledge } from "./table-knowledge.js";
-import type { HeardLine } from "./table-knowledge.js";
-import { routeNeed } from "./turn-plan.js";
 
-export function playerScene(state: Projection, sessionId: string, playerId: string, campaign?: CampaignPackage,
-  narration: readonly HeardLine[] = []) {
-  const knowledge = tableKnowledge(state, sessionId, undefined, narration);
-  const travelOption = (id: string) => {
-    const name = knowledge.sceneName(id);
-    return name ? `Ir a ${name}` : "Seguir por el camino";
-  };
+export function playerScene(state: Projection, sessionId: string, playerId: string, campaign?: CampaignPackage) {
   const scene = projectScene(state, sessionId);
   if (scene) {
     const { authoredText } = tableKnowledge(state, sessionId, [playerId]);
@@ -23,22 +14,14 @@ export function playerScene(state: Projection, sessionId: string, playerId: stri
       frame: scene.sensoryFrame === undefined ? undefined : authoredText(scene.sensoryFrame),
       clues: [...scene.clues.values()].filter(({ discoveries }) =>
         discoveries.some(({ recipients }) => recipients.includes(playerId))).map(({ fact }) => authoredText(fact)),
-      options: [...new Set(scene.reachableExits.flatMap((route) => {
-        return routeNeed(state, sessionId, route) ? [] : [travelOption(route.to)];
-      }))],
     };
   }
   const location = state.world.locations.get(state.world.partyLocationId ?? "");
   if (!campaign || state.sceneWorld || !location) return null;
-  const context = explorationContext(campaign, state, sessionId, true);
   return {
     name: location.name,
     frame: location.description,
     clues: [],
-    options: [...new Set([
-      ...(context?.exits.map(({ id }) => travelOption(id)) ?? []),
-      ...(context?.encounterTargets.map(({ name }) => `Atacar a ${name}`) ?? []),
-    ])],
   };
 }
 

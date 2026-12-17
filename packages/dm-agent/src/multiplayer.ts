@@ -684,7 +684,7 @@ export class MultiplayerGame {
     const { abilities: _abilities, ...character } = player;
     const { active, currentActor, monsters, initiative } = view.combat;
     const poll = this.#pollState(cursor, afterRoll, afterAction, state, view, events, player.id);
-    const scene = poll.phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm?.campaign, this.#entries);
+    const scene = poll.phase === "lobby" ? null : playerScene(state, this.id, player.id, this.#dm?.campaign);
     const freeFlow = this.#freeFlow(view, player.id);
     const canAct = freeFlow || (poll.eligible.includes(player.id) && !this.#ready(player.id)
       && (poll.deadline === null || poll.deadline > Date.now()));
@@ -703,7 +703,7 @@ export class MultiplayerGame {
       canAside: this.#canAside(view, player.id),
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
       panels: {
-        scene: scene && { ...scene, options: canAct ? scene.options : [] },
+        scene,
         sheet: playerSheet(player, inspirationBalance(state, player.id)),
         character,
       },
