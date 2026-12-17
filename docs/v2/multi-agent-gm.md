@@ -79,6 +79,19 @@ All Brain/GM and Narrator calls stay on **medium reasoning models** (never low �
 | **Rulekeeper** | Wraps `@astarion/engine` + rules manual (`docs/v2/rules.md`, spells, items, creatures). Enforces legality, rolls seeded dice, applies timed effects, answers rules `ask` queries. | Reads full engine projection; answers player `ask` queries with public/seat-visible data only | **YES — sole writer of `CanonEvent`s and RNG draws** | Synchronous deterministic execution (0 ms LLM for standard rules; optional manual-lookup tool for edge queries) |
 | **Narrator** | System 1 voice of the game (Rioplatense Spanish, Critical Role presence). Sees `SceneOutcome`, public `narratorBrief`, `freeCues`, current scene transcript, and public story-lookup tools (`remember_story`, `get_table_knowledge`). | **NEVER.** Enforced by `tableKnowledge` + `sanitizeNarratorBundle` + prose gate | No (read-only) | Synchronous on System 2 beats (`gpt-6.1-terra`, medium) + fast chime-in loop (Phase 3) |
 
+### Cartographer World Model: Locations, Active Scene Pointers & Reaction Sheets
+
+Today (`packages/package-schema/src/kit.ts`), `sceneSchema` fuses place and situation into one node (`regionId`, `x`, `y`, `question`, `sensoryFrame`, `npcIds`, `features`, `clocks`, `pressureMoves`), connected by one-way `routes` (`travel`, `combat`, `social`, `investigation`, `stealth`, `fail_forward`). Per-scene `checks` (with `success`, `failure`, `natural20`, `natural1` edges) and `recalls` already function as proto-reaction sheets.
+
+In the multi-agent model (Phase 2 Cartographer upgrade):
+1. **Stable location graph:** Locations are persistent map nodes with two-way connections (roads, doors, hidden passages) and coordinates. Roaming entities (e.g., a flying dragon patrol) move along this graph.
+2. **Per-location active scene pointer:** Each location points to its `currentSceneId` (what is currently happening there). The Brain / Storyteller can propose off-screen scene transitions in *any* location (e.g., *"the square is now under evacuation"*), committed by Rulekeeper as deterministic `location_scene_changed` engine events so saves and replays remain 100% reproducible.
+3. **Per-scene Reaction Sheets & Unified Roll Tables:** Each scene carries a structured reaction sheet combining `freeCues` (public ambient details for the Narrator's System 1 fast loop), `gatedCues` (check-locked discoveries for System 2), check/recall outcome edges (`success`, `failure`, `natural20`, `natural1`), and kit roll tables. Today only DC checks exist (`sceneSchema.checks`); Phase 2 adds one kit roll-table type (`die`, `ranges`, `entries`, `scope: "global" | "location"`, `trigger: "new_day" | "enter_location" | "gather_rumors" | "spell_cast" | ...`) whose entries can emit a cue, apply a timed effect, move an entity, or mark a `"dm_invention"` row (where the Brain proposes an effect validated by Rulekeeper). **Both the engine (automatically on matching triggers) and the Brain (on demand via a Rulekeeper `roll_table(tableId)` tool) may initiate a roll, provided the table is attached to the current location/scene or global scope.** Rulekeeper executes the roll with the seeded PRNG, logs canonical events so saves and replays reproduce identical outcomes, and keeps unrevealed results in hidden canon until the party learns them (private module tables stay in the external kit, never the repo):
+   - **Global roll tables (`scope: "global"`, Cartographer + Rulekeeper):** Triggered on travel, new day, or world ticks (e.g., a roaming creature's `1d20 -> locationId` table). Rulekeeper rolls and commits `world_table_rolled` / `entity_moved`; Cartographer alerts the Brain if the entity intercepts the party's path or current location.
+   - **Local rumor / tale tables (`scope: "location"`):** Triggered when the party gathers gossip or speaks with locals, returning one unrevealed rumor entry (optionally linking a target location or hook) without repeating already-heard entries.
+   - **Difficulty checks (feature/scene-level):** Explicit search/action gates specifying trigger, stat/skill, and DC (e.g., searching a wall with a DC 15 Wisdom/Perception check to uncover a hidden passage or `gatedCue`).
+   - **Triggered reaction / zone tables (`scope: "location"`):** Conditional rules that fire on matching in-location events (e.g., a wild-magic zone triggering a `1d20` range table whenever a creature expends a spell slot, applying timed effects with duration and removal conditions through Rulekeeper).
+
 ### No-Hints / Frustration Contract
 
 Consistent with PR #181, **no agent may offer unsolicited hints or option menus**. The Storyteller tracks `frustration: "none" | "mild" | "stuck_and_frustrated"` from the conversation trajectory. Only when `frustration === "stuck_and_frustrated"` may `narratorBrief.pacingNote` authorize a subtle, in-world sensory or NPC steer — never an OOC hint.
@@ -137,3 +150,24 @@ A beat on `main` already averages ~15s (Brain medium ~6–8s + Narrator medium ~
    - Introduce LangGraph.js `StateGraph` for parallel subagent fan-out (`Storyteller` + `Cartographer` + `Rulekeeper`) with typed visibility channels.
 3. **Phase 3 (Continuous non-combat table & System 1 chime-in):**
    - Add `N`-message / `T`-second bucket trigger in `MultiplayerGame` that lets the Narrator chime in read-only from `freeCues` + `narratorBrief` during player banter without waiting for System 2.
+
+---
+
+## 8. Phase 1 Pilot Eval (`--arm gm-storyteller` vs `main`)
+
+Run against PR #190's 42-beat `tide-register` long-horizon fixture (2 plays × 3 judgments, OpenAI `gpt-6.2-sol` Brain / `gpt-6.1-terra` Narrator & Judge, medium reasoning):
+
+| Metric | `main` (PR #190 pilot) | `gm-storyteller` (Phase 1) | Delta |
+| --- | ---: | ---: | ---: |
+| `coherence` (1–5) | 3.33 | 2.33 | -1.00 |
+| `paid` held asks (of 2) | 2.00 | 0.50 | -1.50 |
+| `deliveredWithoutReminder` | 2.00 | 0.50 | -1.50 |
+| `factsRecalled` (of 2) | 1.00 | 0.00 | -1.00 |
+| `promisesKept` (of 1) | 0.00 | 0.00 | 0.00 |
+| `travelContinuous` | 1.00 | 1.00 | 0.00 |
+| Spend (2 plays × 3 judges) | $2.28 | $3.16 | +38% |
+
+### Root-Cause Diagnosis (Why Phase 1 Lost to `main`)
+1. **Storyteller lacked kit/NPC answer facts and told the Brain not to answer:** Because `buildStorytellerWorldSnapshot` omitted NPC answer definitions / clue payloads, `onTurnEnd` wrote *"el contenido del sobre abierto no está establecido / sin inventar el contenido del sobre"* into `gmBrief.openThreads` and `gmBrief.nextFocus`, actively suppressing the Brain from paying the two held asks (`ask-3`, `ask-4`) even after the envelope was opened.
+2. **Competing filler threads buried planted facts & promises:** `sceneCompaction.summary` retained both early facts (*dos cintas color cobre*, *segundo cajón bajo el paño verde*) and the lantern promise verbatim, but `gmBrief.activeGoals` elevated low-stakes filler beats (*revisar la sujeción del tablero*, *examen de los mangos*) into `nextFocus`, crowding out recall and promise fulfillment on return.
+3. **Every-beat Storyteller refresh added +38% spend:** Running a medium-reasoning Storyteller generation on all 42 beats (84 calls across 2 plays) burned ~$0.88 extra on routine filler turns; Storyteller refreshes should be gated on scene transitions, NPC reveals, or every `K` beats.
