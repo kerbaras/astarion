@@ -49,8 +49,10 @@ function kit(): CampaignPackageV2 {
           scene("square", "town", 0),
           { ...scene("path", "road", 1, [{ id: "gate", name: "Gate", initialState: "shut", states: ["shut"] }]), npcIds: ["warden"] },
           scene("nave", "temple", 2, [{ id: "altar", name: "Altar", initialState: "still", states: ["still"] }]),
-          { ...scene("vault", "crypt", 3), terminal: true }, scene("lookout", "ridge", 4),
+          { ...scene("vault", "crypt", 3), terminal: true }, scene("lookout", "ridge", 4), scene("nave_open", "temple", 2),
         ],
+        sceneTriggers: [{ id: "stair_found", when: [{ type: "clue_discovered", clueId: "lever" }],
+          setScene: { locationId: "temple", sceneId: "nave_open" } }],
         routes: [
           { id: "walk_out", from: "square", to: "path", method: "travel", requires: [] },
           { id: "walk_back", from: "path", to: "square", method: "travel", requires: [] },
@@ -61,6 +63,7 @@ function kit(): CampaignPackageV2 {
           { id: "talk", from: "path", to: "nave", method: "social", npcId: "warden", offerId: "escort", requires: [] },
           { id: "search", from: "path", to: "nave", method: "investigation", clueId: "key", requires: [] },
           { id: "descend", from: "nave", to: "vault", method: "travel", requires: [] },
+          { id: "descend_open", from: "nave_open", to: "vault", method: "travel", requires: [] },
         ],
       }],
       npcs: [{ id: "warden", name: "Warden", archetype: "Guard", want: "Keep the road shut", fear: "Raiders",
@@ -149,6 +152,13 @@ test("a hidden passage opens once canon meets its requirement", (t) => {
   assert.deepEqual(planSceneRoute(state(), sessionId, "walk_out"), { error: "La ruta walk_out no sale de la locación del grupo." });
 });
 
+test("a scene exit the engine would refuse is reported closed even when the map connection is open", (t) => {
+  const { state, travel } = table(t);
+  travel("square", "walk_out");
+  assert.equal(planRoute(state(), "road", "temple").status, "open");
+  assert.deepEqual(planSceneRoute(state(), sessionId, "search"), { error: "La salida search no está abierta: clue key is not discovered" });
+});
+
 test("the overview places the party and every roaming entity, with how far each one is", (t) => {
   const { state, move } = table(t);
   move("dragon", "road");
@@ -191,6 +201,18 @@ test("alerts fire once when an entity reaches, nears or crosses the party", (t) 
   const crossed = cartographerAlerts(state(), store.read(), sessionId, back);
   assert.deepEqual(crossed.map(({ kind, locationId }) => [kind, locationId]), [["crossed_paths", "road"]],
     "the dragon flew road to town while the party walked town to road");
+});
+
+test("a scene change where the party stands is not a new encounter", (t) => {
+  const { store, state, travel, move } = table(t);
+  move("dragon", "temple");
+  travel("square", "walk_out");
+  travel("path", "walk_on");
+  const arrived = store.read().at(-1)!.seq;
+  store.record({ type: "reveal_clue", sceneId: "nave", clueId: "lever", method: "inspect", sourceId: "altar",
+    recipients: ["ana"], cause: { sourceId: "ana" } }, { sessionId, actor: "dm" });
+  assert.equal(state().sessions.get(sessionId)?.sceneId, "nave_open", "the trigger moved the party's scene");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, arrived), []);
 });
 
 test("withCartographer gives the Brain map tools and alerts, traced as cartographer, and leaves the narrator alone", async (t) => {

@@ -1,4 +1,4 @@
-import { locationExits } from "@astarion/engine";
+import { locationExits, routeBlocker } from "@astarion/engine";
 import type { CanonEvent, EntityState, Projection } from "@astarion/engine";
 import type { KitConnection, SceneCondition } from "@astarion/package-schema";
 import { z } from "zod";
@@ -157,6 +157,8 @@ export function planSceneRoute(state: Projection, sessionId: string, routeId: st
   const to = world.atlas.sceneLocation.get(route.to);
   if (!from || !to) return { error: `La ruta ${routeId} no une locaciones del mapa.` };
   if (world.atlas.sceneLocation.get(route.from) !== from) return { error: `La ruta ${routeId} no sale de la locación del grupo.` };
+  const blocker = routeBlocker(world, sessionId, route);
+  if (blocker) return { error: `La salida ${routeId} no está abierta: ${blocker}` };
   return planRoute(state, from, to);
 }
 
@@ -185,6 +187,16 @@ export function mapOverview(state: Projection, sessionId: string) {
   };
 }
 
+/** When the party reached its current location; scene changes there do not count as arriving. */
+function partyArrivalSeq(state: Projection, sessionId: string): number {
+  const world = state.sceneWorld!;
+  const visits = world.visits.get(sessionId) ?? [];
+  const locationOf = (index: number) => world.atlas.sceneLocation.get(visits[index]!.sceneId);
+  let first = visits.length - 1;
+  while (first > 0 && locationOf(first - 1) === locationOf(first)) first--;
+  return visits[first]?.entered.seq ?? 0;
+}
+
 const isEntityMove = (event: CanonEvent): event is EntityMoved => event.type === "entity_moved";
 
 /**
@@ -199,7 +211,7 @@ export function cartographerAlerts(
   const here = partyLocationId(state, sessionId);
   if (!atlas || !here || !atlas.entities.size) return [];
   const recent = sinceSeq === undefined ? [] : events.filter(({ seq }) => seq > sinceSeq);
-  const partyArrivedAt = state.sceneWorld!.visits.get(sessionId)?.at(-1)?.entered.seq ?? 0;
+  const partyArrivedAt = partyArrivalSeq(state, sessionId);
   const fresh = (seq: number) => sinceSeq === undefined || seq > sinceSeq;
   const near = neighbours(state, here);
   const alerts: CartographerAlert[] = [];
