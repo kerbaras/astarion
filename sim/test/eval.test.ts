@@ -172,7 +172,7 @@ test("the party retreat recap and subsequent exploration leave the combat segmen
     return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
   };
   const table = await playTable(models, new EvalBudget(1), {
-    ...options(t), seed: 43, turns: 4, personas: ["cautious", "social"],
+    ...options(t), seed: 43, turns: 4, personas: ["cautious", "social"], timeoutMs: 5000,
   });
   assert.deepEqual(table.issues, []);
   assert.ok(table.events.some(({ type }) => type === "combat_fled"));
