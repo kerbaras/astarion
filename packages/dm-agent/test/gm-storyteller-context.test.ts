@@ -393,4 +393,8 @@ test("gm-storyteller chime-in cues carry free cues and direction but never gated
     storytellerDirection: { storyBeat: "La tarde se estira en la plaza.", callbacks: [], avoidRepeating: ["la lluvia"], pacingNote: "" },
   });
   assert.ok(!JSON.stringify(cues).includes("conejo"));
+  const moved = createGmStorytellerContextSystem({ sessionId: ctx.sessionId, model,
+    savedState: { ...savedState, lastSceneId: "a-scene-the-party-left" } });
+  assert.equal(moved.chimeInCues?.({ sessionId: ctx.sessionId, state, knowledge,
+    isPublicText: (text) => knowledge.isPublicTranscriptText(text) }), undefined, "cues from another scene are stale");
 });
