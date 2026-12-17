@@ -21,7 +21,7 @@ import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
-import { planTurn } from "../src/turn-plan.js";
+import { buildPlanContext, planTurn } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
@@ -3512,6 +3512,94 @@ test("a party wipe closes the outcome even though the scene has open exits", (t)
   assert.equal(outcome.callbacks.length, 0);
   assert.match(renderSceneOutcome(outcome), /el grupo cae\.$/u);
   assert.notDeepEqual(checkNarration(outcome, { ...goodDraft(outcome), invitation: "¿A dónde van ahora?" }), []);
+});
+
+test("reading the South Marker says what its trail marks show, and the table can ask again", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const question = (turn: number, seq: number) => {
+    return renderSceneOutcome(play(store, ctx, turn, [
+      { id: "question", kind: "scene_question", actor: "bea", span: "¿Qué dicen las marcas del sendero?",
+        findingRef: `${seq}:hito_del_sur:despejar_hito` },
+    ]).outcome);
+  };
+  assert.match(question(1, store.read().at(-1)!.seq + 1), /no hay indicios/iu);
+  const { execution, outcome } = play(store, ctx, 2, [
+    { id: "read", kind: "interact", actor: "ana", span: "Aparto la corteza del hito para leer las marcas",
+      featureId: "hito_del_sur", transitionId: "despejar_hito" },
+  ]);
+  const finding = /Las marcas indican que el sendero baja hacia la Bóveda de Raíces/iu;
+  assert.match(renderSceneOutcome(outcome), finding);
+  assert.match(question(3, execution.results[0].eventSeqs[0]), finding);
+});
+
+for (const face of [2, 16]) {
+  test(`the black-roots recall makes its canonical lore public only on success (d20=${face})`, (t) => {
+    const campaign = loadDemoKitCampaign();
+    const dry = campaign.kit.topologies[0];
+    dry.entrySceneId = "boveda_de_raices";
+    const { store, ctx } = setup(t, campaign, dry);
+    const proposal = plan(store, 1, [
+      { id: "recall", kind: "improvise", actor: "ana", span: "Intento recordar algo sobre las raíces negras", recallId: "raices_negras" },
+    ]);
+    const finding = /se tensan al compás del pulso del portal/iu;
+    const context = () => {
+      const events = store.read();
+      return buildPlanContext(replay(events), events, ctx.sessionId, proposal.inputs).scene;
+    };
+    assert.deepEqual(context()?.recalls, [{ id: "raices_negras", subject: "Recordar saber arcano sobre las raíces negras" }]);
+    assert.doesNotMatch(JSON.stringify(context()), finding);
+    const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+    assert.ok(pending.pendingRoll);
+    assert.doesNotMatch(JSON.stringify(context()), finding);
+    const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+      resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [face] } } });
+    const events = store.read();
+    const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+    const resolved = events.filter(({ type }) => type === "rule_resolved").at(-1)!;
+    const answer = play(store, ctx, 2, [
+      { id: "question", kind: "scene_question", actor: "bea", span: "¿Qué recordó Ana sobre las raíces?",
+        findingRef: `${resolved.seq}:recall` },
+    ]);
+    assert.equal(answer.execution.results[0].spentAction, false);
+    assert.equal(answer.execution.results[0].eventSeqs.length, 0);
+    if (face === 16) {
+      assert.match(renderSceneOutcome(outcome), finding);
+      assert.match(renderSceneOutcome(answer.outcome), finding);
+      assert.match(JSON.stringify(context()?.knownFindings), finding);
+    } else {
+      assert.doesNotMatch(renderSceneOutcome(outcome), finding);
+      assert.match(renderSceneOutcome(answer.outcome), /no hay indicios/iu);
+      assert.deepEqual(context()?.knownFindings, []);
+    }
+  });
+}
+
+test("the table can ask about reading the failing rune without touching it, and a successful read identifies it", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies[0];
+  dry.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, dry);
+  const question = play(store, ctx, 1, [
+    { id: "question", kind: "scene_question", actor: "ana", span: "¿Puedo usar saber arcano para identificar la runa sin tocarla?",
+      checkId: "leer_sello" },
+  ]);
+  assert.equal(question.execution.results[0].eventSeqs.length, 0);
+  assert.match(renderSceneOutcome(question.outcome), /puede intentarlo con una prueba de saber arcano/iu);
+  assert.doesNotMatch(renderSceneOutcome(question.outcome), /la runa partida/iu);
+  const proposal = plan(store, 2, [
+    { id: "rune", kind: "check", actor: "ana", span: "Identifico la runa que cede al pie del arco", checkId: "leer_sello" },
+  ]);
+  const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll);
+  const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [16] } } });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ requiredText }) => requiredText?.includes("La runa partida al pie del arco es la que está cediendo")));
+  const followUp = play(store, ctx, 3, [
+    { id: "question", kind: "scene_question", actor: "bea", span: "¿Cuál de las runas cede?", checkId: "leer_sello" },
+  ]);
+  assert.match(renderSceneOutcome(followUp.outcome), /La runa partida al pie del arco es la que está cediendo/iu);
 });
 
 test("scene_question answers directly from committed feature state instead of saying no hay indicios", (t) => {

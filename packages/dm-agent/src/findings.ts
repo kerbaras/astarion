@@ -1,0 +1,54 @@
+import type { CanonEvent, Projection, StakesCheckOutcome } from "@astarion/engine";
+import type { tableKnowledge } from "./table-knowledge.js";
+
+export const recallPresetPrefix = "recall_";
+
+export function recallFinding(state: Projection, event: Extract<CanonEvent, { type: "rule_resolved" }>) {
+  const { action, args, outcome } = event.payload;
+  const result = outcome as { kind?: string; check?: { success?: boolean } | null };
+  const preset = args.improvisation as { id?: string } | undefined;
+  if (action !== "improvise" || result.kind !== "acted" || !result.check?.success
+    || !preset?.id?.startsWith(recallPresetPrefix)) return undefined;
+  const world = state.sceneWorld;
+  const visit = world?.visits.get(event.sessionId)?.find(({ entered, exited }) =>
+    entered.seq < event.seq && (!exited || exited.seq > event.seq));
+  const recall = visit && world?.scenes.get(visit.sceneId)?.definition.recalls
+    ?.find(({ id }) => preset.id === recallPresetPrefix + id);
+  return recall?.finding;
+}
+
+export function transitionFinding(state: Projection, sceneId: string, featureId: string, transitionId: string) {
+  return state.sceneWorld?.scenes.get(sceneId)?.definition.features.find(({ id }) => id === featureId)
+    ?.transitions?.find(({ id }) => id === transitionId)?.finding;
+}
+
+type Finding = { ref: string; seq: number; fact: string; sceneId?: string; checkId?: string };
+
+export function committedFindings(state: Projection, events: readonly CanonEvent[], sessionId: string, through: number): Finding[] {
+  return events.flatMap((event) => {
+    if (event.sessionId !== sessionId || event.seq > through) return [];
+    const transition = (sceneId: string, featureId: string, transitionId: string, checkId?: string) => {
+      const fact = transitionFinding(state, sceneId, featureId, transitionId);
+      return fact ? [{ ref: `${event.seq}:${featureId}:${transitionId}`, seq: event.seq, fact, sceneId, checkId }] : [];
+    };
+    if (event.type === "feature_transitioned") {
+      const { sceneId, featureId, transitionId } = event.payload;
+      return transition(sceneId, featureId, transitionId);
+    }
+    if (event.type !== "rule_resolved") return [];
+    const outcome = event.payload.outcome as StakesCheckOutcome;
+    if (outcome.kind === "stakes_check_resolved") {
+      const { sceneId } = event.payload.args as { sceneId: string };
+      return outcome.effects.flatMap((effect) => effect.type === "feature"
+        ? transition(sceneId, effect.featureId, effect.transitionId, outcome.checkId) : []);
+    }
+    const fact = recallFinding(state, event);
+    return fact ? [{ ref: `${event.seq}:recall`, seq: event.seq, fact }] : [];
+  });
+}
+
+export function publicFinding(fact: string | undefined, knowledge: ReturnType<typeof tableKnowledge>) {
+  if (!fact) return undefined;
+  const safe = knowledge.authoredText(fact);
+  return knowledge.isPublicTranscriptText(safe) ? safe : undefined;
+}

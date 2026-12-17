@@ -1,9 +1,11 @@
 import { effectiveNpcWant, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
+import { SKILL_LABELS } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
+import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import type { DmModel, Message, Reply } from "./model.js";
 import type { NarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
@@ -86,13 +88,16 @@ function engineNumbers(value: unknown, out: number[] = []): number[] {
   return out;
 }
 
-function featurePayoff(state: Projection, sceneId: string, featureId: string, transitionId: string, actor: string) {
+function featurePayoff(state: Projection, sceneId: string, featureId: string, transitionId: string, actor: string,
+  knowledge: ReturnType<typeof tableKnowledge>) {
   const feature = state.sceneWorld?.scenes.get(sceneId)?.definition.features.find(({ id }) => id === featureId);
   const transition = feature?.transitions?.find(({ id }) => id === transitionId);
   if (!feature || !transition) return undefined;
   const action = transition.action;
-  return eventBeat(`${actor} consigue ${action.charAt(0).toLowerCase()}${action.slice(1)}`,
-    { featureResult: { actor, feature: feature.name, action } });
+  const result = sentence(`${actor} consigue ${action.charAt(0).toLowerCase()}${action.slice(1)}`);
+  const finding = publicFinding(transitionFinding(state, sceneId, featureId, transitionId), knowledge);
+  return eventBeat(finding ? `${result} ${sentence(finding)}` : result,
+    { featureResult: { actor, feature: feature.name, action }, ...(finding && { requiredText: finding }) });
 }
 
 function cluePayoff(state: Projection, event: CanonEvent, clueId: string, privatePayoffs?: PrivatePayoff[]) {
@@ -212,7 +217,8 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     }
     case "feature_transitioned": {
       const { sceneId, featureId, transitionId, actorId, cause } = event.payload;
-      return featurePayoff(state, sceneId, featureId, transitionId, nameOf(actorId ?? cause.sourceId));
+      return featurePayoff(state, sceneId, featureId, transitionId, nameOf(actorId ?? cause.sourceId),
+        knowledge ??= tableKnowledge(state, sessionId));
     }
     case "roll_cancelled": {
       const request = state.rolls.get(event.payload.rollId)?.request;
@@ -338,6 +344,10 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const { action, args } = event.payload;
         fact = describeAct(outcome, nameOf, Boolean(event.payload.inspiration),
           action === "improvise" && typeof args.targetId === "string" ? args.targetId : undefined);
+        const finding = publicFinding(recallFinding(state, event), knowledge ??= tableKnowledge(state, sessionId));
+        if (finding) return beat(`${sentence(fact)} ${sentence(finding)}`, {
+          requiredText: finding, numbers: [...new Set([...numbersIn(fact), ...numbersIn(finding), ...engineNumbers(outcome)])],
+        });
       } else if (outcome.kind === "attack_resolved") {
         const target = nameOf(String(outcome.targetId));
         fact = `${nameOf(String(outcome.attackerId))} ${outcome.hit ? "impacta a" : "falla contra"} ${target} (${Number(outcome.total)} contra defensa ${Number(outcome.targetDef)}${outcome.hit ? `, ${Number(outcome.damage)} de daño` : ""})${outcome.targetDowned ? `; ${target} cae` : ""}`;
@@ -366,7 +376,7 @@ function stakesCheckBeats(event: Extract<CanonEvent, { type: "rule_resolved" }>,
   const effects = outcome.effects.flatMap((edge) => {
     switch (edge.type) {
       case "feature": {
-        const payoff = featurePayoff(state, sceneId, edge.featureId, edge.transitionId, actor);
+        const payoff = featurePayoff(state, sceneId, edge.featureId, edge.transitionId, actor, knowledge);
         return payoff ? [payoff] : [];
       }
       case "clue": {
@@ -912,6 +922,7 @@ export function buildSceneOutcome(params: {
   const repeated = new Set<number>();
   const guidance = new Map<string, string>();
   const questions = new Set<string>();
+  let findings: ReturnType<typeof committedFindings> | undefined;
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
   for (const result of execution.results) {
     if (result.kind === "query" || result.status === "not_chosen") continue;
@@ -933,10 +944,23 @@ export function buildSceneOutcome(params: {
         if (fact) beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
         continue;
       }
-      const direct = sceneQuestionAnswer(state, sessionId, question, knowledge, intent.targetId, crossedFrom);
+      const check = intent.checkId && sameScene && scene
+        ? state.sceneWorld?.scenes.get(scene.id)?.definition.checks?.find(({ id }) => id === intent.checkId)
+        : undefined;
+      if (intent.findingRef || check) findings ??= committedFindings(state, events, sessionId, state.seq);
+      const explicit = intent.findingRef && findings?.find(({ ref, seq }) => ref === intent.findingRef && seq <= execution.plan.sequence);
+      const observed = check && findings?.filter(({ sceneId, checkId }) => sceneId === scene?.id && checkId === check.id).at(-1);
+      const finding = publicFinding((explicit || observed)?.fact, knowledge);
+      const availableCheck = check && !stakesCheckBlocker(state, { sessionId, actor: result.actor }, result.actor, check.id)
+        && !knowledge.hiddenTerms.some((term) => mentionsTableTerm(check.reason, term));
+      const direct = finding || (availableCheck
+        ? `${nameOf(result.actor)} puede intentarlo con una prueba de ${check.skill ? SKILL_LABELS[check.skill] : check.stat}`
+        : sceneQuestionAnswer(state, sessionId, question, knowledge, intent.targetId, crossedFrom));
       const undisclosed = [...knowledge.withheldNames, ...knowledge.hiddenTerms].some((term) => mentionsTableTerm(question, term));
       const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta${undisclosed ? "" : `: ${question}`}`;
-      beats.push({ ref, ...eventBeat(sentence(fact), { confirmedResult: sentence(fact) }) });
+      beats.push({ ref, ...eventBeat(sentence(fact), {
+        confirmedResult: sentence(fact), ...(finding && { requiredText: finding }),
+      }) });
       continue;
     }
     if (result.status === "rejected" && result.rejection) {
