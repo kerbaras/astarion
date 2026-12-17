@@ -592,12 +592,13 @@ test("a failed combat pass publishes its notice before the retry error with stab
     }
     await request(path + "/retry", 202, { turn }, seat.token);
     const closed = await poll(() => game.state(before.cursor), (state) => state.turn === turn + 1);
-    assert.deepEqual(closed.narration.map(({ cursor }: { cursor: number }) => cursor),
-      closed.narration.map((_: unknown, index: number) => before.cursor + index + 1));
     assert.equal(failed.narration[0]?.text, "El jugador pasó su turno.");
     assert.match(failed.narration[1]?.text ?? "", /^No se pudo completar el turno\./u);
+    assert.equal(failed.narration[0].cursor, before.cursor + 1);
+    assert.equal(failed.narration[1].cursor, before.cursor + 2);
     const tail = await game.state(failed.cursor);
-    assert.deepEqual(closed.narration, [...failed.narration, ...tail.narration]);
+    assert.deepEqual(closed.narration, [failed.narration[0], ...tail.narration]);
+    assert.equal(closed.cursor, tail.cursor);
     return;
   }
   assert.fail("No provider failure followed a combat pass");

@@ -376,7 +376,7 @@ test("committed point, rear and lookout actions reach Terra and the dropped-acti
     assert.ok(JSON.parse(message.text).facts.beats.some(({ committedActions }: { committedActions: unknown }) =>
       JSON.stringify(committedActions) === JSON.stringify(actions)));
     return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
-      failForward: 2, grounding: 2, droppedAction: 0 }, reasons: { droppedAction: reason } }) };
+      failForward: 2, grounding: 2, droppedAction: 0, flat: 2 }, reasons: { droppedAction: reason } }) };
   } } }, outcome, []);
   assert.ok(result.fallback);
   assert.equal(result.proseReviews?.[0].reasons?.droppedAction, reason);
@@ -402,6 +402,30 @@ test("the host inserts a player’s direct shout in guillemets", async (t) => {
   const facts = JSON.parse(message.text);
   assert.equal(facts.beats.find(({ replyId }: { replyId?: string }) => replyId === "r:shout").speaker, "Ana");
   assert.doesNotMatch(JSON.stringify(facts), /Estoy acá para ayudar/u);
+});
+
+test("Terra gets visible alternatives to the combat placeholder and the gate rejects it even if Sol misses it", async () => {
+  const label = "La criatura que embiste la puerta";
+  const outcome: SceneOutcome = {
+    scene: null, party: ["Ana"], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    visibleCombatDetails: ["Algo pesado, con alas y cola espinosa, golpea la puerta."],
+    beats: [{ ref: "e1", kind: "event", fact: `${label} recibe el golpe de Ana.`, numbers: [] }],
+    committedAttacks: [{ seq: 1, attacker: "Ana", target: label, hit: true, damage: 4 }],
+  };
+  const narrator = narratorReturning({ ...goodDraft(outcome), segments: [{
+    kind: "narration", text: `${label} recibe el golpe de Ana y se le sacuden las alas.`,
+  }] });
+  const result = await narrateSceneOutcome({ ...narrator.model, proseGate: { async generate() {
+    return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":2,"droppedAction":2,"flat":2},"reasons":{}}' };
+  } } }, outcome, []);
+  const message = narrator.seen[0].messages[0];
+  assert.equal(message.role, "user");
+  assert.doesNotMatch(message.text, /la criatura que embiste la puerta/iu);
+  assert.match(message.text, /criatura alada/u);
+  assert.match(message.text, /de cola espinosa/u);
+  assert.equal(result.proseReviews?.[0].scores?.flat, 0);
+  assert.ok(result.proseReviews?.[0].hard?.flat);
+  assert.ok(result.fallback);
 });
 
 test("Terra references a shared NPC answer without copying its text", async (t) => {
@@ -508,7 +532,25 @@ test("reply segments follow reveal order and allow brief connectives", async () 
   assert.match(checkNarration(outcome, draft).join(), /lista/u);
 });
 
-test("a low prose score spends the one repair, then rejects the draft", async () => {
+test("a soft prose finding is logged and publishes the first draft without repair", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
+  };
+  const narrator = narratorReturning({ ambience: null, segments: [{ kind: "narration", text: "Llueve." }], callback: null, invitation: null });
+  const result = await narrateSceneOutcome({ ...narrator.model, proseGate: { async generate() {
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 0, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 2, flat: 0 }, reasons: {
+      repetition: "La imagen vuelve a aparecer.", flat: "La frase es demasiado llana.",
+    } }) };
+  } } }, outcome, []);
+  assert.equal(result.fallback, false);
+  assert.equal(narrator.seen.length, 1);
+  assert.equal(result.proseReviews?.[0].accepted, true);
+  assert.equal(result.proseReviews?.[0].soft?.flat, "La frase es demasiado llana.");
+});
+
+test("a hard prose finding spends the one repair, then rejects the draft", async () => {
   const outcome: SceneOutcome = {
     scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
     beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
@@ -518,13 +560,14 @@ test("a low prose score spends the one repair, then rejects the draft", async ()
   const reason = "Repite la misma frase de plantilla.";
   const model = { ...narrator.model, proseGate: { async generate() {
     checks++;
-    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2 },
+    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 },
       reasons: { stubs: reason } }) };
   } } };
   const result = await narrateSceneOutcome(model, outcome, []);
   assert.equal(checks, 2);
   assert.equal(result.fallback, true);
   assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.stubs]), [[false, 0], [false, 0]]);
+  assert.equal(result.proseReviews?.[0].hard?.stubs, reason);
   assert.match(JSON.stringify(narrator.seen[1]?.messages), new RegExp(reason, "u"));
 });
 
@@ -577,7 +620,7 @@ test("the hosted draft weaves approaches and seals one Sol speech before scoring
       assert.ok(speaker);
       assert.deepEqual(evidence.sealedReplies, [{ replyId, speaker, text: quote }]);
       assert.deepEqual(evidence.committedAttacks, []);
-      return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":1,"droppedAction":2},"reasons":{}}' };
+      return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":1,"droppedAction":2,"flat":2},"reasons":{}}' };
     } },
   };
   const result = await narrateSceneOutcome(model, outcome, []);
@@ -1581,6 +1624,7 @@ test("attacking the Queen after a factual answer does not interrupt a negotiatio
     && (event.payload.outcome as { attack?: unknown }).attack);
   assert.ok(attacks.length > 0);
   assert.deepEqual(opening.outcome.committedAttacks?.map(({ seq }) => seq), attacks.map(({ seq }) => seq));
+  assert.deepEqual(opening.outcome.combatEquipment?.map(({ seq }) => seq), attacks.map(({ seq }) => seq));
   assert.ok(opening.outcome.committedAttacks?.every(({ hit, damage }) => typeof hit === "boolean" && damage >= 0));
   const empty = buildSceneOutcome({ events: store.read(), state: store.project(), sessionId: ctx.sessionId,
     execution: { ...opening.execution, committedSeqs: [], combatSeqs: [], directorSeqs: [], results: [] }, delivered: [] });
@@ -2268,6 +2312,7 @@ test("a live host pauses rather than publishing deterministic narration when Ter
   t.after(() => game.close());
   const ana = game.join("Ana", "guerrero");
   const bea = game.join("Bea", "sanador");
+  assert.ok(audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 0));
   game.submit(ana.token, 1, "Espero.");
   game.submit(bea.token, 1, "Espero.");
   for (let i = 0; i < 200 && !audit.some(({ event }) => event === "narration_fallback"); i++) {

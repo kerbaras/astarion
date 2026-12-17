@@ -2417,6 +2417,50 @@ test("confirming a held fallback preserves the opening skill's mana rejection", 
   assert.equal(rules("dodge").length, 1);
 });
 
+test("a shouted demand alongside an attack is a free callout, not an intimidation check", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const attack = "Le clavo la espada al centinela";
+  const callout = "¡Si hablás, decinos qué querés antes de que te bajemos!";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: attack },
+        { id: "shout", actor: "ana", kind: "talk", npcId: "guard", span: callout,
+          dialogueKind: attempts++ === 0 ? "threat" : "callout" },
+      ] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: `${attack}, gritándole: "${callout}"` }] });
+  assert.equal(plan.intents[1].dialogueKind, "callout");
+  const execution = executeTurnPlan(plan, store, ctx);
+  assert.ok(execution.results.some(({ intentId, status, spentAction }) =>
+    intentId === "shout" && status === "applied" && !spentAction));
+});
+
+test("a rogue's flank-and-stab declaration is not downgraded by its trailing permission question", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Bea"), jobSkills: ["golpe_en_las_sombras"], mp: 2, maxMp: 2,
+  } }, ctx);
+  const strike = "Rodeo al centinela para quedar a su espalda y le clavo la daga.";
+  const question = "¿Puedo hacer el ataque furtivo?";
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      const intent = { id: "strike", actor: "bea", targetId: "guard", span: strike };
+      const skill = attempts++ > 0;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: skill
+        ? { intents: [{ ...intent, kind: "skill", abilityId: "golpe_en_las_sombras" }],
+          declarations: [{ actor: "bea", span: strike, kind: "skill", abilityId: "golpe_en_las_sombras" }] }
+        : { intents: [{ ...intent, kind: "attack" }, { id: "question", actor: "bea", kind: "query", span: question }],
+          declarations: [{ actor: "bea", span: strike, kind: "attack" }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "bea", text: `${strike} ${question}` }] });
+  assert.deepEqual(planned.intents.map(({ kind, abilityId }) => [kind, abilityId]), [["skill", "golpe_en_las_sombras"]]);
+});
+
 test("a standalone sneak attack needs an explicit weapon-or-profession declaration", async (t) => {
   const { store, ctx, state } = combatTable(t);
   const rogue = makeSheet("bea", "Bea");

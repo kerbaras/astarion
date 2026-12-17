@@ -549,6 +549,17 @@ export class MultiplayerGame {
     view: TableView, events: ReturnType<SqliteCanonLog["read"]>, playerId?: string) {
     const now = Date.now();
     const knowledge = state.sceneWorld && afterRoll < (events.at(-1)?.seq ?? 0) ? tableKnowledge(state, this.id) : undefined;
+    const combatRecaps = new Set<number>();
+    let fighting = false;
+    const entries = this.#entries.slice(cursor);
+    const recaps = new Set(entries.filter(({ motifs }) => motifs?.some((id) => id.startsWith("recap:"))).map(({ seq }) => seq));
+    if (recaps.size) for (const event of events) {
+      if (event.sessionId === this.id) {
+        if (event.type === "combat_started") fighting = true;
+        if (event.type === "combat_ended" || event.type === "scene_traveled") fighting = false;
+      }
+      if (fighting && recaps.has(event.seq)) combatRecaps.add(event.seq);
+    }
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn,
       deadline: this.#pausedAt === undefined ? this.#deadline : null, paused: this.#pausedAt !== undefined,
@@ -559,8 +570,11 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      cursor: this.#entries.length, narration: this.#entries.slice(cursor).flatMap(({ motifs: _, recipients, compactionSeq, ...entry }) =>
-        playerId && recipients && !recipients.includes(playerId) ? [] : [entry]),
+      cursor: this.#entries.length, narration: entries.flatMap(({ motifs, recipients, compactionSeq, ...entry }) =>
+        playerId && recipients && !recipients.includes(playerId)
+        || entry.seq !== undefined && combatRecaps.has(entry.seq) && motifs?.some((id) => id.startsWith("recap:"))
+        || entry.kind === "table" && entry.text.startsWith("No se pudo completar el turno.")
+          && (this.#pausedAt !== undefined || entry.turn < this.#turn) ? [] : [entry]),
       actionCursor: this.#actions.length, actions: this.#actions.slice(afterAction),
       turnOrder: this.#phase === "finished" ? null : tableTurnOrder(view, state, this.id),
       rollCursor: events.at(-1)?.seq ?? 0,
@@ -1345,9 +1359,11 @@ export class MultiplayerGame {
   /** Recaps visible canon once per canon head when a runtime-2 table resumes between turns. */
   #recap() {
     const events = this.#store.read();
+    const state = replay(events);
+    if (state.sessions.get(this.id)?.combat) return;
     const marker = `recap:${events.at(-1)?.seq ?? 0}`;
     if (this.#delivered().includes(marker)) return;
-    const recap = sessionRecap(events, replay(events), this.id, this.#entries);
+    const recap = sessionRecap(events, state, this.id, this.#entries);
     if (!recap) return;
     this.#say("dm", recap, undefined, undefined, [marker]);
     this.#save();

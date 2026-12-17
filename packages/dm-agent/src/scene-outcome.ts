@@ -1,7 +1,7 @@
 import { escortedNpcs, hasFeatureReach, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
-import { SKILL_LABELS } from "@astarion/engine/rulesets/d20";
-import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
+import { CONSUMABLES, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import type { ActOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
@@ -10,17 +10,19 @@ import { committedFindings, publicFinding, recallFinding, transitionFinding } fr
 import type { DmModel, Message, Reply } from "./model.js";
 import type { NarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
-import { groupSpeechInstructions, proseJson, readGroupSpeech, reviewProse } from "./prose-gate.js";
+import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech, reviewProse } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
 import { ProviderRejection } from "./providers.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { projectCharacterSheets, routeNeed, spotlightSeats, travelDestination } from "./turn-plan.js";
+import { attackCallout, projectCharacterSheets, routeNeed, spotlightSeats, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 
 type Npc = { name: string; archetype: string; voice: string };
 type CommittedAttack = { seq: number; attacker: string; target: string; hit: boolean; damage: number };
+type CombatEquipment = { seq: number; actor: string; target?: string; technique?: string; weapon?: string; items?: string[];
+  weaponUse?: "melee" | "ranged" };
 export type OutcomeBeat = {
   ref: string;
   kind: "event" | "utterance" | "rejected" | "pending" | "result";
@@ -78,6 +80,9 @@ export type SceneOutcome = {
   guidanceKeys?: string[];
   invitationGuidance?: { choice: string; key: string }[];
   committedAttacks?: CommittedAttack[];
+  combatEquipment?: CombatEquipment[];
+  visibleCombatDetails?: string[];
+  visibleCombatDescriptors?: string[];
 };
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
   proseReviews?: ProseReview[];
@@ -545,28 +550,57 @@ type ActedOutcome = {
   targetDowned: boolean;
 };
 
-function committedAttacks(events: readonly CanonEvent[], execution: PlanExecutionResult, sessionId: string,
-  nameOf: (id: string) => string): CommittedAttack[] {
+function committedCombatFacts(events: readonly CanonEvent[], execution: PlanExecutionResult, state: Projection, sessionId: string,
+  nameOf: (id: string) => string, visible: (text: string) => string) {
   const committed = new Set([...execution.committedSeqs, ...execution.combatSeqs ?? [], ...execution.directorSeqs ?? []]);
-  return events.flatMap((event) => {
+  const attacks: CommittedAttack[] = [];
+  const equipment: CombatEquipment[] = [];
+  for (const event of events) {
     const { seq } = event;
     if (event.sessionId !== sessionId || !committed.has(seq)
-      || (event.type !== "rule_resolved" && event.type !== "combat_fled")) return [];
-    const outcome = event.payload.outcome as { kind: string };
+      || (event.type !== "rule_resolved" && event.type !== "combat_fled")) continue;
+    const outcome = event.payload.outcome as D20Outcome | FleeOutcome;
     if (outcome.kind === "acted") {
-      const { actor, target, attack, effects } = outcome as unknown as ActedOutcome;
-      if (!attack) return [];
-      const damage = effects.reduce((sum, effect) => effect.stat === "hp" && effect.op === "sub"
-        && effect.targetId === target.sheet.id && effect.before !== null && effect.after !== null
-        ? sum + effect.before - effect.after : sum, 0);
-      return [{ seq, attacker: nameOf(actor.sheet.id), target: nameOf(target.sheet.id), hit: attack.hit, damage }];
+      const { actor, target, attack, effects, preset, itemsSpent } = outcome as ActOutcome;
+      const attacker = nameOf(actor.sheet.id);
+      const defender = nameOf(target.sheet.id);
+      if (attack) {
+        const damage = effects.reduce((sum, effect) => effect.stat === "hp" && effect.op === "sub"
+          && effect.targetId === target.sheet.id && effect.before !== null && effect.after !== null
+          ? sum + effect.before - effect.after : sum, 0);
+        attacks.push({ seq, attacker, target: defender, hit: attack.hit, damage });
+      }
+      const weapon = actor.actorKind === "character" && preset.roll?.kind === "attack" && preset.roll.stat === "weapon"
+        ? WEAPONS[actor.sheet.weapon]?.name : undefined;
+      const weaponUse = weapon && actor.actorKind === "character"
+        ? WEAPONS[actor.sheet.weapon].maxRange === "lejos" ? "ranged" : "melee" : undefined;
+      const items = Object.entries(itemsSpent ?? {}).filter(([, amount]) => amount > 0)
+        .map(([id]) => CONSUMABLES[id as keyof typeof CONSUMABLES]?.name).filter(Boolean);
+      if (attack || items.length || preset.kind === "skill") equipment.push({
+        seq, actor: attacker, target: defender, technique: visible(preset.name),
+        ...(weapon && { weapon, weaponUse }), ...(items.length && { items }),
+      });
+      continue;
     }
-    const attack = outcome.kind === "attack_resolved" ? outcome as AttackOutcome
-      : outcome.kind === "skill_used" ? (outcome as { attack?: AttackOutcome }).attack
-      : outcome.kind === "flee_resolved" ? (outcome as FleeOutcome).retaliation : undefined;
-    return attack ? [{ seq, attacker: nameOf(attack.attackerId), target: nameOf(attack.targetId),
-      hit: attack.hit, damage: attack.damage }] : [];
-  });
+    if (outcome.kind === "item_used") {
+      equipment.push({ seq, actor: nameOf(outcome.actor.id), target: nameOf(outcome.target.id),
+        items: [CONSUMABLES[outcome.itemId].name] });
+    } else if (outcome.kind === "skill_used") {
+      const weapon = SKILL_EFFECTS[outcome.skillId]?.type === "weapon_attack" ? WEAPONS[outcome.actor.weapon]?.name : undefined;
+      equipment.push({ seq, actor: nameOf(outcome.actor.id), ...(outcome.target && { target: nameOf(outcome.target.sheet.id) }),
+        technique: JOB_SKILLS[outcome.skillId]?.name, ...(weapon && { weapon }) });
+    } else if (outcome.kind === "attack_resolved") {
+      const attacker = stateAt(state, events, seq - 1).party.get(outcome.attackerId)?.sheet as { weapon?: keyof typeof WEAPONS } | undefined;
+      const weapon = attacker?.weapon && WEAPONS[attacker.weapon]?.name;
+      if (weapon || outcome.special) equipment.push({ seq, actor: nameOf(outcome.attackerId), target: nameOf(outcome.targetId),
+        ...(weapon && { weapon }), ...(outcome.special && { technique: visible(outcome.special.name) }) });
+    }
+    const attack = outcome.kind === "attack_resolved" ? outcome
+      : outcome.kind === "skill_used" ? outcome.attack : outcome.kind === "flee_resolved" ? outcome.retaliation : undefined;
+    if (attack) attacks.push({ seq, attacker: nameOf(attack.attackerId), target: nameOf(attack.targetId),
+      hit: attack.hit, damage: attack.damage });
+  }
+  return { attacks, equipment };
 }
 
 const RESOURCE = { hp: "PV", mp: "PM" } as Record<string, string>;
@@ -1017,10 +1051,18 @@ export function buildSceneOutcome(params: {
   const ungroundedQuestions = new Map<string, OutcomeBeat>();
   const substantiveNpcs = new Set<string>();
   const acknowledgments = new Set<string>();
+  const recoveredCallout = (result: IntentResult) => {
+    const intent = intents.get(result.intentId);
+    return result.rejection?.code === "action_budget_exhausted" && !result.eventSeqs.length
+      && intent?.kind === "talk" && execution.plan.inputs.some(({ seat, text }) =>
+        seat === result.actor && attackCallout(intent.span, text))
+      && execution.results.some(({ actor, kind, status, spentAction }) => actor === result.actor
+        && status === "applied" && spentAction && ["attack", "skill", "improvise"].includes(kind));
+  };
   const spentBeforeRefusal = new Set<string>();
   const spending = new Map<string, string>();
   for (const result of execution.results) {
-    if (result.rejection?.code === "action_budget_exhausted") {
+    if (result.rejection?.code === "action_budget_exhausted" && !recoveredCallout(result)) {
       const prior = spending.get(result.actor);
       if (prior) spentBeforeRefusal.add(prior);
     }
@@ -1208,7 +1250,7 @@ export function buildSceneOutcome(params: {
         reason ? "partially_answered" : "answered", speaker, [asker]));
       continue;
     }
-    if (result.status === "applied" && intent?.dialogueKind === "callout" && intent.npcId && !result.deferredAttack) {
+    if (intent?.npcId && ((result.status === "applied" && intent.dialogueKind === "callout" && !result.deferredAttack) || recoveredCallout(result))) {
       const span = publicQuestionText(intent.span);
       const speaker = nameOf(result.actor);
       const target = nameOf(intent.npcId);
@@ -1391,14 +1433,12 @@ export function buildSceneOutcome(params: {
       if (!obstacle && result.rejection.code === "action_budget_exhausted"
         && intent?.kind === "support" && intent.supportAction === "cover") {
         const target = intent.targetId && (state.party.has(intent.targetId) || scene?.npcs.has(intent.targetId)) && nameOf(intent.targetId);
-        obstacle = state.sessions.get(sessionId)?.combat || victory
-          ? `no puede cubrir ${target ? `a ${target}` : "al grupo"} porque ya usó su acción en este turno`
-          : `no llega a cubrir ${target ? `a ${target}` : "al grupo"} mientras se ocupa de lo anterior`;
+        obstacle = `no llega a cubrir ${target ? `a ${target}` : "al grupo"} mientras se ocupa de lo anterior`;
       }
       if (!obstacle && result.rejection.code === "action_budget_exhausted" && intent
         && (state.sessions.get(sessionId)?.combat || victory)) {
         const span = publicQuestionText(intent.span);
-        obstacle = `no hace ${span ? `la maniobra (${span})` : "la otra maniobra"} porque ya usó su acción en este turno`;
+        obstacle = `mientras se ocupa de lo anterior, no llega a hacer esto${span ? `: ${span}` : ""}`;
       }
       if (result.rejection.code === "dependency_not_met") {
         if (!obstacle && scene && destination && destination !== scene.id) {
@@ -1633,6 +1673,13 @@ export function buildSceneOutcome(params: {
   const refusalOnly = beats.length > 0 && beats.every(({ kind }) => kind === "rejected");
   const priorCallbacks = events.filter((event) =>
     event.seq < first && !(event.type === "npc_utterance" && event.seq >= sceneVisit));
+  const visibleCombatDetails = state.sessions.get(sessionId)?.combat
+    ? [...new Set([scene?.sensoryFrame, ...events.flatMap((event) =>
+      event.sessionId === sessionId && event.type === "boss_tactic_used" && event.seq >= sceneVisit
+        ? [event.payload.cue] : [])])].filter((detail): detail is string => Boolean(detail))
+    : [];
+  const combatFacts = committedCombatFacts(events, execution, state, sessionId,
+    (id) => knowledge.visibleText(nameOf(id)), (text) => knowledge.visibleText(knowledge.publicNpcText(text)));
   const outcome = visibleOutcome({
     scene: scene ? { name: scene.name, question: openQuestion,
       ...(!sameScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
@@ -1648,7 +1695,9 @@ export function buildSceneOutcome(params: {
     ...(invitation && departure?.stayPromptKeys && { stayPromptKeys: departure.stayPromptKeys }),
     ...(guidance.size && { guidanceKeys: [...guidance.keys()] }),
     ...(invitationGuidance.length && { invitationGuidance }),
-    committedAttacks: committedAttacks(events, execution, sessionId, (id) => knowledge.visibleText(nameOf(id))),
+    committedAttacks: combatFacts.attacks,
+    ...(combatFacts.equipment.length && { combatEquipment: combatFacts.equipment }),
+    ...(visibleCombatDetails.length && { visibleCombatDetails }),
   }, knowledge, before, bySeq);
   return { ...outcome, beats: conversationalBeats(outcome.beats) };
 }
@@ -1810,6 +1859,7 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
     ...outcome,
     scene: outcome.scene && { ...outcome.scene, name: authoredText(outcome.scene.name),
       frame: outcome.scene.frame === undefined ? undefined : authoredText(outcome.scene.frame) },
+    ...(outcome.visibleCombatDetails && { visibleCombatDetails: outcome.visibleCombatDetails.map(authoredText) }),
     motifs: outcome.motifs.map((motif) => ({ ...motif, text: authoredText(motif.text) })),
     recentImagery: outcome.recentImagery.map(authoredText),
     beats: outcome.beats.map((beat) => {
@@ -2213,6 +2263,9 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - unansweredBy: contá que ese PNJ admite que no sabe la respuesta; no presentes un silencio inexplicable. Aprovechá las palabras del jugador en el contexto para hacer comprensible qué dato se desconoce, sin citar toda la pregunta ni inventar una respuesta. occupiedActors: si el fact nombra la acción pendiente, contá qué quedó pendiente y por qué. No menciones el presupuesto de acciones.
 - introduces: no uses el nombre del PNJ antes del segmento de su presentación, ni en el lead de ese segmento.
 - playerCallout: presentá en el lead quién le grita a quién; el servidor inserta las palabras del jugador entre comillas.
+- visibleCombatDetails: usá los rasgos que ya se ven para variar cómo nombrás al adversario (por ejemplo sus alas, peso o cola si aparecen en los detalles). Mostrá el resultado del ataque o distracción en lo que hace el blanco; no narres una frase de resumen como «la maniobra lo distrae». Los detalles anteriores no son acciones nuevas: no vuelvas a contar el rugido u otro efecto pasado.
+- visibleCombatDescriptors: son maneras alternativas de referirte al mismo adversario, no nombres propios. Alterná con pronombres o una parte visible de su cuerpo.
+- combatEquipment: evidencia pública de quién empleó qué contra quién. Mostrá el arma, efecto visible de la técnica o consumible cuando ayude; nunca conviertas el nombre de una técnica en el anuncio de una regla. Con weaponUse:"melee" el atacante conserva el arma en la mano: podés mostrar una estocada o un tajo, no describir que la lanza o arroja.
 - En combate, narrá los impactos y los movimientos como parte de la escena. Variá cómo aludís a la criatura con sus rasgos visibles o un pronombre; no repitas su descripción de identificación como si fuera un nombre. No recites nombres de acciones, daño en cifras ni premios de experiencia.
 - frightened: uní la señal, el rugido y la reacción de quien lo oye en una sola imagen. Mostrá una sola vez que el miedo lo estorba y le corta el paso hacia la criatura; nunca nombres una condición de juego. identifyByKnowledge: distinguí lo que el personaje ve de lo que tendría que estudiar. Contalo desde la escena, sin mencionar una habilidad, prueba o turno; no reveles la identidad. failedDistraction: mostrá la maniobra y el resultado concreto: no le desvía la atención al blanco. Para una negativa de tregua, usá el lead para darle voz y actitud sin cambiar la cita ni inventar otro resultado.
 - afterVictory: devolvé la decisión a todo el grupo. Mirá currentSceneMessages y retomá la situación pública que quedó pendiente en este lugar; ganar la pelea no cumple automáticamente un rescate ni traslada al grupo.
@@ -2242,13 +2295,30 @@ function narrationPayload({ committedAttacks: _committedAttacks, ...outcome }: S
   }) };
 }
 
+function combatNarrationInput<T>(input: T, descriptor: string): T {
+  return JSON.parse(JSON.stringify(input), (key, value: unknown) => typeof value === "string" && key !== "quote"
+    ? value.replace(combatPlaceholder, (match) => match.startsWith("L") ? `L${descriptor.slice(1)}` : descriptor)
+    : value) as T;
+}
+
+function combatNarrationOutcome(outcome: SceneOutcome): SceneOutcome {
+  if (JSON.stringify(outcome).search(combatPlaceholder) === -1) return outcome;
+  const details = outcome.visibleCombatDetails?.join(" ") ?? "";
+  const descriptors = [
+    ...(/\balas\b/iu.test(details) ? ["la criatura alada"] : []),
+    ...(/\bcola espinosa\b/iu.test(details) ? ["la criatura de cola espinosa"] : []),
+  ];
+  return combatNarrationInput({ ...outcome, ...(descriptors.length && { visibleCombatDescriptors: descriptors }) },
+    descriptors[0] ?? "la criatura");
+}
+
 export function proseGateEvidence(outcome: SceneOutcome) {
-  const filtered = { ...outcome, beats: outcome.beats.filter(({ combatOpening }) => !combatOpening) };
+  const filtered = combatNarrationOutcome({ ...outcome, beats: outcome.beats.filter(({ combatOpening }) => !combatOpening) });
   return {
     facts: narrationPayload(filtered),
     sealedReplies: filtered.beats.flatMap((beat) => beat.quote === undefined ? [] :
       [{ replyId: beat.ref, speaker: replySpeaker(beat), text: beat.quote }]),
-    committedAttacks: outcome.committedAttacks ?? [],
+    committedAttacks: filtered.committedAttacks ?? [],
   };
 }
 
@@ -2314,9 +2384,11 @@ export async function narrateSceneOutcome(
           continue;
         }
       }
+      current = combatNarrationOutcome(current);
       const evidence = proseGateEvidence(current);
       const messages: Message[] = [{ role: "user", text: JSON.stringify(evidence.facts) }];
-      if (context) messages.push({ role: "user", text: JSON.stringify(context) });
+      if (context) messages.push({ role: "user", text: JSON.stringify(combatNarrationInput(context,
+        current.visibleCombatDescriptors?.[0] ?? "la criatura")) });
       if (model.proseGate && repair) messages.push({ role: "user", text: `Antes de publicar, corregí: ${repair}` });
       messages.push(...messageHistory);
       const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, []));
@@ -2335,7 +2407,7 @@ export async function narrateSceneOutcome(
           const review = await reviewProse(model.proseGate, text, evidence, attempt + 1, publicText);
           proseReviews.push(review);
           if (!review.accepted) {
-            const failed = Object.entries(review.reasons ?? {}).map(([key, reason]) => `${key}: ${reason}`);
+            const failed = Object.entries(review.hard ?? {}).map(([key, reason]) => `${key}: ${reason}`);
             repair = failed.length ? `La revisión detectó estos defectos: ${failed.join("; ")}`
               : "La revisión de prosa no completó. Entregá otro borrador fiel y fluido.";
             fallbackReasons.push({ stage: "validator", reasons: [repair] });

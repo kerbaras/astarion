@@ -384,8 +384,7 @@ Reglas estrictas:
   - Si varios héroes ayudan en la misma prueba, agregá un intent help para cada uno y una sola prueba para quien la lidera; la Ventaja no se acumula.
   - outOfReachFor indica quién está lejos al empezar el turno, no quién puede tirar después de moverse. Si un héroe declara acercarse y luego hacer la prueba o ayudar, ordená su move_local hacia el feature antes de su check o help. Si declara la prueba o la ayuda sin acercarse, conservá el intento para que el motor explique el alcance; no inventes el movimiento.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
-- En combate y al abrirlo, una exclamación o aviso breve a un PNJ (p. ej. «¡Quédese arriba!»), sin negociación, pregunta ni prueba social, es talk con dialogueKind:"callout" y sin questionOutcome; se oye junto con la acción. Conversar, persuadir o negociar sí consume la acción. Una ojeada a un combatiente visible para ver hacia dónde mira o lo herido que parece es improvise con quickLook:true, targetId, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos ni coste; no gasta la acción. Una inspección detenida o identificación no es una ojeada.
-- Si preguntan por la mirada de alguien que no está a la vista, respondé con scene_question sin targetId y questionOutcome:{status:"unknown",reason:"…"}: nombrá al sujeto de la pregunta y decí que no está a la vista. No tires por otro PNJ presente.
+- En combate y al abrirlo, una exclamación, aviso o demanda breve gritada durante otra acción, sin negociar ni pedir una prueba social, es talk con dialogueKind:"callout" y sin questionOutcome. Un «¡Decinos qué querés!» durante un ataque se oye sin forzar respuesta ni gastar acción. Conversar, persuadir o negociar sí consume la acción. Una ojeada a un combatiente visible para ver hacia dónde mira o lo herido que parece es improvise con quickLook:true, targetId, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos ni coste; no gasta la acción. Una inspección detenida o identificación no es una ojeada.
 - Si hay varias acciones primarias de un héroe en combate, ordená primero la que el jugador priorizó. Si no priorizó ninguna, respetá el orden en que las escribió. Conservá las demás para explicar cuáles no ejecuta y por qué. Conservá los movimientos previos requeridos y colocá cada pregunta vinculada después de su prueba.
 - Si el jugador describe cómo se acerca como parte de un ataque o habilidad, conservá ambas partes en un solo span del ataque o habilidad; no conviertas el acercamiento en una segunda acción primaria. Si es un movimiento local distinto, separalo como move_local. No reemplaces el ataque declarado con una improvisación de acercamiento.
 - Si el jugador declara atacar con escudo en alto, conservá toda la declaración en el span del attack y poné shieldUp:true, incluso si no tiene escudo. Retené por separado cualquier otra maniobra explícita de cubrir a un compañero, moverse o examinar.
@@ -1160,6 +1159,25 @@ export function declarationContains(text: string, span: string): boolean {
   return Boolean(words) && ` ${declarationWords(text)} `.includes(` ${words} `);
 }
 
+export function attackCallout(span: string, text: string): boolean {
+  if (!declarationContains(text, span)) return false;
+  const words = declarationWords(span);
+  if (words.split(" ").length > 25 || !/\b(?:deci(?:nos|me)|dime|dispara|corran|escuchen|frena|aguanta|quedate)\b/u.test(words)
+    || /\b(?:tregua|trato|negoci\w*|arregl\w*|persuad\w*|intimid\w*|tirada|prueba)\b/u.test(words)) return false;
+  const prefix = declarationWords(text).split(words)[0];
+  return /\b(?:grito|gritando|gritandole|gritarle|le grita)\s*$/u.test(prefix);
+}
+
+function attackCalloutProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[]) {
+  for (const intent of intents) {
+    if (intent.kind !== "talk" || intent.dialogueKind === "callout") continue;
+    if (!intents.some(({ actor, kind }) => actor === intent.actor && ["attack", "skill", "improvise"].includes(kind))) continue;
+    if (inputs.some(({ seat, text }) => seat === intent.actor && attackCallout(intent.span, text))) {
+      return `«${intent.span}» acompaña el ataque: usá talk dialogueKind:"callout", sin prueba social ni questionOutcome.`;
+    }
+  }
+}
+
 type ExplicitAction = { span: string; object: string; kind: "skill" | "interact" | "check"; id: string; featureId?: string; featureMatch?: "exact" | "prefix" };
 const declarationSeparator = /[.!;…\n]+/u;
 
@@ -1335,6 +1353,21 @@ function structuredDeclarationProblem(
 ) {
   const options = clarification?.options.map(({ intent }) => intent) ?? [];
   const planned = [...intents, ...options];
+  for (const { seat, text } of inputs) {
+    const hero = party.find(({ id }) => id === seat);
+    const skill = hero?.jobSkills.find(({ id }) => id === "golpe_en_las_sombras");
+    if (!hero || !skill || hero.mp < skill.mpCost) continue;
+    const words = declarationWords(text);
+    const flanks = /\b(?:rodeo|rodeando|flanqueo|por (?:el|su) costado|a su espalda|por detras)\b/u.test(words);
+    const strikes = /\b(?:clavo|apunalo|ataco|acuchillo|estocada|tajo|golpeo)\b/u.test(words);
+    if (!flanks || !strikes || /\b(?:sin|no (?:hago|uso|quiero usar)) (?:el )?(?:ataque furtivo|golpe en las sombras)\b/u.test(words)) continue;
+    const sneak = (intent: TurnPlanIntent) => intent.actor === seat && intent.kind === "skill" && intent.abilityId === skill.id;
+    if ((intents.some((intent) => intent.actor === seat && intent.kind === "attack") && !options.some(sneak))
+      || (intents.some((intent) => intent.actor === seat && intent.kind === "query"
+        && /\b(?:ataque furtivo|golpe en las sombras)\b/u.test(declarationWords(intent.span))))) {
+      return `El flanqueo con ataque de ${seat} es una maniobra declarada: resolvé con ${skill.name} o pedí confirmación con esa opción; «¿Puedo…?» al final de la maniobra no es una consulta aparte.`;
+    }
+  }
   const matches = (intent: TurnPlanIntent, declaration: NonNullable<TurnPlanDraft["declarations"]>[number]) =>
     intent.actor === declaration.actor && intent.span === declaration.span;
   const isGuard = (intent: TurnPlanIntent) => intent.kind === "support" && intent.supportAction === "guard";
@@ -1436,6 +1469,7 @@ export async function planTurn(
             ? undefined : intentSourceProblem(intents, beatInputs, params.clarification))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
           ?? structuredDeclarationProblem(parsed.data.declarations, intents, beatInputs, clarification, context.scene, context.party)
+          ?? attackCalloutProblem(beatInputs, intents)
           ?? gazeQuestionProblem(beatInputs, intents, context.scene)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(intents, context.scene, beatInputs)

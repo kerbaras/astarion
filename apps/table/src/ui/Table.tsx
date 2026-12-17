@@ -204,8 +204,9 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
       <main className="panel" key={tab}>
         {tab === "mesa" && (
           <Feed
-            feed={hosted?.paused ? state.feed.filter((entry) => entry.kind !== "table_note"
-              || !entry.text.startsWith("No se pudo completar el turno.")) : state.feed}
+            feed={hosted ? state.feed.filter((entry) => entry.kind !== "table_note"
+              || !entry.text.startsWith("No se pudo completar el turno.")
+              || (!hosted.paused && (entry.turn ?? state.turn) >= state.turn)) : state.feed}
             seats={state.seats}
             isMine={(entry) => hosted && entry.kind === "action" ? entry.playerId === seat.id : isMine(entry)}
             onOpen={open}
