@@ -341,14 +341,22 @@ export async function serve(
   if (password !== undefined && (!/^[!-~]{12,128}$/.test(password) || password === hostToken)) {
     throw new Error("ASTARION_GAME_PASSWORD debe tener 12 a 128 caracteres ASCII visibles y ser distinta del token del anfitrión.");
   }
+  const mesaDir = process.env.ASTARION_MESA_DIR;
   const game = createGameServer(model, {
     audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
-    mesaDir: process.env.ASTARION_MESA_DIR, kitCampaign, ...runOptions,
+    mesaDir, kitCampaign, ...runOptions,
   });
   const localOrigin = `http://127.0.0.1:${port}`;
   let gameId: string | undefined;
   let invites: ReturnType<typeof game.seatInvites> = [];
   try {
+    if (web?.resumeGame) {
+      gameId = web.resumeGame;
+      invites = game.seatInvites(gameId);
+      if (invites.length && !mesaDir) {
+        throw new Error("--resume-game requiere ASTARION_MESA_DIR para una mesa con enlaces de asiento.");
+      }
+    }
     await new Promise<void>((resolve, reject) => {
       game.server.once("error", reject);
       game.server.listen(port, web?.bind ?? "127.0.0.1", () => {
@@ -356,8 +364,8 @@ export async function serve(
         resolve();
       });
     });
-    if (web) {
-      gameId = web.resumeGame ?? game.createLobby(web.seats ?? 2, defaultRuntime, undefined, web.seats !== undefined).gameId;
+    if (web && !gameId) {
+      gameId = game.createLobby(web.seats ?? 2, defaultRuntime, undefined, web.seats !== undefined).gameId;
       invites = game.seatInvites(gameId);
     }
   } catch (error) {

@@ -168,7 +168,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     let errors = "";
     child.stdout.on("data", (chunk) => {
       startup += chunk;
-      if (startup.includes("Invitación:")) resolve(startup);
+      if (startup.includes("Invitación:") || /^Asiento 4: .*#seat=\S+$/m.test(startup)) resolve(startup);
     });
     child.stderr.on("data", (chunk) => { errors += chunk; });
     const exited = once(child, "exit");
@@ -218,6 +218,20 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
         canon.close();
       }
     }
+
+    const mesaDir = join(home, "mesa");
+    mkdirSync(mesaDir);
+    writeFileSync(join(mesaDir, "index.html"), "<title>Mesa</title>");
+    const seatDataDir = join(home, "seat-game");
+    const seated = await start(["--data-dir", seatDataDir, "--seats", "4"], { ASTARION_MESA_DIR: mesaDir });
+    const seatLinks = seated.match(/^Asiento \d: .*#seat=\S+$/gm);
+    assert.equal(seatLinks?.length, 4);
+    const gameId = /\/play\/(game_[a-f0-9]{32})#seat=/.exec(seated)?.[1];
+    assert.ok(gameId);
+    const resume = ["--data-dir", seatDataDir, "--resume-game", gameId];
+    await assert.rejects(start(resume), /--resume-game requiere ASTARION_MESA_DIR para una mesa con enlaces de asiento/);
+    const resumed = await start(resume, { ASTARION_MESA_DIR: mesaDir });
+    assert.deepEqual(resumed.match(/^Asiento \d: .*#seat=\S+$/gm), seatLinks);
 
     const explicit = { LANGFUSE_HOST: "http://127.0.0.1:4000" };
     assert.deepEqual(hostLangfuseEnv(explicit, home), explicit);
@@ -281,7 +295,7 @@ test("host validates both capped models before creating a spend ledger", (t) => 
   for (const [args, error] of [
     [["--provider", "gemini"], /requiere modelos oficiales de OpenAI/],
     [["--narrator-provider", "gemini", "--narrator-model", "gemini-test"], /requiere modelos oficiales de OpenAI/],
-    [["--model", "unpriced-model"], /No standard rate for unpriced-model/],
+    [["--provider", "openai", "--model", "unpriced-model"], /No standard rate for unpriced-model/],
   ] as const) {
     const dataDir = join(dir, "games");
     const result = spawnSync(process.execPath, [
