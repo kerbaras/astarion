@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { arrivalSceneId, commit, ENGINE_ACTOR, locationExits, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
+import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -141,6 +141,17 @@ test("a trigger that fires where the party stands moves the party into the new s
   assert.equal(state.sessions.get("first")!.sceneId, "celebration");
   assert.deepEqual(state.sceneWorld!.visits.get("first")!.map(({ sceneId, exited }) => [sceneId, Boolean(exited)]),
     [["square", true], ["celebration", false]]);
+});
+
+test("a trigger waits while the party's retreat from its location is still underway", (t) => {
+  const input = kit();
+  input.kit.topologies[0].sceneTriggers![0].when = [{ type: "item_held", itemId: "signed_note" }];
+  const { log, note } = table(t, input);
+  const retreating = log.project();
+  retreating.sessions.get("first")!.escapePositions = new Map([["ana", { sceneId: "square", exitId: "to_temple", destinationId: "nave" }]]);
+  note();
+  assert.deepEqual(dueSceneTriggers(retreating), []);
+  assert.equal(log.project().sessions.get("first")!.sceneId, "celebration", "without a pending retreat it fires");
 });
 
 test("replay rejects a scene trigger whose conditions do not hold", (t) => {

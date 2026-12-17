@@ -93,8 +93,12 @@ export function conditionHolds(state: Projection, condition: SceneCondition): bo
   }
 }
 
+/** A fight, or a retreat its fleeing heroes have not completed yet, holds the location's scene in place. */
 function fightingAt(state: Projection, locationId: string) {
-  return sessionsAtLocation(state, locationId).some((id) => state.sessions.get(id)?.combat);
+  return sessionsAtLocation(state, locationId).some((id) => {
+    const session = state.sessions.get(id);
+    return session?.combat || session?.escapePositions?.size;
+  });
 }
 
 /** Kit triggers whose conditions now hold and that would change their location's scene, in kit order. */
