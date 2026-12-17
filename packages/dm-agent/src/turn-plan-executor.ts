@@ -580,8 +580,8 @@ export function executeTurnPlan(
       resultsById.set(intent.id, rejected);
       continue;
     }
-    const freeScenery = !combat && narrativeScenery(intent, state, context.sessionId);
-    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !freeScenery && !freeCombatIntent(intent) && actionSpent.has(intent.actor)) {
+    const freeImprovisation = !combat && freeExplorationImprovisation(intent, state, context.sessionId);
+    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !freeImprovisation && !freeCombatIntent(intent) && actionSpent.has(intent.actor)) {
       const rejected = reject(
         intent,
         "action_budget_exhausted",
@@ -1663,7 +1663,7 @@ function adjudicateIntent(
         if (!intent.improvisation || intent.improvisation.id.startsWith(recallPresetPrefix)) {
           return { result: reject(intent, "invalid_source", "Falta describir la maniobra improvisada.", state, sessionId) };
         }
-        const improvisation = toImprovisation(narrativeScenery(intent, state, sessionId) && !intent.targetId
+        const improvisation = toImprovisation(freeExplorationImprovisation(intent, state, sessionId) && !intent.targetId
           ? { ...intent.improvisation, target: "self" } : intent.improvisation, intent.span, true);
         return adjudicateAct(intent, improvisation, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
       }
@@ -1913,12 +1913,14 @@ function followRetreat(
 
 const turnIndex = (combat: Combat, actor: string | null) => combat.order.findIndex(({ id }) => id === actor);
 
-function narrativeScenery(intent: TurnPlanIntent, state: Projection, sessionId: string) {
+function freeExplorationImprovisation(intent: TurnPlanIntent, state: Projection, sessionId: string) {
   const action = intent.improvisation;
+  const scene = state.sessions.get(sessionId)?.sceneId;
   return intent.kind === "improvise" && action?.target === "any" && action.roll === "none"
     && !action.damage && !action.healing && !action.condition && !action.consumedItemIds?.length
     && !intent.reachFeatureId && !state.sessions.get(sessionId)?.combat
-    && (intent.targetId === undefined || projectScene(state, sessionId)?.features.has(intent.targetId));
+    && (intent.targetId === undefined || projectScene(state, sessionId)?.features.has(intent.targetId)
+      || scene && state.sceneWorld && defeatedNpcInScene(state.sceneWorld, sessionId, scene, intent.targetId));
 }
 
 /** Keeps an action declared before its hero's round-1 turn, to resolve when that turn comes. */
@@ -2047,7 +2049,7 @@ function adjudicateAct(
     return {
       result: {
         intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs,
-        summary: summarizeRuleOutcome(event), spentAction: !intent.quickLook && !narrativeScenery(intent, state, sessionId),
+        summary: summarizeRuleOutcome(event), spentAction: !intent.quickLook && !freeExplorationImprovisation(intent, state, sessionId),
       },
     };
   } catch (error) {

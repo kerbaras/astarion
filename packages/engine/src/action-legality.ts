@@ -10,7 +10,7 @@ import { characterSheetSchema, combatantSchema, improvisationSchema, initiativeE
 import type { Combatant, MonsterSheet } from "./rulesets/d20/schemas.js";
 import { ZONE_ORDER } from "./rulesets/d20/constants.js";
 import type { ZoneId } from "./rulesets/d20/constants.js";
-import { DEFEATED_DISPOSITION, npcInScene, projectScene } from "./scenes.js";
+import { defeatedNpcInScene, DEFEATED_DISPOSITION, npcInScene, projectScene } from "./scenes.js";
 
 export class ReachAssistIncapacitatedTargetError extends Error {}
 
@@ -205,7 +205,8 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
       }
       if (feature.zone !== undefined) requireFeatureReach(state, sessionId, actorId, feature.id, feature.zone);
       action = { ...action, target: "self" };
-    } else if (bystander && bystander.disposition !== DEFEATED_DISPOSITION
+    } else if (bystander && (bystander.disposition !== DEFEATED_DISPOSITION
+      || (sceneId && defeatedNpcInScene(state.sceneWorld, sessionId, sceneId, targetId)))
       && action.target === "any" && action.effects.length === 0) {
       action = { ...action, target: "self" };
     } else {

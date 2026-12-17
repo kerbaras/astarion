@@ -2293,6 +2293,30 @@ test("planner supports a body search intent for the player's literal words", asy
   assert.deepEqual(plan.intents, [intent]);
 });
 
+test("an improvised act on a defeated creature is not a loot search", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const text = "Corto una escama del cuerpo como recuerdo";
+  const model: DmModel = {
+    async generate() {
+      return { text: JSON.stringify({ intents: [{ id: "harvest", actor: "ana", span: text, kind: "improvise",
+        targetId: "guard", improvisation: { id: "harvest_scale", name: "Cortar una escama del cuerpo", target: "any", roll: "none" } }] }) };
+    },
+  };
+  const plan = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, events: store.read(),
+    state: state(), inputs: [{ seat: "ana", text }] });
+  const execution = executeTurnPlan(plan, store, ctx);
+  assert.equal(execution.results[0]?.status, "applied", JSON.stringify(execution.results[0]?.rejection));
+  const events = store.read();
+  assert.ok(events.some((event) => event.type === "rule_resolved" && event.payload.args.targetId === "guard"));
+  assert.ok(!events.some(({ type }) => type === "clue_handed_off"));
+  const facts = buildSceneOutcome({ state: state(), events, sessionId: ctx.sessionId, execution, delivered: [] }).beats
+    .map(({ fact }) => fact).join("\n");
+  assert.match(facts, /cortar una escama.*lo consigue/iu);
+  assert.doesNotMatch(facts, /no encuentra/iu);
+});
+
 test("an opening mandoble attack waits for its hero's turn and resolves on it in round 1", (t) => {
   const { store, ctx, state, play, combat, rules } = combatTable(t);
   const execution = play("bea", { kind: "attack", targetId: "guard" }, "Te ataco con mi mandoble");
