@@ -2052,6 +2052,10 @@ test("hosted runtime 2 opens with the action, recaps once on resume and falls ba
   assert.match(turnOne.text, /Herbolaria dice: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
   assert.ok(!("motifs" in turnOne), "delivered motif ids stay server-side");
 
+  game.setPaused(true);
+  game.setPaused(false);
+  assert.ok(!game.state(0, 0, 0, null).narration.some(({ text }) => text.startsWith("Hasta acá:")));
+
   for (let restart = 0; restart < 2; restart++) {
     await game.close();
     game = new MultiplayerGame(model, "w5", path, audit);

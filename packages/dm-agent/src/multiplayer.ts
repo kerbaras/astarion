@@ -277,9 +277,9 @@ export class MultiplayerGame {
     }
   }
 
-  resume() {
+  resume({ recap = true } = {}) {
     if (this.#pausedAt !== undefined || this.host.pauseReason?.()) return;
-    if (this.#phase === "waiting" && !this.#journal && !this.#inbox.length && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
+    if (recap && this.#phase === "waiting" && !this.#journal && !this.#inbox.length && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
     if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2) this.#scheduleCompaction(replay(this.#store.read()));
     if (this.#phase === "resolving") {
       if (this.#journal?.stage === "committed") {
@@ -939,7 +939,7 @@ export class MultiplayerGame {
     if (paused) {
       clearTimeout(this.#timer);
       this.#timer = undefined;
-    } else this.resume();
+    } else this.resume({ recap: false });
     this.audit({ event: paused ? "game_paused" : "game_resumed", gameId: this.id, turn: this.#turn });
     return { paused, turn: this.#turn };
   }
