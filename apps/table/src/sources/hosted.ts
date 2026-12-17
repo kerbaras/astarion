@@ -166,6 +166,7 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
         roll: state.pendingRolls.find((roll) => roll.playerId === playerId) ?? null,
       },
     },
+    ...(state.ending ? [{ kind: "ending" as const, ending: state.ending }] : []),
   );
   return events;
 }

@@ -147,7 +147,7 @@ describe("Hosted Mesa", () => {
       readiness: [{ playerId: seat.playerId, ready: false, present: true }], cursor: 1, actionCursor: 1, rollCursor: 10,
       narration: [{ cursor: 1, seq: 8, kind: "dm", turn: 4, text: "Una figura llega." }],
       actions: [{ playerId: "hero_2", text: "Paso al frente.", afterNarration: 1, afterRoll: 10 }],
-      rollResults: [{ seq: 10, text: "Iniciativa: 20" }], turnOrder,
+      rollResults: [{ seq: 10, text: "Iniciativa: 20" }], turnOrder, ending: null,
       party: [{ id: seat.playerId, name: seat.name }, { id: "hero_2", name: "Luz" }],
       combat: { currentActor: "hero_2", monsters: [] }, manualRolls: true, pendingRolls: [],
       panels: {
@@ -290,6 +290,79 @@ describe("Hosted Mesa", () => {
       expect(html).toContain('<p>Una figura llega.</p>');
       expect(html).not.toContain("/tirar");
       expect(state.hosted?.roll).toEqual(pendingRolls[0] ?? null);
+    }
+  });
+
+  describe("when the table closes", () => {
+    const recap = [
+      "Recorrieron El Cruce, Bóveda de Raíces y El Portal del Sur.",
+      "Sellaron el trato con la Reina.",
+      "Objetivo cumplido: Cruzar el Portal del Sur.",
+    ];
+    const render = (state: HostedState, detail: string) => {
+      const source = new HostedSource(new HostedApi(game, password), seat);
+      const table = vi.spyOn(tableHooks, "useTable");
+      vi.stubGlobal("window", { innerHeight: 768 });
+      try {
+        const events = hostedEvents(state, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId);
+        table.mockReturnValue({ state: events.reduce(applyTableEvent, emptyTable), connection: { status: "ended", detail },
+          send: vi.fn(), isMine: () => false });
+        return renderToStaticMarkup(createElement(Table, {
+          seat: { id: seat.playerId, name: seat.name, job: "mago" }, source, recorded: false, onLeave: vi.fn(), onRestart: vi.fn(),
+        }));
+      } finally {
+        table.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    };
+    const finished = (ending: HostedState["ending"]): HostedState =>
+      ({ ...hostedState(), phase: "finished", eligible: [], turnOrder: null, deadline: null, canAct: false, ending });
+
+    it("reads a normally finished game as an ending with the party's recap", () => {
+      const html = render(finished({ outcome: "completed", recap }), "La partida terminó.");
+      expect(html).toContain("Fin de la partida");
+      expect(html).toContain("La aventura terminó");
+      expect(html).toContain("Terminó en el turno 4.");
+      for (const line of recap) expect(html).toContain(line);
+      expect(html).toContain("Salir de la mesa");
+      expect(html).toContain("placeholder=\"La partida terminó\"");
+      expect(html).not.toMatch(/Te desconectaste|Saliste de la sala|Ya no estás en la sala|Volver a entrar/);
+    });
+
+    it.each([
+      ["defeated", "El grupo cayó"],
+      ["stalled", "La mesa se detuvo"],
+      ["closed", "El anfitrión cerró la mesa"],
+    ] as const)("names a %s game's ending", (outcome, heading) => {
+      const html = render(finished({ outcome, recap: [] }), "La partida terminó.");
+      expect(html).toContain("Fin de la partida");
+      expect(html).toContain(heading);
+      expect(html).not.toMatch(/Te desconectaste|Ya no estás en la sala/);
+    });
+
+    it("still shows a seat that dropped out of a running game as disconnected", () => {
+      const html = render(hostedState(), "Se cortó la conexión con la sala.");
+      expect(html).toContain("Te desconectaste");
+      expect(html).toContain("Saliste de la sala");
+      expect(html).toContain("Se cortó la conexión con la sala.");
+      expect(html).toContain("Volver a entrar");
+      expect(html).toContain("placeholder=\"Ya no estás en la sala\"");
+      expect(html).not.toContain("Fin de la partida");
+    });
+  });
+
+  it("stops polling once the game finishes and hands the table its ending", async () => {
+    const ending = { outcome: "completed" as const, recap: ["Objetivo cumplido: Cruzar el Portal del Sur."] };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...hostedState(), phase: "finished", ending }));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    let state = emptyTable;
+    const status = vi.fn();
+    try {
+      await source.connect({ event: (event) => { state = applyTableEvent(state, event); }, status });
+      expect(state.ending).toEqual(ending);
+      expect(status).toHaveBeenLastCalledWith("ended", "La partida terminó.");
+    } finally {
+      source.disconnect();
     }
   });
 

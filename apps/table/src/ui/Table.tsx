@@ -1,7 +1,7 @@
 import { BookOpen, Backpack, ChevronLeft, Map as MapIcon, ScrollText, UserRound, Volume2, VolumeX } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Handout, Seat } from "../protocol/table";
+import type { Handout, Seat, TableEnding } from "../protocol/table";
 import { DM_IDENTITY } from "../protocol/table";
 import type { ConnectionStatus, TableSource } from "../sources/source";
 import { useComposerDraft } from "../hooks/useComposerDraft";
@@ -106,6 +106,11 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
     else if (tab === "mapas") setSeenMaps(state.handouts.length);
   }, [status, tab, state.handouts.length, seenMaps]);
 
+  // The closing recap lives on the Mesa; a game that ends while a seat reads its sheet takes it there.
+  useEffect(() => {
+    if (state.ending && status === "ended") setTab("mesa");
+  }, [state.ending, status]);
+
   const latestHandout = state.handouts.at(-1);
   useEffect(() => {
     // On the Mesa the feed card already announces it.
@@ -160,7 +165,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const closed = {
     connecting: "Conectando con la sala…",
     reconnecting: "Reconectando, esperá un momento…",
-    ended: recorded ? "La partida terminó" : "Ya no estás en la sala",
+    ended: recorded || state.ending ? "La partida terminó" : "Ya no estás en la sala",
     error: "Sin conexión con la sala",
     live: null,
     replay: null,
@@ -230,7 +235,8 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
             empty={playing || status === "connecting" ? <Waiting live={!recorded} /> : null}
             footer={
               status === "ended" || status === "error" ? (
-                <Ending recorded={recorded} status={status} detail={connection.detail} turns={state.turn} onRestart={restart} onLeave={leave} />
+                <Ending recorded={recorded} ending={state.ending} status={status} detail={connection.detail} turns={state.turn}
+                  onRestart={restart} onLeave={leave} />
               ) : null
             }
           />
@@ -399,6 +405,7 @@ function Waiting({ live }: { live: boolean }) {
 
 type EndingProps = {
   recorded: boolean;
+  ending?: TableEnding;
   status: "ended" | "error";
   detail?: string;
   turns: number;
@@ -406,7 +413,33 @@ type EndingProps = {
   onLeave: () => void;
 };
 
-function Ending({ recorded, status, detail, turns, onRestart, onLeave }: EndingProps) {
+const ENDINGS: Record<TableEnding["outcome"], { title: string; body: (turn: number) => string }> = {
+  completed: { title: "La aventura terminó", body: (turn) => `Terminó en el turno ${turn}.` },
+  defeated: { title: "El grupo cayó", body: (turn) => `Nadie quedó en pie en el turno ${turn}.` },
+  stalled: { title: "La mesa se detuvo", body: (turn) => `El combate quedó sin acciones en el turno ${turn}.` },
+  closed: { title: "El anfitrión cerró la mesa", body: () => "La partida terminó antes de empezar." },
+};
+
+function Ending({ recorded, ending, status, detail, turns, onRestart, onLeave }: EndingProps) {
+  if (status === "ended" && ending) {
+    const { title, body } = ENDINGS[ending.outcome];
+    return (
+      <section className="ending" data-entry>
+        <span className="ending-mark" aria-hidden>✦</span>
+        <span className="eyebrow">Fin de la partida</span>
+        <h2>{title}</h2>
+        <p>{body(turns)}</p>
+        {ending.recap.length > 0 && (
+          <ul className="ending-recap" aria-label="Lo que logró el grupo">
+            {ending.recap.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+        )}
+        <div className="sheet-actions">
+          <button type="button" className="cta" onClick={onLeave}>Salir de la mesa</button>
+        </div>
+      </section>
+    );
+  }
   const finished = recorded && status === "ended";
   return (
     <section className={`ending${finished ? "" : " broken"}`} data-entry>

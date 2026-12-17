@@ -249,15 +249,18 @@ test("typed table: closing an abandoned lobby requires the host and preserves pr
   const game = await first.create(2);
   const player = await game.join("Mira", "mago");
   const path = `/games/${game.gameId}`;
+  assert.equal((await game.state()).ending, null);
   await first.request(path + "/close", 401, {}, player.token);
   await first.request(path + "/close", 200, {}, hostToken);
   await game.join("Luz", "sanador", 409);
   const ended = await game.state();
   assert.equal(ended.phase, "finished");
   assert.match(ended.narration.at(-1).text, /cerró la mesa/);
+  assert.deepEqual(ended.ending, { outcome: "closed", recap: [] });
   assert.deepEqual(ended.party.map(({ id }: { id: string }) => id), [player.playerId]);
   const playerView = await first.request(path, 200, undefined, player.token);
   assert.deepEqual(playerView.panels.scene?.options ?? [], []);
+  assert.deepEqual(playerView.ending, { outcome: "closed", recap: [] });
   await game.act(playerView.turn, "Voy al sur.", player.token, 409);
   await first.stop();
   const resumed = await setup(t, model, 10_000, undefined, false, dataDir);
@@ -3009,6 +3012,7 @@ test("a hosted party can win a fight, rest, and finish by defeating the authored
   await t.test("the Queen's defeat pays rewards and ends the game with druids still hostile", async () => {
     assert.equal(state.npcs.find(({ id }: { id: string }) => id === "queen").alive, false);
     assert.equal(state.phase, "finished");
+    assert.deepEqual(state.ending, { outcome: "completed", recap: [] });
     assert.equal(state.sceneId, "gate");
     assert.equal(state.deadline, null);
     assert.deepEqual(state.eligible, []);
