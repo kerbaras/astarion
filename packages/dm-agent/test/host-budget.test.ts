@@ -37,6 +37,34 @@ test("host spend persists charges, unresolved reservations and the cap across re
   stopped.close();
 });
 
+test("an in-flight reservation does not permanently exhaust the host budget", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-concurrent-budget-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const host = openHostBudget(dir, 0.05)!;
+  const model = "gpt-6.1-terra";
+  const request = JSON.stringify({ model, max_completion_tokens: 4096 });
+  const run = host.budget.intercept("narrator", model);
+  const usage = { usage: { prompt_tokens: 100, completion_tokens: 10 } };
+  let finish!: (result: typeof usage) => void;
+  const pending = new Promise<typeof usage>((resolve) => { finish = resolve; });
+  const inFlight = run(request, () => pending);
+  await assert.rejects(run(request, async () => assert.fail("a second reservation should not fit")), { kind: "spend_cap" });
+  const exhaustedDuringReservation = host.exhausted();
+  finish(usage);
+  await inFlight;
+  assert.equal(exhaustedDuringReservation, false);
+  assert.equal(host.exhausted(), false);
+  await run(request, async () => usage);
+  host.close();
+  const reopened = openHostBudget(dir)!;
+  try {
+    assert.equal(reopened.exhausted(), false);
+    await reopened.budget.intercept("narrator", model)(request, async () => usage);
+  } finally {
+    reopened.close();
+  }
+});
+
 test("prose gate charges are attributed separately inside the same persisted host cap", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-prose-budget-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

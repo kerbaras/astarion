@@ -38,10 +38,11 @@ export function openHostBudget(dataDir: string, capUsd?: number) {
       throw new Error("--cap-usd no coincide con el límite registrado para este directorio de partidas.");
     }
     const reserve = db.prepare(`
-      UPDATE spend SET committed_usd = CASE WHEN committed_usd + ? < cap_usd THEN committed_usd + ? ELSE committed_usd END,
-        exhausted = committed_usd + ? >= cap_usd WHERE id = 1 AND exhausted = 0 RETURNING exhausted
+      UPDATE spend SET committed_usd = committed_usd + ?
+        WHERE id = 1 AND exhausted = 0 AND committed_usd + ? < cap_usd RETURNING id
     `);
-    const update = db.prepare("UPDATE spend SET committed_usd = committed_usd + ? WHERE id = 1");
+    const markExhausted = db.prepare("UPDATE spend SET exhausted = 1 WHERE id = 1");
+    const update = db.prepare("UPDATE spend SET committed_usd = committed_usd + ?, exhausted = exhausted OR committed_usd + ? >= cap_usd WHERE id = 1");
     const updateRole = db.prepare(`
       INSERT INTO spend_by_role (role, committed_usd) VALUES (?, ?)
         ON CONFLICT (role) DO UPDATE SET committed_usd = committed_usd + excluded.committed_usd
@@ -61,13 +62,14 @@ export function openHostBudget(dataDir: string, capUsd?: number) {
     const exhausted = () => status.get()?.exhausted !== 0;
     const budget = new EvalBudget(saved, {
       exhausted,
-      reserve: (amount, role) => atomic(() => {
-        const reserved = reserve.get(amount, amount, amount)?.exhausted === 0;
+      reserve: (amount, role, inFlight) => atomic(() => {
+        const reserved = Boolean(reserve.get(amount, amount));
         if (reserved) updateRole.run(role, amount);
+        else if (!inFlight) markExhausted.run();
         return reserved;
       }),
       settle: (delta, role) => atomic(() => {
-        update.run(delta);
+        update.run(delta, delta);
         updateRole.run(role, delta);
       }),
     });
