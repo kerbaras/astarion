@@ -13,16 +13,15 @@ import { createDefaultContextSystem } from "./context-system.js";
 import type { ContextTranscript, DmContextSystem } from "./context-system.js";
 import { toImprovisation } from "./d20.js";
 import { recallPresetPrefix } from "./findings.js";
-import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
-import type { Narration, PrivatePayoff } from "./scene-outcome.js";
+import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
-import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -459,18 +458,6 @@ export function completedConditionalDepartures(state: Projection, events: readon
   }
   return [...chosen.values()];
 }
-
-const authoredHandoff = (state: Projection, sessionId: string, sceneId: string, line: string, request: string) => {
-  const promise = line.match(/\b(?:te|les) (?:doy|daré|entrego|entregaré|paso|pasaré) ((?:un|una|el|la) [^.!?;]+)/iu);
-  const item = promise && handoffItem(promise[1]);
-  if (!item || !mentionsTableTerm(request, item)
-    || !/\b(?:baj\p{L}*|darnos|dar[nm]e|entreg\p{L}*|pas\p{L}*|tir\p{L}*|esper\p{L}*)\b/iu.test(request)) return;
-  for (const route of state.sceneWorld?.topology.routes ?? []) {
-    if (route.from !== sceneId || routeNeed(state, sessionId, route)) continue;
-    const handoff = crossingHandoff(route.crossing);
-    if (handoff?.item === item) return handoff;
-  }
-};
 
 const responseKey = (response: DialogueResponse) => [
   response.kind,
@@ -1195,9 +1182,18 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_actor", "El personaje no puede observar desde acá.", state, sessionId) };
         }
         const feature = intent.featureId && scene.features.get(intent.featureId);
+        const knowledge = tableKnowledge(state, sessionId);
+        const safeObservation = intent.observationResult
+          && !knowledge.hiddenTerms.some((term) => mentionsTableTerm(intent.observationResult!, term))
+          && !knowledge.withheldNames.some((term) => mentionsTableTerm(intent.observationResult!, term))
+          ? intent.observationResult
+          : undefined;
+        const summary = feature && !hiddenFeature(feature)
+          ? `${hero.name} examina ${feature.name}.`
+          : safeObservation ?? `${hero.name} revisa el lugar, pero no encuentra nada nuevo ni fuera de lo visible.`;
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
-          ...(feature && { summary: `${hero.name} examina ${feature.name}.` }), spentAction: false,
+          summary, spentAction: false,
         } };
       }
 
@@ -2338,6 +2334,7 @@ export async function narrateTurnOutcome(
     plannerFallback?: boolean;
     transcript?: ContextTranscript;
     contextSystem?: DmContextSystem;
+    onRepetition?: (event: RepetitionAudit) => void;
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;

@@ -1488,6 +1488,7 @@ export class MultiplayerGame {
     const narration = await narrateTurnOutcome(this.#model, {
       state, events, sessionId: this.id, execution, delivered: this.#delivered(),
       plannerFallback: journal.plannerFallback,
+      onRepetition: (repetition) => this.audit({ event: "repetition_guarded", gameId: this.id, turn: this.#turn, ...repetition }),
       transcript: this.#contextTranscript(events, state, table),
       contextSystem: this.#contextSystem,
     });
@@ -1631,6 +1632,7 @@ export class MultiplayerGame {
           events,
           inputs,
           mustAdvance,
+          onCritique: (critique) => this.audit({ event: "plan_critique", gameId: this.id, turn: this.#turn, ...critique }),
           ...departure,
           clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
           contextSystem: this.#contextSystem,
