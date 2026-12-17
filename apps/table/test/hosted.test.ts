@@ -212,6 +212,37 @@ describe("Hosted Mesa", () => {
     }
   });
 
+  it("restores the seat's action draft when entering a paused or resumed table", () => {
+    const source = new HostedSource(new HostedApi(game, password), seat);
+    const table = vi.spyOn(tableHooks, "useTable");
+    const draftScope = `hosted:${game}`;
+    const draft = "Busco un lugar para cubrirme.";
+    const getItem = (key: string) =>
+      key === `astarion.draft:${draftScope}:${seat.playerId}:action` ? draft : null;
+    const storage = { getItem };
+    vi.stubGlobal("window", { innerHeight: 768, localStorage: storage });
+    try {
+      const render = (paused: boolean, playerId = seat.playerId, scope = draftScope) => {
+        const state = hostedEvents({ ...hostedState(), paused, canAct: !paused, canAside: false },
+          { cursor: 0, rollCursor: 0, actionCursor: 0 }, playerId).reduce(applyTableEvent, emptyTable);
+        table.mockReturnValue({ state, connection: { status: "live" }, send: vi.fn(), isMine: () => false });
+        const props = {
+          seat: { id: playerId, name: seat.name, job: "mago" }, source, recorded: false,
+          onLeave: vi.fn(), onRestart: vi.fn(), draftScope: scope,
+        };
+        return renderToStaticMarkup(createElement(Table, props)).match(/<textarea[^>]*>[^<]*<\/textarea>/)?.[0];
+      };
+      expect(render(true)).toMatch(new RegExp(`disabled[^>]*>${draft}`));
+      expect(render(false)).toContain(draft);
+      expect(render(false)).not.toContain("disabled");
+      expect(render(false, "hero_2")).not.toContain(draft);
+      expect(render(false, seat.playerId, "hosted:another-game")).not.toContain(draft);
+    } finally {
+      table.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(["waiting", "resolving"] as const)("opens the off-turn composer but not Pass while %s", (phase) => {
     const source = new HostedSource(new HostedApi(game, password), seat);
     const table = vi.spyOn(tableHooks, "useTable");
