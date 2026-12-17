@@ -618,3 +618,307 @@ test("planTurn falls back to the valid pre-critique plan when retry drafts fail 
   assert.equal(plan.intents.length, 1);
   assert.equal(plan.intents[0].id, "search_door");
 });
+
+function setupBreach(t: TestContext, options?: { gatedByCheck?: boolean }) {
+  const pkg = templeKit();
+  const courtyard = pkg.kit.topologies[0].scenes[0];
+  courtyard.features.push(
+    {
+      id: "breach",
+      name: "Brecha del muro",
+      initialState: "open",
+      states: ["open", "sealed"],
+      transitions: [
+        { id: "seal_breach", from: "open", to: "sealed", action: "Sellar la brecha del muro" },
+      ],
+    },
+    {
+      id: "brazier",
+      name: "Brasero apagado",
+      initialState: "cold",
+      states: ["cold", "lit"],
+      transitions: [
+        { id: "light_brazier", from: "cold", to: "lit", action: "Encender el brasero" },
+      ],
+    },
+  );
+  if (options?.gatedByCheck) {
+    courtyard.checks = [{
+      id: "seal_breach_check",
+      target: { type: "feature", featureId: "breach" },
+      stat: "FUE",
+      skill: "atletismo",
+      dc: 12,
+      reason: "Sellar la brecha con una piedra pesada",
+      success: [{ type: "feature", featureId: "breach", transitionId: "seal_breach" }],
+      failure: [{ type: "clock", clockId: "collapse", amount: 1 }],
+      natural20: [{ type: "feature", featureId: "breach", transitionId: "seal_breach" }],
+      natural1: [{ type: "clock", clockId: "collapse", amount: 2 }],
+    }];
+    courtyard.clocks = [...(courtyard.clocks ?? []), {
+      id: "collapse",
+      name: "Derrumbe",
+      segments: 4,
+      signal: "Cae polvo del techo",
+      onFillComplicationId: "cave_in",
+    }];
+    pkg.kit.complications.push({
+      id: "cave_in",
+      topologyId: "main",
+      sceneId: "courtyard",
+      cue: "Un bloque se desprende del arco.",
+    });
+  }
+  pkg.kit.npcs[0].answers!.push({
+    id: "brecha",
+    topic: "brecha",
+    line: "Todavía entra aire helado por la brecha; sellen eso primero.",
+    afterFeature: {
+      featureId: "breach",
+      state: "sealed",
+      line: "Con la brecha sellada ya podemos bajar la guardia y hablar tranquilos.",
+    },
+  });
+
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "setup" };
+  store.initialize(pkg, 7, ctx, { topologyId: "main" });
+  store.record({ type: "enter_scene", sceneId: "courtyard", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: makeSheet("ana", "Ana") }, ctx);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, ctx);
+  return { store, ctx };
+}
+
+test("critiqueTurnPlan does not flag a known NPC reply as a repeat when an earlier interact in the same turn changes its afterFeature state", async (t) => {
+  const { store, ctx } = setupBreach(t);
+  // Turn 1: ask Dazlyn about the breach while it is still open.
+  executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "bea", text: "¿Qué hacemos con la brecha?" }],
+    intents: [{
+      id: "ask_open",
+      kind: "talk",
+      actor: "bea",
+      span: "¿Qué hacemos con la brecha?",
+      npcId: "dazlyn",
+      dialogueKind: "known",
+      answerId: "brecha",
+    }],
+  }, store, ctx, { manualRolls: false });
+
+  // Turn 2: Ana seals the breach, then Bea asks Dazlyn again.
+  const sealSpan = "Sello la brecha del muro.";
+  const askSpan = "¿Y ahora qué opinás de la brecha, Dazlyn?";
+  const critiques: PlanCritique[] = [];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts += 1;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [
+              { id: "seal_it", kind: "interact", actor: "ana", span: sealSpan, featureId: "breach", transitionId: "seal_breach" },
+              { id: "ask_after", kind: "talk", actor: "bea", span: askSpan, npcId: "dazlyn", dialogueKind: "known", answerId: "brecha" },
+            ],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: sealSpan }, { seat: "bea", text: askSpan }],
+    onCritique: (c) => critiques.push(c),
+  });
+
+  assert.equal(attempts, 1, "fresh afterFeature reply must not be nudged as a repeat");
+  assert.deepEqual(critiques, []);
+
+  // Executing the plan delivers the fresh afterFeature line, not a repeat.
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[1].status, "applied");
+  assert.equal(execution.results[1].repeatOf, undefined);
+  const lastUtterance = projectScene(store.project(), ctx.sessionId)?.npcs.get("dazlyn")?.utterances.at(-1);
+  assert.match(lastUtterance?.gist ?? "", /brecha sellada/iu);
+
+  // Turn 3: asking again after the breach is already sealed MUST still be caught as a real repeat.
+  const repeatSpan = "¿Seguro que ya estamos tranquilos con la brecha?";
+  const repeatCritiques: PlanCritique[] = [];
+  let repeatAttempts = 0;
+  await planTurn({
+    async generate() {
+      repeatAttempts += 1;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [{
+              id: "ask_again",
+              kind: "talk",
+              actor: "bea",
+              span: repeatSpan,
+              npcId: "dazlyn",
+              dialogueKind: "known",
+              answerId: "brecha",
+            }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 3,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "bea", text: repeatSpan }],
+    onCritique: (c) => repeatCritiques.push(c),
+  });
+  assert.equal(repeatAttempts, 2, "repeating the already-delivered afterFeature line must still be nudged");
+  assert.equal(repeatCritiques[0]?.kind, "repeated_npc_reply");
+});
+
+test("critiqueTurnPlan does not flag a known NPC reply when an earlier check in the same turn can transition its afterFeature state", async (t) => {
+  const { store, ctx } = setupBreach(t, { gatedByCheck: true });
+  executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "bea", text: "¿Qué hacemos con la brecha?" }],
+    intents: [{
+      id: "ask_open",
+      kind: "talk",
+      actor: "bea",
+      span: "¿Qué hacemos con la brecha?",
+      npcId: "dazlyn",
+      dialogueKind: "known",
+      answerId: "brecha",
+    }],
+  }, store, ctx, { manualRolls: false });
+
+  const checkSpan = "Empujo la piedra para sellar la brecha.";
+  const askSpan = "Si queda sellada, ¿qué opinás ahora, Dazlyn?";
+  const critiques: PlanCritique[] = [];
+  let attempts = 0;
+  await planTurn({
+    async generate() {
+      attempts += 1;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [
+              { id: "seal_check", kind: "check", actor: "ana", span: checkSpan, checkId: "seal_breach_check" },
+              { id: "ask_after", kind: "talk", actor: "bea", span: askSpan, npcId: "dazlyn", dialogueKind: "known", answerId: "brecha" },
+            ],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: checkSpan }, { seat: "bea", text: askSpan }],
+    onCritique: (c) => critiques.push(c),
+  });
+  assert.equal(attempts, 1, "a check that can reach afterFeature.state must prevent false repeat nudge");
+  assert.deepEqual(critiques, []);
+});
+
+test("critiqueTurnPlan still flags a real repeat when the feature change runs after the talk or touches an unrelated feature", async (t) => {
+  const { store, ctx } = setupBreach(t);
+  executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "bea", text: "¿Qué hacemos con la brecha?" }],
+    intents: [{
+      id: "ask_open",
+      kind: "talk",
+      actor: "bea",
+      span: "¿Qué hacemos con la brecha?",
+      npcId: "dazlyn",
+      dialogueKind: "known",
+      answerId: "brecha",
+    }],
+  }, store, ctx, { manualRolls: false });
+
+  // Case 1: talk runs BEFORE the interact that seals the breach.
+  const askSpan = "¿Qué hacemos con la brecha?";
+  const sealSpan = "Sello la brecha del muro.";
+  const orderCritiques: PlanCritique[] = [];
+  await planTurn({
+    async generate() {
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [
+              { id: "ask_before", kind: "talk", actor: "bea", span: askSpan, npcId: "dazlyn", dialogueKind: "known", answerId: "brecha" },
+              { id: "seal_later", kind: "interact", actor: "ana", span: sealSpan, featureId: "breach", transitionId: "seal_breach" },
+            ],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "bea", text: askSpan }, { seat: "ana", text: sealSpan }],
+    onCritique: (c) => orderCritiques.push(c),
+  });
+  assert.equal(orderCritiques[0]?.kind, "repeated_npc_reply", "talk before interact still executes against pre-change state");
+
+  // Case 2: interact changes an unrelated feature (brazier) before talk.
+  const brazierSpan = "Enciendo el brasero apagado.";
+  const unrelatedCritiques: PlanCritique[] = [];
+  await planTurn({
+    async generate() {
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            intents: [
+              { id: "light_it", kind: "interact", actor: "ana", span: brazierSpan, featureId: "brazier", transitionId: "light_brazier" },
+              { id: "ask_same", kind: "talk", actor: "bea", span: askSpan, npcId: "dazlyn", dialogueKind: "known", answerId: "brecha" },
+            ],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 2,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: brazierSpan }, { seat: "bea", text: askSpan }],
+    onCritique: (c) => unrelatedCritiques.push(c),
+  });
+  assert.equal(unrelatedCritiques[0]?.kind, "repeated_npc_reply", "unrelated feature change must not suppress repeat detection");
+});

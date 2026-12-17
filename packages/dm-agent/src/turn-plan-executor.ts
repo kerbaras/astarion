@@ -21,7 +21,7 @@ import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcom
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
-import { authoredHandoff, declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, departureLast, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -958,24 +958,6 @@ export function executeTurnPlan(
 function fallbackActivated(rule: NonNullable<TurnPlanIntent["fallbackFor"]>, primary: IntentResult | undefined) {
   return primary?.status === "rejected"
     && (!rule.onRejection || (primary.rejection !== undefined && rule.onRejection.includes(primary.rejection.code)));
-}
-
-/**
- * Declared order, except that a hero's travel, with whatever that hero declared after it and whatever hangs on it,
- * runs after every other action taken in place.
- */
-function departureLast(intents: readonly TurnPlanIntent[]): TurnPlanIntent[] {
-  const leaving = new Set<string>();
-  const travellers = new Set<string>();
-  for (const intent of intents) {
-    const farewell = intent.kind === "talk" && intent.dialogueKind === "farewell";
-    if (intent.kind === "travel" || (travellers.has(intent.actor) && !farewell) || intent.dependsOn?.some((id) => leaving.has(id))
-      || (intent.fallbackFor && leaving.has(intent.fallbackFor.intentId))) {
-      leaving.add(intent.id);
-      if (intent.kind === "travel") travellers.add(intent.actor);
-    }
-  }
-  return [...intents.filter(({ id }) => !leaving.has(id)), ...intents.filter(({ id }) => leaving.has(id))];
 }
 
 const listNames = (names: readonly string[]) =>
