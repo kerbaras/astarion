@@ -276,3 +276,87 @@ test("openai routes reasoning_effort + tools requests through Responses API and 
   assert.equal(withTool.text, "ok-responses");
   assert.equal(urls[1], "https://api.openai.com/v1/responses");
 });
+
+test("Storyteller receives kit NPC answers/clues in hiddenForGmOnly and gates refreshes until K=4 or state change", async (t) => {
+  const { store, ctx } = setupSceneGame(t);
+  const events = store.read();
+  const baseState = replay(events, d20Ruleset);
+  const knowledge = tableKnowledge(baseState, ctx.sessionId);
+  const payloads: unknown[] = [];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      payloads.push(JSON.parse(messages[0]?.role === "user" ? messages[0].text : "{}"));
+      return {
+        text: JSON.stringify({
+          gmBrief: {
+            activeGoals: ["Resolver el encargo principal"],
+            openThreads: ["Saldar la pregunta pendiente con el NPC"],
+            worldMotion: [],
+            nextFocus: "Priorizar la pregunta diferida antes que relleno.",
+            frustration: "none",
+          },
+          narratorBrief: { storyBeat: "Pulso público.", callbacks: [], avoidRepeating: [], pacingNote: "" },
+          cueSheet: { freeCues: [], gatedCues: [] },
+        }),
+      };
+    },
+  };
+  const transcript: ContextTranscript = {
+    enteredAt: 0,
+    narration: [{ cursor: 1, seq: 1, text: "Llegan a la plaza." }],
+    players: [],
+    rolls: [],
+    names: new Map([["ana", "Ana"]]),
+  };
+  const system = createGmStorytellerContextSystem({ sessionId: ctx.sessionId, model });
+  const runBeat = async (seq: number, stateOverride: typeof baseState = baseState) => {
+    const beatState = { ...stateOverride, seq };
+    await system.onTurnEnd?.({
+      sessionId: ctx.sessionId,
+      state: beatState,
+      events,
+      transcript,
+      knowledge,
+      model,
+    });
+  };
+
+  // Beat 1: initial refresh fires and includes hiddenForGmOnly.npcs[].answers + sceneClues
+  await runBeat(baseState.seq + 1);
+  assert.equal(payloads.length, 1);
+  const firstPayload = payloads[0] as {
+    world?: { hiddenForGmOnly?: { npcs?: { answers?: unknown[]; offers?: unknown[] }[]; sceneClues?: unknown[] } };
+  };
+  assert.ok(Array.isArray(firstPayload.world?.hiddenForGmOnly?.sceneClues));
+  for (const npc of firstPayload.world?.hiddenForGmOnly?.npcs ?? []) {
+    assert.ok(Array.isArray(npc.answers));
+    assert.ok(Array.isArray(npc.offers));
+  }
+
+  // Beats 2, 3, 4: unchanged scene/features/clues -> skipped (cadence K=4)
+  await runBeat(baseState.seq + 2);
+  await runBeat(baseState.seq + 3);
+  await runBeat(baseState.seq + 4);
+  assert.equal(payloads.length, 1);
+
+  // Beat 5: 4th beat since last refresh -> refreshes
+  await runBeat(baseState.seq + 5);
+  assert.equal(payloads.length, 2);
+
+  // Beat 6: feature state changes -> refreshes immediately
+  const sceneId = baseState.sessions.get(ctx.sessionId)?.sceneId;
+  const scene = sceneId ? baseState.sceneWorld?.scenes.get(sceneId) : undefined;
+  const firstFeature = scene ? [...scene.features.values()][0] : undefined;
+  if (scene && firstFeature) {
+    const mutatedFeatures = new Map(scene.features);
+    mutatedFeatures.set(firstFeature.id, { ...firstFeature, state: `${firstFeature.state}_changed` });
+    const mutatedScenes = new Map(baseState.sceneWorld!.scenes);
+    mutatedScenes.set(sceneId!, { ...scene, features: mutatedFeatures });
+    const mutatedState = {
+      ...baseState,
+      sceneWorld: { ...baseState.sceneWorld!, scenes: mutatedScenes },
+    };
+    await runBeat(baseState.seq + 6, mutatedState);
+    assert.equal(payloads.length, 3);
+  }
+});
