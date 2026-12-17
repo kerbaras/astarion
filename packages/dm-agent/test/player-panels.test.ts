@@ -4,7 +4,7 @@ import { propose, replay, startRun } from "@astarion/engine";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { playerScene } from "../src/player-panels.js";
 
-test("kit panels show only this seat's discovered clues and ungated routes in the active scene", () => {
+test("kit panels show only this seat's discovered clues and never list options", () => {
   const kit: CampaignPackageV2 = {
     schemaVersion: 2, id: "gate_kit", title: "The Gate",
     ruleset: { id: "astarion-d20", version: "0.3.0" },
@@ -49,23 +49,16 @@ test("kit panels show only this seat's discovered clues and ungated routes in th
     events.push(propose(events, { type: "set_sheet", playerId, sheet: { name: playerId } }, context));
   }
   const record = (command: Parameters<typeof propose>[1]) => events.push(propose(events, command, context));
-  const scene = (playerId: string, narration?: Parameters<typeof playerScene>[4]) =>
-    playerScene(replay(events), context.sessionId, playerId, undefined, narration);
+  const scene = (playerId: string) => playerScene(replay(events), context.sessionId, playerId);
   record({ type: "enter_scene", sceneId: "yard", cause });
-  const publicScene = { name: "Patio", frame: "Se escucha el agua.", clues: [], options: ["Seguir por el camino"] };
+  const publicScene = { name: "Patio", frame: "Se escucha el agua.", clues: [] };
   assert.deepEqual(scene("hero_1"), publicScene);
-  assert.deepEqual(scene("hero_1", [{ text: "El sendero lleva al Puente.", recipients: ["hero_1"] }]), publicScene);
-  assert.deepEqual(scene("hero_1", [{ kind: "table", text: "¿Vamos al Puente?" }]), publicScene);
-  const heard = [{ text: "El sendero lleva al Puente." }];
-  assert.deepEqual(scene("hero_2", heard), { ...publicScene, options: ["Ir a Puente"] });
   record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "tile",
     recipients: ["hero_1"], cause });
-  const searched = { ...publicScene, options: ["Seguir por el camino", "Ir a Puente"] };
-  assert.deepEqual(scene("hero_1", heard), { ...searched, clues: ["La baldosa oculta un pasador."] });
-  assert.deepEqual(scene("hero_2", heard), searched);
+  assert.deepEqual(scene("hero_1"), { ...publicScene, clues: ["La baldosa oculta un pasador."] });
+  assert.deepEqual(scene("hero_2"), publicScene);
   record({ type: "travel", sceneId: "yard", routeId: "cross", actorIds: ["hero_1", "hero_2"], cause });
-  assert.deepEqual(scene("hero_1"), { name: "Puente", frame: undefined, clues: [], options: ["Ir a Patio"] });
+  assert.deepEqual(scene("hero_1"), { name: "Puente", frame: undefined, clues: [] });
   record({ type: "travel", sceneId: "bridge", routeId: "return", actorIds: ["hero_1", "hero_2"], cause });
   assert.deepEqual(scene("hero_1")?.clues, ["La baldosa oculta un pasador."]);
-  assert.deepEqual(scene("hero_1")?.options, ["Seguir por el camino", "Ir a Puente"]);
 });

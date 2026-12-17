@@ -269,11 +269,10 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
       </main>
 
       {hosted && status === "live" && tab === "mesa" && state.scene &&
-        Boolean(state.scene.clues?.length || state.scene.options?.length) && (
+        Boolean(state.scene.clues?.length) && (
           <details className="hosted-scene">
-            <summary>Pistas y opciones</summary>
+            <summary>Pistas</summary>
             {state.scene.clues?.map((clue, index) => <p key={index}>{clue}</p>)}
-            {state.scene.options?.map((option, index) => <button key={index} type="button" className="ghost" disabled={!canAct || Boolean(hostedRoll)} onClick={() => prefill(option)}>{option}</button>)}
           </details>
         )}
       {(request || hostedRoll) && !dice && (

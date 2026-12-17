@@ -85,7 +85,6 @@ export const gamePage = `<!doctype html>
         <h3 id="scene-name"></h3>
         <p id="scene-frame" hidden></p>
         <p id="scene-clues"></p>
-        <p id="scene-options"></p>
       </section>
       <section class="panel" aria-labelledby="sheet-heading">
         <h2 id="sheet-heading">Tu ficha</h2>
@@ -183,7 +182,6 @@ function webClient() {
     setText("scene-name", scene?.name ?? "");
     setText("scene-frame", scene?.frame ?? "");
     setText("scene-clues", scene ? "Pistas: " + (scene.clues.join("; ") || "ninguna descubierta acá.") : "");
-    setText("scene-options", scene ? "Opciones: " + (scene.options.join("; ") || "ninguna indicada.") : "");
     setText("sheet-name", sheet ? sheet.name + " · " + sheet.job : "");
     setText("sheet-vitals", sheet ? `${sheet.hp}/${sheet.maxHp} PV · ${sheet.mp}/${sheet.maxMp} PM · Inspiración ${sheet.inspiration ?? 0}\nNivel ${sheet.level} · ${sheet.xp} XP` : "");
     setText("sheet-stats", sheet?.stats.join(" · ") ?? "");
