@@ -1370,6 +1370,7 @@ export function buildSceneOutcome(params: {
   let findings: ReturnType<typeof committedFindings> | undefined;
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
   let currentVisit = execution.plan.sequence;
+  let currentSeq = execution.plan.sequence;
   for (const result of execution.results) {
     if (result.kind === "query") continue;
     const ref = `r:${result.intentId}`;
@@ -1392,6 +1393,7 @@ export function buildSceneOutcome(params: {
     }
     const plannedQuestion = intent?.questionOutcome;
     for (const seq of result.eventSeqs) {
+      currentSeq = Math.max(currentSeq, seq);
       if (bySeq.get(seq)?.type === "scene_traveled") currentVisit = Math.max(currentVisit, seq);
     }
     if (intent && stationaryPosition(intent) && ((result.status === "applied" && !result.deferredAttack) || recoveredPosition(result))) {
@@ -1788,9 +1790,9 @@ export function buildSceneOutcome(params: {
     }
     if (beats.length === before && !suppressed && result.summary) {
       const targetlessObserve = result.kind === "observe" && !intent?.featureId;
-      const visitState = targetlessObserve ? stateAt(state, events, currentVisit) : undefined;
-      const safeObs = visitState
-        ? safeTargetlessObservation(result.summary, visitState, sessionId, tableKnowledge(visitState, sessionId))
+      const resultState = targetlessObserve ? stateAt(state, events, currentSeq) : undefined;
+      const safeObs = resultState
+        ? safeTargetlessObservation(result.summary, resultState, sessionId, tableKnowledge(resultState, sessionId, undefined, params.transcript?.narration))
         : undefined;
       const summary = targetlessObserve
         ? (safeObs ?? defaultTargetlessObservation(nameOf(result.actor)))

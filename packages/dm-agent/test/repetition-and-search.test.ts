@@ -935,3 +935,86 @@ test("pre-travel targetless observationResult is validated against the departure
   assert.ok(obsBeat, "pre-travel observation beat should exist");
   assert.equal(obsBeat.fact, "Ana revisa el patio y no escucha ninguna campana ni señal de alarma.");
 });
+
+test("targetless observationResult after opening a blocked route in the same turn is preserved in buildSceneOutcome", (t) => {
+  const kit = templeKit();
+  kit.kit.topologies[0].scenes[0].features.push({
+    id: "service_gate",
+    name: "Compuerta de servicio",
+    initialState: "closed",
+    states: ["closed", "open"],
+    transitions: [{ id: "open_gate", from: "closed", to: "open", action: "Abrir la compuerta de servicio" }],
+  });
+  kit.kit.topologies[0].scenes.push({
+    id: "vault",
+    name: "Bóveda sellada",
+    regionId: "valley",
+    x: 0,
+    y: 1,
+    sensoryFrame: "Un cuarto sellado detrás de la compuerta.",
+    question: "¿Qué hacen ahora?",
+    npcIds: [],
+    features: [],
+    clocks: [],
+  });
+  kit.kit.topologies[0].routes.push({
+    id: "blocked_vault",
+    from: "courtyard",
+    to: "vault",
+    method: "stealth",
+    featureId: "service_gate",
+    requires: [],
+  }, {
+    id: "altar_to_vault",
+    from: "altar",
+    to: "vault",
+    method: "travel",
+    requires: [],
+  }, {
+    id: "vault_to_courtyard",
+    from: "vault",
+    to: "courtyard",
+    method: "travel",
+    requires: [],
+  });
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "setup" };
+  store.initialize(kit, 7, ctx, { topologyId: "main" });
+  store.record({ type: "enter_scene", sceneId: "courtyard", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: makeSheet("ana", "Ana") }, ctx);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, ctx);
+
+  // Visit "Bóveda sellada" via the altar so it is a known destination whose direct route from courtyard is still blocked.
+  store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  store.record({ type: "travel", sceneId: "altar", routeId: "altar_to_vault", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  store.record({ type: "travel", sceneId: "vault", routeId: "vault_to_courtyard", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  assert.equal(projectScene(store.project(), ctx.sessionId)?.features.get("service_gate")?.state, "closed");
+
+  const observation = "Bea observa el pasaje despejado hacia la Bóveda sellada sin detectar amenazas.";
+  const plan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [
+      { seat: "ana", text: "Abro la compuerta de servicio." },
+      { seat: "bea", text: "Miro hacia la Bóveda sellada." },
+    ],
+    intents: [
+      { id: "open", kind: "interact", actor: "ana", span: "Abro la compuerta de servicio.", featureId: "service_gate", transitionId: "open_gate" },
+      { id: "survey_vault", kind: "observe", actor: "bea", span: "Miro hacia la Bóveda sellada.", observationResult: observation },
+    ],
+  };
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(projectScene(store.project(), ctx.sessionId)?.features.get("service_gate")?.state, "open");
+  const outcome = buildSceneOutcome({
+    events: store.read(),
+    state: store.project(),
+    sessionId: ctx.sessionId,
+    execution,
+    delivered: [],
+  });
+  const obsBeat = outcome.beats.find(({ ref }) => ref === "r:survey_vault");
+  assert.ok(obsBeat, "post-opening observation beat should exist");
+  assert.equal(obsBeat.fact, observation);
+});
