@@ -1265,14 +1265,17 @@ export function buildSceneOutcome(params: {
         reason ? "partially_answered" : "answered", speaker, [asker]));
       continue;
     }
-    const allyCallout = intent?.kind === "callout" || (intent?.kind === "talk" && intent.dialogueKind === "callout"
-      && result.rejection?.code === "invalid_target" && !result.eventSeqs.length);
-    const allyTarget = allyCallout && (intent.targetId ?? intent.npcId);
-    const calloutTarget = allyTarget && allyTarget !== result.actor && state.party.has(allyTarget) ? allyTarget : intent?.npcId;
-    const generalCallout = allyCallout && !allyTarget;
+    const target = intent?.targetId ?? intent?.npcId;
+    const session = state.sessions.get(sessionId);
+    const legacyAllyCallout = intent?.kind === "talk" && intent.dialogueKind === "callout"
+      && result.rejection?.code === "invalid_target" && !result.eventSeqs.length
+      && (!target || (target !== result.actor && state.party.has(target)
+        && !session?.leftBehind?.has(target) && !session?.escapePositions?.has(target)));
+    const calloutTarget = intent?.kind === "callout" || legacyAllyCallout ? target : intent?.npcId;
+    const generalCallout = (intent?.kind === "callout" || legacyAllyCallout) && !target;
     if (intent && (calloutTarget || generalCallout) && ((result.status === "applied" && !result.deferredAttack
       && (intent.kind === "callout" || intent.dialogueKind === "callout"))
-      || (intent.kind === "talk" && allyCallout && (generalCallout || calloutTarget === allyTarget))
+      || legacyAllyCallout
       || recoveredCallout(result))) {
       const span = publicQuestionText(intent.span);
       const speaker = nameOf(result.actor);

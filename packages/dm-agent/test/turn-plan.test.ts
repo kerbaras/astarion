@@ -2496,6 +2496,19 @@ test("a shout to an ally alongside an attack never enters NPC dialogue", async (
   assert.ok(renderSceneOutcome(outcome).includes(`«${shout}»`));
 });
 
+test("an absent NPC's rejected shout is not recovered as an ally callout", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes.find(({ id }) => id === "inside")!.npcIds = [];
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  play("ana", { kind: "travel", routeId: "enter_travel" }, "Entro al dique");
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  const shout = "¡Sereno, trabá la puerta!";
+  const execution = play("ana", { kind: "talk", dialogueKind: "callout", npcId: "guard" }, shout);
+  assert.equal(execution.results[0].rejection?.code, "invalid_target");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(!outcome.beats.some(({ quote, playerCallout }) => quote === shout || playerCallout));
+});
+
 test("a shouted demand alongside an attack is a free callout, not an intimidation check", async (t) => {
   const { store, ctx, state } = combatTable(t);
   const attack = "Le clavo la espada al centinela";
