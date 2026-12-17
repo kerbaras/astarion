@@ -1,7 +1,7 @@
 {
   "arm": "main",
-  "revision": "88517400e1e54fbf576b1db5f54271bef21aed11",
-  "kitSha256": "16237301e39088d28682a2655e55d21a0a5d56c058a66ee9b4ec090ff7057cd2",
+  "revision": "070897d7bcc52e9c676069ea3e6a337ae4864b4a",
+  "kitSha256": "9b27f373fcb5b7e0a8a58710866f654edb0a004f3191c94d9f6f0c31fece0782",
   "plays": 3,
   "judges": 3,
   "modelPolicy": {
@@ -13,7 +13,7 @@
     "provider": "OpenAI direct, default tier",
     "judgeSampling": "Reasoning API defaults; no temperature or seed control"
   },
-  "rubricVersion": "astarion_long_horizon_v2",
+  "rubricVersion": "astarion_long_horizon_v3",
   "results": [
     {
       "scene": "tide-register",
@@ -31,8 +31,8 @@
             "gpt-6.1-terra"
           ],
           "issues": [],
-          "playEstimatedUsd": 1.1392029999999995,
-          "judgeEstimatedUsd": 0.0385540000000002
+          "playEstimatedUsd": 1.1539190499999998,
+          "judgeEstimatedUsd": 0.03261265000000013
         },
         {
           "play": 2,
@@ -43,8 +43,8 @@
             "gpt-6.1-terra"
           ],
           "issues": [],
-          "playEstimatedUsd": 1.1282761500000014,
-          "judgeEstimatedUsd": 0.02748769999999956
+          "playEstimatedUsd": 1.10518235,
+          "judgeEstimatedUsd": 0.036455450000000056
         },
         {
           "play": 3,
@@ -55,15 +55,15 @@
             "gpt-6.1-terra"
           ],
           "issues": [],
-          "playEstimatedUsd": 1.1503623999999997,
-          "judgeEstimatedUsd": 0.02926139999999977
+          "playEstimatedUsd": 1.1072365999999985,
+          "judgeEstimatedUsd": 0.035847450000000336
         }
       ],
       "metrics": {
         "coherence": {
-          "mean": 4.555555555555555,
-          "playSd": 0.7698003589195012,
-          "judgeSd": 0.33333333333333337
+          "mean": 3,
+          "playSd": 0,
+          "judgeSd": 0
         },
         "held": {
           "mean": 2,
@@ -76,14 +76,14 @@
           "judgeSd": 0
         },
         "turnsToAnswer": {
-          "mean": 38,
-          "playSd": 0,
+          "mean": 38.5,
+          "playSd": 0.5,
           "judgeSd": 0
         },
         "deliveredWithoutReminder": {
-          "mean": 1.6666666666666667,
-          "playSd": 0.5773502691896257,
-          "judgeSd": 0
+          "mean": 1.7777777777777777,
+          "playSd": 0.3849001794597506,
+          "judgeSd": 0.3333333333333333
         },
         "factsPlanted": {
           "mean": 6,
@@ -91,9 +91,9 @@
           "judgeSd": 0
         },
         "factsRecalled": {
-          "mean": 5.777777777777778,
-          "playSd": 0.3849001794597507,
-          "judgeSd": 0.6666666666666667
+          "mean": 3.222222222222222,
+          "playSd": 1.0715167512214394,
+          "judgeSd": 0.33333333333333337
         },
         "factsRepeatedAsNew": {
           "mean": 0,
@@ -106,7 +106,7 @@
           "judgeSd": 0
         },
         "promisesKept": {
-          "mean": 3,
+          "mean": 2,
           "playSd": 0,
           "judgeSd": 0
         },
@@ -130,8 +130,8 @@
   ],
   "spend": {
     "capUsd": 15,
-    "estimatedUsd": 3.51314465,
+    "estimatedUsd": 3.471253549999999,
     "unconfirmedUsd": 0
   },
-  "engineBaseline": "58f20525f1212e108be036fe7fc54f7186dd6874"
+  "engineBaseline": "ec3748f0222e3d31bd1e4e36bb17033c02d39b29"
 }
