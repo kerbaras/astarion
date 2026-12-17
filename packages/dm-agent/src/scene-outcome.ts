@@ -54,6 +54,7 @@ export type OutcomeBeat = {
   featureResult?: { actor: string; feature: string; action: string };
   unansweredBy?: string;
   questions?: { asker: string; text: string }[];
+  answeredIntentIds?: string[];
   questionOutcome?: {
     status: NonNullable<TurnPlanIntent["questionOutcome"]>["status"]; text: string; speaker?: string; askers?: string[];
   };
@@ -99,6 +100,7 @@ export interface RepetitionAudit {
 }
 
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
+  answeredReplyIds?: string[];
   speech?: SpokenSegment[];
   privateQueries?: { seat: string; text: string }[];
   combatGuidance?: { seat: string; text: string }[];
@@ -1189,7 +1191,7 @@ export function buildSceneOutcome(params: {
     const questions = questionsByUtterance.get(seq);
     return questions ? { questions } : {};
   };
-  const structuredAnswers = new Map<number, { askers: string[]; limits: Map<string, string[]> }>();
+  const structuredAnswers = new Map<number, { askers: string[]; limits: Map<string, string[]>; answeredIntentIds: string[] }>();
   const questionBeat = (beat: OutcomeBeat, status: NonNullable<OutcomeBeat["questionOutcome"]>["status"],
     speaker?: string, askers?: string[]) => ({
     ...beat, questionOutcome: { status, text: beat.fact, ...(speaker && { speaker }), ...(askers?.length && { askers }) },
@@ -1249,7 +1251,8 @@ export function buildSceneOutcome(params: {
       const { response } = event.payload;
       const gated = response?.kind === "refusal" && response.reason === "gated";
       if (!gated && status !== "answered" && status !== "partially_answered") continue;
-      const { askers, limits } = structuredAnswers.get(seq) ?? { askers: [], limits: new Map<string, string[]>() };
+      const answer = structuredAnswers.get(seq) ?? { askers: [], limits: new Map<string, string[]>(), answeredIntentIds: [] };
+      const { askers, limits, answeredIntentIds } = answer;
       const asker = nameOf(result.actor);
       if (!askers.includes(asker)) askers.push(asker);
       if (event.payload.narrativeHandoff && /\bventana\b/iu.test(intents.get(result.intentId)?.span ?? "")) {
@@ -1263,7 +1266,8 @@ export function buildSceneOutcome(params: {
           limits.set(quote, recipients);
         }
       }
-      structuredAnswers.set(seq, { askers, limits });
+      if (!gated && status === "answered") answeredIntentIds.push(result.intentId);
+      structuredAnswers.set(seq, answer);
     }
   }
   const sealAnswer = (seq: number, beat: OutcomeBeat) => {
@@ -1271,7 +1275,7 @@ export function buildSceneOutcome(params: {
     if (!answer || beat.kind !== "utterance" || !beat.quote || !beat.npc) return [beat];
     const event = bySeq.get(seq);
     const response = event?.type === "npc_utterance" ? event.payload.response : undefined;
-    const { askers, limits } = answer;
+    const { askers, limits, answeredIntentIds } = answer;
     const speaker = beat.npc.name;
     const shared = sentence(inWorldAnswer(beat.quote));
     const combined = [...new Set([shared, ...limits.keys()])].join(" ");
@@ -1282,7 +1286,8 @@ export function buildSceneOutcome(params: {
     const split = limits.size > 1 || (limits.size > 0 && factFor(combined, askers).length > maxNarrationLine);
     const quote = split ? shared : combined;
     const fact = factFor(quote, askers);
-    const primary = questionBeat({ ...beat, quote, fact, numbers: numbersIn(fact), confirmedResult: undefined },
+    const primary = questionBeat({ ...beat, quote, fact, numbers: numbersIn(fact), confirmedResult: undefined,
+      ...(answeredIntentIds.length && { answeredIntentIds }) },
       response?.kind === "refusal" && response.reason === "gated" ? "unknown"
         : limits.size ? "partially_answered" : "answered", speaker, askers);
     return split ? [primary, ...[...limits].map(([reply, recipients], index) => questionBeat({
@@ -1781,6 +1786,15 @@ export function buildSceneOutcome(params: {
   for (const [i, { seat, reason }] of (execution.plan.dispositions ?? []).entries()) {
     beats.push(clauseBeat(`clause:${i}`, seat, reason));
   }
+  for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
+    const safeAnswer = publicAnswer(answer);
+    if (!safeAnswer || safeAnswer !== answer.replace(dialogueQuotes, "").trim()
+      || before.visibleText(answer) !== answer || knowledge.visibleText(answer) !== answer
+      || !knowledge.isPublicTranscriptText(answer) || knowledge.routeText(answer) !== answer) continue;
+    const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
+    const beat = clauseBeat(replyAnswerRef(id), seat, safeAnswer);
+    beats.push({ ...beat, ...(question && { questions: [{ asker: nameOf(seat), text: question }] }) });
+  }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);
   const actor = combat?.actor;
@@ -1854,6 +1868,8 @@ export function buildSceneOutcome(params: {
   return { ...outcome, beats: conversationalBeats(outcome.beats) };
 }
 
+export const replyAnswerRef = (id: string) => `owed:${id}`;
+
 const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc" | "playerCallout">) =>
   beat.playerCallout?.speaker ?? beat.questionOutcome?.speaker ?? beat.npc?.name;
 const replyIdentity = (beat: OutcomeBeat) => beat.npcId ?? replySpeaker(beat);
@@ -1891,6 +1907,7 @@ function conversationalBeats(beats: readonly OutcomeBeat[]): OutcomeBeat[] {
         const askers = [...new Set(group.flatMap((beat) => beat.questionOutcome?.askers ?? []))];
         const fact = `«${quote}»`;
         ordered.push({ ...group[0], quote, quoteParts, fact, numbers: numbersIn(quote), questions: group.flatMap((beat) => beat.questions ?? []),
+          answeredIntentIds: group.flatMap((beat) => beat.answeredIntentIds ?? []),
           disclosures: [...new Set(group.flatMap((beat) => beat.disclosures ?? []))],
           questionOutcome: { ...group[0].questionOutcome!, text: fact, askers } });
       }
@@ -2456,7 +2473,7 @@ function draftFrom(reply: Reply): unknown {
 }
 
 function narrationPayload({ committedAttacks: _committedAttacks, ...outcome }: SceneOutcome) {
-  return { ...outcome, beats: outcome.beats.map(({ fact, npcId: _npcId, ...beat }) => beat.quote === undefined
+  return { ...outcome, beats: outcome.beats.map(({ fact, npcId: _npcId, answeredIntentIds: _answeredIntentIds, ...beat }) => beat.quote === undefined
     ? beat.approach || beat.clueAtCost || beat.visibleInspection || beat.actions || beat.localActions
       || beat.frightened || beat.identifyByKnowledge || beat.failedDistraction || beat.rejectedAction ? beat : { fact, ...beat } : {
     replyId: beat.ref, speaker: replySpeaker(beat),
