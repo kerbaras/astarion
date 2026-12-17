@@ -30,7 +30,7 @@ import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { DeparturePlan, HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
-import { terminalRewardCommands, terminalRewardText } from "./terminal-reward.js";
+import { rewardText, terminalRewardCommands } from "./terminal-reward.js";
 import type { TerminalReward } from "./terminal-reward.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
@@ -606,7 +606,7 @@ export class MultiplayerGame {
         .map((id) => world.scenes.get(id)?.definition.name ?? id);
       const journey = scenes.length > 1 && `Recorrieron ${scenes.slice(0, -1).join(", ")} y ${scenes.at(-1)}.`;
       const reward = events.flatMap((event) => event.sessionId === this.id && event.type === "quest_set"
-        ? [terminalRewardText(event)] : []).at(-1);
+        && event.payload.questId.startsWith("terminal_reward_") ? [rewardText(event)] : []).at(-1);
       const { visibleText } = tableKnowledge(state, this.id, undefined, this.#entries);
       const recap = [journey, ...adventureEnding(state, this.id, false, events) ?? [], reward];
       return { outcome: "completed", recap: recap.flatMap((line) => line ? [visibleText(line)] : []) };
