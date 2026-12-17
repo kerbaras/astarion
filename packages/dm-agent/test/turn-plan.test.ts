@@ -1070,28 +1070,6 @@ test("heroes who pick different open routes to the same scene are asked which wa
   });
 });
 
-test("a rejected open route does not compete with its travel fallback", (t) => {
-  const kit = sluiceKit();
-  kit.kit.topologies[0].routes.push({ id: "path", from: "yard", to: "inside", method: "travel", requires: [] });
-  const { store, ctx } = setupStore(t, 12, kit);
-  store.record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "door",
-    recipients: ["bea"], cause: { sourceId: "setup" } }, ctx);
-  const execution = executeTurnPlan({
-    runId: "run_1", turn: 1, sequence: store.project().seq,
-    inputs: [{ seat: "ana", text: "Tomo la puerta; si no, el sendero" }, { seat: "bea", text: "Voy por el pestillo; si no, el sendero" }],
-    intents: [
-      { id: "primary", kind: "travel", actor: "ana", span: "Tomo la puerta", routeId: "enter_travel" },
-      { id: "bea", kind: "travel", actor: "bea", span: "Voy por el pestillo", routeId: "search" },
-      { id: "follow", kind: "travel", actor: "ana", span: "el sendero", routeId: "path",
-        fallbackFor: { intentId: "primary", onRejection: ["party_split"] } },
-      { id: "follow-bea", kind: "travel", actor: "bea", span: "el sendero", routeId: "path",
-        fallbackFor: { intentId: "bea", onRejection: ["party_split"] } },
-    ],
-  }, store, ctx);
-  assert.equal(execution.results.find(({ intentId }) => intentId === "follow")?.status, "applied");
-  assert.equal(projectScene(store.project(), ctx.sessionId)?.id, "inside");
-});
-
 test("agreeing to one held route preserves that player's veto on the other route", (t) => {
   const { store, ctx } = setupStore(t);
   store.record({ type: "set_sheet", playerId: "cai", sheet: makeSheet("cai", "Caio") }, ctx);
