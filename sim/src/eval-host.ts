@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { dirname, join } from "node:path";
 import type { DmModel } from "@astarion/dm-agent";
+import type { DmContextSystemOption } from "@astarion/dm-agent";
 import type { Audit, MultiplayerGame } from "@astarion/dm-agent/multiplayer";
 import { createGameServer } from "@astarion/dm-agent/serve";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
@@ -20,6 +21,7 @@ type EvalHost = {
 
 export async function startEvalHost(model: DmModel, audit: Audit, options: {
   path: string; seed: number; timeoutMs: number; size: number; kitCampaign?: CampaignPackageV2; topologyId?: string;
+  contextSystem?: DmContextSystemOption;
 }): Promise<EvalHost> {
   const dataDir = dirname(options.path);
   const hostToken = randomBytes(32).toString("hex");
