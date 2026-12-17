@@ -28,3 +28,13 @@ the game logs a warning and uses the default context.
 
 Chroma is a derived index, not the save. Delete its data directory with the server
 stopped to discard the index; a later request can rebuild it from the hosted game.
+
+To select Chroma in the judged quality eval, start Chroma as above and run:
+
+```sh
+pnpm sim:eval --quality --live --arm chroma --kit /absolute/path/to/kit.json \
+  --out-dir /absolute/path/to/new-private-output-dir --cap-usd 10
+```
+
+Use `--arm main` (the default) for the same eval with the default DM context.
+Keep the kit and eval output outside the checkout.

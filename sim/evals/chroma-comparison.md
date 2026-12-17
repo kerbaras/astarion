@@ -4,6 +4,9 @@ Both arms ran at `ee9faae622ec8b8bf771586fcc2547bcfacfcd33`, using main at
 `a20c83b` (including the no-hints change) and the judged harness from PR #182
 at `1cbb1da`. The baseline selected main's default context; only the other
 arm selected Chroma. Main advanced after the round started.
+These results predate the merged #182 harness and have not been rescored.
+The merged harness selects the two arms with `--arm main` and `--arm chroma`;
+see the [Chroma setup and eval command](../../docs/chroma-context.md).
 
 The two arms used the same scenes, private fixture, and seeds (follow-through:
 5101; public notice: 5102). Each arm completed 3 plays × 3 independent judgments

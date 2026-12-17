@@ -45,8 +45,13 @@ test("quality eval plays the existing runtime through seat-authenticated loopbac
   });
 });
 
+test("quality arm lookup selects the Chroma context system", () => {
+  const system = resolveEvalArm("chroma")({ sessionId: "eval-chroma", model: fixtureModels(2).dm });
+  assert.equal(system.id, "chroma");
+});
+
 test("quality arm lookup rejects unknown names and lists available implementations", () => {
-  assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main/u);
+  assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main, gm-storyteller, chroma/u);
 });
 
 const judgment = (score: number): QualityJudgment => ({
