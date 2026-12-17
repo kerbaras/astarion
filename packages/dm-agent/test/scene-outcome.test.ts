@@ -13,6 +13,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { DmModel, Message, Reply, Tool } from "../src/model.js";
 import { advanceCombat } from "../src/combat-driver.js";
+import { createLongContextSystem } from "../src/context-system.js";
 import { d20Canon } from "../src/d20.js";
 import { committedFindings, publicFinding } from "../src/findings.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
@@ -3171,11 +3172,14 @@ test("a numbered clarification reply uses that player's previous options after a
   ];
   type Input = { seat: string; text: string; clarification?: Record<string, unknown> };
   const contexts: Input[][] = [];
+  const histories: { speaker: string; text: string }[][] = [];
   const model: DmModel = {
     async generate(_system, messages, tools): Promise<Reply> {
       if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
       const inputs = JSON.parse((messages[0] as { text: string }).text).inputs as Input[];
       contexts.push(inputs);
+      const history = messages.find((message) => message.role === "user" && message.text.startsWith('{"publicTableHistory":['));
+      if (history?.role === "user") histories.push(JSON.parse(history.text).publicTableHistory);
       const plan = contexts.length === 1
         ? { intents: [], clarification: { seat: "hero_1", question, options } }
         : { intents: inputs.flatMap(({ seat, clarification }) => clarification?.selectedReading === "A Ilse" ? [
@@ -3206,11 +3210,14 @@ test("a numbered clarification reply uses that player's previous options after a
     { kind: "table", text: `Ana, ${question} 1) A herbolaria 2) Al centinela` },
   ]);
   await game.close();
-  game = new MultiplayerGame(model, "reply", path, () => {});
+  game = new MultiplayerGame(model, "reply", path, () => {}, undefined, { contextSystem: createLongContextSystem() });
   game.resume();
   game.submit(ana.token, 2, "1");
   game.submit(bea.token, 2, "1");
   await untilTurn(3);
+  const promptIndex = histories[0].findIndex(({ speaker, text }) => speaker === "Mesa" && text === clarification[0].text);
+  assert.notEqual(promptIndex, -1);
+  assert.ok(histories[0].slice(promptIndex + 1).some(({ speaker, text }) => speaker === "Ana" && text === "1"));
   assert.deepEqual(contexts[1], [
     { id: "m2", seat: "hero_1", text: "1", clarification: { question, readings, originalText, plannedSpans: [], selectedReading: "A Ilse",
       selectedIntent: options[0].intent, options: options.map((option, i) => ({ ...option, displayedLabel: ["A herbolaria", "Al centinela"][i] })) } },

@@ -17,6 +17,7 @@ export type ContextNarrationEntry = {
   compactionSeq?: number;
   turn?: number;
   kind?: "dm" | "table";
+  clarification?: true;
   text: string;
   recipients?: readonly string[];
 };
@@ -142,9 +143,9 @@ export function createLongContextSystem(contextWindowTokens = 128_000): DmContex
     const forbidden = [...knowledge.withheldNames, ...knowledge.withheldSceneNames, ...knowledge.hiddenTerms];
     const visible = (text: string) => isPublicText(text) && !forbidden.some((term) => mentionsTableTerm(text, term));
     const dialogue = [
-      ...transcript.narration.flatMap(({ cursor, seq, kind, recipients, text }) =>
-        kind !== "table" && recipients === undefined
-          ? [{ order: 2 * cursor, seq: seq ?? 0, speaker: "DM", text }] : []),
+      ...transcript.narration.flatMap(({ cursor, seq, kind, clarification, recipients, text }) =>
+        (kind !== "table" || clarification) && recipients === undefined
+          ? [{ order: 2 * cursor, seq: seq ?? 0, speaker: clarification ? "Mesa" : "DM", text }] : []),
       ...transcript.players.map(({ afterNarration, afterRoll, playerId, text }) =>
         ({ order: 2 * afterNarration + 1, seq: afterRoll, speaker: transcript.names.get(playerId) ?? "Jugador", text })),
     ].sort((a, b) => a.order - b.order);
