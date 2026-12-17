@@ -2575,9 +2575,10 @@ test("a same-zone ally step can narrate a declared gesture without losing the po
     { id: "cover", kind: "move_local", actor: "cai", span: "Me cubro detrás de la reja." },
     shieldStep,
   ] satisfies TurnPlanIntent[];
+  const { runId, turn, inputs } = plan(store, 1, intents);
   const planned = await planTurn({ async generate() {
     return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
-  } }, { ...plan(store, 1, intents), sessionId: ctx.sessionId, state: store.project(), events: store.read() });
+  } }, { runId, turn, inputs, sessionId: ctx.sessionId, state: store.project(), events: store.read() });
   const { execution, outcome } = play(store, ctx, 1, planned.intents);
   assert.equal(execution.results[1].status, "applied");
   assert.deepEqual(execution.results[1].eventSeqs, []);
