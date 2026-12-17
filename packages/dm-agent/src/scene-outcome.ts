@@ -560,9 +560,9 @@ function requiredFeatureApproach(state: Projection, sessionId: string, feature: 
   id: string; name: string; zone?: Parameters<typeof hasFeatureReach>[4]; approach?: string;
 }) {
   const { zone } = feature;
-  if (zone !== undefined && !spotlightSeats(state, sessionId).some((id) => hasFeatureReach(state, sessionId, id, feature.id, zone))) {
-    return feature.approach ?? `acercarse a ${feature.name}`;
-  }
+  if (zone === undefined || spotlightSeats(state, sessionId).some((id) => hasFeatureReach(state, sessionId, id, feature.id, zone))) return;
+  if (state.sessions.get(sessionId)?.combat) return `moverse un tramo por turno hasta la zona de ${zone.replaceAll("_", " ")}`;
+  return feature.approach ?? `acercarse a ${feature.name}`;
 }
 
 function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySet<string>, hints: boolean,
@@ -917,7 +917,8 @@ export function buildSceneOutcome(params: {
   const mootChecks = new Set((state.sceneWorld?.scenes.get(scene?.id ?? "")?.definition.checks ?? [])
     .filter(({ target }) => target.type === "feature" && mootFeatures.has(target.featureId)).map(({ reason }) => reason));
   const guidanceKey = (feature: { id: string; state: string }, transitionId: string | null) =>
-    `guidance:${JSON.stringify([sceneVisit, feature.id, feature.state, transitionId])}`;
+    `guidance:${JSON.stringify([sceneVisit, feature.id, feature.state,
+      transitionId === null && state.sessions.get(sessionId)?.combat ? "combat-approach" : transitionId])}`;
   const deliveredKeys = new Set(delivered);
   const defeated = isPartyDefeated(state);
   const ending = defeated || scene?.terminal;

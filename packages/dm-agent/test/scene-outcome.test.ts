@@ -3814,6 +3814,43 @@ test("the table can ask about reading the failing rune without touching it, and 
   assert.equal(play(store, ctx, 6, [invert]).execution.results[0].status, "applied");
 });
 
+test("combat seal guidance offers a zone step the movement executor accepts", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies[0];
+  dry.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, dry);
+  const read = store.record({ type: "resolve_stakes_check", checkId: "leer_sello", playerId: "ana", manual: true }, { ...ctx, actor: "ana" });
+  assert.equal(read.type, "roll_requested");
+  store.record({ type: "answer_roll", rollId: read.payload.rollId, answer: { faces: [16] } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(store.project(), read.payload.rollId), ctx);
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 1 },
+    { id: "queen", isPlayer: false, agi: 1, monster: createMonster("E", { id: "queen", name: "Reina Druida" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "queen", initiative: 10 }],
+    resume: { actor: "ana", round: 1 } }, ctx);
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.combat?.actor, "ana");
+
+  const look = play(store, ctx, 1, [
+    { id: "look", kind: "observe", actor: "ana", span: "Miro la runa", featureId: "sello_de_raices" },
+  ]);
+  assert.equal(look.execution.results[0].status, "applied");
+  const guidance = look.outcome.beats.find(({ ref }) => ref === "r:look:guidance")?.fact;
+  assert.match(guidance ?? "", /moverse un tramo por turno hasta la zona de cuerpo a cuerpo/iu);
+  assert.doesNotMatch(guidance ?? "", /acercarse a la runa partida/iu);
+
+  const blocked = play(store, ctx, 2, [
+    { id: "feature", kind: "move_local", actor: "ana", span: "Me acerco a la runa", targetId: "sello_de_raices" },
+  ]);
+  assert.equal(blocked.execution.results[0].rejection?.code, "invalid_target");
+  const step = play(store, ctx, 3, [
+    { id: "step", kind: "move_local", actor: "ana", span: "Doy un paso a la zona de cuerpo a cuerpo", zone: "cuerpo_a_cuerpo" },
+  ]);
+  assert.equal(step.execution.results[0].status, "applied");
+  assert.ok(store.read().some((event) => event.type === "local_moved" && event.payload.action === "step"
+    && event.payload.actorId === "ana" && event.payload.targetZone === "cuerpo_a_cuerpo"));
+});
+
 test("a check eligibility question is answered for the scene the party leaves that turn", (t) => {
   const campaign = loadDemoKitCampaign();
   const dry = campaign.kit.topologies[0];
