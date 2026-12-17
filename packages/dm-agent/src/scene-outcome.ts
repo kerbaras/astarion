@@ -29,6 +29,7 @@ export type OutcomeBeat = {
   npc?: Npc;
   quote?: string;
   quoteParts?: string[];
+  playerCallout?: { speaker: string; target: string };
   introduces?: string[];
   revealsInFinding?: string[];
   /** What the NPC asks in return when the line proposes one of their authored offers. */
@@ -1209,8 +1210,12 @@ export function buildSceneOutcome(params: {
     }
     if (result.status === "applied" && intent?.dialogueKind === "callout" && intent.npcId && !result.deferredAttack) {
       const span = publicQuestionText(intent.span);
-      const fact = sentence(`${nameOf(result.actor)} le grita a ${nameOf(intent.npcId)}${span ? `: ${span}` : ""}`);
-      beats.push({ ref, ...eventBeat(fact, { requiredText: fact }) });
+      const speaker = nameOf(result.actor);
+      const target = nameOf(intent.npcId);
+      const lead = `${speaker} le grita a ${target}`;
+      const fact = sentence(span ? `${lead}: «${span}»` : lead);
+      beats.push({ ref, ...eventBeat(fact, span
+        ? { kind: "utterance", quote: span, playerCallout: { speaker, target } } : { requiredText: fact }) });
       continue;
     }
     if (result.status === "applied" && result.kind === "talk" && intent?.dialogueKind === "banter" && intent.npcId
@@ -1648,7 +1653,8 @@ export function buildSceneOutcome(params: {
   return { ...outcome, beats: conversationalBeats(outcome.beats) };
 }
 
-const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc">) => beat.questionOutcome?.speaker ?? beat.npc?.name;
+const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc" | "playerCallout">) =>
+  beat.playerCallout?.speaker ?? beat.questionOutcome?.speaker ?? beat.npc?.name;
 const plainReply = (beat: OutcomeBeat) => Boolean(beat.quote && beat.questionOutcome && replySpeaker(beat)
   && !beat.introduces?.length && !beat.settled && !beat.price);
 
@@ -1703,7 +1709,7 @@ function weaveActions(beats: readonly OutcomeBeat[]) {
           if (deferred.some(({ introduces }) => introduces?.some((name) =>
             beat.localActions!.some(({ declaration }) => mentionsTableTerm(declaration, name))))) break;
           run.push(beat);
-        } else if (beat.quote || beat.questionOutcome) {
+        } else if (!beat.playerCallout && (beat.quote || beat.questionOutcome)) {
           deferred.push(beat);
         } else break;
         next++;
@@ -1846,6 +1852,9 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
         ...(beat.failedDistraction && { failedDistraction: { actor: text(beat.failedDistraction.actor),
           attempt: text(beat.failedDistraction.attempt), target: text(beat.failedDistraction.target) } }),
         ...(quote && { quote: introduces.length ? visibleText(quote) : text(quote) }),
+        ...(beat.playerCallout && { playerCallout: {
+          speaker: text(beat.playerCallout.speaker), target: text(beat.playerCallout.target),
+        } }),
         ...(introduces.length && { introduces }),
         ...(finding.length && { revealsInFinding: finding }),
         ...(beat.price && { price: text(beat.price) }),
@@ -2203,6 +2212,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - featureResult: contá con tus palabras quién completó la maniobra y qué cambió; no copies un rótulo ni lo cuentes como si todavía quedara por hacer.
 - unansweredBy: contá que ese PNJ admite que no sabe la respuesta; no presentes un silencio inexplicable. Aprovechá las palabras del jugador en el contexto para hacer comprensible qué dato se desconoce, sin citar toda la pregunta ni inventar una respuesta. occupiedActors: si el fact nombra la acción pendiente, contá qué quedó pendiente y por qué. No menciones el presupuesto de acciones.
 - introduces: no uses el nombre del PNJ antes del segmento de su presentación, ni en el lead de ese segmento.
+- playerCallout: presentá en el lead quién le grita a quién; el servidor inserta las palabras del jugador entre comillas.
 - En combate, narrá los impactos y los movimientos como parte de la escena. Variá cómo aludís a la criatura con sus rasgos visibles o un pronombre; no repitas su descripción de identificación como si fuera un nombre. No recites nombres de acciones, daño en cifras ni premios de experiencia.
 - frightened: uní la señal, el rugido y la reacción de quien lo oye en una sola imagen. Mostrá una sola vez que el miedo lo estorba y le corta el paso hacia la criatura; nunca nombres una condición de juego. identifyByKnowledge: distinguí lo que el personaje ve de lo que tendría que estudiar. Contalo desde la escena, sin mencionar una habilidad, prueba o turno; no reveles la identidad. failedDistraction: mostrá la maniobra y el resultado concreto: no le desvía la atención al blanco. Para una negativa de tregua, usá el lead para darle voz y actitud sin cambiar la cita ni inventar otro resultado.
 - afterVictory: devolvé la decisión a todo el grupo. Mirá currentSceneMessages y retomá la situación pública que quedó pendiente en este lugar; ganar la pelea no cumple automáticamente un rescate ni traslada al grupo.
@@ -2226,7 +2236,8 @@ function narrationPayload({ committedAttacks: _committedAttacks, ...outcome }: S
     ? beat.approach || beat.clueAtCost || beat.visibleInspection || beat.actions || beat.localActions
       || beat.frightened || beat.identifyByKnowledge || beat.failedDistraction ? beat : { fact, ...beat } : {
     replyId: beat.ref, speaker: replySpeaker(beat),
-    addressees: beat.questionOutcome?.askers ?? beat.questions?.map(({ asker }) => asker),
+    addressees: beat.playerCallout ? [beat.playerCallout.target] : beat.questionOutcome?.askers ?? beat.questions?.map(({ asker }) => asker),
+    ...(beat.playerCallout && { playerCallout: true }),
     introduces: beat.introduces, questions: beat.questions, price: beat.price, settled: beat.settled,
   }) };
 }

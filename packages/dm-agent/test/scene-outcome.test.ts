@@ -384,6 +384,26 @@ test("committed point, rear and lookout actions reach Terra and the dropped-acti
   assert.match(JSON.stringify(narrator.seen[1]?.messages), /Falta la retaguardia de Bea/u);
 });
 
+test("the host inserts a player’s direct shout in guillemets", async (t) => {
+  const { store, ctx } = setup(t);
+  const shout = "¡Estoy acá para ayudar!";
+  const { outcome } = play(store, ctx, 1, [
+    { id: "shout", kind: "talk", actor: "ana", span: shout, npcId: "guard", dialogueKind: "callout" },
+  ]);
+  const beat = outcome.beats.find(({ ref }) => ref === "r:shout");
+  assert.equal(beat?.quote, shout);
+  const draft = goodDraft(outcome);
+  const narrator = narratorReturning(draft);
+  const narrated = await narrateSceneOutcome(narrator.model, outcome, []);
+  assert.equal(narrated.fallback, false);
+  assert.ok(narrated.text.includes(`«${shout}»`));
+  const message = narrator.seen[0].messages[0];
+  assert.equal(message.role, "user");
+  const facts = JSON.parse(message.text);
+  assert.equal(facts.beats.find(({ replyId }: { replyId?: string }) => replyId === "r:shout").speaker, "Ana");
+  assert.doesNotMatch(JSON.stringify(facts), /Estoy acá para ayudar/u);
+});
+
 test("Terra references a shared NPC answer without copying its text", async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
