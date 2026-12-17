@@ -96,11 +96,12 @@ export function conditionHolds(state: Projection, condition: SceneCondition): bo
 
 /**
  * After the last standing hero escapes a fight, the survivors still have to travel out through the exit they fled by;
- * until then the scene they fled must stay put. Heroes who fled a fight the others won do not hold it.
+ * until then the scene they fled must stay put. Heroes who fled a fight the others won, or a party that scattered
+ * through different exits and so stays, do not hold it.
  */
 function retreatPending(state: Projection, sessionId: string) {
   const { escapePositions, leftBehind } = state.sessions.get(sessionId) ?? {};
-  if (!escapePositions?.size) return false;
+  if (!escapePositions?.size || new Set([...escapePositions.values()].map(({ exitId }) => exitId)).size > 1) return false;
   return [...state.party].every(([id, { sheet }]) => {
     if (leftBehind?.has(id) || escapePositions.has(id)) return true;
     const parsed = characterSheetSchema.safeParse(sheet);

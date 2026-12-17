@@ -143,7 +143,7 @@ test("a trigger that fires where the party stands moves the party into the new s
     [["square", true], ["celebration", false]]);
 });
 
-test("a trigger waits for the retreat travel of a party that fled, not for a hero who fled a won fight", (t) => {
+test("a trigger waits for the retreat travel of a party that fled together, not for a won fight or a scattered party", (t) => {
   const input = kit();
   input.kit.topologies[0].sceneTriggers![0].when = [{ type: "item_held", itemId: "signed_note" }];
   const { log, record, note } = table(t, input);
@@ -156,6 +156,9 @@ test("a trigger waits for the retreat travel of a party that fled, not for a her
     "bruno stood his ground and won, so ana's escape does not hold the trigger");
   session.escapePositions.set("bruno", { sceneId: "square", exitId: "to_temple", destinationId: "nave" });
   assert.deepEqual(dueSceneTriggers(beforeSwitch), [], "everyone standing fled: the retreat travel comes first");
+  session.escapePositions.set("bruno", { sceneId: "square", exitId: "back_alley", destinationId: "nave" });
+  assert.deepEqual(dueSceneTriggers(beforeSwitch).map(({ id }) => id), ["town_celebrates"],
+    "a party scattered through different exits stays, so nothing is held");
 });
 
 test("a trigger that ends the adventure where the party stands keeps the route that brought it there", (t) => {
