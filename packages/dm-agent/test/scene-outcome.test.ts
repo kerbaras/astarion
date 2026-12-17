@@ -4913,6 +4913,23 @@ test("an explicit departure with the letter in hand follows its narrative handof
   assert.ok(handoff && arrival && handoff.seq < arrival.seq);
 });
 
+test("a legal terminal crossing without proof does not award coins", (t) => {
+  const campaign = kit();
+  const topology = campaign.kit.topologies[0];
+  topology.scenes.find(({ id }) => id === "inside")!.terminal = true;
+  topology.scenes = topology.scenes.filter(({ id }) => id !== "end");
+  topology.routes = topology.routes.filter(({ id }) => id !== "finish");
+  campaign.kit.objectives[0].routeIds.push("walk");
+  const { store, ctx } = setup(t, campaign);
+  const { execution } = play(store, ctx, 1, [
+    { id: "go", actor: "ana", kind: "travel", routeId: "walk", span: "Vamos a la Sala de cadenas." },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+  const config = { fromSceneId: "yard", sceneId: "inside", npcId: "guard", recipientTitle: "el centinela", presenterId: "ana", amount: 25 };
+  assert.deepEqual(terminalRewardCommands(config, store.project(), ctx.sessionId, store.read(), execution.plan.sequence), []);
+});
+
 test("a terminal reward consumes the narrative proof once and credits the presenter the remainder", (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [

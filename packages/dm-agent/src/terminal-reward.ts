@@ -43,7 +43,7 @@ export function terminalRewardCommands(config: TerminalReward, state: Projection
   const party = presentHeroes(state, sessionId).filter((id) => arrival.payload.actorIds?.includes(id));
   const presenter = state.party.get(config.presenterId)?.sheet.name;
   if (!outcome.achieved || !proof || !recipient || !party.includes(config.presenterId) || typeof presenter !== "string") {
-    throw new Error("La recompensa configurada no coincide con la constancia, el alguacil o quienes llegaron.");
+    return [];
   }
   const share = Math.floor(config.amount / party.length);
   const remainder = config.amount % party.length;
