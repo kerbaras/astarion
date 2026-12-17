@@ -42,7 +42,7 @@ const sceneSchema = z.strictObject({
   pressureAfterTurns: z.int().positive().optional(),
   checks: z.array(stakesCheck).optional(),
   recalls: z.array(z.strictObject({
-    id: z.string().regex(/^[a-z0-9_]{1,41}$/), subject: text.max(60),
+    id: z.string().regex(/^[a-z][a-z0-9_]{0,40}$/), subject: text.max(60),
     stat: z.enum(D20_STATS), skill: z.enum(D20_SKILLS),
     difficulty: z.enum(["facil", "media", "dificil", "muy_dificil", "casi_imposible"]),
     finding: text,
