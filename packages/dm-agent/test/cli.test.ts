@@ -209,7 +209,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
         ASTARION_KIT_PATH: option === "env" ? kitPath : "ignored-relative-path",
       });
       assert.ok(output.includes(`runtime 2 (kit ${id} v2)`));
-      const file = readdirSync(dataDir).find((name) => name.endsWith(".sqlite"));
+      const file = readdirSync(dataDir).find((name) => /^game_[a-f0-9]{32}\.sqlite$/u.test(name));
       assert.ok(file);
       const canon = new SqliteCanonLog(join(dataDir, file), undefined, { readOnly: true });
       try {

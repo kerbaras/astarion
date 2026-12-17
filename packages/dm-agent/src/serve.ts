@@ -12,6 +12,7 @@ import type { DmModel } from "./index.js";
 import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
+import { openSeatRevocations } from "./seat-revocations.js";
 
 const help = `Astarion multiplayer playtest
 
@@ -157,13 +158,15 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     }
   };
   const lock = lockDataDir(options.dataDir);
+  let seatRevocations: ReturnType<typeof openSeatRevocations> | undefined;
   try {
+    seatRevocations = openSeatRevocations(options.dataDir);
     for (const file of readdirSync(options.dataDir, { withFileTypes: true })) {
       const match = gameFile.exec(file.name);
       if (!file.isFile() || !match) continue;
       const [, gameId] = match;
       try {
-        const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit, undefined, options);
+        const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit, undefined, { ...options, seatRevocations });
         games.set(gameId, game);
       } catch {
         const game = games.get(gameId);
@@ -190,7 +193,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     }
   } catch (error) {
     for (const game of games.values()) void game.close().catch(() => {});
-    lock.close();
+    try { seatRevocations?.close(); } finally { lock.close(); }
     throw error;
   }
   function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string, seatInvites = false) {
@@ -204,7 +207,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       seed: options.seed ?? randomInt(2 ** 48 - 1), size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
       runtime, seatInvites, ...(topologyId !== undefined && { topologyId }),
       ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
-    }, options);
+    }, { ...options, seatRevocations });
     games.set(gameId, game);
     return { gameId, size, runtime };
   }
@@ -334,7 +337,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       }
       const results = await Promise.allSettled([...games.values()].map((game) => game.close()));
-      lock.close();
+      try { seatRevocations?.close(); } finally { lock.close(); }
       const failure = results.find((result) => result.status === "rejected");
       if (failure) throw failure.reason;
     },

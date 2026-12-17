@@ -27,6 +27,7 @@ import { departureStayVetoes, heldDepartures, pendingClarification, planTurn, sp
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
+import type { SeatRevocations } from "./seat-revocations.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 
@@ -64,7 +65,7 @@ type Entry = {
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
 type TableView = ReturnType<typeof d20Canon>;
-type Recovery = { digest: string; expires: number };
+type Recovery = { digest: string; expires: number; revision?: number };
 type HostedCommandReceipt = { playerId: string; id: string; turn: number; digest: string };
 type AsideCommandReceipt = Pick<HostedCommandReceipt, "turn" | "digest">;
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean; runtime?: 1 | 2; topologyId?: string; seatInvites?: boolean };
@@ -162,7 +163,7 @@ export class MultiplayerGame {
   constructor(
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
-    private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string } = {},
+    private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; seatRevocations?: SeatRevocations } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -409,8 +410,12 @@ export class MultiplayerGame {
     return row ? JSON.parse(String(row.journal)) as Journal : undefined;
   }
 
+  #seatRevision(playerId: string) {
+    return Math.max(this.#revisions.get(playerId) ?? 0, this.host.seatRevocations?.revision(this.id, playerId) ?? 0);
+  }
+
   #playerToken(playerId: string) {
-    const revision = this.#revisions.get(playerId);
+    const revision = this.#seatRevision(playerId);
     return createHmac("sha256", this.#tokenKey).update(revision ? `${playerId}:${revision}` : playerId).digest("hex");
   }
 
@@ -826,7 +831,7 @@ export class MultiplayerGame {
     if (this.finished) throw new GameError(409, "The table has already closed.");
     const code = randomBytes(32).toString("base64url");
     const expires = Date.now() + recoveryLifetime;
-    this.#recovery.set(player.id, { digest: recoveryDigest(code), expires });
+    this.#recovery.set(player.id, { digest: recoveryDigest(code), expires, revision: this.#seatRevision(player.id) });
     this.#save();
     return { code, expires };
   }
@@ -839,15 +844,22 @@ export class MultiplayerGame {
     if (this.finished || !record) throw new GameError(401, "El enlace de recuperación no es válido o venció.");
     const [playerId, recovery] = record;
     const player = this.#view().party.find(({ id }) => id === playerId);
-    if (!player) throw new GameError(401, "El enlace de recuperación no es válido o venció.");
-    const revision = this.#revisions.get(playerId) ?? 0;
-    this.#recovery.delete(playerId);
-    this.#revisions.set(playerId, revision + 1);
-    try { this.#save(); }
-    catch (error) {
-      this.#recovery.set(playerId, recovery);
-      this.#revisions.set(playerId, revision);
-      throw error;
+    const revision = this.#seatRevision(playerId);
+    if (!player || (recovery.revision ?? this.#revisions.get(playerId) ?? 0) !== revision) {
+      throw new GameError(401, "El enlace de recuperación no es válido o venció.");
+    }
+    if (this.host.seatRevocations) {
+      this.host.seatRevocations.rotate(this.id, playerId, revision + 1);
+      this.#recovery.delete(playerId);
+    } else {
+      this.#recovery.delete(playerId);
+      this.#revisions.set(playerId, revision + 1);
+      try { this.#save(); }
+      catch (error) {
+        this.#recovery.set(playerId, recovery);
+        this.#revisions.set(playerId, revision);
+        throw error;
+      }
     }
     this.#seen.set(playerId, now);
     return { playerId, name: player.name, token: this.#playerToken(playerId) };

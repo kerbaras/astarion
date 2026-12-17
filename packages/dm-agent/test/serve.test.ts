@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,7 @@ function tempGameDir() {
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
   existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string,
-  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason">) {
+  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame">) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
   const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, ...runOptions, audit: (event) => {
@@ -166,6 +166,34 @@ test("typed table: NFC names and authenticated, single-use seat recovery survive
   assert.equal((await fetch(resumed.base + path, { headers: { authorization: `Bearer ${seated.token}` } })).status, 401);
   assert.equal((await fetch(resumed.base + path, { headers: { authorization: `Bearer ${restored.token}` } })).status, 200);
   assert.doesNotMatch(JSON.stringify([...initial.audit, ...resumed.audit]), new RegExp(`${code}|${seated.token}|${restored.token}`));
+});
+
+test("restoring a round checkpoint cannot revive a revoked seat token or a used recovery link", async (t) => {
+  const dataDir = tempGameDir();
+  const checkpointsDir = join(dataDir, "checkpoints");
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const model: DmModel = { async generate() { return { text: "El grupo espera." }; } };
+  const host = await setup(t, model, 10_000, undefined, false, dataDir, 42, undefined, undefined, { checkpointsDir });
+  const game = await host.create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  const path = `/games/${game.gameId}`;
+  const { code } = await host.request(path + "/recovery", 201, {}, first.token);
+  await game.act(1, "Espero.", first.token);
+  await game.act(1, "Espero también.", second.token);
+  await poll(game.state, ({ turn }) => turn === 2);
+  const { token } = await host.request(path + "/recover", 200, { code });
+  await host.request(path, 401, undefined, first.token);
+  await host.stop();
+
+  copyFileSync(join(checkpointsDir, game.gameId, "round-1.sqlite"), join(dataDir, `${game.gameId}.sqlite`));
+  const restored = await setup(t, model, 10_000, undefined, false, dataDir, 42, undefined, undefined,
+    { resumeGame: game.gameId });
+  assert.equal((await restored.request(path, 200, undefined, hostToken)).turn, 2);
+  await restored.request(path, 401, undefined, first.token);
+  await restored.request(path + "/recover", 401, { code });
+  await restored.request(path, 200, undefined, token);
+  await restored.request(path, 200, undefined, second.token);
 });
 
 test("typed table: accepted input is confirmed once, readiness can pass, and queries don't take a seat's action", async (t) => {
@@ -403,7 +431,8 @@ test("hosted canon replays from SQLite and the same players can continue after r
   const before = await game.state();
   await firstServer.stop();
 
-  assert.deepEqual(readdirSync(dataDir).filter((name) => name !== ".host.lock"), [`${game.gameId}.sqlite`]);
+  assert.deepEqual(readdirSync(dataDir).filter((name) => name !== ".host.lock").sort(),
+    [".seat-revocations.sqlite", `${game.gameId}.sqlite`]);
   const { stdout } = await promisify(execFile)(process.execPath, [
     new URL("../src/cli.js", import.meta.url).pathname, "replay", "--log", join(dataDir, `${game.gameId}.sqlite`),
   ]);
@@ -1246,7 +1275,7 @@ test("host startup prints a fresh invite even after restoring eight unfinished l
   assert.ok(invite, "Expected an invite on startup");
   assert.ok(/^Host token \(keep private\): [a-f0-9]{64}$/m.test(stdout), "Expected a generated host token on startup");
   assert.ok(!restoredIds.includes(invite[1]));
-  assert.deepEqual(readdirSync(first.dataDir).filter((file) => file.endsWith(".sqlite")).sort(),
+  assert.deepEqual(readdirSync(first.dataDir).filter((file) => /^game_[a-f0-9]{32}\.sqlite$/u.test(file)).sort(),
     [...restoredIds, invite[1]].map((id) => `${id}.sqlite`).sort());
 });
 
