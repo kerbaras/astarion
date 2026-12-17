@@ -385,6 +385,7 @@ Reglas estrictas:
   - outOfReachFor indica quién está lejos al empezar el turno, no quién puede tirar después de moverse. Si un héroe declara acercarse y luego hacer la prueba o ayudar, ordená su move_local hacia el feature antes de su check o help. Si declara la prueba o la ayuda sin acercarse, conservá el intento para que el motor explique el alcance; no inventes el movimiento.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - En combate y al abrirlo, una exclamación o aviso breve a un PNJ (p. ej. «¡Quédese arriba!»), sin negociación, pregunta ni prueba social, es talk con dialogueKind:"callout" y sin questionOutcome; se oye junto con la acción. Conversar, persuadir o negociar sí consume la acción. Una ojeada a un combatiente visible para ver hacia dónde mira o lo herido que parece es improvise con quickLook:true, targetId, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos ni coste; no gasta la acción. Una inspección detenida o identificación no es una ojeada.
+- Si preguntan por la mirada de alguien que no está a la vista, respondé con scene_question sin targetId y questionOutcome:{status:"unknown",reason:"…"}: nombrá al sujeto de la pregunta y decí que no está a la vista. No tires por otro PNJ presente.
 - Si hay varias acciones primarias de un héroe en combate, ordená primero la que el jugador priorizó. Si no priorizó ninguna, respetá el orden en que las escribió. Conservá las demás para explicar cuáles no ejecuta y por qué. Conservá los movimientos previos requeridos y colocá cada pregunta vinculada después de su prueba.
 - Si el jugador describe cómo se acerca como parte de un ataque o habilidad, conservá ambas partes en un solo span del ataque o habilidad; no conviertas el acercamiento en una segunda acción primaria. Si es un movimiento local distinto, separalo como move_local. No reemplaces el ataque declarado con una improvisación de acercamiento.
 - Si el jugador declara atacar con escudo en alto, conservá toda la declaración en el span del attack y poné shieldUp:true, incluso si no tiene escudo. Retené por separado cualquier otra maniobra explícita de cubrir a un compañero, moverse o examinar.
@@ -1312,11 +1313,16 @@ function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], inte
     for (const [clause] of text.matchAll(/¿[^?]+\?/gu)) {
       if (!asksGaze(clause)) continue;
       const valid = intents.some((question, index) => question.actor === seat && question.kind === "scene_question"
-        && asksGaze(question.span) && clause.includes(question.span) && question.questionOutcome?.status === "visible"
-        && scene.npcs.some(({ id }) => id === question.targetId)
-        && intents.slice(0, index).some((check) => check.id === question.findingFromIntentId
+        && asksGaze(question.span) && clause.includes(question.span) && (
+          question.questionOutcome?.status === "unknown" && !question.targetId && !question.findingFromIntentId
+          && /\b(?:no (?:esta|estan|se ve|se ven|hay)|fuera de vista)\b/u.test(declarationWords(question.questionOutcome.reason))
+          && !scene.npcs.some(({ name, archetype }) => [name, archetype]
+            .some((label) => label && declarationContains(clause, label)))
+          || question.questionOutcome?.status === "visible"
+          && scene.npcs.some(({ id }) => id === question.targetId)
+          && intents.slice(0, index).some((check) => check.id === question.findingFromIntentId
           && check.actor === seat && check.targetId === question.targetId && check.kind === "improvise"
-          && check.quickLook && check.improvisation?.roll === "check" && check.improvisation.stat === "PER" && check.improvisation.skill === "percibir"));
+          && check.quickLook && check.improvisation?.roll === "check" && check.improvisation.stat === "PER" && check.improvisation.skill === "percibir")));
       if (!valid) return `Para «${clause}» de ${seat}, resolvé la mirada del PNJ visible con improvise quickLook:true PER/percibir y vinculá la respuesta visible con findingFromIntentId.`;
     }
   }

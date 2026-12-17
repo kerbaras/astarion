@@ -2495,6 +2495,32 @@ test("a visible creature's gaze question cannot be answered without its committe
   assert.equal(rules("improvise").filter(({ payload }) => payload.args.targetId === "guard").length, 1);
 });
 
+test("an absent creature's gaze can be unknown without dropping a separate declared action", async (t) => {
+  const { store, ctx, state, rules } = combatTable(t);
+  const span = "¿Hacia dónde mira el dragón?";
+  const action = "Ataco al centinela.";
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "gaze", actor: "ana", kind: "scene_question", span,
+          questionOutcome: { status: "unknown", reason: "No hay ningún dragón a la vista." } },
+        { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: action },
+      ] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: `${span} ${action}` }] });
+  assert.equal(attempts, 1);
+  assert.deepEqual(planned.intents.map(({ id }) => id), ["gaze", "attack"]);
+  const execution = executeTurnPlan(planned, store, ctx);
+  assert.ok(rules("act").some(({ payload }) => payload.args.actorId === "ana" && payload.args.targetId === "guard"));
+  assert.equal(rules("improvise").length, 0);
+  const story = renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution, delivered: [] }));
+  assert.match(story, /No hay ningún dragón a la vista/u);
+});
+
 test("a named sneak attack retains its profession ability and takes one action on its hero's first initiative turn", async (t) => {
   const { store, ctx, combat, rules } = combatTable(t);
   const rogue = makeSheet("bea", "Bea");
