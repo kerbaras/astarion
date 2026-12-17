@@ -20,6 +20,20 @@ round, allocate their caps so the sum is at most $100. `--arm main` selects the 
 system. To add another arm, register its `DmContextSystemFactory` under a unique name in
 `sim/src/eval-arms.ts`, then run with `--arm <name>`. The same fixtures, seeds, judge and
 spend accounting apply to every arm; use the same kit and repeat counts when comparing.
+
+For the long-horizon benchmark, use the bundled original coastal-relay fixture (no private kit):
+
+```sh
+pnpm sim:eval --quality --long-horizon --live --arm main --play-repeats 3 --judge-repeats 3 --cap-usd 15 --out-dir "$HOME/dm-quality-long-main-v2"
+```
+
+The 42 scripted beats plant six facts, three NPC promises and two deferred asks, travel away and return, and probe
+continuity without repeating the details. The evaluator reads the closed local game's narrated
+reply journal to count targeted asks marked held and later paid. The judge separately checks
+that the original asker actually heard the answer and did not need to remind the DM.
+Turns to answer are measured only for ledger-paid asks; no payments means no latency estimate.
+Each judgment has a fixed checklist, a 96 KB evidence ceiling, 4,096 output tokens, and
+at most one validation retry under the shared spend cap.
 Keep the per-play details/SQLite private: they may contain the kit, secrets and seat credentials.
 Only the redacted `summary.md` and `summary.json` are intended for comparison or sharing.
 
