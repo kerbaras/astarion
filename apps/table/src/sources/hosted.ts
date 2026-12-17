@@ -53,8 +53,8 @@ export class HostedApi {
     this.path = `/games/${gameId}`;
   }
 
-  private async request<T>(path: string, body?: object, token?: string, signal?: AbortSignal): Promise<T> {
-    const response = await this.fetcher(this.path + path, {
+  private fetch(path: string, body?: object, token?: string, signal?: AbortSignal, timeout = 10_000) {
+    return this.fetcher(this.path + path, {
       method: body ? "POST" : "GET",
       headers: {
         "X-Astarion-Password": this.password,
@@ -65,8 +65,12 @@ export class HostedApi {
       body: body && JSON.stringify(body),
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]),
+      signal: AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]),
     });
+  }
+
+  private async request<T>(path: string, body?: object, token?: string, signal?: AbortSignal): Promise<T> {
+    const response = await this.fetch(path, body, token, signal);
     const data = await response.json();
     if (!response.ok) throw new HostedError(response.status, data.error ?? "No se pudo conectar con la mesa.", data.code);
     return data as T;
@@ -88,6 +92,12 @@ export class HostedApi {
   }
   state(token: string, { cursor, rollCursor, actionCursor }: Cursor, signal?: AbortSignal) {
     return this.request<HostedState>(`?after=${cursor}&afterRoll=${rollCursor}&afterAction=${actionCursor}`, undefined, token, signal);
+  }
+  async narrationAudio(token: string, cursor: number, segment: number, signal: AbortSignal) {
+    const response = await this.fetch(`/narration-audio?cursor=${cursor}&segment=${segment}`, undefined, token, signal, 15_000);
+    if (response.ok && response.headers.get("content-type") === "audio/mpeg") return response.arrayBuffer();
+    await response.body?.cancel();
+    return null;
   }
 }
 
@@ -130,7 +140,8 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
         continue;
       }
       events.push(entry.kind === "dm"
-        ? { kind: "narration", id: `dm-${entry.cursor}`, turn: entry.turn, text: entry.text }
+        ? { kind: "narration", id: `dm-${entry.cursor}`, turn: entry.turn, text: entry.text,
+          ...(entry.audioSegments && { audio: { cursor: entry.cursor, segments: entry.audioSegments } }) }
         : { kind: "table_note", id: `table-${entry.cursor}`, turn: entry.turn, text: entry.text });
     }
   };
@@ -189,6 +200,10 @@ export class HostedSource implements TableSource {
   #pending?: Exclude<Message, { kind: "query" }>;
 
   constructor(private readonly api: HostedApi, private readonly seat: HostedSeat, private readonly onInvalidSeat?: () => void) {}
+
+  narrationAudio(cursor: number, segment: number, signal: AbortSignal) {
+    return this.api.narrationAudio(this.seat.token, cursor, segment, signal);
+  }
 
   async connect(listener: SourceListener) {
     this.disconnect();
