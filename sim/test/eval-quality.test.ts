@@ -46,7 +46,13 @@ test("quality eval plays the existing runtime through seat-authenticated loopbac
 });
 
 test("quality arm lookup rejects unknown names and lists available implementations", () => {
-  assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main/u);
+  assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main, gm-storyteller, summary-compaction/u);
+});
+
+test("quality arm lookup selects rolling summary compaction without changing main", () => {
+  const init = { sessionId: "test", model: fixtureModels(2).dm };
+  assert.equal(resolveEvalArm("main")(init).id, "default");
+  assert.equal(resolveEvalArm("summary-compaction")(init).id, "summary-compaction");
 });
 
 const judgment = (score: number): QualityJudgment => ({

@@ -7,6 +7,7 @@ import { tableKnowledge } from "./table-knowledge.js";
 import type { PlanContext, TurnPlan } from "./turn-plan.js";
 
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
+export { createSummaryCompactionContextSystem } from "./summary-compaction.js";
 export type { NarrationContext, NarrationTranscript, SceneCompaction };
 export { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 export type {

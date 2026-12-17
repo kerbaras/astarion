@@ -10,12 +10,16 @@ import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import {
   createDefaultContextSystem,
+  createSummaryCompactionContextSystem,
   REDACTED_CANON_PLACEHOLDER,
+  resolveContextSystem,
   sanitizeNarratorBundle,
   sanitizePublicValue,
+  tableKnowledge,
 } from "../src/context-system.js";
 import type {
   BrainContextRequest,
+  ContextTranscript,
   DmContextSystem,
   DmContextSystemFactory,
   NarratorContextRequest,
@@ -66,6 +70,113 @@ test("default context system leaves Brain context empty and builds identical nar
   assert.equal(ctxSys.id, "default");
   assert.deepEqual(ctxSys.exportState?.(), saved);
   assert.deepEqual(ctxSys.buildBrainContext({} as BrainContextRequest), {});
+});
+
+test("rolling compaction is opt-in, keeps the latest beat verbatim and persists incremental memory", async (t) => {
+  const { store, ctx } = setupSceneGame(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const inputs: string[] = [];
+  const model: DmModel = {
+    async generate() { assert.fail("Use the narrator model for compaction"); },
+    narrator: { async generate(_system, messages, tools) {
+      assert.deepEqual(tools, []);
+      const message = messages[0];
+      assert.equal(message.role, "user");
+      inputs.push(message.text);
+      return { text: `Memoria pública ${inputs.length}.` };
+    } },
+  };
+  const init = { sessionId: ctx.sessionId, model };
+  const system = resolveContextSystem(createSummaryCompactionContextSystem, init);
+  const defaultSystem = resolveContextSystem(undefined, init);
+  assert.equal(system.id, "summary-compaction");
+  assert.equal(defaultSystem.id, "default");
+  const knowledge = tableKnowledge(state, ctx.sessionId);
+  let saved: unknown;
+  const transcript: ContextTranscript = {
+    enteredAt: 0, names: new Map([["ana", "Ana"]]),
+    narration: [
+      { cursor: 1, kind: "dm", turn: 1, seq: 1, text: "Entrada a la plaza." },
+      { cursor: 2, kind: "dm", turn: 1, seq: 5, text: "La vecina asiente." },
+      { cursor: 3, kind: "dm", turn: 2, seq: 6, text: "La lluvia cesó." },
+      { cursor: 4, kind: "dm", turn: 3, seq: 7, text: "El barro se secó." },
+    ],
+    players: [
+      { afterNarration: 1, afterRoll: 1, playerId: "ana", text: "Saludo a la vecina." },
+      { afterNarration: 2, afterRoll: 5, playerId: "ana", text: "Busco refugio." },
+    ],
+    rolls: [{ seq: 5, text: "Éxito." }, { seq: 6, text: "Fallo." }],
+  };
+  const request = { ...init, state, events, knowledge, transcript, saveState: (value: unknown) => { saved = value; } };
+  const throughFirstBeat = { ...transcript, narration: transcript.narration.slice(0, 2) };
+  const throughSecondBeat = { ...transcript, narration: transcript.narration.slice(0, 3) };
+  await system.onTurnEnd?.({ ...request, transcript: throughFirstBeat });
+  assert.equal(inputs.length, 0);
+  await system.onTurnEnd?.({ ...request, transcript: throughSecondBeat });
+  await system.onTurnEnd?.({ ...request, transcript: throughSecondBeat });
+  assert.equal(inputs.length, 1);
+  assert.match(inputs[0], /Entrada a la plaza.*Saludo a la vecina.*La vecina asiente.*Éxito/);
+  assert.doesNotMatch(inputs[0], /Busco refugio|lluvia|Fallo/);
+
+  const resumed = createSummaryCompactionContextSystem({ ...init, savedState: saved });
+  const narratorRequest = { ...request, turn: 3, outcome: {} as SceneOutcome, isPublicText: () => true,
+    transcript: throughSecondBeat };
+  assert.deepEqual((await resumed.buildNarratorContext(narratorRequest)).narrationContext, {
+    previousScenesSummary: "Memoria pública 1.",
+    currentSceneMessages: [{ speaker: "Ana", text: "Busco refugio." }, { speaker: "DM", text: "La lluvia cesó." }],
+    currentSceneRolls: ["Fallo."],
+  });
+  const brain = await resumed.buildBrainContext({ ...narratorRequest, inputs: [], planContext: {} as BrainContextRequest["planContext"] });
+  assert.match(JSON.stringify(brain), /Memoria pública 1.*Busco refugio.*La lluvia cesó/);
+  assert.deepEqual(await defaultSystem.buildBrainContext({} as BrainContextRequest), {});
+  await resumed.onTurnEnd?.(request);
+  assert.equal(inputs.length, 2);
+  assert.match(inputs[1], /Memoria pública 1.*Busco refugio.*La lluvia cesó.*Fallo/);
+  assert.doesNotMatch(inputs[1], /Entrada a la plaza|vecina|Éxito|barro/);
+});
+
+test("rolling compaction excludes seat-only text and hidden canon, including rejected summaries", async (t) => {
+  const { store, ctx } = setupSceneGame(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const knowledge = tableKnowledge(state, ctx.sessionId);
+  const secret = knowledge.withheldSceneNames[0];
+  assert.ok(secret);
+  let prompt = "";
+  let output = `El grupo debe ir a ${secret}.`;
+  const model: DmModel = { async generate(_system, [message]) {
+    assert.equal(message.role, "user");
+    prompt = message.text;
+    return { text: output };
+  } };
+  const system = createSummaryCompactionContextSystem({ sessionId: ctx.sessionId, model });
+  const transcript: ContextTranscript = {
+    enteredAt: 0, names: new Map(),
+    narration: [
+      { cursor: 1, kind: "dm", turn: 1, seq: 1, text: "Solo para Ana.", recipients: ["ana"] },
+      { cursor: 2, kind: "dm", turn: 1, seq: 2, text: "La vecina espera." },
+      { cursor: 3, kind: "dm", turn: 2, seq: 3, text: "Baja el sol." },
+    ],
+    players: [{ playerId: "ana", afterNarration: 1, afterRoll: 1, text: `Busco ${secret}.` }],
+    rolls: [],
+  };
+  const request = { sessionId: ctx.sessionId, model, state, events, transcript, knowledge };
+  await system.onTurnEnd?.(request);
+  assert.match(prompt, /La vecina espera/);
+  assert.ok(!prompt.includes(secret));
+  assert.doesNotMatch(prompt, /Solo para Ana/);
+  assert.equal(system.exportState?.(), undefined);
+
+  output = "La vecina sigue en la plaza.";
+  const latest = { ...transcript, narration: [...transcript.narration,
+    { cursor: 4, kind: "dm", turn: 3, seq: 4, text: "Oscurece." } as const] };
+  await system.onTurnEnd?.({ ...request, transcript: latest });
+  assert.match(prompt, /La vecina espera.*Baja el sol/);
+  const blocked = await system.buildNarratorContext({ ...request, transcript: latest, turn: 4, outcome: {} as SceneOutcome,
+    isPublicText: (text) => text !== output });
+  assert.deepEqual(blocked.narrationContext?.previousScenesSummary, []);
+  assert.match(JSON.stringify(blocked), /La vecina espera/);
 });
 
 test("swappable context system injects async Brain memory and read-only Brain tools without changing engine validation", async (t) => {

@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { createSummaryCompactionContextSystem } from "./context-system.js";
 import { d20Canon, isSoloDefeated } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
@@ -153,7 +154,8 @@ async function main() {
     || openrouterProviderFlag === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)
     || (values.runtime !== undefined && (!hosted || !["1", "2"].includes(values.runtime)))
-    || (values.context !== undefined && (!hosted || !["default", "gm-storyteller"].includes(values.context)))) {
+    || (values.context !== undefined && (!hosted || !["default", "gm-storyteller", "summary-compaction"].includes(values.context)
+      || (values.context === "summary-compaction" && values.runtime === "1")))) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto] [--runtime 1|2]\n"
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
@@ -161,6 +163,7 @@ async function main() {
       + "Partidas nuevas de serve y host: runtime 2 con el kit canon-demo v2 y una semilla nueva por partida; --runtime 1 elige el runtime anterior.\n"
       + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
       + "En host y serve, --context gm-storyteller suma el Storyteller y las intervenciones libres del narrador fuera de combate.\n"
+      + "En host y serve con runtime 2, --context summary-compaction activa la memoria resumida.\n"
       + "En host y serve, --cap-usd <monto> limita el gasto estimado de OpenAI; --checkpoints-dir <directorio> guarda una copia por ronda.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
@@ -271,6 +274,7 @@ async function main() {
         transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY, spend?.budget) : undefined,
         terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
         ...(values.context === "gm-storyteller" && { contextSystem: createGmStorytellerContextSystem }),
+        ...(values.context === "summary-compaction" && { contextSystem: createSummaryCompactionContextSystem }),
       });
     return;
   }
