@@ -886,7 +886,7 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
       const replyId = "replyId" in beat ? String(beat.replyId) : beat.quote !== undefined ? beat.ref : undefined;
       return replyId ? { kind: "reply", replyId, ...(!beat.handoffLead && !beat.crossingQuote && { lead: "La voz se abre paso entre los ruidos" }) } : { kind: "narration",
         text: beat.questionOutcome?.text ?? beat.confirmedResult ?? beat.requiredText
-          ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro.") };
+          ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors || beat.steer ? beat.fact : "La escena responde sin apuro.") };
     }),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
     invitation: outcome.invitation?.addressedTo ? outcome.stayPromptKeys?.length
@@ -6623,6 +6623,9 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
   assert.deepEqual(steered.invitation, { question: "¿Qué hacen ahora?", choices: [] });
   assert.doesNotMatch(renderSceneOutcome(steered), /Ahora pueden|Por ejemplo|Encender|Para seguir/u);
   assert.deepEqual(checkNarration(steered, goodDraft(steered)), []);
+  const vague = goodDraft(steered);
+  vague.segments = vague.segments.map((segment, i) => steered.beats[i] === beat ? { kind: "narration", text: "Algo cambia en el patio." } : segment);
+  assert.match(checkNarration(steered, vague).join(" "), /volver a atraer la atención hacia Farol del patio/u);
 
   const lit = turn(4, { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }, true);
   assert.deepEqual(steers(lit), [], "the turn that makes progress is not idle");

@@ -2249,6 +2249,9 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (beat.confirmedResult && text.toLowerCase() !== beat.confirmedResult.toLowerCase()) {
       problems.push(`${ref}: falta el resultado confirmado: ${beat.confirmedResult}`);
     }
+    if (beat.steer && !mentionsTableTerm(text, beat.steer)) {
+      problems.push(`${ref}: el cambio en la ficción tiene que volver a atraer la atención hacia ${beat.steer}`);
+    }
     if (beat.questionOutcome && text !== beat.questionOutcome.text) {
       problems.push(`${ref}: conservá el resultado de la pregunta.`);
     }
