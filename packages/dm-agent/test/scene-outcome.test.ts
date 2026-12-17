@@ -433,6 +433,84 @@ test("the host inserts a player’s direct shout in guillemets", async (t) => {
   assert.doesNotMatch(JSON.stringify(facts), /Estoy acá para ayudar/u);
 });
 
+for (const { actor, targetId, shout, refusal, attribution } of [
+  { actor: "ana", targetId: "bea", shout: "¡Aguantá, Bea!", refusal: "Ana no alcanza a alentar a Bea.",
+    attribution: "Ana le grita a Bea:" },
+  { actor: "bea", shout: "¡Vamos, equipo!", refusal: "Desde el cerco, Bea no alcanza a alentar al grupo.",
+    attribution: "Bea grita:" },
+  { actor: "cai", targetId: "ana", shout: "¡Dale, Ana!", refusal: "Caio no alcanza a alentar a Ana.",
+    attribution: "Caio le grita a Ana:" },
+]) test(`the narrator cannot turn a resolved callout into a failed attempt: ${shout}`, async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome, execution } = play(store, ctx, 1, [
+    { id: "shout", kind: "callout", actor, targetId, span: shout },
+  ]);
+  assert.equal(execution.results[0].spentAction, false);
+  const draft = goodDraft(outcome);
+  draft.segments[outcome.beats.findIndex(({ ref }) => ref === "r:shout")].lead = refusal;
+  const narration = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.ok(narration.text.includes(`${attribution} «${shout}»`), narration.text);
+  assert.ok(!narration.text.includes(refusal), narration.text);
+});
+
+test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "stay_close", kind: "support", supportAction: "position", actor: "ana", targetId: "bea", span: "Sigo pegada a Bea." },
+  ]);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[outcome.beats.findIndex(({ ref }) => ref === "r:stay_close")].text =
+    "Ana no alcanza a ajustar su posición junto a Bea.";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+});
+
+test("stationary positioning does not put a hero beside an ally who fled", (t) => {
+  const { store, ctx } = setup(t);
+  const heroes = ["bea", "ana", "cai"];
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    ...heroes.map((id) => ({ id, isPlayer: true, agi: 1 })),
+    { id: "guard", isPlayer: false, agi: 1, monster: createMonster("E", { id: "guard", name: "Sereno" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [...heroes, "guard"].map((id, i) => ({ id, initiative: 20 - i })),
+    resume: { actor: "bea", round: 1 } }, ctx);
+  const flee = play(store, ctx, 1, [{ id: "flee", kind: "flee", actor: "bea", span: "Huyo por el camino.", exitId: "walk" }]);
+  assert.equal(flee.execution.results[0].status, "applied");
+  const state = store.project();
+  assert.ok(state.sessions.get(ctx.sessionId)?.escapePositions?.has("bea"));
+  assert.ok(!state.sceneWorld?.actions.get(ctx.sessionId)?.positions.has("bea"));
+  const { execution, outcome } = play(store, ctx, 2, [
+    { id: "stay_close", kind: "support", supportAction: "position", actor: "ana", targetId: "bea", span: "Sigo pegada a Bea." },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[0].spentAction, false);
+  assert.equal(outcome.beats.find(({ ref }) => ref === "r:stay_close")?.confirmedResult, "Ana se queda donde está.");
+});
+
+test("knocking resolves without changing scenery; actual distance has a reason", (t) => {
+  const campaign = kit();
+  Object.assign(campaign.kit.topologies[0].scenes[0].features.find(({ id }) => id === "door")!,
+    { zone: "cuerpo_a_cuerpo", approach: "bajar los escalones del patio" });
+  const { store, ctx } = setup(t, campaign);
+  const knock = () => play(store, ctx, store.project().seq, [
+    { id: "knock", kind: "improvise", actor: "ana", targetId: "door", span: "Golpeo la puerta.",
+      improvisation: { id: "knock_door", name: "Golpear la puerta", target: "any", roll: "none" } },
+  ]);
+  const far = knock();
+  assert.equal(far.execution.results[0].rejection?.code, "out_of_range");
+  assert.match(renderSceneOutcome(far.outcome), /bajar los escalones del patio/iu);
+  play(store, ctx, store.project().seq, [{ id: "step", kind: "move_local", actor: "ana", targetId: "door", span: "Me acerco a la puerta." }]);
+  const { execution, outcome } = knock();
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[0].spentAction, false);
+  assert.ok(!store.read().some(({ type }) => type === "feature_transitioned"));
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[outcome.beats.findIndex(({ ref }) => ref === `e${execution.results[0].eventSeqs[0]}`)].text =
+    "Ana no alcanza la puerta y no llega a golpearla.";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+});
+
 test("Terra gets visible alternatives to the combat placeholder and the gate rejects it even if Sol misses it", async () => {
   const label = "La criatura que embiste la puerta";
   const outcome: SceneOutcome = {
@@ -2472,12 +2550,84 @@ test("an exploration step in the current zone gives the hero a beat without loca
   assert.doesNotMatch(text, /Movimiento local|sin abandonar/i);
 });
 
+test("a same-zone exploration step toward an ally is confirmed without a movement event", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "step", kind: "move_local", actor: "ana", targetId: "bea", span: "Me coloco al lado de Bea." },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.deepEqual(execution.results[0].eventSeqs, []);
+  assert.ok(!outcome.beats.some(({ gestureOnly }) => gestureOnly));
+  const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
+  assert.notEqual(index, -1);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[index].text = "Ana no alcanza a colocarse junto a Bea.";
+  assert.deepEqual(checkNarration(outcome, draft), ["r:step: falta el resultado confirmado: Ana se coloca junto a Bea."]);
+});
+
+const shieldStep = { id: "step", kind: "move_local", actor: "ana", targetId: "bea",
+  span: "Me coloco al lado de Bea y levanto el escudo.", gestureSpan: "levanto el escudo" } satisfies TurnPlanIntent;
+
+test("a same-zone ally step can narrate a declared gesture without losing the positioning result", async (t) => {
+  const { store, ctx } = setup(t);
+  const intents = [
+    { id: "cover", kind: "move_local", actor: "cai", span: "Me cubro detrás de la reja." },
+    shieldStep,
+  ] satisfies TurnPlanIntent[];
+  const { runId, turn, inputs } = plan(store, 1, intents);
+  const planned = await planTurn({ async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+  } }, { runId, turn, inputs, sessionId: ctx.sessionId, state: store.project(), events: store.read() });
+  const { execution, outcome } = play(store, ctx, 1, planned.intents);
+  assert.equal(execution.results[1].status, "applied");
+  assert.deepEqual(execution.results[1].eventSeqs, []);
+  const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
+  assert.notEqual(index, -1);
+  assert.equal(outcome.beats[index].confirmedResult, "Ana se coloca junto a Bea.");
+  const gesture = outcome.beats[index + 1];
+  assert.equal(gesture.gestureOnly, true);
+  assert.deepEqual(gesture.localActions, [
+    { actor: "Ana", declaration: "levanto el escudo" },
+  ]);
+  const draft = goodDraft(outcome);
+  draft.segments[index + 1].text = "Alza el escudo.";
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const narration = await narrateSceneOutcome({ ...narratorReturning(draft).model, proseGate: { async generate() {
+    return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":2,"droppedAction":2,"flat":2},"reasons":{}}' };
+  } } }, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.match(narration.text, /Ana se coloca junto a Bea\. Alza el escudo\./u);
+});
+
+test("narration cannot leave a declared gesture segment empty", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [shieldStep]);
+  const draft = goodDraft(outcome);
+  const gestureIndex = outcome.beats.findIndex(({ gestureOnly }) => gestureOnly);
+  assert.notEqual(gestureIndex, -1);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[gestureIndex].text = "";
+  assert.match(checkNarration(outcome, draft).join(" "), /Formato inválido/u);
+});
+
+test("narration cannot quote a same-zone ally step and then deny it", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [shieldStep]);
+  const draft = goodDraft(outcome);
+  const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
+  assert.notEqual(index, -1);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[index].text = "Ana se coloca junto a Bea. En realidad, no alcanza a colocarse a su lado.";
+  assert.deepEqual(checkNarration(outcome, draft), ["r:step: falta el resultado confirmado: Ana se coloca junto a Bea."]);
+});
+
 test("Terra gets same-moment positioning together even across a sealed reply", async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [
     { id: "cover", kind: "move_local", actor: "ana", span: "Me cubro detrás de la reja." },
     { ...firstTurn[1], id: "answer", questionOutcome: { status: "answered" } },
-    { id: "shield", kind: "move_local", actor: "bea", span: "Levanto mi escudo junto a Ana.", targetId: "ana" },
+    { id: "shield", kind: "move_local", actor: "bea", span: "Levanto mi escudo." },
   ]);
   let payload: { beats: { localActions?: unknown; replyId?: string }[] } | undefined;
   const model: DmModel = { async generate(_system, [message]) {
@@ -2487,7 +2637,7 @@ test("Terra gets same-moment positioning together even across a sealed reply", a
   await narrateSceneOutcome(model, outcome, []);
   assert.deepEqual(payload?.beats[0]?.localActions, [
     { actor: "Ana", declaration: "Me cubro detrás de la reja." },
-    { actor: "Bea", declaration: "Levanto mi escudo junto a Ana." },
+    { actor: "Bea", declaration: "Levanto mi escudo." },
   ]);
   assert.ok(payload?.beats[1]?.replyId);
 });
