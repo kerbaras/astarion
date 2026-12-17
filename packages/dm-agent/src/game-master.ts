@@ -64,19 +64,20 @@ function parseSaved(raw: unknown): SavedGameMaster | undefined {
 }
 
 /** The reply ledger's owed asks beside every answer an NPC here may now give, so the Brain pays each once it can. */
-function owedRepliesBrief({ owedReplies, planContext, transcript }: BrainContextRequest): string | undefined {
+function owedRepliesBrief({ owedReplies, planContext, transcript, knowledge }: BrainContextRequest): string | undefined {
   if (!owedReplies?.length) return undefined;
   const asks = owedReplies.map(({ id, seat, span }) => {
-    const said = transcript?.players.find(({ playerId, text }) => playerId === seat && text.includes(span))?.text ?? span;
-    return `- ${id}, de ${transcript?.names.get(seat) ?? seat}: «${said}»`;
+    const sources = transcript?.players.filter(({ playerId, text }) => playerId === seat && text.includes(span)) ?? [];
+    return `- ${id}, de ${transcript?.names.get(seat) ?? seat}: «${sources.length === 1 ? sources[0].text : span}»`;
   });
-  const answers = [...new Set(planContext.scene?.npcs.flatMap(({ name, askClues }) =>
-    askClues.filter(({ gateOpen }) => gateOpen).map(({ clueId, fact }) => `- ${name} (${clueId}): ${fact}`)) ?? [])];
+  const answers = [...new Set(planContext.scene?.npcs.flatMap(({ name, askClues }) => askClues
+    .filter(({ gateOpen, fact }) => gateOpen && knowledge.isPublicTranscriptText(fact))
+    .map(({ clueId, fact }) => `- ${name} (${clueId}): ${fact}`)) ?? [])];
   return [
     "## Respuestas pendientes",
     "La mesa sigue esperando estas respuestas (id de owedReplies y mensaje original):",
     ...asks,
-    ...answers.length ? ["Lo que los PNJ de acá ya pueden responder (askClues con gate abierto):", ...answers] : [],
+    ...answers.length ? ["Lo que la mesa ya escuchó y un PNJ de acá puede confirmar (askClues con gate abierto):", ...answers] : [],
     "Si algo de eso responde una pendiente, saldala en este plan con replyAnswers (su id, su span exacto y la respuesta concreta, dirigida a quien preguntó), aunque nadie la vuelva a pedir. Nunca la saldes con un dato que no responde esa pregunta.",
   ].join("\n");
 }
