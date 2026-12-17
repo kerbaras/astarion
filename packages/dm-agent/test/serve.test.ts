@@ -523,7 +523,7 @@ test("the existing invite and seat link serve Mesa assets on the authenticated A
   assert.equal((await fetch(base + `/games/${gameId}/lobby`)).status, 401);
 });
 
-test("player polls expose local scene options and only the authenticated character sheet", async (t) => {
+test("player polls expose the local scene without options and only the authenticated character sheet", async (t) => {
   const { create, request } = await setup(t, { async generate() { throw new Error("Polling must not call the model"); } });
   const game = await create(2);
   const ana = await game.join("Ana", "mago");
@@ -532,7 +532,7 @@ test("player polls expose local scene options and only the authenticated charact
   const a = await request(path, 200, undefined, ana.token);
   const b = await request(path, 200, undefined, luz.token);
   assert.equal(a.panels?.scene.name, "Encrucijada");
-  assert.ok(a.panels.scene.options.length > 0);
+  assert.equal("options" in a.panels.scene, false);
   assert.deepEqual(a.panels.scene.clues, []);
   assert.deepEqual(b.panels.scene, a.panels.scene);
   assert.equal(a.panels.sheet.name, "Ana");
@@ -546,9 +546,6 @@ test("player polls expose local scene options and only the authenticated charact
     for (const token of [hostToken, ana.token, luz.token]) assert.ok(!JSON.stringify(view).includes(token));
   }
   assert.equal((await game.state()).turn, a.turn);
-  await game.act(a.turn, "Escucho.", ana.token);
-  assert.deepEqual((await request(path, 200, undefined, ana.token)).panels.scene.options, []);
-  assert.ok((await request(path, 200, undefined, luz.token)).panels.scene.options.length > 0);
 });
 
 test("hosted canon replays from SQLite and the same players can continue after restart", async (t) => {

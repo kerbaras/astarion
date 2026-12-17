@@ -244,6 +244,7 @@ export const turnPlanDraftSchema = z.strictObject({
   clarification: clarificationDraftSchema.optional(),
   decision: z.enum(["advance", "wait"]).optional(),
   consumedInputIds: z.array(z.string().min(1)).optional(),
+  frustrated: z.boolean().optional(),
 }).superRefine((plan, ctx) => {
   const seen = new Set<string>();
   for (let i = 0; i < plan.intents.length; i++) {
@@ -298,6 +299,7 @@ export const turnPlanSchema = z.strictObject({
   clarification: clarificationSchema.optional(),
   decision: z.enum(["advance", "wait"]).optional(),
   consumedInputIds: z.array(z.string().min(1)).optional(),
+  frustrated: z.boolean().optional(),
 });
 
 export type TurnPlan = z.infer<typeof turnPlanSchema>;
@@ -372,6 +374,7 @@ Reglas estrictas:
 - Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero), span (fragmento literal), status:"acknowledged" para comentarios de mesa, correcciones o advertencias ya entendidas, "held" si falta algo para proceder, y "refused" si no corresponde hacerlo. En reason escribí una frase pública y específica para esa persona: reconocé lo que dijo o explicá por qué no se hace, sin inventar hechos, motivos ajenos, hallazgos ni cambios. Si alguien dice que no lo están escuchando, respondé a ese reclamo directamente. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
 - Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
+- frustrated: true solo si en los mensajes de este beat los jugadores muestran frustración por no avanzar (se quejan de estar trabados, dicen que no saben qué hacer o repiten con fastidio intentos que no llevan a nada). No lo uses por dudas normales, miedo de los personajes ni una pregunta suelta. No cambia los intents ni la decisión.
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
 - Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes.
@@ -1885,6 +1888,7 @@ export async function planTurn(
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),
         ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
+        ...(parsed.data.frustrated && { frustrated: true }),
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
         && params.inputs.every(({ id }) => id !== undefined))) {
