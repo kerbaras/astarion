@@ -525,8 +525,10 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const roll = world?.tables.rolls.get(rollSeq);
       if (!roll || roll.revealedSeq !== event.seq || roll.sessionId !== sessionId) return undefined;
       const entry = world!.tables.tables.get(roll.tableId)!.entries[roll.entryIndex];
+      const invented = entry.kind === "invention" && event.type === "table_result_revealed"
+        ? [...world!.tables.effects.values()].find((effect) => effect.rollSeq === rollSeq)?.effect.text : undefined;
       const told = entry.kind === "cue" ? entry.cue : entry.kind === "move_entity" ? entry.cue
-        : entry.kind === "effect" && event.type === "table_result_revealed" ? entry.effect.text : undefined;
+        : entry.kind === "effect" && event.type === "table_result_revealed" ? entry.effect.text : invented;
       return told ? beat(told, { confirmedResult: told }) : undefined;
     }
     case "effect_applied":
