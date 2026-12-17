@@ -2326,6 +2326,9 @@ test("Maia's opening call-out leaves her one primary action for the gaze check",
     { id: "defend", actor: "bea", kind: "defend", span: "Después intento esquivar" },
   ]);
   assert.equal(combat()?.actor, "bea");
+  const openingStory = renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution: opening, delivered: [] }));
+  assert.doesNotMatch(openingStory, /no alcanza a distinguir hacia dónde mira/iu);
   const confirmed = run(2, [], opening.heldDeclarations, "bea");
   const results = [...opening.results, ...confirmed.results];
   assert.ok(results.some(({ kind, intentId, spentAction, status }) =>

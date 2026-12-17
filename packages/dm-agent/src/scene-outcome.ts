@@ -1211,7 +1211,7 @@ export function buildSceneOutcome(params: {
         }
       }
     }
-    if (result.kind === "scene_question" && result.status === "applied" && intent) {
+    if (result.kind === "scene_question" && result.status === "applied" && !result.deferredAttack && intent) {
       if (!execution.plan.inputs.some(({ seat, text }) => seat === result.actor && text.includes(intent.span))) continue;
       const question = questionText(intent.span).replace(/[«»“”"]/gu, "");
       const key = plannedQuestion ? `${result.actor}:${questionKey(question)}` : questionKey(question);
