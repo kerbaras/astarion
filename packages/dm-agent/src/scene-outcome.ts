@@ -519,6 +519,27 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!fact) return undefined;
       return { kind: "event", fact: sentence(fact), numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])] };
     }
+    case "kit_table_rolled":
+    case "table_result_revealed": {
+      const rollSeq = event.type === "kit_table_rolled" ? event.seq : event.payload.rollSeq;
+      const roll = world?.tables.rolls.get(rollSeq);
+      if (!roll || roll.revealedSeq !== event.seq || roll.sessionId !== sessionId) return undefined;
+      const entry = world!.tables.tables.get(roll.tableId)!.entries[roll.entryIndex];
+      const invented = entry.kind === "invention" && event.type === "table_result_revealed"
+        ? [...world!.tables.effects.values()].find((effect) => effect.rollSeq === rollSeq)?.effect.text : undefined;
+      const told = entry.kind === "cue" ? entry.cue : entry.kind === "move_entity" ? entry.cue
+        : entry.kind === "effect" && event.type === "table_result_revealed" ? entry.effect.text : invented;
+      return told ? beat(told, { confirmedResult: told }) : undefined;
+    }
+    case "effect_applied":
+    case "effect_ended": {
+      const effect = event.type === "effect_applied" ? world?.tables.effects.get(`effect-${event.seq}`)
+        : world?.tables.effects.get(event.payload.effectId);
+      const roll = effect && world?.tables.rolls.get(effect.rollSeq);
+      if (!effect || !roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      const fact = event.type === "effect_applied" ? effect.effect.text : sentence(`${effect.effect.name} se termina`);
+      return beat(fact, { confirmedResult: fact });
+    }
     case "location_scene_changed": {
       const target = sceneDef(event.payload.toSceneId);
       const here = world?.visits.get(sessionId)?.some(({ sceneId, entered }) => sceneId === target?.id && entered.seq === event.seq);
@@ -1845,8 +1866,10 @@ export function buildSceneOutcome(params: {
       }
     }
   }
-  const followUps = execution.committedSeqs.filter((seq) =>
-    bySeq.get(seq)?.type === "quest_set" || bySeq.get(seq)?.type === "location_scene_changed");
+  const followUpTypes = new Set<CanonEvent["type"]>([
+    "quest_set", "location_scene_changed", "kit_table_rolled", "table_result_revealed", "effect_applied", "effect_ended",
+  ]);
+  const followUps = execution.committedSeqs.filter((seq) => followUpTypes.has(bySeq.get(seq)?.type ?? "run_started"));
   for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? [], ...followUps]) {
     const event = bySeq.get(seq);
     if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs, events));

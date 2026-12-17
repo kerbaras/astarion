@@ -1,6 +1,7 @@
 import type { CampaignPackageV2 } from "./kit.js";
 import { locationGraph } from "./locations.js";
 import type { SceneCondition } from "./locations.js";
+import { tableShapeIssues } from "./tables.js";
 
 type Kit = CampaignPackageV2["kit"];
 type Topology = Kit["topologies"][number];
@@ -192,6 +193,7 @@ export function lintAdventureKit(kit: Kit): string[] {
     const features = featuresByTopology.get(id)!;
     const routes = index(topology.routes, `route in topology ${id}`);
     issues.push(...lintLocations(topology, kit));
+    issues.push(...lintTables(topology));
     const jobRoutes = new Set<string>();
     for (const reward of index(topology.jobRewards ?? [], `job reward in topology ${id}`).values()) {
       const rewardOwner = `Job reward ${reward.id}`;
@@ -385,6 +387,30 @@ export function lintAdventureKit(kit: Kit): string[] {
       if (!hasPath(["investigation", "stealth"], false)) {
         issues.push(`${objectiveOwner} needs a playable investigation or stealth path without combat`);
       }
+    }
+  }
+  return issues;
+}
+
+function lintTables(topology: Topology): string[] {
+  const issues: string[] = [];
+  const locations = new Set(locationGraph(topology).locations.map(({ id }) => id));
+  const scenes = new Set(topology.scenes.map(({ id }) => id));
+  const entities = new Set((topology.entities ?? []).map(({ id }) => id));
+  const seen = new Set<string>();
+  for (const table of topology.tables ?? []) {
+    if (seen.has(table.id)) issues.push(`Duplicate table in topology ${topology.id}: ${table.id}`);
+    seen.add(table.id);
+    issues.push(...tableShapeIssues(table));
+    const { scope } = table;
+    if (scope.kind === "location" && !locations.has(scope.locationId)) {
+      issues.push(`Table ${table.id} is scoped to unknown location ${scope.locationId}`);
+    }
+    if (scope.kind === "scene" && !scenes.has(scope.sceneId)) issues.push(`Table ${table.id} is scoped to unknown scene ${scope.sceneId}`);
+    for (const entry of table.entries) {
+      if (entry.kind !== "move_entity") continue;
+      if (!entities.has(entry.entityId)) issues.push(`Table ${table.id} moves unknown entity ${entry.entityId}`);
+      if (!locations.has(entry.toLocationId)) issues.push(`Table ${table.id} moves ${entry.entityId} to unknown location ${entry.toLocationId}`);
     }
   }
   return issues;

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { D20_SKILLS, D20_STATS } from "./d20-checks.js";
 import { kitConnectionSchema, kitEntitySchema, kitLocationSchema, placeContentShape, sceneTriggerSchema } from "./locations.js";
 import { idSchema, rulesetRefSchema, text } from "./primitives.js";
+import { kitTableSchema } from "./tables.js";
 
 const identified = { id: idSchema };
 const named = { ...identified, name: text };
@@ -75,6 +76,7 @@ export const kitTopologySchema = z.strictObject({
   connections: z.array(kitConnectionSchema).optional(),
   sceneTriggers: z.array(sceneTriggerSchema).optional(),
   entities: z.array(kitEntitySchema).optional(),
+  tables: z.array(kitTableSchema).optional(),
   jobRewards: z.array(z.strictObject({
     ...identified, routeIds: ids.min(1), npcId: idSchema, amount: z.int().positive(), proof: text,
   })).optional(),

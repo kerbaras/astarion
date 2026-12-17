@@ -24,7 +24,7 @@ import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowle
 import { recordTravel } from "./terminal-reward.js";
 import { authoredHandoff, declarationContains, departureLast, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
-  IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
+  IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
 
 export type PlanExecutionResult = {
@@ -40,7 +40,11 @@ export type PlanExecutionResult = {
   heldDeclarations?: HeldDeclaration[];
   /** Brain-proposed off-screen scene switches the engine refused, with its reason. */
   sceneChangeRejections?: SceneChangeRejection[];
+  /** Table rolls, reveals, inventions, effect ends or time the engine refused, with its reason. */
+  tableRejections?: TableActionRejection[];
 };
+
+export type TableActionRejection = { action: keyof TableActions; reason: string };
 
 export type SceneChangeRejection = { locationId: string; sceneId: string; reason: string };
 
@@ -525,6 +529,7 @@ export function executeTurnPlan(
   const resultsById = new Map<string, IntentResult>(results.map((r) => [r.intentId, r]));
   const committedSeqs: number[] = [];
   const sceneChangeRejections: SceneChangeRejection[] = [];
+  const tableRejections: TableActionRejection[] = [];
 
   if (plan.clarification && plan.intents.length === 0) {
     return { plan, results, committedSeqs };
@@ -546,7 +551,7 @@ export function executeTurnPlan(
     };
     const ctx: EventContext = actorOverride ? { ...context, actor: actorOverride } : context;
     const event = store.record(command, ctx, d20Ruleset, identity);
-    for (const { seq } of [event, ...triggeredSceneChanges(store.read(), event.seq)]) {
+    for (const { seq } of [event, ...engineFollowUps(store.read(), event.seq)]) {
       if (!committedSeqs.includes(seq)) committedSeqs.push(seq);
     }
     return event;
@@ -680,6 +685,32 @@ export function executeTurnPlan(
       if (!(error instanceof Error)) throw error;
       sceneChangeRejections.push({ locationId, sceneId, reason: error.message });
     }
+  }
+
+  const tableAction = (action: keyof TableActions, command: Command, key: string) => {
+    try {
+      return recordIdempotent(command, `table:${key}`, "commit");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      tableRejections.push({ action, reason: error.message });
+      return undefined;
+    }
+  };
+  const { rolls = [], reveals = [], inventions = [], endEffects = [], passTime } = plan.tableActions ?? {};
+  if (passTime) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+  for (const [index, { tableId, rumors, actorId, reveal, reason }] of rolls.entries()) {
+    const rolled = tableAction("rolls", { type: "roll_kit_table", reason, ...(tableId && { tableId }),
+      ...(rumors && { occasion: "gather_rumors" }), ...(actorId && { actorId }) }, `roll:${index}`);
+    if (rolled && reveal) tableAction("reveals", { type: "reveal_table_result", rollSeq: rolled.seq }, `roll:${index}:reveal`);
+  }
+  for (const [index, { rollSeq }] of reveals.entries()) {
+    tableAction("reveals", { type: "reveal_table_result", rollSeq }, `reveal:${index}`);
+  }
+  for (const [index, { rollSeq, effect }] of inventions.entries()) {
+    tableAction("inventions", { type: "apply_invented_effect", rollSeq, effect }, `invention:${index}`);
+  }
+  for (const [index, { effectId, reason }] of endEffects.entries()) {
+    tableAction("endEffects", { type: "end_effect", effectId, reason }, `end-effect:${index}`);
   }
 
   // 3. Execute remaining intents in declared order, each declared moment in place before the party leaves
@@ -970,14 +1001,15 @@ export function executeTurnPlan(
     results.push({ ...reject(intent, "invalid_timing", obstacle, state, context.sessionId, obstacle), heldIntent: intent });
   }
   return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
-    ...(sceneChangeRejections.length && { sceneChangeRejections }) };
+    ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(tableRejections.length && { tableRejections }) };
 }
 
 /** Scene switches the engine committed on its own right after the event at `seq`, through kit triggers. */
-function triggeredSceneChanges(events: readonly CanonEvent[], seq: number): CanonEvent[] {
+/** What the engine committed right after an event on its own: triggered scene switches, table rolls and their effects. */
+function engineFollowUps(events: readonly CanonEvent[], seq: number): CanonEvent[] {
   const after: CanonEvent[] = [];
   for (const event of events.filter((entry) => entry.seq > seq)) {
-    if (event.type !== "location_scene_changed" || event.actor !== ENGINE_ACTOR || event.seq !== seq + after.length + 1) break;
+    if (event.actor !== ENGINE_ACTOR || event.seq !== seq + after.length + 1) break;
     after.push(event);
   }
   return after;
