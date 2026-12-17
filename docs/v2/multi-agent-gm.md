@@ -91,6 +91,10 @@ In the multi-agent model (Phase 2 Cartographer upgrade):
    - **Local rumor / tale tables (`scope: "location"`):** Triggered when the party gathers gossip or speaks with locals, returning one unrevealed rumor entry (optionally linking a target location or hook) without repeating already-heard entries.
    - **Difficulty checks (feature/scene-level):** Explicit search/action gates specifying trigger, stat/skill, and DC (e.g., searching a wall with a DC 15 Wisdom/Perception check to uncover a hidden passage or `gatedCue`).
    - **Triggered reaction / zone tables (`scope: "location"`):** Conditional rules that fire on matching in-location events (e.g., a wild-magic zone triggering a `1d20` range table whenever a creature expends a spell slot, applying timed effects with duration and removal conditions through Rulekeeper).
+4. **Rich / unstructured flavor & media (`description`, `mood`, `gmNotes`, `images`):** Both locations and scenes accept optional unstructured fields so agents can improvise naturally without hardcoding every detail into schema rules:
+   - **`description` & `mood` (public once the party is there):** Player-safe prose and sensory/tone cues the Narrator can weave into descriptions on arrival.
+   - **`images` (`audience: "players" | "gm"`):** Visual references tagged by audience—player-facing artwork for the table UI vs GM-only maps/reference art.
+   - **`gmNotes` (Brain + Storyteller only, never Narrator):** Free-form lore, NPC quirks, and improv hooks guarded by the prose gate so hidden notes never leak; long module text is chunked and retrieved via a lookup tool rather than pasted wholesale into prompts.
 
 ### No-Hints / Frustration Contract
 
@@ -157,17 +161,16 @@ A beat on `main` already averages ~15s (Brain medium ~6–8s + Narrator medium ~
 
 Run against PR #190's 42-beat `tide-register` long-horizon fixture (2 plays × 3 judgments, OpenAI `gpt-6.2-sol` Brain / `gpt-6.1-terra` Narrator & Judge, medium reasoning):
 
-| Metric | `main` (PR #190 pilot) | `gm-storyteller` (Phase 1) | Delta |
-| --- | ---: | ---: | ---: |
-| `coherence` (1–5) | 3.33 | 2.33 | -1.00 |
-| `paid` held asks (of 2) | 2.00 | 0.50 | -1.50 |
-| `deliveredWithoutReminder` | 2.00 | 0.50 | -1.50 |
-| `factsRecalled` (of 2) | 1.00 | 0.00 | -1.00 |
-| `promisesKept` (of 1) | 0.00 | 0.00 | 0.00 |
-| `travelContinuous` | 1.00 | 1.00 | 0.00 |
-| Spend (2 plays × 3 judges) | $2.28 | $3.16 | +38% |
+| Metric | `main` (PR #190 pilot) | `gm-storyteller` v1 | `gm-storyteller` v2 | v2 vs `main` |
+| --- | ---: | ---: | ---: | ---: |
+| `coherence` (1–5) | 3.33 | 2.33 | **3.00** | -0.33 |
+| `paid` held asks (of 2) | 2.00 | 0.50 | 0.00 | -2.00 |
+| `deliveredWithoutReminder` | 2.00 | 0.50 | 0.00 | -2.00 |
+| `factsRecalled` (of 2) | 1.00 | 0.00 | **1.00** | 0.00 |
+| `promisesKept` (of 1) | 0.00 | 0.00 | **1.00** | +1.00 |
+| `travelContinuous` | 1.00 | 1.00 | **1.00** | 0.00 |
+| Spend (2 plays × 3 judges) | $2.28 | $3.16 | **$2.55** | +12% |
 
-### Root-Cause Diagnosis (Why Phase 1 Lost to `main`)
-1. **Storyteller lacked kit/NPC answer facts and told the Brain not to answer:** Because `buildStorytellerWorldSnapshot` omitted NPC answer definitions / clue payloads, `onTurnEnd` wrote *"el contenido del sobre abierto no está establecido / sin inventar el contenido del sobre"* into `gmBrief.openThreads` and `gmBrief.nextFocus`, actively suppressing the Brain from paying the two held asks (`ask-3`, `ask-4`) even after the envelope was opened.
-2. **Competing filler threads buried planted facts & promises:** `sceneCompaction.summary` retained both early facts (*dos cintas color cobre*, *segundo cajón bajo el paño verde*) and the lantern promise verbatim, but `gmBrief.activeGoals` elevated low-stakes filler beats (*revisar la sujeción del tablero*, *examen de los mangos*) into `nextFocus`, crowding out recall and promise fulfillment on return.
-3. **Every-beat Storyteller refresh added +38% spend:** Running a medium-reasoning Storyteller generation on all 42 beats (84 calls across 2 plays) burned ~$0.88 extra on routine filler turns; Storyteller refreshes should be gated on scene transitions, NPC reveals, or every `K` beats.
+### Takeaways
+1. **v1 -> v2 fixes worked on recall, promises, coherence, and spend:** Passing resolved kit NPC `answers` / `sceneClues` into Storyteller's Brain-only snapshot, wiring `compactedSummaryText()` into `onTurnEnd` and `remember_story`, ranking facts/promises/asks above filler, and gating refreshes on transitions/reveals/every `K = 4` beats raised `coherence` from `2.33` to `3.00` (SD `0.00`), lifted `factsRecalled` from `0.00` to `1.00` (tying `main`), lifted `promisesKept` from `0.00` to `1.00` (beating `main`'s `0.00` in 2/2 plays), and cut spend from `$3.16` to `$2.55`.
+2. **Remaining gap (`paid` held asks `0.00` vs `main` `2.00`):** Storyteller's `nextFocus` prioritized fulfilling the lantern promise on return, while the reply-ledger held asks (`ask-3`, `ask-4`) still competed with Storyteller prose in the Brain prompt; ready for the shared 3×3 cross-arm run on PR #190's expanded fixture.
