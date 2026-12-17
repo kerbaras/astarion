@@ -106,6 +106,11 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
     else if (tab === "mapas") setSeenMaps(state.handouts.length);
   }, [status, tab, state.handouts.length, seenMaps]);
 
+  // The closing recap lives on the Mesa; a game that ends while a seat reads its sheet takes it there.
+  useEffect(() => {
+    if (state.ending && status === "ended") setTab("mesa");
+  }, [state.ending, status]);
+
   const latestHandout = state.handouts.at(-1);
   useEffect(() => {
     // On the Mesa the feed card already announces it.
