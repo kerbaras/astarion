@@ -3245,6 +3245,7 @@ test("a numbered clarification reply uses that player's previous options after a
 
 type BeatContext = {
   inputs: { id: string; seat: string; text: string; carriedOver?: boolean; clarification?: { originalText: string; selectedReading?: string } }[];
+  owedReplies?: { id: string; span: string }[];
   mustAdvance: boolean;
 };
 
@@ -3303,6 +3304,22 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     },
   };
 }
+
+test("a structured partial answer leaves the original clause owed", async (t) => {
+  const question = "¿Qué abre el pestillo y quién lo puso?";
+  const unresolved = "El pestillo no indica quién lo colocó.";
+  const table = hostedBeats(t, ({ inputs }) => ({ intents: inputs[0].text === question ? [{
+    id: "ask", kind: "scene_question", actor: "hero_1", span: question,
+    questionOutcome: { status: "partially_answered", confirmed: "El pestillo abre la reja.", unresolved },
+  }] : [] }), 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  assert.ok(table.state().narration.some(({ text }) => text.includes(unresolved)));
+  table.submit(ana, "Sigo escuchando.", "next");
+  await table.until(({ turn }) => turn === 3);
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [question]);
+});
 
 test("a future-turn message left over from a rewind does not enter the exploration inbox", (t) => {
   const table = hostedBeats(t, () => ({ intents: [] }), 1);

@@ -1557,10 +1557,14 @@ export class MultiplayerGame {
     const paid = (execution.plan.replyAnswers ?? []).flatMap(({ answer: _answer, ...source }) =>
       answered.has(source.id) ? [{ ...source, status: "answered_by" as const }] : []);
     const results = new Map(execution.results.map((result) => [result.intentId, result]));
+    const partialAnswers = new Set(execution.plan.intents.filter(({ questionOutcome }) =>
+      questionOutcome?.status === "partially_answered").map(({ id }) => id));
     const current = (execution.plan.messageReplies ?? []).map<MessageReply>((reply) => {
       if (reply.status !== "intent") return reply;
       const linked = reply.intentIds?.map((id) => results.get(id));
-      if (linked?.some((result) => result?.unansweredQuery)) return { ...reply, status: "held" };
+      if (linked?.some((result) => result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)))) {
+        return { ...reply, status: "held" };
+      }
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
         return { ...reply, status: "rejected" };
       }
