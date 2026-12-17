@@ -123,6 +123,17 @@ export function routeBlocker(world: SceneWorld, sessionId: string, route: Route)
   }
 }
 
+/** The authored handoff after a scene's resolution is committed, without moving any heroes. */
+export function sceneResolutionRoute(state: Projection, sessionId: string) {
+  const world = state.sceneWorld;
+  const sceneId = state.sessions.get(sessionId)?.sceneId;
+  if (!world || !sceneId) return;
+  const resolutionRouteId = world.scenes.get(sceneId)?.definition.resolutionRouteId;
+  if (!resolutionRouteId) return;
+  return reachableExits(world, world.visits.get(sessionId) ?? [], sceneId)
+    .find((route) => route.id === resolutionRouteId && !routeBlocker(world, sessionId, route));
+}
+
 export function dealStruck(npc: NpcState | undefined, sessionId: string, offerId: string, heard = (_seq: number) => true) {
   return npc?.utterances.some((entry) =>
     entry.sessionId === sessionId && entry.response?.kind === "deal" && entry.response.offerId === offerId && heard(entry.seq)) ?? false;
@@ -317,7 +328,8 @@ export function resolveNpcDialogue(
   if (response.kind === "known") {
     const answer = npc.answers?.find(({ id }) => id === response.answerId);
     if (!answer) throw new Error(`NPC ${npcId} has no answer ${response.answerId}`);
-    return { gist: answer.line, disclosures: [] };
+    const after = answer.afterFeature;
+    return { gist: after && scene.features.get(after.featureId)?.state === after.state ? after.line : answer.line, disclosures: [] };
   }
   if (response.kind === "deal" || response.kind === "offer" || response.kind === "acknowledge") {
     const offer = npc.offers.find(({ id }) => id === response.offerId);

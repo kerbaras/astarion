@@ -730,6 +730,51 @@ test("the Queen answers the state of the portal without repeating a generic refu
   assert.match(rendered, /^Reina Druida:/u);
 });
 
+test("stabilizing the seal opens a finale handoff and changes the Queen's answers", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  const questions: TurnPlanIntent[] = [
+    { id: "next", kind: "talk", actor: "bea", span: "Reina, ¿qué falta hacer ahora que el portal está estable?",
+      npcId: "queen", dialogueKind: "known", answerId: "sostener_las_runas" },
+    { id: "safe", kind: "talk", actor: "cai", span: "¿La brecha todavía es peligrosa?",
+      npcId: "queen", dialogueKind: "known", answerId: "estado_de_la_brecha" },
+  ];
+  const { outcome: unsolved } = play(store, ctx, 1, questions);
+  assert.match(renderSceneOutcome(unsolved), /Busquen la runa/i);
+  assert.doesNotMatch(renderSceneOutcome(unsolved), /Siguen hacia El Portal del Sur/i);
+  const readSeal = store.record({ type: "resolve_stakes_check", playerId: "ana", checkId: "leer_sello", manual: true }, ctx);
+  assert.ok(readSeal.type === "roll_requested");
+  store.record({ type: "answer_roll", rollId: readSeal.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(store.project(), readSeal.payload.rollId), ctx);
+  const { outcome: solved } = play(store, ctx, 2, [
+    { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
+      featureId: "sello_de_raices", transitionId: "invertir_sello" },
+  ]);
+  const { outcome: answered } = play(store, ctx, 3, questions);
+  assert.match(renderSceneOutcome(answered), /no queda nada que reparar/i);
+  assert.match(renderSceneOutcome(answered), /la brecha ya no empuja/i);
+  assert.doesNotMatch(renderSceneOutcome(answered), /Busquen la runa|no por mucho/i);
+  assert.match(renderSceneOutcome(solved), /Siguen hacia El Portal del Sur/i);
+  assert.deepEqual(checkNarration(solved, { ...goodDraft(solved), invitation: solved.invitation?.question }), []);
+  assert.match(checkNarration(solved, { ...goodDraft(solved), invitation: "¿Qué hacen?" }).join(), /Nombrá El Portal del Sur/);
+  for (const turn of [1, 2, 3, 4]) {
+    const event = store.record({
+      type: "complete_exploration_turn", sceneId: topology.entrySceneId, turn,
+      seatIds: ["ana", "bea", "cai"], actedIds: ["bea", "cai"], passedIds: [],
+    }, ctx);
+    assert.ok(event.type === "exploration_turn_completed");
+    assert.equal(event.payload.pressureMoveId, undefined);
+  }
+  const departure = ["ana", "bea", "cai"].map((actor): TurnPlanIntent => ({
+    id: actor, kind: "travel", actor, span: "Cruzo el Portal del Sur", routeId: "escapar_por_umbral",
+  }));
+  const { outcome: ending } = play(store, ctx, 5, departure);
+  assert.equal(ending.invitation, null);
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "portal_del_sur");
+});
+
 test("the Queen reacts when negotiation turns to combat and when she agrees to a ceasefire", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
