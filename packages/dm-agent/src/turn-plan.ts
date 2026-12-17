@@ -1802,6 +1802,7 @@ function advanceProjectedFeatures(
   positions: Map<string, Set<Zone>>,
   reachAssists: Map<string, Set<string>>,
   inCombat: boolean,
+  engagements: ReadonlyMap<string, string> | undefined,
 ) {
   const canReach = (actorId: string, feature: NonNullable<ReturnType<typeof scene.features.get>>) =>
     feature.zone === undefined || hiddenFeature(feature)
@@ -1812,6 +1813,7 @@ function advanceProjectedFeatures(
     const current = positions.get(intent.actor);
     if (!current) return;
     const action = intent.moveAction ?? "step";
+    if (action === "disengage" && !inCombat) return;
     const approachedFeature = !inCombat && intent.targetId && action === "step"
       ? scene.features.get(intent.targetId)
       : undefined;
@@ -1824,22 +1826,30 @@ function advanceProjectedFeatures(
         ? "cuerpo_a_cuerpo"
         : intent.zone;
     if (!explicitZone && !anchorZones && action !== "disengage") return;
+    const sharedFoe = inCombat && action === "step" && !intent.zone && intent.targetId !== undefined
+      && engagements !== undefined && [...engagements].some(([from, to]) => {
+        const foe = from === intent.actor ? to : to === intent.actor ? from : undefined;
+        return foe !== undefined && (engagements.get(foe) === intent.targetId || engagements.get(intent.targetId!) === foe);
+      });
     const next = new Set<Zone>();
     for (const zone of current) {
       if (intent.fallbackFor) next.add(zone);
       if (explicitZone) {
         const diff = ZONE_ORDER[explicitZone] - ZONE_ORDER[zone];
-        next.add(approachedFeature
+        const stepped = approachedFeature
           ? ZONES[ZONE_ORDER[zone] + Math.sign(diff)]
-          : Math.abs(diff) <= 1 ? explicitZone : zone);
+          : Math.abs(diff) <= 1 ? explicitZone : zone;
+        next.add(action === "disengage" && ZONE_ORDER[stepped] < ZONE_ORDER[zone] ? zone : stepped);
       } else if (anchorZones) {
         for (const anchor of anchorZones) {
-          next.add(ZONES[ZONE_ORDER[zone] + Math.sign(ZONE_ORDER[anchor] - ZONE_ORDER[zone])]);
+          const diff = ZONE_ORDER[anchor] - ZONE_ORDER[zone];
+          const stepped = sharedFoe && Math.abs(diff) <= 1
+            ? zone
+            : ZONES[ZONE_ORDER[zone] + Math.sign(diff)];
+          next.add(action === "disengage" && ZONE_ORDER[stepped] < ZONE_ORDER[zone] ? zone : stepped);
         }
-      } else if (action === "disengage" && inCombat) {
-        next.add(ZONES[Math.min(ZONE_ORDER[zone] + 1, ZONE_ORDER.lejos)]);
       } else {
-        next.add(zone);
+        next.add(ZONES[Math.min(ZONE_ORDER[zone] + 1, ZONE_ORDER.lejos)]);
       }
     }
     positions.set(intent.actor, next);
@@ -1924,6 +1934,7 @@ function critiqueTurnPlan(
   const sheets = projectCharacterSheets(state);
   const partyIds = [...sheets.keys()];
   const inCombat = Boolean(state.sessions.get(sessionId)?.combat);
+  const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
   const sceneChecks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
   const featureStates = new Map(
     [...scene.features.entries()].map(([id, feature]) => [id, new Set([feature.state])]),
@@ -1972,7 +1983,7 @@ function critiqueTurnPlan(
             }
           }
           if (failed || !resolved.length) {
-            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat);
+            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat, engagements);
             continue;
           }
           candidates = resolved;
@@ -1983,7 +1994,7 @@ function critiqueTurnPlan(
             && recipients.every((id) => entry.recipients.includes(id)));
           if (!priorHandoff && candidates.some(({ state: candidateState, line }) =>
             authoredHandoff(candidateState, sessionId, scene.id, line, intent.span))) {
-            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat);
+            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat, engagements);
             continue;
           }
         }
@@ -2007,7 +2018,7 @@ function critiqueTurnPlan(
         }
       }
     }
-    advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat);
+    advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat, engagements);
   }
   return undefined;
 }
