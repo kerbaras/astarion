@@ -94,7 +94,7 @@ export function HostedPauseBanner({ state }: { state: HostedTurn }) {
     ? "El anfitrión puede reintentar solo la narración desde el estado guardado, sin repetir acciones ni tiradas."
     : "El anfitrión puede reintentar el turno desde el estado guardado, sin repetir acciones.";
   return (
-    <section className={`pause-banner${narration ? " narration" : ""}`} role="status" aria-live="polite">
+    <section className={`pause-banner${narration ? " narration" : ""}`} role="status" aria-live="polite" tabIndex={0}>
       <span className="eyebrow">{narration ? "Pausa del narrador · Asiento conectado" : "Mesa en pausa · Asiento conectado"}</span>
       <strong>{narration ? "Tu asiento y tus acciones están a salvo" : "Tu asiento sigue activo"}</strong>
       <p>
