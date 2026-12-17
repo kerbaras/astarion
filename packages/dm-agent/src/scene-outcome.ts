@@ -1845,8 +1845,9 @@ export function buildSceneOutcome(params: {
       }
     }
   }
-  const rewards = execution.committedSeqs.filter((seq) => bySeq.get(seq)?.type === "quest_set");
-  for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? [], ...rewards]) {
+  const followUps = execution.committedSeqs.filter((seq) =>
+    bySeq.get(seq)?.type === "quest_set" || bySeq.get(seq)?.type === "location_scene_changed");
+  for (const seq of [...execution.combatSeqs ?? [], ...execution.directorSeqs ?? [], ...followUps]) {
     const event = bySeq.get(seq);
     if (event && !told.has(seq)) beats.push(...tell(event, state, sessionId, privatePayoffs, events));
     told.add(seq);
