@@ -22,7 +22,7 @@ import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, narra
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
-import { authoredHandoff, declarationContains, departureLast, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -40,6 +40,7 @@ export type PlanExecutionResult = {
   heldDeclarations?: HeldDeclaration[];
   /** Brain-proposed off-screen scene switches the engine refused, with its reason. */
   sceneChangeRejections?: SceneChangeRejection[];
+  entityMoveRejections?: { entityId: string; reason: string }[];
   /** Table rolls, reveals, inventions, effect ends or time the engine refused, with its reason. */
   tableRejections?: TableActionRejection[];
 };
@@ -182,7 +183,8 @@ function reject(
   const target = targetId && resolveCombatant(state, sessionId, targetId);
   const combat = state.sessions.get(sessionId)?.combat;
   const canApproach = combat?.actor === intent.actor && !state.sceneWorld?.actions.get(sessionId)?.moved;
-  const alternatives = combat && code === "out_of_range" && target
+  const alternatives = intent.navigation && code === "route_unavailable" ? []
+    : combat && code === "out_of_range" && target
     ? (canApproach ? [`Acercarse a ${tableKnowledge(state, sessionId).npcNameForText(target.sheet.id, target.sheet.name)}`] : [])
     : legalAlternatives(state, sessionId, intent.actor);
   const rejection: IntentRejection = {
@@ -222,7 +224,7 @@ function summarizeRuleOutcome(event: CanonEvent, state?: Projection): string {
     return `Transición aplicada en ${event.payload.featureId} (${event.payload.transitionId}).`;
   }
   if (event.type === "scene_entered") return `El grupo llegó a la escena ${event.payload.sceneId}.`;
-  if (event.type === "scene_traveled") return `El grupo viajó por ${event.payload.routeId}.`;
+  if (event.type === "scene_traveled") return event.payload.navigation ? "El grupo viajó." : `El grupo viajó por ${event.payload.routeId}.`;
   if (event.type === "local_moved") return `${event.payload.actorId} se movió dentro de la escena.`;
   if (event.type === "check_help_declared") return `${event.actor} ayudó a ${event.payload.playerId}.`;
   if (event.type !== "rule_resolved") return `Evento ${event.type} registrado.`;
@@ -529,6 +531,7 @@ export function executeTurnPlan(
   const resultsById = new Map<string, IntentResult>(results.map((r) => [r.intentId, r]));
   const committedSeqs: number[] = [];
   const sceneChangeRejections: SceneChangeRejection[] = [];
+  const entityMoveRejections: NonNullable<PlanExecutionResult["entityMoveRejections"]> = [];
   const tableRejections: TableActionRejection[] = [];
 
   if (plan.clarification && plan.intents.length === 0) {
@@ -686,6 +689,14 @@ export function executeTurnPlan(
       sceneChangeRejections.push({ locationId, sceneId, reason: error.message });
     }
   }
+  for (const [index, move] of (plan.entityMoves ?? []).entries()) {
+    try {
+      recordIdempotent({ type: "move_entity", ...move }, `entity-move:${index}`, "commit");
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      entityMoveRejections.push({ entityId: move.entityId, reason: error.message });
+    }
+  }
 
   const tableAction = (action: keyof TableActions, command: Command, key: string) => {
     try {
@@ -729,6 +740,17 @@ export function executeTurnPlan(
       const rejected = reject(intent, "invalid_actor", "Ese jugador no envió una acción en este turno.", state, context.sessionId);
       results.push(rejected);
       resultsById.set(intent.id, rejected);
+      continue;
+    }
+
+    const receipt = intent.kind === "travel" && intent.navigation ? recordIdempotent.previous(intent.id, "travel") : undefined;
+    if (receipt?.type === "scene_traveled") {
+      const events = recordTravel({
+        type: "travel", ...receipt.payload, routeId: intent.routeId!, navigation: intent.navigation, cause: { sourceId: intent.actor },
+      }, "travel", read, (command, key) => recordIdempotent(command, intent.id, key));
+      const result = traveledIntent(intent, events);
+      results.push(result);
+      resultsById.set(intent.id, result);
       continue;
     }
 
@@ -1001,7 +1023,8 @@ export function executeTurnPlan(
     results.push({ ...reject(intent, "invalid_timing", obstacle, state, context.sessionId, obstacle), heldIntent: intent });
   }
   return { plan, results, committedSeqs, combatSeqs, heldDeclarations,
-    ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(tableRejections.length && { tableRejections }) };
+    ...(sceneChangeRejections.length && { sceneChangeRejections }), ...(entityMoveRejections.length && { entityMoveRejections }),
+    ...(tableRejections.length && { tableRejections }) };
 }
 
 /** Scene switches the engine committed on its own right after the event at `seq`, through kit triggers. */
@@ -1066,6 +1089,9 @@ function partyDeparture(
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
   }
   if (joined) {
+    if (intent.navigation && !openTravelRoute(before, sessionId, intent)) {
+      return reject(intent, "route_unavailable", "Ese camino no está disponible.", state, sessionId);
+    }
     return {
       intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
       eventSeqs: [...departed.eventSeqs], spentAction: false,
@@ -1439,8 +1465,11 @@ function adjudicateIntent(
         }
         const candidates = scene.reachableExits.filter((exit) =>
           intent.routeId ? exit.id === intent.routeId : exit.to === intent.destinationId);
-        const route = candidates.find((exit) => !routeNeed(state, sessionId, exit));
+        const route = candidates.find((exit) => !routeNeed(state, sessionId, exit) && navigationAllowsTravel(state, sessionId, exit, intent));
         if (!route) {
+          if (intent.navigation) {
+            return { result: reject(intent, "route_unavailable", "Ese camino no está disponible.", state, sessionId) };
+          }
           const candidate = candidates[0];
           const need = candidate && routeNeed(state, sessionId, candidate);
           const feature = candidate?.method === "stealth" && scene.features.get(candidate.featureId);
@@ -1462,18 +1491,9 @@ function adjudicateIntent(
           routeId: route.id,
           actorIds: actorIds.length > 0 ? actorIds : [intent.actor],
           cause: { sourceId: intent.actor },
+          ...(intent.navigation && { navigation: intent.navigation }),
         }, "travel", read, (command, key) => recordIdempotent(command, intent.id, key));
-        return {
-          result: {
-            intentId: intent.id,
-            kind: intent.kind,
-            actor: intent.actor,
-            status: "applied",
-            eventSeqs: travelEvents.map(({ seq }) => seq),
-            summary: summarizeRuleOutcome(travelEvents[0]),
-            spentAction: false,
-          },
-        };
+        return { result: traveledIntent(intent, travelEvents) };
       }
 
       case "search_body": {
@@ -2192,6 +2212,13 @@ function adjudicateIntent(
 }
 
 type Adjudication = ReturnType<typeof adjudicateIntent>;
+
+function traveledIntent(intent: TurnPlanIntent, events: CanonEvent[]): IntentResult {
+  return {
+    intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+    eventSeqs: events.map(({ seq }) => seq), summary: summarizeRuleOutcome(events[0]), spentAction: false,
+  };
+}
 
 /**
  * The Huir that took the last hero out ends the fight, and the heroes who escaped, carried allies included, arrive

@@ -22,7 +22,7 @@ const GAME_MASTER_ADDENDUM = `## Game Master
 Sos el Game Master: orquestás la mesa. Leés la charla, decidís si un momento está listo para avanzar o si conviene dejarla correr, y delegás solo cuando lo necesitás. Cada consulta demora a la mesa: la mayoría de los momentos no necesitan ninguna.
 - Storyteller: su brief y cueSheet ya están acá; consult_storyteller solo ante un giro brusco del grupo.
 - Rulekeeper: rules_lookup o rules_ruling solo ante una regla dudosa o una acción cuya Prueba no es obvia. Tus intents igual pasan por él al confirmar el plan.
-- Cartographer: map_* antes de un viaje o cuando hay alertas de entidades.
+- Cartographer: navigate para proponer un viaje; map_* para consultar el mapa o cuando hay alertas de entidades.
 - narratorCue (en submit_turn_plan, opcional) es tu nota pública al narrador: focus, qué tiene que aterrizar y con qué de lo que dijo cada jugador conecta; spotlight, ids de asientos a nombrar; pacing linger o brisk; ambience, hasta tres detalles ambientales para que suelte si la charla sigue sin vos. Nada de secretos, notas del DM, resultados ocultos, pistas ni opciones.`;
 
 const NARRATOR_CUE_ADDENDUM = `## Nota del Game Master (gameMasterCue)
