@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hostedSeatStore } from "../src/sources/hosted-seat";
+import { HostedError } from "../src/sources/hosted";
+import { hostedSeatStore, resolveHostedInvite } from "../src/sources/hosted-seat";
 
 function storage() {
   const values = new Map<string, string>();
@@ -19,13 +20,30 @@ describe("hosted seat storage", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("remembers an unclaimed invite and then the authenticated seat, scoped to one game", () => {
+  it("remembers a validated unclaimed invite and then the authenticated seat, scoped to one game", () => {
     hostedSeatStore("first").write({ invite: "seat-link" });
     expect(hostedSeatStore("first").read()).toEqual({ invite: "seat-link" });
     hostedSeatStore("first").write(seat);
     vi.stubGlobal("sessionStorage", storage());
     expect(hostedSeatStore("first").read()).toEqual(seat);
     expect(hostedSeatStore("second").read()).toBeNull();
+  });
+
+  it.each([new HostedError(401, "Invalid link"), new HostedError(409, "Seat taken", "seat_taken")])(
+    "keeps and returns the saved seat when the server rejects the URL invite (%s)", async (error) => {
+      const store = hostedSeatStore("first");
+      store.write(seat);
+      const invitedSeat = vi.fn().mockRejectedValue(error);
+      await expect(resolveHostedInvite({ invitedSeat }, "rejected-link", store.read())).resolves.toEqual(seat);
+      expect(invitedSeat).toHaveBeenCalledWith("rejected-link", undefined);
+      expect(store.read()).toEqual(seat);
+    },
+  );
+
+  it("does not restore a saved seat when the table password is rejected", async () => {
+    const error = new HostedError(401, "Wrong password", "invalid_password");
+    const invitedSeat = vi.fn().mockRejectedValue(error);
+    await expect(resolveHostedInvite({ invitedSeat }, "seat-link", seat)).rejects.toBe(error);
   });
 
   it("replaces the saved seat on a new invite and clears only a matching rejected credential", () => {

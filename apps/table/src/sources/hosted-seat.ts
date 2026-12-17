@@ -1,6 +1,26 @@
-import type { HostedSeat } from "./hosted";
+import { HostedError } from "./hosted";
+import type { HostedApi, HostedSeat } from "./hosted";
 
 type Credential = HostedSeat | { invite: string };
+
+export function rejectedHostedInvite(cause: unknown, checking: boolean) {
+  return cause instanceof HostedError && (cause.code === "seat_taken"
+    || (cause.status === 401 && cause.code !== "invalid_password") || (checking && cause.status === 400));
+}
+
+export async function resolveHostedInvite(
+  client: Pick<HostedApi, "invitedSeat">,
+  code: string,
+  saved: Credential | null,
+  character?: Parameters<HostedApi["invitedSeat"]>[1],
+) {
+  try {
+    return await client.invitedSeat(code, character);
+  } catch (cause) {
+    if (saved && "token" in saved && rejectedHostedInvite(cause, !character)) return saved;
+    throw cause;
+  }
+}
 
 export function hostedSeatStore(gameId: string) {
   const key = `/games/${gameId}`;

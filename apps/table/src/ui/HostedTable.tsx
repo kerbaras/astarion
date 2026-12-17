@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { HostedApi, HostedError, HostedSource } from "../sources/hosted";
+import { HostedApi, HostedSource } from "../sources/hosted";
 import type { HostedSeat } from "../sources/hosted";
-import { hostedSeatStore } from "../sources/hosted-seat";
+import { hostedSeatStore, rejectedHostedInvite, resolveHostedInvite } from "../sources/hosted-seat";
 import { Table } from "./Table";
 
 type Job = Parameters<HostedApi["join"]>[1];
@@ -29,9 +29,6 @@ export function HostedTable({ gameId }: { gameId: string }) {
       const code = fragment.get("recovery");
       const seat = fragment.get("seat");
       setInvite(code ? null : seat);
-      if (!code && seat !== null) {
-        hostedSeatStore(gameId).write({ invite: seat });
-      }
       if (code || seat !== null) history.replaceState(history.state, "", location.pathname + location.search);
       navigation.current += 1;
       setRecovery(code);
@@ -63,7 +60,9 @@ export function HostedTable({ gameId }: { gameId: string }) {
     setError("");
     try {
       if (api) {
-        const seat = await (invite !== null ? api.invitedSeat(invite, { name: name.trim(), job }) : api.join(name.trim(), job));
+        const seat = await (invite !== null
+          ? resolveHostedInvite(api, invite, saved, { name: name.trim(), job })
+          : api.join(name.trim(), job));
         if (!seat) throw new Error("No se pudo abrir este asiento.");
         if (revision === navigation.current) sit(api, seat);
       } else {
@@ -74,10 +73,11 @@ export function HostedTable({ gameId }: { gameId: string }) {
           sit(client, seat);
           setRecovery(null);
         } else if (code !== null) {
-          const seat = await client.invitedSeat(code);
+          const seat = await resolveHostedInvite(client, code, saved);
           if (revision !== navigation.current) return;
           if (seat) sit(client, seat);
           else {
+            if (!saved || "invite" in saved) store.write({ invite: code });
             setInvite(code);
             setApi(client);
           }
@@ -94,9 +94,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
       }
     } catch (cause) {
       if (revision === navigation.current) {
-        if (code !== null && !recovery && cause instanceof HostedError
-          && (cause.code === "seat_taken" || (cause.status === 401 && cause.code !== "invalid_password")
-            || (!api && cause.status === 400))) {
+        if (code !== null && !recovery && rejectedHostedInvite(cause, !api)) {
           store.clear({ invite: code });
           setInvite(null);
           setApi(null);
