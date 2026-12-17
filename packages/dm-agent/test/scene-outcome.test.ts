@@ -1153,6 +1153,22 @@ test("a refusal-only turn offers no scene callbacks, but a later substantive tur
   assert.ok(mixed.callbacks.some(({ ref }) => ref === `callback:${first.beats[0].ref}`));
 });
 
+test("a sealed NPC offer publishes its separate price without relying on the draft", async (t) => {
+  const campaign = kit();
+  const npc = campaign.kit.npcs.find(({ id }) => id === "guard")!;
+  npc.offers[0].cost = "Esperar 2 rondas";
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "offer", kind: "talk", actor: "ana", span: "¿Qué ofrecés?", npcId: "guard", dialogueKind: "offer", offerId: "proof" },
+  ]);
+  const offer = outcome.beats.find(({ price }) => price === "Esperar 2 rondas");
+  assert.ok(offer?.quote);
+  const result = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.equal(result.fallback, false);
+  assert.ok(result.text.includes(`«${offer.quote}»`));
+  assert.match(result.text, /Esperar 2 rondas/u);
+});
+
 test("callbacks cannot reopen a sealed deal or change its agreed price", async (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "guard")!.offers[0].cost = "Esperar 2 rondas";

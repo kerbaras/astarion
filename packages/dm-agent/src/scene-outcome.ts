@@ -2263,6 +2263,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - unansweredBy: contá que ese PNJ admite que no sabe la respuesta; no presentes un silencio inexplicable. Aprovechá las palabras del jugador en el contexto para hacer comprensible qué dato se desconoce, sin citar toda la pregunta ni inventar una respuesta. occupiedActors: si el fact nombra la acción pendiente, contá qué quedó pendiente y por qué. No menciones el presupuesto de acciones.
 - introduces: no uses el nombre del PNJ antes del segmento de su presentación, ni en el lead de ese segmento.
 - playerCallout: presentá en el lead quién le grita a quién; el servidor inserta las palabras del jugador entre comillas.
+- Si una réplica trae price, no copies el precio en el lead: el anfitrión lo añade después de la cita.
 - visibleCombatDetails: usá los rasgos que ya se ven para variar cómo nombrás al adversario (por ejemplo sus alas, peso o cola si aparecen en los detalles). Mostrá el resultado del ataque o distracción en lo que hace el blanco; no narres una frase de resumen como «la maniobra lo distrae». Los detalles anteriores no son acciones nuevas: no vuelvas a contar el rugido u otro efecto pasado.
 - visibleCombatDescriptors: son maneras alternativas de referirte al mismo adversario, no nombres propios. Alterná con pronombres o una parte visible de su cuerpo.
 - combatEquipment: evidencia pública de quién empleó qué contra quién. Mostrá el arma, efecto visible de la técnica o consumible cuando ayude; nunca conviertas el nombre de una técnica en el anuncio de una regla. Con weaponUse:"melee" el atacante conserva el arma en la mano: podés mostrar una estocada o un tajo, no describir que la lanza o arroja.
@@ -2333,6 +2334,7 @@ const assemble = ({ ambience, segments, callback, invitation }: NarrationDraft, 
     const beat = outcome.beats[i];
     if (part.lead) prose.push(/[:;]$/u.test(part.lead) ? part.lead : sentence(part.lead));
     prose.push(`«${beat.quote}»`);
+    if (beat.price) prose.push(`A cambio: ${sentence(beat.price)}`);
   }
   if (callback) prose.push(sentence(callback.text));
   if (invitation) prose.push(sentence(invitation));
