@@ -120,6 +120,20 @@ test("a kit trigger switches the town to its win scene in the commit that satisf
   assert.equal(switched().length, 1, "a trigger fires once");
 });
 
+test("a quest_flag condition without a flag holds once the quest is set to any value", (t) => {
+  const input = kit();
+  input.kit.topologies[0].sceneTriggers![0].when = [
+    { type: "quest_flag", questId: "job_reward_temple" },
+    { type: "quest_flag", questId: "warden_mood", flag: "calm" },
+  ];
+  const { record, switched } = table(t, input);
+  record({ type: "set_quest", questId: "warden_mood", flag: "angry" });
+  record({ type: "set_quest", questId: "job_reward_temple", flag: { presenter: "ana", amount: 50 } });
+  assert.equal(switched().length, 0, "a condition with a flag still needs that exact value");
+  record({ type: "set_quest", questId: "warden_mood", flag: "calm" });
+  assert.equal(switched().length, 1);
+});
+
 test("travel arrives at whatever is happening at the destination location now", (t) => {
   const { log, travel, cleanse, note } = table(t);
   travel("to_temple");
