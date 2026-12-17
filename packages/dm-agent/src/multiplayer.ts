@@ -174,6 +174,7 @@ export class MultiplayerGame {
   #pauseKind?: PauseCause;
   #work?: Promise<void>;
   #contextSyncWork?: Promise<void>;
+  #savedContextState?: unknown;
   readonly #contextSystem: DmContextSystem;
   #closing = false;
   #released = false;
@@ -242,10 +243,11 @@ export class MultiplayerGame {
       this.#recovery = new Map(saved?.recovery);
       this.#revisions = new Map(saved?.revisions);
       this.#actions = saved?.actions ?? [];
+      this.#savedContextState = saved?.contextState ?? saved?.sceneCompaction;
       this.#contextSystem = resolveContextSystem(host.contextSystem, {
         sessionId: this.id,
         model: this.#model,
-        savedState: saved?.contextState ?? saved?.sceneCompaction,
+        savedState: this.#savedContextState,
       });
       if (saved?.actions === undefined && this.#pending.size) {
         const afterRoll = this.#phase === "resolving" || this.#phase === "retryable"
@@ -343,7 +345,7 @@ export class MultiplayerGame {
 
   /** Persists the checkpoint, committing any `canon` writes in the same transaction. */
   #save(receipt?: HostedCommandReceipt, canon?: (record: CanonRecord) => void) {
-    const contextState = this.#contextSystem.exportState?.();
+    const contextState = this.#contextSystem.exportState ? this.#contextSystem.exportState() : this.#savedContextState;
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
       entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
@@ -1447,6 +1449,7 @@ export class MultiplayerGame {
       };
     };
     const saveState = (nextState: unknown) => {
+      this.#savedContextState = nextState;
       const path = this.#contextSystem.id === "default" ? "$.sceneCompaction" : "$.contextState";
       this.#db.prepare(`UPDATE hosted_game SET checkpoint = json_set(checkpoint, '${path}', json(?)) WHERE id = 1`)
         .run(JSON.stringify(nextState));

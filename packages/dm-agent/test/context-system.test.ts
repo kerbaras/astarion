@@ -510,3 +510,73 @@ test("MultiplayerGame isolates onTurnEnd throws and async rejections without cra
   assert.equal(failures[0].reason, "vector store offline");
   assert.equal(failures[1].reason, "sync boom");
 });
+
+test("MultiplayerGame preserves saveState across subsequent #save checkpoints when exportState is omitted", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-mp-save-only-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  const campaign = loadDemoKitCampaign();
+  const seenSavedStates: unknown[] = [];
+
+  const factory: DmContextSystemFactory = ({ savedState }) => {
+    seenSavedStates.push(savedState);
+    return {
+      id: "save-state-only",
+      buildBrainContext: () => ({}),
+      buildNarratorContext: () => ({}),
+      onTurnEnd({ transcript, saveState }) {
+        saveState?.({ count: transcript.players.length });
+      },
+    };
+  };
+
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const { inputs } = JSON.parse((messages[0] as { role: "user"; text: string }).text) as {
+        inputs: { seat: string; text: string }[];
+      };
+      return {
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            declarations: inputs.map(({ seat, text }) => ({ actor: seat, kind: "observe", span: text })),
+            intents: inputs.map(({ seat, text }, i) => ({ id: `o${i}`, kind: "observe", actor: seat, span: text })),
+          },
+        }],
+      };
+    },
+    narrator: {
+      async generate(_system, messages) {
+        const outcome = JSON.parse((messages[0] as { role: "user"; text: string }).text) as SceneOutcome;
+        return { text: JSON.stringify(goodDraft(outcome)) };
+      },
+    },
+  };
+
+  let game = new MultiplayerGame(model, "ctx-save-only", path, () => {}, {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 43, kitCampaign: campaign,
+  }, { contextSystem: factory });
+  t.after(async () => { await game.close(); });
+
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+
+  game.submit(ana.token, 1, "Miro el umbral.");
+  game.submit(bea.token, 1, "Escucho el agua.");
+  for (let i = 0; i < 200 && game.state(0, 0, 0, null).turn === 1; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(game.state(0, 0, 0, null).turn, 2);
+
+  // Trigger a checkpoint rewrite (#save) via a partial turn submission before closing.
+  game.submit(ana.token, 2, "Reviso las marcas.");
+  await game.close();
+
+  game = new MultiplayerGame(model, "ctx-save-only", path, () => {}, undefined, { contextSystem: factory });
+  await game.close();
+
+  assert.equal(seenSavedStates.length, 2);
+  assert.equal(seenSavedStates[0], undefined);
+  assert.deepEqual(seenSavedStates[1], { count: 2 });
+});
