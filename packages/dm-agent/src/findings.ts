@@ -50,5 +50,5 @@ export function committedFindings(state: Projection, events: readonly CanonEvent
 export function publicFinding(fact: string | undefined, knowledge: ReturnType<typeof tableKnowledge>) {
   if (!fact) return undefined;
   const safe = knowledge.authoredText(fact);
-  return knowledge.isPublicTranscriptText(safe) ? safe : undefined;
+  return knowledge.isPublicFactText(safe) ? safe : undefined;
 }

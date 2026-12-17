@@ -114,13 +114,13 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const scenePattern = tableTermPattern(withheldSceneNames);
   const privateClueFacts = [...world?.clues.values() ?? []].filter(({ definition }) => !publicClues.has(definition.id))
     .map(({ definition }) => definition.fact);
-  const isPublicTranscriptText = (text: string) => {
+  const isPublicFactText = (text: string) => {
     if (authoredTerms.length) {
       for (const [term] of text.matchAll(attributedPattern)) {
         if (replacementFor(term, true) !== undefined) return false;
       }
     }
-    return !mentionsPrivateNpcTerm(text) && !privateClueFacts.some((term) => mentionsTableTerm(text, term));
+    return !privateClueFacts.some((term) => mentionsTableTerm(text, term));
   };
   return {
     knowsName: (id: string) => known.has(id),
@@ -143,7 +143,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     hiddenTerms: [...hiddenTerms],
     privateNpcTerms,
     publicNpcText,
-    isPublicTranscriptText,
+    isPublicFactText,
+    isPublicTranscriptText: (text: string) => isPublicFactText(text) && !mentionsPrivateNpcTerm(text),
     publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))
       ? "examinar el lugar" : authoredText(label),
     authoredText,

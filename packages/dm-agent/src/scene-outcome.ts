@@ -1416,7 +1416,8 @@ function creditsUnmovedHero(text: string, name: string): boolean {
 }
 
 /** Outcome check: coverage, order, supported numbers, dialogue only from canon, offered motifs/callbacks, visibility. */
-export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: readonly string[] = [], hidden: readonly string[] = []): string[] {
+export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: readonly string[] = [], hidden: readonly string[] = [],
+  privateNpcTerms: readonly string[] = []): string[] {
   const parsed = narrationSchema.safeParse(raw);
   if (!parsed.success) return [`Formato inválido: ${parsed.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ")}`];
   const draft = parsed.data;
@@ -1524,22 +1525,37 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     }
   }
   const mentioned = new Set<string>();
-  if (withheld.length || hidden.length) {
-    const checkTerms = (text: string | undefined | null, fact = "") => {
+  let mentionsPrivateNpcTerm = false;
+  const privateNpcPatterns = privateNpcTerms.map((term) => tableTermPattern([term]));
+  if (withheld.length || hidden.length || privateNpcTerms.length) {
+    const checkTerms = (text: string | undefined | null, fact = "", requiredText?: string) => {
       if (!text) return;
-      const heroes = outcome.party.filter((name) => mentionsTableTerm(fact, name));
-      const allowed = new Set(heroes.map((name) => name.toLowerCase()));
-      for (const [term] of text.matchAll(tableTermPattern([...withheld, ...hidden, ...heroes]))) {
-        if (!allowed.has(term.toLowerCase())) mentioned.add(term.toLowerCase());
+      if (withheld.length || hidden.length) {
+        const heroes = outcome.party.filter((name) => mentionsTableTerm(fact, name));
+        const allowed = new Set(heroes.map((name) => name.toLowerCase()));
+        for (const [term] of text.matchAll(tableTermPattern([...withheld, ...hidden, ...heroes]))) {
+          if (!allowed.has(term.toLowerCase())) mentioned.add(term.toLowerCase());
+        }
+      }
+      if (!mentionsPrivateNpcTerm && privateNpcTerms.length) {
+        const required = requiredText && tableTermPattern([requiredText]).exec(text);
+        mentionsPrivateNpcTerm = privateNpcPatterns.some((pattern) =>
+          [...text.matchAll(pattern)].some(({ 0: term, index }) =>
+            !required || index < required.index || index + term.length > required.index + required[0].length));
       }
     };
     checkTerms(draft.ambience?.text);
-    for (const { ref, text } of draft.beats) checkTerms(text, outcome.beats.find((beat) => beat.ref === ref)?.fact);
+    for (const { ref, text } of draft.beats) {
+      const beat = outcome.beats.find((beat) => beat.ref === ref);
+      checkTerms(text, beat?.fact, beat?.requiredText);
+    }
     checkTerms(draft.callback?.text, callback ? callback.fact : undefined);
     checkTerms(draft.invitation, [outcome.invitation?.addressedTo, outcome.invitation?.question].filter(Boolean).join(" "));
   }
   for (const name of withheld) if (mentioned.has(name.toLowerCase())) problems.push(`Menciona a alguien que la mesa no conoce: ${name}`);
-  if (hidden.some((term) => mentioned.has(term.toLowerCase()))) problems.push("No menciones detalles que el grupo todavía no descubrió");
+  if (mentionsPrivateNpcTerm || hidden.some((term) => mentioned.has(term.toLowerCase()))) {
+    problems.push("No menciones detalles que el grupo todavía no descubrió");
+  }
   return problems;
 }
 
@@ -1596,6 +1612,7 @@ function mentionsChoice(text: string, choice: string): boolean {
 /** Tool-less JSON draft plus one repair against the same outcome, then the deterministic recap. Never reruns mechanics. */
 export async function narrateSceneOutcome(
   model: DmModel, outcome: SceneOutcome, withheld: readonly string[], hidden: readonly string[] = [], context?: NarrationContext,
+  privateNpcTerms: readonly string[] = [],
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messages: Message[] = [{ role: "user", text: JSON.stringify(outcome) }];
@@ -1604,7 +1621,7 @@ export async function narrateSceneOutcome(
     try {
       const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, []));
       const raw = draftFrom(reply);
-      const problems = checkNarration(outcome, raw, withheld, hidden);
+      const problems = checkNarration(outcome, raw, withheld, hidden, privateNpcTerms);
       if (!problems.length) {
         const draft = narrationSchema.parse(raw);
         const spoken = (choice: string) => Boolean(draft.invitation && mentionsChoice(draft.invitation, choice));
@@ -1616,7 +1633,7 @@ export async function narrateSceneOutcome(
         return { text: assemble({ ...draft, invitation }), motifIds, fallback: false };
       }
       const draftText = [reply.text, ...problems].join(" ");
-      const unsafe = [...withheld, ...hidden].some((term) => mentionsTableTerm(draftText, term))
+      const unsafe = [...withheld, ...hidden, ...privateNpcTerms].some((term) => mentionsTableTerm(draftText, term))
         || problems.includes("No menciones detalles que el grupo todavía no descubrió");
       if (!unsafe) messages.push({ role: "assistant", reply });
       const feedback = unsafe ? "No menciones nombres ni detalles que la mesa todavía no descubrió" : problems.join("; ");

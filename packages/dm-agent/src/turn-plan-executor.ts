@@ -1940,7 +1940,7 @@ export async function narrateTurnOutcome(
   const privatePayoffs: PrivatePayoff[] = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
   const disclosed = outcome.beats.flatMap(({ fact, frame, quote, disclosures }) => [fact, frame ?? "", quote ?? "", ...disclosures ?? []]);
-  const hidden = [...knowledge.privateNpcTerms, ...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
+  const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
     !disclosed.some((text) => mentionsTableTerm(text, name)))];
   if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
   const narration = params.plannerFallback && !defeated ? {
@@ -1948,7 +1948,7 @@ export async function narrateTurnOutcome(
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
-    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText));
+    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms);
   return { ...narration, text: [...queryParts.map(knowledge.visibleText), narration.text, followUp && knowledge.visibleText(followUp)]
     .filter(Boolean).join("\n\n"),
     ...(privatePayoffs.length && { privatePayoffs }) };

@@ -12,10 +12,12 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import type { DmModel, Message, Reply, Tool } from "../src/model.js";
 import { d20Canon } from "../src/d20.js";
+import { committedFindings, publicFinding } from "../src/findings.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { buildNarrationContext } from "../src/narration-context.js";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
+import { tableKnowledge } from "../src/table-knowledge.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
@@ -3851,6 +3853,43 @@ test("reading the South Marker says what its trail marks show, and the table can
   const finding = /Las marcas indican que el sendero baja hacia la Bóveda de Raíces/iu;
   assert.match(renderSceneOutcome(outcome), finding);
   assert.match(question(3, execution.results[0].eventSeqs[0]), finding);
+});
+
+test("an earned finding stays public even when its text overlaps private NPC motivations", async (t) => {
+  const campaign = kit();
+  const npc = campaign.kit.npcs[0];
+  npc.fear = "La sombra del puente";
+  npc.want = "Encontrar la llave azul";
+  const finding = "La sombra del puente indica dónde encontrar la llave azul.";
+  campaign.kit.topologies[0].scenes[0].features[0].transitions![0].finding = finding;
+  const { store, ctx } = setup(t, campaign);
+  const { execution, outcome } = play(store, ctx, 1, [firstTurn[0]]);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const knowledge = tableKnowledge(state, ctx.sessionId);
+  const [earned] = committedFindings(state, events, ctx.sessionId, state.seq);
+  assert.equal(publicFinding(earned?.fact, knowledge), finding);
+  assert.equal(publicFinding(undefined, knowledge), undefined);
+  assert.equal(publicFinding(SECRET, knowledge), undefined);
+  assert.equal(knowledge.isPublicTranscriptText(npc.fear), false);
+  assert.equal(knowledge.isPublicTranscriptText(npc.want), false);
+  assert.ok(renderSceneOutcome(outcome).includes(finding));
+
+  const good = goodDraft(outcome);
+  const bad = structuredClone(good);
+  const otherBeat = bad.beats.find(({ text }) => !text.includes(finding));
+  assert.ok(otherBeat);
+  otherBeat.text += ` ${npc.fear}.`;
+  const narrator = narratorReturning(bad, good);
+  const narration = await narrateTurnOutcome(narrator.model, { events, state, sessionId: ctx.sessionId, execution });
+  assert.equal(narrator.seen.length, 2);
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(finding));
+
+  const followUp = play(store, ctx, 2, [
+    { id: "question", kind: "scene_question", actor: "bea", span: "¿Qué vemos al encender el farol?", findingRef: earned.ref },
+  ]);
+  assert.ok(renderSceneOutcome(followUp.outcome).includes(finding));
 });
 
 test("a question can refer to another hero's successful read in the same turn", (t) => {
