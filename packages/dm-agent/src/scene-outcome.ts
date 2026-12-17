@@ -1325,9 +1325,21 @@ export function buildSceneOutcome(params: {
         && event.seq <= currentVisit && event.type === "scene_traveled")
         .flatMap((event) => event.type === "scene_traveled"
           ? [state.sceneWorld?.scenes.get(event.payload.sceneId)?.definition.name] : []);
-      const grounded = (line: string) => departed.some((name) => name &&
+      const questionState = result.questionSequence === undefined
+        ? currentVisit === sceneVisit ? state : stateAt(state, events, currentVisit)
+        : stateAt(state, events, result.questionSequence);
+      const sceneAnswer = (line: string) => departed.some((name) => name &&
         (mentionsTableTerm(line, name) || mentionsTableTerm(line, name.split(/\s+(?:de|del)\s+/iu)[0])))
         ? undefined : publicQuestionText(line);
+      const grounded = (line: string) => {
+        const publicLine = sceneAnswer(line);
+        if (!publicLine || !questionState.sessions.get(sessionId)?.combat) return publicLine;
+        const parts = publicLine.split(/(?<=[.!?;])\s+/u);
+        const control = /\b(?:pasar turno|(?:movimiento|acci[oó]n) (?:de |en )?(?:este|del) turno|(?:ya )?(?:usaste|gastaste|agotaste) (?:tu|el) (?:movimiento|acci[oó]n))\b/iu;
+        const notes = parts.filter((part) => control.test(part));
+        if (notes.length) combatGuidance?.push({ seat: result.actor, text: notes.join(" ") });
+        return parts.filter((part) => !control.test(part)).join(" ") || undefined;
+      };
       const reason = plannedQuestion?.status === "unknown" ? grounded(plannedQuestion.reason)
         : plannedQuestion?.status === "partially_answered" ? grounded(plannedQuestion.unresolved) : undefined;
       const confirmed = plannedQuestion?.status === "partially_answered" && plannedQuestion.confirmed
@@ -1346,9 +1358,6 @@ export function buildSceneOutcome(params: {
             ? "partially_answered" : answer ? "answered" : "unknown"));
         } else if (answer) beats.push(reply);
       };
-      const questionState = result.questionSequence === undefined
-        ? currentVisit === sceneVisit ? state : stateAt(state, events, currentVisit)
-        : stateAt(state, events, result.questionSequence);
       if (plannedQuestion?.status === "visible") {
         const target = intent.targetId && projectScene(questionState, sessionId)?.npcs.get(intent.targetId);
         if (!target) {
@@ -1379,7 +1388,7 @@ export function buildSceneOutcome(params: {
         continue;
       }
       if (result.summary) {
-        sceneReply(result.summary);
+        sceneReply(grounded(result.summary));
         continue;
       }
       const check = intent.checkId && checkScene

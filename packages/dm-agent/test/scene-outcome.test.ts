@@ -4513,6 +4513,25 @@ test("asking for help in combat answers privately without reopening exploration"
   assert.match(narration.combatGuidance?.[0].text ?? "", /Esquivar.*Pasar turno/iu);
 });
 
+test("a sealed combat scene answer keeps movement controls private", (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "bea", initiative: 10 }],
+    resume: { actor: "ana", round: 1 } }, ctx);
+  const control = "Ya usaste tu movimiento en este turno.";
+  const sceneFact = "No se ve quién dejó el farol allí.";
+  const { execution } = play(store, ctx, 1, [{
+    id: "ask", kind: "scene_question", actor: "ana", span: "¿Cómo está el farol y quién lo dejó allí?",
+    questionOutcome: { status: "partially_answered", unresolved: `${sceneFact} ${control}` },
+  }]);
+  const combatGuidance: { seat: string; text: string }[] = [];
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+    execution, delivered: [], combatGuidance });
+  assert.doesNotMatch(JSON.stringify(outcome), /Ya usaste/u);
+  assert.match(renderSceneOutcome(outcome), /No se ve quién dejó el farol allí/u);
+  assert.deepEqual(combatGuidance, [{ seat: "ana", text: control }]);
+});
+
 test("combat banter spends the active hero's action and hands off initiative", (t) => {
   const { store, ctx } = setup(t);
   store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
