@@ -3366,6 +3366,27 @@ test("a private rules answer pays the original clarified question", async (t) =>
   assert.deepEqual(table.seen[2].owedReplies ?? [], []);
 });
 
+test("a generic XP hint leaves the original clarified question owed", async (t) => {
+  const original = "¿Cuánto me falta para subir?";
+  const query = { id: "xp", kind: "query", actor: "hero_1", span: original, question: "¿Cuánta XP me falta para subir de nivel?" };
+  const table = hostedBeats(t, ({ inputs }) => {
+    if (inputs[0].text === original) return { intents: [], clarification: {
+      seat: "hero_1", question: "¿Qué querés consultar?",
+      options: [{ label: "La experiencia", intent: query }, { label: "La vida",
+        intent: { ...query, id: "hp", question: "¿Cuántos puntos de vida tengo?" } }],
+    } };
+    return { intents: inputs[0].text === "1" ? [query] : [] };
+  }, 1);
+  const ana = table.join("Ana");
+  for (const [i, line] of [original, "1", "Entendido."].entries()) {
+    table.submit(ana, line, `ana-${i}`);
+    await table.until(({ turn }) => turn === i + 2);
+  }
+  assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 2 && text.includes("Los umbrales de nivel son")));
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [original]);
+  assert.deepEqual(table.seen[2].owedReplies, table.seen[1].owedReplies);
+});
+
 test("a shared NPC reply pays the fully answered clarified clause, not the partial one", async (t) => {
   const original = "¿Cómo se abre la reja?";
   const partial = "¿Cómo se abre la reja y quién hizo el pestillo?";

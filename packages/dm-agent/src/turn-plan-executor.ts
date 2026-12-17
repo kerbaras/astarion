@@ -1167,7 +1167,7 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_actor", "No se encontró la ficha del personaje.", state, sessionId) };
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== hero.id).map(({ name }) => name);
-        const { sheet: own, rules } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
+        const { sheet: own, rules, answersQuestion } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
         const fresh = [...own, ...rules].map((line) => [`${hero.id}:${line}`, line])
           .filter(([key]) => !answeredQueries.has(key));
         fresh.forEach(([key]) => answeredQueries.add(key));
@@ -1180,7 +1180,7 @@ function adjudicateIntent(
             status: "applied",
             eventSeqs: [],
             queryAnswer,
-            ...(!own.length && !rules.length && { unansweredQuery: true as const }),
+            ...(!answersQuestion && { unansweredQuery: true as const }),
             summary: queryAnswer,
             spentAction: false,
           },
