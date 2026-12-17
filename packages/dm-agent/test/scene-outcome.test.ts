@@ -947,6 +947,34 @@ test("mixed rules queries are private and the gate receives the whole public ent
     text: "Con ventaja tirás dos d20 y te quedás con el mayor; con desventaja, con el menor. No se acumulan y una cancela a la otra." }]);
 });
 
+test("saved clarification wording cannot block the repair of shared fiction", async (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  ]);
+  execution.plan.clarification = {
+    seat: "ana", question: "¿Qué acción querés gastar?", readings: ["Mirar el farol", "Seguir por el camino"],
+  };
+  const events = store.read();
+  const params = { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] };
+  const draft = goodDraft(buildSceneOutcome(params));
+  const narrator = narratorReturning(draft);
+  const reviewed: string[] = [];
+  const narration = await narrateTurnOutcome({ ...narrator.model, proseGate: { async generate(_system, [message]) {
+    assert.equal(message.role, "user");
+    const { draft } = JSON.parse(message.text);
+    reviewed.push(draft);
+    const rejected = /gastar/u.test(draft) || reviewed.length === 1;
+    return { text: JSON.stringify({ scores: { stubs: rejected ? 0 : 2, rollCall: 2, repetition: 2, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 2, flat: 2 }, reasons: rejected ? { stubs: "Lenguaje del sistema." } : {} }) };
+  } } }, params);
+  assert.equal(narration.fallback, false);
+  assert.deepEqual(narration.proseReviews?.map(({ accepted }) => accepted), [false, true]);
+  assert.equal(narration.text, reviewed[1]);
+  assert.ok(reviewed.every((text) => !text.includes("gastar")));
+  assert.equal(narration.clarification, "Ana, ¿Qué acción querés gastar? 1) Mirar el farol 2) Seguir por el camino");
+});
+
 test("a described exit remains available without giving the narrator its unheard name", async (t) => {
   const { store, ctx } = setup(t, loadDemoKitCampaign());
   const { execution, outcome } = play(store, ctx, 1, [
@@ -2430,8 +2458,9 @@ test("the planner repairs a clarification that prefixes its question with engine
     inputs: [{ seat: "ana", text: "Nos ocupamos del desagüe y salimos" }] });
   const execution = executeTurnPlan(planned, store, ctx);
   const { model: narrator } = narratorReturning(new Error("provider down"));
-  const { text } = await narrateTurnOutcome(narrator, { events, state, sessionId: ctx.sessionId, execution });
-  assert.equal(text, `Ana, ${question} 1) Despejar el desagüe 2) Buscar otro paso`);
+  const { text, clarification } = await narrateTurnOutcome(narrator, { events, state, sessionId: ctx.sessionId, execution });
+  assert.equal(text, "");
+  assert.equal(clarification, `Ana, ${question} 1) Despejar el desagüe 2) Buscar otro paso`);
   assert.equal(calls, 2);
 });
 
@@ -2741,8 +2770,10 @@ test("hosted runtime 2 narrates a seat's clarification and the other seats' acti
   const narration = beaState().narration.filter(({ turn, kind }) => turn === 1 && kind === "dm").map(({ text }) => text).join("\n");
   assert.match(narration, /carta sellada/i);
   assert.match(narration, /prefiero guardarme eso/i);
-  assert.ok(narration.includes(`Ana, ${question}`), narration);
-  assert.equal(narration.split(question).length, 2, narration);
+  assert.doesNotMatch(narration, /¿A quién le preguntás por el paso\?/u);
+  const tableNotes = beaState().narration.filter(({ turn, kind }) => turn === 1 && kind === "table").map(({ text }) => text).join("\n");
+  assert.ok(tableNotes.includes(`Ana, ${question}`), tableNotes);
+  assert.equal(tableNotes.split(question).length, 2, tableNotes);
 });
 
 test("hosted runtime 2 narrates a committed handoff once when a later manual roll expires", async (t) => {
@@ -2826,6 +2857,10 @@ test("a numbered clarification reply uses that player's previous options after a
   game.submit(ana.token, 1, originalText);
   game.message(bea.token, { kind: "ready", turn: 1, inputId: "pass-1" });
   await untilTurn(2);
+  const clarification = game.playerState(0, 0, 0, ana.token).narration.filter(({ text }) => text.includes(question));
+  assert.deepEqual(clarification.map(({ kind, text }) => ({ kind, text })), [
+    { kind: "table", text: `Ana, ${question} 1) A herbolaria 2) Al centinela` },
+  ]);
   await game.close();
   game = new MultiplayerGame(model, "reply", path, () => {});
   game.resume();

@@ -2051,37 +2051,36 @@ export async function narrateTurnOutcome(
   const { execution, state, sessionId } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const defeated = isPartyDefeated(state);
-  const plain = (text: string): Narration => ({ text: knowledge.visibleText(text), motifIds: [], fallback: false });
+  const plain: Narration = { text: "", motifIds: [], fallback: false };
   const clarification = !defeated && execution.plan.clarification;
   const name = clarification && projectCharacterSheets(state).get(clarification.seat)?.name;
-  const followUp = clarification && knowledge.routeText([
+  const followUp = clarification && { clarification: knowledge.visibleText(knowledge.routeText([
     name ? `${name}, ${clarification.question}` : clarification.question,
     clarification.readings.map((reading, i) => `${i + 1}) ${reading}`).join(" "),
-  ].join(" "));
+  ].join(" "))) };
   const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer }) => kind === "query" && queryAnswer
     ? [{ seat: actor, text: knowledge.visibleText(queryAnswer) }] : []);
   if (privateQueries.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
-    return { ...plain(followUp || ""), privateQueries };
+    return { ...plain, ...followUp, privateQueries };
   }
   const privatePayoffs: PrivatePayoff[] = [];
   const combatGuidance: NonNullable<Narration["combatGuidance"]> = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs, combatGuidance });
   if (combatGuidance.length && !outcome.beats.length && !outcome.invitation) {
-    return { ...plain(followUp || ""), combatGuidance, ...(privateQueries.length && { privateQueries }) };
+    return { ...plain, ...followUp, combatGuidance, ...(privateQueries.length && { privateQueries }) };
   }
   const disclosed = outcome.beats.flatMap(({ fact, frame, quote, disclosures }) => [fact, frame ?? "", quote ?? "", ...disclosures ?? []]);
   const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
     !disclosed.some((text) => mentionsTableTerm(text, name)))];
-  if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
-  const publicEntry = (text: string) => [text, followUp && knowledge.visibleText(followUp)].filter(Boolean).join("\n\n");
+  if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return { ...plain, ...followUp };
   const narration = params.plannerFallback && !defeated ? {
     text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
     params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms,
-    knowledge.isPublicTranscriptText, { gameId: sessionId, turn: execution.plan.turn }, publicEntry);
+    knowledge.isPublicTranscriptText, { gameId: sessionId, turn: execution.plan.turn });
   const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const publicAnswers = outcome.beats.flatMap(({ quote, disclosures, requiredText }) => [quote, requiredText, ...disclosures ?? []])
     .filter((text): text is string => Boolean(text)).map(normalize);
@@ -2089,7 +2088,7 @@ export async function narrateTurnOutcome(
     const key = normalize(fact);
     return !key || !publicAnswers.some((answer) => ` ${answer} `.includes(` ${key} `));
   });
-  return { ...narration, ...(params.plannerFallback && !defeated && { text: publicEntry(narration.text) }),
+  return { ...narration, ...followUp,
     ...(privateQueries.length && { privateQueries }),
     ...(combatGuidance.length && { combatGuidance }),
     ...(untoldPayoffs.length && { privatePayoffs: untoldPayoffs }) };
