@@ -80,10 +80,10 @@ export function openEncounter(read: () => Projection, sessionId: string, npcIds:
  * plays monster turns, takes out the dead, and on victory grants XP and marks beaten NPCs.
  */
 export function advanceCombat(
-  read: () => Projection, sessionId: string, record: CombatRecorder, { handOff }: { handOff?: string } = {},
+  read: () => Projection, sessionId: string, record: CombatRecorder,
+  { handOff, allowSpecial = true }: { handOff?: string; allowSpecial?: boolean } = {},
 ): CanonEvent[] {
   const events: CanonEvent[] = [];
-  const allowSpecial = (read().sessions.get(sessionId)?.combat?.round ?? 0) >= 2;
   const apply = (command: Command, key = `c${read().seq}`) => {
     if (command.type === "next_turn") handOff = undefined;
     const event = record(command, key);
@@ -230,7 +230,7 @@ function playMonster(read: () => Projection, sessionId: string, id: string, allo
       ?? inReach.find(({ id: heroId }) => !attacked.has(heroId)) ?? inReach[0];
     attacked.add(target.id);
     try {
-      const special = allowSpecial && monster.isBoss && monster.telegraphedSpecial;
+      const special = allowSpecial && combat.round >= 2 && monster.isBoss && monster.telegraphedSpecial;
       apply({ type: "resolve_rule", action: "act",
         args: { actorId: id, targetId: target.id, presetId: "atacar", ...(special && { special: true }) } });
     } catch {
