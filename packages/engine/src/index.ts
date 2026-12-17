@@ -126,7 +126,6 @@ export function commit(
 ): CanonEvent[] {
   const { state, reducer, event } = proposeOnto(log, input, context, ruleset);
   const events = [event];
-  if (retreatUnderway(event)) return events;
   for (let [trigger] = dueSceneTriggers(state); trigger; [trigger] = dueSceneTriggers(state)) {
     const switched = reducer.parse(sceneTriggerEvent(state, trigger, { sessionId: context.sessionId, actor: ENGINE_ACTOR }));
     if (switched.type === "run_started") throw new Error("A scene trigger cannot start a run");
@@ -134,14 +133,6 @@ export function commit(
     events.push(switched);
   }
   return events;
-}
-
-/**
- * A partial retreat ends the fight and is followed by the survivors' retreat travel, which must leave from the scene
- * they fled; kit triggers wait for that next commit.
- */
-export function retreatUnderway(event: CanonEvent) {
-  return event.type === "combat_ended" && event.payload.reason === "partial_retreat";
 }
 
 /** Actor stamped on events the engine commits on its own, such as kit scene triggers. */

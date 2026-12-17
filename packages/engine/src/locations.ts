@@ -3,6 +3,7 @@ import { locationGraph } from "@astarion/package-schema";
 import type { CampaignPackageV2, KitConnection, KitLocation, SceneCondition, SceneTrigger } from "@astarion/package-schema";
 import type { CanonEvent, EventContext, LocationSceneCause } from "./events.js";
 import type { Projection } from "./projections.js";
+import { characterSheetSchema } from "./rulesets/d20/schemas.js";
 import type { SceneWorld } from "./scenes.js";
 
 type Topology = CampaignPackageV2["kit"]["topologies"][number];
@@ -93,8 +94,22 @@ export function conditionHolds(state: Projection, condition: SceneCondition): bo
   }
 }
 
+/**
+ * After the last standing hero escapes a fight, the survivors still have to travel out through the exit they fled by;
+ * until then the scene they fled must stay put. Heroes who fled a fight the others won do not hold it.
+ */
+function retreatPending(state: Projection, sessionId: string) {
+  const { escapePositions, leftBehind } = state.sessions.get(sessionId) ?? {};
+  if (!escapePositions?.size) return false;
+  return [...state.party].every(([id, { sheet }]) => {
+    if (leftBehind?.has(id) || escapePositions.has(id)) return true;
+    const parsed = characterSheetSchema.safeParse(sheet);
+    return parsed.success && (parsed.data.hp <= 0 || parsed.data.caido);
+  });
+}
+
 function fightingAt(state: Projection, locationId: string) {
-  return sessionsAtLocation(state, locationId).some((id) => state.sessions.get(id)?.combat);
+  return sessionsAtLocation(state, locationId).some((id) => state.sessions.get(id)?.combat || retreatPending(state, id));
 }
 
 /** Kit triggers whose conditions now hold and that would change their location's scene, in kit order. */

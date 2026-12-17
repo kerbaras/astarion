@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, retreatUnderway, sessionsAtLocation, startRun } from "../src/index.js";
+import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -143,18 +143,19 @@ test("a trigger that fires where the party stands moves the party into the new s
     [["square", true], ["celebration", false]]);
 });
 
-test("a trigger waits for the retreat travel that follows a partial retreat, not for heroes who fled a won fight", (t) => {
+test("a trigger waits for the retreat travel of a party that fled, not for a hero who fled a won fight", (t) => {
   const input = kit();
   input.kit.topologies[0].sceneTriggers![0].when = [{ type: "item_held", itemId: "signed_note" }];
-  const { log, note } = table(t, input);
+  const { log, record, note } = table(t, input);
+  record({ type: "set_sheet", playerId: "bruno", sheet: hero("bruno") });
   note();
-  const retreat = { type: "combat_ended", payload: { reason: "partial_retreat", survivors: ["ana"] } } as CanonEvent;
-  assert.equal(retreatUnderway(retreat), true);
-  assert.equal(retreatUnderway({ type: "combat_ended", payload: { reason: "party_won" } } as CanonEvent), false);
   const beforeSwitch = replay(log.read().slice(0, -1));
-  beforeSwitch.sessions.get("first")!.escapePositions = new Map([["ana", { sceneId: "square", exitId: "to_temple", destinationId: "nave" }]]);
+  const session = beforeSwitch.sessions.get("first")!;
+  session.escapePositions = new Map([["ana", { sceneId: "square", exitId: "to_temple", destinationId: "nave" }]]);
   assert.deepEqual(dueSceneTriggers(beforeSwitch).map(({ id }) => id), ["town_celebrates"],
-    "an escape left over from a won fight does not hold the trigger");
+    "bruno stood his ground and won, so ana's escape does not hold the trigger");
+  session.escapePositions.set("bruno", { sceneId: "square", exitId: "to_temple", destinationId: "nave" });
+  assert.deepEqual(dueSceneTriggers(beforeSwitch), [], "everyone standing fled: the retreat travel comes first");
 });
 
 test("a trigger that ends the adventure where the party stands keeps the route that brought it there", (t) => {
