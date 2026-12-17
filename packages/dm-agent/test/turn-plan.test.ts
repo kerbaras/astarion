@@ -2496,6 +2496,22 @@ test("a rogue's flank-and-stab declaration is not downgraded by its trailing per
   assert.deepEqual(planned.intents.map(({ kind, abilityId }) => [kind, abilityId]), [["skill", "golpe_en_las_sombras"]]);
 });
 
+test("a rogue can circle scenery without declaring a flank", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Bea"), jobSkills: ["golpe_en_las_sombras"], mp: 2, maxMp: 2,
+  } }, ctx);
+  const span = "Rodeo el barril y ataco al centinela de frente.";
+  const planned = await planTurn({ async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+      intents: [{ id: "strike", actor: "bea", targetId: "guard", span, kind: "attack" }],
+      declarations: [{ actor: "bea", span, kind: "attack" }],
+    } }] };
+  } }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "bea", text: span }] });
+  assert.equal(planned.intents[0].kind, "attack");
+});
+
 test("a standalone sneak attack needs an explicit weapon-or-profession declaration", async (t) => {
   const { store, ctx, state } = combatTable(t);
   const rogue = makeSheet("bea", "Bea");

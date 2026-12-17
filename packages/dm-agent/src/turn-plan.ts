@@ -1365,7 +1365,7 @@ function structuredDeclarationProblem(
     const skill = hero?.jobSkills.find(({ id }) => id === "golpe_en_las_sombras");
     if (!hero || !skill || hero.mp < skill.mpCost) continue;
     const words = declarationWords(text);
-    const flanks = /\b(?:rodeo|rodeando|flanqueo|por (?:el|su) costado|a su espalda|por detras)\b/u.test(words);
+    const flanks = /\b(?:flanqueo|por su costado|a su espalda|por detras (?:de el|de ella|del enemigo|de la bestia))\b/u.test(words);
     const strikes = /\b(?:clavo|apunalo|ataco|acuchillo|estocada|tajo|golpeo)\b/u.test(words);
     if (!flanks || !strikes || /\b(?:sin|no (?:hago|uso|quiero usar)) (?:el )?(?:ataque furtivo|golpe en las sombras)\b/u.test(words)) continue;
     const sneak = (intent: TurnPlanIntent) => intent.actor === seat && intent.kind === "skill" && intent.abilityId === skill.id;
