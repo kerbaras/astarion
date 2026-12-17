@@ -1813,6 +1813,23 @@ test("runtime 2 spawns a boss with the kit's exact stats", (t) => {
   });
 });
 
+test("runtime 2 spawns the selected boss variant when two variants share an NPC", (t) => {
+  const campaign = kit();
+  const tactics = [{ cue: "Alza el escudo", tactic: "Guarda la entrada" }];
+  campaign.kit.bosses.push(
+    { id: "sentry", npcId: "guard", motive: "Vigilar", tactics, stats: { hp: 30 } },
+    { id: "captain", npcId: "guard", motive: "Proteger el dique", tactics, stats: { hp: 81, damageBonus: 5 } },
+  );
+  const { store, ctx } = setup(t, campaign);
+  assert.equal(store.project().generatedWorld?.bossId, "captain");
+  play(store, ctx, 1, [
+    { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
+  ]);
+  const monster = store.project().sceneWorld?.actions.get(ctx.sessionId)?.monsters.get("guard");
+  assert.equal(monster?.maxHp, 81);
+  assert.equal(monster.damageBonus, 5);
+});
+
 test("the Queen reacts when negotiation turns to combat and when she agrees to a ceasefire", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;

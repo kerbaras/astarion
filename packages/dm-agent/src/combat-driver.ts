@@ -37,7 +37,10 @@ export function hostileTargets(state: Projection, sessionId: string): Map<string
 /** Kit NPCs fight with the same rank-E stat blocks the legacy demo used; authored bosses get the boss template. */
 function encounterMonster(state: Projection, id: string, name: string): MonsterSheet {
   const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
-  const boss = campaign?.schemaVersion === 2 ? campaign.kit.bosses.find(({ npcId }) => npcId === id) : undefined;
+  const bosses = campaign?.schemaVersion === 2 ? campaign.kit.bosses : [];
+  const selected = state.generatedWorld?.bossId;
+  const boss = bosses.find((variant) => variant.id === selected && variant.npcId === id)
+    ?? bosses.find(({ npcId }) => npcId === id);
   const { rank = "E", hp: maxHp, ...stats } = boss?.stats ?? {};
   return createMonster(rank, { ...stats, maxHp, id, name, isBoss: boss !== undefined, zone: "cuerpo_a_cuerpo" });
 }
