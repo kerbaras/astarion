@@ -817,8 +817,8 @@ function tell(
       const handoff = crossingHandoff(crossing);
       if (route && crossing && handoff) {
         const evidence = crossingHandoffEvidence(stateAt(state, events, event.seq - 1), events, sessionId, route.from, handoff);
-        if (evidence.deliverySeq) {
-          crossing = evidence.dialogueSeq
+        if (evidence.dialogue || evidence.transfer) {
+          crossing = evidence.dialogue
             ? crossing.slice(handoff.prefix.length).replace(/^[.!?\s]+/u, "")
             : crossing.slice(handoff.lead.length).replace(/^:\s*/u, "");
         }

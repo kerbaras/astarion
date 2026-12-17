@@ -120,7 +120,14 @@ export const turnPlanIntentSchema = z.strictObject({
   escort: z.literal(true).optional(),
   routeId: idSchema.optional(),
   intermediateStop: z.literal(true).optional(),
-  departureCondition: z.string().trim().min(1).max(300).optional(),
+  departureCondition: z.array(z.union([
+    z.strictObject({ kind: z.literal("item_received"), clueId: idSchema }),
+    z.strictObject({ kind: z.literal("item_received"), npcId: idSchema, answerId: idSchema }),
+    z.strictObject({ kind: z.literal("terms_heard"), npcId: idSchema, offerId: idSchema }),
+    z.strictObject({ kind: z.literal("deal_accepted"), npcId: idSchema, offerId: idSchema }),
+    z.strictObject({ kind: z.literal("act_completed"), intentId: idSchema.optional() }),
+    z.strictObject({ kind: z.literal("feature_changed"), featureId: idSchema, state: idSchema, intentId: idSchema.optional() }),
+  ])).min(1).optional(),
   exitId: idSchema.optional(),
   carryId: idSchema.optional(),
   destinationId: idSchema.optional(),
@@ -222,6 +229,12 @@ export const turnPlanDraftSchema = z.strictObject({
     for (const dep of intent.dependsOn ?? []) {
       if (!seen.has(dep)) {
         ctx.addIssue({ code: "custom", path: ["intents", i, "dependsOn"], message: `Dependency ${dep} must precede ${intent.id}` });
+      }
+    }
+    for (const requirement of intent.departureCondition ?? []) {
+      if ("intentId" in requirement && requirement.intentId && !seen.has(requirement.intentId)) {
+        ctx.addIssue({ code: "custom", path: ["intents", i, "departureCondition"],
+          message: `Requirement intent ${requirement.intentId} must precede ${intent.id}` });
       }
     }
     if (intent.fallbackFor && !seen.has(intent.fallbackFor.intentId)) {
@@ -361,7 +374,7 @@ Reglas estrictas:
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
 - Consentimiento de viaje: el grupo sigue al héroe que declara viajar por una salida abierta salvo que otro declare quedarse o elija otro camino abierto. El silencio, pasar y resolver una acción local antes de partir no son objeciones. No generes intents travel para los que no lo dijeron. heldDepartures contiene la decisión previa y vetoIds identifica a quien dijo que se queda. No repitas intents de beats anteriores. Si un jugador dice que va con alguien de heldDepartures, usá la routeId de esa persona aunque haya varias salidas abiertas. Si nombra el destino sin elegir camino y hay una sola ruta pendiente hacia allí, usá esa routeId.
-- Viaje condicionado («cuando X, nos vamos»): registrá el requisito literal en departureCondition de travel. Primero resolvé los actos y cada pregunta que el grupo plantea donde espera. Agregá dependsOn con los actos que podrían cumplir el requisito (por ejemplo, pedir la entrega que prometió un PNJ), no con preguntas ajenas a él. Si el grupo espera un requisito antes de salir, incluilo en el viaje aunque no haya todavía un acto que lo cumpla. Una finalidad posterior («ir a ver si nos invita un brindis») no es una condición para salir. No inventes una entrega ni uses el texto del cruce para dar por cumplida una condición anterior al viaje.
+- Viaje condicionado («cuando X, nos vamos»): en departureCondition de travel, poné un objeto por cada requisito; todos deben cumplirse. Usá item_received con clueId para un objeto de scene.props, o con npcId y answerId para una entrega narrativa prometida en una respuesta canónica; terms_heard con npcId y offerId si solo quieren oír la propuesta; deal_accepted con npcId y offerId si quieren cerrar el trato; feature_changed con featureId y state para un cambio de estado (agregá intentId si exigen ese acto concreto); act_completed con intentId para otro acto concreto, como despedirse. Si aún no podés identificar el acto requerido, no adivines IDs: dejá act_completed sin intentId para esperar. Agregá dependsOn cuando un acto de este plan deba preceder al viaje. Primero resolvé las preguntas que el grupo plantea donde espera, pero no las conviertas en requisitos ajenos. Una finalidad posterior («ir a ver si nos invita un brindis») no es una condición para salir. No inventes una entrega ni uses el texto del cruce para dar por cumplida una condición anterior al viaje.
 - Si vuelven a pedir un objeto que un PNJ presente ya prometió en una respuesta conocida, emití talk known con ese answerId; el motor confirma si puede entregarlo en la escena. Si una acción se hace para ofrecer algo como prueba, separá la acción de la duda sobre si esa prueba serviría: agregá scene_question para ese fragmento literal con la incertidumbre en la voz del personaje. No supongas que una tercera persona aceptará esa prueba.
 - Itinerario compartido: si hay un destino final acordado y alguien pide una visita breve antes de partir, no la trates como destino alternativo. Emití travel con intermediateStop:true para la escala, luego los actos/preguntas que ocurren allí con dependsOn apuntando a esa escala. Para cada declaración de viaje al destino final, usá la misma ruta desde la escala (podés indicar destinationId si no ves su routeId) y hacé depender el viaje de la escala y de los actos allí. Si el destino final es disputado o alguien no acepta la escala, no supongas que hay itinerario compartido.
 - Conocimiento local práctico: ante una pregunta sobre dónde conseguir provisiones comunes, si hay un comercio pertinente entre las salidas abiertas de la localidad, usá talk con dialogueKind:"local_guidance" y su routeId. Usá questionOutcome:"answered" si solo pregunta adónde ir, o status:"partially_answered" con unresolved sobre el inventario no confirmado si pregunta por existencias. No inventes stock, precios o ventas ni uses "known" sin un answerId.

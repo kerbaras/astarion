@@ -4836,7 +4836,7 @@ test("a shared departure waits for a conditional handoff, even after a promised 
       questionOutcome: { status: "social", reply: "Enseguida les doy la nota." } },
     { id: "first", kind: "travel", actor: "ana", span: "Y nos vamos todos juntos.", routeId: "walk" },
     { id: "second", kind: "travel", actor: "bea", span: "En cuanto nos dé la nota, nos vamos.",
-      routeId: "walk", dependsOn: ["ask"], departureCondition: "En cuanto nos dé la nota" },
+      routeId: "walk", dependsOn: ["ask"], departureCondition: [{ kind: "item_received", clueId: "latch" }] },
   ]);
   assert.equal(execution.results.find(({ intentId }) => intentId === "ask")?.status, "applied");
   assert.equal(replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.sceneId, "yard");
@@ -4849,7 +4849,7 @@ test("a successful stakes transition satisfies its dependent departure", (t) => 
   const { execution } = play(store, ctx, 1, [
     { id: "light", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" },
     { id: "walk", kind: "travel", actor: "bea", span: "Con el farol encendido, cruzamos.", routeId: "walk",
-      departureCondition: "Con el farol encendido", dependsOn: ["light"] },
+      departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "light" }], dependsOn: ["light"] },
   ]);
   assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
   assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
@@ -4871,7 +4871,8 @@ test("a committed farewell and a lit lantern satisfy both prerequisites for depa
     { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
     { id: "bye", kind: "talk", actor: "bea", span: "Hasta luego, Ilse.", npcId: "herbalist", dialogueKind: "farewell" },
     { id: "walk", kind: "travel", actor: "cai", span: "Con el farol encendido y después de despedirnos, cruzamos.",
-      routeId: "walk", departureCondition: "Con el farol encendido y después de despedirnos", dependsOn: ["light", "bye"] },
+      routeId: "walk", departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "light" },
+        { kind: "act_completed", intentId: "bye" }], dependsOn: ["light", "bye"] },
   ]);
   assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.response?.kind === "farewell"));
   assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
@@ -4890,7 +4891,7 @@ for (const earlier of [false, true]) {
     const transfer: TurnPlanIntent = { id: "letter", kind: "handoff", actor: "ana", span: "Ilse, pasame la carta sellada.",
       clueId: "latch", fromId: "herbalist", targetId: "ana" };
     const travel: TurnPlanIntent = { id: "walk", kind: "travel", actor: "bea", span: "Con la carta sellada en mano, cruzamos.",
-      routeId: "walk", departureCondition: "Con la carta sellada en mano", ...(earlier ? {} : { dependsOn: ["letter"] }) };
+      routeId: "walk", departureCondition: [{ kind: "item_received", clueId: "latch" }], ...(earlier ? {} : { dependsOn: ["letter"] }) };
     const before = play(store, ctx, 1, [{ ...travel, dependsOn: undefined }]);
     assert.equal(before.execution.results[0].rejection?.code, "dependency_not_met");
     if (earlier) play(store, ctx, 2, [transfer]);
@@ -4906,13 +4907,40 @@ for (const earlier of [false, true]) {
   });
 }
 
+test("departure as soon as the party receives the letter requires no second act", (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+    releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria les entrega una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  play(store, ctx, 1, [{ id: "letter", kind: "handoff", actor: "ana", span: "Ilse, pasame la carta sellada.",
+    clueId: "latch", fromId: "herbalist", targetId: "ana" }]);
+  assert.ok(store.read().some(({ type }) => type === "clue_handed_off"));
+  const { execution } = play(store, ctx, 2, [{ id: "walk", kind: "travel", actor: "bea",
+    span: "En cuanto nos dé la carta, cruzamos.", routeId: "walk", departureCondition: [{ kind: "item_received", clueId: "latch" }] }]);
+  assert.equal(execution.results[0].status, "applied");
+});
+
+test("departure after hearing the terms does not require accepting the deal", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "terms", kind: "talk", actor: "ana", span: "¿Qué trato proponés?", npcId: "guard", dialogueKind: "offer", offerId: "proof" },
+    { id: "walk", kind: "travel", actor: "bea", span: "En cuanto oigamos tus condiciones, cruzamos.",
+      routeId: "walk", departureCondition: [{ kind: "terms_heard", npcId: "guard", offerId: "proof" }], dependsOn: ["terms"] },
+  ]);
+  assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.response?.kind === "offer"));
+  assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+});
+
 test("an unconditional companion cannot bypass one of two required stakes changes", (t) => {
   const { store, ctx } = setup(t, checkKit());
   const { execution } = play(store, ctx, 1, [
     { id: "light", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" },
     { id: "unlock", kind: "check", actor: "bea", span: "Fuerzo el mecanismo", checkId: "forzar" },
     { id: "walk", kind: "travel", actor: "bea", span: "Con el farol encendido y el mecanismo libre, cruzamos.",
-      routeId: "walk", departureCondition: "Con el farol encendido y el mecanismo libre", dependsOn: ["light", "unlock"] },
+      routeId: "walk", departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "light" },
+        { kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "unlock" }], dependsOn: ["light", "unlock"] },
     { id: "follow", kind: "travel", actor: "cai", span: "Vamos a la Sala de cadenas.", routeId: "walk" },
   ]);
   assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
@@ -4925,7 +4953,7 @@ test("a conditional departure waits for acceptance, not merely proposed terms", 
   const offer: TurnPlanIntent = { id: "terms", kind: "talk", actor: "ana", span: "¿Qué trato proponés?",
     npcId: "guard", dialogueKind: "offer", offerId: "proof" };
   const travel: TurnPlanIntent = { id: "walk", kind: "travel", actor: "bea", span: "Cuando cerremos el trato, cruzamos.",
-    routeId: "walk", departureCondition: "Cuando cerremos el trato", dependsOn: ["terms"] };
+    routeId: "walk", departureCondition: [{ kind: "deal_accepted", npcId: "guard", offerId: "proof" }], dependsOn: ["terms"] };
   const proposed = play(store, ctx, 1, [offer, travel]).execution;
   assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.response?.kind === "offer"));
   assert.equal(proposed.results.find(({ intentId }) => intentId === "walk")?.rejection?.code, "dependency_not_met");
@@ -4984,7 +5012,7 @@ test("an explicit departure with the letter in hand follows its narrative handof
     current.inputs.push({ seat: "bea", text: "Con la carta en mano, vamos a la Sala de cadenas." });
     current.intents.push(...["ana", "bea"].map((actor): TurnPlanIntent => ({
       id: `travel_${actor}`, kind: "travel", actor, span: "Con la carta en mano, vamos a la Sala de cadenas.",
-      routeId: "walk", departureCondition: "Con la carta en mano",
+      routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }],
     })));
     const result = executeTurnPlan(current, store, ctx);
     assert.deepEqual(result.results.filter(({ kind }) => kind === "travel").map(({ status }) => status),
@@ -5009,7 +5037,7 @@ test("hosted travel consent survives a follow-up that obtains the promised hando
   const followup = "¿Podés bajar ahora y darnos la carta?";
   const table = hostedBeats(t, ({ inputs }) => ({
     intents: inputs.map(({ seat, text }): TurnPlanIntent => text === departure ? {
-      id: "travel", kind: "travel", actor: seat, span: text, routeId: "walk", departureCondition: "Con la carta en mano",
+      id: "travel", kind: "travel", actor: seat, span: text, routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }],
     } : {
       id: "ask", kind: "talk", actor: seat, span: text, npcId: "herbalist", dialogueKind: "known", answerId: "constancia",
     }),
@@ -5043,7 +5071,8 @@ async function hostedPropDeparture(t: TestContext, extra: string) {
   const table = hostedBeats(t, ({ inputs }) => ({
     intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
       id: seat, actor: seat, span: text,
-      ...(text === departure ? { kind: "travel", routeId: "walk", departureCondition: condition }
+      ...(text === departure ? { kind: "travel", routeId: "walk", departureCondition: [{ kind: "item_received", clueId: "latch" },
+        ...(extra ? [{ kind: "feature_changed" as const, featureId: "lantern", state: "lit" }] : [])] }
         : { kind: "handoff", clueId: "latch", fromId: "herbalist", targetId: seat }),
     })),
   }), 2, 30_000, undefined, campaign);
@@ -5089,7 +5118,7 @@ test("a delivered handoff does not start a departure round while a stay veto rem
     intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
       id: seat, actor: seat, span: text,
       ...(text === stay ? { kind: "stay" }
-        : text === departure ? { kind: "travel", routeId: "walk", departureCondition: "Con la carta en mano" }
+        : text === departure ? { kind: "travel", routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }] }
         : { kind: "talk", npcId: "herbalist", dialogueKind: "known", answerId: "constancia" }),
     })),
   }), 2, 30_000, undefined, campaign);
@@ -5127,7 +5156,10 @@ test("a hosted letter handoff cannot carry travel past a failed stakes prerequis
     intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
       id: seat, actor: seat, span: text,
       ...(text === check ? { kind: "check", checkId: "forzar" }
-        : text === departure ? { kind: "travel", routeId: "walk", departureCondition: "Con la carta en mano y el farol encendido", dependsOn: ["hero_3"] }
+        : text === departure ? { kind: "travel", routeId: "walk", departureCondition: [
+          { kind: "item_received", npcId: "herbalist", answerId: "constancia" },
+          { kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "hero_3" },
+        ], dependsOn: ["hero_3"] }
         : { kind: "talk", npcId: "herbalist", dialogueKind: "known", answerId: "constancia" }),
     })).sort((a, b) => Number(a.kind === "travel") - Number(b.kind === "travel")),
   }), 3, 30_000, undefined, campaign);
@@ -5168,7 +5200,7 @@ test("an activated fallback can depart with a letter delivered in an earlier bea
   const { execution } = play(store, ctx, 3, [
     { id: "primary", actor: "ana", kind: "travel", routeId: "finish", span: "Voy directo a la salida." },
     { id: "backup", actor: "ana", kind: "travel", routeId: "walk", span: "Si no, con la carta en mano voy a la Sala de cadenas.",
-      departureCondition: "Con la carta en mano", fallbackFor: { intentId: "primary", onRejection: ["route_unavailable"] } },
+      departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }], fallbackFor: { intentId: "primary", onRejection: ["route_unavailable"] } },
   ]);
   assert.equal(execution.results.find(({ intentId }) => intentId === "primary")?.rejection?.code, "route_unavailable");
   assert.equal(execution.results.find(({ intentId }) => intentId === "backup")?.status, "applied");

@@ -28,7 +28,7 @@ import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
-import { completedHandoffDepartures, executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
+import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 import { terminalRewardCommands } from "./terminal-reward.js";
 import type { TerminalReward } from "./terminal-reward.js";
@@ -304,7 +304,7 @@ export class MultiplayerGame {
             .get(this.id, this.#turn))
         : false;
       this.#resolve(interrupted ? "interrupted" : "play");
-    } else if (this.#phase === "waiting" && this.#readyHandoffDeparture(undefined, undefined, true)) {
+    } else if (this.#phase === "waiting" && this.#readyConditionalDeparture(undefined, undefined, true)) {
       this.#resolve();
     } else if (this.#phase === "waiting" && (this.#journal || this.#deadline !== null)) {
       const eligible = this.#journal?.eligible ?? this.#eligible(this.#view());
@@ -1189,7 +1189,7 @@ export class MultiplayerGame {
     if (this.#runtimeVersion === 2) this.#scheduleCompaction(state);
     if (this.finished && !this.#compactionWork) this.#release();
     if (!this.#closing && this.#phase === "waiting"
-      && this.#readyHandoffDeparture(events, state, true, journal.startSeq)) this.#resolve();
+      && this.#readyConditionalDeparture(events, state, true, journal.startSeq)) this.#resolve();
   }
 
   #backupRound(turn: number) {
@@ -1480,7 +1480,7 @@ export class MultiplayerGame {
         id, seat, text, ...(carriedOver && { carriedOver }),
       })),
     ];
-    const standing = this.#readyHandoffDeparture(events, state, !inputs.length);
+    const standing = this.#readyConditionalDeparture(events, state, !inputs.length);
     const mustAdvance = Boolean(journal.timedOut || view.combat.active || standing);
     if (!inputs.length && !standing) return "done";
 
@@ -1583,7 +1583,7 @@ export class MultiplayerGame {
     };
   }
 
-  #readyHandoffDeparture(events = this.#store.read(), state = replay(events), automatic = false, afterSeq = 0) {
+  #readyConditionalDeparture(events = this.#store.read(), state = replay(events), automatic = false, afterSeq = 0) {
     if (this.#runtimeVersion !== 2 || state.sessions.get(this.id)?.combat) return undefined;
     const entered = state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0;
     const boundary = events.filter((event) => event.sessionId === this.id
@@ -1596,7 +1596,7 @@ export class MultiplayerGame {
       if (!plan || previous.plannerFallback) continue;
       if (plan.intents.some(({ kind }) => kind === "stay")
         || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) break;
-      let departures = completedHandoffDepartures(state, events, this.id, plan, previous.planResults ?? [], afterSeq);
+      let departures = completedConditionalDepartures(state, events, this.id, plan, previous.planResults ?? [], afterSeq);
       if (automatic && departures.length) {
         const { heldDepartures, stayVetoes } = this.#departureContext(state);
         departures = departures.filter(({ routeId }) => !heldDepartures.some((held) => held.routeId === routeId && held.vetoIds?.length)
@@ -1621,7 +1621,7 @@ export class MultiplayerGame {
           const roll = replay(this.#store.read()).rolls.get(rollId);
           if (roll?.status === "pending") record({ type: "cancel_roll", rollId }, this.#context);
         }
-        const standing = this.#readyHandoffDeparture();
+        const standing = this.#readyConditionalDeparture();
         if (standing && !plan.intents.some(({ kind }) => kind === "stay")) {
           const carry = standing.departures.filter(({ actor }) => !plan.inputs.some(({ seat }) => seat === actor));
           if (carry.length) {
