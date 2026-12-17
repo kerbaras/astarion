@@ -538,12 +538,25 @@ function clarificationSelection(pending: PendingClarification | undefined, { sea
   return { option: selectedIntent, reading: selectedReading, marker, end: text.length - text.trimStart().length + marker.length };
 }
 
-function selectedOption(intent: TurnPlanIntent, inputs: readonly TurnPlan["inputs"][number][], pending?: PendingClarification) {
+type BoundClarification = NonNullable<ReturnType<typeof clarificationSelection>> & { intent?: TurnPlanIntent };
+type ClarificationSelections = ReadonlyMap<TurnPlan["inputs"][number], BoundClarification>;
+
+function bindClarificationSelections(
+  inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[], pending?: PendingClarification,
+): ClarificationSelections {
+  const selections = new Map<TurnPlan["inputs"][number], BoundClarification>();
+  if (!pending) return selections;
+  const matched = new Set<TurnPlanIntent>();
   for (const input of inputs) {
     const selection = clarificationSelection(pending, input);
-    if (selection && (intent.span === selection.option.span || declarationWords(intent.span) === declarationWords(selection.marker))
-      && matchesClarificationOption(intent, selection.option)) return selection.option;
+    if (!selection) continue;
+    const intent = intents.find((candidate) => !matched.has(candidate)
+      && (candidate.span === selection.option.span || declarationWords(candidate.span) === declarationWords(selection.marker))
+      && matchesClarificationOption(candidate, selection.option));
+    if (intent) matched.add(intent);
+    selections.set(input, { ...selection, intent });
   }
+  return selections;
 }
 
 /** Consent for the pending departure, not an action to replay on a later beat. */
@@ -1410,17 +1423,16 @@ function intentSourceProblem(
   intents: readonly TurnPlanIntent[],
   inputs: readonly TurnPlan["inputs"][number][],
   clarification: PendingClarification | undefined,
+  selections: ClarificationSelections,
 ): string | undefined {
   for (const intent of intents) {
     const { actor, kind, span, gestureSpan } = intent;
     const actorInputs = inputs.filter(({ seat }) => seat === actor);
-    const selections = actorInputs.map((input) => clarificationSelection(clarification, input));
-    const cited = actorInputs.filter(({ text }, i) => declarationContains(text.slice(selections[i]?.end), span));
-    const selectionIndex = selections.findIndex(Boolean);
-    const selection = selections[selectionIndex];
-    if (!cited.length && selection && !selections.some((choice) => choice && matchesClarificationOption(intent, choice.option))) {
-      const input = inputs.indexOf(actorInputs[selectionIndex]);
-      return `inputs[${input}] «${selection.marker}» elige «${selection.reading}». Usá el selectedIntent de esa opción; los otros intents deben citar su propio fragmento de la respuesta.`;
+    const cited = actorInputs.filter((input) => declarationContains(input.text.slice(selections.get(input)?.end), span));
+    const reply = actorInputs.find((input) => selections.has(input));
+    if (!cited.length && reply && !actorInputs.some((input) => selections.get(input)?.intent === intent)) {
+      const selection = selections.get(reply)!;
+      return `inputs[${inputs.indexOf(reply)}] «${selection.marker}» elige «${selection.reading}». Usá el selectedIntent de esa opción; los otros intents deben citar su propio fragmento de la respuesta.`;
     }
     const replyingToClarification = clarification?.seat === actor && actorInputs.length > 0;
     if (!cited.length && !replyingToClarification) {
@@ -1450,10 +1462,10 @@ function holdUncovered({ seat, span }: Pick<UncoveredSpan, "seat" | "span">): Di
 function inputCoverage(
   inputs: readonly TurnPlan["inputs"][number][],
   intents: readonly TurnPlanIntent[],
+  selections: ClarificationSelections,
   dispositions: readonly PlannedDisposition[] = [],
   clarification?: ClarificationDraft,
   consumedInputIds?: readonly string[],
-  pending?: PendingClarification,
 ) {
   const selected = consumedInputIds === undefined ? undefined : new Set(consumedInputIds);
   const isSelected = (id: string | undefined) => id === undefined || !selected || selected.has(id);
@@ -1470,7 +1482,7 @@ function inputCoverage(
   inputs.forEach(({ id, seat, text }, input) => {
     if (!isSelected(id)) return;
     const explicit = dispositions.filter((entry) => entry.input === input);
-    const selection = clarificationSelection(pending, inputs[input]);
+    const selection = selections.get(inputs[input]);
     const covered = new Uint8Array(text.length);
     const tokens = [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
     const cover = (span: string, literal = false) => {
@@ -1490,17 +1502,12 @@ function inputCoverage(
     const countCoveredWords = () =>
       tokens.filter(({ 0: word, index }) => covered.subarray(index, index + word.length).every(Boolean)).length;
 
-    let resolvesSelection = false;
     for (const intent of intents) {
-      if (intent.actor !== seat) continue;
-      if (selection && matchesClarificationOption(intent, selection.option)) {
-        resolvesSelection = true;
-      } else {
-        cover(intent.span);
-      }
+      if (intent.actor !== seat || intent === selection?.intent) continue;
+      cover(intent.span);
       if (intent.gestureSpan) cover(intent.gestureSpan);
     }
-    if (selection) covered.fill(Number(resolvesSelection), 0, selection.end);
+    if (selection) covered.fill(selection.intent ? 1 : 0, 0, selection.end);
     intentWords += countCoveredWords();
 
     for (const { span } of explicit) cover(span, true);
@@ -1642,6 +1649,11 @@ export async function planTurn(
       continue;
     }
     const parsed = turnPlanDraftSchema.safeParse(raw);
+    const consumedIds = parsed.data?.consumedInputIds;
+    const consumedInputs = params.inputs.filter(({ id }) => id === undefined || consumedIds === undefined || consumedIds.includes(id));
+    const normalizedIntents = parsed.data?.intents.map((intent) => normalizeAllyCallout(intent, context.party)) ?? [];
+    const selections = bindClarificationSelections(consumedInputs, normalizedIntents, params.clarification);
+    const selectedSpan = (intent: TurnPlanIntent) => [...selections.values()].find((selection) => selection.intent === intent)?.option.span;
     let problem: string | undefined;
     if (!parsed.success) {
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
@@ -1658,11 +1670,9 @@ export async function planTurn(
       })) {
         problem = "Cada disposición debe citar un fragmento literal de su propio mensaje consumido.";
       } else {
-        const beatInputs = consumedInputIds?.length
-          ? params.inputs.filter(({ id }) => id === undefined || consumedInputIds.includes(id))
-          : params.inputs;
+        const beatInputs = consumedInputIds?.length ? consumedInputs : params.inputs;
         const hasLiteralSource = (intent: TurnPlanIntent) => beatInputs.some(({ seat, text }) => seat === intent.actor && text.includes(intent.span))
-          || selectedOption(normalizeAllyCallout(intent, context.party), beatInputs, params.clarification)?.span === intent.span;
+          || selectedSpan(intent) === intent.span;
         const deferredCheer = intents.some(({ kind }) => kind === "travel") && consumedInputIds?.length
           && params.inputs.some(({ id, text }) => id !== undefined && isTravelCheer(text) && !consumedInputIds.includes(id));
         problem = (clarification
@@ -1671,12 +1681,12 @@ export async function planTurn(
           ?? (intents.some(({ kind, actor, span }) => kind === "pass_turn"
             && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
             ? 'Para pass_turn, copiá en span la declaración textual del propio jugador.' : undefined)
-          ?? (intents.some((intent) => intent.kind === "scene_question" && !hasLiteralSource(intent))
+          ?? (normalizedIntents.some((intent) => intent.kind === "scene_question" && !hasLiteralSource(intent))
             ? 'Para scene_question, copiá en span la pregunta textual del propio jugador.' : undefined)
-          ?? (intents.some((intent) => intent.questionOutcome && !hasLiteralSource(intent))
+          ?? (normalizedIntents.some((intent) => intent.questionOutcome && !hasLiteralSource(intent))
             ? "Cada questionOutcome tiene que apuntar al fragmento literal del mensaje de quien pregunta." : undefined)
           ?? (consumedInputIds?.length === 0 ? undefined
-            : intentSourceProblem(intents.map((intent) => normalizeAllyCallout(intent, context.party)), beatInputs, params.clarification))
+            : intentSourceProblem(normalizedIntents, beatInputs, params.clarification, selections))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
           ?? structuredDeclarationProblem(parsed.data.declarations, intents, beatInputs, clarification, context.scene, context.party)
           ?? attackCalloutProblem(beatInputs, intents)
@@ -1694,19 +1704,16 @@ export async function planTurn(
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
-      const intents = parsed.data.intents.map((intent) => normalizeAllyCallout(intent, context.party));
-      const { coveredDispositions, uncovered, intentWords, coveredWords } = inputCoverage(params.inputs, intents, parsed.data.dispositions,
-        parsed.data.clarification, parsed.data.consumedInputIds, params.clarification);
-      const beatInputs = params.inputs.filter(({ id }) =>
-        id === undefined || parsed.data.consumedInputIds === undefined || parsed.data.consumedInputIds.includes(id));
+      const { coveredDispositions, uncovered, intentWords, coveredWords } = inputCoverage(params.inputs, normalizedIntents, selections,
+        parsed.data.dispositions, parsed.data.clarification, parsed.data.consumedInputIds);
       const plan = turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,
         sequence: context.sequence,
         inputs: [...params.inputs],
-        intents: intents.map((intent) => {
-          const option = selectedOption(intent, beatInputs, params.clarification);
-          return option ? { ...intent, span: option.span } : intent;
+        intents: normalizedIntents.map((intent) => {
+          const span = selectedSpan(intent);
+          return span ? { ...intent, span } : intent;
         }),
         dispositions: coveredDispositions,
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),

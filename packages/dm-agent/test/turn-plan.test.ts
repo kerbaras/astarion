@@ -761,13 +761,13 @@ test("a displayed clarification label repairs a draft that resolves the wrong op
   assert.deepEqual(plan.dispositions, []);
 });
 
-test("a numeric clarification reply answers the saved NPC question with the reply's span", async (t) => {
+test("a numeric clarification reply answers the saved NPC question with its original span", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
   const originalText = "Le pregunto qué está pasando.";
   const selected = { id: "option1", kind: "talk" as const, actor: "ana", span: originalText,
     npcId: "herbalist", dialogueKind: "answer" as const, clueId: "latch" };
-  const answer = { ...selected, id: "ask", span: "1", questionOutcome: { status: "answered" as const } };
+  const answer = { ...selected, id: "ask", questionOutcome: { status: "answered" as const } };
   let attempts = 0;
   const plan = await planTurn({
     async generate() {
@@ -781,7 +781,7 @@ test("a numeric clarification reply answers the saved NPC question with the repl
       plannedSpans: [], optionIntents: [selected, { id: "option2", kind: "talk", actor: "ana", span: originalText,
         npcId: "guard", dialogueKind: "agenda" }] },
   });
-  assert.deepEqual(plan.intents, [{ ...answer, span: originalText }]);
+  assert.deepEqual(plan.intents, [answer]);
   assert.deepEqual(plan.dispositions, []);
   assert.equal(attempts, 1);
 });
@@ -809,6 +809,34 @@ test("a numeric clarification reply can repeat an independent action from the or
       plannedSpans: [inspection], optionIntents: [selected, { ...selected, id: "other", npcId: "herbalist" }] },
   });
   assert.deepEqual(plan.intents, intents);
+  assert.deepEqual(plan.dispositions, []);
+  assert.equal(attempts, 1);
+});
+
+test("a numbered clarification and a new social question to the same NPC both get answers", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "¿Cómo te va hoy?";
+  const followUp = "¿Cómo está tu familia?";
+  const selected = { id: "option", kind: "talk" as const, actor: "ana", span: originalText,
+    npcId: "guard", dialogueKind: "banter" as const };
+  const intents = [
+    { ...selected, id: "first", span: "1", questionOutcome: { status: "social", reply: "Me va bien, gracias." } },
+    { ...selected, id: "second", span: followUp, questionOutcome: { status: "social", reply: "Prefiero no hablar de mi familia." } },
+  ];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: `1. ${followUp}` }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le preguntás?", readings: ["Al sereno", "A la herbolaria"],
+      plannedSpans: [], optionIntents: [selected, { ...selected, id: "other", npcId: "herbalist" }] },
+  });
+  assert.deepEqual(plan.intents, [{ ...intents[0], span: originalText }, intents[1]]);
   assert.deepEqual(plan.dispositions, []);
   assert.equal(attempts, 1);
 });
