@@ -465,6 +465,28 @@ test("the narrator cannot report a failed adjustment when the hero stayed put", 
   assert.notDeepEqual(checkNarration(outcome, draft), []);
 });
 
+test("stationary positioning does not put a hero beside an ally who fled", (t) => {
+  const { store, ctx } = setup(t);
+  const heroes = ["bea", "ana", "cai"];
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    ...heroes.map((id) => ({ id, isPlayer: true, agi: 1 })),
+    { id: "guard", isPlayer: false, agi: 1, monster: createMonster("E", { id: "guard", name: "Sereno" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [...heroes, "guard"].map((id, i) => ({ id, initiative: 20 - i })),
+    resume: { actor: "bea", round: 1 } }, ctx);
+  const flee = play(store, ctx, 1, [{ id: "flee", kind: "flee", actor: "bea", span: "Huyo por el camino.", exitId: "walk" }]);
+  assert.equal(flee.execution.results[0].status, "applied");
+  const state = store.project();
+  assert.ok(state.sessions.get(ctx.sessionId)?.escapePositions?.has("bea"));
+  assert.ok(!state.sceneWorld?.actions.get(ctx.sessionId)?.positions.has("bea"));
+  const { execution, outcome } = play(store, ctx, 2, [
+    { id: "stay_close", kind: "support", supportAction: "position", actor: "ana", targetId: "bea", span: "Sigo pegada a Bea." },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[0].spentAction, false);
+  assert.equal(outcome.beats.find(({ ref }) => ref === "r:stay_close")?.confirmedResult, "Ana se queda donde está.");
+});
+
 test("knocking resolves without changing scenery; actual distance has a reason", (t) => {
   const campaign = kit();
   Object.assign(campaign.kit.topologies[0].scenes[0].features.find(({ id }) => id === "door")!,

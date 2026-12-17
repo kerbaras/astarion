@@ -1137,6 +1137,7 @@ function adjudicateIntent(
       const positionOf = (hero: CharacterSheet) => ZONE_ORDER[scene.positions.get(hero.id) ?? hero.zone];
       const distance = ally && Math.abs(positionOf(actor) - positionOf(ally));
       const alongside = ally && positioning && presentHeroes(state, sessionId).includes(ally.id)
+        && !session?.escapePositions?.has(ally.id)
         && (distance === 0 || (distance === 1
           && shareEngagedFoe(state.sceneWorld?.actions.get(sessionId)?.engagements, actor.id, ally.id)));
       const posture = positioning ? alongside ? `se queda junto a ${ally.name}` : supportDescriptions.position
