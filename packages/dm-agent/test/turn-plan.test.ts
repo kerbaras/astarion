@@ -1220,7 +1220,7 @@ test("a companion's fallback shares the party's committed travel on the same rou
   assert.notEqual(outcome.invitation?.question, "¿Van con Ana hacia Sala de cadenas?");
 });
 
-test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {
+test("each asker gets their own rules line once, and an unmatched question adds no help menu", async (t) => {
   const { store, ctx } = setupStore(t);
   const plan: TurnPlan = {
     runId: "run_1",
@@ -1231,12 +1231,14 @@ test("several askers in one turn never repeat a rules line, and an unmatched que
       { id: "q1", kind: "query", actor: "ana", span: "¿Qué dado tiro?", question: "¿Qué dado tiro?" },
       { id: "q2", kind: "query", actor: "ana", span: "¿Alguien tiene una soga?", question: "¿Alguien tiene una soga?" },
       { id: "q3", kind: "query", actor: "bea", span: "¿Cómo funciona una prueba?", question: "¿Cómo funciona una prueba?" },
+      { id: "q4", kind: "query", actor: "ana", span: "¿Qué dado tiro?", question: "¿Qué dado tiro?" },
     ],
   };
   const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
   assert.match(execution.results[0].queryAnswer ?? "", /tirás un d20/);
   assert.equal(execution.results[1].queryAnswer, undefined);
-  assert.equal(execution.results[2].queryAnswer, undefined);
+  assert.equal(execution.results[2].queryAnswer, execution.results[0].queryAnswer);
+  assert.equal(execution.results[3].queryAnswer, undefined);
 
   const narrator: DmModel = {
     async generate(): Promise<Reply> {
@@ -1247,7 +1249,8 @@ test("several askers in one turn never repeat a rules line, and an unmatched que
   const prose = await narrateTurnOutcome(narrator, {
     state: replay(store.read(), d20Ruleset), events: store.read(), sessionId: ctx.sessionId, execution,
   });
-  assert.equal(prose.text.match(/tirás un d20/g)?.length, 1);
+  assert.equal(prose.text, "");
+  assert.deepEqual(prose.privateQueries, ["ana", "bea"].map((seat) => ({ seat, text: execution.results[0].queryAnswer })));
   assert.doesNotMatch(prose.text, /Podés preguntar/);
 
   const unmatched: TurnPlan = {

@@ -1351,6 +1351,7 @@ export class MultiplayerGame {
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq);
+    for (const { seat, text } of narration.privateQueries ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
     journal.outcomeNarrated = true;
     journal.narrationPending = undefined;

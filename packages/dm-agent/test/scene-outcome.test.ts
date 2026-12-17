@@ -926,6 +926,27 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   assert.equal(stubborn.seen.length, 2);
 });
 
+test("mixed rules queries are private and the gate receives the whole public entry", async (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "q", kind: "query", actor: "ana", span: "¿Qué es la ventaja?" },
+    { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  ]);
+  const events = store.read();
+  const narrator = narratorReturning(goodDraft(outcome));
+  let reviewed = "";
+  const narration = await narrateTurnOutcome({ ...narrator.model, proseGate: { async generate(_system, [message]) {
+    assert.equal(message.role, "user");
+    reviewed = JSON.parse(message.text).draft;
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 2, flat: 2 }, reasons: {} }) };
+  } } }, { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
+  assert.equal(narration.text, reviewed);
+  assert.doesNotMatch(narration.text, /dos d20/u);
+  assert.deepEqual(narration.privateQueries, [{ seat: "ana",
+    text: "Con ventaja tirás dos d20 y te quedás con el mayor; con desventaja, con el menor. No se acumulan y una cancela a la otra." }]);
+});
+
 test("a described exit remains available without giving the narrator its unheard name", async (t) => {
   const { store, ctx } = setup(t, loadDemoKitCampaign());
   const { execution, outcome } = play(store, ctx, 1, [

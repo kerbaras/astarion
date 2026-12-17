@@ -86,6 +86,7 @@ export type SceneOutcome = {
   visibleCombatDescriptors?: string[];
 };
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
+  privateQueries?: { seat: string; text: string }[];
   proseReviews?: ProseReview[];
   fallbackReasons?: { stage: "provider" | "parse" | "validator"; reasons?: string[] }[] };
 
@@ -2394,6 +2395,7 @@ export async function narrateSceneOutcome(
   model: DmModel, outcome: SceneOutcome, withheld: readonly string[], hidden: readonly string[] = [], context?: NarrationContext,
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
   draftContext?: { gameId: string; turn: number },
+  publicEntry: (text: string) => string = (text) => text,
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messageHistory: Message[] = [];
@@ -2436,7 +2438,7 @@ export async function narrateSceneOutcome(
           outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken) ? outcome.invitationKey : undefined,
           ...(outcome.invitationGuidance ?? []).filter(({ choice }) => spoken(choice)).map(({ key }) => key)]
           .filter((id) => id !== undefined);
-        const text = assemble(draft, current);
+        const text = publicEntry(assemble(draft, current));
         if (model.proseGate) {
           const review = await reviewProse(model.proseGate, text, evidence, attempt + 1, publicText);
           proseReviews.push(review);
@@ -2473,6 +2475,6 @@ export async function narrateSceneOutcome(
       if (stage === "parse") messageHistory.push({ role: "user", text: "El borrador no era JSON válido. Respondé solo con el objeto JSON del esquema." });
     }
   }
-  return { text: renderSceneOutcome(outcome), motifIds: renderedOutcomeKeys(outcome), fallback: true, fallbackReasons,
+  return { text: publicEntry(renderSceneOutcome(outcome)), motifIds: renderedOutcomeKeys(outcome), fallback: true, fallbackReasons,
     ...(proseReviews.length && { proseReviews }) };
 }

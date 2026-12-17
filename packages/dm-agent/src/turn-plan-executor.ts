@@ -946,7 +946,7 @@ function adjudicateIntent(
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== hero.id).map(({ name }) => name);
         const { sheet: own, rules } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
-        const fresh = [...own.map((line) => [`${hero.id}:${line}`, line]), ...rules.map((line) => [line, line])]
+        const fresh = [...own, ...rules].map((line) => [`${hero.id}:${line}`, line])
           .filter(([key]) => !answeredQueries.has(key));
         fresh.forEach(([key]) => answeredQueries.add(key));
         const queryAnswer = fresh.map(([, line]) => line).join(" ") || undefined;
@@ -2057,12 +2057,11 @@ export async function narrateTurnOutcome(
     name ? `${name}, ${clarification.question}` : clarification.question,
     clarification.readings.map((reading, i) => `${i + 1}) ${reading}`).join(" "),
   ].join(" "));
-  const queryParts = execution.results
-    .filter((r) => r.kind === "query" && r.queryAnswer)
-    .map((r) => r.queryAnswer!);
-  if (queryParts.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
+  const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer }) => kind === "query" && queryAnswer
+    ? [{ seat: actor, text: knowledge.visibleText(queryAnswer) }] : []);
+  if (privateQueries.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
-    return plain([...queryParts, followUp].filter(Boolean).join("\n\n"));
+    return { ...plain(followUp || ""), privateQueries };
   }
   const privatePayoffs: PrivatePayoff[] = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
@@ -2070,13 +2069,14 @@ export async function narrateTurnOutcome(
   const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
     !disclosed.some((text) => mentionsTableTerm(text, name)))];
   if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
+  const publicEntry = (text: string) => [text, followUp && knowledge.visibleText(followUp)].filter(Boolean).join("\n\n");
   const narration = params.plannerFallback && !defeated ? {
     text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
     params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms,
-    knowledge.isPublicTranscriptText, { gameId: sessionId, turn: execution.plan.turn });
+    knowledge.isPublicTranscriptText, { gameId: sessionId, turn: execution.plan.turn }, publicEntry);
   const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const publicAnswers = outcome.beats.flatMap(({ quote, disclosures, requiredText }) => [quote, requiredText, ...disclosures ?? []])
     .filter((text): text is string => Boolean(text)).map(normalize);
@@ -2084,7 +2084,7 @@ export async function narrateTurnOutcome(
     const key = normalize(fact);
     return !key || !publicAnswers.some((answer) => ` ${answer} `.includes(` ${key} `));
   });
-  return { ...narration, text: [...queryParts.map(knowledge.visibleText), narration.text, followUp && knowledge.visibleText(followUp)]
-    .filter(Boolean).join("\n\n"),
+  return { ...narration, ...(params.plannerFallback && !defeated && { text: publicEntry(narration.text) }),
+    ...(privateQueries.length && { privateQueries }),
     ...(untoldPayoffs.length && { privatePayoffs: untoldPayoffs }) };
 }
