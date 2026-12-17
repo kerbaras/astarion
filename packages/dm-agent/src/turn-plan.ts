@@ -1585,6 +1585,7 @@ export async function planTurn(
 
   const rejections: string[] = [];
   const nudgedCritiques = new Set<string>();
+  let fallbackPlan: TurnPlan | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     const reply = await withModelRole("brain", () =>
       model.generate(plannerInstructions, messages, planTools));
@@ -1642,31 +1643,13 @@ export async function planTurn(
     }
     if (parsed.success && !problem) {
       const normalizedIntents = parsed.data.intents.map((intent) => normalizeAllyCallout(intent, context.party));
-      const critique = critiqueTurnPlan(normalizedIntents, params.state, params.sessionId);
-      if (critique) {
-        const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
-        params.onCritique?.({
-          kind: critique.kind,
-          intentId: critique.intentId,
-          detail: critique.detail,
-          nudged: shouldNudge,
-        });
-        if (shouldNudge) {
-          nudgedCritiques.add(critique.key);
-          messages.push({
-            role: "user",
-            text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): ${critique.nudge} Ajustalo y llamá a ${PLAN_TOOL_NAME}.`,
-          });
-          continue;
-        }
-      }
       const clarification: Clarification | undefined = parsed.data.clarification && {
         seat: parsed.data.clarification.seat,
         question: parsed.data.clarification.question,
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
-      return turnPlanSchema.parse({
+      const candidatePlan = turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,
         sequence: context.sequence,
@@ -1678,6 +1661,26 @@ export async function planTurn(
         ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
       });
+      const critique = critiqueTurnPlan(normalizedIntents, params.state, params.sessionId);
+      if (critique) {
+        const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
+        params.onCritique?.({
+          kind: critique.kind,
+          intentId: critique.intentId,
+          detail: critique.detail,
+          nudged: shouldNudge,
+        });
+        if (shouldNudge) {
+          fallbackPlan = candidatePlan;
+          nudgedCritiques.add(critique.key);
+          messages.push({
+            role: "user",
+            text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): ${critique.nudge} Ajustalo y llamá a ${PLAN_TOOL_NAME}.`,
+          });
+          continue;
+        }
+      }
+      return candidatePlan;
     }
     const reason = problem ?? "El planificador no devolvió un TurnPlan válido.";
     rejections.push(reason);
@@ -1686,5 +1689,6 @@ export async function planTurn(
       text: `El TurnPlan anterior (${JSON.stringify(raw ?? {})}) falló la validación: ${reason}. Corregilo y llamá a ${PLAN_TOOL_NAME}.`,
     });
   }
+  if (fallbackPlan) return fallbackPlan;
   throw new TurnPlanRejectedError(rejections);
 }

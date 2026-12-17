@@ -593,3 +593,39 @@ test("critiqueTurnPlan does not nudge a known reply when it fulfills a promised 
   assert.equal(execution.results[0].status, "applied");
   assert.equal(execution.results[0].eventSeqs.length, 1, "executor must record the narrative handoff event");
 });
+
+test("planTurn falls back to the valid pre-critique plan when retry drafts fail validation", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
+  const span = "Busco si hay alguna puerta secreta en las paredes.";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const attempt = attempts++;
+      if (attempt === 0) {
+        return {
+          text: "",
+          calls: [{
+            id: "plan",
+            name: "submit_turn_plan",
+            args: {
+              declarations: [{ actor: "ana", span, kind: "observe" }],
+              intents: [{ id: "search_door", kind: "observe", actor: "ana", span }],
+            },
+          }],
+        };
+      }
+      return { text: "no tool call", calls: [] };
+    },
+  }, {
+    runId: "run_1",
+    turn: 1,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: span }],
+  });
+  assert.equal(attempts, 3);
+  assert.equal(plan.intents.length, 1);
+  assert.equal(plan.intents[0].id, "search_door");
+});
