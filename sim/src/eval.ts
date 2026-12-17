@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { openai } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "./eval-budget.js";
 import { fixtureModels } from "./eval-fixture.js";
@@ -18,7 +19,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     live: { type: "boolean" }, "out-dir": { type: "string" }, "cap-usd": { type: "string", default: "10" },
     turns: { type: "string" }, seed: { type: "string" }, personas: { type: "string" }, "timeout-ms": { type: "string" },
-    runtime: { type: "string", default: "2" },
+    runtime: { type: "string", default: "2" }, kit: { type: "string" },
   } });
   const live = values.live === true;
   const dir = values["out-dir"];
@@ -31,8 +32,10 @@ async function main() {
     || !Number.isSafeInteger(seed) || seed < 0 || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000
     || personas.length < 2 || personas.length > 4 || personas.some((name) => !Object.hasOwn(personaStyles, name))
     || (!live && (values.personas !== undefined || values.turns !== undefined || values.seed !== undefined))) {
-    throw new Error("Usage: pnpm sim:eval --out-dir <new dir> [--runtime 1|2] [--live [--cap-usd 10] [--turns 6] [--seed N] [--personas cautious,social,beginner] [--timeout-ms 180000]]");
+    throw new Error("Usage: pnpm sim:eval --out-dir <new dir> [--runtime 1|2] [--live [--kit <absolute path>] [--cap-usd 10] [--turns 6] [--seed N] [--personas cautious,social,beginner] [--timeout-ms 180000]]");
   }
+  if (values.kit !== undefined && (!live || runtime !== 2)) throw new Error("--kit requires --live and runtime 2.");
+  const kitCampaign = values.kit === undefined ? undefined : loadExternalKit(values.kit, "--kit");
   const budget = new EvalBudget(Number(values["cap-usd"]));
   const key = process.env.OPENAI_API_KEY;
   if (live && !key) throw new Error("Missing OPENAI_API_KEY");
@@ -50,7 +53,7 @@ async function main() {
   mkdirSync(dir, { mode: 0o700 });
   let tick = 0;
   const table = await playTable(models, budget, {
-    path: join(dir, "game.sqlite"), seed, runtime, turns, personas: personas as Persona[], timeoutMs,
+    path: join(dir, "game.sqlite"), seed, runtime, turns, personas: personas as Persona[], timeoutMs, kitCampaign,
     ...(live ? {} : { now: () => tick++ }),
   });
   const review = await reviewTable(table, models.judge, models.player, budget, timeoutMs);

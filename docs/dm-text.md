@@ -66,6 +66,9 @@ cambios. Para retomar un archivo
 anterior, indicá `--log`. Podés indicar otro puerto con `--port`; el puerto
 predeterminado sigue siendo 8787 en loopback.
 
+Para un kit privado v2, definí `ASTARION_KIT_PATH=/ruta/absoluta/kit.private.json` antes de ejecutar `pnpm dm host` o `pnpm dm serve`; `--kit <ruta absoluta>` tiene prioridad.
+Guardá el kit y los archivos SQLite de esas partidas fuera del repositorio: el canon incluye una copia del kit.
+
 `host` lee las preferencias de modelos de `~/.astarion/host.env`, por ejemplo:
 
 ```dotenv

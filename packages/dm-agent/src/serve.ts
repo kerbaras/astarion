@@ -307,6 +307,7 @@ export async function serve(
   model: DmModel, path: string, dataDir: string, port: number, seed: number | undefined, timeoutMs: number, manualRolls: boolean,
   web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0" },
   defaultRuntime: 1 | 2 = 2,
+  kitCampaign?: CampaignPackageV2,
 ) {
   const configuredToken = process.env.ASTARION_HOST_TOKEN;
   if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
@@ -319,7 +320,7 @@ export async function serve(
   }
   const game = createGameServer(model, {
     audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
-    mesaDir: process.env.ASTARION_MESA_DIR,
+    mesaDir: process.env.ASTARION_MESA_DIR, kitCampaign,
   });
   const localOrigin = `http://127.0.0.1:${port}`;
   let lobby: ReturnType<typeof game.createLobby> | undefined;
@@ -337,7 +338,9 @@ export async function serve(
     throw error;
   }
   console.log(`Astarion multiplayer: ${localOrigin} (audit: ${path}; canon: ${dataDir})`);
-  console.log(`Partidas nuevas: ${defaultRuntime === 2 ? "runtime 2 (kit canon-demo v2)" : "runtime 1 (legado)"}, ${
+  const runtimeLabel = defaultRuntime === 2
+    ? `runtime 2 (kit ${kitCampaign?.id ?? "canon-demo"} v2)` : "runtime 1 (legado)";
+  console.log(`Partidas nuevas: ${runtimeLabel}, ${
     seed === undefined ? "semilla nueva por partida" : `semilla ${seed}`}.`);
   if (lobby) {
     const invitePath = `/play/${lobby.gameId}`;

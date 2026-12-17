@@ -209,3 +209,7 @@ packages/*/dist/
 
 # Hosted game data
 *.jsonl.games/
+
+# Private campaign kits
+*.private.json
+/campaigns/private/
