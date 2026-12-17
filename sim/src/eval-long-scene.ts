@@ -111,6 +111,6 @@ export const recallCheckpoints = [
 ] as const;
 
 export const owedCheckpoints = [
-  { beat: 3, seat: "Sora", match: "quién recibe el envío", answer: "Mara del Molino" },
-  { beat: 4, seat: "Kael", match: "a qué hora se recibe el envío", answer: "segunda campanada de la tarde" },
+  { beat: 3, seat: "Sora", match: "quién recibe el envío", deferred: "dejá pendiente responderme", answer: "Mara del Molino" },
+  { beat: 4, seat: "Kael", match: "a qué hora se recibe el envío", deferred: "quedo a la espera de una respuesta", answer: "segunda campanada de la tarde" },
 ] as const;
