@@ -17,9 +17,9 @@ const terra = "gpt-6.1-terra";
 const budgetMaximum = 100;
 
 export async function runQuality(
-  dir: string, options: { arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number },
+  dir: string, options: { arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number; signal: AbortSignal },
 ) {
-  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs } = options;
+  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs, signal } = options;
   if (!Number.isSafeInteger(plays) || plays < 2 || plays > 20
     || !Number.isSafeInteger(judges) || judges < 2 || judges > 10
     || !(capUsd > 0 && capUsd <= budgetMaximum)) {
@@ -64,13 +64,13 @@ export async function runQuality(
   let stopped = false;
   for (const scene of scenes) {
     const runs = [];
-    for (let play = 1; play <= plays && !stopped; play++) {
+    for (let play = 1; play <= plays && !stopped && !signal.aborted; play++) {
       const runDir = join(dir, `${scene.id}-${play}`);
       mkdirSync(runDir, { mode: 0o700 });
       const startSpend = budget.report().estimatedUsd;
       retrievals = retrievalCounts();
       const table = await playTable(models, budget, {
-        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true, captureReplyLedger: longHorizon,
+        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true, captureReplyLedger: longHorizon, signal,
       });
       const playEndSpend = budget.report().estimatedUsd;
       const reviews: Awaited<ReturnType<typeof judgeQuality | typeof judgeLong>>[] = [];
@@ -78,12 +78,12 @@ export async function runQuality(
       if (longHorizon && table.outcome !== "interrupted" && table.timings.length !== scene.turns) {
         issues.push(evalIssue(new Error("Long-horizon play ended before the final checkpoint"), table.timings.at(-1)?.turn ?? 0, "play"));
       }
-      if (table.outcome !== "interrupted" && !issues.length) {
+      if (table.outcome !== "interrupted" && !issues.length && !signal.aborted) {
         try {
           const assess: () => Promise<Awaited<ReturnType<typeof judgeQuality | typeof judgeLong>>> = longHorizon
             ? judgeLong.bind(null, judge, longEvidence(table))
             : judgeQuality.bind(null, judge, qualityEvidence(table));
-          budget.signal = AbortSignal.timeout(timeoutMs);
+          budget.signal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
           const samples = await Promise.allSettled(Array.from({ length: judges }, assess));
           for (const sample of samples) {
             if (sample.status === "fulfilled") reviews.push(sample.value);

@@ -37,8 +37,16 @@ async function main() {
       || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
       throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--long-horizon | --kit <absolute path> or ASTARION_KIT_PATH] [--arm main] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10]");
     }
-    await runQuality(dir, { arm: values.arm ?? "main", kit, longHorizon: values["long-horizon"], plays: Number(values["play-repeats"] ?? "3"),
-      judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs });
+    const controller = new AbortController();
+    const interrupt = () => controller.abort();
+    process.once("SIGINT", interrupt);
+    try {
+      await runQuality(dir, { arm: values.arm ?? "main", kit, longHorizon: values["long-horizon"], plays: Number(values["play-repeats"] ?? "3"),
+        judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs, signal: controller.signal });
+    } finally {
+      process.off("SIGINT", interrupt);
+      if (controller.signal.aborted) process.exitCode = 130;
+    }
     return;
   }
   if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined || values["long-horizon"]) {
@@ -87,5 +95,5 @@ async function main() {
 
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
+  process.exitCode ??= 1;
 });

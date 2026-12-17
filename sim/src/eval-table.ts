@@ -78,6 +78,7 @@ export async function playTable(
     scripted?: readonly (readonly string[])[];
     contextSystem?: DmContextSystemOption;
     captureReplyLedger?: boolean;
+    signal?: AbortSignal;
   },
 ) {
   const now = options.now ?? (() => performance.now());
@@ -123,6 +124,7 @@ export async function playTable(
     return view;
   };
   try {
+    options.signal?.throwIfAborted();
     const audit: ConstructorParameters<typeof MultiplayerGame>[3] = (entry) => {
       if (entry.event === "turn_error" && entry.recovered !== true) {
         issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
@@ -167,7 +169,11 @@ export async function playTable(
       const start = now();
       roundStart ??= start;
       heldTurn = undefined;
-      if (!consecutiveHolds) budget.signal = AbortSignal.timeout(options.timeoutMs);
+      if (!consecutiveHolds) {
+        const deadline = AbortSignal.timeout(options.timeoutMs);
+        budget.signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+      }
+      budget.check();
       const actions = await Promise.allSettled(before.eligible.map(async (id) => {
         const seat = seats.find(({ playerId }) => playerId === id);
         if (!seat) throw new EvalStop("dead_end", "Eligible actor has no player seat");

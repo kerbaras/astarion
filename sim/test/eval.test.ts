@@ -141,6 +141,32 @@ test("playTable pins the supplied kit instead of the bundled demo", async (t) =>
   assert.equal(header?.type === "run_started" && header.payload.campaignId, kitCampaign.id);
 });
 
+test("interrupting a hosted evaluation closes its active context before returning", async (t) => {
+  const controller = new AbortController();
+  const budget = new EvalBudget(1);
+  let closed = false;
+  let entered = false;
+  const table = await playTable(fixtureModels(2), budget, {
+    ...options(t), personas: ["cautious", "social"], seed: 43, http: true, timeoutMs: 10_000,
+    signal: controller.signal,
+    contextSystem: {
+      id: "interrupt-fixture",
+      async buildBrainContext() {
+        entered = true;
+        controller.abort();
+        budget.signal?.throwIfAborted();
+        return {};
+      },
+      buildNarratorContext: () => ({}),
+      async close() { closed = true; },
+    },
+  });
+  assert.equal(entered, true);
+  assert.equal(closed, true);
+  assert.equal(table.outcome, "interrupted");
+  assert.ok(table.issues.some(({ kind }) => kind === "stall"));
+});
+
 test("the runtime 2 canon report counts the hosted fallback after two rejected drafts", async (t) => {
   const config = options(t);
   const models = fixtureModels(2);
