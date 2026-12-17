@@ -3559,6 +3559,24 @@ test("a question can refer to another hero's successful read in the same turn", 
   assert.doesNotMatch(narration, /no hay indicios/iu);
 });
 
+test("a question about a same-turn reread still reveals the known marker finding", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const read = { id: "read", kind: "interact", actor: "ana", span: "Aparto la corteza del hito para leer las marcas",
+    featureId: "hito_del_sur", transitionId: "despejar_hito" } as const;
+  const first = play(store, ctx, 1, [read]);
+  assert.equal(first.execution.results[0].status, "applied");
+  const { intents } = turnPlanDraftSchema.parse({ intents: [read,
+    { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué dicen las marcas del sendero?", findingFromIntentId: "read" },
+  ] });
+  const { execution, outcome } = play(store, ctx, 2, intents);
+  assert.equal(execution.results[0].rejection?.code, "already_resolved");
+  assert.deepEqual(execution.results[0].eventSeqs, []);
+  assert.equal(execution.results[1].status, "applied");
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /Las marcas indican que el sendero baja hacia la Bóveda de Raíces/iu);
+  assert.doesNotMatch(narration, /no hay indicios/iu);
+});
+
 for (const face of [2, 16]) {
   test(`the black-roots recall makes its canonical lore public only on success (d20=${face})`, (t) => {
     const campaign = loadDemoKitCampaign();

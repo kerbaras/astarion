@@ -22,14 +22,14 @@ export function transitionFinding(state: Projection, sceneId: string, featureId:
     ?.transitions?.find(({ id }) => id === transitionId)?.finding;
 }
 
-type Finding = { ref: string; seq: number; fact: string; sceneId?: string; checkId?: string };
+type Finding = { ref: string; seq: number; fact: string; sceneId?: string; featureId?: string; transitionId?: string; checkId?: string };
 
 export function committedFindings(state: Projection, events: readonly CanonEvent[], sessionId: string, through: number): Finding[] {
   return events.flatMap((event) => {
     if (event.sessionId !== sessionId || event.seq > through) return [];
     const transition = (sceneId: string, featureId: string, transitionId: string, checkId?: string) => {
       const fact = transitionFinding(state, sceneId, featureId, transitionId);
-      return fact ? [{ ref: `${event.seq}:${featureId}:${transitionId}`, seq: event.seq, fact, sceneId, checkId }] : [];
+      return fact ? [{ ref: `${event.seq}:${featureId}:${transitionId}`, seq: event.seq, fact, sceneId, featureId, transitionId, checkId }] : [];
     };
     if (event.type === "feature_transitioned") {
       const { sceneId, featureId, transitionId } = event.payload;

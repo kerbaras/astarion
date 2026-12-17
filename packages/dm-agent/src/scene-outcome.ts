@@ -955,12 +955,15 @@ export function buildSceneOutcome(params: {
         ? checkState.sceneWorld?.scenes.get(checkScene.id)?.definition.checks?.find(({ id }) => id === intent.checkId)
         : undefined;
       if (intent.findingRef || intent.findingFromIntentId || check) findings ??= committedFindings(state, events, sessionId, state.seq);
-      const source = intent.findingFromIntentId && execution.results.find(({ intentId, status }) =>
-        intentId === intent.findingFromIntentId && status === "applied");
-      if (source && findings?.some(({ seq, fact }) => seq > execution.plan.sequence
+      const source = intent.findingFromIntentId && execution.results.find(({ intentId }) => intentId === intent.findingFromIntentId);
+      if (source && source.status === "applied" && findings?.some(({ seq, fact }) => seq > execution.plan.sequence
         && source.eventSeqs.includes(seq) && publicFinding(fact, knowledge))) continue;
       const explicit = intent.findingRef && findings?.find(({ ref, seq }) => ref === intent.findingRef && seq <= execution.plan.sequence);
-      const finding = publicFinding(explicit ? explicit.fact : undefined, knowledge);
+      const reread = sameScene && source && source.kind === "interact" && source.rejection?.code === "already_resolved"
+        ? intents.get(source.intentId) : undefined;
+      const known = scene && reread?.transitionId ? findings?.find(({ sceneId, featureId, transitionId, seq }) => sceneId === scene.id
+        && featureId === reread.featureId && transitionId === reread.transitionId && seq <= execution.plan.sequence) : undefined;
+      const finding = publicFinding((explicit || known)?.fact, knowledge);
       if (finding) {
         beats.push({ ref, kind: "event", fact: "", numbers: [], finding });
         continue;
