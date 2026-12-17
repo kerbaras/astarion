@@ -1815,20 +1815,32 @@ function advanceProjectedFeatures(
     const approachedFeature = !inCombat && intent.targetId && action === "step"
       ? scene.features.get(intent.targetId)
       : undefined;
-    const targetZone = approachedFeature?.zone !== undefined && !hiddenFeature(approachedFeature)
+    const anchorZones = !approachedFeature && intent.targetId && intent.targetId !== intent.actor
+      ? positions.get(intent.targetId)
+      : undefined;
+    const explicitZone = approachedFeature?.zone !== undefined && !hiddenFeature(approachedFeature)
       ? approachedFeature.zone
       : action === "engage"
         ? "cuerpo_a_cuerpo"
         : intent.zone;
-    if (!targetZone) return;
+    if (!explicitZone && !anchorZones && action !== "disengage") return;
     const next = new Set<Zone>();
     for (const zone of current) {
-      const diff = ZONE_ORDER[targetZone] - ZONE_ORDER[zone];
-      const stepped = approachedFeature
-        ? ZONES[ZONE_ORDER[zone] + Math.sign(diff)]
-        : Math.abs(diff) <= 1 ? targetZone : zone;
       if (intent.fallbackFor) next.add(zone);
-      next.add(stepped);
+      if (explicitZone) {
+        const diff = ZONE_ORDER[explicitZone] - ZONE_ORDER[zone];
+        next.add(approachedFeature
+          ? ZONES[ZONE_ORDER[zone] + Math.sign(diff)]
+          : Math.abs(diff) <= 1 ? explicitZone : zone);
+      } else if (anchorZones) {
+        for (const anchor of anchorZones) {
+          next.add(ZONES[ZONE_ORDER[zone] + Math.sign(ZONE_ORDER[anchor] - ZONE_ORDER[zone])]);
+        }
+      } else if (action === "disengage" && inCombat) {
+        next.add(ZONES[Math.min(ZONE_ORDER[zone] + 1, ZONE_ORDER.lejos)]);
+      } else {
+        next.add(zone);
+      }
     }
     positions.set(intent.actor, next);
     return;
