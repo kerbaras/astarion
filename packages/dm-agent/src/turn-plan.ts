@@ -134,6 +134,7 @@ export const turnPlanIntentSchema = z.strictObject({
   destinationId: idSchema.optional(),
   zone: zoneSchema.optional(),
   moveAction: z.enum(["step", "stand_up", "engage", "disengage"]).optional(),
+  gestureSpan: z.string().trim().min(1).max(300).optional(),
   restKind: z.enum(["corto", "largo"]).optional(),
   stat: statSchema.optional(),
   question: z.string().trim().min(1).max(400).optional(),
@@ -141,7 +142,11 @@ export const turnPlanIntentSchema = z.strictObject({
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture }, ctx) => {
+}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan }, ctx) => {
+  if (gestureSpan && (kind !== "move_local" || (moveAction ?? "step") !== "step" || !targetId
+    || targetId === actor || gestureSpan === span || !span.includes(gestureSpan))) {
+    ctx.addIssue({ code: "custom", path: ["gestureSpan"], message: "Citá solo el gesto adicional dentro del span del paso hacia un aliado." });
+  }
   if (departureCondition && kind !== "travel") {
     ctx.addIssue({ code: "custom", path: ["departureCondition"], message: "Solo un viaje puede tener un requisito de salida." });
   }
@@ -373,6 +378,7 @@ Reglas estrictas:
 - Si alguien declara Esquivar y solo expresa que queda disponible, alerta o cerca para ayudar si hace falta, eso describe su postura al esquivar, no una segunda acción de support o help. Emití solo defend para la postura; conservá por separado cualquier movimiento que realmente haya declarado. No hagas depender Esquivar de ese movimiento salvo que el jugador lo haya condicionado.
   - Antes de resolver, listá en declarations cada observación y cada guardia explícita, con actor, kind ("observe" o "guard") y su span textual. Citá exactamente ese mismo span al resolverla: observe se resuelve con observe o check y guard con supportAction:"guard". Proximidad, cautela, tener el arma lista, estar atento mientras viaja o examina no son montar guardia. No emitas support para una inspección. Una finalidad del viaje no se ejecuta antes de partir.
 - Posición en combate: clasificá por el efecto declarado, no por las palabras. Mantenerse donde ya está, seguir pegado a un aliado o no moverse de su lado es kind:"support", supportAction:"position": no mueve, no cambia alcance ni gasta acción. «Me quedo al lado de Bea para cubrirla», «la protejo» o «cubro a Bea sin moverme» sí declara protección: usá supportAction:"cover" o la Ayuda aplicable, aunque no haya movimiento. Si se pone junto a un aliado o avanza, usá kind:"move_local", moveAction:"step" y targetId como referencia; solo usá "engage" si busca trabarse.
+- En exploración, si un paso para ponerse al lado de un aliado en la misma zona incluye un gesto sin efecto mecánico, conservá toda la declaración en span y copiá solo el gesto literal en gestureSpan: «Me coloco junto a Bea y levanto el escudo» lleva gestureSpan:"levanto el escudo". Omitilo si solo declara el paso.
 - Un grito breve dirigido a otro héroe o al grupo es kind:"callout", targetId del héroe si es individual y span textual con sus palabras. Es habla libre; no uses talk, npcId ni questionOutcome, ni le atribuyas un efecto de juego.
   - Para avanzar hacia una zona, usá moveAction:"step" con zone del próximo tramo desde la posición del héroe; no pongas targetId de un feature en combate.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
@@ -1354,12 +1360,15 @@ function intentSourceProblem(
   clarification: PendingClarification | undefined,
 ): string | undefined {
   for (const intent of intents) {
-    const { actor, kind, span } = intent;
+    const { actor, kind, span, gestureSpan } = intent;
     const actorInputs = inputs.filter(({ seat }) => seat === actor);
     const cited = actorInputs.filter(({ text }) => declarationContains(text, span));
     const replyingToClarification = clarification?.seat === actor && actorInputs.length > 0;
     if (!cited.length && !replyingToClarification) {
       return `El intent de ${actor} («${span}») no cita su declaración en los mensajes consumidos de este beat.`;
+    }
+    if (gestureSpan && !actorInputs.some(({ text }) => text.includes(gestureSpan))) {
+      return `gestureSpan tiene que citar el gesto textual de ${actor}.`;
     }
     if (kind === "travel" && cited.length && cited.every(({ text }) => isTravelCheer(text))) {
       return `«${span}» no declara un viaje de ${actor}. Consumí el mensaje sin intent travel.`;

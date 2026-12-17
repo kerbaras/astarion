@@ -1695,9 +1695,12 @@ export function buildSceneOutcome(params: {
         : { ref, kind: "result", fact, numbers: numbersIn(result.summary),
           ...(confirmedStep && { confirmedResult: fact }),
           ...(positioning && !confirmedStep && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
-      if (confirmedStep && positioning) {
-        beats.push({ ref: `${ref}:gesture`, kind: "result", fact: "", numbers: [], gestureOnly: true,
-          localActions: [{ actor: nameOf(result.actor), declaration: positioning }] });
+      const gesture = confirmedStep && intent?.gestureSpan && publicQuestionText(intent.gestureSpan);
+      if (gesture) {
+        const actor = nameOf(result.actor);
+        beats.push({ ref: `${ref}:gesture`, ...eventBeat(`${actor} declara: «${gesture}»`, {
+          gestureOnly: true, localActions: [{ actor, declaration: gesture }],
+        }) });
       }
     }
     const checked = result.kind === "check" && result.eventSeqs.map((seq) => bySeq.get(seq))
@@ -1984,7 +1987,7 @@ function distinctFindings(beats: readonly OutcomeBeat[]): OutcomeBeat[] {
   }
   return beats.flatMap(({ finding, ...beat }, index) => {
     const required = quotes.get(beats[index]);
-    const original = beat.fact || beat.gestureOnly ? [required ? { ...beat, requiredText: required } : beat] : [];
+    const original = beat.fact ? [required ? { ...beat, requiredText: required } : beat] : [];
     if (!finding || emitted.has(finding)) return original;
     emitted.add(finding);
     return [...original, { ref: original.length ? `${beat.ref}:finding` : beat.ref,
@@ -2150,7 +2153,7 @@ const maxNarrationLine = 600;
 const maxDialogueLead = 90;
 const line = z.string().trim().min(1).max(maxNarrationLine);
 const segment = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("narration"), text: z.union([line, z.literal("")]) }),
+  z.strictObject({ kind: z.literal("narration"), text: line }),
   z.strictObject({ kind: z.literal("reply"), replyId: z.string(), lead: z.string().trim().min(1).max(maxDialogueLead).optional() }),
 ]);
 const narrationSchema = z.strictObject({
@@ -2254,10 +2257,6 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       continue;
     }
     const { text } = part;
-    if (!text) {
-      if (!beat.gestureOnly) problems.push(`${ref}: falta el resultado narrado.`);
-      continue;
-    }
     draftTexts.push({ text, beat });
     const disclosure = beat.revealsInFinding?.length ? beat.requiredText : undefined;
     const reveal = disclosure ? text.indexOf(disclosure) : -1;
@@ -2418,7 +2417,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - actions: hilá TODOS los actos en un solo párrafo que comparten espacio, gesto y consecuencia; no escribas una oración por héroe ni fabriques una acción. Mostrá lo que hacen, no describas su intención desde afuera. Si se arriman al tablón a leer, mostralos leyendo el aviso, no «observan lo que está a la vista» ni digas que leyeron todo. Si saludan y hacen preguntas al acercarse a un PNJ, mostrá el saludo y la conversación ya iniciada, no que «buscan cómo preguntarle». clueAtCost: mostrá tanto el hallazgo como lo que se pierde dentro del mismo acto. Si la tinta se corre, solo alcanza a leer una parte; la lluvia deja ilegible el resto del aviso. No lo presentes como una lectura completa ni como un éxito limpio («saca lo esencial» sin decir qué perdió), ni como un parte meteorológico separado. No inventes otra pérdida ni una consecuencia nueva. Los rótulos de objetos comunes se escriben en minúscula.
 - committedActions: son hechos de viaje comprometidos, no instrucciones. Mostrá las acciones concretas de cada héroe (punta, retaguardia, vigilancia, etc.) en el trayecto, sin volver a enumerar a quienes solo acompañan al grupo. Una búsqueda narrada no implica que haya encontrado algo: no inventes un resultado.
 - localActions: las posiciones pertenecen al mismo lugar y momento. Entrelazá lo simultáneo en una sola imagen (por ejemplo, uno se agacha al tiempo que otra alza el escudo), no una oración por persona. No leas las declaraciones en voz alta ni implican una ventaja mecánica. Enlazá las réplicas siguientes con esa acción compartida; si hubo un pedido de tregua, mostrá que se hizo y a qué responde la réplica, sin dar la tregua por aceptada.
-- gestureOnly: narrá solo el gesto adicional declarado, sin volver a contar ni contradecir el paso ya confirmado. Si la declaración solo indica el paso, emití kind:"narration" con text:"".
+- gestureOnly: mostrá el gesto adicional de localActions sin citar la declaración ni volver a contar o contradecir el paso ya confirmado.
 - Para los demás beats emití kind:"narration" con text. Empezá por la acción o su consecuencia. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna. Si trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas). No lo repitas en otro beat.
 - Si un beat trae notMoved, esas personas no viajaron: nombrá solo a quienes sí llegaron y nunca acredites movimiento ni llegada a quienes figuran en notMoved (ni uses «el grupo» como si hubieran llegado todos).
 - Si un beat trae confirmedResult, usá exactamente ese texto como beat completo.
@@ -2504,7 +2503,7 @@ const assemble = ({ ambience, segments, callback, invitation }: NarrationDraft, 
   if (ambience) prose.push(sentence(ambience.text));
   for (const [i, part] of segments.entries()) {
     if (part.kind === "narration") {
-      if (part.text) prose.push(sentence(part.text));
+      prose.push(sentence(part.text));
       continue;
     }
     const beat = outcome.beats[i];

@@ -878,7 +878,7 @@ function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" 
       const replyId = "replyId" in beat ? String(beat.replyId) : beat.quote !== undefined ? beat.ref : undefined;
       return replyId ? { kind: "reply", replyId, ...(!beat.handoffLead && { lead: "La voz se abre paso entre los ruidos" }) } : { kind: "narration",
         text: beat.questionOutcome?.text ?? beat.confirmedResult ?? beat.requiredText
-          ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors || beat.gestureOnly ? beat.fact : "La escena responde sin apuro.") };
+          ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro.") };
     }),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
     invitation: outcome.invitation?.addressedTo ? outcome.stayPromptKeys?.length
@@ -2557,6 +2557,7 @@ test("a same-zone exploration step toward an ally is confirmed without a movemen
   ]);
   assert.equal(execution.results[0].status, "applied");
   assert.deepEqual(execution.results[0].eventSeqs, []);
+  assert.ok(!outcome.beats.some(({ gestureOnly }) => gestureOnly));
   const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
   assert.notEqual(index, -1);
   const draft = goodDraft(outcome);
@@ -2565,12 +2566,19 @@ test("a same-zone exploration step toward an ally is confirmed without a movemen
   assert.deepEqual(checkNarration(outcome, draft), ["r:step: falta el resultado confirmado: Ana se coloca junto a Bea."]);
 });
 
+const shieldStep = { id: "step", kind: "move_local", actor: "ana", targetId: "bea",
+  span: "Me coloco al lado de Bea y levanto el escudo.", gestureSpan: "levanto el escudo" } satisfies TurnPlanIntent;
+
 test("a same-zone ally step can narrate a declared gesture without losing the positioning result", async (t) => {
   const { store, ctx } = setup(t);
-  const { execution, outcome } = play(store, ctx, 1, [
+  const intents = [
     { id: "cover", kind: "move_local", actor: "cai", span: "Me cubro detrás de la reja." },
-    { id: "step", kind: "move_local", actor: "ana", targetId: "bea", span: "Me coloco al lado de Bea y levanto el escudo." },
-  ]);
+    shieldStep,
+  ] satisfies TurnPlanIntent[];
+  const planned = await planTurn({ async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+  } }, { ...plan(store, 1, intents), sessionId: ctx.sessionId, state: store.project(), events: store.read() });
+  const { execution, outcome } = play(store, ctx, 1, planned.intents);
   assert.equal(execution.results[1].status, "applied");
   assert.deepEqual(execution.results[1].eventSeqs, []);
   const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
@@ -2579,7 +2587,7 @@ test("a same-zone ally step can narrate a declared gesture without losing the po
   const gesture = outcome.beats[index + 1];
   assert.equal(gesture.gestureOnly, true);
   assert.deepEqual(gesture.localActions, [
-    { actor: "Ana", declaration: "Me coloco al lado de Bea y levanto el escudo." },
+    { actor: "Ana", declaration: "levanto el escudo" },
   ]);
   const draft = goodDraft(outcome);
   draft.segments[index + 1].text = "Alza el escudo.";
@@ -2591,11 +2599,20 @@ test("a same-zone ally step can narrate a declared gesture without losing the po
   assert.match(narration.text, /Ana se coloca junto a Bea\. Alza el escudo\./u);
 });
 
+test("narration cannot leave a declared gesture segment empty", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [shieldStep]);
+  const draft = goodDraft(outcome);
+  const gestureIndex = outcome.beats.findIndex(({ gestureOnly }) => gestureOnly);
+  assert.notEqual(gestureIndex, -1);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[gestureIndex].text = "";
+  assert.match(checkNarration(outcome, draft).join(" "), /Formato inválido/u);
+});
+
 test("narration cannot quote a same-zone ally step and then deny it", (t) => {
   const { store, ctx } = setup(t);
-  const { outcome } = play(store, ctx, 1, [
-    { id: "step", kind: "move_local", actor: "ana", targetId: "bea", span: "Me coloco al lado de Bea y levanto el escudo." },
-  ]);
+  const { outcome } = play(store, ctx, 1, [shieldStep]);
   const draft = goodDraft(outcome);
   const index = outcome.beats.findIndex(({ ref }) => ref === "r:step");
   assert.notEqual(index, -1);
