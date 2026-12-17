@@ -99,7 +99,7 @@ export function conditionHolds(state: Projection, condition: SceneCondition): bo
       return [...world.visits.values()].some((visits) => visits.some(({ sceneId }) => sceneId === condition.sceneId));
     case "quest_flag":
       return state.world.quests.has(condition.questId)
-        && isDeepStrictEqual(state.world.quests.get(condition.questId), condition.flag);
+        && (condition.flag === undefined || isDeepStrictEqual(state.world.quests.get(condition.questId), condition.flag));
     case "item_held":
       return [...state.party.values()].some(({ inventory }) => (inventory.get(condition.itemId) ?? 0) > 0);
     case "location_scene":

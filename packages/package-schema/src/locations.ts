@@ -21,7 +21,10 @@ export const placeContentShape = {
   gmNotes: text.optional(),
 };
 
-/** A fact in canon that a scene trigger or a connection requirement can test. */
+/**
+ * A fact in canon that a scene trigger or a connection requirement can test. A `quest_flag` without `flag` holds once
+ * the quest is set to anything, such as the `job_reward_<job id>` quest the engine sets when a job reward is paid.
+ */
 export const sceneConditionSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("feature_state"), sceneId: idSchema, featureId: idSchema, state: idSchema }),
   z.strictObject({ type: z.literal("clue_discovered"), clueId: idSchema }),
@@ -30,7 +33,7 @@ export const sceneConditionSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("npc_disposition"), npcId: idSchema, disposition: idSchema }),
   z.strictObject({ type: z.literal("clock_filled"), sceneId: idSchema, clockId: idSchema }),
   z.strictObject({ type: z.literal("scene_visited"), sceneId: idSchema }),
-  z.strictObject({ type: z.literal("quest_flag"), questId: idSchema, flag: z.json() }),
+  z.strictObject({ type: z.literal("quest_flag"), questId: idSchema, flag: z.json().optional() }),
   z.strictObject({ type: z.literal("item_held"), itemId: idSchema }),
   z.strictObject({ type: z.literal("location_scene"), locationId: idSchema, sceneId: idSchema }),
 ]);
