@@ -4865,6 +4865,43 @@ test("a travel purpose phrased as a question does not block departure", (t) => {
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
 });
 
+test("a committed farewell and a lit lantern satisfy both prerequisites for departure", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+    { id: "bye", kind: "talk", actor: "bea", span: "Hasta luego, Ilse.", npcId: "herbalist", dialogueKind: "farewell" },
+    { id: "walk", kind: "travel", actor: "cai", span: "Con el farol encendido y después de despedirnos, cruzamos.",
+      routeId: "walk", departureCondition: "Con el farol encendido y después de despedirnos", dependsOn: ["light", "bye"] },
+  ]);
+  assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.response?.kind === "farewell"));
+  assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+for (const earlier of [false, true]) {
+  test(`a canonical prop transfer ${earlier ? "from the previous beat" : "in this beat"} satisfies departure without dialogue`, (t) => {
+    const campaign = kit();
+    campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+      releases: [{ topologyId: "dique", sceneId: "yard" }] };
+    campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+      "La herbolaria les entrega una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+    const { store, ctx } = setup(t, campaign);
+    const transfer: TurnPlanIntent = { id: "letter", kind: "handoff", actor: "ana", span: "Ilse, pasame la carta sellada.",
+      clueId: "latch", fromId: "herbalist", targetId: "ana" };
+    const travel: TurnPlanIntent = { id: "walk", kind: "travel", actor: "bea", span: "Con la carta sellada en mano, cruzamos.",
+      routeId: "walk", departureCondition: "Con la carta sellada en mano", ...(earlier ? {} : { dependsOn: ["letter"] }) };
+    const before = play(store, ctx, 1, [{ ...travel, dependsOn: undefined }]);
+    assert.equal(before.execution.results[0].rejection?.code, "dependency_not_met");
+    if (earlier) play(store, ctx, 2, [transfer]);
+    const { execution } = play(store, ctx, earlier ? 3 : 2, earlier ? [travel] : [transfer, travel]);
+    assert.ok(store.read().some(({ type }) => type === "clue_handed_off"));
+    assert.ok(store.read().every(({ type }) => type !== "npc_utterance"));
+    assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+    assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+  });
+}
+
 test("an unconditional companion cannot bypass one of two required stakes changes", (t) => {
   const { store, ctx } = setup(t, checkKit());
   const { execution } = play(store, ctx, 1, [
@@ -4971,6 +5008,38 @@ test("hosted travel consent survives a follow-up that obtains the promised hando
   const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
   try {
     assert.ok(canon.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+  } finally {
+    canon.close();
+  }
+  await table.until(({ sceneId }) => sceneId === "inside");
+});
+
+test("a prop transfer on the follow-up fulfills a hosted standing departure", async (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+    releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria les entrega una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const departure = "Con la carta sellada en mano, vamos a la Sala de cadenas.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
+      id: seat, actor: seat, span: text,
+      ...(text === departure ? { kind: "travel", routeId: "walk", departureCondition: "Con la carta sellada en mano" }
+        : { kind: "handoff", clueId: "latch", fromId: "herbalist", targetId: seat }),
+    })),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, departure, "departure");
+  table.ready(bea, "pass");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.state().sceneId, "yard");
+  table.submit(bea, "Ilse, pasame la carta sellada.", "handoff");
+  table.ready(ana, "ready");
+  await table.until(({ turn }) => turn >= 3);
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some(({ type }) => type === "clue_handed_off"));
   } finally {
     canon.close();
   }

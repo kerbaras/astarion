@@ -1,5 +1,5 @@
 import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
-import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer, StakesCheckOutcome } from "@astarion/engine";
+import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
@@ -264,9 +264,9 @@ const handoffItem = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "
   .match(/\b(?:una?|el|la)\s+(\p{L}+)/u)?.[1];
 const crossingHandoff = (crossing: string | undefined) => {
   const clause = crossing?.match(/^([^«]+):\s*«([^»]+)»/u);
-  const action = clause?.[1].match(/\b(?:les (?:pone en la mano|da|entrega|pasa)) ((?:un|una|el|la) [^.!?;]+)$/iu);
+  const action = clause?.[1].match(/\b(?:les (?:pone en la mano|da|entrega|pasa)) ((?:un|una|el|la) ([^.!?;]+))$/iu);
   const item = action && handoffItem(action[1]);
-  if (clause && item) return { lead: clause[1], gist: clause[2], item };
+  if (clause && action && item) return { lead: clause[1], gist: clause[2], item, propName: action[2] };
 };
 
 function handoffEvidence(state: Projection, events: readonly CanonEvent[], sessionId: string, intent: TurnPlanIntent) {
@@ -274,42 +274,50 @@ function handoffEvidence(state: Projection, events: readonly CanonEvent[], sessi
   const handoff = crossingHandoff(route?.crossing);
   if (!route || !handoff || !intent.departureCondition || !declarationContains(intent.departureCondition, handoff.item)) return;
   const entered = state.sceneWorld?.visits.get(sessionId)?.at(-1)?.entered.seq ?? 0;
-  const delivery = events.find((event): event is Extract<CanonEvent, { type: "npc_utterance" }> =>
+  const dialogue = events.find((event) =>
     event.seq > entered && event.sessionId === sessionId && event.type === "npc_utterance"
     && event.payload.sceneId === route.from && event.payload.narrativeHandoff?.lead === handoff.lead
     && event.payload.gist === handoff.gist);
-  return { route, delivery };
+  const heroes = new Set(presentHeroes(state, sessionId));
+  let deliverySeq = dialogue?.seq ?? 0;
+  for (const { definition, handoffs } of state.sceneWorld?.clues.values() ?? []) {
+    if (!definition.prop || !declarationContains(definition.prop.name, handoff.propName)) continue;
+    const transfer = handoffs?.filter((event) => event.sessionId === sessionId).at(-1);
+    if (transfer && heroes.has(transfer.toId)) deliverySeq = Math.max(deliverySeq, transfer.seq);
+  }
+  return { route, deliverySeq };
 }
 
-function departurePrerequisitesMet(intent: TurnPlanIntent, results: ReadonlyMap<string, IntentResult>,
+function recordsCompletedAct(event: CanonEvent): boolean {
+  switch (event.type) {
+    case "roll_requested":
+    case "roll_answered":
+    case "roll_cancelled":
+      return false;
+    case "npc_utterance":
+      return event.payload.response?.kind !== "refusal";
+    case "rule_resolved": {
+      const outcome = event.payload.outcome as { success?: boolean; hit?: boolean; attack?: { hit: boolean } | null };
+      return outcome.success !== false && outcome.hit !== false && outcome.attack?.hit !== false;
+    }
+    default:
+      return true;
+  }
+}
+
+function departurePrerequisitesMet(intent: TurnPlanIntent, results: ReadonlyMap<string, IntentResult>, sessionId: string,
   events: readonly CanonEvent[], handoff: ReturnType<typeof handoffEvidence>): boolean {
-  const delivery = handoff?.delivery;
-  if (handoff && !delivery) return false;
-  if (!intent.dependsOn?.length) return Boolean(delivery);
+  if (handoff && !handoff.deliverySeq) return false;
+  if (!intent.dependsOn?.length) return Boolean(handoff?.deliverySeq);
   return intent.dependsOn.every((id) => {
     const result = results.get(id);
-    if (result?.status !== "applied") return false;
-    return events.some((event) => {
-      if (!result.eventSeqs.includes(event.seq) && event.seq !== result.repeatOf) return false;
-      if (event.type === "rule_resolved") {
-        const outcome = event.payload.outcome as Partial<StakesCheckOutcome>;
-        return outcome.kind === "stakes_check_resolved" && outcome.success
-          && outcome.effects?.some(({ type }) => type === "feature");
-      }
-      if (event.type === "npc_utterance") {
-        const { npcId, response, narrativeHandoff } = event.payload;
-        return Boolean(narrativeHandoff || response?.kind === "deal" || response?.kind === "escort"
-          || (delivery && npcId === delivery.payload.npcId && response?.kind === "known"
-            && response.answerId === delivery.payload.narrativeHandoff?.answerId));
-      }
-      return event.type === "clue_handed_off" || event.type === "feature_transitioned"
-        || event.type === "local_moved" || event.type === "scene_traveled";
-    });
+    return result?.status === "applied" && !result.deferredAttack && events.some((event) => event.sessionId === sessionId
+      && (result.eventSeqs.includes(event.seq) || event.seq === result.repeatOf) && recordsCompletedAct(event));
   });
 }
 
 export function completedHandoffDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
-  plan: TurnPlan, results: readonly IntentResult[]): TurnPlanIntent[] {
+  plan: TurnPlan, results: readonly IntentResult[], afterSeq = 0): TurnPlanIntent[] {
   const session = state.sessions.get(sessionId);
   if (!session || session.combat || plan.clarification || plan.intents.some(({ kind }) => kind === "stay")) return [];
   const eligible = new Set(presentHeroes(state, sessionId));
@@ -321,7 +329,7 @@ export function completedHandoffDepartures(state: Projection, events: readonly C
       || !plan.inputs.some(({ id, seat }) => seat === actor
         && (id === undefined || !plan.consumedInputIds || plan.consumedInputIds.includes(id)))) continue;
     const handoff = handoffEvidence(state, events, sessionId, intent);
-    if (!handoff || !departurePrerequisitesMet(intent, resolved, events, handoff)) continue;
+    if (!handoff || handoff.deliverySeq <= afterSeq || !departurePrerequisitesMet(intent, resolved, sessionId, events, handoff)) continue;
     chosen.set(actor, { ...intent, id: `handoff-travel_${actor}`, dependsOn: undefined,
       routeId: handoff.route.id, destinationId: handoff.route.to });
   }
@@ -894,7 +902,7 @@ function partyDeparture(
       eventSeqs: [...departed.eventSeqs], spentAction: false,
     };
   }
-  if (departures.some((other) => other.departureCondition && !departurePrerequisitesMet(other, resolved, events,
+  if (departures.some((other) => other.departureCondition && !departurePrerequisitesMet(other, resolved, sessionId, events,
     handoffEvidence(state, events, sessionId, other)))) {
     const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);

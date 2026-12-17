@@ -1188,9 +1188,8 @@ export class MultiplayerGame {
     this.#backupRound(journal.turn);
     if (this.#runtimeVersion === 2) this.#scheduleCompaction(state);
     if (this.finished && !this.#compactionWork) this.#release();
-    if (!this.#closing && this.#phase === "waiting" && events.some((event) => event.seq > journal.startSeq
-      && event.sessionId === this.id && event.type === "npc_utterance" && event.payload.narrativeHandoff)
-      && this.#readyHandoffDeparture(events, state, true)) this.#resolve();
+    if (!this.#closing && this.#phase === "waiting"
+      && this.#readyHandoffDeparture(events, state, true, journal.startSeq)) this.#resolve();
   }
 
   #backupRound(turn: number) {
@@ -1584,7 +1583,7 @@ export class MultiplayerGame {
     };
   }
 
-  #readyHandoffDeparture(events = this.#store.read(), state = replay(events), automatic = false) {
+  #readyHandoffDeparture(events = this.#store.read(), state = replay(events), automatic = false, afterSeq = 0) {
     if (this.#runtimeVersion !== 2 || state.sessions.get(this.id)?.combat) return undefined;
     const entered = state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0;
     const boundary = events.filter((event) => event.sessionId === this.id
@@ -1597,7 +1596,7 @@ export class MultiplayerGame {
       if (!plan || previous.plannerFallback) continue;
       if (plan.intents.some(({ kind }) => kind === "stay")
         || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) break;
-      let departures = completedHandoffDepartures(state, events, this.id, plan, previous.planResults ?? []);
+      let departures = completedHandoffDepartures(state, events, this.id, plan, previous.planResults ?? [], afterSeq);
       if (automatic && departures.length) {
         const { heldDepartures, stayVetoes } = this.#departureContext(state);
         departures = departures.filter(({ routeId }) => !heldDepartures.some((held) => held.routeId === routeId && held.vetoIds?.length)
