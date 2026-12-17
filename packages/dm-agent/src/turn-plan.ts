@@ -146,11 +146,18 @@ export const turnPlanIntentSchema = z.strictObject({
   restKind: z.enum(["corto", "largo"]).optional(),
   stat: statSchema.optional(),
   question: z.string().trim().min(1).max(400).optional(),
+  ruleAnswer: z.strictObject({
+    text: z.string().trim().min(1).max(400),
+    citations: z.array(z.string().min(1)).min(1).max(4),
+  }).optional(),
   questionOutcome: questionOutcomeSchema.optional(),
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult }, ctx) => {
+}).superRefine(({ kind, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult }, ctx) => {
+  if (ruleAnswer && kind !== "query") {
+    ctx.addIssue({ code: "custom", path: ["ruleAnswer"], message: "Solo kind:query lleva ruleAnswer." });
+  }
   if (observationResult && kind !== "observe") {
     ctx.addIssue({ code: "custom", path: ["observationResult"], message: "observationResult solo se usa en intents kind:\"observe\"." });
   }

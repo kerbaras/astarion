@@ -17,6 +17,7 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
+import { citesPublicRules } from "./rules-manual.js";
 import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef, safeTargetlessObservation } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
@@ -1149,8 +1150,11 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_actor", "No se encontró la ficha del personaje.", state, sessionId) };
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== hero.id).map(({ name }) => name);
-        const { sheet: own, rules, answersQuestion } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
-        const fresh = [...own, ...rules].map((line) => [`${hero.id}:${line}`, line])
+        const { sheet: own, rules, answersQuestion: answeredBySheet } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
+        const ruleAnswer = (!rules.length || !answeredBySheet) && intent.ruleAnswer && citesPublicRules(intent.ruleAnswer.citations)
+          ? intent.ruleAnswer.text : undefined;
+        const answersQuestion = answeredBySheet || ruleAnswer !== undefined;
+        const fresh = [...own, ...rules, ...ruleAnswer ? [ruleAnswer] : []].map((line) => [`${hero.id}:${line}`, line])
           .filter(([key]) => !answeredQueries.has(key));
         fresh.forEach(([key]) => answeredQueries.add(key));
         const queryAnswer = fresh.map(([, line]) => line).join(" ") || undefined;

@@ -33,7 +33,8 @@ import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { TablePacer, tablePacing } from "./table-pacing.js";
 import type { SeatActivity } from "./table-pacing.js";
 import type { SeatRevocations } from "./seat-revocations.js";
-import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
+import { commitTurnPlan } from "./rulekeeper.js";
+import { completedConditionalDepartures, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { DeparturePlan, HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 import { rewardText, terminalRewardCommands } from "./terminal-reward.js";
 import type { TerminalReward } from "./terminal-reward.js";
@@ -1924,7 +1925,7 @@ export class MultiplayerGame {
             plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry] };
           }
         }
-        execution = executeTurnPlan(plan, { read: () => this.#store.read(), record,
+        execution = commitTurnPlan(plan, { read: () => this.#store.read(), record,
           committedCommand: (sessionId, id) => this.#store.committedCommand(sessionId, id),
         }, this.#context, {
           manualRolls: this.#settings.manualRolls,
