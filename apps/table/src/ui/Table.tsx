@@ -244,10 +244,11 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
         <div className="hosted-actions">
           <button type="button" className="ghost" aria-pressed={query} disabled={hostedInput.sending} onClick={() => setQuery(!query)}>{query ? "Volver a mi acción" : "Consulta privada"}</button>
           {hosted.phase === "retryable"
-            ? <button type="button" className="ghost" disabled={hostedInput.sending} onClick={() => void hostedInput.retry()}>Retomar turno</button>
+            ? <button type="button" className="ghost" disabled={hostedInput.sending || Boolean(hosted.pauseReason)} onClick={() => void hostedInput.retry()}>Retomar turno</button>
             : <button type="button" className="ghost" disabled={!canAct || Boolean(hostedRoll) || hostedInput.sending || (hosted.freeFlow && (hosted.phase !== "waiting" || hosted.ready || hostedInput.confirmed || seconds === 0))} onClick={() => void hostedInput.submit({ kind: "ready" })}>Pasar turno</button>}
         </div>
       )}
+      {hosted?.pauseReason && <p className="composer-notice" role="status">{hosted.pauseReason}</p>}
       {receiptText && !(dice && hostedRoll) && (
         <div className="hosted-receipt-row">
           <button type="button" className="composer-notice hosted-receipt" role={hostedInput.receipt?.kind === "rejected" ? "alert" : "status"} onClick={hostedInput.clearReceipt}>

@@ -1,4 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION } from "@astarion/engine";
 import type { CanonEvent, Command, Projection, RollAnswer } from "@astarion/engine";
@@ -25,6 +27,7 @@ import { departureStayVetoes, heldDepartures, pendingClarification, planTurn, sp
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
+import type { SeatRevocations } from "./seat-revocations.js";
 import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 
@@ -62,10 +65,10 @@ type Entry = {
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
 type TableView = ReturnType<typeof d20Canon>;
-type Recovery = { digest: string; expires: number };
+type Recovery = { digest: string; expires: number; revision?: number };
 type HostedCommandReceipt = { playerId: string; id: string; turn: number; digest: string };
 type AsideCommandReceipt = Pick<HostedCommandReceipt, "turn" | "digest">;
-type Settings = { size: number; timeoutMs: number; manualRolls: boolean; runtime?: 1 | 2; topologyId?: string };
+type Settings = { size: number; timeoutMs: number; manualRolls: boolean; runtime?: 1 | 2; topologyId?: string; seatInvites?: boolean };
 type Checkpoint = {
   settings: Settings;
   tokenKey: string;
@@ -160,6 +163,7 @@ export class MultiplayerGame {
   constructor(
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
+    private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; seatRevocations?: SeatRevocations } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -194,6 +198,7 @@ export class MultiplayerGame {
         manualRolls: create.manualRolls,
         ...(create.runtime !== undefined && { runtime: create.runtime }),
         ...(create.topologyId !== undefined && { topologyId: create.topologyId }),
+        ...(create.seatInvites && { seatInvites: true }),
       });
       if (!settings) throw new Error("Missing hosted game checkpoint");
       this.#settings = settings;
@@ -267,6 +272,7 @@ export class MultiplayerGame {
   }
 
   resume() {
+    if (this.host.pauseReason?.()) return;
     if (this.#phase === "waiting" && !this.#journal && !this.#inbox.length && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
     if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2) this.#scheduleCompaction(replay(this.#store.read()));
     if (this.#phase === "resolving") {
@@ -296,7 +302,11 @@ export class MultiplayerGame {
       } else if ((this.#journal || !this.#inbox.length) && eligible.every((id) => this.#ready(id))) {
         this.#resolve("play", this.#runtimeVersion === 2 && this.#deadline !== null && this.#deadline <= Date.now());
       }
-      else if (this.#deadline !== null) this.#arm(this.#deadline);
+      else if (this.#deadline !== null) {
+        const rearm = !this.#journal && this.#deadline <= Date.now() && this.#view().combat.active;
+        this.#arm(rearm ? undefined : this.#deadline);
+        if (rearm) this.#save();
+      }
     } else if (this.#phase === "lobby") {
       this.#openLobby(this.#view().party.length);
     }
@@ -400,8 +410,12 @@ export class MultiplayerGame {
     return row ? JSON.parse(String(row.journal)) as Journal : undefined;
   }
 
+  #seatRevision(playerId: string) {
+    return Math.max(this.#revisions.get(playerId) ?? 0, this.host.seatRevocations?.revision(this.id, playerId) ?? 0);
+  }
+
   #playerToken(playerId: string) {
-    const revision = this.#revisions.get(playerId);
+    const revision = this.#seatRevision(playerId);
     return createHmac("sha256", this.#tokenKey).update(revision ? `${playerId}:${revision}` : playerId).digest("hex");
   }
 
@@ -443,13 +457,39 @@ export class MultiplayerGame {
   }
 
   join(name: string, job: JobId, gender?: Gender) {
+    if (this.#settings.seatInvites) throw new GameError(403, "Esta mesa requiere un enlace de asiento.");
+    return this.#join(name, job, gender);
+  }
+
+  seatInvites() {
+    return this.#settings.seatInvites ? Array.from({ length: this.#settings.size }, (_, i) => {
+      const playerId = `hero_${i + 1}`;
+      const code = createHmac("sha256", this.#tokenKey).update(`invite:${playerId}`).digest("base64url");
+      return { playerId, code };
+    }) : [];
+  }
+
+  invitedSeat(code: string, character?: { name: string; job: JobId; gender?: Gender }) {
+    const invite = this.seatInvites().find((seat) => Buffer.byteLength(code) === seat.code.length
+      && timingSafeEqual(Buffer.from(code), Buffer.from(seat.code)));
+    if (!invite) throw new GameError(401, "El enlace de asiento no es válido.");
+    const { playerId } = invite;
+    const existing = this.#view(this.#events()).party.find(({ id }) => id === playerId);
+    if (existing) return { playerId, name: existing.name, token: this.#playerToken(playerId) };
+    if (this.#phase !== "lobby") throw new GameError(409, "La mesa ya no acepta personajes nuevos.");
+    if (!character) return null;
+    const { name, job, gender } = character;
+    return { ...this.#join(name, job, gender, playerId), name: formatCharacterName(name.normalize("NFC")) };
+  }
+
+  #join(name: string, job: JobId, gender?: Gender, seatId?: string) {
     if (this.#phase !== "lobby") throw new GameError(409, "The party is already full.");
     const displayName = formatCharacterName(name.normalize("NFC"));
     const { party } = this.#view();
     if (party.some((hero) => nameKey(hero.name) === nameKey(displayName))) {
       throw new GameError(409, "That character name is taken.");
     }
-    const playerId = `hero_${party.length + 1}`;
+    const playerId = seatId ?? `hero_${party.length + 1}`;
     const setup = { sessionId: this.id, actor: "setup" };
     const event = this.#store.record({
       type: "resolve_rule", action: "create_character",
@@ -484,6 +524,7 @@ export class MultiplayerGame {
         ));
       }
       this.#save();
+      this.#backupRound(0);
     }
   }
 
@@ -792,7 +833,7 @@ export class MultiplayerGame {
     if (this.finished) throw new GameError(409, "The table has already closed.");
     const code = randomBytes(32).toString("base64url");
     const expires = Date.now() + recoveryLifetime;
-    this.#recovery.set(player.id, { digest: recoveryDigest(code), expires });
+    this.#recovery.set(player.id, { digest: recoveryDigest(code), expires, revision: this.#seatRevision(player.id) });
     this.#save();
     return { code, expires };
   }
@@ -805,15 +846,22 @@ export class MultiplayerGame {
     if (this.finished || !record) throw new GameError(401, "El enlace de recuperación no es válido o venció.");
     const [playerId, recovery] = record;
     const player = this.#view().party.find(({ id }) => id === playerId);
-    if (!player) throw new GameError(401, "El enlace de recuperación no es válido o venció.");
-    const revision = this.#revisions.get(playerId) ?? 0;
-    this.#recovery.delete(playerId);
-    this.#revisions.set(playerId, revision + 1);
-    try { this.#save(); }
-    catch (error) {
-      this.#recovery.set(playerId, recovery);
-      this.#revisions.set(playerId, revision);
-      throw error;
+    const revision = this.#seatRevision(playerId);
+    if (!player || (recovery.revision ?? this.#revisions.get(playerId) ?? 0) !== revision) {
+      throw new GameError(401, "El enlace de recuperación no es válido o venció.");
+    }
+    if (this.host.seatRevocations) {
+      this.host.seatRevocations.rotate(this.id, playerId, revision + 1);
+      this.#recovery.delete(playerId);
+    } else {
+      this.#recovery.delete(playerId);
+      this.#revisions.set(playerId, revision + 1);
+      try { this.#save(); }
+      catch (error) {
+        this.#recovery.set(playerId, recovery);
+        this.#revisions.set(playerId, revision);
+        throw error;
+      }
     }
     this.#seen.set(playerId, now);
     return { playerId, name: player.name, token: this.#playerToken(playerId) };
@@ -879,6 +927,7 @@ export class MultiplayerGame {
   }
 
   #arm(deadline = Date.now() + this.#settings.timeoutMs, readyAt?: number) {
+    if (this.host.pauseReason?.()) return;
     if (this.#timer && readyAt === undefined) return;
     clearTimeout(this.#timer);
     this.#deadline = deadline;
@@ -895,6 +944,7 @@ export class MultiplayerGame {
   }
 
   #resolve(mode: "play" | "interrupted" | "retryFromCanon" = "play", timedOut = false) {
+    if (this.host.pauseReason?.()) { this.#clearTimer(); return; }
     const view = this.#view();
     const journal = this.#collect(this.#eligible(view));
     journal.readyAt = undefined;
@@ -1043,8 +1093,28 @@ export class MultiplayerGame {
     journal.stage = "narrated";
     this.#publishRecaps(journal);
     this.#journal = undefined;
+    this.#backupRound(journal.turn);
     if (this.#runtimeVersion === 2) this.#scheduleCompaction(state);
     if (this.finished && !this.#compactionWork) this.#release();
+  }
+
+  #backupRound(turn: number) {
+    if (!this.host.checkpointsDir) return;
+    let temp: string | undefined;
+    try {
+      const dir = join(this.host.checkpointsDir, this.id);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      temp = mkdtempSync(join(dir, ".round-"));
+      const file = join(temp, "canon.sqlite");
+      this.#db.prepare("VACUUM INTO ?").run(file);
+      chmodSync(file, 0o600);
+      renameSync(file, join(dir, `round-${turn}.sqlite`));
+      this.audit({ event: "round_checkpoint", gameId: this.id, turn });
+    } catch (error) {
+      this.audit({ event: "checkpoint_error", gameId: this.id, turn, error: String(error) });
+    } finally {
+      if (temp) rmSync(temp, { recursive: true, force: true });
+    }
   }
 
   #publishRecaps(journal: Journal) {

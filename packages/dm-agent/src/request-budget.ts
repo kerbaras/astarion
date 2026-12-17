@@ -1,9 +1,14 @@
-import { tokenCost, tokenRates } from "@astarion/dm-agent/pricing";
-import type { RequestInterceptor } from "@astarion/dm-agent/providers";
+import { tokenCost, tokenRates } from "./pricing.js";
+import type { RequestInterceptor } from "./providers.js";
 
 type ModelRole = "brain" | "narrator" | "player" | "judge";
 type Usage = { input: number; cached: number; output: number };
 type Call = { role: ModelRole; model: string; reservedUsd: number; estimatedUsd?: number; usage?: Usage };
+export type SpendLedger = {
+  exhausted(): boolean;
+  reserve(usd: number): boolean;
+  settle(deltaUsd: number): void;
+};
 export type StopKind = "spend_cap" | "stall" | "exception" | "dead_end";
 
 export class EvalStop extends Error {
@@ -31,12 +36,13 @@ export class EvalBudget {
   #stop?: EvalStop;
   signal?: AbortSignal;
 
-  constructor(readonly capUsd: number) {
+  constructor(readonly capUsd: number, private readonly ledger?: SpendLedger) {
     if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error("Spend cap must be positive");
   }
 
   check() {
     if (this.#stop) throw this.#stop;
+    if (this.ledger?.exhausted()) this.#halt("spend_cap", "The hosted game reached its model spend cap");
     if (this.signal?.aborted) this.#halt("stall", "Table deadline reached");
   }
 
@@ -58,7 +64,7 @@ export class EvalBudget {
       // Reserve uncached UTF-8 bytes plus framing headroom, and all allowed output (including reasoning).
       const maxInput = Buffer.byteLength(body) + 8192;
       const reservedUsd = tokenCost(rates, maxInput, maxOutput).total;
-      if (this.#committed + reservedUsd >= this.capUsd) {
+      if (this.ledger ? !this.ledger.reserve(reservedUsd) : this.#committed + reservedUsd >= this.capUsd) {
         this.#halt("spend_cap", `Stopped before ${role} (${model}); next reservation $ ${reservedUsd.toFixed(6)} would reach the cap`);
       }
       const call: Call = { role, model, reservedUsd };
@@ -68,6 +74,7 @@ export class EvalBudget {
       try {
         response = await send(this.signal);
       } catch (error) {
+        if (this.ledger) throw error;
         const message = error instanceof Error ? error.message : "";
         const status = /^OpenAI(?: Responses)?: HTTP (\d{3})$/u.exec(message)?.[1];
         if (this.signal?.aborted || (error instanceof Error && error.name === "TimeoutError")) {
@@ -76,9 +83,14 @@ export class EvalBudget {
         this.#halt("exception", `${role} (${model}) request failed${status ? ` (HTTP ${status})` : ""}`);
       }
       const usage = readUsage(response);
-      if (!usage) this.#halt("exception", `Missing usage from ${role} (${model}); reservation retained`);
+      if (!usage) {
+        const message = `Missing usage from ${role} (${model}); reservation retained`;
+        if (this.ledger) throw new EvalStop("exception", message);
+        this.#halt("exception", message);
+      }
       call.usage = usage;
       call.estimatedUsd = tokenCost(rates, usage.input, usage.output, usage.cached).total;
+      this.ledger?.settle(call.estimatedUsd - reservedUsd);
       this.#committed += call.estimatedUsd - reservedUsd;
       if (usage.input > maxInput || usage.output > maxOutput) {
         this.#halt("exception", `${role} (${model}) usage exceeded the request estimate bound`);

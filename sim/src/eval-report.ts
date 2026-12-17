@@ -1,7 +1,7 @@
 import { axes, cr2Study, rubric } from "./eval-review.js";
 import type { ReviewResult } from "./eval-review.js";
 import type { TableResult } from "./eval-table.js";
-import type { EvalBudget } from "./eval-budget.js";
+import type { EvalBudget } from "@astarion/dm-agent/request-budget";
 
 export type EvalReport = {
   mode: "live" | "fixture";

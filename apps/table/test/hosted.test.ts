@@ -51,6 +51,20 @@ describe("Hosted Mesa", () => {
     }));
   });
 
+  it("checks an invite before offering character creation and claims it with the table password", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(Response.json(seat));
+    const api = new HostedApi(game, password, fetcher);
+    await expect(api.invitedSeat("seat-code")).resolves.toBeNull();
+    await expect(api.invitedSeat("seat-code", { name: "Ana", job: "mago" })).resolves.toEqual(seat);
+    expect(fetcher).toHaveBeenNthCalledWith(2, path + "/seat", expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({ "X-Astarion-Password": password }),
+      body: '{"code":"seat-code","character":{"name":"Ana","job":"mago"}}',
+    }));
+  });
+
   it("sends strict wire messages and distinguishes matching receipts, rejection and private answers", async () => {
     const requests: unknown[] = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {

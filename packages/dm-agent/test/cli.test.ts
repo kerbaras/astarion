@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -168,7 +169,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     let errors = "";
     child.stdout.on("data", (chunk) => {
       startup += chunk;
-      if (startup.includes("Invitación:")) resolve(startup);
+      if (startup.includes("Invitación:") || /^Asiento 4: .*#seat=\S+$/m.test(startup)) resolve(startup);
     });
     child.stderr.on("data", (chunk) => { errors += chunk; });
     const exited = once(child, "exit");
@@ -208,7 +209,7 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
         ASTARION_KIT_PATH: option === "env" ? kitPath : "ignored-relative-path",
       });
       assert.ok(output.includes(`runtime 2 (kit ${id} v2)`));
-      const file = readdirSync(dataDir).find((name) => name.endsWith(".sqlite"));
+      const file = readdirSync(dataDir).find((name) => /^game_[a-f0-9]{32}\.sqlite$/u.test(name));
       assert.ok(file);
       const canon = new SqliteCanonLog(join(dataDir, file), undefined, { readOnly: true });
       try {
@@ -218,6 +219,43 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
         canon.close();
       }
     }
+
+    const mesaDir = join(home, "mesa");
+    mkdirSync(mesaDir);
+    writeFileSync(join(mesaDir, "index.html"), "<title>Mesa</title>");
+    const seatDataDir = join(home, "seat-game");
+    const seated = await start(["--data-dir", seatDataDir, "--seats", "4"], { ASTARION_MESA_DIR: mesaDir });
+    const seatLinks = seated.match(/^Asiento \d: .*#seat=\S+$/gm);
+    assert.equal(seatLinks?.length, 4);
+    const gameId = /\/play\/(game_[a-f0-9]{32})#seat=/.exec(seated)?.[1];
+    assert.ok(gameId);
+    const resume = ["--data-dir", seatDataDir, "--resume-game", gameId];
+    const db = new DatabaseSync(join(seatDataDir, `${gameId}.sqlite`));
+    const readCheckpoint = () => db.prepare("SELECT checkpoint FROM hosted_game WHERE id = 1").get()!.checkpoint as string;
+    db.prepare("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'waiting', '$.turn', 2) WHERE id = 1").run();
+    const beforeRejectedResume = readCheckpoint();
+    await assert.rejects(start(resume), /--resume-game requiere ASTARION_MESA_DIR para una mesa con enlaces de asiento/);
+    try { assert.equal(readCheckpoint() === beforeRejectedResume, true, "reject before resume writes a recap"); }
+    finally { db.close(); }
+    const resumed = await start(resume, { ASTARION_MESA_DIR: mesaDir });
+    assert.deepEqual(resumed.match(/^Asiento \d: .*#seat=\S+$/gm), seatLinks);
+
+    const legacyDataDir = join(home, "legacy-game");
+    const legacyStartup = await start(["--data-dir", legacyDataDir]);
+    const legacyGameId = /\/play\/(game_[a-f0-9]{32})/.exec(legacyStartup)?.[1];
+    assert.ok(legacyGameId);
+    const legacyCanon = join(legacyDataDir, `${legacyGameId}.sqlite`);
+    const crash = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { DatabaseSync } from "node:sqlite";
+      const db = new DatabaseSync(process.argv[1]);
+      db.exec("PRAGMA journal_mode=DELETE; PRAGMA cache_size=2; BEGIN IMMEDIATE");
+      db.exec("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'waiting', '$.turn', 2)");
+      db.exec("CREATE TABLE spill (bytes BLOB); INSERT INTO spill VALUES (zeroblob(1000000))");
+      process.kill(process.pid, "SIGKILL");
+    `, legacyCanon]);
+    assert.equal(crash.signal, "SIGKILL");
+    assert.ok(existsSync(`${legacyCanon}-journal`));
+    assert.match(await start(["--data-dir", legacyDataDir, "--resume-game", legacyGameId]), /Invitación:/);
 
     const explicit = { LANGFUSE_HOST: "http://127.0.0.1:4000" };
     assert.deepEqual(hostLangfuseEnv(explicit, home), explicit);
@@ -271,6 +309,25 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     }
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("host validates both capped models before creating a spend ledger", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-invalid-budget-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { HOME: dir, USERPROFILE: dir, OPENAI_API_KEY: "test", GEMINI_API_KEY: "test" };
+  for (const [args, error] of [
+    [["--provider", "gemini"], /requiere modelos oficiales de OpenAI/],
+    [["--narrator-provider", "gemini", "--narrator-model", "gemini-test"], /requiere modelos oficiales de OpenAI/],
+    [["--provider", "openai", "--model", "unpriced-model"], /No standard rate for unpriced-model/],
+  ] as const) {
+    const dataDir = join(dir, "games");
+    const result = spawnSync(process.execPath, [
+      cli, "host", "--log", join(dir, "audit.jsonl"), "--data-dir", dataDir, "--cap-usd", "100", ...args,
+    ], { env, encoding: "utf8", timeout: 5_000 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, error);
+    assert.ok(!existsSync(dataDir));
   }
 });
 

@@ -5,8 +5,8 @@ import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { EvalStop } from "./eval-budget.js";
-import type { EvalBudget, StopKind } from "./eval-budget.js";
+import { EvalStop } from "@astarion/dm-agent/request-budget";
+import type { EvalBudget, StopKind } from "@astarion/dm-agent/request-budget";
 import { players } from "./session.js";
 import { verifyCanon, verifyReplay } from "./verification.js";
 

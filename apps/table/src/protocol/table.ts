@@ -89,6 +89,7 @@ export type HostedTurn = {
   phase: "lobby" | "waiting" | "resolving" | "retryable" | "finished";
   canAct: boolean;
   canAside?: boolean;
+  pauseReason?: string;
   freeFlow?: boolean;
   ready: boolean;
   combat: { actorId: string | null; actorName: string | null } | null;
