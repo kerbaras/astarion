@@ -1366,7 +1366,8 @@ function adjudicateIntent(
 
       case "callout": {
         const ally = intent.targetId && sheets.get(intent.targetId);
-        if (!scene || (intent.targetId && (!ally || ally.id === intent.actor || session?.escapePositions?.has(ally.id)))) {
+        if (!scene || (intent.targetId && (!ally || ally.id === intent.actor
+          || session?.leftBehind?.has(ally.id) || session?.escapePositions?.has(ally.id)))) {
           return { result: reject(intent, "invalid_target", "No hay un aliado presente a quien llamar.", state, sessionId) };
         }
         return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",

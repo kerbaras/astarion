@@ -3857,6 +3857,9 @@ test("a partial Huir retreat takes the escaped heroes out, leaves the fallen beh
   assert.equal(farHeal.results[0].rejection?.code, "invalid_target", "a hero left in another room is out of reach");
   assert.equal((state().party.get(left)!.sheet as CharacterSheet).hp, 0);
 
+  const shout = play(carrier, { kind: "callout", targetId: left }, `¡Aguantá, ${leftName}!`);
+  assert.equal(shout.results[0].rejection?.code, "invalid_target", "a hero left in another scene cannot hear a callout");
+
   const back = play(carrier, { kind: "travel", routeId: "back" }, "Vuelvo al patio a buscar a mi compañera");
   assert.equal(back.results[0].status, "applied", JSON.stringify(back.results[0].rejection));
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
