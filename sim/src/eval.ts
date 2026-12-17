@@ -6,6 +6,7 @@ import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { openai } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { fixtureModels } from "./eval-fixture.js";
+import { runQuality } from "./eval-quality.js";
 import { markdown } from "./eval-report.js";
 import type { EvalReport } from "./eval-report.js";
 import { reviewTable } from "./eval-review.js";
@@ -20,6 +21,7 @@ async function main() {
     live: { type: "boolean" }, "out-dir": { type: "string" }, "cap-usd": { type: "string", default: "10" },
     turns: { type: "string" }, seed: { type: "string" }, personas: { type: "string" }, "timeout-ms": { type: "string" },
     runtime: { type: "string", default: "2" }, kit: { type: "string" },
+    quality: { type: "boolean" }, arm: { type: "string" }, "play-repeats": { type: "string" }, "judge-repeats": { type: "string" },
   } });
   const live = values.live === true;
   const dir = values["out-dir"];
@@ -27,6 +29,20 @@ async function main() {
   const runtime = values.runtime === "1" ? 1 : 2;
   const seed = values.seed === undefined ? (live ? randomInt(2 ** 48 - 1) : runtime === 1 ? 42 : 43) : Number(values.seed);
   const timeoutMs = Number(values["timeout-ms"] ?? "180000");
+  if (values.quality) {
+    const kit = values.kit ?? process.env.ASTARION_KIT_PATH;
+    if (!live || !dir || !kit || values.runtime !== "2" || values.turns !== undefined
+      || values.personas !== undefined || values.seed !== undefined
+      || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
+      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--kit <absolute path> or ASTARION_KIT_PATH] [--arm main] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10]");
+    }
+    await runQuality(dir, { arm: values.arm ?? "main", kit, plays: Number(values["play-repeats"] ?? "3"),
+      judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs });
+    return;
+  }
+  if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined) {
+    throw new Error("--arm, --play-repeats and --judge-repeats require --quality");
+  }
   const personas = (values.personas ?? "cautious,social,beginner").split(",");
   if (!dir || !["1", "2"].includes(values.runtime) || !Number.isSafeInteger(turns) || turns < 1 || turns > 30
     || !Number.isSafeInteger(seed) || seed < 0 || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000
