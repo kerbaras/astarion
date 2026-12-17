@@ -2526,6 +2526,23 @@ test("a feature refusal names the way into reach, and approaching it commits the
   assert.equal(attempt().results[0].status, "applied");
 });
 
+test("a narrative improvisation can target a reachable scene feature without changing canon state or opening combat", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.zone = "cuerpo_a_cuerpo";
+  const { state, ctx, play, combat, rules } = combatTable(t, 12, kit);
+  const maneuver = {
+    kind: "improvise", targetId: "lantern",
+    improvisation: { id: "tap", name: "Dar unos golpecitos en el farol", target: "any", roll: "none" },
+  } as const;
+  assert.equal(play("ana", maneuver, "Doy unos golpecitos en el farol").results[0].rejection?.code, "out_of_range");
+  assert.equal(play("ana", { kind: "move_local", targetId: "lantern" }).results[0].status, "applied");
+  const before = projectScene(state(), ctx.sessionId)?.features.get("lantern")?.state;
+  assert.equal(play("ana", maneuver, "Doy unos golpecitos en el farol").results[0].status, "applied");
+  assert.equal(rules("improvise").at(-1)?.payload.args.targetId, "lantern");
+  assert.equal(projectScene(state(), ctx.sessionId)?.features.get("lantern")?.state, before);
+  assert.ok(!combat());
+});
+
 test("a successful boost grants only the beneficiary reach to the specified feature", (t) => {
   const kit = sluiceKit();
   kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.zone = "cuerpo_a_cuerpo";
@@ -2660,7 +2677,9 @@ test("a direct question with no visible lead gets a scoped answer alongside othe
     ],
   }, store, ctx);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.match(outcome.beats.find(({ ref }) => ref === "r:ask")?.confirmedResult ?? "", /Ana.*no hay.*mensajero/i);
+  const answer = outcome.beats.find(({ ref }) => ref === "r:ask")?.confirmedResult ?? "";
+  assert.match(answer, /Ana.*no hay indicios/i);
+  assert.ok(!answer.includes(span));
   assert.equal(execution.results[1]?.status, "applied");
 });
 
@@ -3648,7 +3667,7 @@ test("an unmatched NPC question is left open without stock dialogue or an unrela
   assert.deepEqual(reply.payload.disclosures, []);
   const [beat] = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] }).beats;
   assert.equal(beat.quote, undefined);
-  assert.match(beat.fact, /Centinela deja la pregunta sin respuesta/i);
+  assert.match(beat.fact, /Centinela dice que no sabe lo suficiente para responder/i);
   assert.equal(beat.price, undefined);
 
   play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" }, "Sereno, ¿qué te preocupa?");

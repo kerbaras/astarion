@@ -17,6 +17,8 @@ import { applySceneEvent, npcInScene } from "./scenes.js";
 import type { SceneWorld } from "./scenes.js";
 
 export const STAKES_CHECK = "stakes_check";
+export class ClueAlreadyKnownError extends Error {}
+
 const bindingSchema = z.strictObject({
   playerId: idSchema, checkId: idSchema, sceneId: idSchema, sessionId: idSchema,
   visitSeq: z.int().positive(), targetState: z.string(), helpSeq: z.int().positive().optional(),
@@ -214,7 +216,7 @@ function applyEffects(
         const known = new Set(world.clues.get(clueId)?.discoveries
           .filter((entry) => entry.sessionId === scope.sessionId).flatMap(({ recipients }) => recipients));
         const recipients = participants.filter((id) => !known.has(id));
-        if (!recipients.length) throw new Error(`Clue ${clueId} is already known to all participants`);
+        if (!recipients.length) throw new ClueAlreadyKnownError(`Clue ${clueId} is already known to all participants`);
         event = { ...base, type: "clue_revealed", payload: { ...location, clueId, method, sourceId, recipients } };
         break;
       }
