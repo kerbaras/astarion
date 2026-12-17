@@ -2601,7 +2601,7 @@ test("an NPC's repeated known answer confirms the canonical fact directly withou
     const first = await narrate(ask());
     assert.match(first.text, /«Primero giren la manija de bronce\.»/);
     const repeated = await narrate(ask(), first.motifIds);
-    assert.match(repeated.text, /Sereno confirma: Primero giren la manija de bronce\./);
+    assert.match(repeated.text, /Centinela confirma: Primero giren la manija de bronce\./);
     assert.doesNotMatch(repeated.text, /indicaciones anteriores/);
     assert.doesNotMatch(repeated.text, /«/);
   })();
@@ -3652,7 +3652,7 @@ test("an unmatched NPC question is left open without stock dialogue or an unrela
   assert.equal(beat.price, undefined);
 
   play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" }, "Sereno, ¿qué te preocupa?");
-  assert.equal(utterances(store).at(-1)?.payload.gist, "Inundación");
+  assert.equal(utterances(store).at(-1)?.payload.gist, "De eso no quiero hablar.");
 });
 
 test("NPCs acknowledge a commitment and honor it after a scene change instead of reopening the offer", (t) => {
@@ -3701,12 +3701,12 @@ test("an agreed escort is shown in arrival narration and remains available to th
   assert.match(outcome(agreement).beats[0].quote ?? "", /voy con ustedes/i);
   const journey = play("bea", { kind: "travel", routeId: "talk" });
   const arrival = outcome(journey);
-  assert.match(arrival.beats[0].fact, /junto a Sereno/i);
+  assert.match(arrival.beats[0].fact, /junto a centinela/i);
   const incomplete = {
     ambience: null, beats: [{ ref: arrival.beats[0].ref, text: "El grupo llega a la sala de cadenas." }],
     callback: null, invitation: null,
   };
-  assert.match(checkNarration(arrival, incomplete).join(" "), /falta el resultado confirmado: junto a Sereno/);
+  assert.match(checkNarration(arrival, incomplete).join(" "), /falta el resultado confirmado: junto a centinela/);
   const context = buildPlanContext(state(), store.read(), ctx.sessionId, []);
   assert.ok(context.scene?.npcs.some(({ id, escorting }) => id === "guard" && escorting));
   const reply = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" });
@@ -3738,7 +3738,7 @@ test("a second deal with an existing escort opens its route without relocating t
   assert.deepEqual(scene, projectScene(state(), ctx.sessionId));
 });
 
-test("a present NPC can offer terms, refuse a gated question, state their agenda and recall a prior offer", (t) => {
+test("a present NPC can offer terms, refuse a gated question, keep their agenda private and recall a prior offer", (t) => {
   const { store, ctx, state, play, executions } = combatTable(t);
   const outcome = () => buildSceneOutcome({
     events: store.read(), state: state(), sessionId: ctx.sessionId, execution: executions.at(-1)!, delivered: [],
@@ -3748,14 +3748,14 @@ test("a present NPC can offer terms, refuse a gated question, state their agenda
   assert.equal(offer.results[0].status, "applied");
   assert.deepEqual(utterances(store).map(({ payload }) => payload.response), [{ kind: "offer", offerId: "proof" }]);
   const offerBeat = outcome().beats.find(({ kind }) => kind === "utterance");
-  assert.equal(offerBeat?.fact, "Sereno propone un trato: «Demostrar que el dique está firme» A cambio de: Esperar inspección");
+  assert.equal(offerBeat?.fact, "Centinela propone un trato: «Demostrar que el dique está firme» A cambio de: Esperar inspección");
   assert.equal(offerBeat?.price, "Esperar inspección");
 
   play("bea", { kind: "talk", npcId: "guard", dialogueKind: "refusal_gated", clueId: "latch" });
   play("ana", { kind: "talk", npcId: "guard", dialogueKind: "banter" });
   assert.deepEqual(utterances(store).slice(1).map(({ payload }) => [payload.response, payload.gist]), [
     [{ kind: "refusal", reason: "gated", clueId: "latch" }, "Primero aseguren la puerta."],
-    [{ kind: "agenda" }, "Mantener el dique seguro"],
+    [{ kind: "agenda" }, "Prefiero guardarme eso."],
   ]);
   assert.deepEqual(utterances(store).map(({ payload }) => [...payload.recipients].sort()), Array(3).fill(["ana", "bea"]));
 
@@ -3765,7 +3765,7 @@ test("a present NPC can offer terms, refuse a gated question, state their agenda
   assert.equal(repeat.results[0].repeatOf, utterances(store)[0].seq);
   const callback = outcome().beats;
   assert.deepEqual(callback.map(({ kind }) => kind), ["result"]);
-  assert.equal(callback[0].fact, "Sereno mantiene su propuesta.");
+  assert.equal(callback[0].fact, "Centinela mantiene su propuesta.");
   assert.doesNotMatch(callback[0].fact, /[«»]/);
 
   const deal = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
@@ -3806,7 +3806,7 @@ test("the group hears one answer to a repeated question, then a callback instead
   const later = ask(3, ["cai", "ana"]);
   assert.equal(utterances(store).length, 1);
   assert.deepEqual(later.outcome.beats.map(({ kind }) => kind), ["result"]);
-  assert.match(later.outcome.beats[0].fact, /^Sereno se remite a lo que ya les dijo: El pestillo oculto/);
+  assert.match(later.outcome.beats[0].fact, /^Centinela se remite a lo que ya les dijo: El pestillo oculto/);
 });
 
 test("a threat becomes the NPC's authored social check and a plea without one meets the NPC's boundary", (t) => {
@@ -3825,7 +3825,7 @@ test("a threat becomes the NPC's authored social check and a plea without one me
   const plea = plain.play("ana", { kind: "talk", npcId: "guard", dialogueKind: "plea" });
   assert.equal(plea.results[0].status, "applied");
   assert.deepEqual(utterances(plain.store).map(({ payload }) => [payload.response, payload.gist]), [
-    [{ kind: "refusal", reason: "boundary" }, "No abrir la brecha sin garantía"],
+    [{ kind: "refusal", reason: "boundary" }, "En eso no puedo ceder."],
   ]);
 });
 

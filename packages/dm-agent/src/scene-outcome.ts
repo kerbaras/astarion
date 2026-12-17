@@ -1,4 +1,4 @@
-import { effectiveNpcWant, escortedNpcs, hasFeatureReach, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { escortedNpcs, hasFeatureReach, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { SKILL_LABELS } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
@@ -15,7 +15,7 @@ import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { projectCharacterSheets, routeNeed, spotlightSeats, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 
-type Npc = { id: string; name: string; archetype: string; voice: string };
+type Npc = { name: string; archetype: string; voice: string };
 export type OutcomeBeat = {
   ref: string;
   kind: "event" | "utterance" | "rejected" | "pending" | "result";
@@ -156,7 +156,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell" || response?.kind === "offer"
         || response?.kind === "known" || response?.kind === "identity"
         || response?.kind === "deal" || response?.kind === "acknowledge"
-        || (response?.kind === "agenda" && world && gist !== effectiveNpcWant(world, sessionId, npc))
+        || (knowledge ??= tableKnowledge(state, sessionId)).publicNpcText(gist) !== gist
         || (response?.kind === "refusal" && response.reason === "unknown"))) return undefined;
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
       if (response?.kind === "answer") {
@@ -167,7 +167,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
           const fact = `${label}: «${quote}»`;
           return {
             kind: "utterance", fact, numbers: numbersIn(fact), quote, confirmedResult: fact,
-            npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice },
+            npc: { name: label, archetype: npc.archetype, voice: npc.voice },
             ...(facts.length && { disclosures: facts }),
           };
         }
@@ -183,17 +183,17 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote,
           ...(response.kind === "deal" && { settled: true as const }),
-          npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice },
+          npc: { name: label, archetype: npc.archetype, voice: npc.voice },
         };
       }
       const speaker = response?.kind === "offer" ? `${label} propone un trato` : label;
       const cost = response?.kind === "offer" ? npc.offers.find(({ id }) => id === response.offerId)?.cost : undefined;
       const price = cost && authoredText(cost);
-      const quote = authoredText(gist.trim());
+      const quote = authoredText((knowledge ??= tableKnowledge(state, sessionId)).publicNpcText(gist.trim()));
       return {
         kind: "utterance", fact: `${speaker}: «${quote}»${price ? ` A cambio de: ${price}` : ""}`,
-        numbers: numbersIn(`${gist} ${price ?? ""}`),
-        npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice }, quote,
+        numbers: numbersIn(`${quote} ${price ?? ""}`),
+        npc: { name: label, archetype: npc.archetype, voice: npc.voice }, quote,
         ...(price && { price }),
         ...(facts.length && { disclosures: facts }),
       };
@@ -1279,7 +1279,7 @@ function distinctFindings(beats: readonly OutcomeBeat[]): OutcomeBeat[] {
   });
 }
 
-function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText }: ReturnType<typeof tableKnowledge>): SceneOutcome {
+function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText, publicNpcText }: ReturnType<typeof tableKnowledge>): SceneOutcome {
   return {
     ...outcome,
     scene: outcome.scene && { ...outcome.scene, name: authoredText(outcome.scene.name),
@@ -1287,7 +1287,8 @@ function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText
     beats: outcome.beats.map((beat) => ({
       ...beat,
       fact: text(beat.fact),
-      ...(beat.npc && { npc: { ...beat.npc, name: text(beat.npc.name), voice: authoredText(beat.npc.voice) } }),
+      ...(beat.npc && { npc: { name: text(beat.npc.name), voice: authoredText(publicNpcText(beat.npc.voice)),
+        archetype: authoredText(publicNpcText(beat.npc.archetype)) } }),
       ...(beat.unansweredBy && { unansweredBy: text(beat.unansweredBy) }),
       ...(beat.quote && { quote: text(beat.quote) }),
       ...(beat.price && { price: text(beat.price) }),
@@ -1303,7 +1304,8 @@ function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText
     motifs: outcome.motifs.map((motif) => ({ ...motif, text: authoredText(motif.text) })),
     recentImagery: outcome.recentImagery.map(authoredText),
     invitation: outcome.invitation && { ...outcome.invitation, question: text(outcome.invitation.question),
-      choices: outcome.invitation.choices.map(text) },
+      choices: outcome.invitation.choices.map(text),
+      ...(outcome.invitation.destination && { destination: authoredText(outcome.invitation.destination) }) },
   };
 }
 

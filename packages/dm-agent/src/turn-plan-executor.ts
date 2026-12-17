@@ -1235,7 +1235,8 @@ function adjudicateIntent(
         }
         const recipients = [...new Set([intent.actor, ...sheets.keys()])];
         const response = npcReply(state, sessionId, npc.id, intent, heard);
-        const knownLine = response.kind === "known"
+        const currentLine = response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
+          || (response.kind === "refusal" && response.reason === "boundary")
           ? resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist
           : undefined;
         const earlier = response.kind === "acknowledge" || response.kind === "escort" || response.kind === "part" || response.kind === "farewell"
@@ -1243,8 +1244,7 @@ function adjudicateIntent(
           ? undefined
           : [...npc.utterances].reverse().find((entry) => entry.response && heard(entry.seq)
               && responseKey(entry.response) === responseKey(response)
-              && (knownLine === undefined || entry.gist === knownLine)
-              && (response.kind !== "agenda" || entry.gist === npc.want)
+              && (currentLine === undefined || entry.gist === currentLine)
               && recipients.every((id) => entry.recipients.includes(id)));
         if (earlier) {
           return {
@@ -1940,7 +1940,7 @@ export async function narrateTurnOutcome(
   const privatePayoffs: PrivatePayoff[] = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
   const disclosed = outcome.beats.flatMap(({ fact, frame, quote, disclosures }) => [fact, frame ?? "", quote ?? "", ...disclosures ?? []]);
-  const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
+  const hidden = [...knowledge.privateNpcTerms, ...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
     !disclosed.some((text) => mentionsTableTerm(text, name)))];
   if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
   const narration = params.plannerFallback && !defeated ? {

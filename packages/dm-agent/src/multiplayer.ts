@@ -475,7 +475,7 @@ export class MultiplayerGame {
         const state = replay(this.#store.read());
         const scene = projectScene(state, this.id);
         const opening = scene
-          ? `${scene.name}. ${tableKnowledge(state, this.id).authoredText(scene.sensoryFrame ?? "")} ¿Qué hacen ahora?`
+          ? tableKnowledge(state, this.id).authoredText(`${scene.name}. ${scene.sensoryFrame ?? ""} ¿Qué hacen ahora?`)
           : "La aventura comienza. ¿Qué hacen?";
         this.#say("dm", opening);
       } else {

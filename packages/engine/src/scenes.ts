@@ -318,16 +318,16 @@ export function resolveNpcDialogue(
     }
   }
   if (response.kind === "refusal" && response.reason === "boundary") {
-    return { gist: npc.boundary, disclosures: [] };
+    return { gist: "En eso no puedo ceder.", disclosures: [] };
   }
   if (response.kind === "refusal" && response.reason === "unknown") {
     return { gist: "No sé lo suficiente de eso para contestarte.", disclosures: [] };
   }
   if (response.kind === "agenda") {
-    return { gist: effectiveNpcWant(world, sessionId, npc), disclosures: [] };
+    return { gist: "Prefiero guardarme eso.", disclosures: [] };
   }
   if (response.kind === "fear") {
-    return { gist: npc.fear, disclosures: [] };
+    return { gist: "De eso no quiero hablar.", disclosures: [] };
   }
   if (response.kind === "identity") {
     return { gist: npc.introduction ?? `Me llamo ${npc.name}.`, disclosures: [] };
@@ -517,7 +517,10 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
         }
         if (response) {
           const expected = resolveNpcDialogue(state, sessionId, { sceneId, npcId, recipients, response });
-          if (gist !== expected.gist || disclosures.length !== expected.disclosures.length
+          const legacyGist = response.kind === "agenda" ? effectiveNpcWant(world, sessionId, npc)
+            : response.kind === "fear" ? npc.fear
+            : response.kind === "refusal" && response.reason === "boundary" ? npc.boundary : undefined;
+          if ((gist !== expected.gist && gist !== legacyGist) || disclosures.length !== expected.disclosures.length
             || disclosures.some((id, index) => id !== expected.disclosures[index])) {
             throw new Error(`Utterance does not match authored dialogue for NPC ${npcId}`);
           }
