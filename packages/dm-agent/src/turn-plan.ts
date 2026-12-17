@@ -869,8 +869,10 @@ function extractDraftFromReply(reply: { text?: string; calls?: { name: string; a
   return JSON.parse(fenced);
 }
 
+type LiteralIntentSource = (intent: TurnPlanIntent, span?: string) => boolean;
+
 function competingFeatureAction(
-  intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], inputs: readonly TurnPlan["inputs"][number][],
+  intents: readonly TurnPlanIntent[], scene: PlanContext["scene"], hasLiteralSource: LiteralIntentSource,
 ) {
   type Branch = { applied: Set<string>; rejected: Map<string, readonly RejectionCode[] | undefined> };
   const branches = new Map<string, Branch>();
@@ -899,7 +901,7 @@ function competingFeatureAction(
     if (!transitionId) continue;
     const direct = intent.kind === "interact" && applied.size === 1 && rejected.size === 0
       && available.some(({ id, requiresCheck }) => id === explicitId && !requiresCheck)
-      && inputs.some(({ seat, text }) => seat === intent.actor && text.includes(intent.span));
+      && hasLiteralSource(intent);
     const key = JSON.stringify([feature.id, transitionId]);
     const matching = claims.get(key) ?? [];
     for (const { intent: prior, direct: priorDirect } of matching) {
@@ -1368,6 +1370,7 @@ function declaredActionProblem(
   intents: readonly TurnPlanIntent[],
   scene: PlanContext["scene"],
   clarification: ClarificationDraft | undefined,
+  selectedSpan: (intent: TurnPlanIntent) => string | undefined,
 ) {
   const textBySeat = new Map<string, string[]>();
   for (const { seat, text } of inputs) {
@@ -1389,7 +1392,7 @@ function declaredActionProblem(
     const span = declarationWords(intent.span);
     const actorInputs = declarations.filter(({ seat }) => seat === intent.actor);
     const sources = freshActors.has(intent.actor) ? actorInputs.filter(({ carriedOver }) => !carriedOver) : actorInputs;
-    if (!span || !sources.some(({ text }) => ` ${declarationWords(text)} `.includes(` ${span} `))
+    if (!span || (!selectedSpan(intent) && !sources.some(({ text }) => declarationContains(text, intent.span)))
         || explicitDeclarations(intent.span, scene).length) {
       return `El apoyo de ${intent.actor} («${intent.span}») no está declarado en sus mensajes pertinentes de este beat. No le gastes la acción con esa postura.`;
     }
@@ -1424,13 +1427,15 @@ function intentSourceProblem(
   inputs: readonly TurnPlan["inputs"][number][],
   clarification: PendingClarification | undefined,
   selections: ClarificationSelections,
+  selectedSpan: (intent: TurnPlanIntent) => string | undefined,
+  hasLiteralSource: LiteralIntentSource,
 ): string | undefined {
   for (const intent of intents) {
     const { actor, kind, span, gestureSpan } = intent;
     const actorInputs = inputs.filter(({ seat }) => seat === actor);
     const cited = actorInputs.filter((input) => declarationContains(input.text.slice(selections.get(input)?.end), span));
     const reply = actorInputs.find((input) => selections.has(input));
-    if (!cited.length && reply && !actorInputs.some((input) => selections.get(input)?.intent === intent)) {
+    if (!cited.length && reply && !selectedSpan(intent)) {
       const selection = selections.get(reply)!;
       return `inputs[${inputs.indexOf(reply)}] «${selection.marker}» elige «${selection.reading}». Usá el selectedIntent de esa opción; los otros intents deben citar su propio fragmento de la respuesta.`;
     }
@@ -1438,7 +1443,7 @@ function intentSourceProblem(
     if (!cited.length && !replyingToClarification) {
       return `El intent de ${actor} («${span}») no cita su declaración en los mensajes consumidos de este beat.`;
     }
-    if (gestureSpan && !actorInputs.some(({ text }) => text.includes(gestureSpan))) {
+    if (gestureSpan && !hasLiteralSource(intent, gestureSpan)) {
       return `gestureSpan tiene que citar el gesto textual de ${actor}.`;
     }
     if (kind === "travel" && cited.length && cited.every(({ text }) => isTravelCheer(text))) {
@@ -1560,6 +1565,7 @@ function structuredDeclarationProblem(
   declarations: TurnPlanDraft["declarations"], intents: readonly TurnPlanIntent[],
   inputs: readonly TurnPlan["inputs"][number][], clarification: ClarificationDraft | undefined,
   scene: PlanContext["scene"], party: PlanContext["party"],
+  hasLiteralSource: LiteralIntentSource,
 ) {
   const options = clarification?.options.map(({ intent }) => intent) ?? [];
   const planned = [...intents, ...options];
@@ -1594,10 +1600,11 @@ function structuredDeclarationProblem(
   }
   for (const declaration of declarations ?? []) {
     const { actor, span, kind } = declaration;
-    if (!inputs.some(({ seat, text }) => seat === actor && text.includes(span))) {
+    const mapped = planned.filter((intent) => matches(intent, declaration));
+    if (!inputs.some(({ seat, text }) => seat === actor && text.includes(span))
+      && !mapped.some((intent) => hasLiteralSource(intent))) {
       return `Copiá el span textual de ${actor} para la declaración ${kind}.`;
     }
-    const mapped = planned.filter((intent) => matches(intent, declaration));
     const valid = (intent: TurnPlanIntent) => declaration.kind === "skill"
       ? intent.kind === "skill" && intent.abilityId === declaration.abilityId
       : kind === "guard" ? isGuard(intent) : kind === "stay" || kind === "attack" ? intent.kind === kind
@@ -1671,30 +1678,30 @@ export async function planTurn(
         problem = "Cada disposición debe citar un fragmento literal de su propio mensaje consumido.";
       } else {
         const beatInputs = consumedInputIds?.length ? consumedInputs : params.inputs;
-        const hasLiteralSource = (intent: TurnPlanIntent) => beatInputs.some(({ seat, text }) => seat === intent.actor && text.includes(intent.span))
-          || selectedSpan(intent) === intent.span;
+        const hasLiteralSource: LiteralIntentSource = (intent, span = intent.span) =>
+          beatInputs.some(({ seat, text }) => seat === intent.actor && text.includes(span))
+          || selectedSpan(intent)?.includes(span) === true;
         const deferredCheer = intents.some(({ kind }) => kind === "travel") && consumedInputIds?.length
           && params.inputs.some(({ id, text }) => id !== undefined && isTravelCheer(text) && !consumedInputIds.includes(id));
         problem = (clarification
           ? validateClarification(clarification, intents, beatInputs, context, params.state, params.sessionId)
           : undefined)
-          ?? (intents.some(({ kind, actor, span }) => kind === "pass_turn"
-            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+          ?? (normalizedIntents.some((intent) => intent.kind === "pass_turn" && !hasLiteralSource(intent))
             ? 'Para pass_turn, copiá en span la declaración textual del propio jugador.' : undefined)
           ?? (normalizedIntents.some((intent) => intent.kind === "scene_question" && !hasLiteralSource(intent))
             ? 'Para scene_question, copiá en span la pregunta textual del propio jugador.' : undefined)
           ?? (normalizedIntents.some((intent) => intent.questionOutcome && !hasLiteralSource(intent))
             ? "Cada questionOutcome tiene que apuntar al fragmento literal del mensaje de quien pregunta." : undefined)
           ?? (consumedInputIds?.length === 0 ? undefined
-            : intentSourceProblem(normalizedIntents, beatInputs, params.clarification, selections))
+            : intentSourceProblem(normalizedIntents, beatInputs, params.clarification, selections, selectedSpan, hasLiteralSource))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
-          ?? structuredDeclarationProblem(parsed.data.declarations, intents, beatInputs, clarification, context.scene, context.party)
+          ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
           ?? gazeQuestionProblem(beatInputs, intents, context.scene)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
-          ?? competingFeatureAction(intents, context.scene, beatInputs)
+          ?? competingFeatureAction(normalizedIntents, context.scene, hasLiteralSource)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)
-            ? undefined : declaredActionProblem(beatInputs, intents, context.scene, clarification));
+            ? undefined : declaredActionProblem(beatInputs, normalizedIntents, context.scene, clarification, selectedSpan));
       }
     }
     if (parsed.success && !problem) {

@@ -841,6 +841,46 @@ test("a numbered clarification and a new social question to the same NPC both ge
   assert.equal(attempts, 1);
 });
 
+const savedOptionCases: {
+  name: string;
+  action: Omit<TurnPlanIntent, "id" | "actor">;
+  declarations?: { kind: "observe" | "guard"; actor: string; span: string }[];
+  otherInput?: TurnPlan["inputs"][number];
+  otherIntent?: TurnPlanIntent;
+}[] = [
+  { name: "an inspection", action: { kind: "observe", span: "Examino la puerta.", featureId: "door" },
+    declarations: [{ kind: "observe", actor: "ana", span: "Examino la puerta." }] },
+  { name: "a guard stance", action: { kind: "support", span: "Me quedo de guardia.", supportAction: "guard" },
+    declarations: [{ kind: "guard", actor: "ana", span: "Me quedo de guardia." }] },
+  { name: "a move with a gesture", action: { kind: "move_local", span: "Me acerco al sereno y levanto el escudo.",
+    targetId: "guard", gestureSpan: "levanto el escudo" } },
+  { name: "an independent feature interaction", action: { kind: "interact", span: "Enciendo el farol.", featureId: "lantern", transitionId: "light" },
+    otherInput: { seat: "bea", text: "Enciendo el farol." },
+    otherIntent: { id: "light", actor: "bea", kind: "interact", span: "Enciendo el farol.", featureId: "lantern", transitionId: "light" } },
+];
+for (const { name, action, declarations, otherInput, otherIntent } of savedOptionCases) {
+  test(`a numbered clarification can resolve ${name} with the original span`, async (t) => {
+    const { store, ctx } = setupStore(t);
+    const events = store.read();
+    const selected = { id: "selected", actor: "ana", ...action };
+    const intents = otherIntent ? [selected, otherIntent] : [selected];
+    const inputs = [{ seat: "ana", text: "1" }, ...(otherInput ? [otherInput] : [])];
+    const plan = await planTurn({
+      async generate() {
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, declarations } }] };
+      },
+    }, {
+      runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events, inputs,
+      clarification: { seat: "ana", originalText: action.span, question: "¿Qué querés hacer primero?",
+        readings: ["La primera acción", "La segunda acción"], plannedSpans: [], optionIntents: [
+          selected,
+          { id: "other", actor: "ana", kind: "defend", span: action.span },
+        ] },
+    });
+    assert.deepEqual(plan.intents, intents);
+  });
+}
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
