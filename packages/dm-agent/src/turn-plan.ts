@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, defeatedNpcInScene, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, defeatedNpcInScene, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -290,6 +290,7 @@ Reglas estrictas:
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
 - Consentimiento de viaje: tomá la decisión explícita de cada jugador aunque la pregunta se haya dirigido a otro, incluida una reafirmación como «Voy hacia la Bóveda, ya lo dije». heldDepartures contiene el consentimiento ya dado para una salida pendiente. No lo pidas otra vez ni repitas intents de beats anteriores. Si un jugador nuevo dice que va con alguien de heldDepartures, usá la routeId de esa persona aunque haya varias salidas abiertas. Si nombra el destino sin elegir camino y hay una sola ruta pendiente hacia allí, usá esa routeId.
+- Si scene.resolutionRouteId está presente, esa ruta ya está abierta por lo que el grupo resolvió en canon. Usala para avanzar hacia su destino si los jugadores no eligen otra ruta. No repitas la maniobra resuelta ni conviertas una pregunta sobre el paso en consentimiento para cruzar.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
 - Ante una propuesta de viaje, "me quedo acá" o "no voy" es una respuesta concreta: consumí ese mensaje y emití kind:"stay" con el span textual, aunque el jugador haga otra cosa en el lugar. No es indecisión: no vuelvas a pedir que elijan entre salir y quedarse. Si ese mismo jugador se corrige explícitamente después, usá solo su última decisión.
@@ -448,6 +449,7 @@ export function buildPlanContext(
   const session = state.sessions.get(sessionId);
   const combat = session?.combat;
   const checks = scene ? world?.scenes.get(scene.id)?.definition.checks ?? [] : [];
+  const resolutionRoute = sceneResolutionRoute(state, sessionId);
   const sheets = projectCharacterSheets(state);
   const seatSet = new Set(inputs.map(({ seat }) => seat));
 
@@ -482,6 +484,7 @@ export function buildPlanContext(
     question: scene.question,
     sensoryFrame: scene.sensoryFrame ?? null,
     terminal: scene.terminal,
+    ...(resolutionRoute && { resolutionRouteId: resolutionRoute.id }),
     recalls: (world.scenes.get(scene.id)?.definition.recalls ?? [])
       .map(({ id, subject }) => ({ id, subject: knowledge.authoredText(subject) })),
     knownFindings: committedFindings(state, events, sessionId, state.seq)

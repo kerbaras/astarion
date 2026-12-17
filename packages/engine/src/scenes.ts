@@ -123,6 +123,23 @@ export function routeBlocker(world: SceneWorld, sessionId: string, route: Route)
   }
 }
 
+/** The authored handoff after a scene's resolution is committed, without moving any heroes. */
+export function sceneResolutionRoute(state: Projection, sessionId: string) {
+  const world = state.sceneWorld;
+  const sceneId = state.sessions.get(sessionId)?.sceneId;
+  if (!world || !sceneId) return;
+  const resolutionRouteId = world.scenes.get(sceneId)?.definition.resolutionRouteId;
+  if (!resolutionRouteId) return;
+  const exits = reachableExits(world, world.visits.get(sessionId) ?? [], sceneId);
+  const handoff = exits.find((route) => route.id === resolutionRouteId);
+  if (!handoff || routeBlocker(world, sessionId, handoff)) return;
+  const { objective } = world;
+  if (!objective || objective.routeIds.includes(handoff.id)
+    || !objectiveRequirementsMet(world, sessionId, handoff.to, objective)) return handoff;
+  return exits.find((route) => route.to === handoff.to && objective.routeIds.includes(route.id)
+    && !routeBlocker(world, sessionId, route)) ?? handoff;
+}
+
 export function dealStruck(npc: NpcState | undefined, sessionId: string, offerId: string, heard = (_seq: number) => true) {
   return npc?.utterances.some((entry) =>
     entry.sessionId === sessionId && entry.response?.kind === "deal" && entry.response.offerId === offerId && heard(entry.seq)) ?? false;
@@ -317,7 +334,8 @@ export function resolveNpcDialogue(
   if (response.kind === "known") {
     const answer = npc.answers?.find(({ id }) => id === response.answerId);
     if (!answer) throw new Error(`NPC ${npcId} has no answer ${response.answerId}`);
-    return { gist: answer.line, disclosures: [] };
+    const after = answer.afterFeature;
+    return { gist: after && scene.features.get(after.featureId)?.state === after.state ? after.line : answer.line, disclosures: [] };
   }
   if (response.kind === "deal" || response.kind === "offer" || response.kind === "acknowledge") {
     const offer = npc.offers.find(({ id }) => id === response.offerId);
