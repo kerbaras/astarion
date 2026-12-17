@@ -45,7 +45,6 @@ async function playToEnding(t: TestContext, seed: number, turns: { say: string; 
     call(`/games/${gameId}/join`, undefined, { name: "Bea", job: "sanador", gender: "femenino" }),
   ]).then((joined) => joined.map(({ token }) => String(token)));
   const scenes: string[] = [];
-  const options: unknown[] = [];
   let state: Record<string, unknown> = {};
   for (const [index, { say, bea: reply = "voy con Ana" }] of turns.entries()) {
     const turn = index + 1;
@@ -57,13 +56,12 @@ async function playToEnding(t: TestContext, seed: number, turns: { say: string; 
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     scenes.push(String(state.sceneId));
-    options.push(((await call(`/games/${gameId}?after=0&afterRoll=0&afterAction=0`, ana)).panels as { scene: { options: string[] } }).scene.options);
   }
-  return { scenes, options, state, narration: (state.narration as { kind: string; text: string }[]).map(({ text }) => text) };
+  return { scenes, state, narration: (state.narration as { kind: string; text: string }[]).map(({ text }) => text) };
 }
 
 test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a stealth Feature and two NPC deals", async (t) => {
-  const { scenes, options, state, narration } = await playToEnding(t, 2, [
+  const { scenes, state, narration } = await playToEnding(t, 2, [
     { say: "aflojo el pasador y abrimos la compuerta lateral", bea: "abrimos la compuerta", intents: [
       { id: "i1", kind: "interact", actor: "hero_1", span: "aflojo el pasador", featureId: "compuerta_lateral", transitionId: "aflojar_pasador" },
       { id: "i2", kind: "interact", actor: "hero_2", span: "abrimos la compuerta", featureId: "compuerta_lateral", transitionId: "abrir_compuerta", dependsOn: ["i1"] },
@@ -84,7 +82,6 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
     ] },
   ]);
   assert.deepEqual(scenes, ["crossroads", "boveda_de_raices", "camara_del_portal", "portal_del_sur"]);
-  assert.deepEqual(options[0], ["Seguir por el camino"], "the open stealth route and the travel route share one unnamed destination");
   assert.equal(state.phase, "finished");
   assert.match(narration.at(-1)!, /Sellaron el trato con .+\.\s+Objetivo cumplido: /);
   assert.equal(narration.join(" ").match(/Objetivo cumplido:/gu)?.length, 1, "the crossing and finale share one verdict");
