@@ -2340,7 +2340,7 @@ test("Maia's opening call-out leaves her one primary action for the gaze check",
   assert.ok(confirmed.results.some(({ heldIntent }) => heldIntent?.findingFromIntentId === "held:1:gaze"));
   const story = renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
     execution: confirmed, delivered: [] }));
-  assert.match(story, /intento esquivar.*ya usó su acción/iu);
+  assert.match(story, /no llega a hacer esto: Después intento esquivar/iu);
 });
 
 test("an off-turn opening warning is delivered before any held action is confirmed", (t) => {
