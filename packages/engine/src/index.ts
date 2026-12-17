@@ -19,6 +19,7 @@ import type { Ruleset } from "./ruleset.js";
 import { resolveNpcDialogue } from "./scenes.js";
 import { bindStakesCheck, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 import { nextTurn } from "./turns.js";
+import { owedTableEvent, proposeTableRoll, requestedTable } from "./tables.js";
 import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
@@ -49,6 +50,10 @@ export {
   sessionsAtLocation,
 } from "./locations.js";
 export type { Atlas, EntityState, LocationExit, LocationState } from "./locations.js";
+export {
+  MINUTES_PER_DAY, activeEffects, heardEntries, partyPlace, tableInScope, tablesInScope,
+} from "./tables.js";
+export type { ActiveEffect, EffectTargetRef, OwedTableWork, TableBook, TableRoll } from "./tables.js";
 export { DEFEATED_DISPOSITION, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
 export { ClueAlreadyKnownError, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "./stakes-checks.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
@@ -118,19 +123,27 @@ export function propose(
 }
 
 /**
- * The events a canon log appends for one command: the command's own event, then the scene switches of every kit
- * trigger it made due, each stamped by the engine and replay-checked against the trigger's conditions.
+ * The events a canon log appends for one command: the command's own event, then what the engine owes for it (table
+ * rolls it triggered and their effects and moves, expired effects) and the scene switches of every kit trigger it made
+ * due, each stamped by the engine and replay-checked.
  */
 export function commit(
   log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset,
 ): CanonEvent[] {
   const { state, reducer, event } = proposeOnto(log, input, context, ruleset);
   const events = [event];
-  for (let [trigger] = dueSceneTriggers(state); trigger; [trigger] = dueSceneTriggers(state)) {
-    const switched = reducer.parse(sceneTriggerEvent(state, trigger, { sessionId: context.sessionId, actor: ENGINE_ACTOR }));
-    if (switched.type === "run_started") throw new Error("A scene trigger cannot start a run");
-    reducer.apply(state, switched, ruleset);
-    events.push(switched);
+  const engine = { sessionId: context.sessionId, actor: ENGINE_ACTOR };
+  const followUp = () => {
+    const owed = owedTableEvent(state, engine);
+    if (owed) return owed;
+    const [trigger] = dueSceneTriggers(state);
+    return trigger && sceneTriggerEvent(state, trigger, engine);
+  };
+  for (let next = followUp(); next; next = followUp()) {
+    const followed = reducer.parse(next);
+    if (followed.type === "run_started") throw new Error("An engine follow-up cannot start a run");
+    reducer.apply(state, followed, ruleset);
+    events.push(followed);
   }
   return events;
 }
@@ -177,6 +190,21 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
         ...envelope, type: "entity_moved",
         payload: entityMove(state, command.entityId, command.locationId, { kind: "proposal", reason: command.reason }),
       };
+      case "roll_kit_table": {
+        const { tableId, occasion, actorId, reason } = command;
+        if (Boolean(tableId) === Boolean(occasion)) throw new Error("Roll a table by tableId or by occasion, not both");
+        if (actorId && !state.party.has(actorId)) throw new Error(`Unknown hero: ${actorId}`);
+        return proposeTableRoll(state, { ...context, seq: envelope.seq }, requestedTable(state, context.sessionId, command),
+          { kind: "request", reason, ...(occasion && { occasion }) }, actorId);
+      }
+      case "reveal_table_result": return { ...envelope, type: "table_result_revealed", payload };
+      case "apply_invented_effect": return {
+        ...envelope, type: "effect_applied", payload: { rollSeq: command.rollSeq, source: "invention", effect: command.effect },
+      };
+      case "end_effect": return {
+        ...envelope, type: "effect_ended", payload: { effectId: command.effectId, cause: { kind: "proposal", reason: command.reason } },
+      };
+      case "pass_time": return { ...envelope, type: "time_passed", payload };
       case "move_party": return { ...envelope, type: "party_moved", payload };
       case "kill_npc": return { ...envelope, type: "npc_killed", payload };
       case "bring_npc_to_party": return { ...envelope, type: "npc_arrived", payload };

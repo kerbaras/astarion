@@ -1,4 +1,4 @@
-import { propose } from "@astarion/engine";
+import { commit } from "@astarion/engine";
 import type { CanonEvent, Command, EventContext, Projection } from "@astarion/engine";
 import { d20Ruleset, DIFFICULTIES, difficultyIdSchema, rangoForLevel, skillIdSchema, statIdSchema } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, SkillId, StatId } from "@astarion/engine/rulesets/d20";
@@ -183,8 +183,8 @@ function scratchStore(events: readonly CanonEvent[]): CanonStore {
   return {
     read: () => log,
     record(command: Command, context: EventContext, ruleset = d20Ruleset) {
-      const event = propose(log, command, context, ruleset);
-      log.push(event);
+      const [event, ...followUps] = commit(log, command, context, ruleset);
+      log.push(event, ...followUps);
       return event;
     },
   };

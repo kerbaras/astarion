@@ -14,6 +14,13 @@ export {
 export type {
   ConnectionKind, KitConnection, KitEntity, KitLocation, LocationGraph, MediaAudience, PlaceImage, SceneCondition, SceneTrigger,
 } from "./locations.js";
+export {
+  EFFECT_TARGETS, TABLE_TRIGGERS, kitTableSchema, tableEffectSchema, tableEntryAt, tableEntrySchema, tableScopeSchema,
+  tableShapeIssues, tableTriggerSchema,
+} from "./tables.js";
+export type {
+  EffectTarget, KitTable, TableEffect, TableEntry, TableScope, TableTrigger, TableTriggerKind,
+} from "./tables.js";
 const named = { id: idSchema, name: text };
 const assetPath = z.string().regex(/^[\w.-]+(?:\/[\w.-]+)*$/)
   .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".."));

@@ -8,6 +8,8 @@ import { initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
 import { arrivalSceneId, createAtlas, sceneLocation } from "./locations.js";
 import type { Atlas } from "./locations.js";
+import { createTableBook } from "./tables.js";
+import type { TableBook } from "./tables.js";
 import { leaveCombat } from "./turns.js";
 
 type Kit = CampaignPackageV2["kit"];
@@ -54,6 +56,8 @@ export type SceneWorld = {
   director: Map<string, SessionDirector>;
   /** Locations, their current scenes, connections and scene triggers. */
   atlas: Atlas;
+  /** Kit roll tables, their logged results, lasting effects and the game clock. */
+  tables: TableBook;
   objective?: Kit["objectives"][number];
 };
 
@@ -89,6 +93,7 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
     actions: new Map(),
     director: new Map(),
     atlas: createAtlas(topology),
+    tables: createTableBook(topology),
   };
 }
 
