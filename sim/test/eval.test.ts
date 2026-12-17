@@ -321,6 +321,57 @@ test("evaluation continues after a recovered planner error", async (t) => {
   assert.ok(table.transcript.some(({ turn, kind, text }) => turn === 1 && kind === "dm" && /reformular/i.test(text)));
 });
 
+test("evaluation sends follow-up actions on a held beat without counting it as a round", async (t) => {
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  const models = fixtureModels(2);
+  const first = "¿Qué hacemos?";
+  const followUp = "Voy con el grupo hacia el calabozo del sur.";
+  let playerCalls = 0;
+  models.player.generate = async () => ({ text: ++playerCalls <= 3 ? first : followUp });
+  const seen: string[][] = [];
+  models.dm.generate = async (_system, [message]) => {
+    assert.equal(message.role, "user");
+    const { inputs }: { inputs: { id: string; seat: string; text: string }[] } = JSON.parse(message.text);
+    seen.push(inputs.map(({ text }) => text));
+    const chosen = inputs.filter(({ text }) => text === followUp);
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: chosen.length ? {
+      decision: "advance", consumedInputIds: chosen.map(({ id }) => id),
+      intents: chosen.map(({ seat, text }, i) => ({
+        id: `travel_${i}`, kind: "travel", actor: seat, span: text, routeId: "bajar_al_umbral",
+      })),
+    } : { decision: "wait", consumedInputIds: [], intents: [] } }] };
+  };
+  const config = options(t);
+  const table = await playTable(models, new EvalBudget(1), {
+    ...config, seed: 43, personas: [...config.personas], timeoutMs: 5000,
+  });
+  assert.deepEqual(table.issues, []);
+  assert.equal(table.outcome, "turn_limit");
+  assert.deepEqual(timeout.mock.calls.map(({ arguments: args }) => args), [[5000]]);
+  assert.deepEqual(seen, [[first, first, first], [first, first, first, followUp, followUp, followUp]]);
+  assert.deepEqual(table.timings.map(({ turn }) => turn), [1]);
+  assert.deepEqual(table.transcript.filter(({ kind }) => kind === "player").map(({ turn }) => turn), [1, 1, 1, 1, 1, 1]);
+  assert.ok(table.transcript.some(({ kind, turn }) => kind === "dm" && turn === 1));
+  assert.ok(table.events.some(({ type }) => type === "scene_traveled"));
+});
+
+test("evaluation stops after repeated planner holds instead of spending turns without a recap", async (t) => {
+  const models = fixtureModels(2);
+  models.player.generate = async () => ({ text: "¿Qué hacemos?" });
+  models.dm.generate = async () => ({
+    calls: [{ id: "plan", name: "submit_turn_plan", args: { decision: "wait", intents: [] } }],
+  });
+  const table = await playTable(models, new EvalBudget(1), {
+    ...options(t), personas: ["cautious"], timeoutMs: 5000,
+  });
+  assert.equal(table.outcome, "interrupted");
+  assert.deepEqual(table.issues, [{
+    kind: "dead_end", turn: 1, phase: "play", message: "Planner held the turn 3 times without a DM recap",
+  }]);
+  assert.deepEqual(table.timings, []);
+  assert.equal(table.transcript.filter(({ kind }) => kind === "player").length, 3);
+});
+
 for (const kind of ["dead_end", "exception"] as const) {
   test(`a player ${kind} leaves a reportable partial transcript`, async (t) => {
     const models = fixtureModels(1);

@@ -22,6 +22,7 @@ export type Issue = { kind: StopKind; turn: number; phase: "play" | "review"; me
 export type Line = { ref: string; turn: number; seq: number; kind: "player" | "dm" | "table" | "roll"; speaker: string; text: string };
 type Timing = { turn: number; tableWaitMs: number; processingMs: number; firstRecapMs: number | null; fullTurnMs: number };
 type TableState = ReturnType<MultiplayerGame["state"]>;
+const maxConsecutiveHolds = 3;
 
 function visibleState(state: TableState, id: string, scene: ReturnType<MultiplayerGame["playerState"]>["panels"]["scene"]) {
   return {
@@ -66,6 +67,7 @@ export async function playTable(
   let previousRollCursor = 0;
   let narrationCursor = 0;
   let rollCursor = 0;
+  let heldTurn: number | undefined;
   const capture = (view: TableState) => {
     let nextRoll = 0;
     const appendRolls = (through: number) => {
@@ -89,6 +91,8 @@ export async function playTable(
         issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
       } else if (entry.event === "narration_fallback") {
         narrationFallbacks++;
+      } else if (entry.event === "turn_held" && typeof entry.turn === "number") {
+        heldTurn = entry.turn;
       } else if (entry.event === "narration" && entry.kind === "dm" && typeof entry.text === "string"
         && typeof entry.turn === "number" && !/^¿Qué hacés,/u.test(entry.text) && !firstRecaps.has(entry.turn)) {
         firstRecaps.set(entry.turn, now());
@@ -100,7 +104,12 @@ export async function playTable(
       seats.push({ name, persona, ...game.join(name, job, gender) });
     }
     capture(game.state(narrationCursor, rollCursor, 0, null));
-    for (let round = 0; round < options.turns; round++) {
+    let roundStart: number | undefined;
+    let firstSubmission: number | undefined;
+    let tableWaitMs = 0;
+    let processingMs = 0;
+    let consecutiveHolds = 0;
+    while (timings.length < options.turns) {
       const before = game.state(narrationCursor, previousRollCursor, state?.actionCursor ?? 0, null);
       previousRollCursor = before.rollCursor;
       turn = before.turn;
@@ -108,7 +117,9 @@ export async function playTable(
         throw new EvalStop("dead_end", "The table has no eligible player or is not accepting actions");
       }
       const start = now();
-      budget.signal = AbortSignal.timeout(options.timeoutMs);
+      roundStart ??= start;
+      heldTurn = undefined;
+      if (!consecutiveHolds) budget.signal = AbortSignal.timeout(options.timeoutMs);
       const actions = await Promise.allSettled(before.eligible.map(async (id) => {
         const seat = seats.find(({ playerId }) => playerId === id);
         if (!seat) throw new EvalStop("dead_end", "Eligible actor has no player seat");
@@ -131,15 +142,21 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
       }));
       budget.check();
       const submitted = now();
-      firstRecaps.delete(turn);
+      if (!consecutiveHolds) firstRecaps.delete(turn);
+      firstSubmission ??= submitted;
+      tableWaitMs += submitted - start;
       for (const action of actions) {
         if (action.status === "rejected") throw action.reason;
       }
-      for (const result of actions) {
-        if (result.status !== "fulfilled") continue;
-        const { seat, action } = result.value;
-        add({ kind: "player", speaker: seat.name, turn, seq: before.rollCursor, text: action });
-        game.submit(seat.token, turn, action);
+      // The collection deadline stays armed while players think about a follow-up.
+      const current = consecutiveHolds ? game.state(narrationCursor, rollCursor, before.actionCursor, null) : before;
+      if (current.turn === turn && current.phase === "waiting") {
+        for (const result of actions) {
+          if (result.status !== "fulfilled") continue;
+          const { seat, action } = result.value;
+          add({ kind: "player", speaker: seat.name, turn, seq: before.rollCursor, text: action });
+          game.submit(seat.token, turn, action);
+        }
       }
       state = capture(game.state(narrationCursor, rollCursor, before.actionCursor, null));
       while (state.phase === "resolving" || state.settling) {
@@ -148,6 +165,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         budget.check();
       }
       const end = now();
+      processingMs += end - submitted;
       const recap = firstRecaps.get(turn);
       budget.check();
       if (issues.some((issue) => issue.turn === turn)) {
@@ -155,12 +173,19 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         break;
       }
       if (state.phase !== "finished" && recap === undefined) {
+        if (state.phase === "waiting" && state.turn === turn && heldTurn === turn) {
+          if (++consecutiveHolds < maxConsecutiveHolds) continue;
+          throw new EvalStop("dead_end", `Planner held the turn ${consecutiveHolds} times without a DM recap`);
+        }
         throw new EvalStop("dead_end", "Turn returned without a new DM recap");
       }
       timings.push({
-        turn, tableWaitMs: submitted - start, processingMs: end - submitted,
-        firstRecapMs: recap === undefined ? null : Math.max(0, recap - submitted), fullTurnMs: end - start,
+        turn, tableWaitMs, processingMs,
+        firstRecapMs: recap === undefined ? null : Math.max(0, recap - firstSubmission), fullTurnMs: end - roundStart,
       });
+      firstRecaps.delete(turn);
+      roundStart = firstSubmission = undefined;
+      tableWaitMs = processingMs = consecutiveHolds = 0;
       if (state.phase === "finished") {
         outcome = "finished";
         break;
