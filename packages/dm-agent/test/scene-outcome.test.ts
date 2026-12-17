@@ -4461,6 +4461,33 @@ test("a clarification reply by option label can resolve the original action", as
   assert.ok(table.player(ana).narration.some(({ turn, text }) => turn === 2 && text.includes("Bajo el musgo hay un pestillo")));
 });
 
+test("copying the displayed clarification label resolves the action without a hold", async (t) => {
+  const originalText = "Le pregunto cómo abrir la reja.";
+  const intent = { id: "ask", kind: "talk", actor: "hero_1", span: originalText, npcId: "herbalist",
+    dialogueKind: "answer", clueId: "latch" };
+  const table = hostedBeats(t, ({ inputs }) => ({
+    consumedInputIds: inputs.map(({ id }) => id),
+    ...(inputs[0].text === originalText ? { intents: [], clarification: {
+      seat: "hero_1", question: "¿A quién le preguntás?",
+      options: [{ label: "A Ilse", intent }, { label: "Al Sereno", intent: {
+        ...intent, id: "ask_guard", npcId: "guard", dialogueKind: "agenda", clueId: undefined,
+      } }],
+    } } : { intents: [intent] }),
+  }), 1);
+  const ana = table.join("Ana");
+  table.action(ana, "ask", originalText);
+  await table.until(({ turn }) => turn === 2);
+  const label = table.player(ana).narration.map(({ text }) => text.match(/1\) (.+?) 2\)/u)?.[1]).find(Boolean);
+  assert.equal(label, "A herbolaria");
+  await table.restart();
+  table.action(ana, "choice", label);
+  await table.until(({ turn }) => turn === 3);
+  const reply = table.player(ana).narration.filter(({ turn }) => turn === 2).map(({ text }) => text).join(" ");
+  assert.match(reply, /Bajo el musgo hay un pestillo/u);
+  assert.doesNotMatch(reply, /Me quedó algo pendiente/u);
+  assert.equal(table.seen.length, 2);
+});
+
 test("check-gated feature transitions are rejected as direct clarification actions and omitted from move_local observation", async (t) => {
   const { store, ctx } = setup(t, checkKit());
   const events = store.read();

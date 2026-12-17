@@ -98,6 +98,7 @@ export type Narration = { text: string; motifIds: string[]; fallback: boolean; p
   privateQueries?: { seat: string; text: string }[];
   combatGuidance?: { seat: string; text: string }[];
   clarification?: string;
+  clarificationReadings?: string[];
   proseReviews?: ProseReview[];
   fallbackReasons?: { stage: "provider" | "parse" | "validator"; reasons?: string[] }[] };
 

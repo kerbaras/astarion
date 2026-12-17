@@ -2361,10 +2361,12 @@ export async function narrateTurnOutcome(
   const plain: Narration = { text: "", motifIds: [], fallback: false };
   const clarification = !defeated && execution.plan.clarification;
   const name = clarification && projectCharacterSheets(state).get(clarification.seat)?.name;
-  const followUp = clarification && { clarification: knowledge.visibleText(knowledge.routeText([
-    name ? `${name}, ${clarification.question}` : clarification.question,
-    clarification.readings.map((reading, i) => `${i + 1}) ${reading}`).join(" "),
-  ].join(" "))) };
+  const publicText = (text: string) => knowledge.visibleText(knowledge.routeText(text));
+  const numberedReadings = clarification ? clarification.readings.map((reading, i) => publicText(`${i + 1}) ${reading}`)) : [];
+  const followUp = clarification && {
+    clarification: [publicText(name ? `${name}, ${clarification.question}` : clarification.question), ...numberedReadings].join(" "),
+    clarificationReadings: numberedReadings.map((reading) => reading.slice(reading.indexOf(") ") + 2)),
+  };
   const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer, unansweredQuery }) => {
     if (kind !== "query") return [];
     const text = queryAnswer ?? (unansweredQuery && execution.plan.dispositions

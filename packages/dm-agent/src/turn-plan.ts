@@ -474,15 +474,16 @@ export function openTravelRoute(state: Projection, sessionId: string, intent: Tu
     (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route));
 }
 
-type PendingClarification = Clarification & { originalText: string; plannedSpans: string[] };
+type PendingClarification = Clarification & { originalText: string; plannedSpans: string[]; displayedReadings?: readonly string[] };
 
-export function pendingClarification(plan: TurnPlan): PendingClarification | undefined {
+export function pendingClarification(plan: TurnPlan, displayedReadings?: readonly string[]): PendingClarification | undefined {
   const clarification = plan.clarification;
   if (!clarification) return undefined;
   const inputs = plan.inputs.filter(({ seat }) => seat === clarification.seat);
   if (!inputs.length) return undefined;
   return {
     ...clarification,
+    ...(displayedReadings && { displayedReadings }),
     originalText: inputs.map(({ text }) => text).join("\n"),
     plannedSpans: plan.intents.filter(({ actor }) => actor === clarification.seat).map(({ span }) => span),
   };
@@ -1430,8 +1431,8 @@ function inputCoverage(
     if (!isSelected(id)) return;
     const explicit = dispositions.filter((entry) => entry.input === input);
     const reply = pending?.seat === seat ? clarificationContext(pending, text) : undefined;
-    const selectsPending = reply && (reply.selectedReading || pending!.readings.some((reading) =>
-      declarationWords(reading) === declarationWords(text)))
+    const selectsPending = reply && (reply.selectedReading
+      || [...pending!.readings, ...pending!.displayedReadings ?? []].some((reading) => declarationWords(reading) === declarationWords(text)))
       && intents.some(({ actor, span }) => actor === seat && declarationContains(pending!.originalText, span));
     const spans = [
       ...explicit.map(({ span }) => span),

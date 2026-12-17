@@ -134,6 +134,7 @@ type Journal = {
   recapCursor?: number;
   /** Saved with the outcome narration, so a turn resumed after a crash never narrates the same beat again. */
   outcomeNarrated?: true;
+  clarificationReadings?: string[];
   plan?: TurnPlan;
   plannerFallback?: true;
   planResults?: IntentResult[];
@@ -1482,7 +1483,10 @@ export class MultiplayerGame {
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq, narration.speech);
-    if (narration.clarification) this.#say("table", narration.clarification);
+    if (narration.clarification) {
+      this.#say("table", narration.clarification);
+      journal.clarificationReadings = narration.clarificationReadings;
+    }
     for (const { seat, text } of narration.privateQueries ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { seat, text } of narration.combatGuidance ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
@@ -1613,7 +1617,8 @@ export class MultiplayerGame {
           inputs,
           mustAdvance,
           ...departure,
-          clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
+          clarification: previous?.outcomeNarrated && previous.plan
+            ? pendingClarification(previous.plan, previous.clarificationReadings) : undefined,
         });
       } catch (error) {
         if (!(error instanceof TurnPlanRejectedError)) throw error;
