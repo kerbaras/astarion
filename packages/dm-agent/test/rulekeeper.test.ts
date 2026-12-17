@@ -171,6 +171,17 @@ test("rules_preview withholds what the engine would roll: opening combat, and an
   assert.deepEqual(store.read(), before);
 });
 
+test("rules_preview reports a pass that hands initiative to attacking enemies as rolling at commit", async (t) => {
+  const { store, context } = setupSceneGame(t);
+  executeTurnPlan({ runId: sessionId, turn: 1, sequence: store.read().length, inputs: [],
+    intents: [{ id: "a1", kind: "attack", actor: "ana", span: "Le pego a la vigía.", targetId: "vigia" }] }, store, context);
+  const request = brainRequest(store);
+  assert.equal(request.state.sessions.get(sessionId)?.combat?.actor, "ana");
+  assert.deepEqual(previewIntents([{ id: "p", kind: "pass_turn", actor: "ana", span: "Paso turno" }], request),
+    { committed: false, results: [{ intentId: "p", verdict: "rolls_at_commit" }] });
+  assert.equal(store.read().length, request.events.length);
+});
+
 test("commitTurnPlan is the one gate to canon: the engine records the plan, traced as rulekeeper.commit", async (t) => {
   const { store, context } = setupSceneGame(t);
   const before = store.read().length;
@@ -243,6 +254,12 @@ test("a rules question the sheet cannot answer reaches the player only when it c
     ruleAnswer: { text: "Una poción de vida cura 2d4 + 2 PV y beberla te cuesta la acción.", citations: ["item.pocion_vida"] },
   }] }, store, context).results[0];
   assert.equal(potion.queryAnswer, "Tenés 10 de 10 puntos de vida. Una poción de vida cura 2d4 + 2 PV y beberla te cuesta la acción.");
+  const xp = executeTurnPlan({ runId: sessionId, turn: 2, sequence: store.read().length, inputs: [], intents: [{
+    id: "q-xp", kind: "query", actor: "ana", span: "¿Cuánta experiencia da vencer a un monstruo?", question: "¿Cuánta experiencia da vencer a un monstruo?",
+    ruleAnswer: { text: "Cada monstruo vencido da la XP de su rango a todos los presentes.", citations: ["rules.progression.1"] },
+  }] }, store, context).results[0];
+  assert.match(xp.queryAnswer ?? "", /Cada monstruo vencido da la XP de su rango a todos los presentes\.$/);
+  assert.equal(xp.unansweredQuery, undefined);
   for (const citations of [["rules.made-up"], ["check.inspeccionar_compuerta"]]) {
     const refused = answer(citations);
     assert.equal(refused.queryAnswer, undefined);
