@@ -488,12 +488,16 @@ export function pendingClarification(plan: TurnPlan): PendingClarification | und
   };
 }
 
+function numberedClarificationChoice(reply: string) {
+  return /^(?:opci[oó]n\s+)?([1-4])(?:$|[).,:;-])/iu.exec(reply.trim());
+}
+
 function clarificationContext(
   { seat: _seat, originalText, question, readings, optionIntents, plannedSpans }: PendingClarification,
   reply: string,
 ) {
   const trimmed = reply.toLowerCase().trim();
-  const number = /^(?:opci[oó]n\s+)?([1-4])(?:$|[).,:;-])/u.exec(trimmed)?.[1];
+  const number = numberedClarificationChoice(reply)?.[1];
   const choice = trimmed.replace(/[.!)]$/u, "");
   const index = number ? Number(number) - 1
     : ["primera", "segunda", "tercera", "cuarta"].indexOf(choice.replace(/^la\s+/u, ""));
@@ -1432,9 +1436,12 @@ function inputCoverage(
       ...explicit.map(({ span }) => span),
       ...intents.filter(({ actor }) => actor === seat).flatMap(({ span, gestureSpan }) => gestureSpan ? [span, gestureSpan] : [span]),
       ...(clarification?.seat === seat ? legacyClarificationText ? [legacyClarificationText] : clarificationSpans : []),
-      ...(selectsPending ? [text] : []),
     ];
     const covered = new Uint8Array(text.length);
+    if (selectsPending) {
+      const prefix = numberedClarificationChoice(text)?.[0];
+      covered.fill(1, 0, prefix ? text.length - text.trimStart().length + prefix.length : text.length);
+    }
     const tokens = [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
     for (const span of spans) {
       if (!span) continue;

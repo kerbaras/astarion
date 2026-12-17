@@ -583,6 +583,38 @@ test("a valid target clarification covers the named skill, not another declarati
   }), /ana declaró.*curacion_mayor/u);
 });
 
+test("a numbered clarification choice leaves a new question for planner repair", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Le pregunto qué está pasando.";
+  const selected = { id: "ask", kind: "talk" as const, actor: "ana", span: originalText, npcId: "guard", dialogueKind: "agenda" as const };
+  const question = "¿Por qué vino Bea?";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[0\] «¿Por qué vino Bea\?»/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [selected],
+        ...(attempts === 2 && { dispositions: [
+          { input: 0, span: question, status: "held", reason: "Bea puede contarte por qué vino." },
+        ] }),
+      } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: `Opción 1. ${question}` }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le preguntás?", readings: ["Al sereno", "A la herbolaria"],
+      plannedSpans: [], optionIntents: [selected, { ...selected, id: "other", npcId: "herbalist" }] },
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.intents, [selected]);
+  assert.deepEqual(plan.dispositions?.map(({ span }) => span), [question]);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
