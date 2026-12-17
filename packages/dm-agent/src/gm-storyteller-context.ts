@@ -287,7 +287,7 @@ function buildPublicTableSnapshot(state: Projection, sessionId: string, knowledg
       .filter((route) => !routeBlocker(world, sessionId, route))
       .map((route) => ({ id: route.id, to: knowledge.sceneName(route.to) ?? "camino adelante" }))
     : [];
-  const sceneNpcIds = new Set(scene?.definition.npcIds ?? []);
+  const sceneNpcIds = new Set(projected ? projected.npcs.keys() : (scene?.definition.npcIds ?? []));
   const visitedScenes = [...new Set((world?.visits.get(sessionId) ?? [])
     .map(({ sceneId: id }) => knowledge.sceneName(id))
     .filter((name): name is string => Boolean(name)))];
@@ -380,7 +380,7 @@ function buildStorytellerWorldSnapshot(state: Projection, sessionId: string, kno
       publicLabel: knowledge.npcLabel(id) ?? "la persona",
       nameKnownToTable: knowledge.knowsName(id),
       disposition: npc.disposition,
-      want: npc.want,
+      want: projected?.npcs.get(id)?.want ?? npc.want,
       fear: npc.fear,
       boundary: npc.boundary,
       answers: npc.answers?.map(({ id: answerId, topic, line, afterFeature: after }) => ({
