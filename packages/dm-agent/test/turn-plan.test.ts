@@ -265,6 +265,26 @@ test("the Brain is instructed to treat chat as onroll unless it is explicitly ma
   assert.deepEqual(plan.messageReplies?.map(({ status }) => status), ["intent", "ooc"]);
 });
 
+test("an offroll example does not require a skill intent", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const span = "offroll: Un ejemplo. Uso Curar sobre Bea.";
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [],
+        dispositions: [{ input: 0, span, status: "ooc", reason: "Es un ejemplo." }],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: span }] });
+  assert.equal(attempts, 1);
+  assert.deepEqual(planned.intents, []);
+  assert.deepEqual(planned.messageReplies?.map(({ status }) => status), ["ooc"]);
+});
+
 test("an uncited clause requires planner repair, without answering messages left in the inbox", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
