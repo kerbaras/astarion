@@ -2378,7 +2378,31 @@ export async function narrateTurnOutcome(
   const combatGuidance: NonNullable<Narration["combatGuidance"]> = [];
   const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs, combatGuidance });
   const refs = new Set(outcome.beats.map(({ ref }) => ref));
-  const answeredReplyIds = execution.plan.replyAnswers?.filter(({ id }) => refs.has(replyAnswerRef(id))).map(({ id }) => id);
+  const answeredReplyIds = (execution.plan.replyAnswers ?? []).filter(({ id }) => refs.has(replyAnswerRef(id))).map(({ id }) => id);
+  const clarificationReplies = execution.plan.messageReplies?.filter(({ clarification, status }) => clarification && status === "intent");
+  if (clarificationReplies?.length) {
+    const events = new Map(params.events.map((event) => [event.seq, event]));
+    const results = new Map(execution.results.map((result) => [result.intentId, result]));
+    const intents = new Map(execution.plan.intents.map((intent) => [intent.id, intent]));
+    for (const { id, intentIds } of clarificationReplies) {
+      const resolved = intentIds?.some((intentId) => {
+        const result = results.get(intentId);
+        if (result?.status !== "applied" || result.heldIntent || result.deferredAttack || result.unansweredQuery) return false;
+        const status = intents.get(intentId)?.questionOutcome?.status;
+        if (status === "unknown" || status === "partially_answered") return false;
+        const seqs = result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf];
+        if (seqs.some((seq) => {
+          const event = events.get(seq);
+          return event?.type === "npc_utterance" && event.payload.response?.kind === "refusal";
+        })) return false;
+        return outcome.beats.some((beat) => (
+          beat.ref === `r:${intentId}` || seqs.some((seq) => beat.ref === `e${seq}` || beat.ref.startsWith(`e${seq}.`))
+        ) && beat.kind !== "rejected" && beat.kind !== "pending" && !beat.unansweredBy
+          && beat.questionOutcome?.status !== "unknown" && beat.questionOutcome?.status !== "partially_answered");
+      });
+      if (resolved) answeredReplyIds.push(id);
+    }
+  }
   if (combatGuidance.length && !outcome.beats.length && !outcome.invitation) {
     return { ...plain, ...followUp, combatGuidance, ...(privateQueries.length && { privateQueries }) };
   }
@@ -2429,7 +2453,7 @@ export async function narrateTurnOutcome(
     return !key || !publicAnswers.some((answer) => ` ${answer} `.includes(` ${key} `));
   });
   return { ...narration, ...followUp,
-    ...(answeredReplyIds?.length && { answeredReplyIds }),
+    ...(answeredReplyIds.length && { answeredReplyIds }),
     ...(privateQueries.length && { privateQueries }),
     ...(combatGuidance.length && { combatGuidance }),
     ...(untoldPayoffs.length && { privatePayoffs: untoldPayoffs }) };

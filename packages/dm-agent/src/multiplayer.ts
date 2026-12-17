@@ -1561,13 +1561,10 @@ export class MultiplayerGame {
       questionOutcome?.status === "partially_answered").map(({ id }) => id));
     const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
       if (reply.status !== "intent") return [reply];
+      if (reply.clarification) return answered.has(reply.id) ? [{ ...reply, status: "answered_by" }] : [];
       const linked = reply.intentIds?.map((id) => results.get(id));
       const unanswered = linked?.some((result) =>
         result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
-      if (reply.clarification) {
-        return !unanswered && linked?.some((result) => result?.status === "applied" && !result.heldIntent && !result.deferredAttack)
-          ? [{ ...reply, status: "answered_by" }] : [];
-      }
       if (unanswered) return [{ ...reply, status: "held" }];
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
         return [{ ...reply, status: "rejected" }];

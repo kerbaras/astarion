@@ -3310,6 +3310,49 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
   };
 }
 
+async function playNumberedQuestion(t: TestContext, gated: boolean) {
+  const original = "¿Cómo se abre la reja y quién hizo el pestillo?";
+  const campaign = kit();
+  if (gated) {
+    const discovery = campaign.kit.clues[0].discoveries[0];
+    assert.equal(discovery.method, "ask");
+    discovery.gate = { featureId: "lantern", state: "lit", refusal: "Primero prendan el farol." };
+  }
+  const selected = {
+    id: "ask", kind: "talk", actor: "hero_1", span: original, npcId: "herbalist",
+    dialogueKind: gated ? "refusal_gated" : "answer", clueId: "latch",
+  };
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => {
+    const [{ text }] = inputs;
+    if (text === original) return { intents: [], clarification: {
+      seat: "hero_1", question: "¿A quién le preguntás?",
+      options: [{ label: "A Ilse", intent: selected }, { label: "Al Sereno",
+        intent: { id: "other", kind: "talk", actor: "hero_1", span: original, npcId: "guard", dialogueKind: "agenda" } }],
+    } };
+    if (text === "1") return { intents: [gated ? selected : { ...selected,
+      questionOutcome: { status: "partially_answered", unresolved: "La reja no indica quién hizo el pestillo." } }] };
+    if (!gated && text === "Retomemos la pregunta.") return { intents: [], replyAnswers: owedReplies?.filter(({ span }) => span === original)
+      .map(({ id, span }) => ({ id, span, answer: "El pestillo bajo el musgo abre la reja; no sabemos quién lo hizo." })) };
+    return { intents: [] };
+  }, 1, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const play = async (text: string, turn: number) => {
+    table.submit(ana, text, `msg-${turn}`);
+    await table.until((state) => state.turn === turn + 1);
+  };
+  await play(original, 1);
+  await play("1", 2);
+  const narration = table.state().narration.filter(({ turn }) => turn === 2).map(({ text }) => text).join(" ");
+  assert.match(narration, gated ? /Primero prendan el farol/ : /La reja no indica quién hizo el pestillo/);
+  return { table, original, play };
+}
+
+test("a gated refusal after a numbered clarification leaves the original question owed", async (t) => {
+  const { table, original, play } = await playNumberedQuestion(t, true);
+  await play("Sigo escuchando.", 3);
+  assert.deepEqual(table.seen[2].owedReplies?.map(({ span }) => span), [original]);
+});
+
 test("a structured partial answer leaves the original clause owed", async (t) => {
   const question = "¿Qué abre el pestillo y quién lo puso?";
   const unresolved = "El pestillo no indica quién lo colocó.";
