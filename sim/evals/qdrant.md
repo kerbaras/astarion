@@ -1,3 +1,5 @@
+**These scores predate the fixed judge and will be rerun once the long-horizon scene is on main.**
+
 # Qdrant memory arm vs. default context
 
 **Recommendation: keep Qdrant opt-in.** On the primary baseline, retrieval reduced responsiveness in both scenes. It improved consistency in the two-seat scene but not the public-notice opening. Neither arm showed a hidden-info leak or an unsolicited hint in this round. Three plays per scene are too few to establish a general improvement.
