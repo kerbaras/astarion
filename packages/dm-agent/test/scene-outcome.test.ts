@@ -373,7 +373,7 @@ test("committed point, rear and lookout actions reach Terra and the dropped-acti
   const result = await narrateSceneOutcome({ ...narrator.model, proseGate: { async generate(system, [message]) {
     assert.match(system, /droppedAction:/u);
     assert.equal(message.role, "user");
-    assert.ok(JSON.parse(message.text).facts.some(({ committedActions }: { committedActions: unknown }) =>
+    assert.ok(JSON.parse(message.text).facts.beats.some(({ committedActions }: { committedActions: unknown }) =>
       JSON.stringify(committedActions) === JSON.stringify(actions)));
     return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
       failForward: 2, grounding: 2, droppedAction: 0 }, reasons: { droppedAction: reason } }) };
@@ -528,6 +528,9 @@ test("the hosted draft weaves approaches and seals one Sol speech before scoring
   const quote = "Bajo el musgo hay un pestillo, tocalo despacio.";
   const actions = "Al pie de la reja, Ana y Bea se arriman a la herbolaria.";
   const lead = "La mujer les señala el musgo:";
+  outcome.beats.push({ ref: "combat-opening", kind: "event", fact: "El centinela se pone en guardia.", numbers: [], combatOpening: true });
+  let terraFacts: unknown;
+  let gateFacts: unknown;
   const model: DmModel = {
     async generate(_system, [message]) {
       assert.equal(message.role, "user");
@@ -537,6 +540,7 @@ test("the hosted draft weaves approaches and seals one Sol speech before scoring
     },
     narrator: { async generate(_system, [message]) {
       assert.equal(message.role, "user");
+      terraFacts = JSON.parse(message.text);
       const { beats } = JSON.parse(message.text);
       assert.equal(beats.length, 2);
       assert.equal(beats[0].actions.length, 2);
@@ -547,10 +551,17 @@ test("the hosted draft weaves approaches and seals one Sol speech before scoring
     proseGate: { async generate(_system, [message]) {
       assert.equal(message.role, "user");
       assert.equal(JSON.parse(message.text).draft, `${actions} ${lead} «${quote}» ¿Qué hacen ahora?`);
+      const evidence = JSON.parse(message.text);
+      gateFacts = evidence.facts;
+      const { replyId, speaker } = evidence.facts.beats[1];
+      assert.ok(speaker);
+      assert.deepEqual(evidence.sealedReplies, [{ replyId, speaker, text: quote }]);
+      assert.deepEqual(evidence.committedAttacks, []);
       return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":1,"droppedAction":2},"reasons":{}}' };
     } },
   };
   const result = await narrateSceneOutcome(model, outcome, []);
+  assert.deepEqual(gateFacts, terraFacts);
   assert.equal(result.fallback, false);
   assert.equal(result.proseReviews?.[0]?.accepted, true);
 });
@@ -1546,6 +1557,14 @@ test("attacking the Queen after a factual answer does not interrupt a negotiatio
   ]);
   assert.match(renderSceneOutcome(opening.outcome), /soberana del calabozo del sur se pone en guardia ante el ataque del grupo/iu);
   assert.doesNotMatch(renderSceneOutcome(opening.outcome), /corta la negociación/u);
+  const attacks = store.read().filter((event) => event.type === "rule_resolved"
+    && (event.payload.outcome as { attack?: unknown }).attack);
+  assert.ok(attacks.length > 0);
+  assert.deepEqual(opening.outcome.committedAttacks?.map(({ seq }) => seq), attacks.map(({ seq }) => seq));
+  assert.ok(opening.outcome.committedAttacks?.every(({ hit, damage }) => typeof hit === "boolean" && damage >= 0));
+  const empty = buildSceneOutcome({ events: store.read(), state: store.project(), sessionId: ctx.sessionId,
+    execution: { ...opening.execution, committedSeqs: [], combatSeqs: [], directorSeqs: [], results: [] }, delivered: [] });
+  assert.deepEqual(empty.committedAttacks, []);
 });
 
 test("returning from a partial retreat and asking for help never sound like a fresh meeting with the Queen", (t) => {

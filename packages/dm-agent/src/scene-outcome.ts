@@ -1,6 +1,7 @@
 import { escortedNpcs, hasFeatureReach, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { SKILL_LABELS } from "@astarion/engine/rulesets/d20";
+import type { AttackOutcome } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
@@ -19,6 +20,7 @@ import { projectCharacterSheets, routeNeed, spotlightSeats, travelDestination } 
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 
 type Npc = { name: string; archetype: string; voice: string };
+type CommittedAttack = { seq: number; attacker: string; target: string; hit: boolean; damage: number };
 export type OutcomeBeat = {
   ref: string;
   kind: "event" | "utterance" | "rejected" | "pending" | "result";
@@ -55,7 +57,7 @@ export type OutcomeBeat = {
   localActions?: { actor: string; declaration: string }[];
   combatOpening?: true;
   frightened?: { target: string; cue: string; cause: string; effect: string };
-  identifyByKnowledge?: { actor: string; skill: string; afterCombat: boolean };
+  identifyByKnowledge?: { actor: string; fact: string };
   failedDistraction?: { actor: string; attempt: string; target: string };
 };
 export type PrivatePayoff = { text: string; recipients: readonly string[]; fact: string };
@@ -74,6 +76,7 @@ export type SceneOutcome = {
   stayPromptKeys?: string[];
   guidanceKeys?: string[];
   invitationGuidance?: { choice: string; key: string }[];
+  committedAttacks?: CommittedAttack[];
 };
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
   proseReviews?: ProseReview[];
@@ -540,6 +543,30 @@ type ActedOutcome = {
   effects: { targetId: string; stat: string; op: string; value: unknown; amount: number | null; before: number | null; after: number | null }[];
   targetDowned: boolean;
 };
+
+function committedAttacks(events: readonly CanonEvent[], execution: PlanExecutionResult, sessionId: string,
+  nameOf: (id: string) => string): CommittedAttack[] {
+  const committed = new Set([...execution.committedSeqs, ...execution.combatSeqs ?? [], ...execution.directorSeqs ?? []]);
+  return events.flatMap((event) => {
+    const { seq } = event;
+    if (event.sessionId !== sessionId || !committed.has(seq)
+      || (event.type !== "rule_resolved" && event.type !== "combat_fled")) return [];
+    const outcome = event.payload.outcome as { kind: string };
+    if (outcome.kind === "acted") {
+      const { actor, target, attack, effects } = outcome as unknown as ActedOutcome;
+      if (!attack) return [];
+      const damage = effects.reduce((sum, effect) => effect.stat === "hp" && effect.op === "sub"
+        && effect.targetId === target.sheet.id && effect.before !== null && effect.after !== null
+        ? sum + effect.before - effect.after : sum, 0);
+      return [{ seq, attacker: nameOf(actor.sheet.id), target: nameOf(target.sheet.id), hit: attack.hit, damage }];
+    }
+    const attack = outcome.kind === "attack_resolved" ? outcome as AttackOutcome
+      : outcome.kind === "skill_used" ? (outcome as { attack?: AttackOutcome }).attack
+      : outcome.kind === "flee_resolved" ? (outcome as FleeOutcome).retaliation : undefined;
+    return attack ? [{ seq, attacker: nameOf(attack.attackerId), target: nameOf(attack.targetId),
+      hit: attack.hit, damage: attack.damage }] : [];
+  });
+}
 
 const RESOURCE = { hp: "PV", mp: "PM" } as Record<string, string>;
 
@@ -1311,9 +1338,10 @@ export function buildSceneOutcome(params: {
       if (combat && sameScene && !reader && check?.observation && check.skill && check.stat !== "PER"
         && /\bpercepci[oó]n\b/iu.test(question)
         && !checkKnowledge.hiddenTerms.some((term) => mentionsTableTerm(check.reason, term))) {
-        const identifyByKnowledge = { actor: nameOf(result.actor), skill: SKILL_LABELS[check.skill], afterCombat: true };
-        beats.push({ ref, ...eventBeat(`Para ponerle nombre a lo que ve, ${identifyByKnowledge.actor} puede recurrir a ${identifyByKnowledge.skill} cuando termine el combate`,
-          { identifyByKnowledge, ...(questionSource && { questions: [questionSource] }) }) });
+        const actor = nameOf(result.actor);
+        const fact = `Para ponerle nombre a lo que ve, ${actor} necesita estudiarlo, no solo mirarlo. Puede intentarlo cuando termine la pelea.`;
+        beats.push({ ref, ...eventBeat(fact, { identifyByKnowledge: { actor, fact },
+          ...(questionSource && { questions: [questionSource] }) }) });
         continue;
       }
       const rule = availableCheck && check.skill ? SKILL_LABELS[check.skill] : check?.stat;
@@ -1615,6 +1643,7 @@ export function buildSceneOutcome(params: {
     ...(invitation && departure?.stayPromptKeys && { stayPromptKeys: departure.stayPromptKeys }),
     ...(guidance.size && { guidanceKeys: [...guidance.keys()] }),
     ...(invitationGuidance.length && { invitationGuidance }),
+    committedAttacks: committedAttacks(events, execution, sessionId, (id) => knowledge.visibleText(nameOf(id))),
   }, knowledge, before, bySeq);
   return { ...outcome, beats: conversationalBeats(outcome.beats) };
 }
@@ -1811,7 +1840,9 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
           ({ actor: text(actor), declaration: text(declaration) })) }),
         ...(beat.frightened && { frightened: { ...beat.frightened, target: text(beat.frightened.target),
           cue: authoredText(beat.frightened.cue), cause: authoredText(beat.frightened.cause) } }),
-        ...(beat.identifyByKnowledge && { identifyByKnowledge: { ...beat.identifyByKnowledge, actor: text(beat.identifyByKnowledge.actor) } }),
+        ...(beat.identifyByKnowledge && { identifyByKnowledge: {
+          actor: text(beat.identifyByKnowledge.actor), fact: text(beat.identifyByKnowledge.fact),
+        } }),
         ...(beat.failedDistraction && { failedDistraction: { actor: text(beat.failedDistraction.actor),
           attempt: text(beat.failedDistraction.attempt), target: text(beat.failedDistraction.target) } }),
         ...(quote && { quote: introduces.length ? visibleText(quote) : text(quote) }),
@@ -2173,7 +2204,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - unansweredBy: contá que ese PNJ admite que no sabe la respuesta; no presentes un silencio inexplicable. Aprovechá las palabras del jugador en el contexto para hacer comprensible qué dato se desconoce, sin citar toda la pregunta ni inventar una respuesta. occupiedActors: si el fact nombra la acción pendiente, contá qué quedó pendiente y por qué. No menciones el presupuesto de acciones.
 - introduces: no uses el nombre del PNJ antes del segmento de su presentación, ni en el lead de ese segmento.
 - En combate, narrá los impactos y los movimientos como parte de la escena. Variá cómo aludís a la criatura con sus rasgos visibles o un pronombre; no repitas su descripción de identificación como si fuera un nombre. No recites nombres de acciones, daño en cifras ni premios de experiencia.
-- frightened: uní la señal, el rugido y la reacción de quien lo oye en una sola imagen. Mostrá una sola vez que el miedo lo estorba y le corta el paso hacia la criatura; nunca nombres una condición de juego. identifyByKnowledge: los rasgos visibles se ven con una ojeada. Para ponerle nombre hace falta conocimiento; si afterCombat es true, puede recurrir al saber arcano cuando termine la pelea, no antes. No reveles la identidad. failedDistraction: mostrá la maniobra y el resultado concreto: no le desvía la atención al blanco. Para una negativa de tregua, usá el lead para darle voz y actitud sin cambiar la cita ni inventar otro resultado.
+- frightened: uní la señal, el rugido y la reacción de quien lo oye en una sola imagen. Mostrá una sola vez que el miedo lo estorba y le corta el paso hacia la criatura; nunca nombres una condición de juego. identifyByKnowledge: distinguí lo que el personaje ve de lo que tendría que estudiar. Contalo desde la escena, sin mencionar una habilidad, prueba o turno; no reveles la identidad. failedDistraction: mostrá la maniobra y el resultado concreto: no le desvía la atención al blanco. Para una negativa de tregua, usá el lead para darle voz y actitud sin cambiar la cita ni inventar otro resultado.
 - afterVictory: devolvé la decisión a todo el grupo. Mirá currentSceneMessages y retomá la situación pública que quedó pendiente en este lugar; ganar la pelea no cumple automáticamente un rescate ni traslada al grupo.
 - questions vincula cada respuesta o falta de información con quien preguntó y el fragmento preciso de su pregunta. Hacé reconocible quién recibe la respuesta y qué dato aclara, sin repetir la pregunta literal. Cuando una respuesta se comparte entre varios héroes, contala una vez y vinculala con todos; si la respuesta confirma solo parte de una pregunta, dejá explícito qué parte sigue sin respuesta. Leé todos los hechos del outcome antes de narrar un dato desconocido: no digas que falta un dato que otra respuesta ya confirma. No repitas toda una lista para comunicar un solo dato nuevo.
 - Hilá las respuestas del mismo PNJ como un solo intercambio, no como una lista de personas y contestaciones. No uses voz de sistema ni fórmulas como «La información disponible indica», «ya sabe lo que buscaba» o «no te puedo confirmar».
@@ -2190,7 +2221,7 @@ function draftFrom(reply: Reply): unknown {
   return proseJson(reply.text);
 }
 
-function narrationPayload(outcome: SceneOutcome) {
+function narrationPayload({ committedAttacks: _committedAttacks, ...outcome }: SceneOutcome) {
   return { ...outcome, beats: outcome.beats.map(({ fact, ...beat }) => beat.quote === undefined
     ? beat.approach || beat.clueAtCost || beat.visibleInspection || beat.actions || beat.localActions
       || beat.frightened || beat.identifyByKnowledge || beat.failedDistraction ? beat : { fact, ...beat } : {
@@ -2198,6 +2229,16 @@ function narrationPayload(outcome: SceneOutcome) {
     addressees: beat.questionOutcome?.askers ?? beat.questions?.map(({ asker }) => asker),
     introduces: beat.introduces, questions: beat.questions, price: beat.price, settled: beat.settled,
   }) };
+}
+
+export function proseGateEvidence(outcome: SceneOutcome) {
+  const filtered = { ...outcome, beats: outcome.beats.filter(({ combatOpening }) => !combatOpening) };
+  return {
+    facts: narrationPayload(filtered),
+    sealedReplies: filtered.beats.flatMap((beat) => beat.quote === undefined ? [] :
+      [{ replyId: beat.ref, speaker: replySpeaker(beat), text: beat.quote }]),
+    committedAttacks: outcome.committedAttacks ?? [],
+  };
 }
 
 const assemble = ({ ambience, segments, callback, invitation }: NarrationDraft, outcome: SceneOutcome) => {
@@ -2262,7 +2303,8 @@ export async function narrateSceneOutcome(
           continue;
         }
       }
-      const messages: Message[] = [{ role: "user", text: JSON.stringify(narrationPayload(current)) }];
+      const evidence = proseGateEvidence(current);
+      const messages: Message[] = [{ role: "user", text: JSON.stringify(evidence.facts) }];
       if (context) messages.push({ role: "user", text: JSON.stringify(context) });
       if (model.proseGate && repair) messages.push({ role: "user", text: `Antes de publicar, corregí: ${repair}` });
       messages.push(...messageHistory);
@@ -2279,8 +2321,6 @@ export async function narrateSceneOutcome(
           .filter((id) => id !== undefined);
         const text = assemble(draft, current);
         if (model.proseGate) {
-          const evidence = outcome.beats.map(({ quote, questions, ...beat }) => quote === undefined
-            ? beat : { quote, questions });
           const review = await reviewProse(model.proseGate, text, evidence, attempt + 1, publicText);
           proseReviews.push(review);
           if (!review.accepted) {
