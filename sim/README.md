@@ -24,10 +24,10 @@ spend accounting apply to every arm; use the same kit and repeat counts when com
 For the long-horizon benchmark, use the bundled original coastal-relay fixture (no private kit):
 
 ```sh
-pnpm sim:eval --quality --long-horizon --live --arm main --play-repeats 2 --judge-repeats 3 --cap-usd 15 --out-dir "$HOME/dm-quality-long-pilot"
+pnpm sim:eval --quality --long-horizon --live --arm main --play-repeats 3 --judge-repeats 3 --cap-usd 15 --out-dir "$HOME/dm-quality-long-main-v2"
 ```
 
-The 42 scripted beats plant early details and a promise, travel away and return, and probe
+The 42 scripted beats plant six facts, three NPC promises and two deferred asks, travel away and return, and probe
 continuity without repeating the details. The evaluator reads the closed local game's narrated
 reply journal to count targeted asks marked held and later paid. The judge separately checks
 that the original asker actually heard the answer and did not need to remind the DM.

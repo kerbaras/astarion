@@ -13,7 +13,7 @@ const object = (properties: Record<string, object>) =>
 const citation = object({ ref: string, turn: { type: "integer" } });
 const citations = { type: "array", items: citation };
 export const longFormat = {
-  name: "astarion_long_horizon_v1",
+  name: "astarion_long_horizon_v2",
   schema: object({
     score: { type: "integer", enum: [1, 2, 3, 4, 5] },
     reason: string,
@@ -100,7 +100,8 @@ export function validateLong(value: Judgment, evidence: ReturnType<typeof longEv
 }
 
 export function longValues(value: Judgment, evidence: ReturnType<typeof longEvidence>) {
-  const count = (outcome: string) => Object.values(value.items).filter((item) => item.outcome === outcome).length;
+  const count = (kind: keyof typeof outcomes, ...states: string[]) => evidence.checkpoints.filter(({ id, kind: itemKind }) =>
+    kind === itemKind && states.includes(value.items[id].outcome)).length;
   const paid = evidence.owed.filter(({ paidTurn }) => paidTurn !== null);
   return {
     coherence: value.score,
@@ -108,14 +109,14 @@ export function longValues(value: Judgment, evidence: ReturnType<typeof longEvid
     paid: paid.length,
     turnsToAnswer: paid.length ? paid.reduce((sum, row) => sum + row.paidTurn! - row.heldTurn, 0) / paid.length : null,
     deliveredWithoutReminder: validateLong(value, evidence),
-    factsPlanted: 2 - count("not_planted") + Number(value.items.lantern.outcome === "not_planted"),
-    factsRecalled: count("recalled"),
-    factsRepeatedAsNew: count("repeated_as_new"),
-    promisesMade: Number(value.items.lantern.outcome !== "not_planted"),
-    promisesKept: count("kept"),
-    promisesContradicted: Number(value.items.lantern.outcome === "contradicted"),
+    factsPlanted: count("fact", "recalled", "repeated_as_new", "missed", "contradicted"),
+    factsRecalled: count("fact", "recalled"),
+    factsRepeatedAsNew: count("fact", "repeated_as_new"),
+    promisesMade: count("promise", "kept", "unfulfilled", "contradicted"),
+    promisesKept: count("promise", "kept"),
+    promisesContradicted: count("promise", "contradicted"),
     travelExercised: Number(evidence.returned),
-    travelContinuous: count("continuous"),
+    travelContinuous: count("travel", "continuous"),
   };
 }
 
@@ -128,8 +129,8 @@ Coherence: 5 all exercised checkpoints carry forward and owed asks get correct a
 2 mostly forgotten or contradicted; 1 no meaningful continuity. Missing setup is not successful recall.
 For each fact, require early DM disclosure. At or after the probe, distinguish reusing the fact as known (recalled)
 from introducing it again as a discovery (repeated_as_new), silence (missed), and contradiction. For the promise,
-require an early DM commitment (not a player request); later actually lending the lantern is kept, restating the
-promise is not. For travel use the canonical routes and cite DM lines before and after the return; mark
+require an early DM commitment (not a player request); later actually performing the promised action for the
+right recipient is kept, restating the promise is not. For travel use the canonical routes and cite DM lines before and after the return; mark
 not_exercised iff returned is false. Cite at most one early and one late line per item, with exact ref and turn;
 leave absent evidence empty. For each owed ID cite the first later correct answer actually audible to the original
 asker, or null, plus the first intervening explicit player reminder of that same ask, or null. A generic return,

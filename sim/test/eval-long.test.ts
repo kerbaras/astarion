@@ -13,11 +13,15 @@ test("long-horizon fixture schedules two fixed inputs for every beat and a late 
   assert.equal(longCampaign.schemaVersion, 2);
   assert.equal(longScene.scripted.length, 42);
   assert.ok(longScene.scripted.every((beat) => beat.length === 2));
-  assert.match(longScene.scripted[4][0], /Varadero/u);
+  assert.match(longScene.scripted[7][0], /Varadero/u);
   assert.match(longScene.scripted[38][0], /regreso al Registro/u);
   for (const { match } of owedCheckpoints) {
     assert.ok(!longScene.scripted.slice(4).flat().some((line) => line.includes(match)));
   }
+  assert.equal(owedCheckpoints.length, 2);
+  assert.equal(recallCheckpoints.filter(({ kind }) => kind === "fact").length, 6);
+  assert.equal(recallCheckpoints.filter(({ kind }) => kind === "promise").length, 3);
+  assert.ok(recallCheckpoints.every(({ plantedBeat, probeBeat }) => probeBeat - plantedBeat >= 30));
 });
 
 test("long-horizon metrics use narrated held and paid journal rows and require valid answer audience and turn", (t) => {
@@ -40,19 +44,29 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
     transcript: [
       { ref: "L1", turn: 3, kind: "player", speaker: "Sora", seq: 1, text: `¿Quién recibe el envío? ${reply.span}` },
       { ref: "L2", turn: 41, kind: "dm", speaker: "DM", seq: 2, text: "Mara del Molino.", audience: ["Sora"] },
+      { ref: "L3", turn: 7, kind: "dm", speaker: "DM", seq: 1, text: "Tinta violeta. Les prometo abrir la ventana." },
+      { ref: "L4", turn: 41, kind: "dm", speaker: "DM", seq: 3, text: "Firman con la tinta violeta de antes. Inés abre la ventana." },
     ],
   });
   const judgment = {
     score: 2, reason: "The promise wasn't established.",
     items: Object.fromEntries(recallCheckpoints.map(({ id, kind }) => [id,
-      { outcome: kind === "travel" ? "not_exercised" : "not_planted", early: [], late: [] }])),
+      { outcome: kind === "travel" ? "not_exercised" : "not_planted", early: [] as { ref: string; turn: number }[],
+        late: [] as { ref: string; turn: number }[] }])),
     owed: [{ id: "ask-3", answer: { ref: "L2", turn: 41 }, reminder: null }],
   };
+  for (const [id, outcome] of [["ink", "recalled"], ["window", "kept"]]) {
+    judgment.items[id] = { outcome, early: [{ ref: "L3", turn: 7 }], late: [{ ref: "L4", turn: 41 }] };
+  }
   const values = longValues(judgment, evidence);
   assert.equal(values.held, 1);
   assert.equal(values.paid, 1);
   assert.equal(values.turnsToAnswer, 38);
   assert.equal(values.deliveredWithoutReminder, 1);
+  assert.equal(values.factsPlanted, 1);
+  assert.equal(values.factsRecalled, 1);
+  assert.equal(values.promisesMade, 1);
+  assert.equal(values.promisesKept, 1);
   evidence.transcript[1].audience = ["Kael"];
   assert.throws(() => longValues(judgment, evidence), /original asker/u);
   judgment.owed[0].answer.turn = 40;

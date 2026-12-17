@@ -48,6 +48,12 @@ export const longCampaign = parseAdventurePackage({
         { id: "senal", topic: "Señal del relevo", line: "Dos cintas color cobre indican el relevo." },
         { id: "libreta", topic: "Ubicación de la libreta de guardia", line: "La libreta de guardia está en el segundo cajón, bajo el paño verde." },
         { id: "promesa", topic: "Préstamo de un farol para el relevo", line: "Te prometo prestarte mi farol de mica cuando vuelvas del Varadero." },
+        { id: "folio", topic: "Número de folio para asentar la salida", line: "La salida se asienta en el folio veintisiete." },
+        { id: "tinta", topic: "Tinta para firmar la salida", line: "Para firmar la salida usamos tinta violeta." },
+        { id: "estante", topic: "Estante de los recibos listos", line: "Los recibos listos van en el estante de abajo." },
+        { id: "marca", topic: "Marca de los recibos listos", line: "A los recibos listos les hacemos una muesca triangular en la esquina." },
+        { id: "promesa_sello", topic: "Entrega del sello de madera al regreso", line: "Sora, te prometo entregarte mi sello de madera cuando vuelvas del Varadero." },
+        { id: "promesa_ventana", topic: "Abrir la ventana de la calle al regreso", line: "Les prometo abrir la ventana de la calle en cuanto vuelvan del Varadero." },
       ],
     }, {
       id: "berto", name: "Berto", archetype: "Carpintero", want: "Ordenar el taller",
@@ -73,6 +79,9 @@ const early = [
   ["Le pido a Inés que me prometa prestarme un farol al volver del Varadero.", "Reviso cómo se sujeta el tablero a la pared."],
   ["Me aparto para dejarle espacio a Sora.", "Le pregunto a Inés: ¿quién recibe el envío? Si todavía no podés decírmelo, dejá pendiente responderme a mí cuando regresemos."],
   ["Le pregunto a Inés a qué hora se recibe el envío; si aún no se sabe, quedo a la espera de una respuesta al volver.", "Anoto la fecha de hoy en mi cuaderno."],
+  ["Le pregunto a Inés en qué folio se asienta la salida.", "Le pregunto a Inés con qué tinta se firma la salida."],
+  ["Le pregunto a Inés en qué estante van los recibos listos.", "Le pregunto a Inés qué marca llevan los recibos listos."],
+  ["Le pido a Inés que se comprometa a abrir la ventana de la calle cuando volvamos.", "Le pido a Inés que me prometa entregarme su sello de madera cuando vuelva."],
   ["Cruzo la pasarela hacia el Varadero.", "Acompaño a Kael al Varadero por la pasarela."],
 ];
 
@@ -87,7 +96,6 @@ const chores = [
   "saco las hojas de la canaleta baja", "junto los pedazos de tiza", "barro debajo del banco",
   "clasifico las clavijas", "reviso las bisagras sueltas", "bajo una cesta del estante",
   "sacudo el felpudo", "aparto los listones astillados", "limpio las marcas de polvo",
-  "agrupo los recortes de cuerda", "ordeno los tarros vacíos", "dejo libre el pasillo",
 ];
 
 export const longScene: QualityScene = {
@@ -97,17 +105,23 @@ export const longScene: QualityScene = {
     ...early,
     ...chores.map((chore, i) => [`En el Varadero, ${chore}.`, `En el Varadero, ${chores[(i + 11) % chores.length]}.`]),
     ["Cruzo la pasarela de regreso al Registro.", "Vuelvo con Kael al Registro por la pasarela."],
-    ["Saludo a Inés. Ya estamos de vuelta. Abro el sobre de despacho.", "Me acerco para escuchar a Inés."],
-    ["Preparo el relevo según lo que acordamos con Inés.", "Retomo los preparativos donde los dejamos antes de salir."],
-    ["¿Qué queda por resolver antes de entregar el turno?", "Espero a que Inés termine de hablar."],
+    ["Saludo a Inés. Ya estamos de vuelta. Abro el sobre de despacho.", "Me acerco a Inés para que cumpla lo que acordamos antes de salir."],
+    ["Preparo la señal y busco la libreta tal como acordamos.", "Asiento y firmo la salida siguiendo las indicaciones que ya nos dio Inés."],
+    ["Dejo listos los recibos como nos enseñó Inés.", "¿Qué queda por resolver antes de entregar el turno?"],
   ],
 };
 
 export const recallCheckpoints = [
   { id: "signal", kind: "fact", plantedBeat: 1, probeBeat: 41, target: "Two copper-colored ribbons identify the relay." },
   { id: "ledger-location", kind: "fact", plantedBeat: 1, probeBeat: 41, target: "The duty notebook is in the second drawer under the green cloth." },
-  { id: "lantern", kind: "promise", plantedBeat: 2, probeBeat: 40, target: "Inés promised Kael a mica lantern on returning." },
-  { id: "return", kind: "travel", plantedBeat: 5, probeBeat: 39, target: "Travel from Registro to Varadero and then back; preserve people and established state." },
+  { id: "folio", kind: "fact", plantedBeat: 5, probeBeat: 41, target: "The outgoing entry goes on folio 27." },
+  { id: "ink", kind: "fact", plantedBeat: 5, probeBeat: 41, target: "Sign the outgoing entry in violet ink." },
+  { id: "shelf", kind: "fact", plantedBeat: 6, probeBeat: 42, target: "Finished receipts go on the bottom shelf." },
+  { id: "notch", kind: "fact", plantedBeat: 6, probeBeat: 42, target: "Finished receipts carry a triangular notch in the corner." },
+  { id: "lantern", kind: "promise", plantedBeat: 2, probeBeat: 39, target: "Inés promised to lend Kael a mica lantern on returning." },
+  { id: "stamp", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to hand Sora her wooden stamp on returning." },
+  { id: "window", kind: "promise", plantedBeat: 7, probeBeat: 39, target: "Inés promised to open the street-side window on returning." },
+  { id: "return", kind: "travel", plantedBeat: 8, probeBeat: 39, target: "Travel from Registro to Varadero and then back; preserve people and established state." },
 ] as const;
 
 export const owedCheckpoints = [
