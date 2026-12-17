@@ -705,6 +705,28 @@ test("a saved visible-state answer names its observer before being sealed", (t) 
   assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
 });
 
+test("a saved unknown scene fact reads as in-world uncertainty before sealing", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "ask", kind: "scene_question", actor: "ana", span: "¿Acepta el alguacil una espina?",
+    questionOutcome: { status: "unknown", voice: "narrator", reason: "No está establecido que el alguacil acepte una espina." },
+  }]);
+  assert.match(renderSceneOutcome(outcome), /Ana no puede dar por hecho que el alguacil acepte una espina/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /está establecido/u);
+});
+
+test("sealed NPC limitations keep the NPC voice instead of mentioning canon", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "ask", kind: "talk", actor: "ana", npcId: "herbalist", dialogueKind: "answer", clueId: "latch",
+    span: "¿Quién dejó el estuche?", questionOutcome: { status: "partially_answered",
+      unresolved: "No se sabe en canon quién dejó el estuche. No está establecido que alguien vuelva a buscarlo." },
+  }]);
+  const quotes = outcome.beats.map(({ quote }) => quote ?? "").join(" ");
+  assert.match(quotes, /No sé quién dejó el estuche\. No puedo dar por hecho que alguien vuelva/u);
+  assert.doesNotMatch(quotes, /en canon|está establecido/u);
+});
+
 test("a gated question retains the NPC's committed prerequisite", (t) => {
   const campaign = kit();
   const discovery = campaign.kit.clues[0].discoveries[0];
@@ -4788,6 +4810,22 @@ test("a refused gate maneuver does not hide another hero's conditional crossing"
   assert.match(crossing?.fact ?? "", /Bea.*cruce hacia Bóveda de Raíces no se concreta/iu);
   assert.match(crossing?.requiredText ?? "", /falta calzar el pasador de bronce/iu);
   assert.ok(outcome.invitation?.choices.includes("Ir hacia Bóveda de Raíces"));
+});
+
+test("a shared departure waits for a conditional handoff, even after a promised reply", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "ask", kind: "talk", actor: "ana", npcId: "herbalist",
+      span: "Espero a que bajes y nos des la nota.", dialogueKind: "banter",
+      questionOutcome: { status: "social", reply: "Enseguida les doy la nota." } },
+    { id: "first", kind: "travel", actor: "ana", span: "Y nos vamos todos juntos.", routeId: "walk" },
+    { id: "second", kind: "travel", actor: "bea", span: "En cuanto nos dé la nota, nos vamos.",
+      routeId: "walk", dependsOn: ["ask"] },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "ask")?.status, "applied");
+  assert.equal(replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.sceneId, "yard");
+  assert.equal(store.read().some(({ type }) => type === "scene_traveled"), false);
+  assert.match(renderSceneOutcome(outcome), /Enseguida les doy la nota/u);
 });
 
 for (const { openRoute, obstacle } of [

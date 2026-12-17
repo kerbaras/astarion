@@ -1144,6 +1144,16 @@ export function buildSceneOutcome(params: {
       .replace(/\bla informaci[oó]n disponible\b/giu, (phrase) => /^[A-Z]/u.test(phrase) ? "Lo que ven y oyen" : "lo que ven y oyen").trim();
     return visible && knowledge.isPublicTranscriptText(visible) && knowledge.routeText(visible) === visible ? visible : undefined;
   };
+  const inWorldAnswer = (text: string, observer?: string) => {
+    const subject = observer ? `${observer} ` : "";
+    const voice = (part: string, phrasing: string) =>
+      observer ? `${subject}${phrasing}` : /^[A-Z]/u.test(part) ? phrasing[0].toUpperCase() + phrasing.slice(1) : phrasing;
+    return text
+      .replace(/\bno (?:est[aá] (?:establecido|confirmado|documentado)(?: en (?:el )?canon)?|consta en (?:el )?canon|hay confirmaci[oó]n can[oó]nica de) que\b/giu,
+        (part) => voice(part, observer ? "no puede dar por hecho que" : "no puedo dar por hecho que"))
+      .replace(/\bno se sabe en (?:el )?canon\b/giu, (part) => voice(part, observer ? "no sabe" : "no sé"));
+  };
+  const publicAnswer = (text: string, observer?: string) => publicQuestionText(inWorldAnswer(text, observer));
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
   const crossingByActor = new Map<string, number>();
   for (const result of execution.results) {
@@ -1182,7 +1192,7 @@ export function buildSceneOutcome(params: {
       const asker = nameOf(result.actor);
       if (!askers.includes(asker)) askers.push(asker);
       if (question?.status === "partially_answered") {
-        const limitation = publicQuestionText(question.unresolved);
+        const limitation = publicAnswer(question.unresolved);
         if (limitation) {
           const quote = sentence(limitation[0].toUpperCase() + limitation.slice(1));
           const recipients = limits.get(quote) ?? [];
@@ -1200,7 +1210,7 @@ export function buildSceneOutcome(params: {
     const response = event?.type === "npc_utterance" ? event.payload.response : undefined;
     const { askers, limits } = answer;
     const speaker = beat.npc.name;
-    const shared = sentence(beat.quote);
+    const shared = sentence(inWorldAnswer(beat.quote));
     const combined = [...new Set([shared, ...limits.keys()])].join(" ");
     const factFor = (quote: string, recipients: string[]) => `«${quote}» —responde ${speaker} a ${listed(recipients)}.`;
     const split = limits.size > 1 || (limits.size > 0 && factFor(combined, askers).length > maxNarrationLine);
@@ -1264,7 +1274,7 @@ export function buildSceneOutcome(params: {
         ?? (result.guidanceDestinationId === destination ? state.sceneWorld?.scenes.get(destination)?.definition.name : undefined));
       const speaker = nameOf(intent.npcId);
       const asker = nameOf(result.actor);
-      const reason = plannedQuestion?.status === "partially_answered" && publicQuestionText(plannedQuestion.unresolved);
+      const reason = plannedQuestion?.status === "partially_answered" && publicAnswer(plannedQuestion.unresolved);
       const quote = [place ? `Preguntá en ${place}.` : "Preguntá en un comercio del pueblo.", reason && sentence(reason)]
         .filter(Boolean).join(" ");
       const fact = `«${quote}» —le dice ${speaker} a ${asker}.`;
@@ -1295,7 +1305,7 @@ export function buildSceneOutcome(params: {
     }
     if (result.status === "applied" && result.kind === "talk" && intent?.dialogueKind === "banter" && intent.npcId
       && !result.eventSeqs.length && result.repeatOf === undefined) {
-      const reply = (plannedQuestion?.status === "social" && publicQuestionText(plannedQuestion.reply)) || "Gracias por el gesto.";
+      const reply = (plannedQuestion?.status === "social" && publicAnswer(plannedQuestion.reply)) || "Gracias por el gesto.";
       spokenAnswer(ref, intent.npcId, reply, "social", nameOf(result.actor), currentVisit, sourceQuestion(result));
       continue;
     }
@@ -1305,9 +1315,10 @@ export function buildSceneOutcome(params: {
         || (plannedQuestion.status === "partially_answered"
           && !(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf])
             .some((seq) => structuredAnswers.has(seq)))) {
-        const reason = publicQuestionText(plannedQuestion.status === "partially_answered" ? plannedQuestion.unresolved : plannedQuestion.reason);
+        const narrated = plannedQuestion.status === "unknown" && plannedQuestion.voice === "narrator";
+        const reason = publicAnswer(plannedQuestion.status === "partially_answered" ? plannedQuestion.unresolved : plannedQuestion.reason,
+          narrated || !intent?.npcId ? asker : undefined);
         if (reason) {
-          const narrated = plannedQuestion.status === "unknown" && plannedQuestion.voice === "narrator";
           if (!narrated && intent?.npcId) {
             spokenAnswer(`${ref}:unresolved`, intent.npcId, reason, plannedQuestion.status, asker, currentVisit, sourceQuestion(result));
           } else if (!narratorAnswers.has(reason)) {
@@ -1337,7 +1348,7 @@ export function buildSceneOutcome(params: {
         ? undefined : publicQuestionText(line);
       const grounded = (line: string) => {
         const observer = nameOf(result.actor);
-        const publicLine = sceneAnswer(line
+        const publicLine = sceneAnswer(inWorldAnswer(line, observer)
           .replace(/\bdesde donde est[aá]s,?\s*/giu, `Desde donde está, ${observer} `)
           .replace(/\b(?:vos\s+)?(distingu[ií]s|ves|not[aá]s|est[aá]s)\b/giu, (_match, verb: string) =>
             ({ ves: "ve", notas: "nota", "notás": "nota", estas: "está", "estás": "está" }[verb.toLowerCase()] ?? "distingue")));

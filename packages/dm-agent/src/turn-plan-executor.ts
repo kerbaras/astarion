@@ -614,7 +614,7 @@ export function executeTurnPlan(
           continue;
         }
       }
-      const departure = partyDeparture(intent, plan, results, state, context.sessionId);
+      const departure = partyDeparture(intent, plan, results, state, context.sessionId, events);
       if (departure) {
         results.push(departure);
         resultsById.set(intent.id, departure);
@@ -793,10 +793,36 @@ function partyDeparture(
   results: readonly IntentResult[],
   state: Projection,
   sessionId: string,
+  events: readonly CanonEvent[],
 ): IntentResult | undefined {
   const destination = travelDestination(state, intent);
   if (!destination) return undefined;
   const resolved = new Map(results.map((result) => [result.intentId, result]));
+  const present = new Set(presentHeroes(state, sessionId));
+  const waitingSeats = new Set(plan.inputs.filter(({ id, seat, text }) => present.has(seat)
+    && (!plan.consumedInputIds || id === undefined || plan.consumedInputIds.includes(id))
+    && /\besper(?:o|amos|ando)\s+(?:(?:ac[aá]|aqu[ií]|abajo|juntos|tranquilos)\s+)*a\s+que\b/iu.test(text))
+    .map(({ seat }) => seat));
+  const sameDestination = (other: TurnPlanIntent) => other.kind === "travel" && travelDestination(state, other) === destination;
+  const departures = plan.intents.filter((other) => present.has(other.actor) && sameDestination(other)
+    && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId))));
+  const condition = /\b(?:si(?!\s+no\s*[,;])|cuando|en cuanto|apenas|una vez que|despu[eé]s de que|hasta que)\s+\p{L}/iu;
+  const prerequisite = (other: TurnPlanIntent) => {
+    const seqs = new Set((other.dependsOn ?? []).flatMap((id) => {
+      const result = resolved.get(id);
+      return result?.status === "applied" ? result.eventSeqs : [];
+    }));
+    return events.some((event) => seqs.has(event.seq) && (
+      event.type === "clue_handed_off" || event.type === "feature_transitioned" || event.type === "local_moved"
+      || event.type === "scene_traveled" || (event.type === "npc_utterance"
+        && ["deal", "escort"].includes(event.payload.response?.kind ?? ""))
+    ));
+  };
+  if (departures.some((other) => (condition.test(other.span) || waitingSeats.has(other.actor)) && !prerequisite(other))
+    || [...waitingSeats].some((seat) => !departures.some((other) => other.actor === seat && prerequisite(other)))) {
+    const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
+    return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
+  }
   const headingThere = (other: TurnPlanIntent) => other.kind === "travel"
     && travelDestination(state, other) === destination
     && !other.dependsOn?.some((id) => resolved.has(id) && resolved.get(id)!.status !== "applied")
@@ -829,7 +855,6 @@ function partyDeparture(
   const route = openTravelRoute(state, sessionId, intent);
   if (!route) return undefined;
   const sheets = projectCharacterSheets(state);
-  const present = new Set(presentHeroes(state, sessionId));
   const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
   const priorVetoes = new Set([
     ...(plan.heldDepartures ?? []).flatMap(({ routeId, vetoIds }) => routeId === route.id ? vetoIds ?? [] : []),
