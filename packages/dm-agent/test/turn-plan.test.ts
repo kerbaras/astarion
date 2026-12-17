@@ -3252,6 +3252,39 @@ test("same-band positioning beside an ally spends movement before an out-of-rang
   assert.doesNotMatch(JSON.stringify(outcome), /\bzona\b|Esquivar|Pasar turno|combat:finish-turn/u);
 });
 
+test("interposing beside an ally engaged with the same foe preserves melee reach", (t) => {
+  const { store, ctx, state, rules } = combatTable(t);
+  const record = (command: Command) => store.record(command, ctx);
+  const foe = createMonster("E", { id: "guard", name: "Sereno", zone: "cuerpo_a_cuerpo" });
+  record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 1 }, { id: "bea", isPlayer: true, agi: 1 },
+    { id: "guard", isPlayer: false, agi: foe.agi, monster: foe },
+  ] } });
+  record({ type: "start_combat", order: [{ id: "guard", initiative: 20 }, { id: "ana", initiative: 15 }, { id: "bea", initiative: 10 }] });
+  const next = (actorId: string) => {
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId } });
+  };
+  const engage = (actorId: string, targetId: string) => record({
+    type: "move_local", sceneId: "yard", actorId, action: "step", targetZone: "cuerpo_a_cuerpo", targetId, cause: { sourceId: actorId },
+  });
+  next("guard"); engage("guard", "bea");
+  next("ana"); engage("ana", "guard");
+  next("bea"); next("guard"); next("ana");
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: "ana", text: "Me planto entre Bea y el Sereno y le pego." }],
+    intents: [
+      { id: "step", actor: "ana", kind: "move_local", targetId: "bea", span: "Me planto entre Bea y el Sereno" },
+      { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: "le pego" },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status, rejection }) => [status, rejection?.code]), [
+    ["applied", undefined], ["applied", undefined],
+  ]);
+  assert.equal(rules("act").filter(({ payload }) => payload.args.actorId === "ana").length, 1);
+});
+
 function positionedCombat(t: TestContext, {
   zone = "cerca", allyZone = "cerca", engaged = true, guardDef,
 }: { zone?: ZoneId; allyZone?: ZoneId; engaged?: boolean; guardDef?: number } = {}) {
