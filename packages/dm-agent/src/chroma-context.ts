@@ -13,6 +13,7 @@ interface MemoryIndex {
 
 type ChromaOptions = {
   port?: number;
+  strict?: boolean;
   onError?: () => void;
 };
 
@@ -113,7 +114,7 @@ function localDependencies(port: number): ChromaDependencies {
 }
 
 export function createChromaContextSystem(
-  { port = 8000, onError = () => console.warn("Chroma memory unavailable; using default DM context.") }: ChromaOptions = {},
+  { port = 8000, strict = false, onError = () => console.warn("Chroma memory unavailable; using default DM context.") }: ChromaOptions = {},
   { openIndex, embed }: ChromaDependencies = localDependencies(port),
 ): DmContextSystemFactory {
   return (init) => {
@@ -173,9 +174,10 @@ export function createChromaContextSystem(
         return memoriesForModel.length && visible(text)
           ? { systemAddendum: memoryInstructions, messages: [{ role: "user", text }] }
           : {};
-      } catch {
+      } catch (error) {
         index = undefined;
         indexed.clear();
+        if (strict) throw new Error("Chroma memory retrieval failed.", { cause: error });
         if (!failed) onError();
         failed = true;
         return {};

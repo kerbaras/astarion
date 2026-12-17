@@ -50,6 +50,33 @@ test("quality arm lookup selects the Chroma context system", () => {
   assert.equal(system.id, "chroma");
 });
 
+test("quality eval interrupts the Chroma play when retrieval is unavailable", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-chroma-outage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fetch = globalThis.fetch;
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin === "http://127.0.0.1:8000") {
+      attempts++;
+      throw new TypeError("Fixture Chroma connection refused");
+    }
+    return fetch(input, init);
+  });
+  const table = await playTable(fixtureModels(2), new EvalBudget(1), {
+    path: join(dir, "game.sqlite"), seed: 43, turns: 2,
+    personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true, topologyId: "compuerta_seca",
+    scripted: [[], ["Miro la entrada.", "Observo las piedras.", "Escucho."]],
+    contextSystem: resolveEvalArm("chroma"),
+  });
+  assert.ok(attempts > 0);
+  assert.equal(table.outcome, "interrupted");
+  assert.deepEqual(table.timings.map(({ turn }) => turn), [1]);
+  assert.deepEqual(table.issues, [{
+    kind: "exception", turn: 2, phase: "play", message: "Hosted game reported a turn error",
+  }]);
+});
+
 test("quality arm lookup rejects unknown names and lists available implementations", () => {
   assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main, gm-storyteller, chroma/u);
 });

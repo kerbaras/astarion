@@ -5,7 +5,7 @@ import type { DmContextSystemFactory } from "@astarion/dm-agent/context";
 const arms = new Map<string, DmContextSystemFactory>([
   ["main", createDefaultContextSystem],
   ["gm-storyteller", createGmStorytellerContextSystem],
-  ["chroma", createChromaContextSystem()],
+  ["chroma", createChromaContextSystem({ strict: true })],
 ]);
 
 export function resolveEvalArm(name: string): DmContextSystemFactory {

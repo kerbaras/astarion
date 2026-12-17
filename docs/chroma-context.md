@@ -37,4 +37,6 @@ pnpm sim:eval --quality --live --arm chroma --kit /absolute/path/to/kit.json \
 ```
 
 Use `--arm main` (the default) for the same eval with the default DM context.
-Keep the kit and eval output outside the checkout.
+Unlike normal hosting, `--arm chroma` interrupts a play if retrieval fails,
+so the eval does not score default context as Chroma. Keep the kit and eval
+output outside the checkout.
