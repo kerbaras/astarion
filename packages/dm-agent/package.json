@@ -10,6 +10,7 @@
     "./multiplayer": "./dist/src/multiplayer.js",
     "./pricing": "./dist/src/pricing.js",
     "./providers": "./dist/src/providers.js",
+    "./qdrant-context": "./dist/src/qdrant-context.js",
     "./request-budget": "./dist/src/request-budget.js",
     "./serve": "./dist/src/serve.js"
   },

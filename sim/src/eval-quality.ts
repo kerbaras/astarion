@@ -20,13 +20,22 @@ export async function runQuality(
   dir: string, options: { arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number },
 ) {
   const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs } = options;
-  const contextSystem = resolveEvalArm(arm);
   if (!Number.isSafeInteger(plays) || plays < 2 || plays > 20
     || !Number.isSafeInteger(judges) || judges < 2 || judges > 10
     || !(capUsd > 0 && capUsd <= budgetMaximum)) {
     throw new Error("Quality eval requires 2–20 plays, 2–10 judges, and a cap in (0, 100].");
   }
   const key = process.env.OPENAI_API_KEY;
+  const budget = new EvalBudget(capUsd);
+  const retrievalCounts = () => ({ brain: 0, narrator: 0, citations: 0 });
+  let retrievals = retrievalCounts();
+  const contextSystem = resolveEvalArm(arm, {
+    apiKey: key, budget,
+    onRetrieval(role, cites) {
+      retrievals[role]++;
+      retrievals.citations += cites;
+    },
+  });
   if (!key) throw new Error("Missing OPENAI_API_KEY");
   if (!longHorizon && !kit) throw new Error("Missing quality eval kit");
   const kitCampaign = longHorizon ? longCampaign : loadExternalKit(kit!, "--kit / ASTARION_KIT_PATH");
@@ -40,7 +49,6 @@ export async function runQuality(
   const kitSha256 = createHash("sha256").update(longHorizon ? JSON.stringify(kitCampaign) : readFileSync(kit!)).digest("hex");
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   mkdirSync(dir, { mode: 0o700 });
-  const budget = new EvalBudget(capUsd);
   const models = {
     dm: {
       ...openai(key, brain, "medium", budget.intercept("brain", brain)),
@@ -60,6 +68,7 @@ export async function runQuality(
       const runDir = join(dir, `${scene.id}-${play}`);
       mkdirSync(runDir, { mode: 0o700 });
       const startSpend = budget.report().estimatedUsd;
+      retrievals = retrievalCounts();
       const table = await playTable(models, budget, {
         ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true, captureReplyLedger: longHorizon,
       });
@@ -93,6 +102,7 @@ export async function runQuality(
         play, outcome: table.outcome, turns: table.timings.length,
         reviews: reviews.length, judgeModels: [...new Set(reviews.map(({ model }) => model).filter(Boolean))],
         issues: issues.map(({ kind, phase }) => ({ kind, phase })),
+        ...(arm === "qdrant" && { retrievals }),
         ...(longHorizon && { playEstimatedUsd: playEndSpend - startSpend,
           judgeEstimatedUsd: budget.report().estimatedUsd - playEndSpend }),
         values: reviews.map((review) => "values" in review ? review.values : qualityValues(review.judgment)),

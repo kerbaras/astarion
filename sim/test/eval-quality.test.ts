@@ -49,6 +49,13 @@ test("quality arm lookup rejects unknown names and lists available implementatio
   assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main/u);
 });
 
+test("quality arm lookup selects Qdrant when requested", async () => {
+  const factory = resolveEvalArm("qdrant", { apiKey: "fixture" });
+  const system = factory({ sessionId: "eval", model: fixtureModels(2).dm });
+  assert.equal(system.id, "qdrant");
+  await system.close?.();
+});
+
 const judgment = (score: number): QualityJudgment => ({
   scores: Object.fromEntries(Object.keys(qualityRubric).map((key) => [key, {
     score, refs: ["L2"], reason: "Responds in character.",

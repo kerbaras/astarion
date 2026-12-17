@@ -48,6 +48,22 @@ measures variation of rejudging the same transcript. Treat small-`n` results as 
 evidence of statistical significance or broad campaign quality. Failed/incomplete judgments are
 reported and excluded from aggregation, and an incomplete round exits nonzero.
 
+### Qdrant memory arm
+
+Run a local Qdrant server (e.g. `docker run --rm -p 127.0.0.1:6333:6333 qdrant/qdrant:v1.16.3`),
+make the external fixture kit and OpenAI API key available, then run:
+
+```sh
+pnpm sim:eval --quality --live --arm qdrant --play-repeats 3 --judge-repeats 3 --cap-usd 5 --out-dir ./dm-quality-qdrant
+```
+
+`ASTARION_QDRANT_URL` overrides the loopback origin. This arm adds relevant earlier public
+transcript lines to the default brain and narrator contexts. It sends eligible lines and queries to
+OpenAI for embedding and stores only vectors and point IDs in a separate temporary Qdrant collection
+per game. It does not index private messages, raw kit text, plans, or engine events, or change
+the rules. Embeddings count against the same cap as generation and judging. The summary includes
+the successful retrieval counts per play.
+
 `pnpm sim:eval --out-dir /path/to/new-eval` runs the hosted runtime 2 game with deterministic
 offline fixtures; no credentials or server are needed. Use a new directory
 with an existing parent. The output is `report.md`, `report.json` and a private
