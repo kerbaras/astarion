@@ -204,6 +204,8 @@ describe("Hosted Mesa", () => {
       expect(html).toContain("Mesa en pausa");
       expect(html).not.toContain("Podés reintentar");
       expect(html).not.toContain("Retomar turno");
+      expect(html).toContain("Consulta privada");
+      expect(html).not.toContain("Pasar turno");
     } finally {
       table.mockRestore();
       vi.unstubAllGlobals();
