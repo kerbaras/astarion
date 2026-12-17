@@ -5,6 +5,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
+import { applyLocationSceneChange } from "../src/locations.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 
 const context = { sessionId: "first", actor: "dm" };
@@ -159,6 +160,9 @@ test("a trigger waits for the retreat travel of a party that fled together, not 
   session.escapePositions.set("bruno", { sceneId: "square", exitId: "back_alley", destinationId: "nave" });
   assert.deepEqual(dueSceneTriggers(beforeSwitch).map(({ id }) => id), ["town_celebrates"],
     "a party scattered through different exits stays, so nothing is held");
+  applyLocationSceneChange(beforeSwitch, log.read().at(-1) as Extract<CanonEvent, { type: "location_scene_changed" }>);
+  assert.equal(session.sceneId, "celebration");
+  assert.equal(session.escapePositions, undefined, "the old scene's exits mean nothing in the new one");
 });
 
 test("a trigger that ends the adventure where the party stands keeps the route that brought it there", (t) => {

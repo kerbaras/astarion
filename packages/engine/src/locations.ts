@@ -195,6 +195,7 @@ export function applyLocationSceneChange(state: Projection, event: LocationScene
     world.visits.set(sessionId, visits);
     world.actions.delete(sessionId);
     session.sceneId = toSceneId;
+    delete session.escapePositions;
     const director = world.director.get(sessionId);
     director?.scenes.set(toSceneId, { stalled: 0, progressCursor: seq });
     if (director) delete director.invitation;
