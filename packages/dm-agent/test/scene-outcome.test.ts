@@ -748,6 +748,8 @@ test("stabilizing the seal opens a finale handoff and changes the Queen's answer
   assert.ok(readSeal.type === "roll_requested");
   store.record({ type: "answer_roll", rollId: readSeal.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "ana" });
   store.record(resumeRule(store.project(), readSeal.payload.rollId), ctx);
+  store.record({ type: "move_local", sceneId: topology.entrySceneId, actorId: "ana", action: "step",
+    targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } }, ctx);
   const { outcome: solved } = play(store, ctx, 2, [
     { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
       featureId: "sello_de_raices", transitionId: "invertir_sello" },
@@ -787,6 +789,8 @@ test("the resolved finale prefers the Queen's open pact when it fulfils the resc
   store.record(resumeRule(store.project(), readSeal.payload.rollId), ctx);
   const preferred = () => buildPlanContext(store.project(), store.read(), ctx.sessionId, []).scene?.resolutionRouteId;
   assert.equal(preferred(), undefined);
+  store.record({ type: "move_local", sceneId: topology.entrySceneId, actorId: "ana", action: "step",
+    targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } }, ctx);
   play(store, ctx, 1, [
     { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
       featureId: "sello_de_raices", transitionId: "invertir_sello" },
