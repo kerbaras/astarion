@@ -259,7 +259,7 @@
                 "initialState": "inestable",
                 "states": ["inestable", "leido", "sellado"],
                 "transitions": [
-                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Seguir la grieta de la runa partida al pie del arco", "finding": "La runa partida al pie del arco es la que está cediendo; por su grieta empuja la brecha." },
+                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Seguir la grieta de la runa partida al pie del arco", "finding": "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha." },
                   { "id": "invertir_sello", "from": "leido", "to": "sellado", "action": "Invertir el pulso del sello para estabilizar el portal" }
                 ]
               }
@@ -494,7 +494,7 @@
                 "initialState": "inestable",
                 "states": ["inestable", "leido", "sellado"],
                 "transitions": [
-                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Identificar la runa de contención que está cediendo", "finding": "La runa partida al pie del arco es la que está cediendo; por su grieta empuja la brecha." },
+                  { "id": "leer_runas", "from": "inestable", "to": "leido", "action": "Identificar la runa de contención que está cediendo", "finding": "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha." },
                   { "id": "invertir_sello", "from": "leido", "to": "sellado", "action": "Cerrar la grieta del sello sin romper el arco" }
                 ]
               }

@@ -920,6 +920,19 @@ test("asked-for Vault hints omit hidden features and now-redundant gate maneuver
   assert.doesNotMatch(renderSceneOutcome(after), /Forzar la reja|Correr el cerrojo/u);
 });
 
+test("observing the Vault grate does not suggest using its hidden latch", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies[0];
+  topology.entrySceneId = "boveda_de_raices";
+  const { store, ctx } = setup(t, campaign, topology);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "look", kind: "move_local", actor: "bea", span: "Examino la reja desde donde estoy", targetId: "reja_boveda" },
+  ]);
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /reja/iu);
+  assert.doesNotMatch(narration, /cerrojo silencioso|baldosa|la ese detalle/iu);
+});
+
 test("asked-for hints leave the open Chamber route available after a blocked grate attempt", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
@@ -3595,11 +3608,39 @@ test("the table can ask about reading the failing rune without touching it, and 
     resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [16] } } });
   const events = store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.ok(outcome.beats.some(({ requiredText }) => requiredText?.includes("La runa partida al pie del arco es la que está cediendo")));
+  const finding = "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha.";
+  assert.ok(outcome.beats.some(({ requiredText }) => requiredText === finding));
+  const seq = execution.results[0].eventSeqs.at(-1)!;
   const followUp = play(store, ctx, 3, [
-    { id: "question", kind: "scene_question", actor: "bea", span: "¿Cuál de las runas cede?", checkId: "leer_sello" },
+    { id: "question", kind: "scene_question", actor: "bea", span: "¿Cuál de las runas cede?",
+      findingRef: `${seq}:sello_de_raices:leer_runas` },
   ]);
-  assert.match(renderSceneOutcome(followUp.outcome), /La runa partida al pie del arco es la que está cediendo/iu);
+  assert.ok(renderSceneOutcome(followUp.outcome).includes(finding));
+});
+
+test("a public answer and same-turn rune reading disclose the finding once and answer the other reader directly", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies[0];
+  dry.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, dry);
+  const turn = plan(store, 1, [
+    { id: "ask", kind: "talk", actor: "cai", span: "¿Cuál de las runas cede?", npcId: "queen",
+      dialogueKind: "known", answerId: "estado_de_la_brecha" },
+    { id: "question", kind: "scene_question", actor: "bea", span: "¿Puedo usar saber arcano para identificarla sin tocarla?",
+      checkId: "leer_sello" },
+    { id: "read", kind: "check", actor: "ana", span: "Identifico la runa al pie del arco", checkId: "leer_sello" },
+  ]);
+  const pending = executeTurnPlan(turn, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll);
+  const execution = executeTurnPlan(turn, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [16] } } });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  const text = renderSceneOutcome(outcome);
+  assert.equal(text.match(/La runa partida ya no sostiene el sello/giu)?.length, 1);
+  assert.match(text, /Bea, Ana ya hizo la prueba; no hace falta repetirla/iu);
+  assert.ok(outcome.beats.some(({ featureResult }) => featureResult?.actor === "Ana"));
+  assert.equal(outcome.beats.filter(({ requiredText }) => requiredText?.includes("por esa grieta empuja la brecha")).length, 1);
 });
 
 test("scene_question answers directly from committed feature state instead of saying no hay indicios", (t) => {
