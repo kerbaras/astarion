@@ -119,7 +119,7 @@ export async function playTable(
       const start = now();
       roundStart ??= start;
       heldTurn = undefined;
-      budget.signal = AbortSignal.timeout(options.timeoutMs);
+      if (!consecutiveHolds) budget.signal = AbortSignal.timeout(options.timeoutMs);
       const actions = await Promise.allSettled(before.eligible.map(async (id) => {
         const seat = seats.find(({ playerId }) => playerId === id);
         if (!seat) throw new EvalStop("dead_end", "Eligible actor has no player seat");

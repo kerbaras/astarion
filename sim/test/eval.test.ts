@@ -322,6 +322,7 @@ test("evaluation continues after a recovered planner error", async (t) => {
 });
 
 test("evaluation sends follow-up actions on a held beat without counting it as a round", async (t) => {
+  const timeout = t.mock.method(AbortSignal, "timeout");
   const models = fixtureModels(2);
   const first = "¿Qué hacemos?";
   const followUp = "Voy con el grupo hacia el calabozo del sur.";
@@ -346,6 +347,7 @@ test("evaluation sends follow-up actions on a held beat without counting it as a
   });
   assert.deepEqual(table.issues, []);
   assert.equal(table.outcome, "turn_limit");
+  assert.deepEqual(timeout.mock.calls.map(({ arguments: args }) => args), [[5000]]);
   assert.deepEqual(seen, [[first, first, first], [first, first, first, followUp, followUp, followUp]]);
   assert.deepEqual(table.timings.map(({ turn }) => turn), [1]);
   assert.deepEqual(table.transcript.filter(({ kind }) => kind === "player").map(({ turn }) => turn), [1, 1, 1, 1, 1, 1]);
