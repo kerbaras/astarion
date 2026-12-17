@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./dist/src/index.js",
+    "./chroma-context": "./dist/src/chroma-context.js",
     "./context": "./dist/src/context-system.js",
     "./kit": "./dist/src/kit.js",
     "./multiplayer": "./dist/src/multiplayer.js",
@@ -15,6 +16,8 @@
   "dependencies": {
     "@astarion/engine": "workspace:*",
     "@astarion/package-schema": "workspace:*",
+    "@huggingface/transformers": "3.8.1",
+    "chromadb": "3.5.0",
     "zod": "^4.6.7"
   }
 }
