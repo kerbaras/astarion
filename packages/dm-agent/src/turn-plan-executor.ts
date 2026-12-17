@@ -269,34 +269,27 @@ const crossingHandoff = (crossing: string | undefined) => {
   if (clause && item) return { lead: clause[1], gist: clause[2], item };
 };
 
-export function handoffDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
-  plan: TurnPlan, completedOnly = false): TurnPlanIntent[] {
+export function completedHandoffDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
+  plan: TurnPlan): TurnPlanIntent[] {
   const session = state.sessions.get(sessionId);
   if (!session || session.combat || plan.clarification || plan.intents.some(({ kind }) => kind === "stay")) return [];
   const scene = projectScene(state, sessionId);
   const entered = state.sceneWorld?.visits.get(sessionId)?.at(-1)?.entered.seq ?? 0;
   const eligible = new Set(presentHeroes(state, sessionId));
   const chosen = new Map<string, TurnPlanIntent>();
-  for (const { id, seat, text } of plan.inputs) {
-    if (!eligible.has(seat) || (id !== undefined && plan.consumedInputIds && !plan.consumedInputIds.includes(id))) continue;
-    const span = text.match(/\bcon\s+(?:el|la)\s+(\p{L}+)\s+en\s+(?:la\s+)?mano\s*,?\s*(?:nos\s+vamos|vamos|volvemos|arrancamos|partimos|salimos|seguimos)\s+(?:a|para|hacia)\s+([^.!?;\n]+)/iu);
-    const prefix = span && text.slice(0, span.index).split(/[.!?;\n]/u).at(-1);
-    if (!span || /¿|\bno\s*$/iu.test(prefix ?? "")) continue;
-    for (const route of [...scene?.reachableExits ?? []].sort((a, b) =>
-      Number(Boolean(routeNeed(state, sessionId, a))) - Number(Boolean(routeNeed(state, sessionId, b))))) {
-      const handoff = crossingHandoff(route.crossing);
-      const destination = state.sceneWorld?.scenes.get(route.to)?.definition.name;
-      if (!handoff || !destination || !declarationContains(span[1], handoff.item)
-        || !declarationContains(span[2], destination)
-        || (completedOnly && !events.some((event) => event.seq > entered && event.sessionId === sessionId
-          && event.type === "npc_utterance" && event.payload.sceneId === scene?.id
-          && event.payload.narrativeHandoff?.lead === handoff.lead && event.payload.gist === handoff.gist))) continue;
-      const prior = chosen.get(seat);
-      if (prior?.destinationId === route.to) continue;
-      chosen.set(seat, { id: `handoff-travel_${seat}`, actor: seat, kind: "travel", span: span[0].slice(0, 300),
-        departureCondition: `con ${span[1]} en mano`,
-        routeId: route.id, destinationId: route.to });
-    }
+  for (const intent of plan.intents) {
+    const { actor, span, departureCondition } = intent;
+    if (intent.kind !== "travel" || intent.fallbackFor || !departureCondition || !eligible.has(actor)
+      || !plan.inputs.some(({ id, seat }) => seat === actor
+        && (id === undefined || !plan.consumedInputIds || plan.consumedInputIds.includes(id)))) continue;
+    const route = openTravelRoute(state, sessionId, intent);
+    const handoff = crossingHandoff(route?.crossing);
+    if (!route || !handoff || !declarationContains(departureCondition, handoff.item)
+      || !events.some((event) => event.seq > entered && event.sessionId === sessionId
+        && event.type === "npc_utterance" && event.payload.sceneId === scene?.id
+        && event.payload.narrativeHandoff?.lead === handoff.lead && event.payload.gist === handoff.gist)) continue;
+    chosen.set(actor, { id: `handoff-travel_${actor}`, actor, kind: "travel", span, departureCondition,
+      routeId: route.id, destinationId: route.to });
   }
   return [...chosen.values()];
 }
@@ -477,9 +470,6 @@ export function executeTurnPlan(
 
   // 2. Reconstruct per-actor budget & help declarations from prior results + current projection
   const initialState = replay(store.read(), d20Ruleset);
-  const inferred = handoffDepartures(initialState, store.read(), context.sessionId, plan)
-    .filter(({ actor }) => !plan.intents.some((intent) => intent.actor === actor && intent.kind === "travel"));
-  if (inferred.length) plan = { ...plan, intents: [...plan.intents, ...inferred] };
   const actionSpent = new Set<string>();
   const movementUsed = new Set<string>();
   const spendsMovement = (result: IntentResult) => result.kind === "move_local" &&
@@ -870,7 +860,7 @@ function partyDeparture(
       eventSeqs: [...departed.eventSeqs], spentAction: false,
     };
   }
-  const completedHandoffs = handoffDepartures(state, events, sessionId, plan, true);
+  const completedHandoffs = completedHandoffDepartures(state, events, sessionId, plan);
   const prerequisite = (other: TurnPlanIntent) => {
     const handoff = completedHandoffs
       .some((held) => held.actor === other.actor && held.destinationId === destination);
@@ -891,9 +881,7 @@ function partyDeparture(
           && (event.payload.narrativeHandoff || ["deal", "escort"].includes(event.payload.response?.kind ?? "")));
     });
   };
-  const noteConditions = handoffDepartures(state, events, sessionId, plan);
-  if (departures.some((other) => (other.departureCondition
-    || noteConditions.some((held) => held.actor === other.actor && held.destinationId === destination)) && !prerequisite(other))) {
+  if (departures.some((other) => other.departureCondition && !prerequisite(other))) {
     const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
   }

@@ -28,7 +28,7 @@ import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
-import { executeTurnPlan, handoffDepartures, narrateTurnOutcome } from "./turn-plan-executor.js";
+import { completedHandoffDepartures, executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 import { terminalRewardCommands } from "./terminal-reward.js";
 import type { TerminalReward } from "./terminal-reward.js";
@@ -1589,7 +1589,7 @@ export class MultiplayerGame {
       if (!plan || previous.plannerFallback) continue;
       if (plan.intents.some(({ kind }) => kind === "stay")
         || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) break;
-      const departures = handoffDepartures(state, events, this.id, plan, true);
+      const departures = completedHandoffDepartures(state, events, this.id, plan);
       if (departures.length) return { departures, inputs: plan.inputs };
       if (plan.intents.some(({ kind }) => kind === "travel")) break;
     }

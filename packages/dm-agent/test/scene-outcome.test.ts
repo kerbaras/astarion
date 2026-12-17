@@ -4913,6 +4913,10 @@ test("an explicit departure with the letter in hand follows its narrative handof
     const current = plan(store, turn, [ask]);
     current.inputs[0].text += " Con la carta en mano, vamos a la Sala de cadenas.";
     current.inputs.push({ seat: "bea", text: "Con la carta en mano, vamos a la Sala de cadenas." });
+    current.intents.push(...["ana", "bea"].map((actor): TurnPlanIntent => ({
+      id: `travel_${actor}`, kind: "travel", actor, span: "Con la carta en mano, vamos a la Sala de cadenas.",
+      routeId: "walk", departureCondition: "Con la carta en mano",
+    })));
     const result = executeTurnPlan(current, store, ctx);
     assert.deepEqual(result.results.filter(({ kind }) => kind === "travel").map(({ status }) => status),
       turn === 1 ? ["rejected", "rejected"] : ["applied", "applied"]);
@@ -4957,6 +4961,25 @@ test("hosted travel consent survives a follow-up that obtains the promised hando
     canon.close();
   }
   await table.until(({ sceneId }) => sceneId === "inside");
+});
+
+test("a handoff travel question without an opening question mark is not a declaration", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const ask: TurnPlanIntent = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist", dialogueKind: "known",
+    answerId: "constancia", span: "¿Podés bajar ahora y darnos la carta?" };
+  play(store, ctx, 1, [ask]);
+  play(store, ctx, 2, [ask]);
+  assert.ok(store.read().some((e) => e.type === "npc_utterance" && e.payload.narrativeHandoff));
+  const question = plan(store, 3, []);
+  question.inputs = [{ seat: "ana", text: "Con la carta en mano, vamos a la Sala de cadenas?" }];
+  executeTurnPlan(question, store, ctx);
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
 });
 
 test("a legal terminal crossing without proof does not award coins", (t) => {
