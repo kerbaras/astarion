@@ -691,6 +691,50 @@ test("a valid target clarification covers the named skill, not another declarati
   }), /ana declaró.*curacion_mayor/u);
 });
 
+test("the Brain hears the recent public table and NPC lines already told, never this turn's inputs or private lines", async (t) => {
+  const { store, ctx } = setupStore(t);
+  for (let i = 0; i < 2; i++) {
+    store.record({ type: "npc_dialogue", sceneId: "yard", npcId: "guard", recipients: ["ana", "bea"],
+      response: { kind: "offer", offerId: "proof" }, cause: { sourceId: "ana" } }, ctx);
+  }
+  const events = store.read();
+  const seq = events.at(-1)!.seq;
+  const transcript = {
+    enteredAt: seq,
+    names: new Map([["ana", "Ana"], ["bea", "Bea"]]),
+    rolls: [],
+    narration: [
+      { cursor: 1, seq, text: "Un centinela los mira desde el dique." },
+      { cursor: 2, seq, text: "Solo Bea oye un susurro.", recipients: ["bea"] },
+    ],
+    players: [
+      { afterNarration: 1, afterRoll: seq, playerId: "bea", text: "¿Nos dejás pasar?" },
+      { afterNarration: 2, afterRoll: seq, playerId: "ana", text: "Tranqui, ya te cubro." },
+      { afterNarration: 2, afterRoll: seq, playerId: "bea", text: "Dejá de ignorarme" },
+    ],
+  };
+  const heard: unknown[] = [];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      heard.push(JSON.parse((messages[0] as { text: string }).text).tableMemory);
+      return { calls: [{ id: "wait", name: "submit_turn_plan", args: { decision: "wait", intents: [] } }] };
+    },
+  };
+  const params = { runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ id: "m2", seat: "bea", text: "Dejá de ignorarme" }], mustAdvance: false };
+  await planTurn(model, { ...params, transcript });
+  await planTurn(model, params);
+  const [memory, none] = heard as [{ recentLines: unknown; alreadyTold: { npcId: string; line: string; times: number }[] }, unknown];
+  assert.deepEqual(memory.recentLines, [
+    { speaker: "DM", text: "Un centinela los mira desde el dique." },
+    { speaker: "Bea", text: "¿Nos dejás pasar?" },
+    { speaker: "Ana", text: "Tranqui, ya te cubro." },
+  ]);
+  assert.deepEqual(memory.alreadyTold.map(({ npcId, times }) => [npcId, times]), [["guard", 2]]);
+  assert.ok(memory.alreadyTold[0].line);
+  assert.equal(none, undefined);
+});
+
 test("a numbered clarification choice leaves a new question for planner repair", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -2292,7 +2336,7 @@ test("hosted runtime 2 server selector, queries, manual roll continuation across
       if (tools.some((tool) => tool.name === "submit_turn_plan")) {
         planCalls++;
         const userMessages = messages.filter((m): m is { role: "user"; text: string } => m.role === "user");
-        const lastUser = userMessages.at(-1)?.text ?? "";
+        const lastUser = JSON.stringify((JSON.parse(userMessages[0]?.text ?? "{}") as { inputs?: unknown }).inputs ?? []);
         if (lastUser.includes("fuerzo")) {
           return {
             text: "",
