@@ -113,6 +113,12 @@ test("rolling compaction is opt-in, keeps the latest beat verbatim and persists 
   const throughSecondBeat = { ...transcript, narration: transcript.narration.slice(0, 3) };
   await system.onTurnEnd?.({ ...request, transcript: throughFirstBeat });
   assert.equal(inputs.length, 0);
+  await system.onTurnEnd?.({ ...request, transcript: {
+    ...throughFirstBeat,
+    narration: [...throughFirstBeat.narration,
+      { cursor: 3, kind: "dm", isStoryBeat: false, turn: 2, seq: 5, text: "¿Qué hacés, Ana?" }],
+  } });
+  assert.equal(inputs.length, 0, "an initiative prompt is not a second resolved beat");
   await system.onTurnEnd?.({ ...request, transcript: throughSecondBeat });
   await system.onTurnEnd?.({ ...request, transcript: throughSecondBeat });
   assert.equal(inputs.length, 1);
@@ -134,6 +140,54 @@ test("rolling compaction is opt-in, keeps the latest beat verbatim and persists 
   assert.equal(inputs.length, 2);
   assert.match(inputs[1], /Memoria pública 1.*Busco refugio.*La lluvia cesó.*Fallo/);
   assert.doesNotMatch(inputs[1], /Entrada a la plaza|vecina|Éxito|barro/);
+});
+
+test("resuming a hosted table does not compact its latest resolved beat", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-summary-resume-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  const model: DmModel = {
+    async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      const { inputs } = JSON.parse(message.text) as { inputs: { seat: string; text: string }[] };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        declarations: inputs.map(({ seat, text }) => ({ actor: seat, kind: "observe", span: text })),
+        intents: inputs.map(({ seat, text }, i) => ({ id: `obs${i}`, kind: "observe", actor: seat, span: text })),
+      } }] };
+    },
+    narrator: { async generate(system, [message]) {
+      if (system.startsWith("Actualizá la memoria pública")) return { text: "Resumen de la primera ronda." };
+      assert.equal(message.role, "user");
+      return { text: JSON.stringify(goodDraft(JSON.parse(message.text) as SceneOutcome)) };
+    } },
+  };
+  const audit: Record<string, unknown>[] = [];
+  const auditEvent = (event: Record<string, unknown>) => { audit.push(event); };
+  const host = { contextSystem: createSummaryCompactionContextSystem };
+  let game = new MultiplayerGame(model, "summary-resume", path, auditEvent, {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 43, kitCampaign: loadDemoKitCampaign(),
+  }, host);
+  t.after(async () => { await game.close(); });
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+  game.submit(ana.token, 1, "Miro el umbral.");
+  game.submit(bea.token, 1, "Escucho el agua.");
+  for (let i = 0; i < 200 && game.state(0, 0, 0, null).turn === 1; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const before = game.state(0, 0, 0, null);
+  assert.equal(before.turn, 2);
+  assert.ok(before.narration.filter(({ kind, turn }) => kind === "dm" && turn === 1).length >= 2);
+  await game.close();
+  assert.equal(audit.filter(({ event }) => event === "summary_compaction_updated").length, 0);
+
+  game = new MultiplayerGame(model, "summary-resume", path, auditEvent, undefined, host);
+  game.resume();
+  const after = game.state(before.cursor, 0, 0, null);
+  assert.ok(after.narration.some(({ kind, turn, text }) => kind === "dm" && turn === 2 && text.startsWith("Hasta acá:")));
+  await game.close();
+  assert.equal(audit.filter(({ event }) => event === "summary_compaction_updated").length, 0,
+    "a resume recap is not a second resolved beat");
 });
 
 test("rolling compaction excludes seat-only text and hidden canon, including rejected summaries", async (t) => {

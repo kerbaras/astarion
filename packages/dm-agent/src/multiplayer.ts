@@ -1524,7 +1524,11 @@ export class MultiplayerGame {
     const enteredAt = visits?.at(-1)?.entered.seq ?? 0;
     return {
       enteredAt,
-      narration: this.#entries,
+      narration: this.#entries.map((entry) => ({
+        ...entry,
+        isStoryBeat: entry.kind === "dm" && entry.playerId === undefined
+          && !entry.motifs?.some((id) => id.startsWith("recap:")),
+      })),
       players: this.#actions,
       rolls: this.#publicRollResults(events, 0, table, knowledge),
       names: new Map(table.party.map(({ id, name }) => [id, name])),

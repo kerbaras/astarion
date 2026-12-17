@@ -51,8 +51,8 @@ export const createSummaryCompactionContextSystem: DmContextSystemFactory = ({ s
   async function refresh(request: ContextSyncRequest) {
     const { state, transcript } = request.readLatest?.() ?? request;
     const visible = visibility(tableKnowledge(state, request.sessionId, undefined, transcript.narration));
-    const publicBeats = transcript.narration.flatMap(({ kind, recipients, turn, seq, cursor, text }) =>
-      kind === "dm" && recipients === undefined && turn !== undefined && seq !== undefined && visible(text)
+    const publicBeats = transcript.narration.flatMap(({ kind, isStoryBeat, recipients, turn, seq, cursor, text }) =>
+      kind === "dm" && isStoryBeat !== false && recipients === undefined && turn !== undefined && seq !== undefined && visible(text)
         ? [{ turn, seq, cursor }] : []);
     const latest = publicBeats.at(-1);
     const anchor = latest && publicBeats.reverse().find(({ turn }) => turn < latest.turn);

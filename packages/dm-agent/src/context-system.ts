@@ -27,6 +27,7 @@ export type ContextNarrationEntry = {
   compactionSeq?: number;
   turn?: number;
   kind?: "dm" | "table";
+  isStoryBeat?: boolean;
   text: string;
   recipients?: readonly string[];
 };
