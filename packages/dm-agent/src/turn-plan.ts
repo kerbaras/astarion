@@ -1465,9 +1465,7 @@ function inputCoverage(
       while (end < text.length && covered[end] === value) end++;
       const span = text.slice(start, end).trim();
       const words = span.match(/[\p{L}\p{N}]+/gu) ?? [];
-      const shortFragment = hasCoverage && words.length === 1
-        && ((/^\p{L}{1,2}$/u.test(words[0]) && !/[?¿¡!;]/u.test(span))
-          || (span.includes(",") && !/[.!?¿¡;]/u.test(span) && /^\p{L}{1,5}$/u.test(words[0])));
+      const shortFragment = hasCoverage && words.length === 1 && /^\p{L}$/u.test(words[0]) && !/[?¿¡!;]/u.test(span);
       if (!value && words.length && !shortFragment) {
         uncovered.push({ input, seat, span });
       }

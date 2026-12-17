@@ -246,7 +246,7 @@ test("an uncited clause requires planner repair, without answering messages left
     { id: "now", seat: "ana", text: "Bueno, miro al sereno. ¿Por qué vino Bea?" },
     { id: "later", seat: "bea", text: "Ya les voy a contar." },
   ];
-  const observed = "miro al sereno.";
+  const observed = "Bueno, miro al sereno.";
   const questioned = "¿Por qué vino Bea?";
   let attempts = 0;
   const plan = await planTurn({
@@ -256,7 +256,7 @@ test("an uncited clause requires planner repair, without answering messages left
         const repair = messages.at(-1);
         assert.ok(repair?.role === "user");
         assert.match(repair.text, /inputs\[0\] «¿Por qué vino Bea\?»/u);
-        assert.doesNotMatch(repair.text, /Bueno|Ya les voy a contar/u);
+        assert.doesNotMatch(repair.text, /«Bueno|Ya les voy a contar/u);
       }
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         consumedInputIds: ["now"],
@@ -272,6 +272,32 @@ test("an uncited clause requires planner repair, without answering messages left
     ["ana", "¿Por qué vino Bea?", "held"],
   ]);
   assert.equal(attempts, 2);
+});
+
+test("an uncovered short command before a question requires planner repair", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const command = "Huyo";
+  const question = "¿qué dado tiro?";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const repair = messages.at(-1);
+        assert.ok(repair?.role === "user");
+        assert.match(repair.text, /inputs\[0\] «Huyo,»/u);
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "die", kind: "query", actor: "ana", span: question, question }],
+        ...(attempts === 2 && { dispositions: [
+          { input: 0, span: command, status: "held", reason: "Primero decime por dónde querés salir." },
+        ] }),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: `${command}, ${question}` }] });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.dispositions?.map(({ span }) => span), [command]);
 });
 
 test("only after exhausting planner repair does an uncovered clause get a natural hold", async (t) => {
