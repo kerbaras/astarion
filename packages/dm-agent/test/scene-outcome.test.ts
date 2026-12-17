@@ -5458,6 +5458,11 @@ test("a job return pays once, keeps town open for questions, and lets the party 
   topology.routes = topology.routes.filter(({ id }) => id !== "finish");
   topology.routes.push({ id: "out", from: "inside", to: "yard", method: "travel", requires: [] });
   topology.scenes[0].resolutionRouteId = "fight";
+  const fight = topology.routes.find((route) => route.id === "fight");
+  assert.ok(fight?.method === "combat");
+  fight.npcId = "queen";
+  fight.requires.push("walk");
+  topology.scenes[0].npcIds.push("queen");
   for (const route of topology.routes.filter(({ id }) => ["fight", "bargain", "search"].includes(id))) {
     route.crossing = "Vuelven con el plano del dique.";
   }
@@ -5469,12 +5474,12 @@ test("a job return pays once, keeps town open for questions, and lets the party 
   const travel = (turn: number, routeId: string, span: string) =>
     play(store, ctx, turn, [{ id: "go", kind: "travel", actor: "bea", routeId, span }]);
   assert.equal(travel(1, "out", "Voy al Patio del dique.").execution.results[0].status, "applied");
-  travel(2, "walk", "Vuelvo a la Sala de cadenas.");
-  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 0);
-  travel(3, "out", "Voy al Patio del dique.");
-  play(store, ctx, 4, [{ id: "look", kind: "talk", actor: "bea", npcId: "herbalist", dialogueKind: "answer",
+  play(store, ctx, 2, [{ id: "look", kind: "talk", actor: "bea", npcId: "herbalist", dialogueKind: "answer",
     clueId: "latch", span: "¿Sabés cómo se abre la reja?" }]);
   assert.equal(buildPlanContext(store.project(), store.read(), ctx.sessionId, []).scene?.resolutionRouteId, "search");
+  travel(3, "walk", "Vuelvo a la Sala de cadenas.");
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 0);
+  travel(4, "out", "Voy al Patio del dique.");
   const { outcome } = travel(5, "search", "Vuelvo a la Sala de cadenas.");
   assert.ok(outcome.invitation);
   assert.match(renderSceneOutcome(outcome), /25 po/u);
