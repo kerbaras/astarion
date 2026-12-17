@@ -1151,7 +1151,7 @@ function adjudicateIntent(
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== hero.id).map(({ name }) => name);
         const { sheet: own, rules, answersQuestion: answeredBySheet } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
-        const ruleAnswer = !answeredBySheet && intent.ruleAnswer && citesPublicRules(intent.ruleAnswer.citations)
+        const ruleAnswer = !rules.length && intent.ruleAnswer && citesPublicRules(intent.ruleAnswer.citations)
           ? intent.ruleAnswer.text : undefined;
         const answersQuestion = answeredBySheet || ruleAnswer !== undefined;
         const fresh = [...own, ...rules, ...ruleAnswer ? [ruleAnswer] : []].map((line) => [`${hero.id}:${line}`, line])

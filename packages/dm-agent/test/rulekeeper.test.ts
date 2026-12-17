@@ -151,6 +151,26 @@ test("rules_preview runs drafts through the engine on a scratch log: no canon wr
   assert.deepEqual(store.read(), before);
 });
 
+test("rules_preview withholds what the engine would roll: opening combat, and anything after a pending roll", async (t) => {
+  const { store } = setupSceneGame(t);
+  const before = store.read();
+  const { tool } = await brainTools(rulingModel({}), store);
+  const combat = await tool("rules_preview").execute({ intents: [
+    { id: "a1", kind: "attack", actor: "ana", span: "Le pego a la vigía.", targetId: "vigia" },
+    { id: "a2", kind: "check", actor: "ana", span: "Inspecciono la compuerta.", checkId: "inspeccionar_compuerta" },
+  ] });
+  assert.deepEqual(combat, { committed: false, results: [
+    { intentId: "a1", verdict: "rolls_at_commit" },
+    { intentId: "a2", verdict: "after_roll" },
+  ] });
+  const fallback = await tool("rules_preview").execute({ intents: [
+    inspectGate,
+    { id: "f1", kind: "check", actor: "ana", span: "Si no, convenzo a la vigía.", checkId: "persuadir_vigia", fallbackFor: { intentId: "i1" } },
+  ] }) as { results: { intentId: string; verdict: string }[] };
+  assert.deepEqual(fallback.results.map(({ intentId, verdict }) => [intentId, verdict]), [["i1", "needs_roll"], ["f1", "after_roll"]]);
+  assert.deepEqual(store.read(), before);
+});
+
 test("commitTurnPlan is the one gate to canon: the engine records the plan, traced as rulekeeper.commit", async (t) => {
   const { store, context } = setupSceneGame(t);
   const before = store.read().length;
@@ -218,6 +238,11 @@ test("a rules question the sheet cannot answer reaches the player only when it c
   const cited = answer([natural.id]);
   assert.equal(cited.queryAnswer, "Con un 1 natural fallás y además se complica algo; fuera de combate nadie muere por eso.");
   assert.equal(cited.unansweredQuery, undefined);
+  const potion = executeTurnPlan({ runId: sessionId, turn: 2, sequence: store.read().length, inputs: [], intents: [{
+    id: "q-potion", kind: "query", actor: "ana", span: "¿Cuánto cura una poción de vida?", question: "¿Cuánto cura una poción de vida?",
+    ruleAnswer: { text: "Una poción de vida cura 2d4 + 2 PV y beberla te cuesta la acción.", citations: ["item.pocion_vida"] },
+  }] }, store, context).results[0];
+  assert.equal(potion.queryAnswer, "Tenés 10 de 10 puntos de vida. Una poción de vida cura 2d4 + 2 PV y beberla te cuesta la acción.");
   for (const citations of [["rules.made-up"], ["check.inspeccionar_compuerta"]]) {
     const refused = answer(citations);
     assert.equal(refused.queryAnswer, undefined);
