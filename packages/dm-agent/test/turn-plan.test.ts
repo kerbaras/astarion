@@ -3080,6 +3080,17 @@ function positionedCombat(t: TestContext, {
   return { ...table, fight, position };
 }
 
+test("a free quick look reaches an active enemy at Lejos without spending the turn", (t) => {
+  const { play, combat, rules } = positionedCombat(t, { zone: "lejos", engaged: false });
+  const execution = play("ana", { kind: "improvise", quickLook: true, targetId: "guard",
+    improvisation: { id: "gaze", name: "Seguir la mirada", target: "any", roll: "check", stat: "PER", skill: "percibir", difficulty: "media" },
+  }, "Sigo la mirada del Sereno");
+  assert.equal(execution.results[0].status, "applied", execution.results[0].rejection?.message);
+  assert.equal(execution.results[0].spentAction, false);
+  assert.equal(combat()?.actor, "ana");
+  assert.equal(rules("improvise").length, 1);
+});
+
 test("fear explains the blocked approach and the declared carry that depended on it", (t) => {
   const { store, ctx, state, combat, position } = positionedCombat(t, { allyZone: "cuerpo_a_cuerpo", engaged: false });
   store.record({ type: "set_sheet", playerId: "ana", sheet: {

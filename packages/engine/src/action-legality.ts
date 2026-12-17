@@ -8,6 +8,7 @@ import { CombatRangeError, combatDistance, isActorIncapacitated, resolveMove } f
 import { builtinPresets } from "./rulesets/d20/presets.js";
 import { characterSheetSchema, combatantSchema, improvisationSchema, initiativeEntryInputSchema, statIdSchema } from "./rulesets/d20/schemas.js";
 import type { Combatant, MonsterSheet } from "./rulesets/d20/schemas.js";
+import { ZONE_ORDER } from "./rulesets/d20/constants.js";
 import type { ZoneId } from "./rulesets/d20/constants.js";
 import { DEFEATED_DISPOSITION, npcInScene, projectScene } from "./scenes.js";
 
@@ -233,6 +234,9 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   });
   const notActed = target && combat && combat.order.findIndex(({ id }) => id === target.sheet.id)
     > combat.order.findIndex(({ id }) => id === actorId);
+  if (quickLook && target && combatDistance(actor.sheet.zone, target.sheet.zone, engaged(local, actorId, target.sheet.id)) > ZONE_ORDER.cerca) {
+    action = { ...action, range: "lejos" };
+  }
   const args: Record<string, JsonValue> = {
     actor, [improvised ? "improvisation" : "preset"]: action,
     ...(stat && { stat }), ...(rule.inspiration && { advantage: true }),
