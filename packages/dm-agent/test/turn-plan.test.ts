@@ -352,6 +352,31 @@ test("exhausted repairs keep the partial draft with the most covered input", asy
   assert.deepEqual(plan.dispositions?.map(({ span, status }) => [span, status]), [[inputs[2].text, "held"]]);
 });
 
+test("exhausted repairs prefer executing an action to holding the same words", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const action = "Examino la puerta trabada.";
+  const question = "¿Por qué vino Ana?";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const execute = ++attempts === 2;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: execute ? {
+        intents: [{ id: "look", kind: "observe", actor: "ana", span: action, featureId: "door" }],
+        declarations: [{ kind: "observe", actor: "ana", span: action }],
+      } : {
+        intents: [], dispositions: [
+          { input: 0, span: action, status: "held", reason: "Primero hay que acercarse a la puerta." },
+        ],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: action }, { seat: "bea", text: question }] });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.intents.map(({ id }) => id), ["look"]);
+  assert.deepEqual(plan.dispositions?.map(({ span, status }) => [span, status]), [[question, "held"]]);
+});
+
 test("a targetless search gets a result without disclosing hidden contents", (t) => {
   const { store, ctx } = setupStore(t);
   const inputs = [{ seat: "ana", text: "Busco un pasadizo oculto." }, { seat: "bea", text: "Me quedo acá." }];

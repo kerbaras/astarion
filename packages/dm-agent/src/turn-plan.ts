@@ -1426,6 +1426,7 @@ function inputCoverage(
     ? clarificationInputs[0].text : undefined;
   const coveredDispositions: Disposition[] = [];
   const uncovered: UncoveredSpan[] = [];
+  let intentWords = 0;
   let coveredWords = 0;
   inputs.forEach(({ id, seat, text }, input) => {
     if (!isSelected(id)) return;
@@ -1434,23 +1435,14 @@ function inputCoverage(
     const selectsPending = reply && (reply.selectedReading
       || [...pending!.readings, ...pending!.displayedReadings ?? []].some((reading) => declarationWords(reading) === declarationWords(text)))
       && intents.some(({ actor, span }) => actor === seat && declarationContains(pending!.originalText, span));
-    const spans = [
-      ...explicit.map(({ span }) => span),
-      ...intents.filter(({ actor }) => actor === seat).flatMap(({ span, gestureSpan }) => gestureSpan ? [span, gestureSpan] : [span]),
-      ...(clarification?.seat === seat ? legacyClarificationText ? [legacyClarificationText] : clarificationSpans : []),
-    ];
     const covered = new Uint8Array(text.length);
-    if (selectsPending) {
-      const prefix = numberedClarificationChoice(text)?.[0];
-      covered.fill(1, 0, prefix ? text.length - text.trimStart().length + prefix.length : text.length);
-    }
     const tokens = [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
-    for (const span of spans) {
-      if (!span) continue;
+    const cover = (span: string, literal = false) => {
+      if (!span) return;
       for (let start = text.indexOf(span); start !== -1; start = text.indexOf(span, start + span.length)) {
         covered.fill(1, start, start + span.length);
       }
-      if (text.includes(span) || explicit.some((entry) => entry.span === span)) continue;
+      if (literal || text.includes(span)) return;
       const words = declarationWords(span).split(" ");
       for (let start = 0; start + words.length <= tokens.length; start++) {
         if (words.every((word, i) => word === declarationWords(tokens[start + i][0]))) {
@@ -1458,8 +1450,26 @@ function inputCoverage(
           covered.fill(1, tokens[start].index, last.index + last[0].length);
         }
       }
+    };
+    const countCoveredWords = () =>
+      tokens.filter(({ 0: word, index }) => covered.subarray(index, index + word.length).every(Boolean)).length;
+
+    if (selectsPending) {
+      const prefix = numberedClarificationChoice(text)?.[0];
+      covered.fill(1, 0, prefix ? text.length - text.trimStart().length + prefix.length : text.length);
     }
-    coveredWords += tokens.filter(({ 0: word, index }) => covered.subarray(index, index + word.length).every(Boolean)).length;
+    for (const { actor, span, gestureSpan } of intents) {
+      if (actor !== seat) continue;
+      cover(span);
+      if (gestureSpan) cover(gestureSpan);
+    }
+    intentWords += countCoveredWords();
+
+    for (const { span } of explicit) cover(span, true);
+    if (clarification?.seat === seat) {
+      for (const span of legacyClarificationText ? [legacyClarificationText] : clarificationSpans) cover(span);
+    }
+    coveredWords += countCoveredWords();
     coveredDispositions.push(...explicit.map(({ input: _input, ...entry }) => ({ seat, ...entry })));
     const hasCoverage = covered.includes(1);
     for (let start = 0; start < text.length;) {
@@ -1475,7 +1485,7 @@ function inputCoverage(
       start = end;
     }
   });
-  return { coveredDispositions, uncovered, coveredWords };
+  return { coveredDispositions, uncovered, intentWords, coveredWords };
 }
 
 function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[],
@@ -1577,7 +1587,7 @@ export async function planTurn(
   const inputIds = new Set(params.inputs.map(({ id }) => id));
 
   const rejections: string[] = [];
-  let partial: { plan: TurnPlan; uncovered: UncoveredSpan[]; coveredWords: number } | undefined;
+  let partial: { plan: TurnPlan; uncovered: UncoveredSpan[]; intentWords: number; coveredWords: number } | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     const reply = await withModelRole("brain", () =>
       model.generate(plannerInstructions, messages, planTools));
@@ -1646,7 +1656,7 @@ export async function planTurn(
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
-      const { coveredDispositions, uncovered, coveredWords } = inputCoverage(params.inputs, parsed.data.intents, parsed.data.dispositions,
+      const { coveredDispositions, uncovered, intentWords, coveredWords } = inputCoverage(params.inputs, parsed.data.intents, parsed.data.dispositions,
         parsed.data.clarification, parsed.data.consumedInputIds, params.clarification);
       const plan = turnPlanSchema.parse({
         runId: params.runId,
@@ -1662,7 +1672,10 @@ export async function planTurn(
         ...(clarification && { clarification }),
       });
       if (!uncovered.length || (plan.decision === "wait" && !params.mustAdvance && params.inputs.every(({ id }) => id !== undefined))) return plan;
-      if (!partial || coveredWords > partial.coveredWords) partial = { plan, uncovered, coveredWords };
+      if (!partial || intentWords > partial.intentWords
+        || (intentWords === partial.intentWords && coveredWords >= partial.coveredWords)) {
+        partial = { plan, uncovered, intentWords, coveredWords };
+      }
       problem = `Quedaron fragmentos de mensajes consumidos sin respuesta: ${uncovered.map(({ input, span }) =>
         `inputs[${input}] «${span}»`).join("; ")}. Cubrí cada uno con un intent o una disposición específica.`;
     }
