@@ -21,7 +21,7 @@ import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
-import { buildPlanContext, planTurn } from "../src/turn-plan.js";
+import { buildPlanContext, planTurn, turnPlanDraftSchema } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
@@ -3543,6 +3543,20 @@ test("reading the South Marker says what its trail marks show, and the table can
   const finding = /Las marcas indican que el sendero baja hacia la Bóveda de Raíces/iu;
   assert.match(renderSceneOutcome(outcome), finding);
   assert.match(question(3, execution.results[0].eventSeqs[0]), finding);
+});
+
+test("a question can refer to another hero's successful read in the same turn", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const question = { id: "ask", kind: "scene_question", actor: "bea", span: "¿Qué dicen las marcas del sendero?",
+    findingFromIntentId: "read" } as const;
+  const read = { id: "read", kind: "interact", actor: "ana", span: "Aparto la corteza del hito para leer las marcas",
+    featureId: "hito_del_sur", transitionId: "despejar_hito" } as const;
+  const { intents } = turnPlanDraftSchema.parse({ intents: [question, read] });
+  const { execution, outcome } = play(store, ctx, 1, intents);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  const narration = renderSceneOutcome(outcome);
+  assert.equal(narration.match(/Las marcas indican que el sendero baja hacia la Bóveda de Raíces/giu)?.length, 1);
+  assert.doesNotMatch(narration, /no hay indicios/iu);
 });
 
 for (const face of [2, 16]) {

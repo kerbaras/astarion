@@ -947,7 +947,11 @@ export function buildSceneOutcome(params: {
       const check = intent.checkId && sameScene && scene
         ? state.sceneWorld?.scenes.get(scene.id)?.definition.checks?.find(({ id }) => id === intent.checkId)
         : undefined;
-      if (intent.findingRef || check) findings ??= committedFindings(state, events, sessionId, state.seq);
+      if (intent.findingRef || intent.findingFromIntentId || check) findings ??= committedFindings(state, events, sessionId, state.seq);
+      const source = intent.findingFromIntentId && execution.results.find(({ intentId, status }) =>
+        intentId === intent.findingFromIntentId && status === "applied");
+      if (source && findings?.some(({ seq, fact }) => seq > execution.plan.sequence
+        && source.eventSeqs.includes(seq) && publicFinding(fact, knowledge))) continue;
       const explicit = intent.findingRef && findings?.find(({ ref, seq }) => ref === intent.findingRef && seq <= execution.plan.sequence);
       const finding = publicFinding(explicit ? explicit.fact : undefined, knowledge);
       if (finding) {
