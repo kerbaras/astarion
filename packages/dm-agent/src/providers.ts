@@ -111,7 +111,8 @@ type ResponsesItem = { id?: string } & (
 );
 
 export function openaiResponses(key: string, model: string, reasoningEffort?: ReasoningEffort,
-  serviceTier: "default" | "priority" = "default", intercept?: RequestInterceptor, maxOutputTokens = 4096): DmModel {
+  serviceTier: "default" | "priority" = "default", intercept?: RequestInterceptor, maxOutputTokens = 4096,
+  format?: { name: string; schema: object }): DmModel {
   const parameters = { service_tier: serviceTier, max_output_tokens: maxOutputTokens };
   return withActionIntentCheck({
     generate: observeGeneration("OpenAI", model, {
@@ -120,6 +121,7 @@ export function openaiResponses(key: string, model: string, reasoningEffort?: Re
       const data = await request("https://api.openai.com/v1/responses", { Authorization: `Bearer ${key}` }, {
         model, instructions: system, ...parameters,
         ...(reasoningEffort && { reasoning: { effort: reasoningEffort } }),
+        ...(format && { text: { format: { ...format, type: "json_schema", strict: true } } }),
         store: false, include: ["reasoning.encrypted_content"],
         input: messages.flatMap<object>((message) => {
           if (message.role === "assistant") return message.reply.providerData as ResponsesItem[];

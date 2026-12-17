@@ -7,6 +7,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { EvalStop } from "@astarion/dm-agent/request-budget";
 import type { EvalBudget, StopKind } from "@astarion/dm-agent/request-budget";
+import { startEvalHost } from "./eval-host.js";
 import { players } from "./session.js";
 import { verifyCanon, verifyReplay } from "./verification.js";
 
@@ -19,7 +20,8 @@ export const personaStyles = {
 };
 export type Persona = keyof typeof personaStyles;
 export type Issue = { kind: StopKind; turn: number; phase: "play" | "review"; message: string };
-export type Line = { ref: string; turn: number; seq: number; kind: "player" | "dm" | "table" | "roll"; speaker: string; text: string };
+export type Line = { ref: string; turn: number; seq: number; kind: "player" | "dm" | "table" | "roll"; speaker: string; text: string;
+  audience?: string[] };
 type Timing = { turn: number; tableWaitMs: number; processingMs: number; firstRecapMs: number | null; fullTurnMs: number };
 type TableState = ReturnType<MultiplayerGame["state"]>;
 const maxConsecutiveHolds = 3;
@@ -47,7 +49,8 @@ export function evalIssue(error: unknown, turn: number, phase: Issue["phase"]): 
 export async function playTable(
   models: { dm: DmModel; player: DmModel }, budget: EvalBudget, options: {
     path: string; seed: number; turns: number; personas: Persona[]; timeoutMs: number; runtime?: 1 | 2; now?: () => number;
-    kitCampaign?: CampaignPackageV2;
+    kitCampaign?: CampaignPackageV2; topologyId?: string; http?: boolean;
+    scripted?: readonly (readonly string[])[];
   },
 ) {
   const now = options.now ?? (() => performance.now());
@@ -59,16 +62,21 @@ export async function playTable(
   let narrationFallbacks = 0;
   let outcome: "turn_limit" | "finished" | "interrupted" = "turn_limit";
   const seats: { name: string; persona: Persona; playerId: string; token: string }[] = [];
-  const sessionId = "eval";
+  let sessionId = "eval";
+  let canonPath = options.path;
   const runtime = options.runtime ?? 2;
-  let game: MultiplayerGame | undefined;
+  let game: Awaited<ReturnType<typeof startEvalHost>> | MultiplayerGame | undefined;
   const add = (line: Omit<Line, "ref">) => transcript.push({ ...line, ref: `L${transcript.length + 1}` });
   let state: TableState | undefined;
   let previousRollCursor = 0;
   let narrationCursor = 0;
   let rollCursor = 0;
   let heldTurn: number | undefined;
-  const capture = (view: TableState) => {
+  const capture = async (view: TableState) => {
+    const audiences = options.http && seats.length === options.personas.length && view.narration.length
+      ? await Promise.all(seats.map(async ({ token, name }) => ({
+        name, cursors: new Set((await game!.playerState(narrationCursor, rollCursor, 0, token)).narration.map(({ cursor }) => cursor)),
+      }))) : null;
     let nextRoll = 0;
     const appendRolls = (through: number) => {
       while (nextRoll < view.rollResults.length && view.rollResults[nextRoll].seq <= through) {
@@ -76,9 +84,11 @@ export async function playTable(
         add({ kind: "roll", text, seq, turn, speaker: "Dados" });
       }
     };
-    for (const { kind, text, turn: entryTurn, seq = 0 } of view.narration) {
+    for (const { kind, text, turn: entryTurn, seq = 0, cursor } of view.narration) {
       appendRolls(seq);
-      add({ kind, text, seq, turn: entryTurn, speaker: kind === "dm" ? "DM" : "Mesa" });
+      const audience = audiences?.filter(({ cursors }) => cursors.has(cursor)).map(({ name }) => name);
+      if (!audience || audience.length) add({ kind, text, seq, turn: entryTurn, speaker: kind === "dm" ? "DM" : "Mesa",
+        ...(audience && audience.length < seats.length && { audience }) });
     }
     appendRolls(Infinity);
     narrationCursor = view.cursor;
@@ -86,7 +96,7 @@ export async function playTable(
     return view;
   };
   try {
-    const tableGame = game = new MultiplayerGame(models.dm, sessionId, options.path, (entry) => {
+    const audit: ConstructorParameters<typeof MultiplayerGame>[3] = (entry) => {
       if (entry.event === "turn_error" && entry.recovered !== true) {
         issues.push({ kind: "exception", turn, phase: "play", message: "Hosted game reported a turn error" });
       } else if (entry.event === "narration_fallback") {
@@ -97,20 +107,31 @@ export async function playTable(
         && typeof entry.turn === "number" && !/^¿Qué hacés,/u.test(entry.text) && !firstRecaps.has(entry.turn)) {
         firstRecaps.set(entry.turn, now());
       }
-    }, { seed: options.seed, runtime, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false,
-      kitCampaign: options.kitCampaign });
+    };
+    const settings = { seed: options.seed, runtime, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false,
+      kitCampaign: options.kitCampaign, topologyId: options.topologyId };
+    if (options.http) {
+      const host = await startEvalHost(models.dm, audit, { ...settings, path: options.path });
+      game = host;
+      sessionId = host.id;
+      canonPath = host.path;
+    } else {
+      game = new MultiplayerGame(models.dm, sessionId, canonPath, audit, settings);
+    }
+    const tableGame = game;
+    const poll = (after: number, afterRoll: number, afterAction: number) => tableGame.state(after, afterRoll, afterAction, null);
     for (const [i, persona] of options.personas.entries()) {
       const { name, job, gender } = players[i];
-      seats.push({ name, persona, ...game.join(name, job, gender) });
+      seats.push({ name, persona, ...await game.join(name, job, gender) });
     }
-    capture(game.state(narrationCursor, rollCursor, 0, null));
+    await capture(await poll(narrationCursor, rollCursor, 0));
     let roundStart: number | undefined;
     let firstSubmission: number | undefined;
     let tableWaitMs = 0;
     let processingMs = 0;
     let consecutiveHolds = 0;
     while (timings.length < options.turns) {
-      const before = game.state(narrationCursor, previousRollCursor, state?.actionCursor ?? 0, null);
+      const before = await poll(narrationCursor, previousRollCursor, state?.actionCursor ?? 0);
       previousRollCursor = before.rollCursor;
       turn = before.turn;
       if (before.phase !== "waiting" || !before.eligible.length) {
@@ -123,10 +144,17 @@ export async function playTable(
       const actions = await Promise.allSettled(before.eligible.map(async (id) => {
         const seat = seats.find(({ playerId }) => playerId === id);
         if (!seat) throw new EvalStop("dead_end", "Eligible actor has no player seat");
-        const { panels, narration } = tableGame.playerState(0, before.rollCursor, before.actionCursor, seat.token);
-        const visible = visibleState(before, id, panels.scene);
+        const scripted = !consecutiveHolds && options.scripted?.[timings.length]?.[seats.indexOf(seat)];
+        if (scripted) return { seat, action: scripted };
+        const playerView = await tableGame.playerState(0, options.http ? 0 : before.rollCursor, before.actionCursor, seat.token);
+        const { panels, narration, rollResults } = playerView;
+        const visible = options.http ? {
+          scene: panels.scene, ownSheet: panels.character, companions: playerView.party.filter((hero) => hero.id !== id),
+          combat: playerView.combat, turnOrder: playerView.turnOrder, rolls: rollResults.slice(-8),
+        } : visibleState(before, id, panels.scene);
         const opening = narration[0]?.text;
-        const recent = transcript.filter(({ kind, seq, text }) => kind === "player" || kind === "roll"
+        const recent = transcript.filter(({ kind, seq, text }) => kind === "player"
+          || (kind === "roll" && (!options.http || rollResults.some((roll) => roll.seq === seq && roll.text === text)))
           || narration.some((line) => line.kind === kind && line.seq === seq && line.text === text)).slice(-12);
         const reply = await models.player.generate(
           `Sos ${seat.name}, una persona jugando rol. ${personaStyles[seat.persona]}
@@ -149,19 +177,19 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
         if (action.status === "rejected") throw action.reason;
       }
       // The collection deadline stays armed while players think about a follow-up.
-      const current = consecutiveHolds ? game.state(narrationCursor, rollCursor, before.actionCursor, null) : before;
+      const current = consecutiveHolds ? await poll(narrationCursor, rollCursor, before.actionCursor) : before;
       if (current.turn === turn && current.phase === "waiting") {
         for (const result of actions) {
           if (result.status !== "fulfilled") continue;
           const { seat, action } = result.value;
           add({ kind: "player", speaker: seat.name, turn, seq: before.rollCursor, text: action });
-          game.submit(seat.token, turn, action);
+          await game.submit(seat.token, turn, action);
         }
       }
-      state = capture(game.state(narrationCursor, rollCursor, before.actionCursor, null));
+      state = await capture(await poll(narrationCursor, rollCursor, before.actionCursor));
       while (state.phase === "resolving" || state.settling) {
-        await wait(10);
-        state = capture(game.state(narrationCursor, rollCursor, before.actionCursor, null));
+        await wait(options.http ? 100 : 10);
+        state = await capture(await poll(narrationCursor, rollCursor, before.actionCursor));
         budget.check();
       }
       const end = now();
@@ -198,7 +226,7 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
     try {
       if (game) {
         try {
-          capture(game.state(narrationCursor, rollCursor, state?.actionCursor ?? 0, null));
+          await capture(await game.state(narrationCursor, rollCursor, state?.actionCursor ?? 0, null));
         } finally {
           await game.close();
         }
@@ -214,13 +242,13 @@ Elegí qué hacer según lo que viste y tu personaje. No conocés la historia pr
   let canon: { events: number; contradictions: string[] } | null = null;
   if (game) {
     try {
-      const reader = new SqliteCanonLog(options.path, d20Ruleset);
+      const reader = new SqliteCanonLog(canonPath, d20Ruleset);
       try {
         events = reader.read();
       } finally {
         reader.close();
       }
-      verifyReplay(options.path);
+      verifyReplay(canonPath);
       const narrations = transcript.filter(({ kind }) => kind === "dm")
         .map(({ text: narration, seq: lastSeq }) => ({ narration, lastSeq }));
       canon = { events: events.length, contradictions: verifyCanon(events, narrations, sessionId, narrationFallbacks).contradictions };

@@ -1,5 +1,38 @@
 # Persona playtest evaluation (redesign #17)
 
+## Repeated DM-quality benchmark
+
+```sh
+ASTARION_KIT_PATH="$HOME/memory/dungeon_cf1f0e/files/icespire/kit.json" pnpm sim:eval --quality --live --arm main --play-repeats 3 --judge-repeats 3 --cap-usd 10 --out-dir "$HOME/dm-quality-main"
+```
+
+Set `OPENAI_API_KEY` securely and use a fresh output directory. The quality mode starts the same
+game server used by `pnpm dm serve --dados auto` on an ephemeral loopback port. The runner script
+submits fixed opening actions; human-like simulated players continue from their authenticated seat's
+view with no prepared story or GM keys. Each scene uses a fresh SQLite game and repeats the same
+world/dice seed, so variation reflects model choices, not deliberately different starting worlds.
+The two-player follow-through fixture proxies the disconnect reported in Kerb's Icespire playtest;
+it is **not** a replay of that private game. The second fixture tests an Icespire-style job-board opening.
+
+One spend ledger caps brain, narrator, player and judge requests combined, including reservations
+for unconfirmed calls. The benchmark refuses a cap above $100; when running multiple arms in the same
+round, allocate their caps so the sum is at most $100. For another arm, run this same harness and
+same kit against that arm's checkout using `--arm <label>`; this labels the reports and does not
+select or load a memory implementation. Use the same fixtures, seeds, repeat counts and rubric.
+Keep the per-play details/SQLite private: they may contain the kit, secrets and seat credentials.
+Only the redacted `summary.md` and `summary.json` are intended for comparison or sharing.
+
+The OpenAI direct judge runs independently at medium reasoning with a strict JSON schema and
+checks every player line for asks, citing later evidence for each response. It sees the hidden facts
+and reveal events but the player models do not. With the current reasoning model, the official API
+does not offer temperature-zero or seed controls; the report records the configured and returned
+judge model IDs. All six scores are 1–5 (higher is better), including the no-unsolicited-hints
+criterion: only visible lack of progress **and** frustration justify gentle reorientation, never
+giving away the solution. Play SD measures between-play variation of the judge means, and judge SD
+measures variation of rejudging the same transcript. Treat small-`n` results as descriptive, not
+evidence of statistical significance or broad campaign quality. Failed/incomplete judgments are
+reported and excluded from aggregation, and an incomplete round exits nonzero.
+
 `pnpm sim:eval --out-dir /path/to/new-eval` runs the hosted runtime 2 game with deterministic
 offline fixtures; no credentials or server are needed. Use a new directory
 with an existing parent. The output is `report.md`, `report.json` and a private
