@@ -58,6 +58,19 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
       disclosedFeatures.set(discovery.sceneId, features);
     }
   }
+  for (const scene of world?.scenes.values() ?? []) {
+    for (const { id: featureId, transitions } of scene.definition.features) {
+      const feature = scene.features.get(featureId);
+      if (feature?.changedBy?.sessionId !== sessionId) continue;
+      const finding = transitions?.find(({ to }) => to === feature.state)?.finding;
+      if (!finding) continue;
+      for (const [id, clue] of world?.clues ?? []) {
+        if (publicClues.has(id) || !mentionsTableTerm(finding, clue.definition.fact)) continue;
+        publicClues.add(id);
+        publicFacts.push(clue.definition.fact);
+      }
+    }
+  }
   for (const [id, npc] of npcs) {
     if (publicFacts.some((fact) => nameForms(npc.name).some((name) => phrase(name).test(fact)))) known.add(id);
   }

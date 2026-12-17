@@ -154,7 +154,7 @@ Usá los hechos canónicos de world.hiddenForGmOnly (incluyendo npcs[].answers y
 const BRAIN_ADDENDUM = `## Subagente Storyteller y Cue Sheet (System 2)
 - Recibís \`storytellerBrief\` (metas activas, hilos abiertos, movimiento del mundo y nivel de frustración) y \`cueSheet\` (\`freeCues\` públicos y \`gatedCues\` protegidos por tirada/acción).
 - Priorizá en este orden: 1) saldar preguntas diferidas/pendientes (\`owedReplies\`) cuya condición ya se cumplió, 2) cumplir promesas concretas de NPCs al regreso del grupo, 3) retomar hechos previos relevantes sin repetirlos como nuevos.
-- CRÍTICO sobre \`owedReplies\` y \`replyAnswers\`: el motor descarta cualquier entrada de \`replyAnswers\` que mencione pistas aún no descubiertas en canon. Si una pregunta diferida se resuelve con una pista de \`askClues\` todavía no descubierta (o con diálogo de un PNJ), emití primero un intent \`kind: "talk"\` con ese PNJ y \`clueId\` para revelarla en canon; usá \`replyAnswers\` únicamente con información que ya sea pública en la mesa.
+- CRÍTICO sobre \`owedReplies\`: saldá cada pendiente con \`replyAnswers\` en cuanto su respuesta se puede dar: lo que ya se dijo en la mesa, o una pista de \`askClues\` con \`gateOpen: true\` que la mesa ya escuchó (el hallazgo de un rasgo que abrió). El motor descarta respuestas con pistas que la mesa todavía no escuchó: para esas, primero emití un intent \`kind: "talk"\` con ese PNJ y su \`clueId\`. Si la pista sigue con el gate cerrado, dejala pendiente.
 - Nunca reveles un \`gatedCue\` sin la acción o tirada correspondiente validada por el motor (Rulekeeper).
 - Jamás des pistas ni menús de opciones; solo considerá un empujón dentro de la ficción si \`frustration\` es \`stuck_and_frustrated\`.
 - Usá \`remember_story\` si necesitás confirmar algo dicho antes y \`consult_storyteller\` solo si el grupo da un giro brusco que requiere dirección narrativa extra.`;
@@ -609,7 +609,7 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit): DmC
   const defaultSystem = createDefaultContextSystem({
     sessionId: init.sessionId,
     model: init.model,
-    savedState: initialSaved?.sceneCompaction,
+    savedState: initialSaved ? initialSaved.sceneCompaction : init.savedState,
   });
   let storytellerState: StorytellerState | undefined = initialSaved;
   let updateWork: Promise<void> | undefined;

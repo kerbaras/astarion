@@ -1,6 +1,6 @@
 # Multi-Agent Game Master Architecture (TypeScript)
 
-**Status:** Proposed design + Phase 1 prototype (`--arm gm-storyteller`)  
+**Status:** Built. The Game Master runtime (`packages/dm-agent/src/game-master.ts`) is the default for hosted games; `--context default` keeps the single Brain.  
 **Scope:** Runner orchestration in `packages/dm-agent` and `packages/engine` (TypeScript, Node 22, SQLite event log, Langfuse tracing).
 
 ## 1. Why TypeScript and Framework Pick
@@ -159,6 +159,16 @@ A beat on `main` already averages ~15s (Brain medium ~6–8s + Narrator medium ~
    - Introduce LangGraph.js `StateGraph` for parallel subagent fan-out (`Storyteller` + `Cartographer` + `Rulekeeper`) with typed visibility channels.
 3. **Phase 3 (Continuous non-combat table & System 1 chime-in):**
    - Add `N`-message / `T`-second bucket trigger in `MultiplayerGame` that lets the Narrator chime in read-only from `freeCues` + `narratorBrief` during player banter without waiting for System 2.
+
+### Game Master runtime (as built)
+
+`createGameMasterContextSystem` (`--context game-master`, the hosted default; eval arm `game-master`) runs two LangGraph.js `StateGraph`s per beat, with no checkpointer: the SQLite canon log and the hosted checkpoint stay the only state.
+- **Brain graph:** `storyteller`, `rulekeeper` and `cartographer` fan out in parallel from `START` and join in `brief`. Channels `story`, `rules` and `map` are GM-only. The Brain gets the Storyteller brief and cue sheet, Cartographer alerts, and the delegation tools (`consult_storyteller`, `remember_story`, `lookup_gm_notes`, `rules_lookup`, `rules_ruling`, `map_*`), with up to two tool rounds. It is told most beats need none. `rules_preview` stays off the Game Master's hot path. Its schema alone added about 2.4k input tokens to every Brain call, and the commit gate already rules on every intent.
+- **Narrator loop:** the Brain writes `narratorCue` in the same `submit_turn_plan` call, so it adds no model hop: `focus`, `spotlight` seats, `pacing`, and up to three public `ambience` lines. `DmContextSystem.onPlan` hands the plan back to the Game Master. The narrator graph joins the Storyteller's public direction with this turn's cue. Text that fails `isPublicText` never enters it, and `sanitizeNarratorBundle` and the prose gate still apply after. Held bursts feed `ambience` to the chime-in ahead of the Storyteller's free cues. The narrator gets one context-tool round instead of two.
+- **Engine authority:** plans still reach the engine only through `commitTurnPlan` (Rulekeeper gate).
+- **Tracing:** each graph node is a Langfuse span (`game-master.storyteller`, `.rulekeeper`, `.cartographer`, `.direction`, `.cue`) under its agent's role, beside the existing `brain`, `narrator`, `storyteller`, `rulekeeper` and `cartographer` generations.
+- **Saves:** the checkpoint stores `{ gameMaster: 1, storyteller, cue }`. Games saved by the single Brain (scene compaction) or by `gm-storyteller` resume under the Game Master.
+- `--context default` (single Brain) and `--context gm-storyteller` stay available. Only bundles that set `narratorCue` offer that field to the Brain, so the single Brain's plan tool is unchanged.
 
 ---
 

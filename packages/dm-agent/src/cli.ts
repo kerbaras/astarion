@@ -7,6 +7,8 @@ import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
+import { createDefaultContextSystem } from "./context-system.js";
+import { createGameMasterContextSystem } from "./game-master.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { hostDefaults, hostLangfuseEnv, newHostLog } from "./host-defaults.js";
 import { hasHostBudget, openHostBudget, spendCapNotice } from "./host-budget.js";
@@ -22,6 +24,12 @@ import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
 import { terminalRewardConfig } from "./terminal-reward.js";
 
+/** Hosted --context values; the Game Master runs unless another is named, and `default` is the single Brain. */
+const hostedContexts = {
+  "game-master": createGameMasterContextSystem,
+  default: createDefaultContextSystem,
+  "gm-storyteller": createGmStorytellerContextSystem,
+};
 const defaultBrain = { provider: "openai", name: "gpt-6.2-sol", effort: "medium" };
 const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "medium" };
 
@@ -153,14 +161,14 @@ async function main() {
     || openrouterProviderFlag === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)
     || (values.runtime !== undefined && (!hosted || !["1", "2"].includes(values.runtime)))
-    || (values.context !== undefined && (!hosted || !["default", "gm-storyteller"].includes(values.context)))) {
+    || (values.context !== undefined && (!hosted || !Object.hasOwn(hostedContexts, values.context)))) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto] [--runtime 1|2]\n"
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
       + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1] [--runtime 1|2] [--seats 2|3|4 | --resume-game <id>]\n"
       + "Partidas nuevas de serve y host: runtime 2 con el kit canon-demo v2 y una semilla nueva por partida; --runtime 1 elige el runtime anterior.\n"
       + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
-      + "En host y serve, --context gm-storyteller suma el Storyteller y las intervenciones libres del narrador fuera de combate.\n"
+      + "En host y serve, el Game Master (Storyteller, Rulekeeper, Cartographer y narrador) dirige la partida; --context default vuelve al director único y --context gm-storyteller suma solo el Storyteller.\n"
       + "En host y serve, --cap-usd <monto> limita el gasto estimado de OpenAI; --checkpoints-dir <directorio> guarda una copia por ronda.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
@@ -270,7 +278,7 @@ async function main() {
         strictNarration: action === "host",
         transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY, spend?.budget) : undefined,
         terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
-        ...(values.context === "gm-storyteller" && { contextSystem: createGmStorytellerContextSystem }),
+        contextSystem: hostedContexts[(values.context ?? "game-master") as keyof typeof hostedContexts],
       });
     return;
   }
