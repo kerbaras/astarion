@@ -442,6 +442,13 @@ function leftIn(state: Projection, sessionId: string, heroId: string): string | 
 
 export type PlanContext = ReturnType<typeof buildPlanContext>;
 
+const legacyDemoObservations = new Set([
+  "compuerta_seca/crossroads/inspeccionar_compuerta",
+  "compuerta_seca/boveda_de_raices/buscar_baldosa",
+  "compuerta_seca/camara_del_portal/leer_sello",
+  "compuerta_inundada/boveda_de_raices/examinar_baldosa_inundada",
+]);
+
 export function buildPlanContext(
   state: Projection,
   events: readonly CanonEvent[],
@@ -506,7 +513,8 @@ export function buildPlanContext(
       skill: check.skill ?? null,
       dc: check.dc,
       reason: check.reason,
-      observation: check.observation,
+      observation: check.observation ?? (state.run.campaignId === "canon_demo"
+        && legacyDemoObservations.has(`${world.topology.id}/${scene.id}/${check.id}`) ? true : undefined),
       help: check.help ?? null,
       unavailableFor: party.flatMap(({ id }) => {
         const reason = stakesCheckBlocker(state, { sessionId, actor: id }, id, check.id);

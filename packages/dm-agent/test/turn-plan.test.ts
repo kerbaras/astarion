@@ -30,7 +30,7 @@ import { buildSceneOutcome, checkNarration } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import type { TurnPlanIntent } from "../src/turn-plan.js";
-import { loadDemoKitCampaign, textSnapshot } from "../src/text-session.js";
+import { loadDemoKitCampaign, restoreKitCampaign, textSnapshot } from "../src/text-session.js";
 
 function sluiceKit(dc = 12): CampaignPackageV2 {
   const door = { type: "feature" as const, featureId: "door" };
@@ -884,6 +884,34 @@ test("an inspection beside the party cannot be spent on guard duty", async (t) =
   assert.equal(results[0].status, "applied");
   assert.equal(results[0].spentAction, false);
   assert.doesNotMatch(results[0].summary ?? "", /guardia|se acerca/u);
+});
+
+test("a pinned demo save without observation metadata still accepts its authored inspection", async (t) => {
+  const kit = loadDemoKitCampaign();
+  for (const topology of kit.kit.topologies) for (const scene of topology.scenes) {
+    for (const check of scene.checks ?? []) delete check.observation;
+    for (const feature of scene.features) for (const transition of feature.transitions ?? []) delete transition.observation;
+  }
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "setup" };
+  store.initialize(kit, 7, ctx, { topologyId: "compuerta_seca" });
+  store.record({ type: "enter_scene", sceneId: "crossroads", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "set_sheet", playerId: "lyra", sheet: makeSheet("lyra", "Lyra") }, ctx);
+  store.record({ type: "travel", sceneId: "crossroads", routeId: "bajar_al_umbral", actorIds: ["lyra"], cause: { sourceId: "lyra" } }, ctx);
+  const events = store.read();
+  assert.deepEqual(restoreKitCampaign(events), kit);
+  const span = "Examino el suelo desde donde estoy.";
+  const inspection = { id: "look", kind: "check", actor: "lyra", span, checkId: "buscar_baldosa" };
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        declarations: [{ actor: "lyra", span, kind: "observe" }], intents: [inspection],
+      } }] };
+    },
+  }, { runId: "run_1", turn: 1, sessionId: ctx.sessionId,
+    state: replay(events, "pinned"), events, inputs: [{ seat: "lyra", text: span }] });
+  assert.deepEqual(plan.intents, [inspection]);
 });
 
 test("a natural 20 inspecting the Vault threshold reveals the pin without wedging it", (t) => {
