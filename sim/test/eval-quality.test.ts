@@ -45,6 +45,9 @@ test("quality validation requires each player line and a later response the play
   const invalidLeak = judgment(4);
   invalidLeak.leaks.push({ dmRef: "L2", detail: "Finds a secret", hiddenId: "missing" });
   assert.throws(() => validateQuality(invalidLeak, evidence), /Invalid hidden information/u);
+  const internalEcho = judgment(4);
+  internalEcho.repetitions.push({ dmRef: "L2", earlierRef: "L2", detail: "Repeats the same description twice in one speech." });
+  assert.deepEqual(validateQuality(internalEcho, evidence), internalEcho);
 });
 
 test("quality summary separates judge noise from play variance and counts unsolicited hints", () => {
