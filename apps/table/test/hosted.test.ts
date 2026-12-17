@@ -206,7 +206,7 @@ describe("Hosted Mesa", () => {
       panels: {
         character: hero, sheet: { name: hero.name, job: "Mago", level: hero.level, xp: hero.xp, hp: hero.hp, maxHp: hero.maxHp,
           mp: hero.mp, maxMp: hero.maxMp, inspiration: 1, stats: [], skills: [], inventory: [] },
-        scene: { name: "Puerta", frame: "Silencio.", clues: [], options: [] },
+        scene: { name: "Puerta", frame: "Silencio.", clues: [] },
       },
     };
   }

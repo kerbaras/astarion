@@ -22,7 +22,7 @@ function element() {
 async function openGame(states: ReadonlyMap<string, object>, playerId = "hero_1", now = () => Date.now()) {
   const ids = ["unlock", "join", "action", "retry", "game", "log", "turn-order", "turn-progress", "readiness", "countdown",
     "status", "error", "seat", "password", "name", "job", "text", "recovery", "recovery-link", "ready",
-    "panels", "scene-panel", "scene-name", "scene-frame", "scene-clues", "scene-options", "sheet-name", "sheet-vitals",
+    "panels", "scene-panel", "scene-name", "scene-frame", "scene-clues", "sheet-name", "sheet-vitals",
     "sheet-stats", "sheet-skills", "sheet-inventory"];
   const elements = new Map(ids.map((id) => ["#" + id, element()]));
   const scheduled: (() => void)[] = [];
@@ -98,25 +98,23 @@ test("the browser retries the stored turn without asking for another action", as
   assert.match(status.textContent, /Turno 2 · Escribí tu acción/);
 });
 
-test("read-only panels render server text and clear old clues and options on the next poll", async () => {
+test("read-only panels render server text and clear old clues on the next poll", async () => {
   const sheet = { name: "Tomás", job: "Mago", level: 1, xp: 0, hp: 8, maxHp: 10, mp: 5, maxMp: 6, inspiration: 1,
     stats: ["INT +3"], skills: ["Investigar"], inventory: ["Bastón"] };
   const initial = { ...idle, panels: { sheet, scene: { name: "Umbral", frame: "La entrada está a oscuras.",
-    clues: ["<b>Un pasador</b>"], options: ["Volver al patio"] } } };
-  const next = { ...idle, panels: { sheet: { ...sheet, hp: 7, inspiration: 0 }, scene: { name: "Patio", clues: [], options: [] } } };
+    clues: ["<b>Un pasador</b>"] } } };
+  const next = { ...idle, panels: { sheet: { ...sheet, hp: 7, inspiration: 0 }, scene: { name: "Patio", clues: [] } } };
   const page = await openGame(new Map([["?after=0", idle], ["?after=0&afterRoll=0", initial], ["?after=0&afterRoll=4", next]]));
   const get = (id: string) => page.elements.get("#" + id)!;
   assert.equal(get("panels").hidden, false);
   assert.equal(get("scene-name").textContent, "Umbral");
   assert.match(get("scene-clues").textContent, /<b>Un pasador<\/b>/);
-  assert.match(get("scene-options").textContent, /Volver al patio/);
   assert.match(get("sheet-name").textContent, /Tomás/);
   assert.match(get("sheet-vitals").textContent, /8\/10 PV · 5\/6 PM · Inspiración 1/);
   await page.poll();
   assert.equal(get("scene-name").textContent, "Patio");
   assert.equal(get("scene-frame").textContent, "");
   assert.doesNotMatch(get("scene-clues").textContent, /pasador/);
-  assert.doesNotMatch(get("scene-options").textContent, /patio/);
   assert.match(get("sheet-vitals").textContent, /7\/10 PV · 5\/6 PM · Inspiración 0/);
   assert.deepEqual(page.submissions, []);
 });
@@ -321,8 +319,7 @@ test("the browser keeps turn order current and appends every roll line only once
   const secondRoll = "Iniciativa · Tomás: 1d20: 8 + 1 = 9";
   const states = new Map<string, object>([
     ["?after=0", idle],
-    ["?after=0&afterRoll=0", { ...idle, panels: { scene: { name: "Encrucijada", clues: [],
-      options: ["Ir a Puerta del Musgo"] }, sheet: { name: "Tomás", job: "Mago", stats: [], skills: [],
+    ["?after=0&afterRoll=0", { ...idle, panels: { scene: { name: "Encrucijada", clues: [] }, sheet: { name: "Tomás", job: "Mago", stats: [], skills: [],
       inventory: [], hp: 8, maxHp: 10, mp: 5, maxMp: 6, level: 1, xp: 0 } } }],
     ["?after=0&afterRoll=4", {
       ...idle, cursor: 1, rollCursor: 8, narration: [{ cursor: 1, kind: "dm", text: "Empieza el combate." }],
@@ -334,7 +331,6 @@ test("the browser keeps turn order current and appends every roll line only once
   const { turnOrder, log, status, poll, elements } = await openGame(states);
   assert.equal(turnOrder.hidden, true);
   assert.equal(elements.get("#scene-panel")!.hidden, false);
-  assert.match(elements.get("#scene-options")!.textContent, /Puerta del Musgo/);
 
   await poll();
   assert.equal(turnOrder.hidden, false);

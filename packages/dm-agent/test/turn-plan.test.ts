@@ -1451,7 +1451,7 @@ test("a natural 20 inspecting the Vault threshold reveals the pin without wedgin
   const state = store.project();
   assert.equal(projectScene(state, ctx.sessionId)?.features.get("baldosa_umbral")?.state, "encontrada");
   const outcome = buildSceneOutcome({ events: store.read(), state, sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.ok(outcome.beats.some(({ fact, featureResult }) => /Ahora pueden:.*pasador/u.test(fact) && !featureResult));
+  assert.ok(!outcome.beats.some(({ fact }) => /Ahora pueden|Para seguir/u.test(fact)));
   assert.ok(!outcome.beats.some(({ featureResult }) => /Calzar/u.test(featureResult?.action ?? "")));
 });
 
@@ -3686,29 +3686,15 @@ test("an NPC's repeated known answer confirms the canonical fact directly withou
   })();
 });
 
-test("examining the same feature does not rediscover its unchanged options", async (t) => {
-  const kit = sluiceKit();
-  const yard = kit.kit.topologies[0].scenes[0];
-  const lantern = yard.features.find(({ id }) => id === "lantern")!;
-  yard.features = [lantern, ...yard.features.filter((feature) => feature !== lantern)];
-  lantern.transitions!.push({
-    id: "dim", from: "lit", to: "unlit", action: "Apagar el farol",
-  });
-  const { store, ctx, state, play } = combatTable(t, 12, kit);
-  const inspect = () => play("ana", { kind: "move_local", targetId: "lantern" }, "Reviso el farol");
+test("examining a feature or asking what to do never lists the feature's maneuvers", async (t) => {
+  const { store, ctx, state, play } = combatTable(t, 12, sluiceKit());
   const narrator: DmModel = { generate: async () => ({ text: "not JSON" }) };
-  const narrate = (execution: PlanExecutionResult, delivered: string[] = []) => narrateTurnOutcome(narrator,
-    { events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered });
-  const first = await narrate(inspect());
-  assert.match(first.text, /Ahora pueden: Encender el farol/);
-  const repeat = await narrate(inspect(), first.motifIds);
-  assert.doesNotMatch(repeat.text, /Encender el farol/i);
-  const invited = await narrate(play("bea", { kind: "scene_question" }, "¿Qué puedo hacer?"));
-  assert.match(invited.text, /Encender el farol/i);
-  assert.doesNotMatch((await narrate(inspect(), invited.motifIds)).text, /Encender el farol/i);
-  await narrate(play("bea", { kind: "interact", featureId: "lantern", transitionId: "light" }));
-  const advanced = await narrate(inspect(), first.motifIds);
-  assert.match(advanced.text, /Ahora pueden: Apagar el farol/);
+  const narrate = (execution: PlanExecutionResult) => narrateTurnOutcome(narrator,
+    { events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const inspected = await narrate(play("ana", { kind: "move_local", targetId: "lantern" }, "Reviso el farol"));
+  assert.doesNotMatch(inspected.text, /Ahora pueden|Encender el farol/i);
+  const asked = await narrate(play("bea", { kind: "scene_question" }, "¿Qué puedo hacer?"));
+  assert.doesNotMatch(asked.text, /Encender el farol|Por ejemplo/i);
 });
 
 test("asking an NPC's name does not prevent striking the escort deal in the same beat", (t) => {
@@ -5105,4 +5091,18 @@ test("a held opening attack appears in the prompt and resolves on confirmation i
   assert.ok(strike, "Bea's declared attack resolved without her typing it again");
   const turn = events().filter((event) => event.type === "turn_started" && event.seq < strike.seq).at(-1);
   assert.deepEqual(turn?.payload, { actor: bea.playerId, round: 1 });
+});
+
+test("the planner flags table frustration without changing what it resolves", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ id: "m1", seat: "ana", text: "Ya no sé qué hacer, llevamos un rato dando vueltas." }];
+  const options = { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs, mustAdvance: false };
+  const reply = (frustrated: boolean) => ({ async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: { decision: "wait", intents: [], frustrated } }] };
+  } });
+  const flagged = await planTurn(reply(true), options);
+  assert.equal(flagged.frustrated, true);
+  assert.equal(flagged.decision, "wait");
+  assert.equal((await planTurn(reply(false), options)).frustrated, undefined);
 });

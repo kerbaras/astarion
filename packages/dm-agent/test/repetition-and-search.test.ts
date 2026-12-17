@@ -450,7 +450,7 @@ test("re-entering a previously visited scene suppresses the opening sensoryFrame
   assert.ok(reentry.repetitions.some((rep) => (rep as { kind?: string }).kind === "repeated_scene_frame"));
 });
 
-test("resolution invitation is offered once per scene visit and falls back to an open handoff on unchanged state (T37-T43)", async (t) => {
+test("a resolved scene hands back an open question instead of a destination prompt, turn after turn (T37-T43)", (t) => {
   const { store, ctx } = setupTemple(t);
   store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);
 
@@ -476,23 +476,12 @@ test("resolution invitation is offered once per scene visit and falls back to an
   };
 
   const first = runTurn(1, []);
-  assert.match(first.outcome.invitation?.question ?? "", /o quieren hacer algo antes\?/iu);
-  assert.ok(first.outcome.invitationKey, "resolution invitation must carry a delivered invitationKey");
-  const renderedKeys = renderedOutcomeKeys(first.outcome);
-  assert.ok(renderedKeys.includes(first.outcome.invitationKey!));
-
-  const narrated = await narrateSceneOutcome({
-    async generate() {
-      return { text: JSON.stringify(goodDraft(first.outcome)) };
-    },
-  }, first.outcome, []);
-  assert.ok(narrated.motifIds.includes(first.outcome.invitationKey!), "narrateSceneOutcome must record the resolution invitationKey");
-
-  const second = runTurn(2, narrated.motifIds);
-  assert.doesNotMatch(second.outcome.invitation?.question ?? "", /o quieren hacer algo antes\?/iu);
-  assert.equal(second.outcome.invitation?.question, "¿Qué hacen ahora?");
-  assert.equal(second.outcome.invitation?.destination, undefined);
-  assert.ok(second.repetitions.some((rep) => rep.kind === "repeated_invitation"));
+  const second = runTurn(2, renderedOutcomeKeys(first.outcome));
+  for (const { outcome, repetitions } of [first, second]) {
+    assert.deepEqual(outcome.invitation, { question: "¿Qué hacen ahora?", choices: [] });
+    assert.doesNotMatch(renderSceneOutcome(outcome), /o quieren hacer algo antes\?/iu);
+    assert.deepEqual(repetitions, []);
+  }
 });
 
 test("critiqueTurnPlan does not abort the turn when a talk intent names an invalid answerId", async (t) => {
