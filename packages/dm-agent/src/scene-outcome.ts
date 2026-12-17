@@ -307,8 +307,10 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const notMoved = mode === "live" && unmoved.length ? unmoved.map(nameOf) : undefined;
       const extra = { ...(requiredText && { requiredText }), ...(notMoved && { notMoved }) };
       if (target.terminal && mode === "live") {
+        const rewardSettled = events?.some((entry) => entry.sessionId === sessionId && entry.type === "quest_set"
+          && entry.seq > event.seq && terminalRewardText(entry));
         const confirmedResult = [sentence(arrival), target.sensoryFrame && authoredText(target.sensoryFrame),
-          ...adventureEnding(state, sessionId, false) ?? []]
+          ...(rewardSettled ? [] : adventureEnding(state, sessionId, false) ?? [])]
           .filter(Boolean).join(" ");
         return beat(confirmedResult, { ...extra, confirmedResult });
       }
