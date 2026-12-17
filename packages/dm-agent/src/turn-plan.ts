@@ -293,6 +293,7 @@ const replySourceSchema = z.strictObject({
 const messageReplySchema = replySourceSchema.extend({
   status: z.enum(["intent", "answered_by", "table_talk", "ooc", "held", "rejected"]),
   intentIds: z.array(idSchema).optional(),
+  clarification: z.literal(true).optional(),
 });
 
 export type OwedReply = z.infer<typeof replySourceSchema>;
@@ -505,7 +506,8 @@ export function openTravelRoute(state: Projection, sessionId: string, intent: Tu
     (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route));
 }
 
-type PendingClarification = Clarification & { originalText: string; plannedSpans: string[]; displayedReadings?: readonly string[] };
+type PendingClarification = Clarification & { originalText: string; plannedSpans: string[]; displayedReadings?: readonly string[];
+  replyIds?: string[] };
 
 export function pendingClarification(plan: TurnPlan, displayedReadings?: readonly string[]): PendingClarification | undefined {
   const clarification = plan.clarification;
@@ -515,6 +517,7 @@ export function pendingClarification(plan: TurnPlan, displayedReadings?: readonl
   return {
     ...clarification,
     ...(displayedReadings && { displayedReadings }),
+    replyIds: plan.messageReplies?.filter(({ clarification, status }) => clarification && status === "held").map(({ id }) => id),
     originalText: inputs.map(({ text }) => text).join("\n"),
     plannedSpans: plan.intents.filter(({ actor }) => actor === clarification.seat).map(({ span }) => span),
   };
@@ -1571,7 +1574,7 @@ function inputCoverage(
     if (clarification?.seat === seat) {
       for (const span of legacyClarificationText ? [legacyClarificationText] : clarificationSpans) {
         const matched = cover(span);
-        if (matched) messageReplies.push(messageReply(turn, input, source, matched, "held"));
+        if (matched) messageReplies.push({ ...messageReply(turn, input, source, matched, "held"), clarification: true });
       }
     }
     coveredWords += countCoveredWords();
@@ -1926,6 +1929,14 @@ export async function planTurn(
       };
       const { coveredDispositions, messageReplies, uncovered, intentWords, coveredWords } = inputCoverage(params.turn, params.inputs, normalizedIntents, selections,
         parsed.data.dispositions, parsed.data.clarification, parsed.data.consumedInputIds);
+      for (const { intent, option } of selections.values()) {
+        if (!intent) continue;
+        const matching = (params.clarification?.replyIds ?? []).flatMap((id) => {
+          const reply = owedReplies.get(id);
+          return reply?.seat === intent.actor && reply.span.includes(option.span) ? [reply] : [];
+        });
+        if (matching.length === 1) messageReplies.push({ ...matching[0], status: "intent", intentIds: [intent.id], clarification: true });
+      }
       const candidatePlan = turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,

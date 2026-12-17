@@ -3190,11 +3190,14 @@ test("a numbered clarification reply uses that player's previous options after a
   ];
   type Input = { seat: string; text: string; clarification?: Record<string, unknown> };
   const contexts: Input[][] = [];
+  const debts: (BeatContext["owedReplies"])[] = [];
   const model: DmModel = {
     async generate(_system, messages, tools): Promise<Reply> {
       if (!tools.some(({ name }) => name === "submit_turn_plan")) throw new Error("narrator offline");
-      const inputs = JSON.parse((messages[0] as { text: string }).text).inputs as Input[];
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      const inputs = payload.inputs as Input[];
       contexts.push(inputs);
+      debts.push(payload.owedReplies);
       const plan = contexts.length === 1
         ? { intents: [], clarification: { seat: "hero_1", question, options } }
         : { intents: inputs.flatMap(({ seat, clarification }) => clarification?.selectedReading === "A Ilse" ? [
@@ -3241,6 +3244,8 @@ test("a numbered clarification reply uses that player's previous options after a
   game.message(bea.token, { kind: "ready", turn: 3, inputId: "pass-3" });
   await untilTurn(4);
   assert.deepEqual(contexts[2], [{ id: "m4", seat: "hero_1", text: "1" }]);
+  assert.deepEqual(debts[1]?.map(({ span }) => span), [originalText]);
+  assert.equal(debts[2], undefined, "the published answer pays the original, not just the selection");
 });
 
 type BeatContext = {

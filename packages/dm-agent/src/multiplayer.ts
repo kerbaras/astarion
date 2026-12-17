@@ -463,7 +463,7 @@ export class MultiplayerGame {
       ORDER BY turn
     `).iterate(this.#turn);
     for (const { ledger } of rows) {
-      for (const { status, intentIds: _intentIds, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
+      for (const { status, intentIds: _intentIds, clarification: _clarification, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
         if (status === "held") owed.set(reply.id, reply);
         else owed.delete(reply.id);
       }
@@ -1559,16 +1559,20 @@ export class MultiplayerGame {
     const results = new Map(execution.results.map((result) => [result.intentId, result]));
     const partialAnswers = new Set(execution.plan.intents.filter(({ questionOutcome }) =>
       questionOutcome?.status === "partially_answered").map(({ id }) => id));
-    const current = (execution.plan.messageReplies ?? []).map<MessageReply>((reply) => {
-      if (reply.status !== "intent") return reply;
+    const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
+      if (reply.status !== "intent") return [reply];
       const linked = reply.intentIds?.map((id) => results.get(id));
-      if (linked?.some((result) => result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)))) {
-        return { ...reply, status: "held" };
+      const unanswered = linked?.some((result) =>
+        result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
+      if (reply.clarification) {
+        return !unanswered && linked?.some((result) => result?.status === "applied" && !result.heldIntent && !result.deferredAttack)
+          ? [{ ...reply, status: "answered_by" }] : [];
       }
+      if (unanswered) return [{ ...reply, status: "held" }];
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
-        return { ...reply, status: "rejected" };
+        return [{ ...reply, status: "rejected" }];
       }
-      return reply;
+      return [reply];
     });
     journal.replyLedger = [...journal.replyLedger ?? [], ...current, ...paid];
     journal.outcomeNarrated = true;
