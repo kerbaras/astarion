@@ -204,7 +204,8 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
       <main className="panel" key={tab}>
         {tab === "mesa" && (
           <Feed
-            feed={state.feed}
+            feed={hosted?.paused ? state.feed.filter((entry) => entry.kind !== "table_note"
+              || !entry.text.startsWith("No se pudo completar el turno.")) : state.feed}
             seats={state.seats}
             isMine={(entry) => hosted && entry.kind === "action" ? entry.playerId === seat.id : isMine(entry)}
             onOpen={open}
@@ -240,11 +241,11 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
           <button type="button" className="cta" onClick={() => setDice({})}>Tirar</button>
         </div>
       )}
-      {hosted && tab === "mesa" && status === "live" && (
+      {hosted && !hosted.paused && tab === "mesa" && status === "live" && (
         <div className="hosted-actions">
           <button type="button" className="ghost" aria-pressed={query} disabled={hostedInput.sending} onClick={() => setQuery(!query)}>{query ? "Volver a mi acción" : "Consulta privada"}</button>
           {hosted.phase === "retryable"
-            ? <button type="button" className="ghost" disabled={hosted.paused || hostedInput.sending || Boolean(hosted.pauseReason)} onClick={() => void hostedInput.retry()}>Retomar turno</button>
+            ? <button type="button" className="ghost" disabled={hostedInput.sending || Boolean(hosted.pauseReason)} onClick={() => void hostedInput.retry()}>Retomar turno</button>
             : <button type="button" className="ghost" disabled={!canAct || Boolean(hostedRoll) || hostedInput.sending || (hosted.freeFlow && (hosted.phase !== "waiting" || hosted.ready || hostedInput.confirmed || seconds === 0))} onClick={() => void hostedInput.submit({ kind: "ready" })}>Pasar turno</button>}
         </div>
       )}

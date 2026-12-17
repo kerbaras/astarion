@@ -187,6 +187,29 @@ describe("Hosted Mesa", () => {
     expect(bar).not.toContain("Recibiendo acciones");
   });
 
+  it("hides the old retry notice and control while the table is paused", () => {
+    const source = new HostedSource(new HostedApi(game, password), seat);
+    const table = vi.spyOn(tableHooks, "useTable");
+    vi.stubGlobal("window", { innerHeight: 768 });
+    try {
+      const base = hostedState();
+      const state = hostedEvents({ ...base, phase: "retryable", paused: true, canAct: false,
+        narration: [...base.narration, { cursor: 2, seq: 10, kind: "table", turn: base.turn,
+          text: "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones." }],
+      }, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+      table.mockReturnValue({ state, connection: { status: "live" }, send: vi.fn(), isMine: () => false });
+      const html = renderToStaticMarkup(createElement(Table, {
+        seat: { id: seat.playerId, name: seat.name, job: "mago" }, source, recorded: false, onLeave: vi.fn(), onRestart: vi.fn(),
+      }));
+      expect(html).toContain("Mesa en pausa");
+      expect(html).not.toContain("Podés reintentar");
+      expect(html).not.toContain("Retomar turno");
+    } finally {
+      table.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(["waiting", "resolving"] as const)("opens the off-turn composer but not Pass while %s", (phase) => {
     const source = new HostedSource(new HostedApi(game, password), seat);
     const table = vi.spyOn(tableHooks, "useTable");

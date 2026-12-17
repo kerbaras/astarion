@@ -2240,6 +2240,7 @@ test("a live host pauses rather than publishing deterministic narration when Ter
   assert.equal(state.phase, "retryable");
   assert.equal(state.paused, true);
   assert.equal(state.narration.filter(({ kind }) => kind === "dm").length, 1, "only the opening scene is public");
+  assert.ok(!state.narration.some(({ text }) => text.includes("reintentar")));
   assert.ok(!audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 1));
 });
 
@@ -2249,6 +2250,26 @@ test("an exploration step in the current zone gives the hero a beat without loca
   const text = renderSceneOutcome(outcome);
   assert.match(text, /Bea se mueve por el lugar/);
   assert.doesNotMatch(text, /Movimiento local|sin abandonar/i);
+});
+
+test("Terra gets same-moment positioning together even across a sealed reply", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "cover", kind: "move_local", actor: "ana", span: "Me cubro detrás de la reja." },
+    { ...firstTurn[1], id: "answer", questionOutcome: { status: "answered" } },
+    { id: "shield", kind: "move_local", actor: "bea", span: "Levanto mi escudo junto a Ana.", targetId: "ana" },
+  ]);
+  let payload: { beats: { localActions?: unknown; replyId?: string }[] } | undefined;
+  const model: DmModel = { async generate(_system, [message]) {
+    if (message.role === "user") payload = JSON.parse(message.text);
+    throw new Error("Only capture Terra input");
+  }, proseGate: { async generate() { assert.fail("No draft"); } } };
+  await narrateSceneOutcome(model, outcome, []);
+  assert.deepEqual(payload?.beats[0]?.localActions, [
+    { actor: "Ana", declaration: "Me cubro detrás de la reja." },
+    { actor: "Bea", declaration: "Levanto mi escudo junto a Ana." },
+  ]);
+  assert.ok(payload?.beats[1]?.replyId);
 });
 
 test("the planner repairs a clarification that prefixes its question with engine reasoning", async (t) => {
@@ -4173,7 +4194,7 @@ test("runtime 2 narration respects hero gender in entangle, partyGenders and che
   store.record({ type: "set_sheet", playerId: "ivo", sheet: { ...sheet("ivo", "Ivo"), gender: "masculino" } }, init);
   store.record({ type: "set_sheet", playerId: "noa", sheet: { ...sheet("noa", "Noa"), gender: "neutro" } }, init);
 
-  const syntheticEntangle = (targetId: string, seq: number): CanonEvent => ({
+  const syntheticEntangle = (targetId: string, seq: number): Extract<CanonEvent, { type: "boss_tactic_used" }> => ({
     seq, sessionId: ctx.sessionId, actor: "dm", rng: [], type: "boss_tactic_used",
     payload: {
       actorId: "queen", sceneId: "camara_del_portal",
@@ -4190,6 +4211,13 @@ test("runtime 2 narration respects hero gender in entangle, partyGenders and che
   });
 
   const maraOutcome = buildSceneOutcome({ events: [...base, syntheticEntangle("mara", 90)], state, sessionId: ctx.sessionId, execution: execFor(90), delivered: [] });
+  const entangle = syntheticEntangle("mara", 90);
+  const frighten: CanonEvent = { ...entangle, payload: {
+    ...entangle.payload, tactic: "Ruge de frente para amedrentar.", effect: { kind: "frighten", targetId: "mara" },
+  } };
+  const fear = buildSceneOutcome({ events: [...base, frighten], state, sessionId: ctx.sessionId, execution: execFor(90), delivered: [] }).beats[0];
+  assert.equal(fear.requiredText, undefined);
+  assert.ok(Object.hasOwn(fear, "frightened"));
   assert.match(maraOutcome.beats[0].fact, /Mara queda en el suelo, enredada en las raíces/u);
   assert.doesNotMatch(maraOutcome.beats[0].fact, /enredado/u);
   assert.deepEqual(maraOutcome.partyGenders, { Mara: "femenino", Ivo: "masculino", Noa: "neutro" });

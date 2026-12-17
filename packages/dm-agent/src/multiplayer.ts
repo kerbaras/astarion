@@ -1071,11 +1071,12 @@ export class MultiplayerGame {
       // After recorded results, retry resumes from canon: only accepted actions without a terminal record run again.
       this.#retryFromCanon = mode !== "play" || this.#store.read().at(-1)?.seq !== startSeq
         || this.#entries.length !== startCursor || journal.entries.length > 0;
-      this.#say("table", this.#retryFromCanon
+      const selfPaused = error instanceof NarrationUnavailableError;
+      if (!selfPaused) this.#say("table", this.#retryFromCanon
         ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
         : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
       this.#phase = "retryable";
-      if (error instanceof NarrationUnavailableError) this.setPaused(true);
+      if (selfPaused) this.setPaused(true);
       this.#publishRecaps(journal);
     });
   }
