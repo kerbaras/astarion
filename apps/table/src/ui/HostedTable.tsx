@@ -103,6 +103,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
         seat={{ id: seat.playerId, name: seat.name, job: "" }}
         source={source}
         recorded={false}
+        draftScope={`hosted:${gameId}`}
         onRestart={() => sit(api, seat, attempt + 1)}
         onLeave={() => {
           source.disconnect();

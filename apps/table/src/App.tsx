@@ -55,6 +55,7 @@ function PracticeTable() {
       seat={seat}
       source={source}
       recorded={kind === "replay"}
+      draftScope={kind === "replay" ? `replay:${recording.source.file}` : undefined}
       onRestart={() => {
         source.disconnect();
         void sit(seat, kind, recording, grant, attempt + 1);
