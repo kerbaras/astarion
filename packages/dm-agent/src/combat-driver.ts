@@ -3,6 +3,7 @@ import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import { combatDistance, createMonster } from "@astarion/engine/rulesets/d20";
 import type { MonsterSheet, ZoneId } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { recordTravel } from "./terminal-reward.js";
 import { projectCharacterSheets, routeNeed } from "./turn-plan.js";
 
@@ -35,14 +36,14 @@ export function hostileTargets(state: Projection, sessionId: string): Map<string
 }
 
 /** Kit NPCs fight with the same rank-E stat blocks the legacy demo used; authored bosses get the boss template. */
-function encounterMonster(state: Projection, id: string, name: string): MonsterSheet {
-  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
-  const bosses = campaign?.schemaVersion === 2 ? campaign.kit.bosses : [];
-  const selected = state.generatedWorld?.bossId;
-  const boss = bosses.find((variant) => variant.id === selected && variant.npcId === id)
-    ?? bosses.find(({ npcId }) => npcId === id);
+export function kitMonster(id: string, name: string, boss?: CampaignPackageV2["kit"]["bosses"][number]): MonsterSheet {
   const { rank = "E", hp: maxHp, ...stats } = boss?.stats ?? {};
   return createMonster(rank, { ...stats, maxHp, id, name, isBoss: boss !== undefined, zone: "cuerpo_a_cuerpo" });
+}
+
+export function kitBossForNpc(bosses: CampaignPackageV2["kit"]["bosses"], id: string, selected?: string) {
+  return bosses.find((variant) => variant.id === selected && variant.npcId === id)
+    ?? bosses.find(({ npcId }) => npcId === id);
 }
 
 /** Rolls initiative for the standing party against present scene NPCs and starts the engine's turn order. */
@@ -50,10 +51,12 @@ export function openEncounter(read: () => Projection, sessionId: string, npcIds:
   const state = read();
   if (state.sessions.get(sessionId)?.combat) throw new Error("Ya hay un combate en curso");
   const present = hostileTargets(state, sessionId);
+  const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
+  const bosses = campaign?.schemaVersion === 2 ? campaign.kit.bosses : [];
   const monsters = npcIds.map((id) => {
     const name = present.get(id);
     if (!name) throw new Error(`Ese PNJ no está presente para pelear: ${id}`);
-    return encounterMonster(state, id, name);
+    return kitMonster(id, name, kitBossForNpc(bosses, id, state.generatedWorld?.bossId));
   });
   const withTable = new Set(presentHeroes(state, sessionId));
   const heroes = [...projectCharacterSheets(state).values()].filter(({ id, hp, caido }) => withTable.has(id) && hp > 0 && !caido);

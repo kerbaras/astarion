@@ -99,7 +99,7 @@ export function settleRuling(
 }
 
 const lookupArgs = z.strictObject({
-  query: z.string().trim().min(1).max(200).describe("Qué regla, hechizo, objeto o criatura buscar."),
+  query: z.string().trim().min(1).max(200).describe("Regla, hechizo, objeto o criatura. Usá el nombre exacto o ID para ver sus datos completos."),
   kinds: z.array(z.enum(["rule", "spell", "item", "creature", "check"])).optional().describe("Filtrá por tipo de entrada."),
 });
 const rulingArgs = z.strictObject({
@@ -119,7 +119,8 @@ export const RULEKEEPER_ADDENDUM = `Rulekeeper: es tu experto en reglas y la ún
 /** The Rulekeeper's Brain tools for one planning request. */
 export function rulekeeperTools(model: Pick<DmModel, "generate">, request: BrainContextRequest): ContextTool[] {
   const { state, sessionId } = request;
-  const entries: readonly RuleEntry[] = ruleEntries(state, sessionId);
+  let entries: readonly RuleEntry[] | undefined;
+  const entriesForTurn = () => entries ??= ruleEntries(state, sessionId);
   const traced = (name: string, args: unknown, run: () => Promise<object> | object) =>
     withModelRole("rulekeeper", () => observeTool({ id: `rulekeeper-${name}-${request.turn}`, name: `rulekeeper.${name}`, args }, run));
   const invalid = (error: z.ZodError) => ({ error: z.prettifyError(error) });
@@ -129,7 +130,7 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
       execute: (args) => traced("lookup", args, () => {
         const parsed = lookupArgs.safeParse(args);
         if (!parsed.success) return invalid(parsed.error);
-        return { matches: searchRules(entries, parsed.data.query, { kinds: parsed.data.kinds, limit: 6 }) };
+        return { matches: searchRules(entriesForTurn(), parsed.data.query, { kinds: parsed.data.kinds, limit: 6 }) };
       }),
     },
     {
@@ -140,6 +141,7 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
         const actor = projectCharacterSheets(state).get(parsed.data.actor);
         if (!actor) return { error: `Héroe desconocido: ${parsed.data.actor}` };
         const scene = currentScene(state, sessionId);
+        const entries = entriesForTurn();
         const offered = [
           ...entries.filter(({ source }) => source === `${RULES_SOURCE}#core-roll`),
           ...searchRules(entries.filter(({ kind }) => kind !== "check"), parsed.data.action, { limit: 8 }),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { replay } from "@astarion/engine";
-import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { ARMORS, builtinPreset, CONSUMABLES, d20Ruleset, JOB_SKILLS, MONSTER_RANKS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { createDefaultContextSystem, tableKnowledge, withRulekeeper } from "../src/context-system.js";
@@ -11,7 +11,8 @@ import type { DmModel, Reply } from "../src/model.js";
 import { DmTracer, observeGeneration } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
 import { commitTurnPlan, previewIntents, RULEKEEPER_SYSTEM } from "../src/rulekeeper.js";
-import { engineRuleEntries, loadRulesManual, searchRules } from "../src/rules-manual.js";
+import { citesPublicRules, engineRuleEntries, loadRulesManual, searchRules } from "../src/rules-manual.js";
+import type { RuleEntry } from "../src/rules-manual.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 import { planTurn } from "../src/turn-plan.js";
@@ -70,6 +71,33 @@ test("rules manual cites docs/v2/rules.md and the engine's job skills, items and
   assert.ok(!entries.some(({ source }) => source.endsWith("#balance-targets-for-phase-2-simulated-sweeps")));
 });
 
+test("exact compendium lookup returns every engine definition, while broad searches return summaries", () => {
+  const entries = engineRuleEntries();
+  for (const skill of Object.values(JOB_SKILLS)) {
+    const preset = builtinPreset(skill.id);
+    assert.ok(preset, skill.id);
+    assert.deepEqual(searchRules(entries, `spell.${skill.id}`)[0].data, { ...skill, preset });
+  }
+  for (const item of [...Object.values(WEAPONS), ...Object.values(ARMORS)]) {
+    assert.deepEqual(searchRules(entries, `item.${item.id}`)[0].data, item);
+  }
+  for (const item of Object.values(CONSUMABLES)) {
+    assert.deepEqual(searchRules(entries, `item.${item.id}`)[0].data, { ...item, preset: builtinPreset(item.id) });
+  }
+  for (const rank of Object.values(MONSTER_RANKS)) {
+    assert.deepEqual(searchRules(entries, `creature.rank_${rank.rank}`)[0].data, rank);
+  }
+  assert.deepEqual(searchRules(entries, "Pocion de mana")[0].data, {
+    ...CONSUMABLES.pocion_mana, preset: builtinPreset("pocion_mana"),
+  });
+  const summaries = searchRules(entries, "monstruos de rango", { kinds: ["creature"], limit: 2 });
+  assert.equal(summaries.length, 2);
+  assert.ok(summaries.every((entry) => !("data" in entry) && !("aliases" in entry)));
+  assert.deepEqual(searchRules(entries, "spell.proyectil_arcano", { kinds: ["item"] }), []);
+  const manualEntry = loadRulesManual().find(({ source }) => source.endsWith("#combat"))!;
+  assert.deepEqual(searchRules(loadRulesManual(), manualEntry.id), [manualEntry]);
+});
+
 test("withRulekeeper adds Brain tools over kit creatures and the active scene's checks, keeping the base system", async (t) => {
   const { store } = setupSceneGame(t);
   const { system, bundle, tool } = await brainTools(rulingModel({}), store);
@@ -84,6 +112,34 @@ test("withRulekeeper adds Brain tools over kit creatures and the active scene's 
   const creatures = await tool("rules_lookup").execute({ query: "jefe", kinds: ["creature"] }) as { matches: { source: string; text: string }[] };
   assert.ok(creatures.matches.some(({ source, text }) => source.startsWith("kit:") && /PV, DEF \d+/.test(text)));
   assert.deepEqual(await tool("rules_lookup").execute({}), { error: "✖ Invalid input: expected string, received undefined\n  → at query" });
+});
+
+test("the lookup tool finds the active kit's NPC blocks, alternate boss variants and props privately", async (t) => {
+  const { store } = setupSceneGame(t);
+  const { tool } = await brainTools(rulingModel({}), store);
+  const lookup = async (query: string) => (await tool("rules_lookup").execute({ query }) as { matches: RuleEntry[] }).matches;
+  const events = store.read();
+  const { state } = brainRequest(store);
+  const [vigia] = await lookup("vigia");
+  assert.equal(vigia.id, "creature.npc.vigia");
+  assert.match(vigia.text, /12 PV, DEF 11/);
+  assert.deepEqual(vigia.data, {
+    id: "vigia", name: "Mireya, la Vigía", rank: "E", isBoss: false, maxHp: 12, hp: 12, def: 11, attackBonus: 4,
+    damageDice: { count: 1, sides: 6 }, damageBonus: 2, actionsPerRound: 1, xp: 25, traits: [],
+    telegraphedSpecial: null, conditions: [], zone: "cuerpo_a_cuerpo", agi: 1,
+  });
+  const [queen] = await lookup("queen");
+  assert.equal(queen.id, `creature.kit.${state.generatedWorld?.bossId}`);
+  for (const id of ["reina_guardiana", "reina_desconfiada"]) {
+    const [variant] = await lookup(`creature.kit.${id}`);
+    assert.equal(variant.id, `creature.kit.${id}`);
+    assert.ok(variant.data && "tactics" in variant.data);
+  }
+  const [prop] = await lookup("carta_de_contencion");
+  assert.equal(prop.id, "item.kit.carta_de_contencion");
+  assert.ok(prop.data && "holderNpcId" in prop.data && !("releases" in prop.data) && !("fact" in prop.data));
+  for (const entry of [vigia, queen, prop]) assert.equal(citesPublicRules([entry.id]), false);
+  assert.deepEqual(store.read(), events);
 });
 
 test("rules_ruling is traced under the rulekeeper role and keeps an authored check's stat and DC", async (t) => {

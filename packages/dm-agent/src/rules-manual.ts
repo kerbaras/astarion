@@ -1,15 +1,17 @@
 import { readFileSync } from "node:fs";
 import type { Projection } from "@astarion/engine";
 import {
-  ARMORS, CONSUMABLES, createMonster, DIFFICULTIES, JOB_SKILLS, MONSTER_RANKS, SKILL_LABELS, WEAPONS,
+  ARMORS, builtinPreset, CONSUMABLES, DIFFICULTIES, JOB_SKILLS, MONSTER_RANKS, SKILL_LABELS, WEAPONS,
 } from "@astarion/engine/rulesets/d20";
 import type { DiceSpec } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { kitBossForNpc, kitMonster } from "./combat-driver.js";
 
 export type RuleEntryKind = "rule" | "spell" | "item" | "creature" | "check";
 
 /** One citable piece of the manual the Rulekeeper consults: a rule, a job skill, an item, a stat block or a scene check. */
-export type RuleEntry = { id: string; kind: RuleEntryKind; title: string; text: string; source: string };
+export type RuleEntry = { id: string; kind: RuleEntryKind; title: string; text: string; source: string; data?: object; aliases?: readonly string[] };
 
 const RULES_DOC = new URL("../../../../docs/v2/rules.md", import.meta.url);
 export const RULES_SOURCE = "docs/v2/rules.md";
@@ -59,54 +61,68 @@ export function parseRulesManual(markdown: string): RuleEntry[] {
 export function engineRuleEntries(): RuleEntry[] {
   const source = "engine:d20";
   return [
-    ...Object.values(JOB_SKILLS).map(({ id, name, job, tier, mpCost, summary }): RuleEntry => ({
-      id: `spell.${id}`, kind: "spell", title: name, source,
-      text: `${name} (habilidad de ${job}, nivel ${tier}, ${mpCost} PM): ${summary}`,
+    ...Object.values(JOB_SKILLS).map((skill): RuleEntry => ({
+      id: `spell.${skill.id}`, kind: "spell", title: skill.name, source, aliases: [skill.id],
+      text: `${skill.name} (habilidad de ${skill.job}, nivel ${skill.tier}, ${skill.mpCost} PM): ${skill.summary}`,
+      data: { ...skill, preset: builtinPreset(skill.id) },
     })),
-    ...Object.values(WEAPONS).map(({ id, name, damage, stats, maxRange, twoHanded }): RuleEntry => ({
-      id: `item.${id}`, kind: "item", title: name, source,
-      text: `${name}: daño ${dice(damage)} + ${stats.join(" o ")}; alcance máximo ${maxRange}; ${twoHanded ? "a dos manos" : "a una mano"}.`,
+    ...Object.values(WEAPONS).map((weapon): RuleEntry => ({
+      id: `item.${weapon.id}`, kind: "item", title: weapon.name, source, aliases: [weapon.id], data: weapon,
+      text: `${weapon.name}: daño ${dice(weapon.damage)} + ${weapon.stats.join(" o ")}; alcance máximo ${weapon.maxRange}; ${weapon.twoHanded ? "a dos manos" : "a una mano"}.`,
     })),
-    ...Object.values(ARMORS).map(({ id, name, defBonus, stealthDisadvantage }): RuleEntry => ({
-      id: `item.${id}`, kind: "item", title: name, source,
-      text: `${name}: +${defBonus} DEF${stealthDisadvantage ? "; Desventaja en Sigilo" : ""}.`,
+    ...Object.values(ARMORS).map((armor): RuleEntry => ({
+      id: `item.${armor.id}`, kind: "item", title: armor.name, source, aliases: [armor.id], data: armor,
+      text: `${armor.name}: +${armor.defBonus} DEF${armor.stealthDisadvantage ? "; Desventaja en Sigilo" : ""}.`,
     })),
-    ...Object.values(CONSUMABLES).map(({ id, name, resource, dice: roll, bonus }): RuleEntry => ({
-      id: `item.${id}`, kind: "item", title: name, source,
-      text: `${name}: recupera ${dice(roll)} + ${bonus} ${resource === "hp" ? "PV" : "PM"}; beberla cuesta la acción.`,
+    ...Object.values(CONSUMABLES).map((item): RuleEntry => ({
+      id: `item.${item.id}`, kind: "item", title: item.name, source, aliases: [item.id],
+      text: `${item.name}: recupera ${dice(item.dice)} + ${item.bonus} ${item.resource === "hp" ? "PV" : "PM"}; beberla cuesta la acción.`,
+      data: { ...item, preset: builtinPreset(item.id) },
     })),
     ...Object.values(MONSTER_RANKS).map((rank): RuleEntry => ({
-      id: `creature.rank_${rank.rank}`, kind: "creature", title: `Monstruo de rango ${rank.rank}`, source,
+      id: `creature.rank_${rank.rank}`, kind: "creature", title: `Monstruo de rango ${rank.rank}`, source, data: rank,
+      aliases: [`rank_${rank.rank}`],
       text: `Monstruo de rango ${rank.rank}: ${rank.hp} PV, DEF ${rank.def}, ataque ${signed(rank.attackBonus)}, daño ${dice(rank.damageDice)} + ${rank.damageBonus}, ${rank.actionsPerRound} acción(es) por ronda, ${rank.xp} XP.`,
     })),
   ];
 }
 
-/** The kit's creatures (boss stat blocks as combat builds them) and the items its NPCs hold. */
+/** The kit's NPC combat templates, boss variants and props. */
 export function kitRuleEntries(state: Projection): RuleEntry[] {
   if (state.run.campaignPackage === undefined) return [];
   const campaign = parseAdventurePackage(state.run.campaignPackage);
   if (campaign.schemaVersion !== 2) return [];
   const names = new Map(campaign.kit.npcs.map(({ id, name }) => [id, name]));
   const source = `kit:${campaign.id}`;
+  type Boss = CampaignPackageV2["kit"]["bosses"][number];
+  const activeBosses = new Set<string>();
+  const creature = (npcId: string, name: string, boss?: Boss, active = false): RuleEntry => {
+    const monster = kitMonster(npcId, name, boss);
+    const tactics = boss?.tactics ?? [];
+    return {
+      id: boss ? `creature.kit.${boss.id}` : `creature.npc.${npcId}`, kind: "creature", title: name, source,
+      aliases: [...(active ? [npcId] : []), ...(boss ? [boss.id] : [])],
+      text: [
+        `${name} (${boss ? "jefe de " : ""}rango ${monster.rank}): ${monster.maxHp} PV, DEF ${monster.def}, ataque ${signed(monster.attackBonus)}, daño ${dice(monster.damageDice)} + ${monster.damageBonus}, ${monster.actionsPerRound} acciones por ronda, ${monster.xp} XP.`,
+        ...monster.traits.map((trait) => `Rasgo: ${trait}.`),
+        ...(monster.telegraphedSpecial ? [`Especial telegrafiado: ${monster.telegraphedSpecial}.`] : []),
+        ...tactics.map(({ cue, tactic }) => `Táctica: ${tactic} (señal: ${cue}).`),
+      ].join(" "),
+      data: { ...monster, ...(boss && { tactics }) },
+    };
+  };
   return [
-    ...campaign.kit.bosses.map(({ id, npcId, stats, tactics }): RuleEntry => {
-      const { rank = "E", hp: maxHp, ...rest } = stats ?? {};
-      const name = names.get(npcId) ?? npcId;
-      const monster = createMonster(rank, { ...rest, maxHp, id: npcId, name, isBoss: true, zone: "cuerpo_a_cuerpo" });
-      return {
-        id: `creature.${id}`, kind: "creature", title: name, source,
-        text: [
-          `${name} (jefe de rango ${monster.rank}): ${monster.maxHp} PV, DEF ${monster.def}, ataque ${signed(monster.attackBonus)}, daño ${dice(monster.damageDice)} + ${monster.damageBonus}, ${monster.actionsPerRound} acciones por ronda, ${monster.xp} XP.`,
-          ...monster.traits.map((trait) => `Rasgo: ${trait}.`),
-          ...(monster.telegraphedSpecial ? [`Especial telegrafiado: ${monster.telegraphedSpecial}.`] : []),
-          ...tactics.map(({ cue, tactic }) => `Táctica: ${tactic} (señal: ${cue}).`),
-        ].join(" "),
-      };
+    ...campaign.kit.npcs.map(({ id, name }) => {
+      const boss = kitBossForNpc(campaign.kit.bosses, id, state.generatedWorld?.bossId);
+      if (boss) activeBosses.add(boss.id);
+      return creature(id, name, boss, true);
     }),
+    ...campaign.kit.bosses.filter(({ id }) => !activeBosses.has(id))
+      .map((boss) => creature(boss.npcId, names.get(boss.npcId) ?? boss.npcId, boss)),
     ...campaign.kit.clues.flatMap(({ id, prop }): RuleEntry[] => prop ? [{
-      id: `item.${id}`, kind: "item", title: prop.name, source,
+      id: `item.kit.${id}`, kind: "item", title: prop.name, source, aliases: [id],
       text: `${prop.name}: lo tiene ${names.get(prop.holderNpcId) ?? prop.holderNpcId}${prop.openable ? "; se puede abrir" : ""}.`,
+      data: { id, name: prop.name, holderNpcId: prop.holderNpcId, openable: prop.openable === true },
     }] : []),
   ];
 }
@@ -139,11 +155,18 @@ const STOPWORDS = new Set(["the", "and", "una", "uno", "los", "las", "del", "con
 const stems = (text: string) => new Set((fold(text).match(/[a-z0-9]+/g) ?? [])
   .filter((word) => word.length > 2 && !STOPWORDS.has(word)).map((word) => word.slice(0, 5)));
 
-/** Ranks entries by how many query stems hit their title (weighted) and text. */
+/** Exact IDs and names return structured data; broader searches return ranked summaries. */
 export function searchRules(entries: readonly RuleEntry[], query: string, options: { kinds?: readonly RuleEntryKind[]; limit?: number } = {}) {
+  const candidates = entries.filter(({ kind }) => !options.kinds?.length || options.kinds.includes(kind));
+  const normalized = fold(query.trim());
+  const limit = options.limit ?? 5;
+  const exactIds = candidates.filter(({ id }) => fold(id) === normalized);
+  const aliases = exactIds.length ? exactIds : candidates.filter((entry) => entry.aliases?.some((alias) => fold(alias) === normalized));
+  const exact = aliases.length ? aliases : candidates.filter(({ title }) => fold(title) === normalized);
+  if (exact.length) return exact.slice(0, limit).map(({ aliases: _aliases, ...entry }) => entry);
+
   const wanted = [...stems(query)];
-  return entries
-    .filter(({ kind }) => !options.kinds?.length || options.kinds.includes(kind))
+  return candidates
     .map((entry, order) => {
       const title = stems(entry.title);
       const text = stems(entry.text);
@@ -151,8 +174,8 @@ export function searchRules(entries: readonly RuleEntry[], query: string, option
     })
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score || a.order - b.order)
-    .slice(0, options.limit ?? 5)
-    .map(({ entry }) => entry);
+    .slice(0, limit)
+    .map(({ entry: { id, kind, title, text, source } }): RuleEntry => ({ id, kind, title, text, source }));
 }
 
 let manual: readonly RuleEntry[] | undefined;
