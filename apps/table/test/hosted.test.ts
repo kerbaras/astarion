@@ -262,6 +262,18 @@ describe("Hosted Mesa", () => {
     }
   });
 
+  it("does not append the current scene after historical narration on reload", () => {
+    const state = hostedState();
+    const snapshot = { cursor: 0, rollCursor: 0, actionCursor: 0 };
+    const table = hostedEvents(state, snapshot, seat.playerId).reduce(applyTableEvent, emptyTable);
+    expect(table.scene?.name).toBe("Puerta");
+    expect(table.feed.filter(({ kind }) => kind === "scene")).toEqual([]);
+    const arriving = { ...state, panels: { ...state.panels, scene: { ...state.panels.scene!, name: "Patio" } } };
+    const delta = { cursor: state.cursor, rollCursor: state.rollCursor, actionCursor: state.actionCursor };
+    const moved = hostedEvents(arriving, delta, seat.playerId).reduce(applyTableEvent, table);
+    expect(moved.feed.filter(({ kind }) => kind === "scene")).toMatchObject([{ name: "Patio" }]);
+  });
+
   it("keeps a runtime-1 status answer as narration before the compact roll note", () => {
     const state = hostedState();
     const answer = "Tenés 12 de 12 puntos de vida.";
@@ -297,7 +309,8 @@ describe("Hosted Mesa", () => {
       expect(renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: 24 })))
         .toContain("Combate · Luz · Acción bloqueada");
       expect(state.sheets[seat.playerId]).toMatchObject({ name: "Ana", inspiration: 1 });
-      expect(state.feed.map(({ kind }) => kind)).toEqual(["narration", "table_note", "action", "scene"]);
+      expect(state.scene?.name).toBe("Puerta");
+      expect(state.feed.map(({ kind }) => kind)).toEqual(["narration", "table_note", "action"]);
       await vi.advanceTimersByTimeAsync(1_250);
       expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
         path + "?after=0&afterRoll=0&afterAction=0", path + "?after=1&afterRoll=10&afterAction=1",
@@ -306,7 +319,8 @@ describe("Hosted Mesa", () => {
       const unlocked = renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: null }));
       expect(unlocked).toContain("Combate · Tu turno");
       expect(unlocked).not.toContain("Acción bloqueada");
-      expect(state.feed).toHaveLength(4);
+      expect(state.scene?.name).toBe("Puerta");
+      expect(state.feed).toHaveLength(3);
     } finally {
       source.disconnect();
     }

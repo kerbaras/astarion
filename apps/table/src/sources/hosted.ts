@@ -147,7 +147,8 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
   events.push(
     { kind: "seats", seats: state.party.map((seat) => ({ ...seat, job: seat.id === playerId ? panels.sheet.job : "" })) },
     { kind: "sheet", sheet: { ...tableSheet(panels.character), inspiration: panels.sheet.inspiration } },
-    ...(panels.scene ? [{ kind: "scene" as const, ...panels.scene }] : []),
+    ...(panels.scene ? [{ kind: "scene" as const, ...panels.scene,
+      ...(from.cursor === 0 && { snapshot: true as const }) }] : []),
     {
       kind: "turn", turn, deadline, phase: phase === "resolving" ? "resolving" : turnOrder ? "combat" : "collecting",
       hosted: {
