@@ -6,12 +6,13 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { hostDefaults, hostLangfuseEnv, newHostLog } from "./host-defaults.js";
-import { openHostBudget, spendCapNotice } from "./host-budget.js";
+import { hasHostBudget, openHostBudget, spendCapNotice } from "./host-budget.js";
 import { loadExternalKit } from "./kit.js";
 import { configureLangfuse } from "./langfuse.js";
 import { importLangfuse } from "./langfuse-import.js";
+import { tokenRates } from "./pricing.js";
 import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
-import type { EvalBudget } from "./request-budget.js";
+import type { RequestInterceptor } from "./providers.js";
 import { serve } from "./serve.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
@@ -63,7 +64,7 @@ function resolveModels(layers: { brain: ModelSettings; narrator: ModelSettings }
 }
 
 function configuredModel(provider: string, name?: string, effort?: string, openrouterProvider?: string,
-  cap?: { budget: EvalBudget; role: "brain" | "narrator" }) {
+  capped = false) {
   if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
     throw new Error(`Proveedor desconocido: ${provider}`);
   }
@@ -77,11 +78,13 @@ function configuredModel(provider: string, name?: string, effort?: string, openr
   if (!key) throw new Error(`Falta la variable ${keyEnv}`);
   const modelName = name ?? (provider === "gemini" ? defaultGeminiModel : provider === "openai" ? defaultOpenAiModel : "");
   if (!modelName) throw new Error(`Falta el nombre del modelo de ${provider}`);
-  if (cap && provider !== "openai") throw new Error("--cap-usd requiere modelos oficiales de OpenAI con tarifas conocidas.");
+  if (capped && provider !== "openai") throw new Error("--cap-usd requiere modelos oficiales de OpenAI con tarifas conocidas.");
+  if (capped && !tokenRates("OpenAI", modelName)) throw new Error(`No standard rate for ${modelName}`);
   return {
+    name: modelName,
     label: `${provider}/${modelName}${openrouterProvider ? ` [${openrouterProvider}]` : ""}${reasoning ? ` (${reasoning})` : ""}`,
-    model: provider === "gemini" ? gemini(key, modelName)
-      : provider === "openai" ? openai(key, modelName, reasoning, cap?.budget.intercept(cap.role, modelName)) : openrouter(key, modelName, reasoning, openrouterProvider),
+    create: (intercept?: RequestInterceptor) => provider === "gemini" ? gemini(key, modelName)
+      : provider === "openai" ? openai(key, modelName, reasoning, intercept) : openrouter(key, modelName, reasoning, openrouterProvider),
   };
 }
 
@@ -185,18 +188,20 @@ async function main() {
   if (openrouterProvider === "") throw new Error("ASTARION_OPENROUTER_PROVIDER no puede estar vacía");
   const hostedLog = hosted ? values.log ?? newHostLog() : undefined;
   const dataDir = hosted ? values["data-dir"] ?? `${hostedLog}.games` : undefined;
-  const spend = dataDir ? openHostBudget(dataDir, values["cap-usd"] === undefined ? undefined : Number(values["cap-usd"])) : undefined;
-  if (spend) process.once("exit", spend.close);
-  const cap = (role: "brain" | "narrator") => spend && { budget: spend.budget, role };
+  const capUsd = values["cap-usd"] === undefined ? undefined : Number(values["cap-usd"]);
+  const capped = dataDir !== undefined && (capUsd !== undefined || hasHostBudget(dataDir));
   const brain = configuredModel(provider, brainSettings.name ?? (customBrain ? undefined : defaultBrain.name),
     brainSettings.effort ?? (customBrain ? undefined : defaultBrain.effort),
-    provider === "openrouter" ? openrouterProvider : undefined, cap("brain"));
+    provider === "openrouter" ? openrouterProvider : undefined, capped);
   const narrator = narratorName
     ? configuredModel(narratorProvider!, narratorName, narratorEffort,
-      narratorProvider === "openrouter" ? openrouterProvider : undefined, cap("narrator"))
-    : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort, undefined, cap("narrator"));
-  const { model } = brain;
-  model.narrator = { generate: narrator.model.generate.bind(narrator.model) };
+      narratorProvider === "openrouter" ? openrouterProvider : undefined, capped)
+    : customBrain ? brain : configuredModel(defaultNarrator.provider, defaultNarrator.name, defaultNarrator.effort, undefined, capped);
+  const spend = capped ? openHostBudget(dataDir, capUsd) : undefined;
+  if (spend) process.once("exit", spend.close);
+  const model = brain.create(spend?.budget.intercept("brain", brain.name));
+  const narration = narrator === brain ? model : narrator.create(spend?.budget.intercept("narrator", narrator.name));
+  model.narrator = { generate: narration.generate.bind(narration) };
   const langfuseEnv = host ? hostLangfuseEnv() : process.env;
   model.observability = configureLangfuse(langfuseEnv);
   if (hosted) {

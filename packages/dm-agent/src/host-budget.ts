@@ -5,9 +5,15 @@ import { EvalBudget } from "./request-budget.js";
 
 export const spendCapNotice = "Se alcanzó el límite de gasto del director. La mesa está en pausa.";
 
+const spendFile = ".model-spend.sqlite";
+
+export function hasHostBudget(dataDir: string) {
+  return existsSync(join(dataDir, spendFile));
+}
+
 export function openHostBudget(dataDir: string, capUsd?: number) {
-  const path = join(dataDir, ".model-spend.sqlite");
-  if (capUsd === undefined && !existsSync(path)) return;
+  const path = join(dataDir, spendFile);
+  if (capUsd === undefined && !hasHostBudget(dataDir)) return;
   if (capUsd !== undefined && (!Number.isFinite(capUsd) || capUsd <= 0)) throw new Error("--cap-usd debe ser positivo.");
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   closeSync(openSync(path, "a", 0o600));

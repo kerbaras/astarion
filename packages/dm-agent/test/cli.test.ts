@@ -274,6 +274,25 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
   }
 });
 
+test("host validates both capped models before creating a spend ledger", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-invalid-budget-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { HOME: dir, USERPROFILE: dir, OPENAI_API_KEY: "test", GEMINI_API_KEY: "test" };
+  for (const [args, error] of [
+    [["--provider", "gemini"], /requiere modelos oficiales de OpenAI/],
+    [["--narrator-provider", "gemini", "--narrator-model", "gemini-test"], /requiere modelos oficiales de OpenAI/],
+    [["--model", "unpriced-model"], /No standard rate for unpriced-model/],
+  ] as const) {
+    const dataDir = join(dir, "games");
+    const result = spawnSync(process.execPath, [
+      cli, "host", "--log", join(dir, "audit.jsonl"), "--data-dir", dataDir, "--cap-usd", "100", ...args,
+    ], { env, encoding: "utf8", timeout: 5_000 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, error);
+    assert.ok(!existsSync(dataDir));
+  }
+});
+
 test("serve rejects a relative or invalid external kit before creating game data", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-invalid-kit-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
