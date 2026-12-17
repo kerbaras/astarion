@@ -4865,6 +4865,20 @@ test("a travel purpose phrased as a question does not block departure", (t) => {
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
 });
 
+test("an unconditional companion cannot bypass one of two required stakes changes", (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" },
+    { id: "unlock", kind: "check", actor: "bea", span: "Fuerzo el mecanismo", checkId: "forzar" },
+    { id: "walk", kind: "travel", actor: "bea", span: "Con el farol encendido y el mecanismo libre, cruzamos.",
+      routeId: "walk", departureCondition: "Con el farol encendido y el mecanismo libre", dependsOn: ["light", "unlock"] },
+    { id: "follow", kind: "travel", actor: "cai", span: "Vamos a la Sala de cadenas.", routeId: "walk" },
+  ]);
+  assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "follow")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
 test("a renewed request completes an authored narrative handoff without repeating it on crossing", async (t) => {
   const campaign = kit();
   const npc = campaign.kit.npcs.find(({ id }) => id === "herbalist")!;
@@ -5000,6 +5014,44 @@ test("a delivered handoff does not start a departure round while a stay veto rem
   }
   assert.equal(table.state().sceneId, "yard");
   assert.equal(table.state().turn, 4);
+});
+
+test("a hosted letter handoff cannot carry travel past a failed stakes prerequisite", async (t) => {
+  const campaign = checkKit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const check = "Fuerzo el farol.";
+  const departure = "Con la carta en mano y el farol encendido, vamos a la Sala de cadenas.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
+      id: seat, actor: seat, span: text,
+      ...(text === check ? { kind: "check", checkId: "forzar" }
+        : text === departure ? { kind: "travel", routeId: "walk", departureCondition: "Con la carta en mano y el farol encendido", dependsOn: ["hero_3"] }
+        : { kind: "talk", npcId: "herbalist", dialogueKind: "known", answerId: "constancia" }),
+    })).sort((a, b) => Number(a.kind === "travel") - Number(b.kind === "travel")),
+  }), 3, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  const cai = table.join("Caio");
+  table.submit(ana, departure, "departure");
+  table.submit(bea, "¿Puede bajar con la carta?", "promise");
+  table.submit(cai, check, "check");
+  await table.until(({ turn }) => turn === 2);
+  table.ready(ana, "pass-ana");
+  table.submit(bea, "¿Podés bajar ahora y darnos la carta?", "handoff");
+  table.ready(cai, "pass-cai");
+  await table.until(({ turn, phase }) => turn >= 3 && phase === "waiting");
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+    assert.equal(canon.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "unlit");
+  } finally {
+    canon.close();
+  }
+  assert.equal(table.state().sceneId, "yard");
 });
 
 test("a handoff travel question without an opening question mark is not a declaration", (t) => {

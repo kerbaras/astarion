@@ -1597,7 +1597,7 @@ export class MultiplayerGame {
       if (!plan || previous.plannerFallback) continue;
       if (plan.intents.some(({ kind }) => kind === "stay")
         || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) break;
-      let departures = completedHandoffDepartures(state, events, this.id, plan);
+      let departures = completedHandoffDepartures(state, events, this.id, plan, previous.planResults ?? []);
       if (automatic && departures.length) {
         const { heldDepartures, stayVetoes } = this.#departureContext(state);
         departures = departures.filter(({ routeId }) => !heldDepartures.some((held) => held.routeId === routeId && held.vetoIds?.length)
