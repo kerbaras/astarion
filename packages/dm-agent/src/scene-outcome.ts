@@ -870,6 +870,13 @@ export function buildSceneOutcome(params: {
     }
   }
   const sameScene = sceneVisit <= execution.plan.sequence;
+  const firstCrossing = !sameScene && execution.plan.intents.some(({ kind, checkId }) => kind === "scene_question" && checkId)
+    ? events.find((event) => event.seq > execution.plan.sequence && event.sessionId === sessionId
+      && (event.type === "scene_entered" || event.type === "scene_traveled"))
+    : undefined;
+  const checkState = firstCrossing ? stateAt(state, events, firstCrossing.seq - 1) : state;
+  const checkScene = firstCrossing ? projectScene(checkState, sessionId) : scene;
+  const checkKnowledge = firstCrossing ? tableKnowledge(checkState, sessionId) : knowledge;
   const destinations = scene && openDestinations(state, sessionId, scene);
   const mootFeatures = new Set([...scene?.features.values() ?? []]
     .filter(({ passageTo }) => passageTo && destinations?.has(passageTo)).map(({ id }) => id));
@@ -944,8 +951,8 @@ export function buildSceneOutcome(params: {
         if (fact) beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
         continue;
       }
-      const check = intent.checkId && sameScene && scene
-        ? state.sceneWorld?.scenes.get(scene.id)?.definition.checks?.find(({ id }) => id === intent.checkId)
+      const check = intent.checkId && checkScene
+        ? checkState.sceneWorld?.scenes.get(checkScene.id)?.definition.checks?.find(({ id }) => id === intent.checkId)
         : undefined;
       if (intent.findingRef || intent.findingFromIntentId || check) findings ??= committedFindings(state, events, sessionId, state.seq);
       const source = intent.findingFromIntentId && execution.results.find(({ intentId, status }) =>
@@ -958,16 +965,17 @@ export function buildSceneOutcome(params: {
         beats.push({ ref, kind: "event", fact: "", numbers: [], finding });
         continue;
       }
-      const observed = check && findings?.filter(({ sceneId, checkId }) => sceneId === scene?.id && checkId === check.id).at(-1);
+      const observed = check && findings?.filter(({ sceneId, checkId, seq }) =>
+        sceneId === checkScene?.id && checkId === check.id && seq <= checkState.seq).at(-1);
       const observation = observed && bySeq.get(observed.seq);
       const reader = observation?.type === "rule_resolved"
         ? (observation.payload.outcome as StakesCheckOutcome).actorId : undefined;
-      const availableCheck = check && !stakesCheckBlocker(state, { sessionId, actor: result.actor }, result.actor, check.id)
-        && !knowledge.hiddenTerms.some((term) => mentionsTableTerm(check.reason, term));
+      const availableCheck = check && !stakesCheckBlocker(checkState, { sessionId, actor: result.actor }, result.actor, check.id)
+        && !checkKnowledge.hiddenTerms.some((term) => mentionsTableTerm(check.reason, term));
       const direct = reader && publicFinding(observed?.fact, knowledge)
         ? `${nameOf(result.actor)}, ${reader === result.actor ? "ya hiciste la prueba" : `${nameOf(reader)} ya hizo la prueba`}; no hace falta repetirla`
         : availableCheck
-          ? `${nameOf(result.actor)} puede intentarlo con una prueba de ${check.skill ? SKILL_LABELS[check.skill] : check.stat}`
+          ? `${nameOf(result.actor)} ${firstCrossing ? "podía intentarlo antes de salir, con" : "puede intentarlo con"} una prueba de ${check.skill ? SKILL_LABELS[check.skill] : check.stat}`
           : sceneQuestionAnswer(state, sessionId, question, knowledge, intent.targetId, crossedFrom);
       const undisclosed = [...knowledge.withheldNames, ...knowledge.hiddenTerms].some((term) => mentionsTableTerm(question, term));
       const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta${undisclosed ? "" : `: ${question}`}`;

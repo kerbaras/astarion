@@ -3632,6 +3632,21 @@ test("the table can ask about reading the failing rune without touching it, and 
   assert.ok(renderSceneOutcome(followUp.outcome).includes(finding));
 });
 
+test("a check eligibility question is answered for the scene the party leaves that turn", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies[0];
+  dry.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, dry);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "ask", kind: "scene_question", actor: "bea", span: "¿Puedo intentarlo con saber arcano?", checkId: "leer_sello" },
+    ...["ana", "bea", "cai"].map((actor): TurnPlanIntent => ({
+      id: actor, kind: "travel", actor, span: "Voy a la Bóveda", routeId: "retroceder_boveda",
+    })),
+  ]);
+  assert.equal(outcome.scene?.name, "Bóveda de Raíces");
+  assert.match(renderSceneOutcome(outcome), /Bea podía intentarlo antes de salir, con una prueba de saber arcano/iu);
+});
+
 test("a public answer and same-turn rune reading disclose the finding once and answer the other reader directly", (t) => {
   const campaign = loadDemoKitCampaign();
   const dry = campaign.kit.topologies[0];
