@@ -300,6 +300,7 @@ Reglas estrictas:
   - Llamar al aire o a una presencia desconocida («¿Hay alguien ahí?»): nunca preguntes «¿a quién llamás?» ni inventes un PNJ ausente; usá talk con el PNJ presente que corresponda o move_local hacia el feature mencionado.
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
   - Si varios héroes ayudan en la misma prueba, agregá un intent help para cada uno y una sola prueba para quien la lidera; la Ventaja no se acumula.
+  - outOfReachFor indica quién está lejos al empezar el turno, no quién puede tirar después de moverse. Si el héroe declara acercarse y hacer la prueba, ordená move_local hacia el feature antes del check. Si declara la prueba sin acercarse, conservá el check para que el motor explique el alcance; no inventes el movimiento.
 - Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - combat.movementSpent indica que currentActor ya usó el movimiento de su turno de iniciativa. Si insiste en moverse, registrá lo que pidió para que el motor le explique el límite; no inventes una acción ni descartes otra acción independiente que sí declaró.
 - Interacción directa con Features: usá kind:"interact" con featureId y transitionId para la transición sin prueba, o kind:"stunt" con stuntSource si la maniobra usa la transición canónica. Asigná la transición al héroe que declara hacer la maniobra concreta. Pedirle a otro héroe que la haga ("Ivo, invertí el pulso"), apoyarlo o compartir su objetivo no es hacer la maniobra. Si un héroe sujeta, ilumina o cubre mientras otro hace el cambio, no le asignes al primero la transición del segundo, ni como stunt. Usá Ayuda solo para una prueba que la admita. Si no queda claro quién hace el cambio, preguntá en vez de decidirlo por el orden de las declaraciones.
@@ -484,19 +485,28 @@ export function buildPlanContext(
           return { id, from, to, action, ...(gate && { requiresCheck: gate.id }) };
         }),
     })),
-    checks: checks.map((check) => ({
-      id: check.id,
-      target: check.target,
-      stat: check.stat,
-      skill: check.skill ?? null,
-      dc: check.dc,
-      reason: check.reason,
-      help: check.help ?? null,
-      unavailableFor: party.flatMap(({ id }) => {
+    checks: checks.map((check) => {
+      const outOfReachFor: string[] = [];
+      const unavailableFor = party.flatMap(({ id }) => {
         const reason = stakesCheckBlocker(state, { sessionId, actor: id }, id, check.id);
+        if (reason === "Feature is out of range") {
+          outOfReachFor.push(id);
+          return [];
+        }
         return reason ? [{ heroId: id, reason }] : [];
-      }),
-    })),
+      });
+      return {
+        id: check.id,
+        target: check.target,
+        stat: check.stat,
+        skill: check.skill ?? null,
+        dc: check.dc,
+        reason: check.reason,
+        help: check.help ?? null,
+        unavailableFor,
+        ...(check.requiresReach && { outOfReachFor }),
+      };
+    }),
     npcs: [...scene.npcs.values()].map((npc) => {
       const askClues = [...world.clues.values()].flatMap(({ definition }) => {
         const local = definition.discoveries.filter((discovery) =>
@@ -741,6 +751,7 @@ function clarificationIntentProblem(
       if (!check) return `La opción «${label}» usa una prueba que no existe en esta escena.`;
       const blocker = check.unavailableFor.find(({ heroId }) => heroId === intent.actor);
       if (blocker) return `La opción «${label}» no está disponible para ${hero.name} (${blocker.reason}).`;
+      if (check.outOfReachFor?.includes(intent.actor)) return `La opción «${label}» queda fuera del alcance de ${hero.name}.`;
       return undefined;
     }
     case "check_condition":

@@ -774,6 +774,31 @@ test("two helpers both participate in one authored check and both appear in the 
   assert.match(lines[0].text, /2d20.*ayuda de Bea y Cora/);
 });
 
+test("the planner can retain an authored check after an approach declared in the same turn", async (t) => {
+  const kit = sluiceKit();
+  const yard = kit.kit.topologies[0].scenes[0];
+  yard.features[0].zone = "cuerpo_a_cuerpo";
+  yard.checks![0].requiresReach = true;
+  const { store, ctx } = setupStore(t, 12, kit);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const inputs = [{ seat: "ana", text: "Me acerco a la puerta y la fuerzo." }];
+  const check = buildPlanContext(state, events, ctx.sessionId, inputs).scene?.checks[0];
+  assert.deepEqual(check?.unavailableFor, []);
+  assert.deepEqual(check?.outOfReachFor, ["ana", "bea"]);
+  const intents: TurnPlanIntent[] = [
+    { id: "move", actor: "ana", kind: "move_local", targetId: "door", span: "Me acerco a la puerta" },
+    { id: "force", actor: "ana", kind: "check", checkId: "force_door", dependsOn: ["move"], span: "la fuerzo" },
+  ];
+  const plan = await planTurn({
+    async generate() {
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events, inputs });
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "awaiting_roll"]);
+});
+
 test("executor enforces movement + primary action budget, read-only queries, and typed rejections", (t) => {
   const { store, ctx } = setupStore(t);
   const beforeSeq = store.read().at(-1)!.seq;
