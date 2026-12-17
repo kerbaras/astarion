@@ -6,9 +6,9 @@ const score = z.union([z.literal(0), z.literal(1), z.literal(2)]);
 const rubric = z.strictObject({ stubs: score, rollCall: score, repetition: score, localVoice: score, failForward: score, grounding: score,
   droppedAction: score, flat: score });
 type Scores = z.infer<typeof rubric>;
-const reasonsSchema = z.partialRecord(rubric.keyof(), z.string().trim().min(1).max(180));
-const reviewSchema = z.strictObject({ scores: rubric, reasons: reasonsSchema });
-type Reasons = z.infer<typeof reasonsSchema>;
+const reasonSchema = z.string().trim().min(1).max(180);
+const reviewSchema = z.strictObject({ scores: rubric, reasons: z.unknown().optional() });
+type Reasons = Partial<Record<keyof Scores, string>>;
 export type ProseReview = { attempt: number; scores?: Scores; reasons?: Reasons;
   hard?: Reasons; soft?: Reasons; unavailable?: true; accepted: boolean };
 export const combatPlaceholder = /\bla criatura que embiste la puerta\b/giu;
@@ -67,16 +67,15 @@ export async function reviewProse(model: NonNullable<DmModel["proseGate"]>, draf
     }], []));
     const { scores, reasons } = reviewSchema.parse(proseJson(reply.text));
     const failures = rubric.keyof().options.filter((key) => scores[key] === 0);
-    if (Object.keys(reasons).length !== failures.length || failures.some((key) => !reasons[key])) {
-      throw new Error("reason coverage");
-    }
     const hard: Reasons = { ...fixed };
     const soft: Reasons = {};
     for (const key of failures) {
       if (fixed[key]) continue;
-      const reason = reasons[key]!;
+      const reason = reasons && typeof reasons === "object" && key in reasons
+        ? reasonSchema.safeParse((reasons as Record<string, unknown>)[key]).data : undefined;
       const findings = key === "stubs" || key === "grounding" || key === "droppedAction" ? hard : soft;
-      findings[key] = publicText(reason) ? reason : "Revisá este criterio sin introducir información no revelada.";
+      findings[key] = !reason ? "El criterio no pasó la revisión." : publicText(reason) ? reason
+        : "Revisá este criterio sin introducir información no revelada.";
     }
     if (placeholder) scores.flat = 0;
     if (engineWording) scores.stubs = 0;

@@ -15,7 +15,7 @@ import { d20Canon } from "../src/d20.js";
 import { committedFindings, publicFinding } from "../src/findings.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
 import { ProviderRejection } from "../src/providers.js";
-import { readGroupSpeech } from "../src/prose-gate.js";
+import { readGroupSpeech, reviewProse } from "../src/prose-gate.js";
 import { buildNarrationContext } from "../src/narration-context.js";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
@@ -24,6 +24,18 @@ import { loadDemoKitCampaign } from "../src/text-session.js";
 import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+
+for (const reasons of [undefined, {}, { grounding: "Un resultado inventado.", extra: "Comentario extra." }]) {
+  test(`a hard score blocks with incomplete or extra reasons: ${JSON.stringify(reasons)}`, async () => {
+    const review = await reviewProse({ async generate() {
+      return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
+        failForward: 2, grounding: 0, droppedAction: 2, flat: 2 }, reasons }) };
+    } }, "Se rindió.", { facts: {}, sealedReplies: [], committedAttacks: [] }, 1, () => true);
+    assert.equal(review.accepted, false);
+    assert.ok(review.hard?.grounding);
+    assert.equal(review.soft, undefined);
+  });
+}
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import { buildPlanContext, planTurn, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
