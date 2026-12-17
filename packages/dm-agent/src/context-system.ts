@@ -8,6 +8,15 @@ import type { PlanContext, TurnPlan } from "./turn-plan.js";
 
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
 export type { NarrationContext, NarrationTranscript, SceneCompaction };
+export { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
+export type {
+  CueSheet,
+  FrustrationLevel,
+  GatedCue,
+  GmBrief,
+  NarratorBrief,
+  StorytellerState,
+} from "./gm-storyteller-context.js";
 
 export type TableKnowledge = ReturnType<typeof tableKnowledge>;
 
