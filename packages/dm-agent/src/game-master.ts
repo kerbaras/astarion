@@ -136,6 +136,9 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
     .addEdge("voice", END)
     .compile();
 
+  const snapshot = (story: unknown): SavedGameMaster =>
+    ({ gameMaster: 1, ...(story !== undefined && { storyteller: story }), ...(cue && { cue }) });
+
   return {
     id: "game-master",
 
@@ -159,12 +162,12 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
       return { freeCues, ...(story?.storytellerDirection && { storytellerDirection: story.storytellerDirection }) };
     },
 
-    onTurnEnd: (request) => storyteller.onTurnEnd?.(request),
+    onTurnEnd: (request) => storyteller.onTurnEnd?.({
+      ...request,
+      ...(request.saveState && { saveState: (story: unknown) => request.saveState!(snapshot(story)) }),
+    }),
 
-    exportState(): SavedGameMaster {
-      const story = storyteller.exportState?.();
-      return { gameMaster: 1, ...(story !== undefined && { storyteller: story }), ...(cue && { cue }) };
-    },
+    exportState: () => snapshot(storyteller.exportState?.()),
 
     close: () => storyteller.close?.(),
   };

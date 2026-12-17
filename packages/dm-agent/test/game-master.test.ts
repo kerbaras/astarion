@@ -110,6 +110,30 @@ test("chime-ins hear the Game Master's public ambience first, and the cue surviv
   assert.deepEqual(restored.exportState?.(), saved);
 });
 
+test("a Storyteller refresh saves the whole Game Master state, narrator cue included", async (t) => {
+  const { state, events, knowledge } = setup(t);
+  const model: DmModel = { async generate() { return { text: JSON.stringify({
+    gmBrief: { activeGoals: ["Cruzar el puente"], openThreads: [], worldMotion: [], nextFocus: "", frustration: "none" },
+    narratorBrief: { storyBeat: "", callbacks: [], avoidRepeating: [], pacingNote: "" },
+    cueSheet: { freeCues: [], gatedCues: [] },
+  }) }; } };
+  const system = createGameMasterContextSystem({ sessionId, model });
+  system.onPlan?.(plan(4, { focus: "Ana cruza el puente." }));
+  const transcript: ContextTranscript = {
+    enteredAt: 1, narration: [{ cursor: 1, seq: 1, text: "El puente cruje." }],
+    players: [{ afterNarration: 1, afterRoll: 1, playerId: "ana", text: "Cruzo." }], rolls: [], names: new Map([["ana", "Ana"]]),
+  };
+  const saves: unknown[] = [];
+  await system.onTurnEnd?.({ sessionId, model, state, events, transcript, knowledge, saveState: (next) => saves.push(next) });
+
+  assert.equal(saves.length, 1);
+  assert.deepEqual(saves[0], system.exportState?.());
+  const resumed = createGameMasterContextSystem({ sessionId, model: idle, savedState: saves[0] });
+  const { cue, storyteller } = resumed.exportState?.() as { cue: unknown; storyteller: StorytellerState };
+  assert.deepEqual(cue, { turn: 4, cue: { focus: "Ana cruza el puente." } });
+  assert.deepEqual(storyteller.gmBrief.activeGoals, ["Cruzar el puente"]);
+});
+
 test("games saved by the single Brain or the Storyteller arm resume under the Game Master", (t) => {
   const { state } = setup(t);
   const compaction = { attemptedThrough: 3, summary: { through: 3, text: "Ana llegó a la plaza." } };
