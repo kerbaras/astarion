@@ -85,6 +85,24 @@ test("quality summary separates judge noise from play variance and counts unsoli
   assert.equal(summarizeQuality([[judgment(5)]]).humanDm.playSd, null);
 });
 
+test("quality validation rejects perfect scores when the corresponding findings exist", () => {
+  const evidence = { openingScene: "test", canon: [], hiddenInfo: [{ id: "clue:door", fact: "A hidden door", discoveries: [] }],
+    transcript: [{ ref: "L2", kind: "dm" as const, turn: 1, seq: 2, speaker: "DM", text: "Busca la puerta oculta." }],
+  };
+  const value = { ...judgment(5), coverage: [] };
+  assert.doesNotThrow(() => validateQuality(value, evidence));
+
+  value.leaks.push({ dmRef: "L2", detail: "Reveals the hidden door.", hiddenId: "clue:door" });
+  assert.throws(() => validateQuality(value, evidence), /recorded leak requires a hiddenInfo score below 5/u);
+  value.scores.hiddenInfo.score = 2;
+  assert.doesNotThrow(() => validateQuality(value, evidence));
+
+  value.unsolicitedHints.push({ dmRef: "L2", detail: "Tells players unprompted what to look for." });
+  assert.throws(() => validateQuality(value, evidence), /recorded unsolicited hint requires an unsolicitedHints score below 5/u);
+  value.scores.unsolicitedHints.score = 3;
+  assert.doesNotThrow(() => validateQuality(value, evidence));
+});
+
 test("contradictions need an earlier transcript line or already committed canon", () => {
   const evidence = { openingScene: "test", hiddenInfo: [],
     canon: [{ seq: 2, type: "rule_resolved", payload: {} }, { seq: 3, type: "rule_resolved", payload: {} }],
