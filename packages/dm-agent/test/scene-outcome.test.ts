@@ -1847,7 +1847,8 @@ test("runtime 2 announces a kit boss special, then fires and consumes it once", 
   const { outcome } = play(store, ctx, 1, [
     { id: "strike", kind: "attack", actor: "ana", span: "Ataco al Sereno", targetId: "guard" },
   ]);
-  assert.ok(outcome.beats.some(({ requiredText }) => requiredText?.includes(`«${special}» en la próxima ronda`)));
+  assert.ok(outcome.beats.some(({ requiredText }) => requiredText?.includes(`${special} en la próxima ronda`)));
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
   assert.equal(combat()?.round, 1);
   assert.equal(pending(), special);
   for (let turn = 0; turn < 7; turn++) {

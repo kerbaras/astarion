@@ -865,7 +865,7 @@ function tell(
       for (const { id, monster } of initiative.data?.combatants ?? []) {
         if (!monster?.isBoss || !monster.telegraphedSpecial) continue;
         const special = tableKnowledge(state, sessionId).authoredText(monster.telegraphedSpecial);
-        const fact = `${names(state, sessionId)(id)} se prepara para usar «${special}» en la próxima ronda`;
+        const fact = `${names(state, sessionId)(id)} se prepara para usar ${special} en la próxima ronda`;
         beats.push(eventBeat(fact, { requiredText: fact }));
       }
     }
