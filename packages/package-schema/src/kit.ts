@@ -28,6 +28,7 @@ const checkEdges = z.array(checkEdge).min(1);
 const stakesCheck = z.strictObject({
   ...identified,
   target: z.discriminatedUnion("type", [featureTarget, clueTarget, npcTarget, clockTarget]),
+  requiresReach: z.literal(true).optional(),
   stat: z.enum(D20_STATS), skill: z.enum(D20_SKILLS).optional(), dc: z.int().min(1).max(40), reason: text,
   help: text.optional(),
   success: checkEdges, failure: checkEdges, natural20: checkEdges, natural1: checkEdges,

@@ -751,7 +751,7 @@ function contentWords(value: string): string[] {
 
 function matchSceneFeature(
   scene: {
-    features: ReadonlyMap<string, { id: string; name: string; state: string; transitions?: readonly { id: string; from: string; to: string; action: string }[] }>;
+    features: ReadonlyMap<string, { id: string; name: string; state: string; approach?: string; transitions?: readonly { id: string; from: string; to: string; action: string }[] }>;
   } | undefined,
   asked: ReadonlySet<string>,
 ) {
@@ -799,15 +799,21 @@ function sceneQuestionAnswer(state: Projection, sessionId: string, question: str
   const checks = scene.definition.checks ?? [];
   const next = outgoing.flatMap((edge) => {
     const check = checks.find((entry) => isCheckSuccessTransition(entry, matched.id, edge.id));
-    if (check && scene === currentScene && !presentHeroes(state, sessionId).some((actor) =>
-      !stakesCheckBlocker(state, { sessionId, actor }, actor, check.id))) return [];
-    const action = check?.reason ?? edge.action;
-    return knowledge.hiddenTerms.some((term) => mentionsTableTerm(action, term)) ? [] : [action];
+    const action = check && scene === currentScene
+      ? featureCheckGuidance(state, sessionId, check, matched.approach)
+      : check?.reason ?? edge.action;
+    return !action || knowledge.hiddenTerms.some((term) => mentionsTableTerm(action, term)) ? [] : [action];
   });
   if (!next.length) return `${matched.name} está ${stateLabel}`;
   return next.length === 1
     ? `${matched.name} está ${stateLabel}; para avanzar hace falta: ${next[0]}`
     : `${matched.name} está ${stateLabel}; para avanzar se puede: ${next.slice(0, -1).join(", ")} o ${next.at(-1)}`;
+}
+
+function featureCheckGuidance(state: Projection, sessionId: string, check: { id: string; reason: string }, approach?: string) {
+  const blockers = presentHeroes(state, sessionId).map((actor) => stakesCheckBlocker(state, { sessionId, actor }, actor, check.id));
+  if (blockers.includes(undefined)) return check.reason;
+  if (blockers.includes("Feature is out of range")) return `${check.reason} (primero hay que ${approach ?? "acercarse"})`;
 }
 
 function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanIntent, code: IntentRejection["code"]) {
@@ -831,9 +837,8 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
     from === feature.state && reachable.has(to));
   const next = options.flatMap((edge) => {
     const check = checks.find((entry) => isCheckSuccessTransition(entry, feature.id, edge.id));
-    if (check && !presentHeroes(state, sessionId).some((actor) =>
-      !stakesCheckBlocker(state, { sessionId, actor }, actor, check.id))) return [];
-    return [check?.reason ?? edge.action];
+    const action = check ? featureCheckGuidance(state, sessionId, check, feature.approach) : edge.action;
+    return action ? [action] : [];
   });
   return next.length
     ? feature.state === requested.from && code !== "gate_closed"

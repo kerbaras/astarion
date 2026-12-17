@@ -305,16 +305,26 @@ function clearReachAssists(local: ActionState, actorId: string) {
   }
 }
 
-export function authorizeFeatureStunt(
-  state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId = "cuerpo_a_cuerpo",
-) {
-  const actor = ready(state, sessionId, actorId, "action");
+export function requireFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId) {
+  const actor = combatant(state, sessionId, actorId);
   const local = localActions(state, sessionId);
   const assist = local.reachAssists.get(actorId);
   const helper = assist?.featureId === featureId && combatant(state, sessionId, assist.helperId);
   if (actor.sheet.zone !== featureZone && (!helper || helper.actorKind !== "character" || helper.sheet.hp <= 0
     || helper.sheet.caido || isActorIncapacitated(helper))) throw new Error("Feature is out of range");
-  if (assist?.featureId === featureId) local.reachAssists.delete(actorId);
+}
+
+export function consumeFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string) {
+  const assists = state.sceneWorld?.actions.get(sessionId)?.reachAssists;
+  if (assists?.get(actorId)?.featureId === featureId) assists.delete(actorId);
+}
+
+export function authorizeFeatureStunt(
+  state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId = "cuerpo_a_cuerpo",
+) {
+  ready(state, sessionId, actorId, "action");
+  requireFeatureReach(state, sessionId, actorId, featureId, featureZone);
+  consumeFeatureReach(state, sessionId, actorId, featureId);
   if (state.sessions.get(sessionId)?.combat) spendAction(localActions(state, sessionId), actorId);
 }
 

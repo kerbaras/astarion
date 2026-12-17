@@ -3688,6 +3688,7 @@ test("scene_question disambiguates head nouns and gives only visible maneuvers, 
   assert.match(gateText, /Reja de la Bóveda está cerrada/u);
   assert.doesNotMatch(gateText, /Baldosa del Umbral/u);
   assert.match(gateText, /para avanzar hace falta: Forzar la reja/u);
+  assert.match(gateText, /primero hay que acercarse al umbral de piedra/u);
   assert.doesNotMatch(gateText, /cerrojo|baldosa/iu);
 
   const trailQuestion = play(vault.store, vault.ctx, 2, [

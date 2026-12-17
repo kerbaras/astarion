@@ -222,6 +222,7 @@
               {
                 "id": "forzar_reja_boveda",
                 "target": { "type": "feature", "featureId": "reja_boveda" },
+                "requiresReach": true,
                 "stat": "FUE",
                 "skill": "atletismo",
                 "dc": 14,

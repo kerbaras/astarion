@@ -1725,6 +1725,14 @@ function adjudicateIntent(
     if (error instanceof FleeCarryOutOfRangeError) {
       return { result: reject(intent, "out_of_range", message, state, sessionId, message) };
     }
+    if (intent.kind === "check" && message === "Feature is out of range" && scene) {
+      const check = state.sceneWorld?.scenes.get(scene.id)?.definition.checks?.find(({ id }) => id === intent.checkId);
+      const feature = check?.target.type === "feature" ? scene.features.get(check.target.featureId) : undefined;
+      const hero = sheets.get(intent.actor);
+      const obstacle = hero && feature?.zone !== undefined && !hiddenFeature(feature)
+        ? featureReachLine(scene, hero, feature) : undefined;
+      return { result: reject(intent, "out_of_range", message, state, sessionId, obstacle) };
+    }
     return {
       result: reject(intent, classifyError(message), message, state, sessionId),
     };

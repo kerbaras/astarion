@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { idSchema } from "@astarion/package-schema";
 import type { StakesCheckDefinition } from "@astarion/package-schema";
 import { z } from "zod";
+import { consumeFeatureReach, requireFeatureReach } from "./action-legality.js";
 import { pinnedCheckOptions } from "./check-options.js";
 import type { Command, EventContext, EventV2, RuleRequest, SceneEvent } from "./events.js";
 import { earnsInspiration, grantInspiration } from "./inspiration.js";
@@ -246,6 +247,10 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   }
   const character = standingHero(state, playerId);
   if (!character) throw new Error(`Hero ${playerId} cannot attempt this check`);
+  if (definition.requiresReach && definition.target.type === "feature") {
+    const { featureId } = definition.target;
+    requireFeatureReach(state, scope.sessionId, playerId, featureId, scene.features.get(featureId)!.zone!);
+  }
   const helpers = sequences.map((seq) => {
     const help = world.checkHelp.get(seq);
     if (!help || help.sessionId !== scope.sessionId || help.visitSeq !== visitSeq
@@ -305,6 +310,10 @@ export function applyStakesOutcome(state: Projection, event: Extract<EventV2, { 
   const { participants, effects, inspirationGranted } = event.payload.outcome as StakesCheckOutcome;
   if (inspirationGranted) grantInspiration(state, binding.playerId);
   const { seq, sessionId, actor } = event;
+  const definition = sceneCheck(state, sessionId, binding.checkId).definition;
+  if (definition.requiresReach && definition.target.type === "feature") {
+    consumeFeatureReach(state, sessionId, binding.playerId, definition.target.featureId);
+  }
   applyEffects(state, binding, { seq, sessionId, actor }, participants, effects);
   for (const [id, help] of state.sceneWorld!.checkHelp) {
     if (help.sessionId === sessionId && help.visitSeq === binding.visitSeq && help.payload.checkId === binding.checkId) {
