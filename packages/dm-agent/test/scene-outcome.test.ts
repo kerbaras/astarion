@@ -5014,17 +5014,18 @@ test("hosted travel consent survives a follow-up that obtains the promised hando
   await table.until(({ sceneId }) => sceneId === "inside");
 });
 
-test("a prop transfer on the follow-up fulfills a hosted standing departure", async (t) => {
+async function hostedPropDeparture(t: TestContext, extra: string) {
   const campaign = kit();
   campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
     releases: [{ topologyId: "dique", sceneId: "yard" }] };
   campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
     "La herbolaria les entrega una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
-  const departure = "Con la carta sellada en mano, vamos a la Sala de cadenas.";
+  const condition = `Con la carta sellada en mano${extra}`;
+  const departure = `${condition}, vamos a la Sala de cadenas.`;
   const table = hostedBeats(t, ({ inputs }) => ({
     intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
       id: seat, actor: seat, span: text,
-      ...(text === departure ? { kind: "travel", routeId: "walk", departureCondition: "Con la carta sellada en mano" }
+      ...(text === departure ? { kind: "travel", routeId: "walk", departureCondition: condition }
         : { kind: "handoff", clueId: "latch", fromId: "herbalist", targetId: seat }),
     })),
   }), 2, 30_000, undefined, campaign);
@@ -5040,11 +5041,21 @@ test("a prop transfer on the follow-up fulfills a hosted standing departure", as
   const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
   try {
     assert.ok(canon.read().some(({ type }) => type === "clue_handed_off"));
+    assert.equal(canon.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "unlit");
   } finally {
     canon.close();
   }
-  await table.until(({ sceneId }) => sceneId === "inside");
-});
+  if (extra) {
+    await table.until(({ phase }) => phase === "waiting");
+    assert.equal(table.state().sceneId, "yard");
+  } else {
+    await table.until(({ sceneId }) => sceneId === "inside");
+  }
+}
+
+test("a prop transfer on the follow-up fulfills a hosted standing departure", (t) => hostedPropDeparture(t, ""));
+test("a prop transfer cannot fulfill a compound hosted standing departure", (t) =>
+  hostedPropDeparture(t, " y el farol encendido"));
 
 test("a delivered handoff does not start a departure round while a stay veto remains", async (t) => {
   const campaign = kit();

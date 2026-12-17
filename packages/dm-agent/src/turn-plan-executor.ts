@@ -269,6 +269,13 @@ const crossingHandoff = (crossing: string | undefined) => {
   if (clause && action && item) return { lead: clause[1], gist: clause[2], item, propName: action[2] };
 };
 
+function isItemOnlyCondition(condition: string, { item, propName }: NonNullable<ReturnType<typeof crossingHandoff>>) {
+  return [item, propName].some((name) => ["el", "la", "un", "una"].some((article) => {
+    const receipt = `con ${article} ${name} en mano`;
+    return declarationContains(condition, receipt) && declarationContains(receipt, condition);
+  }));
+}
+
 function handoffEvidence(state: Projection, events: readonly CanonEvent[], sessionId: string, intent: TurnPlanIntent) {
   const route = openTravelRoute(state, sessionId, intent);
   const handoff = crossingHandoff(route?.crossing);
@@ -279,13 +286,16 @@ function handoffEvidence(state: Projection, events: readonly CanonEvent[], sessi
     && event.payload.sceneId === route.from && event.payload.narrativeHandoff?.lead === handoff.lead
     && event.payload.gist === handoff.gist);
   const heroes = new Set(presentHeroes(state, sessionId));
+  const propIds = new Set<string>();
   let deliverySeq = dialogue?.seq ?? 0;
-  for (const { definition, handoffs } of state.sceneWorld?.clues.values() ?? []) {
+  for (const [id, { definition, handoffs }] of state.sceneWorld?.clues ?? []) {
     if (!definition.prop || !declarationContains(definition.prop.name, handoff.propName)) continue;
+    propIds.add(id);
     const transfer = handoffs?.filter((event) => event.sessionId === sessionId).at(-1);
     if (transfer && heroes.has(transfer.toId)) deliverySeq = Math.max(deliverySeq, transfer.seq);
   }
-  return { route, deliverySeq };
+  return { route, deliverySeq, propIds, item: handoff.item, lead: handoff.lead,
+    itemOnly: isItemOnlyCondition(intent.departureCondition, handoff) };
 }
 
 function recordsCompletedAct(event: CanonEvent): boolean {
@@ -308,12 +318,21 @@ function recordsCompletedAct(event: CanonEvent): boolean {
 function departurePrerequisitesMet(intent: TurnPlanIntent, results: ReadonlyMap<string, IntentResult>, sessionId: string,
   events: readonly CanonEvent[], handoff: ReturnType<typeof handoffEvidence>): boolean {
   if (handoff && !handoff.deliverySeq) return false;
-  if (!intent.dependsOn?.length) return Boolean(handoff?.deliverySeq);
-  return intent.dependsOn.every((id) => {
+  if (!intent.dependsOn?.length) return handoff?.itemOnly === true;
+  let otherCompleted = false;
+  const completed = intent.dependsOn.every((id) => {
     const result = results.get(id);
-    return result?.status === "applied" && !result.deferredAttack && events.some((event) => event.sessionId === sessionId
+    if (result?.status !== "applied" || result.deferredAttack) return false;
+    const evidence = events.filter((event) => event.sessionId === sessionId
       && (result.eventSeqs.includes(event.seq) || event.seq === result.repeatOf) && recordsCompletedAct(event));
+    otherCompleted ||= evidence.some((event) => !handoff || !(
+      (event.type === "clue_handed_off" && handoff.propIds.has(event.payload.clueId))
+      || (event.type === "npc_utterance" && (event.payload.narrativeHandoff?.lead === handoff.lead
+        || (event.payload.response?.kind === "known" && declarationContains(event.payload.gist, handoff.item))))
+    ));
+    return evidence.length > 0;
   });
+  return completed && (!handoff || handoff.itemOnly || otherCompleted);
 }
 
 export function completedHandoffDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
@@ -331,6 +350,7 @@ export function completedHandoffDepartures(state: Projection, events: readonly C
     const handoff = handoffEvidence(state, events, sessionId, intent);
     if (!handoff || handoff.deliverySeq <= afterSeq || !departurePrerequisitesMet(intent, resolved, sessionId, events, handoff)) continue;
     chosen.set(actor, { ...intent, id: `handoff-travel_${actor}`, dependsOn: undefined,
+      departureCondition: `con la ${handoff.item} en mano`,
       routeId: handoff.route.id, destinationId: handoff.route.to });
   }
   return [...chosen.values()];
