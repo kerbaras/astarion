@@ -4901,6 +4901,7 @@ for (const earlier of [false, true]) {
     assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
     const text = renderSceneOutcome(outcome);
     assert.match(text, /El grupo cruza el canal/u);
+    assert.match(text, /Mostrásela al guardia/u);
     assert.doesNotMatch(text, /les entrega una carta sellada/u);
   });
 }

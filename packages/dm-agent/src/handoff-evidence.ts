@@ -23,12 +23,12 @@ export function crossingHandoffEvidence(
     && event.payload.gist === handoff.gist);
   const heroes = new Set(presentHeroes(state, sessionId));
   const propIds = new Set<string>();
-  let deliverySeq = dialogue?.seq ?? 0;
+  let transferSeq = 0;
   for (const [id, { definition, handoffs }] of state.sceneWorld?.clues ?? []) {
     if (!definition.prop || !declarationContains(definition.prop.name, handoff.propName)) continue;
     propIds.add(id);
     const transfer = handoffs?.filter((event) => event.sessionId === sessionId).at(-1);
-    if (transfer && heroes.has(transfer.toId)) deliverySeq = Math.max(deliverySeq, transfer.seq);
+    if (transfer && heroes.has(transfer.toId)) transferSeq = Math.max(transferSeq, transfer.seq);
   }
-  return { deliverySeq, propIds };
+  return { deliverySeq: Math.max(dialogue?.seq ?? 0, transferSeq), dialogueSeq: dialogue?.seq, propIds };
 }
