@@ -5208,6 +5208,21 @@ test("an applied scene question is committed departure evidence without a canoni
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
 });
 
+test("an unknown scene question outcome cannot unlock departure to learn the fact", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "ask", kind: "scene_question", actor: "ana", span: "¿Quién nos espera al otro lado?",
+      questionOutcome: { status: "unknown", voice: "narrator", reason: "No se sabe quién los espera." } },
+    { id: "go", kind: "travel", actor: "ana", span: "Cruzo cuando sepa quién nos espera.", routeId: "walk",
+      dependsOn: ["ask"], departureCondition: [{ kind: "act_completed", intentId: "ask" }] },
+  ]);
+  const question = execution.results.find(({ intentId }) => intentId === "ask");
+  assert.equal(question?.status, "applied");
+  assert.deepEqual(question.eventSeqs, []);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
 test("a later eventless answer wakes the pending crossing only for its own question", (t) => {
   const { store, ctx } = setup(t);
   const ask: TurnPlanIntent = { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué se ve al otro lado?" };

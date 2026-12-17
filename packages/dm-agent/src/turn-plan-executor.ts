@@ -372,7 +372,8 @@ function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readon
       const event = seq === undefined ? undefined : canon.get(seq);
       return event && recordsCompletedAct(event, false) ? [event] : [];
     });
-    const questionTurns = action.kind === "scene_question" && result.questionSequence !== undefined ? [plan.turn] : [];
+    const questionTurns = action.kind === "scene_question" && result.questionSequence !== undefined
+      && action.questionOutcome?.status !== "unknown" ? [plan.turn] : [];
     return { events, questionTurns };
   };
   const linked = (id: string, index: number): LinkedEvidence => {
