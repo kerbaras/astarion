@@ -538,7 +538,8 @@ test("a soft prose finding is logged and publishes the first draft without repai
     beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
   };
   const narrator = narratorReturning({ ambience: null, segments: [{ kind: "narration", text: "Llueve." }], callback: null, invitation: null });
-  const result = await narrateSceneOutcome({ ...narrator.model, proseGate: { async generate() {
+  const result = await narrateSceneOutcome({ ...narrator.model,
+    captureRejectedDraft: () => assert.fail("soft findings must not capture a rejected draft"), proseGate: { async generate() {
     return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 0, localVoice: 2,
       failForward: 2, grounding: 2, droppedAction: 2, flat: 0 }, reasons: {
       repetition: "La imagen vuelve a aparecer.", flat: "La frase es demasiado llana.",
@@ -558,7 +559,8 @@ test("a hard prose finding spends the one repair, then rejects the draft", async
   const narrator = narratorReturning({ ambience: null, segments: [{ kind: "narration", text: "Llueve." }], callback: null, invitation: null });
   let checks = 0;
   const reason = "Repite la misma frase de plantilla.";
-  const model = { ...narrator.model, proseGate: { async generate() {
+  const captured: unknown[] = [];
+  const model: DmModel = { ...narrator.model, captureRejectedDraft: (entry) => { captured.push(entry); }, proseGate: { async generate() {
     checks++;
     return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 },
       reasons: { stubs: reason } }) };
@@ -568,6 +570,7 @@ test("a hard prose finding spends the one repair, then rejects the draft", async
   assert.equal(result.fallback, true);
   assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.stubs]), [[false, 0], [false, 0]]);
   assert.equal(result.proseReviews?.[0].hard?.stubs, reason);
+  assert.deepEqual(captured, [1, 2].map((attempt) => ({ attempt, stage: "prose_gate", draft: "Llueve." })));
   assert.match(JSON.stringify(narrator.seen[1]?.messages), new RegExp(reason, "u"));
 });
 

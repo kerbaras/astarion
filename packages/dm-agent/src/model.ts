@@ -44,6 +44,8 @@ export interface DmModel {
   verifyTravelIntent?(intent: TravelIntent): Promise<boolean>;
   narrator?: Pick<DmModel, "generate">;
   proseGate?: Pick<DmModel, "generate">;
+  captureRejectedDraft?(entry: { gameId?: string; turn?: number; attempt: number;
+    stage: "parse" | "validator" | "prose_gate"; draft: string }): void;
   observability?: DmTracer;
 }
 

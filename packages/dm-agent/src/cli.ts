@@ -1,4 +1,6 @@
 import { randomInt } from "node:crypto";
+import { appendFileSync, closeSync, constants, fstatSync, openSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
@@ -206,6 +208,25 @@ async function main() {
     const sol = /^gpt-6\.\d+-sol(?:-|$)/u.test(brain.name) ? brain.name : "gpt-6.2-sol";
     model.proseGate = openaiResponses(process.env.OPENAI_API_KEY!, sol, "low", "default",
       spend?.budget.intercept("prose-gate", sol), 1024);
+  }
+  const draftLog = action === "host" ? process.env.ASTARION_PRIVATE_TERRA_TRACE : undefined;
+  if (draftLog) {
+    if (!isAbsolute(draftLog)) throw new Error("ASTARION_PRIVATE_TERRA_TRACE debe ser una ruta absoluta.");
+    const fd = openSync(draftLog, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT
+      | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.nlink !== 1) {
+      closeSync(fd);
+      throw new Error("ASTARION_PRIVATE_TERRA_TRACE requiere un archivo privado regular (0600).");
+    }
+    process.once("exit", () => closeSync(fd));
+    model.captureRejectedDraft = (entry) => {
+      try {
+        appendFileSync(fd, JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
+      } catch {
+        console.error("No se pudo guardar un borrador rechazado en el registro privado.");
+      }
+    };
   }
   const langfuseEnv = host ? hostLangfuseEnv() : process.env;
   model.observability = configureLangfuse(langfuseEnv);

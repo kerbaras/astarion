@@ -541,7 +541,8 @@ export function executeTurnPlan(
     const linked = intent.findingFromIntentId ? resultsById.get(intent.findingFromIntentId) : undefined;
     if ((linked?.actor === intent.actor && linked.deferredAttack) || (combat?.round === 1 && openingInPlan(events)
       && turnIndex(combat, intent.actor) > turnIndex(combat, combat.actor)
-      && intent.kind !== "query" && intent.kind !== "scene_question" && !freeReply && !stationaryPosition(intent))) {
+      && intent.kind !== "query" && intent.kind !== "scene_question" && intent.dialogueKind !== "callout"
+      && !freeReply && !stationaryPosition(intent))) {
       const hero = projectCharacterSheets(state).get(intent.actor);
       if (hero && intent.kind !== "attack" && intent.kind !== "skill") {
         const result = holdForTurn(intent, hero.name, undefined, [], "").result;
@@ -2069,7 +2070,7 @@ export async function narrateTurnOutcome(
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
     params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms,
-    knowledge.isPublicTranscriptText);
+    knowledge.isPublicTranscriptText, { gameId: sessionId, turn: execution.plan.turn });
   const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const publicAnswers = outcome.beats.flatMap(({ quote, disclosures, requiredText }) => [quote, requiredText, ...disclosures ?? []])
     .filter((text): text is string => Boolean(text)).map(normalize);

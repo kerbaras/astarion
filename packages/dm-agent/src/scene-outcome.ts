@@ -2385,6 +2385,7 @@ function mentionsChoice(text: string, choice: string): boolean {
 export async function narrateSceneOutcome(
   model: DmModel, outcome: SceneOutcome, withheld: readonly string[], hidden: readonly string[] = [], context?: NarrationContext,
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
+  draftContext?: { gameId: string; turn: number },
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messageHistory: Message[] = [];
@@ -2395,6 +2396,7 @@ export async function narrateSceneOutcome(
   let repair: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     let stage: "provider" | "parse" = "provider";
+    let candidate: string | undefined;
     try {
       let current = { ...outcome, beats: outcome.beats.filter(({ combatOpening }) => !combatOpening) };
       if (model.proseGate) {
@@ -2416,6 +2418,7 @@ export async function narrateSceneOutcome(
       messages.push(...messageHistory);
       const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, []));
       stage = "parse";
+      candidate = reply.text;
       const raw = draftFrom(reply);
       const problems = checkNarration(current, raw, withheld, hidden, privateNpcTerms);
       if (!problems.length) {
@@ -2430,6 +2433,7 @@ export async function narrateSceneOutcome(
           const review = await reviewProse(model.proseGate, text, evidence, attempt + 1, publicText);
           proseReviews.push(review);
           if (!review.accepted) {
+            model.captureRejectedDraft?.({ ...draftContext, attempt: attempt + 1, stage: "prose_gate", draft: text });
             const failed = Object.entries(review.hard ?? {}).map(([key, reason]) => `${key}: ${reason}`);
             repair = failed.length ? `La revisión detectó estos defectos: ${failed.join("; ")}`
               : "La revisión de prosa no completó. Entregá otro borrador fiel y fluido.";
@@ -2440,6 +2444,7 @@ export async function narrateSceneOutcome(
         return { text, motifIds, fallback: false, ...(proseReviews.length && { proseReviews }) };
       }
       const draftText = [reply.text, ...problems].join(" ");
+      if (candidate !== undefined) model.captureRejectedDraft?.({ ...draftContext, attempt: attempt + 1, stage: "validator", draft: candidate });
       const unsafe = [...withheld, ...hidden, ...privateNpcTerms].some((term) => mentionsTableTerm(draftText, term))
         || problems.includes("No menciones detalles que el grupo todavía no descubrió");
       const feedback = unsafe ? "No menciones nombres ni detalles que la mesa todavía no descubrió" : problems.join("; ");
@@ -2451,6 +2456,9 @@ export async function narrateSceneOutcome(
         messageHistory.push({ role: "user", text: `El borrador no pasó el control del outcome: ${feedback}. Corregilo contra el mismo outcome y respondé solo con el JSON.` });
       }
     } catch (error) {
+      if (stage === "parse" && candidate !== undefined) {
+        model.captureRejectedDraft?.({ ...draftContext, attempt: attempt + 1, stage: "parse", draft: candidate });
+      }
       const reason = stage === "provider" ? error instanceof ProviderRejection ? error.reason
         : error instanceof Error && error.name === "TimeoutError" ? "timeout" : undefined : undefined;
       fallbackReasons.push({ stage, ...(reason && { reasons: [reason] }) });
