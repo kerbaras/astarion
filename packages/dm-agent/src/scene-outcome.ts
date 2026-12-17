@@ -103,6 +103,7 @@ export type Narration = { text: string; motifIds: string[]; fallback: boolean; p
   privateQueries?: { seat: string; text: string }[];
   combatGuidance?: { seat: string; text: string }[];
   clarification?: string;
+  clarificationReadings?: string[];
   proseReviews?: ProseReview[];
   fallbackReasons?: { stage: "provider" | "parse" | "validator"; reasons?: string[] }[] };
 
@@ -1224,6 +1225,12 @@ export function buildSceneOutcome(params: {
       .replace(/\bno se sabe en (?:el )?canon\b/giu, (part) => voice(part, observer ? "no sabe" : "no sé"));
   };
   const publicAnswer = (text: string, observer?: string) => publicQuestionText(inWorldAnswer(text, observer));
+  const clauseBeat = (ref: string, seat: string, reason: string) => {
+    const actor = nameOf(seat);
+    const safeReason = publicAnswer(reason) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
+    const fact = sentence(mentionsPhrase(safeReason, actor) ? safeReason : `${actor}: ${safeReason}`);
+    return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
+  };
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
   const crossingByActor = new Map<string, number>();
   for (const result of execution.results) {
@@ -1324,13 +1331,25 @@ export function buildSceneOutcome(params: {
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
   let currentVisit = execution.plan.sequence;
   for (const result of execution.results) {
-    if (result.kind === "query" || result.status === "not_chosen") continue;
+    if (result.kind === "query") continue;
     const ref = `r:${result.intentId}`;
+    const intent = intents.get(result.intentId);
+    if (result.status === "not_chosen") {
+      if (execution.plan.dispositions && intent
+        && execution.plan.inputs.some(({ seat, text }) => seat === result.actor && text.includes(intent.span))
+        && !execution.results.some((other) => other.actor === result.actor && other.status !== "not_chosen"
+          && intents.get(other.intentId)?.span === intent.span)) {
+        const reason = result.summary ?? (intent.fallbackFor
+          ? "No se cumplió la condición para hacer esa alternativa."
+          : "Quedó sin hacerse porque se le dio prioridad a la otra acción.");
+        beats.push(clauseBeat(ref, result.actor, reason));
+      }
+      continue;
+    }
     if (result.combatConstraint) {
       const fact = result.combatConstraint;
       beats.push({ ref: `${ref}:constraint`, ...eventBeat(fact) });
     }
-    const intent = intents.get(result.intentId);
     const plannedQuestion = intent?.questionOutcome;
     for (const seq of result.eventSeqs) {
       if (bySeq.get(seq)?.type === "scene_traveled") currentVisit = Math.max(currentVisit, seq);
@@ -1622,7 +1641,12 @@ export function buildSceneOutcome(params: {
         if (!obstacle && (result.kind === "attack" || result.kind === "skill")) {
           obstacle = "no puede lanzar el golpe porque no logró preparar la maniobra anterior";
         }
-        if (!obstacle) continue;
+        if (!obstacle) {
+          if (intent && execution.plan.dispositions) {
+            beats.push(clauseBeat(ref, result.actor, "No se pudo hacer porque el paso anterior quedó sin resolver."));
+          }
+          continue;
+        }
       }
       if (destination && !destinations?.has(destination)
         && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
@@ -1732,7 +1756,7 @@ export function buildSceneOutcome(params: {
       beats.push(result.kind === "pass_turn"
         ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
         : { ref, kind: "result", fact, numbers: numbersIn(result.summary),
-          ...(confirmedStep && { confirmedResult: fact }),
+          ...((confirmedStep || result.kind === "stay" || result.kind === "observe" && !intent?.featureId) && { confirmedResult: fact }),
           ...(positioning && !confirmedStep && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
       const gesture = confirmedStep && intent?.gestureSpan && publicQuestionText(intent.gestureSpan);
       if (gesture) {
@@ -1803,6 +1827,9 @@ export function buildSceneOutcome(params: {
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(spent && { occupiedActors: actorNames }),
       ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: obstacle }) });
+  }
+  for (const [i, { seat, reason }] of (execution.plan.dispositions ?? []).entries()) {
+    beats.push(clauseBeat(`clause:${i}`, seat, reason));
   }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);

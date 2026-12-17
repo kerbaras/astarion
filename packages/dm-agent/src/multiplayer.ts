@@ -25,7 +25,7 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { departureStayVetoes, heldDepartures, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
+import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
@@ -134,6 +134,7 @@ type Journal = {
   recapCursor?: number;
   /** Saved with the outcome narration, so a turn resumed after a crash never narrates the same beat again. */
   outcomeNarrated?: true;
+  clarificationReadings?: string[];
   plan?: TurnPlan;
   plannerFallback?: true;
   planResults?: IntentResult[];
@@ -1483,7 +1484,10 @@ export class MultiplayerGame {
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq, narration.speech);
-    if (narration.clarification) this.#say("table", narration.clarification);
+    if (narration.clarification) {
+      this.#say("table", narration.clarification);
+      journal.clarificationReadings = narration.clarificationReadings;
+    }
     for (const { seat, text } of narration.privateQueries ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { seat, text } of narration.combatGuidance ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
@@ -1615,13 +1619,14 @@ export class MultiplayerGame {
           mustAdvance,
           onCritique: (critique) => this.audit({ event: "plan_critique", gameId: this.id, turn: this.#turn, ...critique }),
           ...departure,
-          clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
+          clarification: previous?.outcomeNarrated && previous.plan
+            ? pendingClarification(previous.plan, previous.clarificationReadings) : undefined,
         });
       } catch (error) {
         if (!(error instanceof TurnPlanRejectedError)) throw error;
         this.#auditTurnError(error, true);
         journal.plannerFallback = true;
-        plan = emptyPlan;
+        plan = { ...emptyPlan, dispositions: holdUnresolvedInputs(inputs) };
       }
     }
     if (journal.inboxInputs?.length) {
@@ -1631,11 +1636,10 @@ export class MultiplayerGame {
         (journal.holdReasons ??= []).push({ decision, consumedInputIds });
         return "held";
       }
-      if (emptySelection && standing) {
-        plan = { ...plan, consumedInputIds: undefined, inputs, intents: [] };
-      } else if (emptySelection && mustAdvance) {
+      if (emptySelection && mustAdvance) {
         plan.inputs = [];
         plan.intents = [];
+        plan.dispositions = [];
         plan.clarification = undefined;
       } else if (consumedInputIds !== undefined) {
         const consumed = new Set(consumedInputIds);
