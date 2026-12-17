@@ -67,9 +67,9 @@ export type Audit = (event: Record<string, unknown>) => void;
 /** `motifs` records delivered palette, callback and recap ids so restarts do not repeat imagery; it stays server-side. */
 type Entry = {
   cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[];
-  recipients?: readonly string[]; compactionSeq?: number; speech?: readonly SpokenSegment[];
+  recipients?: readonly string[]; compactionSeq?: number; speech?: readonly SpokenSegment[]; clarification?: true;
 };
-type PublicEntry = Omit<Entry, "motifs" | "recipients" | "compactionSeq" | "speech"> & { audioSegments?: number };
+type PublicEntry = Omit<Entry, "motifs" | "recipients" | "compactionSeq" | "speech" | "clarification"> & { audioSegments?: number };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
 type TableView = ReturnType<typeof d20Canon>;
@@ -652,7 +652,7 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      cursor: this.#entries.length, narration: entries.flatMap<PublicEntry>(({ motifs, recipients, compactionSeq, speech: _speech, ...entry }) =>
+      cursor: this.#entries.length, narration: entries.flatMap<PublicEntry>(({ motifs, recipients, compactionSeq, speech: _speech, clarification: _clarification, ...entry }) =>
         playerId && recipients && !recipients.includes(playerId)
         || entry.seq !== undefined && combatRecaps.has(entry.seq) && motifs?.some((id) => id.startsWith("recap:"))
         || entry.kind === "table" && entry.text.startsWith("No se pudo completar el turno.")
@@ -1155,21 +1155,23 @@ export class MultiplayerGame {
       : party.filter(({ hp }) => hp > 0).map(({ id }) => id);
   }
 
-  #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = [],
+  #say(kind: Entry["kind"] | "clarification", text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = [],
     recipients?: readonly string[], compactionSeq?: number, speech?: readonly SpokenSegment[]) {
-    const delivered = { ...(motifs.length && { motifs }), ...(recipients && { recipients }),
+    const delivered: Omit<Entry, "cursor"> = {
+      turn: this.#turn, seq, kind: kind === "clarification" ? "table" : kind, playerId, text,
+      ...(kind === "clarification" && { clarification: true }), ...(motifs.length && { motifs }), ...(recipients && { recipients }),
       ...(compactionSeq !== undefined && { compactionSeq }), ...(speech?.length && !recipients && { speech }) };
     if (this.#journal && this.#phase === "resolving") {
       const entries = this.#journal.entries;
-      entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered });
+      entries.push({ cursor: this.#entries.length + entries.length + 1, ...delivered });
       return;
     }
-    const entry = { cursor: this.#entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered };
+    const entry = { cursor: this.#entries.length + 1, ...delivered };
     this.#entries.push(entry);
     this.#auditNarration(entry);
   }
 
-  #auditNarration({ recipients, compactionSeq, speech: _speech, ...entry }: Entry) {
+  #auditNarration({ recipients, compactionSeq, speech: _speech, clarification: _clarification, ...entry }: Entry) {
     if (!recipients) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
@@ -1618,7 +1620,7 @@ export class MultiplayerGame {
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
     if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq, narration.speech);
     if (narration.clarification) {
-      this.#say("table", narration.clarification);
+      this.#say("clarification", narration.clarification);
       journal.clarificationReadings = narration.clarificationReadings;
     }
     for (const { seat, text } of narration.privateQueries ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
