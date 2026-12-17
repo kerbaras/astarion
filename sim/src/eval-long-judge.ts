@@ -40,14 +40,16 @@ export function longEvidence(table: Pick<TableResult, "events" | "timings" | "tr
     ? [{ seq: event.seq, route: event.payload.routeId, from: event.payload.sceneId }] : []);
   const wentAway = travel.findIndex(({ route }) => route === "ida");
   const returned = wentAway >= 0 && travel.slice(wentAway + 1).some(({ route }) => route === "regreso");
-  const owed = owedCheckpoints.flatMap(({ beat, seat, match, deferred, answer }) => {
+  const owed = owedCheckpoints.flatMap(({ beat, seat, match, answer }) => {
     const turn = turnAt(beat);
     const ask = table.transcript.find((line) =>
       line.kind === "player" && line.turn === turn && line.speaker === seat && line.text.toLowerCase().includes(match));
     if (!ask) return [];
+    // Each scripted ask message is exclusively one request and its deferral.
+    const sameSource = (span: string) => ask.text.includes(span) && !table.transcript.some((line) =>
+      line !== ask && line.kind === "player" && line.turn === turn && line.speaker === seat && line.text.includes(span));
     const held = table.ledger.filter((entry) => entry.status === "held" && entry.turn === turn
-      && entry.seat === seat && ask.text.includes(entry.span)
-      && [match, deferred].some((clause) => entry.span.toLowerCase().includes(clause)));
+      && entry.seat === seat && sameSource(entry.span));
     if (!held.length) return [];
     const paid = table.ledger.find((entry) => entry.status === "answered_by" && held.some((row) =>
       row.id === entry.id && entry.recordedTurn > row.recordedTurn));

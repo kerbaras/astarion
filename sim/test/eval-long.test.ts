@@ -41,7 +41,7 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
   const db = new DatabaseSync(path);
   db.exec("CREATE TABLE turn_journal (turn INTEGER, stage TEXT, journal TEXT)");
   const insert = db.prepare("INSERT INTO turn_journal VALUES (?, ?, ?)");
-  const reply = { id: "reply", seat: "sora", turn: 3, span: "Si no podés, dejá pendiente responderme." };
+  const reply = { id: "reply", seat: "sora", turn: 3, span: "recibe el envío" };
   insert.run(3, "narrated", JSON.stringify({ replyLedger: [{ ...reply, status: "held" }] }));
   insert.run(9, "committed", JSON.stringify({ replyLedger: [{ ...reply, status: "answered_by" }] }));
   insert.run(41, "narrated", JSON.stringify({ replyLedger: [{ ...reply, status: "answered_by" }] }));
@@ -52,7 +52,7 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
       ({ turn: i + 1, tableWaitMs: 0, processingMs: 0, firstRecapMs: null, fullTurnMs: 0 })),
     ledger: readReplyLedger(path, [{ playerId: "sora", name: "Sora" }]),
     transcript: [
-      { ref: "L1", turn: 3, kind: "player", speaker: "Sora", seq: 1, text: `¿Quién recibe el envío? ${reply.span}` },
+      { ref: "L1", turn: 3, kind: "player", speaker: "Sora", seq: 1, text: "¿Quién recibe el envío? Si no podés, dejá pendiente responderme." },
       { ref: "L2", turn: 41, kind: "dm", speaker: "DM", seq: 2, text: "Mara del Molino.", audience: ["Sora"] },
       { ref: "L3", turn: 7, kind: "dm", speaker: "DM", seq: 1, text: "Tinta violeta. Les prometo abrir la ventana." },
       { ref: "L4", turn: 41, kind: "dm", speaker: "DM", seq: 3, text: "Firman con la tinta violeta de antes. Inés abre la ventana." },
