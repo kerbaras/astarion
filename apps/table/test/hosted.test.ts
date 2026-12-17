@@ -223,7 +223,7 @@ describe("Hosted Mesa", () => {
     vi.stubGlobal("window", { innerHeight: 768, localStorage: storage });
     try {
       const render = (paused: boolean, playerId = seat.playerId, scope = draftScope) => {
-        const state = hostedEvents({ ...hostedState(), paused, canAct: !paused, canAside: false },
+        const state = hostedEvents({ ...hostedState(), deadline: null, paused, canAct: !paused, canAside: false },
           { cursor: 0, rollCursor: 0, actionCursor: 0 }, playerId).reduce(applyTableEvent, emptyTable);
         table.mockReturnValue({ state, connection: { status: "live" }, send: vi.fn(), isMine: () => false });
         const props = {

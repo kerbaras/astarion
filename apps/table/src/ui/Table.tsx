@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Handout, Seat } from "../protocol/table";
 import { DM_IDENTITY } from "../protocol/table";
 import type { ConnectionStatus, TableSource } from "../sources/source";
+import { useComposerDraft } from "../hooks/useComposerDraft";
 import { useMotion } from "../hooks/useMotion";
 import { useShake } from "../hooks/useShake";
 import { useTable } from "../hooks/useTable";
@@ -47,28 +48,30 @@ type Props = {
   seat: Seat;
   source: TableSource;
   recorded: boolean;
+  draftScope?: string;
   onLeave: () => void;
   onRestart: () => void;
   recoveryLink?: () => Promise<string>;
 };
 
-export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink }: Props) {
+export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, recoveryLink }: Props) {
   const { state, connection, send, isMine } = useTable(source);
   const voice = useVoice(source.voice);
   const motion = useMotion();
   const short = useViewportHeight() < SHORT_VIEWPORT_PX;
   const [tab, setTab] = useState<Tab>("mesa");
-  const [draft, setDraft] = useState("");
+  const draftKey = draftScope ? `astarion.draft:${draftScope}:${seat.id}` : undefined;
+  const actionDraft = useComposerDraft(draftKey && `${draftKey}:action`);
+  const queryDraft = useComposerDraft(draftKey && `${draftKey}:query`);
   const [focusDraft, setFocusDraft] = useState(0);
   const [composing, setComposing] = useState(false);
-  const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string } | null>(null);
+  const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string; commandDraft?: string } | null>(null);
   const [viewing, setViewing] = useState<Handout | null>(null);
   const [toast, setToast] = useState<Handout | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [seenMaps, setSeenMaps] = useState<number | null>(null);
   const [query, setQuery] = useState(false);
-  const [queryText, setQueryText] = useState("");
   const [link, setLink] = useState("");
   const [linkError, setLinkError] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
@@ -85,6 +88,15 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
   const requests = playing ? state.requests.filter(({ playerId }) => playerId === seat.id) : [];
   const request = requests[0];
   const unseenMaps = seenMaps === null ? 0 : state.handouts.length - seenMaps;
+  const draft = query ? queryDraft : actionDraft;
+  const unsaved = actionDraft.unsaved || queryDraft.unsaved;
+
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 
   // Handouts already on the table when we sit down are not news.
   useEffect(() => {
@@ -109,9 +121,13 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
   useShake(motion.state === "on" && Boolean(request || hostedRoll) && !dice && !hostedInput.sending, () => setDice({ autoRoll: true }));
 
   const leave = useCallback(() => {
-    if (playing) setConfirmLeave(true);
+    if (playing || unsaved) setConfirmLeave(true);
     else onLeave();
-  }, [playing, onLeave]);
+  }, [playing, unsaved, onLeave]);
+
+  const restart = () => {
+    if (!unsaved || window.confirm("Lo que escribiste no se pudo guardar. ¿Querés volver a entrar y perder ese borrador?")) onRestart();
+  };
 
   // The system back gesture asks before leaving, like the header arrow.
   useEffect(() => {
@@ -135,7 +151,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
 
   const prefill = (text: string) => {
     setQuery(false);
-    setDraft((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
+    actionDraft.setText((current) => (current ? `${current} ${text}` : text));
     setTab("mesa");
     setFocusDraft((count) => count + 1);
   };
@@ -213,7 +229,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
             empty={playing || status === "connecting" ? <Waiting live={!recorded} /> : null}
             footer={
               status === "ended" || status === "error" ? (
-                <Ending recorded={recorded} status={status} detail={connection.detail} turns={state.turn} onRestart={onRestart} onLeave={onLeave} />
+                <Ending recorded={recorded} status={status} detail={connection.detail} turns={state.turn} onRestart={restart} onLeave={leave} />
               ) : null
             }
           />
@@ -264,8 +280,8 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
       {tab === "mesa" && (
         <Composer
           name={sheet?.name ?? seat.name}
-          text={query ? queryText : draft}
-          onText={query ? setQueryText : setDraft}
+          text={draft.text}
+          onText={draft.setText}
           voice={voice}
           closed={closed ?? (hosted ? hostedInput.sending ? "Enviando…" : hostedClosed : null)}
           focusToken={focusDraft}
@@ -274,14 +290,15 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
           prompt={!query && hostedRoll ? "Respondé la tirada o escribí /tirar" : undefined}
           reportFailure={!hosted}
           onSend={async (text) => {
-            if (!hosted) return send({ kind: "action", playerId: seat.id, text });
             const command = !query && hostedRoll ? rollCommand(text) : null;
             if (command) {
               hostedInput.clearReceipt();
-              setDice({ initialAnswer: command.answer });
+              setDice({ initialAnswer: command.answer, commandDraft: draft.text });
               return;
             }
-            if (!(await hostedInput.submit({ kind: query ? "query" : "action", text }))) throw new Error("Submission rejected");
+            if (!hosted) await send({ kind: "action", playerId: seat.id, text });
+            else if (!(await hostedInput.submit({ kind: query ? "query" : "action", text }))) throw new Error("Submission rejected");
+            draft.clearSent(draft.text);
           }}
         />
       )}
@@ -315,7 +332,11 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
         <HostedRollTray key={hostedRoll.rollId} request={hostedRoll} manual={hosted!.manualRolls} motion={motion}
           autoRoll={Boolean(dice.autoRoll)} initialAnswer={dice.initialAnswer} sending={hostedInput.sending}
           error={hostedInput.receipt?.kind === "rejected" && !hostedInput.receipt.pendingRoll ? receiptText : null}
-          onSubmit={(answer) => hostedInput.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer })} onClose={() => setDice(null)} />
+          onSubmit={async (answer) => {
+            const accepted = await hostedInput.submit({ kind: "roll_answer", rollId: hostedRoll.rollId, answer });
+            if (accepted && dice.commandDraft !== undefined) actionDraft.clearSent(dice.commandDraft);
+            return accepted;
+          }} onClose={() => setDice(null)} />
       )}
       {dice && playing && (!hostedRoll || dice.preset) && (
         <DiceTray
@@ -343,6 +364,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
           <span className="eyebrow">{recorded ? "Partida grabada" : "Sala en vivo"}</span>
           <h2>¿Dejar la mesa?</h2>
           <p>{recorded ? "Si volvés, la partida grabada empieza de nuevo." : "Tu grupo sigue jugando. Podés volver a entrar con el mismo personaje."}</p>
+          {unsaved && <p>Lo que escribiste no se pudo guardar. Si salís, vas a perder ese borrador.</p>}
           {recoveryLink && status === "live" && (
             <div>
               <button type="button" className="ghost" disabled={linkBusy} onClick={() => void createLink()}>Crear enlace de recuperación</button>

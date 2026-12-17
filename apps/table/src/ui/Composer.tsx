@@ -47,7 +47,6 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
     setFailed(false);
     try {
       await onSend(action);
-      onText("");
     } catch {
       setFailed(reportFailure);
     } finally {
