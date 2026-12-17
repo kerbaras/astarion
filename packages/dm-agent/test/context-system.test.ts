@@ -440,3 +440,73 @@ test("MultiplayerGame wires a custom DmContextSystemFactory through turns, persi
   assert.match(brainMemoriesSeen.at(-1) ?? "", /Miro el umbral/);
   assert.match(narratorMemoriesSeen.at(-1) ?? "", /Escucho el agua/);
 });
+
+test("MultiplayerGame isolates onTurnEnd throws and async rejections without crashing the host", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-mp-sync-err-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "game.sqlite");
+  const campaign = loadDemoKitCampaign();
+  const audited: Record<string, unknown>[] = [];
+  let syncAttempt = 0;
+
+  const flakyContext: DmContextSystem = {
+    id: "flaky-sync",
+    buildBrainContext: () => ({}),
+    buildNarratorContext: () => ({}),
+    onTurnEnd() {
+      syncAttempt++;
+      if (syncAttempt === 1) return Promise.reject(new Error("vector store offline"));
+      throw new Error("sync boom");
+    },
+  };
+
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const { inputs } = JSON.parse((messages[0] as { role: "user"; text: string }).text) as {
+        inputs: { seat: string; text: string }[];
+      };
+      return {
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            declarations: inputs.map(({ seat, text }) => ({ actor: seat, kind: "observe", span: text })),
+            intents: inputs.map(({ seat, text }, i) => ({ id: `o${i}`, kind: "observe", actor: seat, span: text })),
+          },
+        }],
+      };
+    },
+    narrator: {
+      async generate(_system, messages) {
+        const outcome = JSON.parse((messages[0] as { role: "user"; text: string }).text) as SceneOutcome;
+        return { text: JSON.stringify(goodDraft(outcome)) };
+      },
+    },
+  };
+
+  const game = new MultiplayerGame(model, "ctx-sync-err", path, (event) => audited.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 43, kitCampaign: campaign,
+  }, { contextSystem: flakyContext });
+  t.after(async () => { await game.close(); });
+
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+
+  const runBeat = async (turn: number, a: string, b: string) => {
+    game.submit(ana.token, turn, a);
+    game.submit(bea.token, turn, b);
+    for (let i = 0; i < 200 && game.state(0, 0, 0, null).turn === turn; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(game.state(0, 0, 0, null).turn, turn + 1);
+  };
+
+  await runBeat(1, "Miro el umbral.", "Escucho el agua.");
+  await runBeat(2, "Reviso las marcas.", "Vigilo atrás.");
+  await game.close();
+
+  const failures = audited.filter((event) => event.event === "context_sync_failed");
+  assert.equal(failures.length, 2);
+  assert.equal(failures[0].reason, "vector store offline");
+  assert.equal(failures[1].reason, "sync boom");
+});

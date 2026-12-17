@@ -1454,19 +1454,33 @@ export class MultiplayerGame {
     const events = this.#store.read();
     const knowledge = tableKnowledge(state, this.id);
     const table = this.#view(events, state);
-    const work = this.#contextSystem.onTurnEnd({
-      sessionId: this.id,
-      model: this.#model,
-      state,
-      events,
-      transcript: this.#contextTranscript(events, state, table, knowledge),
-      knowledge,
-      readLatest,
-      saveState,
-      audit: (event) => this.audit(event),
-    });
+    const onSyncError = (error: unknown) => {
+      this.audit({
+        event: "context_sync_failed",
+        gameId: this.id,
+        contextSystemId: this.#contextSystem.id,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    };
+    let work: Promise<void> | void;
+    try {
+      work = this.#contextSystem.onTurnEnd({
+        sessionId: this.id,
+        model: this.#model,
+        state,
+        events,
+        transcript: this.#contextTranscript(events, state, table, knowledge),
+        knowledge,
+        readLatest,
+        saveState,
+        audit: (event) => this.audit(event),
+      });
+    } catch (error) {
+      onSyncError(error);
+      return;
+    }
     if (work instanceof Promise) {
-      const tracked = work.finally(() => {
+      const tracked = work.catch(onSyncError).finally(() => {
         if (this.#contextSyncWork === tracked) this.#contextSyncWork = undefined;
         if (this.finished && !this.#contextSyncWork) this.#release();
       });
