@@ -4361,8 +4361,8 @@ test("off-turn combat support is rejected as timing without phantom paralysis, a
   const { store, ctx } = setup(t, campaign);
   const { execution, outcome } = play(store, ctx, 1, [
     { id: "atk", kind: "attack", actor: "ana", span: "Ataco a la Reina Druida", targetId: "queen" },
-    { id: "supB", kind: "support", actor: "bea", span: "Me quedo cerca de Ana", supportAction: "guard", targetId: "ana" },
-    { id: "supC", kind: "support", actor: "cai", span: "Me quedo cerca de Ana", supportAction: "guard", targetId: "ana" },
+    { id: "supB", kind: "support", actor: "bea", span: "Monto guardia para proteger a Ana", supportAction: "guard", targetId: "ana" },
+    { id: "supC", kind: "support", actor: "cai", span: "Monto guardia para proteger a Ana", supportAction: "guard", targetId: "ana" },
   ]);
   const offTurn = execution.results.find(({ intentId, status }) => intentId.startsWith("sup") && status === "rejected");
   assert.ok(offTurn, "at least one off-turn support is rejected");
@@ -4547,6 +4547,26 @@ test("a blocked gate names the current maneuver while keeping the open trail to 
   ]);
   assert.match(renderSceneOutcome(after.outcome), /Bea consigue calzar el pasador.*falta levantar la compuerta/isu);
   assert.match(after.outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /levantar la compuerta sin hacer sonar la cadena/iu);
+});
+
+test("Terra receives a structured action refusal, not forced host prose", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "plea", kind: "talk", actor: "bea", span: "Te suplico que nos dejes pasar", npcId: "guard", dialogueKind: "plea" },
+    { id: "cover", kind: "support", actor: "bea", span: "Cubro a Ana", supportAction: "cover", targetId: "ana" },
+  ]);
+  const draft = goodDraft(outcome);
+  const index = outcome.beats.findIndex(({ kind }) => kind === "rejected");
+  draft.segments[index].text = "Bea sigue con el centinela, sin poder cubrir a Ana.";
+  const terra = narratorReturning(draft);
+  const result = await narrateSceneOutcome(terra.model, outcome, []);
+  assert.equal(result.fallback, false);
+  const message = terra.seen[0].messages[0];
+  assert.ok("text" in message && message.text);
+  const beat = JSON.parse(message.text).beats[index];
+  assert.deepEqual(beat.rejectedAction, { actor: "Bea", reason: "action_used", declaration: "Cubro a Ana" });
+  assert.equal(beat.requiredText, undefined);
+  assert.equal(beat.fact, undefined);
 });
 
 test("a budget refusal anchors what the hero actually did", (t) => {

@@ -19,7 +19,7 @@ import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
-import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
+import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -541,7 +541,7 @@ export function executeTurnPlan(
     const linked = intent.findingFromIntentId ? resultsById.get(intent.findingFromIntentId) : undefined;
     if ((linked?.actor === intent.actor && linked.deferredAttack) || (combat?.round === 1 && openingInPlan(events)
       && turnIndex(combat, intent.actor) > turnIndex(combat, combat.actor)
-      && intent.kind !== "query" && intent.kind !== "scene_question" && intent.dialogueKind !== "callout" && !freeReply)) {
+      && intent.kind !== "query" && intent.kind !== "scene_question" && !freeReply && !stationaryPosition(intent))) {
       const hero = projectCharacterSheets(state).get(intent.actor);
       if (hero && intent.kind !== "attack" && intent.kind !== "skill") {
         const result = holdForTurn(intent, hero.name, undefined, [], "").result;
@@ -781,6 +781,7 @@ const supportDescriptions = {
   watch: "se queda de vigía y vigila los alrededores",
   listen: "se queda escuchando con atención",
   assist: "presta apoyo a la maniobra",
+  position: "sigue en el mismo sitio",
 };
 
 function partyDeparture(
@@ -905,7 +906,11 @@ function adjudicateIntent(
       const actor = sheets.get(intent.actor);
       const support = intent.supportAction;
       if (!support) return { result: reject(intent, "invalid_source", "Indicá cómo querés apoyar.", state, sessionId) };
-      if (combat && combat.actor !== intent.actor) {
+      const positioning = stationaryPosition(intent);
+      if (support === "position" && !positioning) {
+        return { result: reject(intent, "invalid_source", "Indicá dónde te quedás sin realizar otra maniobra.", state, sessionId) };
+      }
+      if (combat && combat.actor !== intent.actor && !positioning) {
         return { result: reject(intent, "invalid_timing", "Todavía no es tu turno en el combate.", state, sessionId) };
       }
       if (!scene || !actor || actor.hp <= 0 || actor.caido || actor.conditions.some(({ kind }) => kind === "aturdido")) {
@@ -913,13 +918,14 @@ function adjudicateIntent(
       }
       const ally = intent.targetId && intent.targetId !== actor.id ? sheets.get(intent.targetId) : undefined;
       const feature = intent.featureId ? scene.features.get(intent.featureId) : undefined;
-      const posture = support === "cover" && ally ? `se queda cubriendo a ${ally.name}`
+      const posture = positioning ? supportDescriptions.position
+        : support === "cover" && ally ? `se queda cubriendo a ${ally.name}`
         : support === "guard" && ally ? `se queda de guardia junto a ${ally.name}`
         : support === "guard" && feature ? `se queda de guardia junto a ${feature.name}`
         : supportDescriptions[support];
       return { result: {
         intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
-        summary: `${actor.name} ${posture}.`, spentAction: true,
+        summary: `${actor.name} ${posture}.`, spentAction: !positioning,
       } };
     }
     switch (intent.kind) {
@@ -1884,7 +1890,8 @@ const turnIndex = (combat: Combat, actor: string | null) => combat.order.findInd
 
 /** Keeps an action declared before its hero's round-1 turn, to resolve when that turn comes. */
 function freeCombatIntent(intent: TurnPlanIntent) {
-  return intent.kind === "talk" && intent.dialogueKind === "callout" || intent.kind === "improvise" && intent.quickLook;
+  return intent.kind === "talk" && intent.dialogueKind === "callout" || intent.kind === "improvise" && intent.quickLook
+    || stationaryPosition(intent);
 }
 
 function holdForTurn(

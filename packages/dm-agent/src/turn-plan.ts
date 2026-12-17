@@ -105,7 +105,7 @@ export const turnPlanIntentSchema = z.strictObject({
   inspiration: z.literal(true).optional(),
   shieldUp: z.literal(true).optional().describe("El jugador declara alzar su escudo como parte de este ataque."),
   participation: z.string().trim().min(1).max(160).optional(),
-  supportAction: z.enum(["cover", "guard", "watch", "listen", "assist"]).optional(),
+  supportAction: z.enum(["cover", "guard", "watch", "listen", "assist", "position"]).optional(),
   helpedPlayerId: idSchema.optional(),
   npcId: idSchema.optional(),
   bodyAction: z.enum(["inspect", "search", "take"]).optional(),
@@ -348,7 +348,7 @@ Reglas estrictas:
 - Plantarse entre un aliado y un peligro es un movimiento local si el héroe se desplaza, no una postura de guardia que gasta la acción. Ponerse detrás de un cerco visible también es movimiento, salvo que la ficción haga incierto llegar al cerco. No gastes una acción en la postura del escudo o en la descripción de cómo se mueve.
 - Si alguien declara Esquivar y solo expresa que queda disponible, alerta o cerca para ayudar si hace falta, eso describe su postura al esquivar, no una segunda acción de support o help. Emití solo defend para la postura; conservá por separado cualquier movimiento que realmente haya declarado. No hagas depender Esquivar de ese movimiento salvo que el jugador lo haya condicionado.
   - Antes de resolver, listá en declarations cada observación y cada guardia explícita, con actor, kind ("observe" o "guard") y su span textual. Citá exactamente ese mismo span al resolverla: observe se resuelve con observe o check y guard con supportAction:"guard". Proximidad, cautela, tener el arma lista, estar atento mientras viaja o examina no son montar guardia. No emitas support para una inspección. Una finalidad del viaje no se ejecuta antes de partir.
-- Posición en combate: si dice que se pone junto a un aliado o que avanza un tramo hacia un enemigo, usá kind:"move_local", moveAction:"step" y targetId como referencia (zone opcional; sin zone, el motor da un paso hacia esa referencia). Esto no traba combate, incluso en la misma zona. Solo si explícitamente busca trabarse cuerpo a cuerpo con un enemigo, usá moveAction:"engage" con ese targetId. Si se queda donde ya está para cubrir o vigilar, es support, no un movimiento obligatorio.
+- Posición en combate: si dice que se pone junto a un aliado o que avanza un tramo hacia un enemigo, usá kind:"move_local", moveAction:"step" y targetId como referencia (zone opcional; sin zone, el motor da un paso hacia esa referencia). Esto no traba combate, incluso en la misma zona. Solo si explícitamente busca trabarse cuerpo a cuerpo con un enemigo, usá moveAction:"engage" con ese targetId. Mantenerse donde ya está junto a un aliado («me quedo plantada al lado de Lirio») es kind:"support", supportAction:"position": no mueve, no protege por sí solo ni gasta acción. Cubrir, vigilar o ayudar activamente sí es una acción.
   - Para avanzar hacia una zona, usá moveAction:"step" con zone del próximo tramo desde la posición del héroe; no pongas targetId de un feature en combate.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
@@ -1159,6 +1159,13 @@ export function declarationContains(text: string, span: string): boolean {
   return Boolean(words) && ` ${declarationWords(text)} `.includes(` ${words} `);
 }
 
+export function stationaryPosition(intent: TurnPlanIntent): boolean {
+  if (intent.kind !== "support" || !["position", "guard", "cover"].includes(intent.supportAction ?? "")) return false;
+  const words = declarationWords(intent.span);
+  return /^(?:(?:y|despues|luego) )?(?:me (?:quedo|mantengo)|sigo) (?:(?:bien )?(?:plantad[oa]|parad[oa]|firm[e]|quiet[oa]) )?(?:al lado de|junto a|cerca de|a la par de)\b/u.test(words)
+    && !/\b(?:y|mientras) (?:lo |la |le |los |las )?(?:cubro|protejo|defiendo|vigilo|ayudo|asisto|avanzo|muevo|acerco|intercepto|bloqueo)\b/u.test(words);
+}
+
 export function attackCallout(span: string, text: string): boolean {
   if (!declarationContains(text, span)) return false;
   const words = declarationWords(span);
@@ -1489,7 +1496,7 @@ export async function planTurn(
         turn: params.turn,
         sequence: context.sequence,
         inputs: [...params.inputs],
-        intents: parsed.data.intents,
+        intents: parsed.data.intents.map((intent) => stationaryPosition(intent) ? { ...intent, supportAction: "position" } : intent),
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),

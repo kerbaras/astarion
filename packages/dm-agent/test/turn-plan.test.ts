@@ -2338,9 +2338,10 @@ test("Maia's opening call-out leaves her one primary action for the gaze check",
   assert.equal(confirmed.results.find(({ intentId }) => intentId.endsWith(":talk"))?.spentAction, true);
   assert.equal(confirmed.results.find(({ intentId }) => intentId.endsWith(":defend"))?.rejection?.code, "action_budget_exhausted");
   assert.ok(confirmed.results.some(({ heldIntent }) => heldIntent?.findingFromIntentId === "held:1:gaze"));
-  const story = renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
-    execution: confirmed, delivered: [] }));
-  assert.match(story, /no llega a hacer esto: Después intento esquivar/iu);
+  const story = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution: confirmed, delivered: [] });
+  assert.deepEqual(story.beats.find(({ rejectedAction }) => rejectedAction)?.rejectedAction,
+    { actor: "Bea", reason: "action_used", declaration: "Después intento esquivar" });
 });
 
 test("an off-turn opening warning is delivered before any held action is confirmed", (t) => {
@@ -2415,6 +2416,40 @@ test("confirming a held fallback preserves the opening skill's mana rejection", 
   const confirmed = run(2, [], open.heldDeclarations, "bea");
   assert.equal(confirmed.results.find(({ intentId }) => intentId === "held:1:dodge")?.status, "applied");
   assert.equal(rules("dodge").length, 1);
+});
+
+test("keeping position beside an ally is free, but actively covering them still costs an action", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const attack = "Tiro un tajo al centinela.";
+  const hold = "Me quedo plantada al lado de Bea para que no la vuelva a tirar.";
+  const cover = "Cubro a Bea con el escudo.";
+  const intents: TurnPlanIntent[] = [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: attack },
+    { id: "hold", actor: "ana", kind: "support", supportAction: "guard", targetId: "bea", span: hold },
+    { id: "cover", actor: "ana", kind: "support", supportAction: "cover", targetId: "bea", span: cover },
+  ];
+  const inputs = [{ seat: "ana", text: [attack, hold, cover].join(" ") }];
+  const before = store.read();
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents,
+        declarations: [{ actor: "ana", kind: "guard", span: hold }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: before, inputs });
+  assert.equal(plan.intents.find(({ id }) => id === "hold")?.supportAction, "position");
+  const execution = executeTurnPlan({ ...plan, intents }, store, ctx);
+  const position = execution.results.find(({ intentId }) => intentId === "hold");
+  assert.equal(position?.status, "applied");
+  assert.equal(position.spentAction, false);
+  assert.deepEqual(position.eventSeqs, []);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "cover")?.rejection?.code, "action_budget_exhausted");
+  const coverRejection = execution.results.find(({ intentId }) => intentId === "cover")!.rejection!;
+  const legacy = { ...execution, results: execution.results.map((result) => result === position
+    ? { ...result, status: "rejected" as const, rejection: coverRejection } : result) };
+  const replayed = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution: legacy, delivered: [] });
+  assert.deepEqual(replayed.beats.find(({ ref }) => ref === "r:hold")?.localActions, [{ actor: "Ana", declaration: hold }]);
+  assert.equal(replayed.beats.find(({ ref }) => ref === "r:hold")?.kind, "event");
 });
 
 test("a shouted demand alongside an attack is a free callout, not an intimidation check", async (t) => {

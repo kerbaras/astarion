@@ -16,7 +16,7 @@ import { ProviderRejection } from "./providers.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { attackCallout, projectCharacterSheets, routeNeed, spotlightSeats, travelDestination } from "./turn-plan.js";
+import { attackCallout, projectCharacterSheets, routeNeed, spotlightSeats, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 
 type Npc = { name: string; archetype: string; voice: string };
@@ -50,6 +50,7 @@ export type OutcomeBeat = {
     status: NonNullable<TurnPlanIntent["questionOutcome"]>["status"]; text: string; speaker?: string; askers?: string[];
   };
   occupiedActors?: string[];
+  rejectedAction?: { actor: string; reason: "action_used"; declaration?: string };
   complicationCue?: true;
   notMoved?: string[];
   approach?: { actor: string; target: string; arrived: boolean };
@@ -1059,10 +1060,15 @@ export function buildSceneOutcome(params: {
       && execution.results.some(({ actor, kind, status, spentAction }) => actor === result.actor
         && status === "applied" && spentAction && ["attack", "skill", "improvise"].includes(kind));
   };
+  const recoveredPosition = (result: IntentResult) => {
+    const intent = intents.get(result.intentId);
+    return result.rejection?.code === "action_budget_exhausted" && !result.eventSeqs.length
+      && intent && stationaryPosition(intent);
+  };
   const spentBeforeRefusal = new Set<string>();
   const spending = new Map<string, string>();
   for (const result of execution.results) {
-    if (result.rejection?.code === "action_budget_exhausted" && !recoveredCallout(result)) {
+    if (result.rejection?.code === "action_budget_exhausted" && !recoveredCallout(result) && !recoveredPosition(result)) {
       const prior = spending.get(result.actor);
       if (prior) spentBeforeRefusal.add(prior);
     }
@@ -1235,6 +1241,14 @@ export function buildSceneOutcome(params: {
     const plannedQuestion = intent?.questionOutcome;
     for (const seq of result.eventSeqs) {
       if (bySeq.get(seq)?.type === "scene_traveled") currentVisit = Math.max(currentVisit, seq);
+    }
+    if (intent && stationaryPosition(intent) && ((result.status === "applied" && !result.deferredAttack) || recoveredPosition(result))) {
+      const actor = nameOf(result.actor);
+      const declaration = publicQuestionText(intent.span);
+      beats.push({ ref, ...eventBeat(`${actor} se queda donde está.`, {
+        ...(declaration && { localActions: [{ actor, declaration }] }),
+      }) });
+      continue;
     }
     if (result.status === "applied" && intent?.dialogueKind === "local_guidance" && intent.npcId) {
       const destination = travelDestination(state, intent);
@@ -1435,10 +1449,14 @@ export function buildSceneOutcome(params: {
         const target = intent.targetId && (state.party.has(intent.targetId) || scene?.npcs.has(intent.targetId)) && nameOf(intent.targetId);
         obstacle = `no llega a cubrir ${target ? `a ${target}` : "al grupo"} mientras se ocupa de lo anterior`;
       }
-      if (!obstacle && result.rejection.code === "action_budget_exhausted" && intent
-        && (state.sessions.get(sessionId)?.combat || victory)) {
-        const span = publicQuestionText(intent.span);
-        obstacle = `mientras se ocupa de lo anterior, no llega a hacer esto${span ? `: ${span}` : ""}`;
+      if (result.rejection.code === "action_budget_exhausted" && intent) {
+        const actor = nameOf(result.actor);
+        const declaration = publicQuestionText(intent.span);
+        const fact = sentence(`${actor} ${obstacle ?? "se concentra en lo primero y deja lo demás pendiente"}`);
+        beats.push({ ref, ...eventBeat(fact, { kind: "rejected", occupiedActors: [actor],
+          rejectedAction: { actor, reason: "action_used", ...(declaration && { declaration }) },
+        }) });
+        continue;
       }
       if (result.rejection.code === "dependency_not_met") {
         if (!obstacle && scene && destination && destination !== scene.id) {
@@ -1894,6 +1912,8 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
           ({ actor: text(actor), declaration: text(declaration) })) }),
         ...(beat.localActions && { localActions: beat.localActions.map(({ actor, declaration }) =>
           ({ actor: text(actor), declaration: text(declaration) })) }),
+        ...(beat.rejectedAction && { rejectedAction: { ...beat.rejectedAction, actor: text(beat.rejectedAction.actor),
+          ...(beat.rejectedAction.declaration && { declaration: text(beat.rejectedAction.declaration) }) } }),
         ...(beat.frightened && { frightened: { ...beat.frightened, target: text(beat.frightened.target),
           cue: authoredText(beat.frightened.cue), cause: authoredText(beat.frightened.cause) } }),
         ...(beat.identifyByKnowledge && { identifyByKnowledge: {
@@ -2260,7 +2280,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Si un beat trae confirmedResult, usá exactamente ese texto como beat completo.
 - Si un segmento de narración trae questionOutcome, copiá questionOutcome.text.
 - featureResult: contá con tus palabras quién completó la maniobra y qué cambió; no copies un rótulo ni lo cuentes como si todavía quedara por hacer.
-- unansweredBy: contá que ese PNJ admite que no sabe la respuesta; no presentes un silencio inexplicable. Aprovechá las palabras del jugador en el contexto para hacer comprensible qué dato se desconoce, sin citar toda la pregunta ni inventar una respuesta. occupiedActors: si el fact nombra la acción pendiente, contá qué quedó pendiente y por qué. No menciones el presupuesto de acciones.
+- unansweredBy: contá que ese PNJ admite que no sabe la respuesta; no presentes un silencio inexplicable. Aprovechá las palabras del jugador en el contexto para hacer comprensible qué dato se desconoce, sin citar toda la pregunta ni inventar una respuesta. rejectedAction con reason:"action_used": ese personaje hizo lo anterior, no lo que dice declaration. Mostrá qué quedó sin hacer en la ficción; no copies la declaración como una cita ni menciones el turno o el presupuesto de acciones.
 - introduces: no uses el nombre del PNJ antes del segmento de su presentación, ni en el lead de ese segmento.
 - playerCallout: presentá en el lead quién le grita a quién; el servidor inserta las palabras del jugador entre comillas.
 - Si una réplica trae price, no copies el precio en el lead: el anfitrión lo añade después de la cita.
@@ -2288,7 +2308,7 @@ function draftFrom(reply: Reply): unknown {
 function narrationPayload({ committedAttacks: _committedAttacks, ...outcome }: SceneOutcome) {
   return { ...outcome, beats: outcome.beats.map(({ fact, ...beat }) => beat.quote === undefined
     ? beat.approach || beat.clueAtCost || beat.visibleInspection || beat.actions || beat.localActions
-      || beat.frightened || beat.identifyByKnowledge || beat.failedDistraction ? beat : { fact, ...beat } : {
+      || beat.frightened || beat.identifyByKnowledge || beat.failedDistraction || beat.rejectedAction ? beat : { fact, ...beat } : {
     replyId: beat.ref, speaker: replySpeaker(beat),
     addressees: beat.playerCallout ? [beat.playerCallout.target] : beat.questionOutcome?.askers ?? beat.questions?.map(({ asker }) => asker),
     ...(beat.playerCallout && { playerCallout: true }),
