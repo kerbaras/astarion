@@ -42,6 +42,21 @@ import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
 
+test("model names in public prose are hard failures unless part of an authored name", async () => {
+  const model = { async generate() {
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 2, flat: 2 } }) };
+  } };
+  const evidence = { facts: {}, sealedReplies: [{ text: "Les agradezco la Tierra preocupación." }],
+    committedAttacks: [], authoredNames: ["Puerta del Sol"] };
+  for (const draft of ["«Les agradezco la Tierra preocupación.»", "Terra baja.", "La puerta cede. Sol toma nota."]) {
+    const review = await reviewProse(model, draft, evidence, 1, () => true);
+    assert.equal(review.accepted, false);
+    assert.ok(review.hard?.stubs);
+  }
+  assert.equal((await reviewProse(model, "Cruzan la Puerta del Sol bajo el sol.", evidence, 1, () => true)).accepted, true);
+});
+
 test("narration cannot omit or contradict a sealed partial answer", () => {
   const fact = "Bea: el consejo firma los avisos. No figura quién paga.";
   const outcome: SceneOutcome = {

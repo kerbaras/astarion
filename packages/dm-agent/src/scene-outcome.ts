@@ -70,6 +70,7 @@ export type PrivatePayoff = { text: string; recipients: readonly string[]; fact:
 export type SceneOutcome = {
   scene: { name: string; question: string; frame?: string } | null;
   party: string[];
+  authoredNames?: string[];
   partyGenders?: Record<string, "masculino" | "femenino" | "neutro">;
   beats: OutcomeBeat[];
   motifs: { id: string; text: string }[];
@@ -1796,6 +1797,7 @@ export function buildSceneOutcome(params: {
     scene: scene ? { name: scene.name, question: openQuestion,
       ...(!sameScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
     party: sheets.map(({ name }) => name),
+    authoredNames: knowledge.publicNames,
     ...(Object.keys(partyGenders).length && { partyGenders }),
     beats: distinctFindings(beats),
     ...offerMotifs(state, ending || sameScene || execution.pendingRoll ? undefined : scene?.regionId, delivered),
@@ -2451,6 +2453,8 @@ export function proseGateEvidence(outcome: SceneOutcome) {
   const filtered = combatNarrationOutcome({ ...outcome, beats: outcome.beats.filter(({ combatOpening }) => !combatOpening) });
   return {
     facts: narrationPayload(filtered),
+    authoredNames: [...new Set([...(filtered.authoredNames ?? filtered.party),
+      ...filtered.beats.flatMap(({ introduces }) => introduces ?? [])])],
     sealedReplies: filtered.beats.flatMap((beat) => beat.quote === undefined ? [] :
       [{ replyId: beat.ref, speaker: replySpeaker(beat), text: beat.quote }]),
     committedAttacks: filtered.committedAttacks ?? [],

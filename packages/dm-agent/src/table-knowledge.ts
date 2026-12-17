@@ -131,6 +131,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   };
   return {
     knowsName: (id: string) => known.has(id),
+    publicNames: [...state.party.values()].map(({ sheet }) => String(sheet.name))
+      .concat([...known].flatMap((id) => nameForms(npcs.get(id)!.name)), [...knownSceneNames.values()]),
     mentionsName: (id: string, text: string) => {
       const npc = npcs.get(id);
       return npc && nameForms(npc.name).some((name) => mentionsTableTerm(text, name));
