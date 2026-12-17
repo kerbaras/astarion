@@ -4894,11 +4894,14 @@ for (const earlier of [false, true]) {
     const before = play(store, ctx, 1, [{ ...travel, dependsOn: undefined }]);
     assert.equal(before.execution.results[0].rejection?.code, "dependency_not_met");
     if (earlier) play(store, ctx, 2, [transfer]);
-    const { execution } = play(store, ctx, earlier ? 3 : 2, earlier ? [travel] : [transfer, travel]);
+    const { execution, outcome } = play(store, ctx, earlier ? 3 : 2, earlier ? [travel] : [transfer, travel]);
     assert.ok(store.read().some(({ type }) => type === "clue_handed_off"));
     assert.ok(store.read().every(({ type }) => type !== "npc_utterance"));
     assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
     assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+    const text = renderSceneOutcome(outcome);
+    assert.match(text, /El grupo cruza el canal/u);
+    assert.doesNotMatch(text, /les entrega una carta sellada/u);
   });
 }
 

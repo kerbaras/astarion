@@ -10,6 +10,7 @@ import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { toImprovisation } from "./d20.js";
 import { recallPresetPrefix } from "./findings.js";
+import { crossingHandoff, crossingHandoffEvidence, handoffItem } from "./handoff-evidence.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
@@ -260,15 +261,6 @@ function resolveCombatant(
 
 type DialogueResponse = Extract<Command, { type: "npc_dialogue" }>["response"];
 
-const handoffItem = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
-  .match(/\b(?:una?|el|la)\s+(\p{L}+)/u)?.[1];
-const crossingHandoff = (crossing: string | undefined) => {
-  const clause = crossing?.match(/^([^«]+):\s*«([^»]+)»/u);
-  const action = clause?.[1].match(/\b(?:les (?:pone en la mano|da|entrega|pasa)) ((?:un|una|el|la) ([^.!?;]+))$/iu);
-  const item = action && handoffItem(action[1]);
-  if (clause && action && item) return { lead: clause[1], gist: clause[2], item, propName: action[2] };
-};
-
 function isItemOnlyCondition(condition: string, { item, propName }: NonNullable<ReturnType<typeof crossingHandoff>>) {
   return [item, propName].some((name) => ["el", "la", "un", "una"].some((article) => {
     const receipt = `con ${article} ${name} en mano`;
@@ -280,21 +272,8 @@ function handoffEvidence(state: Projection, events: readonly CanonEvent[], sessi
   const route = openTravelRoute(state, sessionId, intent);
   const handoff = crossingHandoff(route?.crossing);
   if (!route || !handoff || !intent.departureCondition || !declarationContains(intent.departureCondition, handoff.item)) return;
-  const entered = state.sceneWorld?.visits.get(sessionId)?.at(-1)?.entered.seq ?? 0;
-  const dialogue = events.find((event) =>
-    event.seq > entered && event.sessionId === sessionId && event.type === "npc_utterance"
-    && event.payload.sceneId === route.from && event.payload.narrativeHandoff?.lead === handoff.lead
-    && event.payload.gist === handoff.gist);
-  const heroes = new Set(presentHeroes(state, sessionId));
-  const propIds = new Set<string>();
-  let deliverySeq = dialogue?.seq ?? 0;
-  for (const [id, { definition, handoffs }] of state.sceneWorld?.clues ?? []) {
-    if (!definition.prop || !declarationContains(definition.prop.name, handoff.propName)) continue;
-    propIds.add(id);
-    const transfer = handoffs?.filter((event) => event.sessionId === sessionId).at(-1);
-    if (transfer && heroes.has(transfer.toId)) deliverySeq = Math.max(deliverySeq, transfer.seq);
-  }
-  return { route, deliverySeq, propIds, item: handoff.item, lead: handoff.lead,
+  return { route, ...crossingHandoffEvidence(state, events, sessionId, route.from, handoff),
+    item: handoff.item, lead: handoff.lead,
     itemOnly: isItemOnlyCondition(intent.departureCondition, handoff) };
 }
 

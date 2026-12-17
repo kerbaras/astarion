@@ -7,6 +7,7 @@ import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
+import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel, Message, Reply } from "./model.js";
 import type { NarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
@@ -813,13 +814,10 @@ function tell(
       if (committedActions?.length) beat.committedActions = committedActions;
       const route = state.sceneWorld?.topology.routes.find(({ id }) => id === event.payload.routeId);
       let crossing = route?.crossing;
-      const performed = crossing && events.find((prior) => prior.seq < event.seq && prior.sessionId === sessionId
-        && prior.type === "npc_utterance" && prior.payload.sceneId === route?.from
-        && prior.payload.narrativeHandoff
-        && crossing!.startsWith(`${prior.payload.narrativeHandoff.lead}: «${prior.payload.gist}»`));
-      if (performed && performed.type === "npc_utterance") {
-        crossing = crossing!.slice(`${performed.payload.narrativeHandoff!.lead}: «${performed.payload.gist}»`.length)
-          .replace(/^[.!?\s]+/u, "");
+      const handoff = crossingHandoff(crossing);
+      if (route && crossing && handoff
+        && crossingHandoffEvidence(stateAt(state, events, event.seq - 1), events, sessionId, route.from, handoff).deliverySeq) {
+        crossing = crossing.slice(handoff.prefix.length).replace(/^[.!?\s]+/u, "");
       }
       if (crossing) {
         const text = tableKnowledge(state, sessionId).authoredText(crossing);
