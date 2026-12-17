@@ -844,3 +844,52 @@ test("strict hosted game completes and replays cleanly when planner returns a qu
   const replayed = replay(verifyStore.read(), d20Ruleset);
   assert.equal(projectScene(replayed, "observe-strict-replay")?.features.get("service_gate")?.state, "closed");
 });
+
+test("pre-travel targetless observationResult is validated against the departure scene, not the destination scene", (t) => {
+  const kit = templeKit();
+  kit.kit.topologies[0].scenes[1].features.push({
+    id: "altar_bell",
+    name: "Campana de bronce",
+    initialState: "quiet",
+    states: ["quiet", "rung"],
+  });
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const ctx = { sessionId: "run_1", actor: "setup" };
+  store.initialize(kit, 7, ctx, { topologyId: "main" });
+  store.record({ type: "enter_scene", sceneId: "courtyard", cause: { sourceId: "setup" } }, ctx);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: makeSheet("ana", "Ana") }, ctx);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: makeSheet("bea", "Bea") }, ctx);
+
+  const plan: TurnPlan = {
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [
+      { seat: "ana", text: "Escucho si suena algo y entramos al altar." },
+      { seat: "bea", text: "Vamos al altar." },
+    ],
+    intents: [
+      {
+        id: "pre_obs",
+        kind: "observe",
+        actor: "ana",
+        span: "Escucho si suena algo",
+        observationResult: "Ana revisa el patio y no escucha ninguna campana ni señal de alarma.",
+      },
+      { id: "go_ana", kind: "travel", actor: "ana", span: "entramos al altar.", routeId: "to_altar", sharedDeparture: true },
+      { id: "go_bea", kind: "travel", actor: "bea", span: "Vamos al altar.", routeId: "to_altar", sharedDeparture: true },
+    ],
+  };
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  const outcome = buildSceneOutcome({
+    events: store.read(),
+    state: store.project(),
+    sessionId: ctx.sessionId,
+    execution,
+    delivered: [],
+  });
+  const obsBeat = outcome.beats.find(({ ref }) => ref === "r:pre_obs");
+  assert.ok(obsBeat, "pre-travel observation beat should exist");
+  assert.equal(obsBeat.fact, "Ana revisa el patio y no escucha ninguna campana ni señal de alarma.");
+});

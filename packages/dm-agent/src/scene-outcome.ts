@@ -1121,7 +1121,6 @@ export function buildSceneOutcome(params: {
   const { events, state, sessionId, execution, delivered, privatePayoffs, combatGuidance, onRepetition } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const before = tableKnowledge(stateAt(state, events, execution.plan.sequence), sessionId);
-  const beforeKnowledge = before;
   const bySeq = new Map(events.map((event) => [event.seq, event]));
   const truceEnded = execution.combatSeqs?.some((seq) => {
     const event = bySeq.get(seq);
@@ -1786,9 +1785,12 @@ export function buildSceneOutcome(params: {
     }
     if (beats.length === before && !suppressed && result.summary) {
       const targetlessObserve = result.kind === "observe" && !intent?.featureId;
-      const safeObs = targetlessObserve ? safeTargetlessObservation(result.summary, state, sessionId, knowledge) : undefined;
+      const visitState = targetlessObserve ? stateAt(state, events, currentVisit) : undefined;
+      const safeObs = visitState
+        ? safeTargetlessObservation(result.summary, visitState, sessionId, tableKnowledge(visitState, sessionId))
+        : undefined;
       const summary = targetlessObserve
-        ? (safeObs && beforeKnowledge.isPublicTranscriptText(safeObs) ? safeObs : defaultTargetlessObservation(nameOf(result.actor)))
+        ? (safeObs ?? defaultTargetlessObservation(nameOf(result.actor)))
         : result.summary;
       const positioning = (result.kind === "move_local" || (result.kind === "observe" && Boolean(intent?.featureId)))
         && result.status === "applied" && !result.eventSeqs.length
