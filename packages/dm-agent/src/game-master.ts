@@ -23,7 +23,6 @@ Sos el Game Master: orquestás la mesa. Leés la charla, decidís si un momento 
 - Storyteller: su brief y cueSheet ya están acá; consult_storyteller solo ante un giro brusco del grupo.
 - Rulekeeper: rules_lookup o rules_ruling solo ante una regla dudosa o una acción cuya Prueba no es obvia. Tus intents igual pasan por él al confirmar el plan.
 - Cartographer: map_* antes de un viaje o cuando hay alertas de entidades.
-- owedReplies: cada pendiente se salda con el dato que responde esa pregunta, si la mesa ya puede verlo (lo dicho en escena, un rasgo abierto). Nunca la saldes con otro dato público que no la responda; si el dato todavía no es público, dejala pendiente.
 - narratorCue (en submit_turn_plan, opcional) es tu nota pública al narrador: focus, qué tiene que aterrizar y con qué de lo que dijo cada jugador conecta; spotlight, ids de asientos a nombrar; pacing linger o brisk; ambience, hasta tres detalles ambientales para que suelte si la charla sigue sin vos. Nada de secretos, notas del DM, resultados ocultos, pistas ni opciones.`;
 
 const NARRATOR_CUE_ADDENDUM = `## Nota del Game Master (gameMasterCue)
@@ -64,6 +63,24 @@ function parseSaved(raw: unknown): SavedGameMaster | undefined {
   return { gameMaster: 1, storyteller: saved.storyteller, ...(cue && cue.success && { cue: { turn: saved.cue!.turn, cue: cue.data } }) };
 }
 
+/** The reply ledger's owed asks beside every answer an NPC here may now give, so the Brain pays each once it can. */
+function owedRepliesBrief({ owedReplies, planContext, transcript }: BrainContextRequest): string | undefined {
+  if (!owedReplies?.length) return undefined;
+  const asks = owedReplies.map(({ id, seat, span }) => {
+    const said = transcript?.players.find(({ playerId, text }) => playerId === seat && text.includes(span))?.text ?? span;
+    return `- ${id}, de ${transcript?.names.get(seat) ?? seat}: «${said}»`;
+  });
+  const answers = [...new Set(planContext.scene?.npcs.flatMap(({ name, askClues }) =>
+    askClues.filter(({ gateOpen }) => gateOpen).map(({ clueId, fact }) => `- ${name} (${clueId}): ${fact}`)) ?? [])];
+  return [
+    "## Respuestas pendientes",
+    "La mesa sigue esperando estas respuestas (id de owedReplies y mensaje original):",
+    ...asks,
+    ...answers.length ? ["Lo que los PNJ de acá ya pueden responder (askClues con gate abierto):", ...answers] : [],
+    "Si algo de eso responde una pendiente, saldala en este plan con replyAnswers (su id, su span exacto y la respuesta concreta, dirigida a quien preguntó), aunque nadie la vuelva a pedir. Nunca la saldes con un dato que no responde esa pregunta.",
+  ].join("\n");
+}
+
 /** Runs one graph node inside its own Langfuse span, under the sub-agent's role. */
 function node<S, U>(role: "storyteller" | "rulekeeper" | "cartographer" | "narrator", name: string, run: (state: S) => U | Promise<U>) {
   return (state: S) => withModelRole(role, () => observeTool({ id: `${name}-${Date.now()}`, name, args: {} }, () => run(state)));
@@ -97,14 +114,14 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
         tools: cartographerTools(init.model, request),
       } };
     }))
-    .addNode("brief", ({ story, rules, map }) => {
+    .addNode("brief", ({ request, story, rules, map }) => {
       const alerts = map?.alerts.length
         ? `\nAlertas del Cartographer desde tu último turno:\n${map.alerts.map((alert) => `- ${alertText(alert)}`).join("\n")}`
         : "";
       return { bundle: {
         ...story,
         systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, RULEKEEPER_CONSULT_ADDENDUM,
-          map && `${CARTOGRAPHER_ADDENDUM}${alerts}`].filter(Boolean).join("\n\n"),
+          map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, owedRepliesBrief(request)].filter(Boolean).join("\n\n"),
         tools: [...story.tools ?? [], ...rules, ...map?.tools ?? []],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,
         narratorCue: true,

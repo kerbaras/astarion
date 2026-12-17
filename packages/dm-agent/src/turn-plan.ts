@@ -2174,6 +2174,7 @@ export async function planTurn(
       planContext,
       transcript: params.transcript,
       knowledge: tableKnowledge(params.state, params.sessionId, undefined, params.transcript?.narration),
+      ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;

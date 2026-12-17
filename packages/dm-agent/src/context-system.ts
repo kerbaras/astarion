@@ -5,7 +5,7 @@ import type { NarrationContext, NarrationTranscript, SceneCompaction } from "./n
 import type { SceneOutcome } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import { gmNotesLookupTool } from "./world-lore.js";
-import type { PlanContext, TurnPlan } from "./turn-plan.js";
+import type { OwedReply, PlanContext, TurnPlan } from "./turn-plan.js";
 
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
 export type { NarrationContext, NarrationTranscript, SceneCompaction };
@@ -80,6 +80,8 @@ export type BrainContextRequest = {
   planContext: PlanContext;
   transcript?: ContextTranscript;
   knowledge: TableKnowledge;
+  /** Player asks the reply ledger still holds from earlier beats. */
+  owedReplies?: readonly OwedReply[];
 };
 
 export type NarratorContextRequest = {
