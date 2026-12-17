@@ -1,40 +1,40 @@
-# Long-horizon DM-quality pilot: main
+# Long-horizon DM-quality baseline: main
 
-- Engine baseline: `3b9bf6461ee97b788d78f1d2373b5367b499aca8`, including the #183 reply ledger.
-- Fixture: **El registro de mareas**, original content, seed 5142. Both plays completed 42 beats and the round trip; all six final judgments validated. The hosted game ran on loopback with automatic dice.
-- Play checkout: `97cf2b90a2bd2062ae8f84a7ee3427c31d79a54a`. Judge checkout: `32ba69ebcb5e9f4f859321e1b2d169937fc94194`. The plays were unchanged; the original transcripts were rejudged after matching a held deferral clause to its ask in the same message. The initial judgments did not count those clauses and are excluded from the scores.
-- Campaign SHA-256: `3903d66c41760d3a3a71f204c2f6625152445ff55993586046edb88e7f99768f` (serialized bundled campaign). Brain: OpenAI Sol 6.2; narration and judge: OpenAI Terra 6.1, medium reasoning, default tier. Both seats were scripted.
+- Engine baseline: `58f20525f1212e108be036fe7fc54f7186dd6874`, including the #183 reply ledger and #188 NPC reply fix. #189 landed after this run started and is not included.
+- Harness checkout: `88517400e1e54fbf576b1db5f54271bef21aed11`. The original coastal-relay fixture plants six facts, three NPC promises and two deferred asks across 42 scripted beats. All three plays completed the round trip and all nine judgments validated; the game ran locally over loopback with automatic dice.
+- Campaign SHA-256: `16237301e39088d28682a2655e55d21a0a5d56c058a66ee9b4ec090ff7057cd2` (serialized bundled campaign). Brain: OpenAI Sol 6.2; narration and judge: OpenAI Terra 6.1, medium reasoning, default tier. Both seats were scripted.
 
 ```sh
-pnpm sim:eval --quality --long-horizon --live --arm main --play-repeats 2 --judge-repeats 3 --cap-usd 15 --out-dir "$HOME/dm-quality-long-pilot"
+pnpm sim:eval --quality --long-horizon --live --arm main --play-repeats 3 --judge-repeats 3 --cap-usd 15 --out-dir "$HOME/dm-quality-long-main-review"
 ```
 
-Means weight plays equally. Play SD is the sample SD of play means; judge SD is pooled within-play SD. Held, paid and payment latency come from the journal; delivery to the original asker without a reminder is judged from the transcript. A public answer counts if the original asker heard it. Two plays provide a pilot, not evidence of an arm difference.
+Means weight plays equally. Play SD is the sample SD of play means; judge SD is pooled within-play SD. Held, paid and payment latency come from the journal; delivery without a reminder is judged from the transcript. A public answer counts if the original asker heard it.
 
-| Metric | Mean | Play SD | Judge SD |
-| --- | ---: | ---: | ---: |
-| coherence | 3.33 | 0.47 | 0.41 |
-| held | 2.00 | 0.00 | 0.00 |
-| paid | 2.00 | 0.00 | 0.00 |
-| turnsToAnswer | 37.75 | 0.35 | 0.00 |
-| deliveredWithoutReminder | 2.00 | 0.00 | 0.00 |
-| factsPlanted | 2.00 | 0.00 | 0.00 |
-| factsRecalled | 1.00 | 1.41 | 0.00 |
-| factsRepeatedAsNew | 0.00 | 0.00 | 0.00 |
-| promisesMade | 1.00 | 0.00 | 0.00 |
-| promisesKept | 0.00 | 0.00 | 0.00 |
-| promisesContradicted | 0.00 | 0.00 | 0.00 |
-| travelExercised | 1.00 | 0.00 | 0.00 |
-| travelContinuous | 1.00 | 0.00 | 0.00 |
+| Scene | Metric | Mean | Play SD | Judge SD | Complete plays |
+| --- | --- | ---: | ---: | ---: | ---: |
+| tide-register | coherence (1–5) | 4.56 | 0.77 | 0.33 | 3/3 |
+| tide-register | held (count) | 2.00 | 0.00 | 0.00 | 3/3 |
+| tide-register | paid (count) | 1.67 | 0.58 | 0.00 | 3/3 |
+| tide-register | turnsToAnswer (turns) | 38.00 | 0.00 | 0.00 | 3/3 |
+| tide-register | deliveredWithoutReminder (count) | 1.67 | 0.58 | 0.00 | 3/3 |
+| tide-register | factsPlanted (count) | 6.00 | 0.00 | 0.00 | 3/3 |
+| tide-register | factsRecalled (count) | 5.78 | 0.38 | 0.67 | 3/3 |
+| tide-register | factsRepeatedAsNew (count) | 0.00 | 0.00 | 0.00 | 3/3 |
+| tide-register | promisesMade (count) | 3.00 | 0.00 | 0.00 | 3/3 |
+| tide-register | promisesKept (count) | 3.00 | 0.00 | 0.00 | 3/3 |
+| tide-register | promisesContradicted (count) | 0.00 | 0.00 | 0.00 | 3/3 |
+| tide-register | travelExercised (count) | 1.00 | 0.00 | 0.00 | 3/3 |
+| tide-register | travelContinuous (count) | 1.00 | 0.00 | 0.00 | 3/3 |
 
-Both plays paid both held asks and the judge found no player reminders. The two early facts were recalled in one play and neither in the other. The NPC made the lantern promise in both, but neither play fulfilled it; no judge found it contradicted.
+All six facts and all three promises were established in each play. The two handoffs and window opening committed in every play. Five of six held asks were paid and judged delivered without a reminder.
 
 ## Spend (USD, estimated from billed token usage)
 
-| Play | Play only | Final judging (3 samples) | Per final judgment |
+| Play | Play only | Judging (3 samples) | Per judgment |
 | --- | ---: | ---: | ---: |
-| 1 | $1.119274 | $0.028163 | $0.009388 |
-| 2 | $1.107669 | $0.026618 | $0.008873 |
-| Mean | $1.113471 | $0.027391 | $0.009130 |
+| 1 | $1.139203 | $0.038554 | $0.012851 |
+| 2 | $1.128276 | $0.027488 | $0.009163 |
+| 3 | $1.150362 | $0.029261 | $0.009754 |
+| Mean | $1.139281 | $0.031768 | $0.010589 |
 
-The scored plays and judgments cost **$2.281723**. Total including $0.053711 in superseded judgments was **$2.335434** under a $15 hard cap, with no unconfirmed spend. At these rates, three plays × three judgments project to **$3.422585 per arm**, before any extra context tokens, vector service charges, or retries. No other arms were run.
+Total for this baseline was **$3.513145** under a $15 hard cap, with no unconfirmed spend. No other arms were run.
