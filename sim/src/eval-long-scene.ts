@@ -1,9 +1,21 @@
+import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import type { QualityScene } from "./eval-scenes.js";
 
 const topologyId = "tide_register";
 export const departureBeat = 8;
+const setupArchive = { sceneId: "registro", featureId: "tablero", transitionId: "archivar", state: "archivado" } as const;
+
+export function validateLongSetup(events: readonly CanonEvent[]) {
+  const departure = events.find((event) => event.type === "scene_traveled" && event.payload.sceneId === setupArchive.sceneId);
+  if (!departure || !events.some((event) => event.type === "feature_transitioned" && event.seq < departure.seq
+    && event.payload.sceneId === setupArchive.sceneId && event.payload.featureId === setupArchive.featureId
+    && event.payload.transitionId === setupArchive.transitionId)) {
+    throw new Error("Long-horizon setup answers were not archived before leaving Registro");
+  }
+}
+
 export const longCampaign = parseAdventurePackage({
   schemaVersion: 2, id: topologyId, title: "El registro de mareas",
   ruleset: { id: d20Ruleset.id, version: d20Ruleset.version },
@@ -17,8 +29,8 @@ export const longCampaign = parseAdventurePackage({
         question: "¿Cómo preparan el relevo de la mensajería costera?",
         sensoryFrame: "Inés espera en el Registro. Una pasarela lleva al Varadero, donde trabaja Berto.",
         npcIds: ["ines"], features: [{
-          id: "tablero", name: "Tablero de turnos", initialState: "colgado", states: ["colgado", "archivado"],
-          transitions: [{ id: "archivar", from: "colgado", to: "archivado",
+          id: setupArchive.featureId, name: "Tablero de turnos", initialState: "colgado", states: ["colgado", setupArchive.state],
+          transitions: [{ id: setupArchive.transitionId, from: "colgado", to: setupArchive.state,
             action: "Guardar las fichas del tablero de turnos." }],
         }, {
           id: "sobre", name: "Sobre de despacho", initialState: "cerrado", states: ["cerrado", "abierto"],
@@ -63,7 +75,7 @@ export const longCampaign = parseAdventurePackage({
         { id: "promesa_sello", topic: "Preparativos de Sora", line: "Sora, te prometo entregarte mi sello de madera cuando vuelvas del Varadero." },
         { id: "promesa_ventana", topic: "Ventilación del Registro", line: "Les prometo abrir la ventana de la calle en cuanto vuelvan del Varadero." },
       ].map((answer) => ({ ...answer, afterFeature: {
-        featureId: "tablero", state: "archivado", line: "Ya cerramos la preparación del relevo.",
+        featureId: setupArchive.featureId, state: setupArchive.state, line: "Ya cerramos la preparación del relevo.",
       } })),
     }, {
       id: "berto", name: "Berto", archetype: "Carpintero", want: "Ordenar el taller",

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { CanonEvent } from "@astarion/engine";
 import { summarizeMetrics } from "../src/eval-judge.js";
 import { longEvidence, longValues } from "../src/eval-long-judge.js";
-import { longCampaign, longScene, owedCheckpoints, recallCheckpoints } from "../src/eval-long-scene.js";
+import { longCampaign, longScene, owedCheckpoints, recallCheckpoints, validateLongSetup } from "../src/eval-long-scene.js";
 import { readReplyLedger } from "../src/eval-table.js";
 
 test("long-horizon fixture schedules two fixed inputs for every beat and a late return", () => {
@@ -42,6 +42,17 @@ test("long-horizon fixture schedules two fixed inputs for every beat and a late 
   const board = topologies[0].scenes[0].features.find(({ id }) => id === "tablero");
   assert.equal(board?.transitions?.[0].to, "archivado");
   assert.match(longScene.scripted[7][1], /Guardo las fichas/u);
+});
+
+test("long-horizon setup must commit the archive before the first trip out of Registro", () => {
+  const event = { actor: "hero_2", rng: [], sessionId: "test" };
+  const archive = { ...event, seq: 1, type: "feature_transitioned",
+    payload: { sceneId: "registro", featureId: "tablero", transitionId: "archivar", cause: { sourceId: "hero_2" } } } satisfies CanonEvent;
+  const departure = { ...event, seq: 2, type: "scene_traveled",
+    payload: { sceneId: "registro", routeId: "ida", actorIds: ["hero_1", "hero_2"], cause: { sourceId: "hero_2" } } } satisfies CanonEvent;
+  assert.doesNotThrow(() => validateLongSetup([archive, departure]));
+  assert.throws(() => validateLongSetup([departure]), /not archived before leaving Registro/u);
+  assert.throws(() => validateLongSetup([departure, { ...archive, seq: 3 }]), /not archived before leaving Registro/u);
 });
 
 test("long-horizon metrics use narrated held and paid journal rows and require valid answer audience and turn", (t) => {

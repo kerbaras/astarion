@@ -8,7 +8,7 @@ import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { resolveEvalArm } from "./eval-arms.js";
 import { judgeQuality, qualityEvidence, qualityFormat, qualityRubric, qualityValues, summarizeMetrics } from "./eval-judge.js";
 import { judgeLong, longEvidence, longFormat } from "./eval-long-judge.js";
-import { longCampaign, longScene } from "./eval-long-scene.js";
+import { departureBeat, longCampaign, longScene, validateLongSetup } from "./eval-long-scene.js";
 import { qualityScenes } from "./eval-scenes.js";
 import { evalIssue, playTable } from "./eval-table.js";
 
@@ -68,7 +68,14 @@ export async function runQuality(
       const issues = [...table.issues];
       if (longHorizon && table.outcome !== "interrupted" && table.timings.length !== scene.turns) {
         issues.push(evalIssue(new Error("Long-horizon play ended before the final checkpoint"), table.timings.at(-1)?.turn ?? 0, "play"));
-      } else if (table.outcome !== "interrupted") {
+      } else if (longHorizon && table.outcome !== "interrupted") {
+        try {
+          validateLongSetup(table.events);
+        } catch (error) {
+          issues.push(evalIssue(error, table.timings[departureBeat - 1].turn, "play"));
+        }
+      }
+      if (table.outcome !== "interrupted" && !issues.length) {
         try {
           const assess: () => Promise<Awaited<ReturnType<typeof judgeQuality | typeof judgeLong>>> = longHorizon
             ? judgeLong.bind(null, judge, longEvidence(table))
