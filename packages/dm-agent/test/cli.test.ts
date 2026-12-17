@@ -240,6 +240,23 @@ test("host starts from saved model and Langfuse settings with a fresh private lo
     const resumed = await start(resume, { ASTARION_MESA_DIR: mesaDir });
     assert.deepEqual(resumed.match(/^Asiento \d: .*#seat=\S+$/gm), seatLinks);
 
+    const legacyDataDir = join(home, "legacy-game");
+    const legacyStartup = await start(["--data-dir", legacyDataDir]);
+    const legacyGameId = /\/play\/(game_[a-f0-9]{32})/.exec(legacyStartup)?.[1];
+    assert.ok(legacyGameId);
+    const legacyCanon = join(legacyDataDir, `${legacyGameId}.sqlite`);
+    const crash = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { DatabaseSync } from "node:sqlite";
+      const db = new DatabaseSync(process.argv[1]);
+      db.exec("PRAGMA journal_mode=DELETE; PRAGMA cache_size=2; BEGIN IMMEDIATE");
+      db.exec("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.phase', 'waiting', '$.turn', 2)");
+      db.exec("CREATE TABLE spill (bytes BLOB); INSERT INTO spill VALUES (zeroblob(1000000))");
+      process.kill(process.pid, "SIGKILL");
+    `, legacyCanon]);
+    assert.equal(crash.signal, "SIGKILL");
+    assert.ok(existsSync(`${legacyCanon}-journal`));
+    assert.match(await start(["--data-dir", legacyDataDir, "--resume-game", legacyGameId]), /Invitación:/);
+
     const explicit = { LANGFUSE_HOST: "http://127.0.0.1:4000" };
     assert.deepEqual(hostLangfuseEnv(explicit, home), explicit);
     assert.deepEqual(hostLangfuseEnv({}, home), {
