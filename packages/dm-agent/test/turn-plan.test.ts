@@ -2543,6 +2543,31 @@ test("a narrative improvisation can target a reachable scene feature without cha
   assert.ok(!combat());
 });
 
+test("a feature improvisation is only a clarification choice when the hero can reach it", async (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.zone = "cuerpo_a_cuerpo";
+  const { store, ctx, play } = combatTable(t, 12, kit);
+  const span = "Le doy unos golpecitos.";
+  const options = ["lantern", "door"].map((targetId) => ({
+    label: targetId === "lantern" ? "Al farol" : "A la puerta",
+    intent: { id: targetId, kind: "improvise", actor: "ana", span, targetId,
+      improvisation: { id: "tap", name: "Dar golpecitos", target: "any", roll: "none" } },
+  }));
+  const model: DmModel = { async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+      intents: [], clarification: { seat: "ana", question: "¿A qué le das golpecitos?", options },
+    } }] };
+  } };
+  const ask = () => {
+    const events = store.read();
+    return planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId,
+      state: replay(events), events, inputs: [{ seat: "ana", text: span }] });
+  };
+  await assert.rejects(ask(), /Al farol.*fuera del alcance de Ana/u);
+  assert.equal(play("ana", { kind: "move_local", targetId: "lantern" }).results[0].status, "applied");
+  assert.deepEqual(pendingClarification(await ask())?.optionIntents, options.map(({ intent }) => intent));
+});
+
 test("a successful boost grants only the beneficiary reach to the specified feature", (t) => {
   const kit = sluiceKit();
   kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.zone = "cuerpo_a_cuerpo";

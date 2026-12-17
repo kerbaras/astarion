@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, defeatedNpcInScene, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -975,11 +975,17 @@ function clarificationIntentProblem(
         return `La opción «${label}» requiere una improvisación en una escena activa.`;
       }
       if (combat.active && combat.currentActor !== intent.actor) return `No es el turno de ${hero.name}.`;
-      if (scene.features.some(({ id }) => id === intent.targetId)) {
+      const feature = scene.features.find(({ id }) => id === intent.targetId);
+      if (feature) {
         const action = intent.improvisation;
-        return !combat.active && action?.target === "any" && action.roll !== "attack"
-          && action.damage === undefined && action.healing === undefined && action.condition === undefined && !intent.reachFeatureId
-          ? undefined : `La opción «${label}» requiere una maniobra narrativa de exploración.`;
+        if (combat.active || action?.target !== "any" || action.roll === "attack"
+          || action.damage !== undefined || action.healing !== undefined || action.condition !== undefined || intent.reachFeatureId) {
+          return `La opción «${label}» requiere una maniobra narrativa de exploración.`;
+        }
+        if (feature.zone !== undefined && !hasFeatureReach(state, sessionId, intent.actor, feature.id, feature.zone)) {
+          return `La opción «${label}» queda fuera del alcance de ${hero.name}.`;
+        }
+        return undefined;
       }
       if (intent.targetId && !party.some(({ id }) => id === intent.targetId)
         && !monsters.some(({ id }) => id === intent.targetId)
