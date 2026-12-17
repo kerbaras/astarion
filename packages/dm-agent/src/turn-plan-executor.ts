@@ -1064,11 +1064,9 @@ function adjudicateIntent(
           const step = committed?.type === "local_moved" && committed.payload.action === "step" ? committed.payload : undefined;
           const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
           const sharedEngagement = inCombat && action === "step" && !intent.zone
-            && target?.actorKind === actor.actorKind && engagements
-            && [...engagements].some(([from, to]) => {
-              const foe = from === intent.actor ? to : to === intent.actor ? from : undefined;
-              return foe !== undefined && (engagements.get(foe) === target.sheet.id || engagements.get(target.sheet.id) === foe);
-            });
+            && target?.actorKind === actor.actorKind && anchorZone !== undefined
+            && Math.abs(ZONE_ORDER[anchorZone] - currentRank) <= 1
+            && shareEngagedFoe(engagements, intent.actor, target.sheet.id);
           const targetZone = step?.targetZone ?? (engage ? "cuerpo_a_cuerpo" : intent.zone ?? (sharedEngagement ? currentZone : nextBand));
           const sameBand = !committed && targetZone === currentZone;
           const sameBandStep = sameBand && action === "step";
@@ -1405,7 +1403,9 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_target", "No hay un aliado presente para revisar.", state, sessionId) };
         }
         const zone = (hero: CharacterSheet) => scene.positions.get(hero.id) ?? hero.zone;
-        if (inCombat && zone(actor) !== zone(ally)) {
+        const distance = Math.abs(ZONE_ORDER[zone(actor)] - ZONE_ORDER[zone(ally)]);
+        const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
+        if (inCombat && distance !== 0 && !(distance === 1 && shareEngagedFoe(engagements, actor.id, ally.id))) {
           const obstacle = `${ally.name} está fuera de alcance`;
           return { result: reject(intent, "out_of_range", obstacle, state, sessionId, obstacle) };
         }
@@ -1915,6 +1915,13 @@ function followRetreat(
 }
 
 const turnIndex = (combat: Combat, actor: string | null) => combat.order.findIndex(({ id }) => id === actor);
+
+function shareEngagedFoe(engagements: ReadonlyMap<string, string> | undefined, actorId: string, allyId: string) {
+  return engagements !== undefined && [...engagements].some(([from, to]) => {
+    const foe = from === actorId ? to : to === actorId ? from : undefined;
+    return foe !== undefined && (engagements.get(foe) === allyId || engagements.get(allyId) === foe);
+  });
+}
 
 function freeExplorationImprovisation(intent: TurnPlanIntent, state: Projection, sessionId: string) {
   const action = intent.improvisation;

@@ -3320,7 +3320,7 @@ test("same-band positioning beside an ally spends movement before an out-of-rang
   assert.doesNotMatch(JSON.stringify(outcome), /\bzona\b|Esquivar|Pasar turno|combat:finish-turn/u);
 });
 
-test("interposing beside an ally engaged with the same foe preserves melee reach", (t) => {
+function sharedFoeCombat(t: TestContext) {
   const { store, ctx, state, rules } = combatTable(t);
   const record = (command: Command) => store.record(command, ctx);
   const foe = createMonster("E", { id: "guard", name: "Sereno", zone: "cuerpo_a_cuerpo" });
@@ -3339,6 +3339,11 @@ test("interposing beside an ally engaged with the same foe preserves melee reach
   next("guard"); engage("guard", "bea");
   next("ana"); engage("ana", "guard");
   next("bea"); next("guard"); next("ana");
+  return { store, ctx, state, rules };
+}
+
+test("interposing beside an ally engaged with the same foe preserves melee reach", (t) => {
+  const { store, ctx, state, rules } = sharedFoeCombat(t);
   const execution = executeTurnPlan({
     runId: ctx.sessionId, turn: 1, sequence: state().seq,
     inputs: [{ seat: "ana", text: "Me planto entre Bea y el Sereno y le pego." }],
@@ -3350,6 +3355,28 @@ test("interposing beside an ally engaged with the same foe preserves melee reach
   assert.deepEqual(execution.results.map(({ status, rejection }) => [status, rejection?.code]), [
     ["applied", undefined], ["applied", undefined],
   ]);
+  assert.equal(rules("act").filter(({ payload }) => payload.args.actorId === "ana").length, 1);
+});
+
+test("approaching a shared foe's adjacent ally puts that ally within checking reach", (t) => {
+  const { store, ctx, state, rules } = sharedFoeCombat(t);
+  const local = () => state().sceneWorld!.actions.get(ctx.sessionId)!;
+  assert.equal(local().positions.get("ana"), "cuerpo_a_cuerpo");
+  assert.equal(state().party.get("bea")?.sheet.zone, "cerca");
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: "ana", text: "Me pongo junto a Bea, reviso si está consciente y le pego al Sereno." }],
+    intents: [
+      { id: "step", actor: "ana", kind: "move_local", targetId: "bea", span: "Me pongo junto a Bea" },
+      { id: "check", actor: "ana", kind: "check_condition", targetId: "bea", span: "reviso si está consciente" },
+      { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: "le pego al Sereno" },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status, rejection }) => [status, rejection?.code]), [
+    ["applied", undefined], ["applied", undefined], ["applied", undefined],
+  ]);
+  const afterStep = replay(store.read().filter(({ seq }) => seq <= execution.results[0].eventSeqs[0]), d20Ruleset);
+  assert.equal(afterStep.sceneWorld?.actions.get(ctx.sessionId)?.engagements.get("ana"), "guard");
   assert.equal(rules("act").filter(({ payload }) => payload.args.actorId === "ana").length, 1);
 });
 
