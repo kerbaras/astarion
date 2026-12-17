@@ -6,6 +6,8 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
+import { sanitizeNarratorBundle } from "./context-system.js";
+import type { NarratorContextResult } from "./context-system.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel, Message, Reply } from "./model.js";
@@ -2590,6 +2592,7 @@ export async function narrateSceneOutcome(
   model: DmModel, outcome: SceneOutcome, withheld: readonly string[], hidden: readonly string[] = [], context?: NarrationContext,
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
   draftContext?: { gameId: string; turn: number },
+  contextBundle?: NarratorContextResult,
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messageHistory: Message[] = [];
@@ -2597,6 +2600,14 @@ export async function narrateSceneOutcome(
   const proseReviews: ProseReview[] = [];
   const forbidden = [...withheld, ...hidden, ...privateNpcTerms];
   const publicText = (text: string) => (publicFactText?.(text) ?? true) && !forbidden.some((term) => mentionsTableTerm(text, term));
+  const sanitizedBundle = contextBundle ? sanitizeNarratorBundle(contextBundle, publicText, publicFactText ?? publicText) : undefined;
+  const activeContext = sanitizedBundle?.narrationContext ?? context;
+  const instructions = sanitizedBundle?.systemAddendum
+    ? `${narratorInstructions}\n\n${sanitizedBundle.systemAddendum}`
+    : narratorInstructions;
+  const contextTools = new Map(sanitizedBundle?.tools?.map((entry) => [entry.tool.name, entry.execute]) ?? []);
+  const tools = contextTools.size ? sanitizedBundle!.tools!.map(({ tool }) => tool) : [];
+  const maxToolRounds = Math.max(0, sanitizedBundle?.maxToolRounds ?? 4);
   let repair: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     let stage: "provider" | "parse" = "provider";
@@ -2615,12 +2626,34 @@ export async function narrateSceneOutcome(
       }
       current = combatNarrationOutcome(current);
       const evidence = proseGateEvidence(current);
+      const descriptor = current.visibleCombatDescriptors?.[0] ?? "la criatura";
       const messages: Message[] = [{ role: "user", text: JSON.stringify(evidence.facts) }];
-      if (context) messages.push({ role: "user", text: JSON.stringify(combatNarrationInput(context,
-        current.visibleCombatDescriptors?.[0] ?? "la criatura")) });
+      if (activeContext) messages.push({ role: "user", text: JSON.stringify(combatNarrationInput(activeContext, descriptor)) });
+      if (sanitizedBundle?.messages?.length) {
+        for (const msg of sanitizedBundle.messages) {
+          messages.push(msg.role === "user" ? { role: "user", text: combatNarrationInput(msg.text, descriptor) } : msg);
+        }
+      }
       if (model.proseGate && repair) messages.push({ role: "user", text: `Antes de publicar, corregí: ${repair}` });
       messages.push(...messageHistory);
-      const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, []));
+      let reply = await withModelRole("narrator", () => narrator.generate(instructions, messages, tools));
+      for (let round = 0; contextTools.size > 0 && round < maxToolRounds; round++) {
+        const calls = reply.calls ?? [];
+        if (!calls.length) break;
+        const handled = calls.filter((call) => contextTools.has(call.name));
+        if (!handled.length) break;
+        messages.push({ role: "assistant", reply });
+        for (const call of handled) {
+          let result: object;
+          try {
+            result = await contextTools.get(call.name)!(call.args);
+          } catch (error) {
+            result = { error: error instanceof Error ? error.message : "Context tool failed" };
+          }
+          messages.push({ role: "tool", call, result });
+        }
+        reply = await withModelRole("narrator", () => narrator.generate(instructions, messages, tools));
+      }
       stage = "parse";
       candidate = reply.text;
       const raw = draftFrom(reply);

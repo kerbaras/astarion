@@ -10,14 +10,14 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { advanceCombat } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
+import { resolveContextSystem } from "./context-system.js";
+import type { ContextTranscript, DmContextSystem, DmContextSystemOption, SceneCompaction } from "./context-system.js";
 import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { castNarration } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
-import { buildNarrationContext, compactScene, safeSummary } from "./narration-context.js";
-import type { SceneCompaction } from "./narration-context.js";
 import { playerScene, playerSheet } from "./player-panels.js";
 import { answerQuery, QUERY_HELP } from "./query-answers.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
@@ -90,6 +90,7 @@ type Checkpoint = {
   entries: Entry[];
   actions?: ActionEntry[];
   sceneCompaction?: SceneCompaction;
+  contextState?: unknown;
   pending: [string, string][];
   inbox?: InboxMessage[];
   nextMessageId?: number;
@@ -172,9 +173,8 @@ export class MultiplayerGame {
   #pausedAt?: number;
   #pauseKind?: PauseCause;
   #work?: Promise<void>;
-  #compactionWork?: Promise<void>;
-  #compactThrough = 0;
-  #sceneCompaction?: SceneCompaction;
+  #contextSyncWork?: Promise<void>;
+  readonly #contextSystem: DmContextSystem;
   #closing = false;
   #released = false;
   #idleCombatTurns = 0;
@@ -185,7 +185,7 @@ export class MultiplayerGame {
     model: DmModel, readonly id: string, private readonly path: string, readonly audit: Audit,
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
     private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
-      seatRevocations?: SeatRevocations; terminalReward?: TerminalReward } = {},
+      seatRevocations?: SeatRevocations; terminalReward?: TerminalReward; contextSystem?: DmContextSystemOption } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -242,7 +242,11 @@ export class MultiplayerGame {
       this.#recovery = new Map(saved?.recovery);
       this.#revisions = new Map(saved?.revisions);
       this.#actions = saved?.actions ?? [];
-      this.#sceneCompaction = saved?.sceneCompaction;
+      this.#contextSystem = resolveContextSystem(host.contextSystem, {
+        sessionId: this.id,
+        model: this.#model,
+        savedState: saved?.contextState ?? saved?.sceneCompaction,
+      });
       if (saved?.actions === undefined && this.#pending.size) {
         const afterRoll = this.#phase === "resolving" || this.#phase === "retryable"
           ? this.#legacyResolutionStartSeq ?? this.#journal?.startSeq ?? this.#entries.at(-1)?.seq ?? 0
@@ -297,7 +301,7 @@ export class MultiplayerGame {
   resume({ recap = true } = {}) {
     if (this.#pausedAt !== undefined || this.host.pauseReason?.()) return;
     if (recap && this.#phase === "waiting" && !this.#journal && !this.#inbox.length && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
-    if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2) this.#scheduleCompaction(replay(this.#store.read()));
+    if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2) this.#scheduleContextSync(replay(this.#store.read()));
     if (this.#phase === "resolving") {
       if (this.#journal?.stage === "committed") {
         this.#closeTurn();
@@ -339,10 +343,13 @@ export class MultiplayerGame {
 
   /** Persists the checkpoint, committing any `canon` writes in the same transaction. */
   #save(receipt?: HostedCommandReceipt, canon?: (record: CanonRecord) => void) {
+    const contextState = this.#contextSystem.exportState?.();
     const checkpoint: Checkpoint = {
       settings: this.#settings, tokenKey: this.#tokenKey, phase: this.#phase, turn: this.#turn,
       entries: this.#entries, actions: this.#actions, pending: [...this.#pending],
-      ...(this.#sceneCompaction && { sceneCompaction: this.#sceneCompaction }),
+      ...(contextState !== undefined && (this.#contextSystem.id === "default"
+        ? { sceneCompaction: contextState as SceneCompaction }
+        : { contextState })),
       ...(this.#runtimeVersion === 2 && { inbox: this.#inbox, nextMessageId: this.#nextMessageId }),
       deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
       ...(this.#pausedAt !== undefined && { pausedAt: this.#pausedAt, ...(this.#pauseKind && { pauseKind: this.#pauseKind }) }),
@@ -1078,7 +1085,8 @@ export class MultiplayerGame {
     this.#clearTimer();
     try {
       await this.#work;
-      await this.#compactionWork;
+      await this.#contextSyncWork;
+      await this.#contextSystem.close?.();
     } finally {
       this.#release();
     }
@@ -1298,8 +1306,8 @@ export class MultiplayerGame {
     this.#publishRecaps(journal);
     this.#journal = undefined;
     this.#backupRound(journal.turn);
-    if (this.#runtimeVersion === 2) this.#scheduleCompaction(state);
-    if (this.finished && !this.#compactionWork) this.#release();
+    if (this.#runtimeVersion === 2) this.#scheduleContextSync(state);
+    if (this.finished && !this.#contextSyncWork) this.#release();
     if (!this.#closing && this.#phase === "waiting"
       && this.#readyConditionalDeparture(events, state, true, { seq: journal.startSeq, turn: journal.turn })) this.#resolve();
   }
@@ -1407,44 +1415,63 @@ export class MultiplayerGame {
     return [...this.#entries, ...this.#journal?.entries ?? []].flatMap(({ motifs }) => motifs ?? []);
   }
 
-  #scheduleCompaction(state: Projection) {
-    const visits = state.sceneWorld?.visits.get(this.id) ?? [];
-    const lastExit = visits.at(-1)?.exited ?? visits.at(-2)?.exited;
-    this.#compactThrough = Math.max(this.#compactThrough, lastExit?.seq ?? 0);
-    if (this.#compactThrough <= (this.#sceneCompaction?.attemptedThrough ?? 0)) return;
-    if (this.#compactionWork) return;
-    this.#compactionWork = Promise.resolve().then(async () => {
-      for (;;) {
-        const events = this.#store.read();
-        const state = replay(events);
-        const visits = state.sceneWorld?.visits.get(this.id) ?? [];
-        const through = visits.find(({ exited }) => exited && exited.seq <= this.#compactThrough
-          && exited.seq > (this.#sceneCompaction?.attemptedThrough ?? 0))?.exited?.seq;
-        if (through === undefined) break;
-        const previous = this.#sceneCompaction?.summary;
-        const enteredAt = previous?.through ?? visits[0].entered.seq;
-        const knowledge = tableKnowledge(state, this.id);
-        const table = this.#view(events, state);
-        const visible = buildNarrationContext({
-          enteredAt,
-          narration: this.#entries.map((entry) => ({ ...entry, seq: entry.compactionSeq ?? entry.seq })),
-          players: this.#actions,
-          rolls: this.#publicRollResults(events, enteredAt - 1, table, knowledge),
-          names: new Map(table.party.map(({ id, name }) => [id, name])),
-        }, knowledge.isPublicTranscriptText, through);
-        const text = await compactScene(this.#model, previous?.text, visible, knowledge.isPublicTranscriptText);
-        const latest = tableKnowledge(replay(this.#store.read()), this.id);
-        const safe = safeSummary(text, latest.isPublicTranscriptText);
-        this.#sceneCompaction = { attemptedThrough: through, summary: safe ? { through, text: safe } : previous };
-        this.#db.prepare("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.sceneCompaction', json(?)) WHERE id = 1")
-          .run(JSON.stringify(this.#sceneCompaction));
-      }
-    }).catch(() => {
-      this.audit({ event: "scene_compaction_error", gameId: this.id });
-    }).finally(() => {
-      this.#compactionWork = undefined;
-      if (this.finished) this.#release();
+  #contextTranscript(
+    events: readonly CanonEvent[],
+    state: Projection,
+    table: TableView,
+    knowledge = tableKnowledge(state, this.id),
+  ): ContextTranscript {
+    const visits = state.sceneWorld?.visits.get(this.id);
+    const enteredAt = visits?.at(-1)?.entered.seq ?? 0;
+    return {
+      enteredAt,
+      narration: this.#entries,
+      players: this.#actions,
+      rolls: this.#publicRollResults(events, 0, table, knowledge),
+      names: new Map(table.party.map(({ id, name }) => [id, name])),
+    };
+  }
+
+  #scheduleContextSync(state: Projection) {
+    if (!this.#contextSystem.onTurnEnd) return;
+    const readLatest = () => {
+      const latestEvents = this.#store.read();
+      const latestState = replay(latestEvents);
+      const latestKnowledge = tableKnowledge(latestState, this.id);
+      const latestTable = this.#view(latestEvents, latestState);
+      return {
+        state: latestState,
+        events: latestEvents,
+        transcript: this.#contextTranscript(latestEvents, latestState, latestTable, latestKnowledge),
+        knowledge: latestKnowledge,
+      };
+    };
+    const saveState = (nextState: unknown) => {
+      const path = this.#contextSystem.id === "default" ? "$.sceneCompaction" : "$.contextState";
+      this.#db.prepare(`UPDATE hosted_game SET checkpoint = json_set(checkpoint, '${path}', json(?)) WHERE id = 1`)
+        .run(JSON.stringify(nextState));
+    };
+    const events = this.#store.read();
+    const knowledge = tableKnowledge(state, this.id);
+    const table = this.#view(events, state);
+    const work = this.#contextSystem.onTurnEnd({
+      sessionId: this.id,
+      model: this.#model,
+      state,
+      events,
+      transcript: this.#contextTranscript(events, state, table, knowledge),
+      knowledge,
+      readLatest,
+      saveState,
+      audit: (event) => this.audit(event),
     });
+    if (work instanceof Promise) {
+      const tracked = work.finally(() => {
+        if (this.#contextSyncWork === tracked) this.#contextSyncWork = undefined;
+        if (this.finished && !this.#contextSyncWork) this.#release();
+      });
+      this.#contextSyncWork = tracked;
+    }
   }
 
   async #narrateOutcome(execution: PlanExecutionResult) {
@@ -1458,19 +1485,11 @@ export class MultiplayerGame {
     const state = replay(events);
     const table = this.#view(events, state);
     const visits = state.sceneWorld?.visits.get(this.id);
-    const enteredAt = visits?.at(-1)?.entered.seq ?? 0;
-    const summary = this.#sceneCompaction?.summary;
     const narration = await narrateTurnOutcome(this.#model, {
       state, events, sessionId: this.id, execution, delivered: this.#delivered(),
       plannerFallback: journal.plannerFallback,
-      transcript: {
-        enteredAt,
-        narration: this.#entries,
-        players: this.#actions,
-        rolls: this.#publicRollResults(events, enteredAt - 1, table, tableKnowledge(state, this.id)),
-        names: new Map(table.party.map(({ id, name }) => [id, name])),
-        ...(summary && summary.through === visits?.at(-2)?.exited?.seq && { publishedSummary: summary.text }),
-      },
+      transcript: this.#contextTranscript(events, state, table),
+      contextSystem: this.#contextSystem,
     });
     for (const review of narration.proseReviews ?? []) {
       this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });
@@ -1614,6 +1633,8 @@ export class MultiplayerGame {
           mustAdvance,
           ...departure,
           clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
+          contextSystem: this.#contextSystem,
+          transcript: this.#contextTranscript(events, state, view),
         });
       } catch (error) {
         if (!(error instanceof TurnPlanRejectedError)) throw error;
