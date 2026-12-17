@@ -14,6 +14,8 @@ import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
+import { castNarration } from "./narration-audio.js";
+import type { SpokenSegment } from "./narration-audio.js";
 import { buildNarrationContext, compactScene, safeSummary } from "./narration-context.js";
 import type { SceneCompaction } from "./narration-context.js";
 import { playerScene, playerSheet } from "./player-panels.js";
@@ -62,8 +64,9 @@ export type Audit = (event: Record<string, unknown>) => void;
 /** `motifs` records delivered palette, callback and recap ids so restarts do not repeat imagery; it stays server-side. */
 type Entry = {
   cursor: number; turn: number; seq?: number; kind: "dm" | "table"; playerId?: string; text: string; motifs?: string[];
-  recipients?: readonly string[]; compactionSeq?: number;
+  recipients?: readonly string[]; compactionSeq?: number; speech?: readonly SpokenSegment[];
 };
+type PublicEntry = Omit<Entry, "motifs" | "recipients" | "compactionSeq" | "speech"> & { audioSegments?: number };
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
 type TableView = ReturnType<typeof d20Canon>;
@@ -540,7 +543,7 @@ export class MultiplayerGame {
         const opening = scene
           ? tableKnowledge(state, this.id).authoredText(`${scene.name}. ${scene.sensoryFrame ?? ""} ¿Qué hacen ahora?`)
           : "La aventura comienza. ¿Qué hacen?";
-        this.#say("dm", opening);
+        this.#say("dm", opening, undefined, undefined, [], undefined, undefined, [{ text: opening }]);
       } else {
         this.#say("dm", this.#dm!.formatNarration(
           "el grupo se reúne en [[crossroads]]. hacia el sur, entre los árboles, se esconde un calabozo. ¿qué hacen?",
@@ -592,7 +595,7 @@ export class MultiplayerGame {
         present: !this.finished && now - (this.#seen.get(id) ?? -Infinity) <= presenceLifetime,
         ready: this.#ready(id),
       })),
-      cursor: this.#entries.length, narration: entries.flatMap(({ motifs, recipients, compactionSeq, ...entry }) =>
+      cursor: this.#entries.length, narration: entries.flatMap<PublicEntry>(({ motifs, recipients, compactionSeq, speech: _speech, ...entry }) =>
         playerId && recipients && !recipients.includes(playerId)
         || entry.seq !== undefined && combatRecaps.has(entry.seq) && motifs?.some((id) => id.startsWith("recap:"))
         || entry.kind === "table" && entry.text.startsWith("No se pudo completar el turno.")
@@ -642,7 +645,7 @@ export class MultiplayerGame {
     };
   }
 
-  playerState(cursor: number, afterRoll: number, afterAction: number, token: string | undefined) {
+  playerState(cursor: number, afterRoll: number, afterAction: number, token: string | undefined, voiced = false) {
     const events = this.#events();
     const state = replay(events);
     const view = this.#view(events, state);
@@ -656,6 +659,10 @@ export class MultiplayerGame {
       && (poll.deadline === null || poll.deadline > Date.now()));
     return {
       ...poll,
+      ...(voiced && { narration: poll.narration.map((entry) => {
+        const spoken = this.#entries[entry.cursor - 1];
+        return spoken.speech?.length && !spoken.recipients ? { ...entry, audioSegments: spoken.speech.length } : entry;
+      }) }),
       party: view.party.map(({ id, name }) => ({ id, name })),
       combat: { currentActor, monsters: active
         ? monsters.filter(({ id }) => initiative.includes(id)).map(({ id, name }) => ({ id, name })) : [] },
@@ -670,6 +677,16 @@ export class MultiplayerGame {
         character,
       },
     };
+  }
+
+  narrationAudio(token: string | undefined, cursor: number, index: number) {
+    this.#seat(token, this.#view(this.#events()).party);
+    const entry = this.#entries[cursor - 1];
+    if (!entry || entry.recipients) return;
+    const part = entry.speech?.[index];
+    if (!part) return;
+    const voice = castNarration(this.#entries)(part.npcId);
+    if (voice) return { voice, text: part.text };
   }
 
   #events() {
@@ -1028,9 +1045,9 @@ export class MultiplayerGame {
   }
 
   #say(kind: Entry["kind"], text: string, playerId?: string, seq = this.#store.read().at(-1)?.seq ?? 0, motifs: string[] = [],
-    recipients?: readonly string[], compactionSeq?: number) {
+    recipients?: readonly string[], compactionSeq?: number, speech?: readonly SpokenSegment[]) {
     const delivered = { ...(motifs.length && { motifs }), ...(recipients && { recipients }),
-      ...(compactionSeq !== undefined && { compactionSeq }) };
+      ...(compactionSeq !== undefined && { compactionSeq }), ...(speech?.length && !recipients && { speech }) };
     if (this.#journal && this.#phase === "resolving") {
       const entries = this.#journal.entries;
       entries.push({ cursor: this.#entries.length + entries.length + 1, turn: this.#turn, seq, kind, playerId, text, ...delivered });
@@ -1041,7 +1058,7 @@ export class MultiplayerGame {
     this.#auditNarration(entry);
   }
 
-  #auditNarration({ recipients, compactionSeq, ...entry }: Entry) {
+  #auditNarration({ recipients, compactionSeq, speech: _speech, ...entry }: Entry) {
     if (!recipients) this.audit({ event: "narration", gameId: this.id, ...entry });
   }
 
@@ -1411,7 +1428,7 @@ export class MultiplayerGame {
     }
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
     const compactionSeq = exit && exit.seq > journal.startSeq ? exit.seq - 1 : undefined;
-    if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq);
+    if (narration.text) this.#say("dm", narration.text, undefined, undefined, narration.motifIds, undefined, compactionSeq, narration.speech);
     if (narration.clarification) this.#say("table", narration.clarification);
     for (const { seat, text } of narration.privateQueries ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { seat, text } of narration.combatGuidance ?? []) this.#say("table", text, undefined, undefined, [], [seat]);

@@ -27,6 +27,7 @@ export interface VoiceChannel {
 export interface TableSource {
   readonly label: string;
   readonly voice?: VoiceChannel;
+  narrationAudio?(cursor: number, segment: number, signal: AbortSignal): Promise<ArrayBuffer | null>;
   connect(listener: SourceListener): Promise<void>;
   send(intent: PlayerIntent): Promise<void>;
   submit?(intent: PlayerIntent | HostedIntent): Promise<Receipt>;

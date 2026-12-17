@@ -32,7 +32,7 @@ function tempGameDir() {
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
   existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string,
-  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe">) {
+  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio">) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
   const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, ...runOptions, audit: (event) => {
@@ -97,6 +97,40 @@ async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWri
   };
   return { request, create, audit, stop, dataDir, base };
 }
+
+test("hosted audio requires a valid seat and only synthesizes published segments", async (t) => {
+  const model: DmModel = { async generate() { throw new Error("The opening needs no model call."); } };
+  const calls: string[] = [];
+  for (const enabled of [false, true]) {
+    const { request, base } = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined,
+      { narrationAudio: enabled ? async (_id, _voice, text) => {
+        calls.push(text);
+        return Buffer.from("audio");
+      } : undefined });
+    const { gameId } = await request("/games", 201, { size: 2, runtime: 2 }, hostToken);
+    const game = `/games/${gameId}`;
+    const seat = await request(game + "/join", 201, { name: "Ana", job: "mago" });
+    await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+    const state = await request(game, 200, undefined, seat.token);
+    const [opening] = state.narration;
+    assert.ok(opening.text);
+    assert.equal(opening.audioSegments, enabled ? 1 : undefined);
+    assert.equal(opening.speech, undefined);
+    const clipPath = game + "/narration-audio?cursor=1&segment=0";
+    await request(clipPath, 401, undefined, hostToken);
+    await request(game + "/narration-audio?cursor=1&segment=1", 404, undefined, seat.token);
+    if (enabled) {
+      const clip = await fetch(base + clipPath, { headers: { authorization: `Bearer ${seat.token}` } });
+      assert.equal(clip.status, 200);
+      assert.equal(clip.headers.get("content-type"), "audio/mpeg");
+      assert.equal(await clip.text(), "audio");
+      assert.deepEqual(calls, [opening.text]);
+    } else {
+      await request(clipPath, 404, undefined, seat.token);
+      assert.deepEqual(calls, []);
+    }
+  }
+});
 
 async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   const deadline = Date.now() + 3_000;

@@ -15,7 +15,11 @@ ASTARION_MESA_DIR="$PWD/apps/table/dist" pnpm dm host --port 8787 --dados manual
 
 Open the same printed invitation in two independent phone browser sessions. Share the game password separately. Players new to the lobby pick a name and class; Mesa remembers their seat in that browser for the next visit. To return on another device, use the host's existing `/play/…#recovery=…` link: a seated player can create one from the leave dialog. The link is private, one-time, and expires in five minutes. Keep the host bound to loopback for local testing; use your existing private HTTPS access and `--public-url` for remote phones. Without `ASTARION_MESA_DIR`, the host serves the original web client. For UI development, run `pnpm --filter @astarion/table dev` and open the same `/play/…` path on the Vite port; it proxies the default local DM port.
 
-The host decides whose turn it is, what rolls are pending, and what is accepted. Free dice are local; requested rolls go through the host. The hosted HTTP API does not currently publish handouts or provide a voice channel.
+The host decides whose turn it is, what rolls are pending, and what is accepted. Free dice are local; requested rolls go through the host. The hosted HTTP API does not currently publish handouts or provide a player voice channel.
+
+For voiced narration, set `ELEVENLABS_API_KEY` in the host's environment before starting the same `pnpm dm host` command. In Mesa, tap the speaker icon to hear the latest voiced narration and new scenes, or tap again to mute. Runtime 2 uses distinct Rioplatense voices for the narrator and NPCs: casting follows each NPC's first spoken appearance in the saved game, and is reconstructed on resume. There are 20 NPC voices; a larger cast's additional voices remain text-only.
+
+Only public, published narration is sent to ElevenLabs; no microphone is used and generated audio is cached only in server memory. The cache is shared by seats, with a 25,000-character synthesis limit per host process. If the key is missing, a voice is unavailable, or synthesis fails, the transcript is still visible.
 
 ## Replay
 

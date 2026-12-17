@@ -9,6 +9,7 @@ import { describeFlee } from "./combat-narration.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel, Message, Reply } from "./model.js";
+import type { SpokenSegment } from "./narration-audio.js";
 import type { NarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech, reviewProse } from "./prose-gate.js";
@@ -31,6 +32,7 @@ export type OutcomeBeat = {
   fact: string;
   numbers: number[];
   npc?: Npc;
+  npcId?: string;
   quote?: string;
   quoteParts?: string[];
   handoffLead?: string;
@@ -91,6 +93,7 @@ export type SceneOutcome = {
   visibleCombatDescriptors?: string[];
 };
 export type Narration = { text: string; motifIds: string[]; fallback: boolean; privatePayoffs?: PrivatePayoff[];
+  speech?: SpokenSegment[];
   privateQueries?: { seat: string; text: string }[];
   combatGuidance?: { seat: string; text: string }[];
   clarification?: string;
@@ -214,7 +217,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
           const fact = `${label}: «${quote}»`;
           return {
             kind: "utterance", fact, numbers: numbersIn(fact), quote, confirmedResult: fact,
-            npc: { name: label, archetype: npc.archetype, voice: npc.voice },
+            npcId: npc.id, npc: { name: label, archetype: npc.archetype, voice: npc.voice },
             ...(facts.length && { disclosures: facts }),
           };
         }
@@ -230,7 +233,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote,
           ...(response.kind === "deal" && { settled: true as const }),
-          npc: { name: label, archetype: npc.archetype, voice: npc.voice },
+          npcId: npc.id, npc: { name: label, archetype: npc.archetype, voice: npc.voice },
         };
       }
       const speaker = response?.kind === "offer" ? `${label} propone un trato` : label;
@@ -241,7 +244,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         kind: "utterance", fact: `${narrativeHandoff ? `${authoredText(narrativeHandoff.lead)} y dice` : speaker}: «${quote}»${price ? ` A cambio de: ${price}` : ""}`,
         ...(narrativeHandoff && { handoffLead: authoredText(narrativeHandoff.lead) }),
         numbers: numbersIn(`${quote} ${price ?? ""}`),
-        npc: { name: label, archetype: npc.archetype, voice: npc.voice }, quote,
+        npcId: npc.id, npc: { name: label, archetype: npc.archetype, voice: npc.voice }, quote,
         ...(price && { price }),
         ...(facts.length && { disclosures: facts }),
       };
@@ -1265,7 +1268,7 @@ export function buildSceneOutcome(params: {
       response?.kind === "refusal" && response.reason === "gated" ? "unknown"
         : limits.size ? "partially_answered" : "answered", speaker, askers);
     return split ? [primary, ...[...limits].map(([reply, recipients], index) => questionBeat({
-      ref: `${beat.ref}:followup:${index + 1}`, ...eventBeat(factFor(reply, recipients), { kind: "utterance", quote: reply }),
+      ref: `${beat.ref}:followup:${index + 1}`, ...eventBeat(factFor(reply, recipients), { kind: "utterance", quote: reply, npcId: beat.npcId }),
     }, "partially_answered", speaker, recipients))] : [primary];
   };
   const told = new Set<number>();
@@ -1284,7 +1287,7 @@ export function buildSceneOutcome(params: {
     const fact = `«${reply}» —le dice ${npc} a ${listed(shared.askers)}.`;
     const index = beats.findIndex(({ ref }) => ref === shared.ref);
     const questions = [...beats[index]?.questions ?? [], ...question ? [question] : []];
-    const beat = questionBeat({ ref: shared.ref, ...eventBeat(fact, { kind: "utterance", quote: reply, questions }) }, status, npc, shared.askers);
+    const beat = questionBeat({ ref: shared.ref, ...eventBeat(fact, { kind: "utterance", quote: reply, questions, npcId }) }, status, npc, shared.askers);
     if (index >= 0) beats[index] = beat;
     else beats.push(beat);
     spokenAnswers.set(key, shared);
@@ -1324,7 +1327,7 @@ export function buildSceneOutcome(params: {
       const quote = [place ? `Preguntá en ${place}.` : "Preguntá en un comercio del pueblo.", reason && sentence(reason)]
         .filter(Boolean).join(" ");
       const fact = `«${quote}» —le dice ${speaker} a ${asker}.`;
-      beats.push(questionBeat({ ref, ...eventBeat(fact, { kind: "utterance", quote }) },
+      beats.push(questionBeat({ ref, ...eventBeat(fact, { kind: "utterance", quote, npcId: intent.npcId }) },
         reason ? "partially_answered" : "answered", speaker, [asker]));
       continue;
     }
@@ -1860,6 +1863,7 @@ export function buildSceneOutcome(params: {
 
 const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc" | "playerCallout">) =>
   beat.playerCallout?.speaker ?? beat.questionOutcome?.speaker ?? beat.npc?.name;
+const replyIdentity = (beat: OutcomeBeat) => beat.npcId ?? replySpeaker(beat);
 const playerCalloutLead = ({ speaker, target }: NonNullable<OutcomeBeat["playerCallout"]>) =>
   target ? `${speaker} le grita a ${target}` : `${speaker} grita`;
 const plainReply = (beat: OutcomeBeat) => Boolean(beat.quote && beat.questionOutcome && replySpeaker(beat)
@@ -1881,7 +1885,7 @@ function conversationalBeats(beats: readonly OutcomeBeat[]): OutcomeBeat[] {
     for (let j = 0; j < replies.length;) {
       const first = replies[j++];
       const sameSpeaker = [first];
-      while (j < replies.length && replySpeaker(replies[j]) === replySpeaker(first)) sameSpeaker.push(replies[j++]);
+      while (j < replies.length && replyIdentity(replies[j]) === replyIdentity(first)) sameSpeaker.push(replies[j++]);
       if (sameSpeaker.length <= 3) {
         ordered.push(...sameSpeaker);
         continue;
@@ -1952,7 +1956,7 @@ async function composeGroupSpeeches(model: DmModel, beats: readonly OutcomeBeat[
       continue;
     }
     const group = [first];
-    while (i < beats.length && plainReply(beats[i]) && replySpeaker(beats[i]) === replySpeaker(first)) group.push(beats[i++]);
+    while (i < beats.length && plainReply(beats[i]) && replyIdentity(beats[i]) === replyIdentity(first)) group.push(beats[i++]);
     const questions = [...new Map(group.flatMap((beat) => beat.questions ?? []).flatMap(({ asker, text }) => {
       const interrogatives = text.match(/¿[^¿?]+\?/gu);
       return (interrogatives?.length ? interrogatives : [text]).map((question) => ({ asker, text: question }));
@@ -1975,7 +1979,7 @@ async function composeGroupSpeeches(model: DmModel, beats: readonly OutcomeBeat[
       const addressed = new Set(speech.flatMap(({ questionIds }) => questionIds));
       const covered = identified.filter(({ id }) => addressed.has(id));
       const fact = `«${quote}»`;
-      result.push({ ref: `${first.ref}:speech:${index + 1}`, kind: "utterance", fact, quote, quoteParts, numbers: numbersIn(quote),
+      result.push({ ref: `${first.ref}:speech:${index + 1}`, kind: "utterance", fact, quote, quoteParts, numbers: numbersIn(quote), npcId: first.npcId,
         questions: covered.map(({ asker, text }) => ({ asker, text })),
         questionOutcome: { status: "answered", speaker, text: fact, askers: [...new Set(covered.map(({ asker }) => asker))] } });
     }
@@ -2459,7 +2463,7 @@ function draftFrom(reply: Reply): unknown {
 }
 
 function narrationPayload({ committedAttacks: _committedAttacks, ...outcome }: SceneOutcome) {
-  return { ...outcome, beats: outcome.beats.map(({ fact, ...beat }) => beat.quote === undefined
+  return { ...outcome, beats: outcome.beats.map(({ fact, npcId: _npcId, ...beat }) => beat.quote === undefined
     ? beat.approach || beat.clueAtCost || beat.visibleInspection || beat.actions || beat.localActions
       || beat.frightened || beat.identifyByKnowledge || beat.failedDistraction || beat.rejectedAction ? beat : { fact, ...beat } : {
     replyId: beat.ref, speaker: replySpeaker(beat),
@@ -2509,23 +2513,31 @@ export function proseGateEvidence(outcome: SceneOutcome) {
 
 const assemble = ({ ambience, segments, callback, invitation }: NarrationDraft, outcome: SceneOutcome) => {
   const prose: string[] = [];
-  if (ambience) prose.push(sentence(ambience.text));
+  const speech: SpokenSegment[] = [];
+  const narrate = (text: string) => {
+    prose.push(text);
+    const last = speech.at(-1);
+    if (last && !last.npcId && last.text.length + text.length < 1_500) last.text += ` ${text}`;
+    else speech.push({ text });
+  };
+  if (ambience) narrate(sentence(ambience.text));
   for (const [i, part] of segments.entries()) {
     if (part.kind === "narration") {
-      prose.push(sentence(part.text));
+      narrate(sentence(part.text));
       continue;
     }
     const beat = outcome.beats[i];
-    if (beat.handoffLead) prose.push(`${beat.handoffLead} y dice:`);
-    else if (beat.playerCallout) prose.push(`${playerCalloutLead(beat.playerCallout)}:`);
-    else if (part.lead) prose.push(/[:;]$/u.test(part.lead) ? part.lead : sentence(part.lead));
+    if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
+    else if (beat.playerCallout) narrate(`${playerCalloutLead(beat.playerCallout)}:`);
+    else if (part.lead) narrate(/[:;]$/u.test(part.lead) ? part.lead : sentence(part.lead));
     prose.push(`«${beat.quote}»`);
-    if (beat.price) prose.push(`A cambio: ${sentence(beat.price)}`);
+    speech.push({ text: beat.quote!, ...(beat.npcId && { npcId: beat.npcId }) });
+    if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
   }
-  if (callback) prose.push(sentence(callback.text));
-  if (outcome.stayPromptKeys?.length && outcome.invitation) prose.push(sentence(invitationPrompt(outcome.invitation)));
-  else if (invitation) prose.push(sentence(invitation));
-  return prose.join(" ");
+  if (callback) narrate(sentence(callback.text));
+  if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
+  else if (invitation) narrate(sentence(invitation));
+  return { text: prose.join(" "), speech };
 };
 
 function mentionsPhrase(text: string, phrase: string): boolean {
@@ -2594,7 +2606,7 @@ export async function narrateSceneOutcome(
           outcome.invitation?.choices.length && outcome.invitation.choices.every(spoken) ? outcome.invitationKey : undefined,
           ...(outcome.invitationGuidance ?? []).filter(({ choice }) => spoken(choice)).map(({ key }) => key)]
           .filter((id) => id !== undefined);
-        const text = assemble(draft, current);
+        const { text, speech } = assemble(draft, current);
         if (model.proseGate) {
           const review = await reviewProse(model.proseGate, text, evidence, attempt + 1, publicText);
           proseReviews.push(review);
@@ -2607,7 +2619,7 @@ export async function narrateSceneOutcome(
             continue;
           }
         }
-        return { text, motifIds, fallback: false, ...(proseReviews.length && { proseReviews }) };
+        return { text, speech, motifIds, fallback: false, ...(proseReviews.length && { proseReviews }) };
       }
       const draftText = [reply.text, ...problems].join(" ");
       if (candidate !== undefined) model.captureRejectedDraft?.({ ...draftContext, attempt: attempt + 1, stage: "validator", draft: candidate });

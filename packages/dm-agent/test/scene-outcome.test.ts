@@ -738,6 +738,12 @@ test("the hosted draft weaves approaches and seals one Sol speech before scoring
   assert.deepEqual(gateFacts, terraFacts);
   assert.equal(result.fallback, false);
   assert.equal(result.proseReviews?.[0]?.accepted, true);
+  assert.deepEqual(result.speech, [
+    { text: `${actions} ${lead}` },
+    { text: quote, npcId: "herbalist" },
+    { text: "¿Qué hacen ahora?" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(terraFacts), /"npcId"/u);
 });
 
 test("question fallback does not reveal an unvisited destination from a social reply", async (t) => {
@@ -751,6 +757,7 @@ test("question fallback does not reveal an unvisited destination from a social r
   const offline = narratorReturning(new Error("offline"));
   const final = await narrateTurnOutcome(offline.model, { execution, events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId });
   assert.equal(final.fallback, true);
+  assert.equal(final.speech, undefined);
   assert.doesNotMatch(final.text, /Salida del dique/iu);
 });
 

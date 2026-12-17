@@ -9,6 +9,7 @@ import { z } from "zod";
 import { GameError, MultiplayerGame } from "./multiplayer.js";
 import type { Audit } from "./multiplayer.js";
 import type { DmModel } from "./index.js";
+import { createNarrationAudio } from "./narration-audio.js";
 import { actionText, tableMessage, tableTurn } from "./table-protocol.js";
 import { gamePage, gameScript } from "./web.js";
 import { mesaAssets, playerPage } from "./mesa-assets.js";
@@ -80,7 +81,7 @@ const actionInput = z.strictObject({
 const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const seatInput = recoveryInput.extend({ character: joinInput.optional() });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe))?$/;
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -164,6 +165,7 @@ type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?:
 export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
   gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string; resumeGame?: string;
+  narrationAudio?: ReturnType<typeof createNarrationAudio>;
 }) {
   const mesa = options.gamePassword && options.mesaDir ? mesaAssets(options.mesaDir) : undefined;
   const passwordDigest = options.gamePassword === undefined ? undefined : digest(options.gamePassword);
@@ -296,11 +298,24 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           const actionCursor = Number(afterAction);
           if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
           const state = host ? game.state(cursor, rollCursor, actionCursor, null)
-            : game.playerState(cursor, rollCursor, actionCursor, token);
+            : game.playerState(cursor, rollCursor, actionCursor, token, Boolean(options.narrationAudio));
           const pauseReason = options.pauseReason?.();
           const speech = Boolean(options.transcribe) && !host;
           return send(response, 200, pauseReason && state.phase !== "finished"
             ? { ...state, speech, pauseReason, deadline: null, canAct: false, canAside: false } : { ...state, speech });
+        }
+        if (route === "narration-audio" && method === "GET") {
+          const cursor = Number(url.searchParams.get("cursor"));
+          const segment = Number(url.searchParams.get("segment") ?? NaN);
+          if (!Number.isSafeInteger(cursor) || cursor < 1 || !Number.isSafeInteger(segment) || segment < 0) {
+            throw new GameError(400, "Invalid narration cursor or segment.");
+          }
+          const part = game.narrationAudio(token, cursor, segment);
+          if (!options.narrationAudio || !part) throw new GameError(404, "Narration audio is unavailable.");
+          const clip = await options.narrationAudio(`${gameId}:${cursor}:${segment}`, part.voice, part.text);
+          if (!clip) throw new GameError(503, "Narration audio is unavailable.");
+          response.writeHead(200, { "content-type": "audio/mpeg", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+          return response.end(clip);
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);
@@ -405,9 +420,11 @@ export async function serve(
     throw new Error("ASTARION_GAME_PASSWORD debe tener 12 a 128 caracteres ASCII visibles y ser distinta del token del anfitrión.");
   }
   const mesaDir = process.env.ASTARION_MESA_DIR;
+  const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
   const game = createGameServer(model, {
     audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
     mesaDir, kitCampaign, resumeGame: web?.resumeGame, ...runOptions,
+    narrationAudio: password && elevenLabsKey ? createNarrationAudio(elevenLabsKey) : undefined,
   });
   const localOrigin = `http://127.0.0.1:${port}`;
   let gameId: string | undefined;

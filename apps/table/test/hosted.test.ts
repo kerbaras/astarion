@@ -38,6 +38,21 @@ describe("Hosted Mesa", () => {
     }
   });
 
+  it("keeps the transcript alongside a voiced cue and ignores an unavailable clip", async () => {
+    const state = hostedState();
+    state.narration[0].audioSegments = 3;
+    const events = hostedEvents(state, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId);
+    expect(events.find((event) => event.kind === "narration")).toMatchObject({
+      text: "Una figura llega.", audio: { cursor: 1, segments: 3 },
+    });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: "Narration audio is unavailable." }, { status: 503 }));
+    const api = new HostedApi(game, password, fetcher);
+    await expect(api.narrationAudio(seat.token, 1, 2, new AbortController().signal)).resolves.toBeNull();
+    expect(fetcher).toHaveBeenCalledWith(path + "/narration-audio?cursor=1&segment=2", expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: `Bearer ${seat.token}`, "X-Astarion-Password": password }),
+    }));
+  });
+
   it("uses the host's invite path and recovers with the separate table password", async () => {
     expect(hostedGameId(`/play/${game}`)).toBe(game);
     expect(hostedGameId(`/play/${game}/`)).toBe(game);
