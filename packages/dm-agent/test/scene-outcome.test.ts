@@ -4963,6 +4963,45 @@ test("hosted travel consent survives a follow-up that obtains the promised hando
   await table.until(({ sceneId }) => sceneId === "inside");
 });
 
+test("a delivered handoff does not start a departure round while a stay veto remains", async (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const stay = "Me quedo acá.";
+  const departure = "Con la carta en mano, vamos a la Sala de cadenas.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    declarations: inputs.filter(({ text }) => text === stay).map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
+      id: seat, actor: seat, span: text,
+      ...(text === stay ? { kind: "stay" }
+        : text === departure ? { kind: "travel", routeId: "walk", departureCondition: "Con la carta en mano" }
+        : { kind: "talk", npcId: "herbalist", dialogueKind: "known", answerId: "constancia" }),
+    })),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, "¿Puede bajar con la carta?", "promise");
+  table.submit(bea, stay, "stay");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, departure, "departure");
+  table.ready(bea, "pass-departure");
+  await table.until(({ turn }) => turn === 3);
+  table.submit(ana, "¿Podés bajar ahora y darnos la carta?", "handoff");
+  table.ready(bea, "pass-handoff");
+  await table.until(({ turn }) => turn >= 4 && table.state().phase === "waiting");
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+  } finally {
+    canon.close();
+  }
+  assert.equal(table.state().sceneId, "yard");
+  assert.equal(table.state().turn, 4);
+});
+
 test("a handoff travel question without an opening question mark is not a declaration", (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [

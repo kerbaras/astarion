@@ -304,7 +304,7 @@ export class MultiplayerGame {
             .get(this.id, this.#turn))
         : false;
       this.#resolve(interrupted ? "interrupted" : "play");
-    } else if (this.#phase === "waiting" && this.#readyHandoffDeparture()) {
+    } else if (this.#phase === "waiting" && this.#readyHandoffDeparture(undefined, undefined, true)) {
       this.#resolve();
     } else if (this.#phase === "waiting" && (this.#journal || this.#deadline !== null)) {
       const eligible = this.#journal?.eligible ?? this.#eligible(this.#view());
@@ -1190,7 +1190,7 @@ export class MultiplayerGame {
     if (this.finished && !this.#compactionWork) this.#release();
     if (!this.#closing && this.#phase === "waiting" && events.some((event) => event.seq > journal.startSeq
       && event.sessionId === this.id && event.type === "npc_utterance" && event.payload.narrativeHandoff)
-      && this.#readyHandoffDeparture(events, state)) this.#resolve();
+      && this.#readyHandoffDeparture(events, state, true)) this.#resolve();
   }
 
   #backupRound(turn: number) {
@@ -1481,19 +1481,18 @@ export class MultiplayerGame {
         id, seat, text, ...(carriedOver && { carriedOver }),
       })),
     ];
-    const standing = this.#readyHandoffDeparture(events, state);
+    const standing = this.#readyHandoffDeparture(events, state, !inputs.length);
     const mustAdvance = Boolean(journal.timedOut || view.combat.active || standing);
     if (!inputs.length && !standing) return "done";
 
     let plan = journal.plan;
     if (!plan) {
       const previous = this.#previousTurn();
-      const departure = previous && !previous.plan && !previous.combatActor ? this.#previousTurn(true) : previous;
+      const departure = this.#departureContext(state, previous);
+      const emptyPlan = { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [], ...departure };
       try {
-        plan = !inputs.length
-          ? { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [] }
-          : this.#heldConfirmation(journal, inputs)
-          ? { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [] }
+        plan = !inputs.length || this.#heldConfirmation(journal, inputs)
+          ? emptyPlan
           : await planTurn(this.#model, {
           runId: this.id,
           turn: this.#turn,
@@ -1502,15 +1501,14 @@ export class MultiplayerGame {
           events,
           inputs,
           mustAdvance,
-          heldDepartures: departure?.plan ? heldDepartures(departure.plan, departure.planResults ?? [], state, this.id) : [],
-          stayVetoes: departure?.plan ? departureStayVetoes(departure.plan, departure.planResults ?? [], state, this.id) : [],
+          ...departure,
           clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
         });
       } catch (error) {
         if (!(error instanceof TurnPlanRejectedError)) throw error;
         this.#auditTurnError(error, true);
         journal.plannerFallback = true;
-        plan = { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [] };
+        plan = emptyPlan;
       }
     }
     if (journal.inboxInputs?.length) {
@@ -1576,7 +1574,17 @@ export class MultiplayerGame {
     return undefined;
   }
 
-  #readyHandoffDeparture(events = this.#store.read(), state = replay(events)) {
+  #departureContext(state: Projection, previous = this.#previousTurn()) {
+    const journal = previous && !previous.plan && !previous.combatActor ? this.#previousTurn(true) : previous;
+    const plan = journal?.plan;
+    const results = journal?.planResults ?? [];
+    return {
+      heldDepartures: plan ? heldDepartures(plan, results, state, this.id) : [],
+      stayVetoes: plan ? departureStayVetoes(plan, results, state, this.id) : [],
+    };
+  }
+
+  #readyHandoffDeparture(events = this.#store.read(), state = replay(events), automatic = false) {
     if (this.#runtimeVersion !== 2 || state.sessions.get(this.id)?.combat) return undefined;
     const entered = state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0;
     const boundary = events.filter((event) => event.sessionId === this.id
@@ -1589,7 +1597,12 @@ export class MultiplayerGame {
       if (!plan || previous.plannerFallback) continue;
       if (plan.intents.some(({ kind }) => kind === "stay")
         || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) break;
-      const departures = completedHandoffDepartures(state, events, this.id, plan);
+      let departures = completedHandoffDepartures(state, events, this.id, plan);
+      if (automatic && departures.length) {
+        const { heldDepartures, stayVetoes } = this.#departureContext(state);
+        departures = departures.filter(({ routeId }) => !heldDepartures.some((held) => held.routeId === routeId && held.vetoIds?.length)
+          && !stayVetoes.some(({ agreedRouteIds }) => !routeId || !agreedRouteIds.includes(routeId)));
+      }
       if (departures.length) return { departures, inputs: plan.inputs };
       if (plan.intents.some(({ kind }) => kind === "travel")) break;
     }
