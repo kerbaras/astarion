@@ -12,6 +12,7 @@ import type {
   NarratorContextRequest,
   NarratorContextResult,
 } from "./context-system.js";
+import { DESCRIBE_ADDENDUM, describeTool } from "./describe.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { RULEKEEPER_CONSULT_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
@@ -140,12 +141,13 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
       ({ direction: await storyteller.buildNarratorContext(request) })))
     .addNode("gameMaster", node("narrator", "game-master.cue", ({ request }: NarratorState) =>
       ({ gameMasterCue: cue?.turn === request.turn ? publicCue(cue.cue, request) : undefined })))
-    .addNode("voice", ({ direction, gameMasterCue }) => {
+    .addNode("voice", ({ request, direction, gameMasterCue }) => {
       const payload = gameMasterCue && JSON.stringify({ gameMasterCue });
       return { bundle: {
         ...direction,
-        systemAddendum: [direction.systemAddendum, payload && NARRATOR_CUE_ADDENDUM].filter(Boolean).join("\n\n"),
+        systemAddendum: [direction.systemAddendum, DESCRIBE_ADDENDUM, payload && NARRATOR_CUE_ADDENDUM].filter(Boolean).join("\n\n"),
         messages: [...direction.messages ?? [], ...payload ? [{ role: "user" as const, text: payload }] : []],
+        tools: [...direction.tools ?? [], describeTool(request)],
         maxToolRounds: Math.min(direction.maxToolRounds ?? NARRATOR_TOOL_ROUNDS, NARRATOR_TOOL_ROUNDS),
       } };
     })
