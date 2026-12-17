@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { ClueAlreadyKnownError, clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -1731,6 +1731,9 @@ function adjudicateIntent(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof ClueAlreadyKnownError) {
+      return { result: reject(intent, "already_resolved", message, state, sessionId, "la pista ya es conocida; examinarla no aporta información nueva") };
+    }
     if (intent.kind === "move_local" && message === "An Asustado combatant cannot approach the source of fear") {
       const actor = resolveCombatant(state, sessionId, intent.actor);
       const sourceId = actor?.sheet.conditions.find(({ kind }) => kind === "asustado")?.sourceId;

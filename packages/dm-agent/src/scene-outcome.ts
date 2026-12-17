@@ -770,7 +770,8 @@ const questionKey = (span: string) => questionText(span).toLowerCase().replace(/
 function unansweredQuestion(beat: OutcomeBeat): OutcomeBeat {
   if (beat.kind !== "utterance" || !beat.npc) return beat;
   const { ref, npc } = beat;
-  return { ref, ...eventBeat(`${npc.name} deja la pregunta sin respuesta`, { unansweredBy: npc.name }) };
+  const fact = `${npc.name} dice que no sabe lo suficiente para responder.`;
+  return { ref, ...eventBeat(fact, { unansweredBy: npc.name, confirmedResult: fact }) };
 }
 
 const QUESTION_STOPWORDS = new Set([
@@ -898,6 +899,7 @@ export function buildSceneOutcome(params: {
     return event?.type === "combat_ended" && event.payload.reason === "truce";
   });
   const intents = new Map(execution.plan.intents.map((intent) => [intent.id, intent]));
+  const unansweredSceneQuestions = new Set<string>();
   const scene = projectScene(state, sessionId);
   let sceneVisit = 0;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -1023,9 +1025,11 @@ export function buildSceneOutcome(params: {
         : availableCheck
           ? `${nameOf(result.actor)} ${firstCrossing ? "podía intentarlo antes de salir, con" : "puede intentarlo con"} una prueba de ${check.skill ? SKILL_LABELS[check.skill] : check.stat}`
           : sceneQuestionAnswer(state, sessionId, question, knowledge, intent.targetId, crossedFrom);
-      const undisclosed = [...knowledge.withheldNames, ...knowledge.withheldSceneNames, ...knowledge.hiddenTerms]
-        .some((term) => mentionsTableTerm(question, term));
-      const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta${undisclosed ? "" : `: ${question}`}`;
+      if (!direct) {
+        if (unansweredSceneQuestions.has(result.actor)) continue;
+        unansweredSceneQuestions.add(result.actor);
+      }
+      const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios sobre lo que preguntás`;
       beats.push({ ref, ...eventBeat(fact, { confirmedResult: sentence(fact) }) });
       continue;
     }
@@ -1571,7 +1575,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - Si un beat trae notMoved, esas personas no viajaron: nombrá solo a quienes sí llegaron y nunca acredites movimiento ni llegada a quienes figuran en notMoved (ni uses «el grupo» como si hubieran llegado todos).
 - Si un beat trae confirmedResult, usá exactamente ese texto como beat completo.
 - featureResult: contá con tus palabras quién completó la maniobra y qué cambió; no copies un rótulo ni lo cuentes como si todavía quedara por hacer.
-- unansweredBy: contá que ese PNJ no responde la pregunta, sin repetir la declaración del jugador ni inventar una respuesta. occupiedActors: contá en la ficción que están ocupados con lo anterior y no llegan a hacer lo segundo. Si el fact no dice qué era lo segundo, no lo inventes. No menciones el presupuesto de acciones.
+- unansweredBy: el PNJ reconoce que no sabe la respuesta. No repitas la pregunta ni inventes una respuesta. occupiedActors: contá en la ficción que están ocupados con lo anterior y no llegan a hacer lo segundo. Si el fact no dice qué era lo segundo, no lo inventes. No menciones el presupuesto de acciones.
 - Solo los beats con quote llevan réplica: la línea del PNJ entre «», en su voz (npc.voice y npc.archetype), parafraseando quote sin sumar información; si el beat trae price, el PNJ nombra ese precio en su réplica. disclosures es todo lo que revela. Ningún otro beat lleva diálogo.
 - Si un beat o callback trae settled, copiá su fact literalmente en text: los términos ya están acordados. No vuelvas a negociarlos ni los contradigas en otro texto.
 - Tiradas: si el fact trae «total contra CD», decí de quién es la tirada, el número y si alcanza. Los cambios vienen en sus propios beats; contá cada consecuencia solo en su beat, no la adelantes en la tirada ni la repitas después.

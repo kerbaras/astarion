@@ -188,7 +188,15 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
     const sceneId = state.sessions.get(sessionId)?.sceneId;
     const bystander = improvised && !combat && !state.party.has(targetId) && sceneId
       ? npcInScene(state.sceneWorld, sessionId, sceneId, targetId) : undefined;
-    if (bystander && bystander.disposition !== DEFEATED_DISPOSITION
+    const feature = improvised && !state.party.has(targetId) && !local.monsters.has(targetId) && !bystander
+      ? projectScene(state, sessionId)?.features.get(targetId) : undefined;
+    if (feature) {
+      if (combat || action.target !== "any" || action.effects.length || (improvised && input.reachFeatureId)) {
+        throw new Error("A scene feature target requires a narrative exploration action");
+      }
+      if (feature.zone !== undefined) requireFeatureReach(state, sessionId, actorId, feature.id, feature.zone);
+      action = { ...action, target: "self" };
+    } else if (bystander && bystander.disposition !== DEFEATED_DISPOSITION
       && action.target === "any" && action.effects.length === 0) {
       action = { ...action, target: "self" };
     } else {

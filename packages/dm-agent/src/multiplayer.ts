@@ -622,6 +622,7 @@ export class MultiplayerGame {
       return { kind: "query", turn: this.#turn, answer: answerQuery(player, input.text, otherNames) || QUERY_HELP };
     }
     const { kind, turn, inputId } = input;
+    if (turn > this.#turn) throw new GameError(409, "That turn has not started.");
     const key = `${player.id}:${inputId}`;
     const previous = this.#receipts.get(key);
     if (previous) {
