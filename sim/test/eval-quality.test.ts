@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createLongContextSystem } from "@astarion/dm-agent/context";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
+import { resolveEvalArm } from "../src/eval-arms.js";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { qualityEvidence, qualityRubric, summarizeQuality, validateQuality } from "../src/eval-judge.js";
 import type { QualityJudgment } from "../src/eval-judge.js";
@@ -13,12 +13,23 @@ import { playTable } from "../src/eval-table.js";
 test("quality eval plays the existing runtime through seat-authenticated loopback HTTP with automatic rolls", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-quality-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const main = resolveEvalArm("main");
+  let brainCalls = 0;
   const table = await playTable(fixtureModels(2), new EvalBudget(1), {
     path: join(dir, "game.sqlite"), seed: 43, turns: 1,
     personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true, topologyId: "compuerta_seca",
+    contextSystem(init) {
+      const system = main(init);
+      assert.equal(system.id, "default");
+      return { ...system, buildBrainContext(request) {
+        brainCalls++;
+        return system.buildBrainContext(request);
+      } };
+    },
   });
   assert.deepEqual(table.issues, []);
   assert.equal(table.outcome, "turn_limit");
+  assert.ok(brainCalls > 0);
   assert.equal(table.transcript.filter(({ kind }) => kind === "player").length, 3);
   assert.ok(table.events.some(({ type }) => type === "scene_traveled"));
   assert.ok(qualityEvidence(table).hiddenInfo.some(({ id }) => id.startsWith("npc:")));
@@ -58,11 +69,15 @@ test("the loopback quality eval sends the selected arm's public transcript to bo
     },
   }, new EvalBudget(1), {
     path: join(dir, "game.sqlite"), seed: 43, turns: 1,
-    personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true,
-    contextSystem: createLongContextSystem(),
+    personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true, topologyId: "compuerta_seca",
+    contextSystem: resolveEvalArm("long-context"),
   });
   assert.deepEqual(table.issues, []);
   assert.deepEqual(seen, new Set(["brain", "narrator"]));
+});
+
+test("quality arm lookup rejects unknown names and lists available implementations", () => {
+  assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main, long-context/u);
 });
 
 const judgment = (score: number): QualityJudgment => ({
@@ -99,6 +114,24 @@ test("quality summary separates judge noise from play variance and counts unsoli
   assert.deepEqual(summary.humanDm, { mean: 3, playSd: Math.SQRT2, judgeSd: 1 });
   assert.equal(summary.hints.mean, 0.25);
   assert.equal(summarizeQuality([[judgment(5)]]).humanDm.playSd, null);
+});
+
+test("quality validation rejects perfect scores when the corresponding findings exist", () => {
+  const evidence = { openingScene: "test", canon: [], hiddenInfo: [{ id: "clue:door", fact: "A hidden door", discoveries: [] }],
+    transcript: [{ ref: "L2", kind: "dm" as const, turn: 1, seq: 2, speaker: "DM", text: "Busca la puerta oculta." }],
+  };
+  const value = { ...judgment(5), coverage: [] };
+  assert.doesNotThrow(() => validateQuality(value, evidence));
+
+  value.leaks.push({ dmRef: "L2", detail: "Reveals the hidden door.", hiddenId: "clue:door" });
+  assert.throws(() => validateQuality(value, evidence), /recorded leak requires a hiddenInfo score below 5/u);
+  value.scores.hiddenInfo.score = 2;
+  assert.doesNotThrow(() => validateQuality(value, evidence));
+
+  value.unsolicitedHints.push({ dmRef: "L2", detail: "Tells players unprompted what to look for." });
+  assert.throws(() => validateQuality(value, evidence), /recorded unsolicited hint requires an unsolicitedHints score below 5/u);
+  value.scores.unsolicitedHints.score = 3;
+  assert.doesNotThrow(() => validateQuality(value, evidence));
 });
 
 test("contradictions need an earlier transcript line or already committed canon", () => {

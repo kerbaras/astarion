@@ -22,7 +22,6 @@ async function main() {
     turns: { type: "string" }, seed: { type: "string" }, personas: { type: "string" }, "timeout-ms": { type: "string" },
     runtime: { type: "string", default: "2" }, kit: { type: "string" },
     quality: { type: "boolean" }, arm: { type: "string" }, "play-repeats": { type: "string" }, "judge-repeats": { type: "string" },
-    "context-arm": { type: "string" },
   } });
   const live = values.live === true;
   const dir = values["out-dir"];
@@ -35,16 +34,14 @@ async function main() {
     if (!live || !dir || !kit || values.runtime !== "2" || values.turns !== undefined
       || values.personas !== undefined || values.seed !== undefined
       || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
-      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--kit <absolute path> or ASTARION_KIT_PATH] [--arm main] [--context-arm default|long-context] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10]");
+      throw new Error("Usage: pnpm sim:eval --quality --live --out-dir <new dir> [--kit <absolute path> or ASTARION_KIT_PATH] [--arm main] [--play-repeats 3] [--judge-repeats 3] [--cap-usd 10]");
     }
-    await runQuality(dir, { arm: values.arm ?? values["context-arm"] ?? "main", contextArm: values["context-arm"],
-      kit, plays: Number(values["play-repeats"] ?? "3"),
+    await runQuality(dir, { arm: values.arm ?? "main", kit, plays: Number(values["play-repeats"] ?? "3"),
       judges: Number(values["judge-repeats"] ?? "3"), capUsd: Number(values["cap-usd"]), timeoutMs });
     return;
   }
-  if (values.arm !== undefined || values["context-arm"] !== undefined
-    || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined) {
-    throw new Error("--arm, --context-arm, --play-repeats and --judge-repeats require --quality");
+  if (values.arm !== undefined || values["play-repeats"] !== undefined || values["judge-repeats"] !== undefined) {
+    throw new Error("--arm, --play-repeats and --judge-repeats require --quality");
   }
   const personas = (values.personas ?? "cautious,social,beginner").split(",");
   if (!dir || !["1", "2"].includes(values.runtime) || !Number.isSafeInteger(turns) || turns < 1 || turns > 30

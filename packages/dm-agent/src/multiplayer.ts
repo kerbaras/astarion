@@ -25,8 +25,8 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
-import type { IntentResult, TurnPlan } from "./turn-plan.js";
+import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, messageReply, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
+import type { IntentResult, MessageReply, OwedReply, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
@@ -135,6 +135,7 @@ type Journal = {
   recapCursor?: number;
   /** Saved with the outcome narration, so a turn resumed after a crash never narrates the same beat again. */
   outcomeNarrated?: true;
+  replyLedger?: MessageReply[];
   clarificationReadings?: string[];
   plan?: TurnPlan;
   plannerFallback?: true;
@@ -422,12 +423,13 @@ export class MultiplayerGame {
   #collect(eligible: string[]) {
     if (this.#journal) return this.#journal;
     const { combat, pendingRolls } = this.#view();
-    const holdReasons = this.#runtimeVersion === 2 ? this.#readJournal(this.#turn)?.holdReasons : undefined;
+    const previousAttempt = this.#runtimeVersion === 2 ? this.#readJournal(this.#turn) : undefined;
     return this.#journal = {
       turn: this.#turn, stage: "collected",
       inputs: [...this.#pending].filter(([playerId]) => !this.#inbox.some((message) => message.playerId === playerId)),
       eligible, deadline: this.#deadline,
-      ...(holdReasons && { holdReasons }),
+      ...(previousAttempt?.holdReasons && { holdReasons: previousAttempt.holdReasons }),
+      ...(previousAttempt?.replyLedger && { replyLedger: previousAttempt.replyLedger }),
       ...(combat.active && combat.currentActor && { combatActor: combat.currentActor }),
       startSeq: this.#store.read().at(-1)?.seq ?? 0,
       pendingRollIds: pendingRolls.map(({ rollId }) => rollId), steps: [], entries: [],
@@ -450,6 +452,23 @@ export class MultiplayerGame {
   #readJournal(turn: number): Journal | undefined {
     const row = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn = ?").get(turn);
     return row ? JSON.parse(String(row.journal)) as Journal : undefined;
+  }
+
+  #owedReplies(): OwedReply[] {
+    const owed = new Map<string, OwedReply>();
+    const rows = this.#db.prepare(`
+      SELECT json_extract(journal, '$.replyLedger') AS ledger
+      FROM turn_journal
+      WHERE turn < ? AND stage = 'narrated' AND json_type(journal, '$.replyLedger') = 'array'
+      ORDER BY turn
+    `).iterate(this.#turn);
+    for (const { ledger } of rows) {
+      for (const { status, intentIds: _intentIds, clarification: _clarification, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
+        if (status === "held") owed.set(reply.id, reply);
+        else owed.delete(reply.id);
+      }
+    }
+    return [...owed.values()];
   }
 
   #seatRevision(playerId: string) {
@@ -869,8 +888,11 @@ export class MultiplayerGame {
       if (journal.eligible.every((id) => this.#ready(id))) journal.readyAt = now + explorationQuietMs;
     }
     const priorInbox = this.#inbox;
+    const priorLedger = journal.replyLedger;
     this.#inbox = priorInbox.filter((message) => message.playerId !== playerId
       || (!message.carriedOver && (message.turn ?? this.#turn) === this.#turn));
+    const kept = new Set(this.#inbox.map(({ id }) => id));
+    this.#recordUnplannedReplies(journal, priorInbox.filter(({ id }) => !kept.has(id)));
     this.#inbox.push({ id: `m${this.#nextMessageId++}`, playerId, text, sceneId: view.sceneId, turn: this.#turn });
     this.#actions.push({ playerId, text, afterNarration: this.#entries.length, afterRoll });
     if (receipt) this.#receipts.set(receipt.key, receipt.input);
@@ -880,6 +902,7 @@ export class MultiplayerGame {
       if (receipt) this.#receipts.delete(receipt.key);
       this.#actions.pop();
       this.#inbox = priorInbox;
+      journal.replyLedger = priorLedger;
       this.#nextMessageId--;
       if (priorPending === undefined) this.#pending.delete(playerId);
       else this.#pending.set(playerId, priorPending);
@@ -1256,7 +1279,8 @@ export class MultiplayerGame {
       const eligible = new Set(view.party.filter(({ hp }) => hp > 0).map(({ id }) => id));
       const seen = new Set(journal.inboxInputs?.map(({ id }) => id));
       const chosen = journal.plan?.consumedInputIds;
-      const late = this.#inbox.filter(({ id }) => !seen.has(id));
+      const priorInbox = this.#inbox;
+      const late = priorInbox.filter(({ id }) => !seen.has(id));
       const newerSeats = new Set<string>();
       this.#inbox = [...this.#inbox].reverse().flatMap((message) => {
         if (!eligible.has(message.playerId)
@@ -1269,6 +1293,8 @@ export class MultiplayerGame {
         return [{ ...message, carriedOver: true }];
       }).reverse();
       const kept = new Set(this.#inbox.map(({ id }) => id));
+      const disposed = new Set(journal.replyLedger?.map(({ messageId }) => messageId));
+      this.#recordUnplannedReplies(journal, priorInbox.filter(({ id }) => !kept.has(id) && !disposed.has(id)));
       const names = (keep: boolean) => view.party.filter(({ id }) => late.some((message) =>
         message.playerId === id && kept.has(message.id) === keep))
         .map(({ name }) => name).join(", ");
@@ -1529,8 +1555,33 @@ export class MultiplayerGame {
     for (const { seat, text } of narration.privateQueries ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { seat, text } of narration.combatGuidance ?? []) this.#say("table", text, undefined, undefined, [], [seat]);
     for (const { text, recipients } of narration.privatePayoffs ?? []) this.#say("dm", text, undefined, undefined, [], recipients);
+    const answered = new Set(narration.answeredReplyIds);
+    const paid = (execution.plan.replyAnswers ?? []).flatMap(({ answer: _answer, ...source }) =>
+      answered.has(source.id) ? [{ ...source, status: "answered_by" as const }] : []);
+    const results = new Map(execution.results.map((result) => [result.intentId, result]));
+    const partialAnswers = new Set(execution.plan.intents.filter(({ questionOutcome }) =>
+      questionOutcome?.status === "partially_answered").map(({ id }) => id));
+    const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
+      if (reply.status !== "intent") return [reply];
+      if (reply.clarification) return answered.has(reply.id) ? [{ ...reply, status: "answered_by" }] : [];
+      const linked = reply.intentIds?.map((id) => results.get(id));
+      const unanswered = linked?.some((result) =>
+        result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
+      if (unanswered) return [{ ...reply, status: "held" }];
+      if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
+        return [{ ...reply, status: "rejected" }];
+      }
+      return [reply];
+    });
+    journal.replyLedger = [...journal.replyLedger ?? [], ...current, ...paid];
     journal.outcomeNarrated = true;
     journal.narrationPending = undefined;
+  }
+
+  #recordUnplannedReplies(journal: Journal, messages: readonly InboxMessage[]) {
+    if (!messages.length) return;
+    journal.replyLedger = [...journal.replyLedger ?? [], ...messages.map(({ id, playerId: seat, text, turn }) =>
+      messageReply(turn ?? journal.turn, 0, { id, seat, text }, text, "held"))];
   }
 
   /** Recaps visible canon once per canon head when a runtime-2 table resumes between turns. */
@@ -1644,9 +1695,11 @@ export class MultiplayerGame {
       const previous = this.#previousTurn();
       const departure = this.#departureContext(state, previous);
       const emptyPlan = { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [], ...departure };
+      const confirmation = this.#heldConfirmation(journal, inputs);
       try {
-        plan = !inputs.length || this.#heldConfirmation(journal, inputs)
-          ? emptyPlan
+        plan = !inputs.length || confirmation
+          ? { ...emptyPlan, ...(confirmation && { messageReplies: inputs.map((input, i) =>
+            messageReply(this.#turn, i, input, input.text, "intent")) }) }
           : await planTurn(this.#model, {
           runId: this.id,
           turn: this.#turn,
@@ -1655,6 +1708,7 @@ export class MultiplayerGame {
           events,
           inputs,
           mustAdvance,
+          owedReplies: this.#owedReplies(),
           onCritique: (critique) => this.audit({ event: "plan_critique", gameId: this.id, turn: this.#turn, ...critique }),
           ...departure,
           clarification: previous?.outcomeNarrated && previous.plan
@@ -1666,7 +1720,8 @@ export class MultiplayerGame {
         if (!(error instanceof TurnPlanRejectedError)) throw error;
         this.#auditTurnError(error, true);
         journal.plannerFallback = true;
-        plan = { ...emptyPlan, dispositions: holdUnresolvedInputs(inputs) };
+        plan = { ...emptyPlan, dispositions: holdUnresolvedInputs(inputs), messageReplies: inputs.map((input, i) =>
+          messageReply(this.#turn, i, input, input.text, "held")) };
       }
     }
     if (journal.inboxInputs?.length) {
@@ -1680,6 +1735,7 @@ export class MultiplayerGame {
         plan.inputs = [];
         plan.intents = [];
         plan.dispositions = [];
+        plan.messageReplies = [];
         plan.clarification = undefined;
       } else if (consumedInputIds !== undefined) {
         const consumed = new Set(consumedInputIds);

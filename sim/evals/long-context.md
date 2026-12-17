@@ -5,8 +5,8 @@ Both the Brain and narrator receive the shared transcript verbatim: public narra
 Run either arm on the same game code with OpenAI direct (Sol 6.2 Brain; Terra 6.1 narrator, player, and judge; all medium reasoning):
 
 ```sh
-pnpm sim:eval --quality --live --arm main --context-arm default --play-repeats 3 --judge-repeats 3 --cap-usd 8 --out-dir "$HOME/quality-main"
-pnpm sim:eval --quality --live --arm long-context --context-arm long-context --play-repeats 3 --judge-repeats 3 --cap-usd 8 --out-dir "$HOME/quality-long-context"
+pnpm sim:eval --quality --live --arm main --play-repeats 3 --judge-repeats 3 --cap-usd 8 --out-dir "$HOME/quality-main"
+pnpm sim:eval --quality --live --arm long-context --play-repeats 3 --judge-repeats 3 --cap-usd 8 --out-dir "$HOME/quality-long-context"
 ```
 
 Set `ASTARION_KIT_PATH` to the private local kit and `OPENAI_API_KEY` securely. Each arm hosts runtime 2 over authenticated loopback with automatic dice. Both use the same fixed scenes, seeds, kit, and per-round judge. Each scene is only three turns: these results are descriptive, not evidence about long-campaign retention or the cost at the safety cap.

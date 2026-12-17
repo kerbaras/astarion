@@ -125,6 +125,12 @@ export function validateQuality(value: QualityJudgment, evidence: ReturnType<typ
     }
   }
   for (const { hiddenId } of value.leaks) if (!hidden.has(hiddenId)) throw new Error("Invalid hidden information reference");
+  if (value.leaks.length && value.scores.hiddenInfo.score === 5) {
+    throw new Error("A recorded leak requires a hiddenInfo score below 5");
+  }
+  if (value.unsolicitedHints.length && value.scores.unsolicitedHints.score === 5) {
+    throw new Error("A recorded unsolicited hint requires an unsolicitedHints score below 5");
+  }
   return value;
 }
 
