@@ -4844,6 +4844,17 @@ test("a shared departure waits for a conditional handoff, even after a promised 
   assert.match(renderSceneOutcome(outcome), /Enseguida les doy la nota/u);
 });
 
+test("a successful stakes transition satisfies its dependent departure", (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" },
+    { id: "walk", kind: "travel", actor: "bea", span: "Con el farol encendido, cruzamos.", routeId: "walk",
+      departureCondition: "Con el farol encendido", dependsOn: ["light"] },
+  ]);
+  assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+});
+
 test("a travel purpose phrased as a question does not block departure", (t) => {
   const { store, ctx } = setup(t);
   const { execution } = play(store, ctx, 1, [

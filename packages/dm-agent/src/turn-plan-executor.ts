@@ -1,5 +1,5 @@
 import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
-import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
+import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer, StakesCheckOutcome } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
@@ -879,11 +879,17 @@ function partyDeparture(
       const result = resolved.get(id);
       return result?.status === "applied" ? result.eventSeqs : [];
     }));
-    return events.some((event) => seqs.has(event.seq) && (
-      event.type === "clue_handed_off" || event.type === "feature_transitioned" || event.type === "local_moved"
-      || event.type === "scene_traveled" || (event.type === "npc_utterance"
-        && (event.payload.narrativeHandoff || ["deal", "escort"].includes(event.payload.response?.kind ?? "")))
-    ));
+    return events.some((event) => {
+      if (!seqs.has(event.seq)) return false;
+      if (event.type === "rule_resolved") {
+        const outcome = event.payload.outcome as Partial<StakesCheckOutcome>;
+        return outcome.kind === "stakes_check_resolved" && outcome.success
+          && outcome.effects?.some(({ type }) => type === "feature");
+      }
+      return event.type === "clue_handed_off" || event.type === "feature_transitioned" || event.type === "local_moved"
+        || event.type === "scene_traveled" || (event.type === "npc_utterance"
+          && (event.payload.narrativeHandoff || ["deal", "escort"].includes(event.payload.response?.kind ?? "")));
+    });
   };
   const noteConditions = handoffDepartures(state, events, sessionId, plan);
   if (departures.some((other) => (other.departureCondition
