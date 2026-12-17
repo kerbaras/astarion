@@ -29,6 +29,7 @@ const REJECTIONS = new Map([
   ["That turn's deadline has passed.", "Se terminó el tiempo de ese turno."],
   ["That input ID is already in use.", "Ese envío ya fue usado. Probá de nuevo."],
   ["That turn is not waiting to be retried. Poll state for the current turn.", "El turno ya no está en pausa."],
+  ["La mesa está en pausa.", "La mesa está en pausa; tu asiento sigue conectado y tus acciones están a salvo."],
   ["Game not found.", "No encontramos la partida."],
 ]);
 
@@ -169,6 +170,7 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
       hosted: {
         phase, ready, paused: state.paused,
         pauseReason: state.pauseReason,
+        pause: state.pause,
         canAct: state.canAct ?? (phase === "waiting" && !ready && state.eligible.includes(playerId)),
         canAside: state.canAside,
         speech: state.speech,

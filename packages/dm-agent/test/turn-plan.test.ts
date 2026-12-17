@@ -970,7 +970,7 @@ test("an inspection beside the party cannot be spent on guard duty", async (t) =
   const { store, ctx } = setupStore(t);
   const text = "Me quedo junto al grupo y examino las raíces negras, tratando de ver de dónde viene la tensión.";
   const span = "examino las raíces negras, tratando de ver de dónde viene la tensión";
-  const observation = { id: "look", kind: "observe", actor: "ana", span };
+  const observation = { id: "look", kind: "observe", actor: "ana", span, observationResult: "Ana examina las raíces negras sin ver movimiento nuevo." };
   let attempts = 0;
   const plan = await planTurn({
     async generate() {

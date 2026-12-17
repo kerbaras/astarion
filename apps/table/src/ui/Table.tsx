@@ -19,7 +19,7 @@ import type { RollPreset } from "./DiceTray";
 import { DieGlyph } from "./Die";
 import { Feed } from "./Feed";
 import { HandoutToast, HandoutViewer } from "./Handouts";
-import { HostedRollTray, HostedTurnBar, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
+import { HostedPauseBanner, HostedRollTray, HostedTurnBar, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
 import { GrimoirePanel, MapsPanel, PackPanel, SheetPanel } from "./Panels";
 import { Vitals } from "./Vitals";
 
@@ -178,7 +178,10 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
 
   const actions = { onInfo: setInfo, onRoll: (preset: RollPreset) => setDice({ preset }), onUse: prefill };
   const dmSpeaking = voice.speakers.includes(DM_IDENTITY);
-  const hostedClosed = query ? null : hosted?.paused ? "Mesa en pausa" : canAct || hosted?.canAside ? null : "Esperá tu turno para actuar.";
+  const hostedClosed = query ? null
+    : hosted?.paused
+      ? (hosted.pause?.cause === "narration" ? "Pausa del narrador · Asiento activo" : "Mesa en pausa · Asiento activo")
+      : canAct || hosted?.canAside ? null : "Esperá tu turno para actuar.";
   const sheetOpen = Boolean(dice || viewing || info || confirmLeave || hostedInput.answer !== null);
   const receiptText = hostedInput.receipt?.kind === "accepted" ? "Confirmado por la mesa."
     : hostedInput.receipt?.kind === "rejected" ? hostedInput.receipt.error : null;
@@ -283,6 +286,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           <button type="button" className="cta" onClick={() => setDice({})}>Tirar</button>
         </div>
       )}
+      {hosted?.paused && status === "live" && tab === "mesa" && <HostedPauseBanner state={hosted} />}
       {hosted && tab === "mesa" && status === "live" && (
         <div className="hosted-actions">
           <button type="button" className="ghost" aria-pressed={query} disabled={hostedInput.sending || voice.talking || voice.transcribing} onClick={() => setQuery(!query)}>{query ? "Volver a mi acción" : "Consulta privada"}</button>

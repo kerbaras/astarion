@@ -56,7 +56,8 @@ in one shared scene when everyone acts or time runs out. Hostile actions in this
 combat and resolve before the regular initiative turns.
 In combat, only the active player submits; missed turns are passed, and the DM plays monsters.
 If phase is retryable, a joined player can POST /games/$GAME/retry with {"turn":1}
-(use the current turn) and their Bearer token. Do not resubmit the stored actions.
+(use the current turn) and their Bearer token when unpaused, or the host can POST /games/$GAME/retry
+with the host token to unpause and retry canon-safely (narration-only when mechanics already committed). Do not resubmit the stored actions.
 Follow the roll prompt: for roll(1d20 + 3 (FUE)), a die showing 14 means "/tirar 17".
 When keeping the highest or lowest die, enter each die separately, without modifiers (e.g. "/tirar 8 14").
 Submit "/tirar" alone to let the table roll; pendingRolls lists your open rolls. A missed turn cancels its roll.
@@ -272,11 +273,12 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
         route = match[2] ?? "state";
         const token = bearer(request);
         const host = isHost(token);
-        const hostCommand = method === "POST" && (route === "close" || route === "pause" || route === "resume");
-        if (hostCommand && !host) {
+        const hostOnlyCommand = method === "POST" && (route === "close" || route === "pause" || route === "resume");
+        const hostRetry = method === "POST" && route === "retry" && host;
+        if (hostOnlyCommand && !host) {
           throw new GameError(401, "Supply the host token as a Bearer credential.");
         }
-        if (passwordDigest && !hostCommand) {
+        if (passwordDigest && !hostOnlyCommand && !hostRetry) {
           const password = request.headers["x-astarion-password"];
           if (typeof password !== "string" || !timingSafeEqual(passwordDigest, digest(password))) {
             throw new GameError(401, "Contraseña de la mesa incorrecta.", "invalid_password");
@@ -336,6 +338,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           const { turn } = await body(request, retryInput);
           const pauseReason = options.pauseReason?.();
           if (pauseReason) throw new GameError(409, pauseReason);
+          if (host) return send(response, 202, game.hostRetry(turn));
           game.retry(token, turn);
           return send(response, 202, { accepted: true, turn });
         }
