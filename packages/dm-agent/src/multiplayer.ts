@@ -74,6 +74,14 @@ type Recovery = { digest: string; expires: number; revision?: number };
 type HostedCommandReceipt = { playerId: string; id: string; turn: number; digest: string };
 type AsideCommandReceipt = Pick<HostedCommandReceipt, "turn" | "digest">;
 type Settings = { size: number; timeoutMs: number; manualRolls: boolean; runtime?: 1 | 2; topologyId?: string; seatInvites?: boolean };
+type PauseCause = "host" | "narration";
+export type TablePause = {
+  cause: PauseCause;
+  retryable: boolean;
+  narrationOnly: boolean;
+  seatSafe: true;
+  actionsSaved: true;
+};
 type Checkpoint = {
   settings: Settings;
   tokenKey: string;
@@ -88,6 +96,7 @@ type Checkpoint = {
   resolutionStartSeq?: number;
   deadline: number | null;
   pausedAt?: number;
+  pauseKind?: PauseCause;
   idleCombatTurns: number;
   retryFromCanon?: boolean;
   passed?: string[];
@@ -161,6 +170,7 @@ export class MultiplayerGame {
   #timer?: ReturnType<typeof setTimeout>;
   #deadline: number | null = null;
   #pausedAt?: number;
+  #pauseKind?: PauseCause;
   #work?: Promise<void>;
   #compactionWork?: Promise<void>;
   #compactThrough = 0;
@@ -243,6 +253,9 @@ export class MultiplayerGame {
       }
       this.#deadline = saved?.deadline ?? null;
       this.#pausedAt = saved?.pausedAt;
+      this.#pauseKind = this.#pausedAt !== undefined
+        ? (saved?.pauseKind ?? (this.#phase === "retryable" && this.#journal?.narrationPending ? "narration" : "host"))
+        : undefined;
       this.#idleCombatTurns = saved?.idleCombatTurns ?? 0;
       this.#retryFromCanon = saved?.retryFromCanon ?? false;
       const requestedRuntime = create
@@ -332,7 +345,7 @@ export class MultiplayerGame {
       ...(this.#sceneCompaction && { sceneCompaction: this.#sceneCompaction }),
       ...(this.#runtimeVersion === 2 && { inbox: this.#inbox, nextMessageId: this.#nextMessageId }),
       deadline: this.#deadline, idleCombatTurns: this.#idleCombatTurns,
-      ...(this.#pausedAt !== undefined && { pausedAt: this.#pausedAt }),
+      ...(this.#pausedAt !== undefined && { pausedAt: this.#pausedAt, ...(this.#pauseKind && { pauseKind: this.#pauseKind }) }),
       ...(this.#retryFromCanon && { retryFromCanon: true }),
       passed: [...this.#passed], receipts: [...this.#receipts],
       ...(this.#asideCommandReceipts.size && { asideCommandReceipts: [...this.#asideCommandReceipts] }),
@@ -585,9 +598,17 @@ export class MultiplayerGame {
       }
       if (fighting && recaps.has(event.seq)) combatRecaps.add(event.seq);
     }
+    const pause: TablePause | undefined = this.#pausedAt === undefined ? undefined : {
+      cause: this.#pauseKind ?? "host",
+      retryable: this.#phase === "retryable",
+      narrationOnly: Boolean(this.#journal?.narrationPending),
+      seatSafe: true,
+      actionsSaved: true,
+    };
     return {
       gameId: this.id, size: this.#settings.size, phase: this.#phase, turn: this.#turn,
       deadline: this.#pausedAt === undefined ? this.#deadline : null, paused: this.#pausedAt !== undefined,
+      ...(pause && { pause }),
       eligible: this.#phase === "waiting" && this.#pausedAt === undefined ? this.#journal?.eligible ?? this.#eligible(view) : [],
       submitted: [...this.#pending.keys()],
       readiness: view.party.map(({ id }) => ({
@@ -963,8 +984,23 @@ export class MultiplayerGame {
   }
 
   setPaused(paused: boolean) {
+    return this.#setPaused(paused, "host", true);
+  }
+
+  #setPaused(paused: boolean, cause: PauseCause, autoResume: boolean) {
     const pausedAt = this.#pausedAt;
-    if (paused === (pausedAt !== undefined)) return { paused, turn: this.#turn };
+    const pauseKind = this.#pauseKind;
+    if (paused === (pausedAt !== undefined)) {
+      if (paused && cause !== pauseKind) {
+        this.#pauseKind = cause;
+        try { this.#save(); }
+        catch (error) {
+          this.#pauseKind = pauseKind;
+          throw error;
+        }
+      }
+      return { paused, turn: this.#turn };
+    }
     if (this.#phase !== "waiting" && this.#phase !== "retryable") {
       throw new GameError(409, "Only a waiting or retryable table can be paused.");
     }
@@ -973,6 +1009,7 @@ export class MultiplayerGame {
     const journalDeadline = this.#journal?.deadline;
     const readyAt = this.#journal?.readyAt;
     this.#pausedAt = paused ? now : undefined;
+    this.#pauseKind = paused ? cause : undefined;
     if (pausedAt !== undefined) {
       const shift = now - pausedAt;
       if (deadline !== null) this.#deadline = deadline + shift;
@@ -984,6 +1021,7 @@ export class MultiplayerGame {
     try { this.#save(); }
     catch (error) {
       this.#pausedAt = pausedAt;
+      this.#pauseKind = pauseKind;
       this.#deadline = deadline;
       if (this.#journal) {
         this.#journal.deadline = journalDeadline ?? null;
@@ -994,8 +1032,8 @@ export class MultiplayerGame {
     if (paused) {
       clearTimeout(this.#timer);
       this.#timer = undefined;
-    } else this.resume({ recap: false });
-    this.audit({ event: paused ? "game_paused" : "game_resumed", gameId: this.id, turn: this.#turn });
+    } else if (autoResume) this.resume({ recap: false });
+    this.audit({ event: paused ? "game_paused" : "game_resumed", gameId: this.id, turn: this.#turn, ...(paused && cause !== "host" && { cause }) });
     return { paused, turn: this.#turn };
   }
 
@@ -1018,6 +1056,21 @@ export class MultiplayerGame {
       throw new GameError(409, "That turn is not waiting to be retried. Poll state for the current turn.");
     }
     this.#resolve(this.#retryFromCanon ? "retryFromCanon" : "play");
+  }
+
+  /** Canon-safe host retry: unpauses a retryable turn without rerunning committed mechanics or bypassing strict narration. */
+  hostRetry(turn: number) {
+    const pauseReason = this.host.pauseReason?.();
+    if (pauseReason) throw new GameError(409, pauseReason);
+    if (turn !== this.#turn || this.#phase !== "retryable") {
+      throw new GameError(409, "That turn is not waiting to be retried. Poll state for the current turn.");
+    }
+    const narrationOnly = Boolean(this.#journal?.narrationPending);
+    const retryFromCanon = this.#retryFromCanon || narrationOnly;
+    if (this.#pausedAt !== undefined) this.#setPaused(false, "host", false);
+    this.audit({ event: "host_retry", gameId: this.id, turn: this.#turn, narrationOnly, retryFromCanon });
+    this.#resolve(retryFromCanon ? "retryFromCanon" : "play");
+    return { accepted: true, turn, narrationOnly, retryFromCanon };
   }
 
   async close() {
@@ -1161,7 +1214,7 @@ export class MultiplayerGame {
         ? "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones."
         : "No se pudo completar el turno. Las acciones recibidas siguen guardadas para reintentar.");
       this.#phase = "retryable";
-      if (selfPaused) this.setPaused(true);
+      if (selfPaused) this.#setPaused(true, "narration", false);
       this.#publishRecaps(journal);
     });
   }
@@ -1397,7 +1450,7 @@ export class MultiplayerGame {
   async #narrateOutcome(execution: PlanExecutionResult) {
     const journal = this.#journal!;
     if (journal.outcomeNarrated) return;
-    if (this.host.strictNarration && !journal.narrationPending) {
+    if (!journal.narrationPending) {
       journal.narrationPending = execution;
       this.#save();
     }

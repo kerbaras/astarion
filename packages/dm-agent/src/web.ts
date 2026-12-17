@@ -262,12 +262,12 @@ function webClient() {
       updateProgress(state);
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
       const confirmed = state.readiness.find((item) => item.playerId === playerId)?.ready;
-      const awaitingInput = !state.pauseReason && state.eligible.includes(playerId) && !confirmed;
-      canKeepSending = !state.pauseReason && (state.freeFlow || state.canAside);
+      const awaitingInput = !state.pauseReason && !state.paused && state.eligible.includes(playerId) && !confirmed;
+      canKeepSending = !state.pauseReason && !state.paused && (state.freeFlow || state.canAside);
       canPass = awaitingInput && !roll && !state.canAside;
       turn = canKeepSending || awaitingInput ? state.turn : undefined;
-      pendingRollId = state.pauseReason ? undefined : roll?.rollId;
-      retryTurn = !state.pauseReason && state.phase === "retryable" ? state.turn : undefined;
+      pendingRollId = state.pauseReason || state.paused ? undefined : roll?.rollId;
+      retryTurn = !state.pauseReason && !state.paused && state.phase === "retryable" ? state.turn : undefined;
       updateAction();
       const actor = [...state.party, ...state.combat.monsters].find(({ id }) => id === state.combat.currentActor);
       if (state.phase === "finished") {
@@ -276,7 +276,12 @@ function webClient() {
         status.textContent = "La partida terminó.";
         return;
       }
-      status.textContent = state.pauseReason ?? (state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
+      const pauseStatus = state.paused
+        ? state.pause?.cause === "narration"
+          ? "Pausa del narrador: tu asiento sigue conectado y tus acciones están a salvo. El anfitrión puede reintentar la narración sin repetir acciones."
+          : "Mesa en pausa: tu asiento sigue conectado y tus acciones están a salvo."
+        : undefined;
+      status.textContent = state.pauseReason ?? pauseStatus ?? (state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
         : state.phase === "resolving" ? (canKeepSending ? "El DM está resolviendo; podés seguir enviando mensajes." : "El DM está resolviendo las acciones…")
           : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
             : turn !== undefined ? "Turno " + turn + " · " + (roll

@@ -710,6 +710,19 @@ img { display: block; max-width: 100%; }
 .request-banner strong span { font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--muted); }
 .request-banner .cta { height: 42px; padding: 0 20px; font-size: 15px; }
 
+.pause-banner {
+  flex: none;
+  display: grid;
+  gap: 3px;
+  margin: 6px 12px 2px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(216, 178, 106, 0.14), rgba(29, 25, 20, 0.96) 78%);
+  border: 1px solid rgba(216, 178, 106, 0.45);
+}
+.pause-banner strong { font: 600 17px/1.2 var(--serif); color: var(--parchment); }
+.pause-banner p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+
 .tabbar {
   flex: none;
   display: grid;
