@@ -3395,6 +3395,7 @@ test("a hosted hero with manual rolls answers the DM's roll request with /tirar"
   assert.deepEqual(answered.pendingRolls, []);
   assert.equal(answered.rollResults.length, 1);
   assert.match(answered.rollResults[0].text, / · Prueba de FUE: 1d20: 12.* vs CD 12 → éxito$/);
+  assert.deepEqual(answered.rollResults[0].dice, [{ count: 1, sides: 20, faces: [12], total: 12, mode: "normal" }]);
   assert.ok(answered.rollResults[0].seq > asked.rollCursor);
   assert.deepEqual(await request(rollPath, 202, input, current.token), receipt);
   assert.ok(audit.some(({ event, name, ok, playerId }) => event === "tool" && name === "check" && ok && playerId === current.playerId),
