@@ -374,11 +374,9 @@ export async function serve(
   });
   const localOrigin = `http://127.0.0.1:${port}`;
   let gameId: string | undefined;
-  let invites: ReturnType<typeof game.seatInvites> = [];
   try {
     if (web?.resumeGame) {
       gameId = web.resumeGame;
-      invites = game.seatInvites(gameId);
     }
     await new Promise<void>((resolve, reject) => {
       game.server.once("error", reject);
@@ -388,8 +386,7 @@ export async function serve(
       });
     });
     if (web && !gameId) {
-      gameId = game.createLobby(web.seats ?? 2, defaultRuntime, undefined, web.seats !== undefined).gameId;
-      invites = game.seatInvites(gameId);
+      gameId = game.createLobby(web.seats ?? 2, defaultRuntime).gameId;
     }
   } catch (error) {
     await game.close();
@@ -401,11 +398,9 @@ export async function serve(
   console.log(`Partidas nuevas: ${runtimeLabel}, ${
     seed === undefined ? "semilla nueva por partida" : `semilla ${seed}`}.`);
   if (gameId) {
-    const invitePath = `/play/${gameId}`;
+    const invitePath = `/play/${gameId}/`;
     const inviteUrl = `${web?.publicOrigin ?? localOrigin}${invitePath}`;
-    if (invites.length) {
-      for (const [i, { code }] of invites.entries()) console.log(`Asiento ${i + 1}: ${inviteUrl}#seat=${code}`);
-    } else console.log(`Invitación: ${inviteUrl}`);
+    console.log(`Invitación: ${inviteUrl}`);
     if (!web?.publicOrigin) console.log(`Para compartir vía ngrok, agregá ${invitePath} a la URL HTTPS del túnel.`);
     if (web?.password === undefined) console.log(`Contraseña de la mesa (compartila por separado): ${password}`);
   }

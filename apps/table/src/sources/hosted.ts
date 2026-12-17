@@ -12,7 +12,7 @@ type Join = Parameters<MultiplayerGame["join"]>;
 type Cursor = { cursor: number; rollCursor: number; actionCursor: number };
 
 export function hostedGameId(path: string) {
-  return /^\/play\/(game_[a-f0-9]{32})$/.exec(path)?.[1];
+  return /^\/play\/(game_[a-f0-9]{32})\/?$/.exec(path)?.[1];
 }
 
 export class HostedError extends Error {
@@ -188,7 +188,7 @@ export class HostedSource implements TableSource {
   #timer?: ReturnType<typeof setTimeout>;
   #pending?: Exclude<Message, { kind: "query" }>;
 
-  constructor(private readonly api: HostedApi, private readonly seat: HostedSeat) {}
+  constructor(private readonly api: HostedApi, private readonly seat: HostedSeat, private readonly onInvalidSeat?: () => void) {}
 
   async connect(listener: SourceListener) {
     this.disconnect();
@@ -223,6 +223,7 @@ export class HostedSource implements TableSource {
       } catch (error) {
         if (active.signal.aborted) return;
         if (error instanceof HostedError && [401, 403, 404].includes(error.status)) {
+          if (error.code === "invalid_seat") this.onInvalidSeat?.();
           listener.status("error", error.message);
           return;
         }

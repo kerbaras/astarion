@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { HostedApi, HostedSource } from "../sources/hosted";
 import type { HostedSeat } from "../sources/hosted";
+import { hostedSeatStore, rejectedHostedInvite, resolveHostedInvite } from "../sources/hosted-seat";
 import { Table } from "./Table";
 
 type Job = Parameters<HostedApi["join"]>[1];
@@ -9,14 +10,6 @@ const JOBS: { id: Job; label: string }[] = [
   { id: "guerrero", label: "Guerrero" }, { id: "asesino", label: "Asesino" },
   { id: "mago", label: "Mago" }, { id: "sanador", label: "Sanador" },
 ];
-
-function savedSeat(path: string): HostedSeat | null {
-  try {
-    const value = JSON.parse(sessionStorage.getItem(path) ?? "null");
-    if (typeof value?.playerId === "string" && typeof value?.token === "string" && typeof value?.name === "string") return value;
-  } catch { /* Session storage is optional. */ }
-  return null;
-}
 
 export function HostedTable({ gameId }: { gameId: string }) {
   const [recovery, setRecovery] = useState<string | null>(null);
@@ -29,14 +22,14 @@ export function HostedTable({ gameId }: { gameId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const navigation = useRef(0);
-  const path = `/games/${gameId}`;
 
   useEffect(() => {
     const readInvite = () => {
       const fragment = new URLSearchParams(location.hash.slice(1));
       const code = fragment.get("recovery");
-      setInvite(code ? null : fragment.get("seat"));
-      if (code) history.replaceState(history.state, "", location.pathname + location.search);
+      const seat = fragment.get("seat");
+      setInvite(code ? null : seat);
+      if (code || seat !== null) history.replaceState(history.state, "", location.pathname + location.search);
       navigation.current += 1;
       setRecovery(code);
       setSession(null);
@@ -45,25 +38,31 @@ export function HostedTable({ gameId }: { gameId: string }) {
       setError("");
     };
     window.addEventListener("hashchange", readInvite);
-    readInvite();
+    if (location.hash) readInvite();
     return () => window.removeEventListener("hashchange", readInvite);
-  }, []);
+  }, [gameId]);
 
+  const store = hostedSeatStore(gameId);
   const sit = (client: HostedApi, seat: HostedSeat, attempt = 0) => {
-    try { sessionStorage.setItem(path, JSON.stringify(seat)); } catch { /* Keep playing in this tab. */ }
+    if (attempt === 0) store.write(seat);
     setApi(client);
-    setSession({ seat, source: new HostedSource(client, seat), attempt });
+    setSession({ seat, source: new HostedSource(client, seat, () => store.clear(seat)), attempt });
+    setInvite(null);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
     const revision = navigation.current;
+    const saved = store.read();
+    const code = invite ?? (saved && "invite" in saved ? saved.invite : null);
     setBusy(true);
     setError("");
     try {
       if (api) {
-        const seat = await (invite ? api.invitedSeat(invite, { name: name.trim(), job }) : api.join(name.trim(), job));
+        const seat = await (invite !== null
+          ? resolveHostedInvite(api, invite, saved, { name: name.trim(), job })
+          : api.join(name.trim(), job));
         if (!seat) throw new Error("No se pudo abrir este asiento.");
         if (revision === navigation.current) sit(api, seat);
       } else {
@@ -73,23 +72,35 @@ export function HostedTable({ gameId }: { gameId: string }) {
           if (revision !== navigation.current) return;
           sit(client, seat);
           setRecovery(null);
-        } else if (invite) {
-          const seat = await client.invitedSeat(invite);
+        } else if (code !== null) {
+          const seat = await resolveHostedInvite(client, code, saved);
           if (revision !== navigation.current) return;
           if (seat) sit(client, seat);
-          else setApi(client);
+          else {
+            if (!saved || "invite" in saved) store.write({ invite: code });
+            setInvite(code);
+            setApi(client);
+          }
         } else {
           const lobby = await client.lobby();
           if (revision !== navigation.current) return;
-          const seat = savedSeat(path);
-          if (seat) sit(client, seat);
+          if (saved && "token" in saved) sit(client, saved);
           else if (lobby.phase === "lobby") setApi(client);
-          else throw new Error("La mesa ya empezó. Abrí un enlace para recuperar tu asiento.");
+          else throw new Error(lobby.phase === "finished"
+            ? "La mesa está cerrada. Abrí un enlace para recuperar tu asiento."
+            : "La mesa está completa. Abrí un enlace para recuperar tu asiento.");
         }
         setPassword("");
       }
     } catch (cause) {
-      if (revision === navigation.current) setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
+      if (revision === navigation.current) {
+        if (code !== null && !recovery && rejectedHostedInvite(cause, !api)) {
+          store.clear({ invite: code });
+          setInvite(null);
+          setApi(null);
+        }
+        setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
+      }
     } finally {
       if (revision === navigation.current) setBusy(false);
     }

@@ -104,7 +104,7 @@ export const gamePage = `<!doctype html>
 function webClient() {
   type State = ReturnType<MultiplayerGame["playerState"]> & { pauseReason?: string };
   type Seat = ReturnType<MultiplayerGame["join"]> & { name: string };
-  const api = "/games/" + location.pathname.split("/").at(-1);
+  const api = "/games/" + location.pathname.replace(/\/$/, "").split("/").at(-1);
   let recoveryCode = new URLSearchParams(location.hash?.slice(1)).get("recovery");
   if (recoveryCode) history.replaceState(null, "", location.pathname);
   const unlock = document.querySelector<HTMLFormElement>("#unlock")!;

@@ -241,7 +241,6 @@ async function main() {
     const seats = values.seats === undefined ? undefined : Number(values.seats);
     const resumeGame = values["resume-game"];
     if (values.seats !== undefined && !/^[234]$/u.test(values.seats)) throw new Error("--seats debe ser 2, 3 o 4.");
-    if (seats !== undefined && !process.env.ASTARION_MESA_DIR) throw new Error("--seats requiere ASTARION_MESA_DIR.");
     if (resumeGame !== undefined && (seats !== undefined || !/^game_[a-f0-9]{32}$/u.test(resumeGame))) {
       throw new Error("--resume-game requiere un ID válido y no se combina con --seats.");
     }
