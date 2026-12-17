@@ -2833,6 +2833,26 @@ test("sealing a combatant's deal ends the fight without another attack or victor
   assert.ok(outcome.beats.some(({ fact }) => /trato.*combate/.test(fact)));
 });
 
+test("ending combat records recovery from combat fear and prone without clearing poison", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  play("ana", { kind: "attack", targetId: "guard" });
+  const actor = combat()!.actor!;
+  const sheet = makeSheet(actor, actor);
+  store.record({ type: "set_sheet", playerId: actor, sheet: { ...sheet, conditions: [
+    { kind: "asustado", sourceId: "guard" }, { kind: "derribado", sourceId: null },
+    { kind: "envenenado", sourceId: null },
+  ] } }, ctx);
+  const seq = state().seq;
+  play(actor, { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
+  assert.equal(combat(), undefined);
+  assert.deepEqual(state().party.get(actor)?.sheet.conditions, [{ kind: "envenenado", sourceId: null }]);
+  assert.ok(store.read().some((event) => event.seq > seq && event.type === "sheet_set" && event.payload.playerId === actor));
+  const [standing] = play(actor, { kind: "move_local", moveAction: "stand_up" }, "Me pongo de pie.").results;
+  assert.equal(standing.status, "applied");
+  assert.equal(standing.spentAction, false);
+  assert.match(standing.summary ?? "", /se pone de pie/u);
+});
+
 test("a deal removes only its signer from a fight with two foes", (t) => {
   const kit = sluiceKit();
   kit.kit.npcs.push({ ...kit.kit.npcs[0], id: "backup", name: "Vigía", offers: [] });

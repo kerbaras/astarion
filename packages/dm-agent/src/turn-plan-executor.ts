@@ -5,7 +5,7 @@ import {
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
-import { advanceCombat, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
+import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { toImprovisation } from "./d20.js";
@@ -408,7 +408,7 @@ export function executeTurnPlan(
         };
       }
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
-      const regrouped = followRetreat(resumedEvent, waiting.intentId, recordIdempotent,
+      const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
         () => replay(store.read(), d20Ruleset), context.sessionId);
       if (regrouped) waiting.eventSeqs.push(regrouped.seq);
       waiting.status = "applied";
@@ -427,7 +427,8 @@ export function executeTurnPlan(
   const actionSpent = new Set<string>();
   const movementUsed = new Set<string>();
   const spendsMovement = (result: IntentResult) => result.kind === "move_local" &&
-    (result.eventSeqs.length > 0 || plan.intents.find(({ id }) => id === result.intentId)?.moveAction !== "disengage");
+    (result.eventSeqs.length > 0 || !["disengage", "stand_up"].includes(
+      plan.intents.find(({ id }) => id === result.intentId)?.moveAction ?? ""));
   const helpSeqByTarget = new Map<string, number[]>();
   const combatHelperByTarget = new Map<string, string>();
   const answeredQueries = new Set<string>();
@@ -987,6 +988,10 @@ function adjudicateIntent(
             return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
           }
           const action = intent.moveAction ?? "step";
+          if (!inCombat && action === "stand_up" && !actor.sheet.conditions.some(({ kind }) => kind === "derribado")) {
+            return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+              eventSeqs: [], summary: `${actor.sheet.name} se pone de pie.`, spentAction: false } };
+          }
           const engage = action === "engage";
           const disengage = action === "disengage";
           if (disengage && !inCombat) {
@@ -1613,7 +1618,7 @@ function adjudicateIntent(
             pendingRollEvent: event,
           };
         }
-        const regrouped = followRetreat(event, intent.id, recordIdempotent, read, sessionId);
+        const regrouped = followRetreat(event, intent.id, state, recordIdempotent, read, sessionId);
         return {
           result: {
             intentId: intent.id,
@@ -1892,10 +1897,14 @@ type Adjudication = ReturnType<typeof adjudicateIntent>;
  * stays behind there. A party split across exits stays put.
  */
 function followRetreat(
-  event: CanonEvent, intentId: string, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
+  event: CanonEvent, intentId: string, before: Projection, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
 ): CanonEvent | undefined {
   if (event.type !== "combat_fled") return undefined;
   const { actorId } = event.payload.outcome as FleeOutcome;
+  const participants = before.sessions.get(sessionId)?.combat?.order.map(({ id }) => id) ?? [];
+  for (const command of combatRecovery(read(), participants, new Set(participants), true)) {
+    recordIdempotent(command, intentId, `retreat-recover-${command.playerId}`);
+  }
   const travel = retreatTravel(read(), sessionId, actorId);
   return travel && recordIdempotent(travel, intentId, "retreat-travel");
 }
