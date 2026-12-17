@@ -5450,6 +5450,45 @@ test("a handoff travel question without an opening question mark is not a declar
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
 });
 
+test("a job return pays once, keeps town open for questions, and lets the party leave again", (t) => {
+  const campaign = kit();
+  const topology = campaign.kit.topologies[0];
+  topology.entrySceneId = "inside";
+  topology.scenes = topology.scenes.filter(({ id }) => id !== "end");
+  topology.routes = topology.routes.filter(({ id }) => id !== "finish");
+  topology.routes.push({ id: "out", from: "inside", to: "yard", method: "travel", requires: [] });
+  topology.scenes[0].resolutionRouteId = "fight";
+  for (const route of topology.routes.filter(({ id }) => ["fight", "bargain", "search"].includes(id))) {
+    route.crossing = "Vuelven con el plano del dique.";
+  }
+  campaign.kit.npcs[0].answers = [{ id: "flood", topic: "crecida", line: "El agua baja desde el norte." }];
+  Object.assign(topology, { openEnded: true, jobRewards: [
+    { id: "survey", routeIds: ["fight", "bargain", "search"], npcId: "guard", amount: 25, proof: "el plano del dique" },
+  ] });
+  const { store, ctx } = setup(t, campaign);
+  const travel = (turn: number, routeId: string, span: string) =>
+    play(store, ctx, turn, [{ id: "go", kind: "travel", actor: "bea", routeId, span }]);
+  assert.equal(travel(1, "out", "Voy al Patio del dique.").execution.results[0].status, "applied");
+  travel(2, "walk", "Vuelvo a la Sala de cadenas.");
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 0);
+  travel(3, "out", "Voy al Patio del dique.");
+  play(store, ctx, 4, [{ id: "look", kind: "talk", actor: "bea", npcId: "herbalist", dialogueKind: "answer",
+    clueId: "latch", span: "¿Sabés cómo se abre la reja?" }]);
+  assert.equal(buildPlanContext(store.project(), store.read(), ctx.sessionId, []).scene?.resolutionRouteId, "search");
+  const { outcome } = travel(5, "search", "Vuelvo a la Sala de cadenas.");
+  assert.ok(outcome.invitation);
+  assert.match(renderSceneOutcome(outcome), /25 po/u);
+  const { outcome: answer } = play(store, ctx, 6, [
+    { id: "question", actor: "bea", kind: "talk", npcId: "guard", dialogueKind: "known",
+      answerId: "flood", span: "¿De dónde viene la crecida?" },
+  ]);
+  assert.match(renderSceneOutcome(answer), /El agua baja desde el norte/u);
+  assert.equal(travel(7, "out", "Voy al Patio del dique.").execution.results[0].status, "applied");
+  travel(8, "search", "Vuelvo a la Sala de cadenas.");
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
+  assert.deepEqual([...store.project().party.values()].map(({ inventory }) => inventory.get("coins")), [8, 9, 8]);
+});
+
 test("a legal terminal crossing without proof does not award coins", (t) => {
   const campaign = kit();
   const topology = campaign.kit.topologies[0];

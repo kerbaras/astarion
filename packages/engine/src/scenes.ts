@@ -132,7 +132,13 @@ export function sceneResolutionRoute(state: Projection, sessionId: string) {
   if (!resolutionRouteId) return;
   const exits = reachableExits(world, world.visits.get(sessionId) ?? [], sceneId);
   const handoff = exits.find((route) => route.id === resolutionRouteId);
-  if (!handoff || routeBlocker(world, sessionId, handoff)) return;
+  if (!handoff) return;
+  const job = world.topology.jobRewards?.find(({ routeIds }) => routeIds.includes(handoff.id));
+  if (job) {
+    return [handoff, ...exits.filter((route) => route.id !== handoff.id && route.to === handoff.to && job.routeIds.includes(route.id))]
+      .find((route) => !routeBlocker(world, sessionId, route));
+  }
+  if (routeBlocker(world, sessionId, handoff)) return;
   const { objective } = world;
   if (!objective || objective.routeIds.includes(handoff.id)
     || !objectiveRequirementsMet(world, sessionId, handoff.to, objective)) return handoff;

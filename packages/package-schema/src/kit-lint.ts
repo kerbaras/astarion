@@ -38,10 +38,8 @@ function trace(topology: Topology, routes: Route[]) {
   // Keep the prerequisites earned on this walk, not the union of mutually exclusive branches.
   for (const [current, { sceneId, used }] of states) {
     reachedScenes.add(sceneId);
-    if (endings.has(sceneId)) {
-      pending.push(current);
-      continue;
-    }
+    if (endings.has(sceneId) || (topology.openEnded && sceneId === topology.entrySceneId)) pending.push(current);
+    if (endings.has(sceneId)) continue;
     for (const route of outgoing.get(sceneId) ?? []) {
       if (!route.requires.every((id) => used.includes(id))) continue;
       const nextUsed = usedAsPrerequisites.has(route.id) && !used.includes(route.id) ? [...used, route.id].sort() : used;
@@ -175,14 +173,27 @@ export function lintAdventureKit(kit: Kit): string[] {
     const scenes = scenesByTopology.get(id)!;
     const features = featuresByTopology.get(id)!;
     const routes = index(topology.routes, `route in topology ${id}`);
+    const jobRoutes = new Set<string>();
+    for (const reward of index(topology.jobRewards ?? [], `job reward in topology ${id}`).values()) {
+      const rewardOwner = `Job reward ${reward.id}`;
+      for (const routeId of reward.routeIds) {
+        if (jobRoutes.has(routeId)) issues.push(`Route ${routeId} is listed in more than one job reward or listed twice`);
+        jobRoutes.add(routeId);
+        if (!reference(routes, routeId, rewardOwner, "route")) continue;
+        const route = routes.get(routeId)!;
+        if (!route.crossing || !scenes.get(route.to)?.npcIds.includes(reward.npcId)) {
+          issues.push(`${rewardOwner} needs a proof crossing on route ${routeId} and its NPC ${reward.npcId} at the destination`);
+        }
+      }
+    }
     reference(scenes, entrySceneId, owner, "entry scene");
     for (const scene of scenes.values()) {
       reference(regions, scene.regionId, `Scene ${scene.id}`, "region");
       for (const npcId of scene.npcIds) reference(npcs, npcId, `Scene ${scene.id}`, "NPC");
       if (scene.resolutionRouteId) {
         const route = routes.get(scene.resolutionRouteId);
-        if (route?.from !== scene.id || !scenes.get(route.to)?.terminal) {
-          issues.push(`Scene ${scene.id} needs a local resolution route ${scene.resolutionRouteId} to a terminal scene`);
+        if (route?.from !== scene.id || (!scenes.get(route.to)?.terminal && !jobRoutes.has(route.id))) {
+          issues.push(`Scene ${scene.id} needs a local resolution route ${scene.resolutionRouteId} to a terminal scene or job reward`);
         }
       }
       const clocks = index(scene.clocks ?? [], `clock in scene ${scene.id}`);
@@ -301,7 +312,7 @@ export function lintAdventureKit(kit: Kit): string[] {
     const { reachedScenes, strandedScenes, playableRoutes } = graph;
     for (const sceneId of scenes.keys()) {
       if (!reachedScenes.has(sceneId)) issues.push(`Unreachable scene ${sceneId} in topology ${id}`);
-      else if (strandedScenes.has(sceneId)) issues.push(`Scene ${sceneId} has no path to an ending in topology ${id} for some arrivals`);
+      else if (strandedScenes.has(sceneId)) issues.push(`Scene ${sceneId} has no path to ${topology.openEnded ? "the hub or an ending" : "an ending"} in topology ${id} for some arrivals`);
     }
     for (const route of usable) {
       if (route.method === "fail_forward" && !playableRoutes.has(route.id)) {

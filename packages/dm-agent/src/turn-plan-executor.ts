@@ -21,6 +21,7 @@ import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { jobRewardCommands } from "./terminal-reward.js";
 import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
@@ -1407,13 +1408,22 @@ function adjudicateIntent(
           actorIds: actorIds.length > 0 ? actorIds : [intent.actor],
           cause: { sourceId: intent.actor },
         }, intent.id, "travel");
+        const eventSeqs = [travelEvent.seq];
+        if (travelEvent.type === "scene_traveled" && state.sceneWorld?.topology.jobRewards?.length) {
+          const arrived = read();
+          const knowledge = tableKnowledge(arrived, sessionId);
+          const commands = jobRewardCommands(arrived, travelEvent, (id) => knowledge.npcLabel(id) ?? id);
+          for (const [i, command] of commands.entries()) {
+            eventSeqs.push(recordIdempotent(command, intent.id, `job-reward-${i}`).seq);
+          }
+        }
         return {
           result: {
             intentId: intent.id,
             kind: intent.kind,
             actor: intent.actor,
             status: "applied",
-            eventSeqs: [travelEvent.seq],
+            eventSeqs,
             summary: summarizeRuleOutcome(travelEvent),
             spentAction: false,
           },
