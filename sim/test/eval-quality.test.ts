@@ -8,6 +8,7 @@ import { resolveEvalArm } from "../src/eval-arms.js";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { qualityEvidence, qualityRubric, summarizeQuality, validateQuality } from "../src/eval-judge.js";
 import type { QualityJudgment } from "../src/eval-judge.js";
+import { longCampaign, longScene } from "../src/eval-long-scene.js";
 import { playTable } from "../src/eval-table.js";
 
 test("quality eval plays the existing runtime through seat-authenticated loopback HTTP with automatic rolls", async (t) => {
@@ -49,11 +50,23 @@ test("quality arm lookup rejects unknown names and lists available implementatio
   assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main/u);
 });
 
-test("quality arm lookup selects Qdrant when requested", async () => {
+test("the hosted long-horizon fixture starts with the Qdrant arm selected", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-qdrant-long-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const factory = resolveEvalArm("qdrant", { apiKey: "fixture" });
-  const system = factory({ sessionId: "eval", model: fixtureModels(2).dm });
-  assert.equal(system.id, "qdrant");
-  await system.close?.();
+  let contextId: string | undefined;
+  const table = await playTable(fixtureModels(2), new EvalBudget(1), {
+    ...longScene, turns: 0, kitCampaign: longCampaign, path: join(dir, "game.sqlite"),
+    timeoutMs: 10_000, http: true, captureReplyLedger: true,
+    contextSystem(init) {
+      const system = factory(init);
+      contextId = system.id;
+      return system;
+    },
+  });
+  assert.equal(contextId, "qdrant");
+  assert.deepEqual(table.issues, []);
+  assert.ok(table.events.some(({ type }) => type === "run_started"));
 });
 
 const judgment = (score: number): QualityJudgment => ({

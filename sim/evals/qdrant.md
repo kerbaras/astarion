@@ -1,4 +1,4 @@
-**These scores predate the fixed judge and will be rerun once the long-horizon scene is on main.**
+**These scores predate the fixed judge. The long-horizon scene is being scored separately in the cross-arm round.**
 
 # Qdrant memory arm vs. default context
 
