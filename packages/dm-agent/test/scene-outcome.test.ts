@@ -5282,6 +5282,23 @@ test("a named prerequisite replaces the same traveler's earlier unnamed act", (t
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
 });
 
+test("clarifying one of two unnamed departure acts leaves the other required", (t) => {
+  const { store, ctx } = setup(t);
+  const original = play(store, ctx, 1, [
+    { id: "wait", kind: "travel", actor: "ana", span: "Cruzo después de hacer esas dos cosas.", routeId: "walk",
+      departureCondition: [{ kind: "act_completed" }, { kind: "act_completed" }] },
+  ]).execution;
+  const pendingDepartures = [{ plan: original.plan, results: original.results }];
+  const goodbye: TurnPlanIntent = { id: "bye", kind: "talk", actor: "ana", span: "Hasta luego, Ilse.",
+    npcId: "herbalist", dialogueKind: "farewell" };
+  const go: TurnPlanIntent = { id: "go", kind: "travel", actor: "ana", span: "Primero me despido y después cruzo.",
+    routeId: "walk", departureCondition: [{ kind: "act_completed", intentId: "bye" }] };
+  const partial = executeTurnPlan(plan(store, 2, [goodbye, go]), store, ctx, { manualRolls: false, pendingDepartures });
+  assert.equal(partial.results.find(({ intentId }) => intentId === "bye")?.status, "applied");
+  assert.equal(partial.results.find(({ intentId }) => intentId === "go")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
 test("a delivered handoff does not start a departure round while a stay veto remains", async (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [

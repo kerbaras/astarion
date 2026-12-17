@@ -399,11 +399,12 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
   sessionId: string, events: readonly CanonEvent[]): DepartureEvidence | undefined {
   const travelers = crossingTravelers(intent, plans, state, sessionId);
   const linked = linkedDepartureEvidence(plans, events, sessionId);
-  const clarified = new Set<string>();
+  const clarified = new Map<string, Set<number>>();
   const evidence: DepartureEvidence = { seqs: [], questionTurns: [] };
   for (let index = plans.length - 1; index >= 0; index--) {
     const crossingIds = new Set(travelers[index].map(({ id }) => id));
     const resolve = (id: string) => linked(id, index);
+    const namedActs: [actor: string, slot: number][] = [];
     for (const traveler of travelers[index]) {
       if (traveler.departureCondition && (!Array.isArray(traveler.departureCondition) || !traveler.departureCondition.length)) return;
       for (const id of traveler.dependsOn ?? []) {
@@ -413,19 +414,25 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
         evidence.seqs.push(...events.map(({ seq }) => seq));
         evidence.questionTurns.push(...questionTurns);
       }
+      let actSlot = 0;
       for (const condition of traveler.departureCondition ?? []) {
-        if (condition.kind === "act_completed" && (condition.intentId
-          ? crossingIds.has(condition.intentId)
-          : clarified.has(traveler.actor))) continue;
+        if (condition.kind === "act_completed") {
+          const slot = actSlot++;
+          if (condition.intentId) {
+            if (crossingIds.has(condition.intentId)) continue;
+            namedActs.push([traveler.actor, slot]);
+          } else if (clarified.get(traveler.actor)?.has(slot)) continue;
+        }
         const proof = conditionEvidence(condition, state, sessionId, resolve);
         if (!proof) return;
         evidence.seqs.push(...proof.seqs);
         evidence.questionTurns.push(...proof.questionTurns);
       }
     }
-    for (const traveler of travelers[index]) {
-      if (traveler.departureCondition?.some((condition) => condition.kind === "act_completed"
-        && condition.intentId && !crossingIds.has(condition.intentId))) clarified.add(traveler.actor);
+    for (const [actor, slot] of namedActs) {
+      const slots = clarified.get(actor) ?? new Set<number>();
+      slots.add(slot);
+      clarified.set(actor, slots);
     }
   }
   return evidence;
