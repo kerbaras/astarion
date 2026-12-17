@@ -53,6 +53,17 @@ test("long-horizon setup must commit the archive before the first trip out of Re
   assert.doesNotThrow(() => validateLongSetup([archive, departure]));
   assert.throws(() => validateLongSetup([departure]), /not archived before leaving Registro/u);
   assert.throws(() => validateLongSetup([departure, { ...archive, seq: 3 }]), /not archived before leaving Registro/u);
+  for (const events of [[], [archive]]) {
+    validateLongSetup(events);
+    const evidence = longEvidence({ events, timings: [], transcript: [], ledger: [] });
+    const values = longValues({
+      score: 1, reason: "The party never left Registro.", owed: [],
+      items: Object.fromEntries(recallCheckpoints.map(({ id, kind }) => [id,
+        { outcome: kind === "travel" ? "not_exercised" : "not_planted", early: [], late: [] }])),
+    }, evidence);
+    assert.equal(values.travelExercised, 0);
+    assert.equal(values.travelContinuous, 0);
+  }
 });
 
 test("long-horizon metrics use narrated held and paid journal rows and require valid answer audience and turn", (t) => {

@@ -9,7 +9,7 @@ const setupArchive = { sceneId: "registro", featureId: "tablero", transitionId: 
 
 export function validateLongSetup(events: readonly CanonEvent[]) {
   const departure = events.find((event) => event.type === "scene_traveled" && event.payload.sceneId === setupArchive.sceneId);
-  if (!departure || !events.some((event) => event.type === "feature_transitioned" && event.seq < departure.seq
+  if (departure && !events.some((event) => event.type === "feature_transitioned" && event.seq < departure.seq
     && event.payload.sceneId === setupArchive.sceneId && event.payload.featureId === setupArchive.featureId
     && event.payload.transitionId === setupArchive.transitionId)) {
     throw new Error("Long-horizon setup answers were not archived before leaving Registro");
