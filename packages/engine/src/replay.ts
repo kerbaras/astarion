@@ -7,6 +7,7 @@ import { eventSchemaV1, eventSchemaV2, eventSchemaV3 } from "./events.js";
 import type { CanonEvent, RunStarted, WorldGenerated } from "./events.js";
 import { applyEscapeCombat, applyFlee, isFleeRule } from "./flee.js";
 import { CURRENT_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, verifyPackagePin } from "./package-pin.js";
+import { applyLocationSceneChange } from "./locations.js";
 import { applyEventV1, initialStateV1 } from "./projections.js";
 import type { Projection } from "./projections.js";
 import type { Ruleset } from "./ruleset.js";
@@ -39,6 +40,8 @@ function applyKitEvent(state: Projection, event: Exclude<CanonEvent, RunStarted 
       return applySceneEvent(state, event);
     case "boss_tactic_used":
       return applyBossTactic(state, event);
+    case "location_scene_changed":
+      return applyLocationSceneChange(state, event);
     case "exploration_turn_completed":
     case "pressure_pause_set":
     case "spotlight_declined":

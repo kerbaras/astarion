@@ -4,6 +4,7 @@ import { buildNarrationContext, compactScene, safeSummary } from "./narration-co
 import type { NarrationContext, NarrationTranscript, SceneCompaction } from "./narration-context.js";
 import type { SceneOutcome } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
+import { gmNotesLookupTool } from "./world-lore.js";
 import type { PlanContext, TurnPlan } from "./turn-plan.js";
 
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
@@ -226,8 +227,9 @@ export function createDefaultContextSystem(init: DmContextSystemInit): DmContext
   return {
     id: "default",
 
-    buildBrainContext(): ContextBundle {
-      return {};
+    buildBrainContext({ state, sessionId }): ContextBundle {
+      const lookup = state ? gmNotesLookupTool(state, sessionId) : undefined;
+      return lookup ? { tools: [lookup], maxToolRounds: 2 } : {};
     },
 
     buildNarratorContext({ sessionId, state, transcript, knowledge }): NarratorContextResult {

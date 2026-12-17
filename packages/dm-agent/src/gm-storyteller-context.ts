@@ -21,6 +21,7 @@ import type {
 import type { DmModel } from "./model.js";
 import { withModelRole } from "./observability.js";
 import { hiddenFeature, mentionsTableTerm } from "./table-knowledge.js";
+import { gmNotesLookupTool } from "./world-lore.js";
 
 export type FrustrationLevel = "none" | "mild" | "stuck_and_frustrated";
 
@@ -571,6 +572,11 @@ function makeRememberStoryTool(
   };
 }
 
+function lookupTools({ state, sessionId }: BrainContextRequest): ContextTool[] {
+  const lookup = gmNotesLookupTool(state, sessionId);
+  return lookup ? [lookup] : [];
+}
+
 function makeTableKnowledgeTool(
   state: Projection,
   sessionId: string,
@@ -677,7 +683,7 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit): DmC
       return {
         systemAddendum: BRAIN_ADDENDUM,
         messages: [{ role: "user", text: JSON.stringify(briefPayload) }],
-        tools: [rememberTool, consultTool],
+        tools: [rememberTool, consultTool, ...lookupTools(request)],
         maxToolRounds: 2,
       };
     },

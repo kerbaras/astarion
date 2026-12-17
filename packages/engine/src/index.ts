@@ -8,6 +8,7 @@ import { proposeDirector } from "./director.js";
 import { commandSchema, eventSchemaV1, eventSchemaV3, worldGeneratedSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
 import { isFleeRule } from "./flee.js";
+import { dueSceneTriggers, proposedSceneChange, sceneTriggerEvent } from "./locations.js";
 import { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, hashCampaignPackage } from "./package-pin.js";
 import { createLocation, drawTable } from "./projections.js";
 import type { Projection } from "./projections.js";
@@ -23,7 +24,7 @@ import { generateWorld } from "./world-generation.js";
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
-  CanonEvent, Command, EventContext, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
+  CanonEvent, Command, EventContext, LocationSceneCause, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
@@ -43,6 +44,11 @@ export type { Combat, TurnEntry } from "./turns.js";
 export { openRoll } from "./rolls.js";
 export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, resolvePinnedCampaign } from "./package-pin.js";
 export { reducerRegistry, replay } from "./replay.js";
+export {
+  applyLocationSceneChange, arrivalSceneId, conditionHolds, createAtlas, dueSceneTriggers, locationExits, sceneLocation,
+  sessionsAtLocation,
+} from "./locations.js";
+export type { Atlas, LocationExit, LocationState } from "./locations.js";
 export { DEFEATED_DISPOSITION, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
 export { ClueAlreadyKnownError, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "./stakes-checks.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
@@ -108,6 +114,31 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
 export function propose(
   log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset,
 ): CanonEvent {
+  return proposeOnto(log, input, context, ruleset).event;
+}
+
+/**
+ * The events a canon log appends for one command: the command's own event, then the scene switches of every kit
+ * trigger it made due, each stamped by the engine and replay-checked against the trigger's conditions.
+ */
+export function commit(
+  log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset,
+): CanonEvent[] {
+  const { state, reducer, event } = proposeOnto(log, input, context, ruleset);
+  const events = [event];
+  for (let [trigger] = dueSceneTriggers(state); trigger; [trigger] = dueSceneTriggers(state)) {
+    const switched = reducer.parse(sceneTriggerEvent(state, trigger, { sessionId: context.sessionId, actor: ENGINE_ACTOR }));
+    if (switched.type === "run_started") throw new Error("A scene trigger cannot start a run");
+    reducer.apply(state, switched, ruleset);
+    events.push(switched);
+  }
+  return events;
+}
+
+/** Actor stamped on events the engine commits on its own, such as kit scene triggers. */
+export const ENGINE_ACTOR = "engine";
+
+function proposeOnto(log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset) {
   const state = replay(log, ruleset);
   const version = state.run.runtimeVersion ?? LEGACY_RUNTIME_VERSION;
   if (version !== LEGACY_RUNTIME_VERSION && version !== SCENE_RUNTIME_VERSION && version !== CURRENT_RUNTIME_VERSION) {
@@ -138,6 +169,10 @@ export function propose(
       case "set_pressure_paused":
       case "decline_spotlight":
         return proposeDirector(state, command, context);
+      case "change_location_scene": return {
+        ...envelope, type: "location_scene_changed",
+        payload: proposedSceneChange(state, command.locationId, command.sceneId, command.reason),
+      };
       case "move_party": return { ...envelope, type: "party_moved", payload };
       case "kill_npc": return { ...envelope, type: "npc_killed", payload };
       case "bring_npc_to_party": return { ...envelope, type: "npc_arrived", payload };
@@ -231,5 +266,5 @@ export function propose(
   const event = reducer.parse(candidate);
   if (event.type === "run_started") throw new Error("A command cannot start a run");
   reducer.apply(state, event, ruleset);
-  return event;
+  return { state, reducer, event };
 }

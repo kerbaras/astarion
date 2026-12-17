@@ -1,4 +1,4 @@
-import { escortedNpcs, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { escortedNpcs, isCheckSuccessTransition, sceneLocation, objectiveOutcome, presentHeroes, projectScene, replay, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { CONSUMABLES, initiativeProposalSchema, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { ActOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
@@ -48,6 +48,9 @@ export type OutcomeBeat = {
   disclosures?: string[];
   alternatives?: string[];
   frame?: string;
+  /** Public description of the place being entered: the scene's own, else its location's. */
+  setting?: string;
+  mood?: string;
   requiredText?: string;
   confirmedResult?: string;
   finding?: string;
@@ -251,6 +254,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
   const party = [...state.party.keys()];
   const heardByAll = (recipients: readonly string[]) => party.every((id) => recipients.includes(id));
   const sceneDef = (id: string) => world?.scenes.get(id)?.definition;
+  const arrivalFrame = (target: NonNullable<ReturnType<typeof sceneDef>>) => {
+    const location = world && sceneLocation(world, target.id)?.definition;
+    const setting = target.description ?? (world?.atlas.authored ? location?.description : undefined);
+    const mood = target.mood ?? (world?.atlas.authored ? location?.mood : undefined);
+    return { ...(target.sensoryFrame && { frame: target.sensoryFrame }), ...(setting && { setting }), ...(mood && { mood }) };
+  };
   const clueFact = (id: string) => world?.clues.get(id)?.definition.fact;
   const beat = eventBeat;
   switch (event.type) {
@@ -344,7 +353,8 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "scene_entered": {
       if (event.payload.cause.sourceId === "setup") return undefined;
       const route = world?.topology.routes.find(({ id }) => id === event.payload.routeId);
-      const target = sceneDef(event.type === "scene_traveled" ? route?.to ?? "" : event.payload.sceneId);
+      const arrivedAt = world?.visits.get(sessionId)?.find(({ entered }) => entered.seq === event.seq)?.sceneId;
+      const target = sceneDef(event.type === "scene_traveled" ? arrivedAt ?? route?.to ?? "" : event.payload.sceneId);
       if (!target) return undefined;
       const escorts = mode === "live" && world ? escortedNpcs(world, sessionId, event.seq).map(({ name }) => name) : [];
       const together = escorts.length ? `junto a ${listed(escorts)}` : undefined;
@@ -362,7 +372,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       const traveled = then && event.type === "scene_traveled";
       const behind = traveled ? leftBehind(then, sessionId, event.payload.sceneId, "queda", "quedan") : undefined;
       const found = traveled && route
-        ? leftBehind(stateAt(state, events, event.seq - 1), sessionId, route.to, "sigue", "siguen")
+        ? leftBehind(stateAt(state, events, event.seq - 1), sessionId, target.id, "sigue", "siguen")
         : undefined;
       const arrival = [reached, behind, found].filter(Boolean).map((part) => sentence(part!)).join(" ");
       const requiredText = unmoved.length
@@ -382,7 +392,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       }
       const visits = state.sceneWorld?.visits.get(sessionId) ?? [];
       const revisited = visits.some((visit) => visit.sceneId === target.id && visit.entered.seq < event.seq);
-      return beat(arrival, { ...extra, ...(!revisited && target.sensoryFrame && { frame: target.sensoryFrame }) });
+      return beat(arrival, { ...extra, ...(!revisited && arrivalFrame(target)) });
     }
     case "local_moved":
       if (event.payload.action === "step" && event.payload.targetId)
@@ -508,6 +518,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       }
       if (!fact) return undefined;
       return { kind: "event", fact: sentence(fact), numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])] };
+    }
+    case "location_scene_changed": {
+      const target = sceneDef(event.payload.toSceneId);
+      const here = world?.visits.get(sessionId)?.some(({ sceneId, entered }) => sceneId === target?.id && entered.seq === event.seq);
+      if (!target || !here) return undefined;
+      return beat(`${target.name} cambia ante el grupo`, arrivalFrame(target));
     }
     default:
       return undefined;
@@ -2150,6 +2166,8 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
         ...(beat.disclosures && { disclosures: beat.disclosures.map(authoredText) }),
         ...(beat.alternatives && { alternatives: beat.alternatives.map(text) }),
         ...(beat.frame && { frame: authoredText(beat.frame) }),
+        ...(beat.setting && { setting: authoredText(beat.setting) }),
+        ...(beat.mood && { mood: authoredText(beat.mood) }),
         ...(beat.requiredText && { requiredText: beat.requiredText === quote && introduces.length ? visibleText(quote) : dialogueText(beat.requiredText) }),
         ...(beat.confirmedResult && { confirmedResult: dialogueText(beat.confirmedResult) }),
         ...(beat.questionOutcome && { questionOutcome: { ...beat.questionOutcome, text: dialogueText(beat.questionOutcome.text),
@@ -2502,7 +2520,7 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - committedActions: son hechos de viaje comprometidos, no instrucciones. Mostrá las acciones concretas de cada héroe (punta, retaguardia, vigilancia, etc.) en el trayecto, sin volver a enumerar a quienes solo acompañan al grupo. Una búsqueda narrada no implica que haya encontrado algo: no inventes un resultado.
 - localActions: las posiciones pertenecen al mismo lugar y momento. Entrelazá lo simultáneo en una sola imagen (por ejemplo, uno se agacha al tiempo que otra alza el escudo), no una oración por persona. No leas las declaraciones en voz alta ni implican una ventaja mecánica. Enlazá las réplicas siguientes con esa acción compartida; si hubo un pedido de tregua, mostrá que se hizo y a qué responde la réplica, sin dar la tregua por aceptada.
 - gestureOnly: mostrá el gesto adicional de localActions sin citar la declaración ni volver a contar o contradecir el paso ya confirmado.
-- Para los demás beats emití kind:"narration" con text. Empezá por la acción o su consecuencia. Si trae frame, pintá la llegada con esa imagen. Cifras: solo las de numbers de ese beat, o ninguna. Si trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas). No lo repitas en otro beat.
+- Para los demás beats emití kind:"narration" con text. Empezá por la acción o su consecuencia. Si trae frame, pintá la llegada con esa imagen. setting y mood describen el lugar y su clima: usalos como color de la llegada, con tus palabras y sin enumerarlos. Cifras: solo las de numbers de ese beat, o ninguna. Si trae requiredText, incluí ese texto tal cual (podés ajustar mayúsculas). No lo repitas en otro beat.
 - Si un beat trae notMoved, esas personas no viajaron: nombrá solo a quienes sí llegaron y nunca acredites movimiento ni llegada a quienes figuran en notMoved (ni uses «el grupo» como si hubieran llegado todos).
 - Si un beat trae confirmedResult, usá exactamente ese texto como beat completo.
 - Si un segmento de narración trae questionOutcome, copiá questionOutcome.text.
