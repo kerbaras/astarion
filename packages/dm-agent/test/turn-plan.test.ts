@@ -674,6 +674,30 @@ test("a feature action prefix does not override a literal rope throw, but securi
   assert.equal(walkway(), "secured");
 });
 
+test("effect-free exploration improvisations can act on authored and unauthored scenery", (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: events.at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Golpeo la puerta. Luego palmeo la pared." }],
+    intents: [
+      { id: "knock", actor: "ana", kind: "improvise", span: "Golpeo la puerta", targetId: "door",
+        improvisation: { id: "knock_door", name: "Golpear suavemente la puerta", target: "any", roll: "none" } },
+      { id: "pat", actor: "ana", kind: "improvise", span: "palmeo la pared",
+        improvisation: { id: "pat_wall", name: "Palmear la pared", target: "any", roll: "none" } },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status, spentAction }) => [status, spentAction]), [["applied", false], ["applied", false]]);
+  const final = store.read();
+  const state = replay(final, d20Ruleset);
+  assert.equal(projectScene(state, ctx.sessionId)?.features.get("door")?.state,
+    projectScene(replay(events, d20Ruleset), ctx.sessionId)?.features.get("door")?.state);
+  const facts = buildSceneOutcome({ state, events: final, sessionId: ctx.sessionId, execution, delivered: [] }).beats
+    .map(({ fact }) => fact).join("\n");
+  assert.match(facts, /Golpear suavemente la puerta/iu);
+  assert.match(facts, /Palmear la pared/iu);
+});
+
 test("an improvised action without stakes can address a present NPC without rolling or opening combat", (t) => {
   const { store, ctx } = setupStore(t);
   const span = "Le tiro la soga al sereno";

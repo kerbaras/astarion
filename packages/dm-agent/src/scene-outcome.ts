@@ -863,7 +863,7 @@ const REFUSALS: Record<IntentRejection["code"], string> = {
   insufficient_mp: "no queda energía mágica para eso",
   missing_item: "en el morral no queda lo que hace falta",
   out_of_range: "el objetivo queda fuera de alcance",
-  invalid_target: "ese objetivo no está al alcance en esta escena",
+  invalid_target: "no hay un objetivo identificado para eso en esta escena",
   invalid_source: "no hay con qué hacerlo",
   invalid_actor: "no puede hacerlo en este momento",
   invalid_timing: "todavía no es su momento",

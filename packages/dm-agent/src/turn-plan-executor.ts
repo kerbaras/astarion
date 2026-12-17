@@ -580,7 +580,8 @@ export function executeTurnPlan(
       resultsById.set(intent.id, rejected);
       continue;
     }
-    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !freeCombatIntent(intent) && actionSpent.has(intent.actor)) {
+    const freeScenery = !combat && narrativeScenery(intent, state, context.sessionId);
+    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !freeScenery && !freeCombatIntent(intent) && actionSpent.has(intent.actor)) {
       const rejected = reject(
         intent,
         "action_budget_exhausted",
@@ -1662,7 +1663,8 @@ function adjudicateIntent(
         if (!intent.improvisation || intent.improvisation.id.startsWith(recallPresetPrefix)) {
           return { result: reject(intent, "invalid_source", "Falta describir la maniobra improvisada.", state, sessionId) };
         }
-        const improvisation = toImprovisation(intent.improvisation, intent.span, true);
+        const improvisation = toImprovisation(narrativeScenery(intent, state, sessionId) && !intent.targetId
+          ? { ...intent.improvisation, target: "self" } : intent.improvisation, intent.span, true);
         return adjudicateAct(intent, improvisation, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
       }
 
@@ -1911,6 +1913,14 @@ function followRetreat(
 
 const turnIndex = (combat: Combat, actor: string | null) => combat.order.findIndex(({ id }) => id === actor);
 
+function narrativeScenery(intent: TurnPlanIntent, state: Projection, sessionId: string) {
+  const action = intent.improvisation;
+  return intent.kind === "improvise" && action?.target === "any" && action.roll === "none"
+    && !action.damage && !action.healing && !action.condition && !action.consumedItemIds?.length
+    && !intent.reachFeatureId && !state.sessions.get(sessionId)?.combat
+    && (intent.targetId === undefined || projectScene(state, sessionId)?.features.has(intent.targetId));
+}
+
 /** Keeps an action declared before its hero's round-1 turn, to resolve when that turn comes. */
 function freeCombatIntent(intent: TurnPlanIntent) {
   return intent.kind === "callout" || intent.kind === "talk" && intent.dialogueKind === "callout" || intent.kind === "improvise" && intent.quickLook
@@ -2037,7 +2047,7 @@ function adjudicateAct(
     return {
       result: {
         intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs,
-        summary: summarizeRuleOutcome(event), spentAction: !intent.quickLook,
+        summary: summarizeRuleOutcome(event), spentAction: !intent.quickLook && !narrativeScenery(intent, state, sessionId),
       },
     };
   } catch (error) {
