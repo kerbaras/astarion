@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { openai, openaiResponses } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
+import { resolveEvalArm } from "./eval-arms.js";
 import { judgeQuality, qualityEvidence, qualityFormat, qualityRubric, summarizeQuality } from "./eval-judge.js";
 import { qualityScenes } from "./eval-scenes.js";
 import { evalIssue, playTable } from "./eval-table.js";
@@ -17,11 +18,11 @@ export async function runQuality(
   dir: string, options: { arm: string; kit: string; plays: number; judges: number; capUsd: number; timeoutMs: number },
 ) {
   const { arm, kit, plays, judges, capUsd, timeoutMs } = options;
-  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(arm)
-    || !Number.isSafeInteger(plays) || plays < 2 || plays > 20
+  const contextSystem = resolveEvalArm(arm);
+  if (!Number.isSafeInteger(plays) || plays < 2 || plays > 20
     || !Number.isSafeInteger(judges) || judges < 2 || judges > 10
     || !(capUsd > 0 && capUsd <= budgetMaximum)) {
-    throw new Error("Quality eval requires a valid arm, 2–20 plays, 2–10 judges, and a cap in (0, 100].");
+    throw new Error("Quality eval requires 2–20 plays, 2–10 judges, and a cap in (0, 100].");
   }
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new Error("Missing OPENAI_API_KEY");
@@ -53,7 +54,7 @@ export async function runQuality(
       const runDir = join(dir, `${scene.id}-${play}`);
       mkdirSync(runDir, { mode: 0o700 });
       const table = await playTable(models, budget, {
-        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, http: true,
+        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, contextSystem, http: true,
       });
       const reviews: Awaited<ReturnType<typeof judgeQuality>>[] = [];
       const issues = [...table.issues];

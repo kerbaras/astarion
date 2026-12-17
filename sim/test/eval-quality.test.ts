@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
+import { resolveEvalArm } from "../src/eval-arms.js";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { qualityEvidence, qualityRubric, summarizeQuality, validateQuality } from "../src/eval-judge.js";
 import type { QualityJudgment } from "../src/eval-judge.js";
@@ -12,12 +13,23 @@ import { playTable } from "../src/eval-table.js";
 test("quality eval plays the existing runtime through seat-authenticated loopback HTTP with automatic rolls", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-quality-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const main = resolveEvalArm("main");
+  let brainCalls = 0;
   const table = await playTable(fixtureModels(2), new EvalBudget(1), {
     path: join(dir, "game.sqlite"), seed: 43, turns: 1,
     personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true, topologyId: "compuerta_seca",
+    contextSystem(init) {
+      const system = main(init);
+      assert.equal(system.id, "default");
+      return { ...system, buildBrainContext(request) {
+        brainCalls++;
+        return system.buildBrainContext(request);
+      } };
+    },
   });
   assert.deepEqual(table.issues, []);
   assert.equal(table.outcome, "turn_limit");
+  assert.ok(brainCalls > 0);
   assert.equal(table.transcript.filter(({ kind }) => kind === "player").length, 3);
   assert.ok(table.events.some(({ type }) => type === "scene_traveled"));
   assert.ok(qualityEvidence(table).hiddenInfo.some(({ id }) => id.startsWith("npc:")));
@@ -31,6 +43,10 @@ test("quality eval plays the existing runtime through seat-authenticated loopbac
     id: "recall:boveda_de_raices/raices_negras", sceneId: "boveda_de_raices", recallId: "raices_negras",
     fact: "Las raíces negras que abrazan el arco se tensan al compás del pulso del portal.",
   });
+});
+
+test("quality arm lookup rejects unknown names and lists available implementations", () => {
+  assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main/u);
 });
 
 const judgment = (score: number): QualityJudgment => ({

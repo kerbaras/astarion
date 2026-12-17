@@ -16,9 +16,10 @@ it is **not** a replay of that private game. The second fixture tests an Icespir
 
 One spend ledger caps brain, narrator, player and judge requests combined, including reservations
 for unconfirmed calls. The benchmark refuses a cap above $100; when running multiple arms in the same
-round, allocate their caps so the sum is at most $100. For another arm, run this same harness and
-same kit against that arm's checkout using `--arm <label>`; this labels the reports and does not
-select or load a memory implementation. Use the same fixtures, seeds, repeat counts and rubric.
+round, allocate their caps so the sum is at most $100. `--arm main` selects the default context
+system. To add another arm, register its `DmContextSystemFactory` under a unique name in
+`sim/src/eval-arms.ts`, then run with `--arm <name>`. The same fixtures, seeds, judge and
+spend accounting apply to every arm; use the same kit and repeat counts when comparing.
 Keep the per-play details/SQLite private: they may contain the kit, secrets and seat credentials.
 Only the redacted `summary.md` and `summary.json` are intended for comparison or sharing.
 
