@@ -97,13 +97,22 @@ function standingHero(state: Projection, id: string) {
     && !sheet.data.conditions.some(({ kind }) => kind === "aturdido") ? sheet.data : undefined;
 }
 
+function requireCheckReach(state: Projection, sessionId: string, heroId: string, { scene, definition }: ReturnType<typeof sceneCheck>) {
+  if (definition.requiresReach && definition.target.type === "feature") {
+    const { featureId } = definition.target;
+    requireFeatureReach(state, sessionId, heroId, featureId, scene.features.get(featureId)!.zone!);
+  }
+}
+
 export function declareCheckHelp(state: Projection, event: Extract<EventV2, { type: "check_help_declared" }>) {
   const { sessionId, actor, payload: { playerId, checkId, participation } } = event;
-  const { world, definition, sceneId, visitSeq } = sceneCheck(state, sessionId, checkId);
+  const current = sceneCheck(state, sessionId, checkId);
+  const { world, definition, sceneId, visitSeq } = current;
   if (event.rng.length !== 0 || !definition.help || participation !== definition.help
     || playerId === actor || !standingHero(state, actor) || !standingHero(state, playerId)) {
     throw new Error("Invalid help: a different eligible hero must declare the authored participation");
   }
+  requireCheckReach(state, sessionId, actor, current);
   world.checkHelp.set(event.seq, {
     ...event, visitSeq, targetState: targetState(world, { sceneId, sessionId }, definition.target),
   });
@@ -247,15 +256,13 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
   }
   const character = standingHero(state, playerId);
   if (!character) throw new Error(`Hero ${playerId} cannot attempt this check`);
-  if (definition.requiresReach && definition.target.type === "feature") {
-    const { featureId } = definition.target;
-    requireFeatureReach(state, scope.sessionId, playerId, featureId, scene.features.get(featureId)!.zone!);
-  }
+  requireCheckReach(state, scope.sessionId, playerId, current);
   const helpers = sequences.map((seq) => {
     const help = world.checkHelp.get(seq);
     if (!help || help.sessionId !== scope.sessionId || help.visitSeq !== visitSeq
       || help.targetState !== binding.targetState || help.payload.checkId !== checkId || help.payload.playerId !== playerId
       || !standingHero(state, help.actor)) throw new Error("No valid help declaration for this check");
+    requireCheckReach(state, scope.sessionId, help.actor, current);
     return help.actor;
   });
   if (new Set(helpers).size !== helpers.length) throw new Error("A hero cannot help twice on the same check");
@@ -312,7 +319,7 @@ export function applyStakesOutcome(state: Projection, event: Extract<EventV2, { 
   const { seq, sessionId, actor } = event;
   const definition = sceneCheck(state, sessionId, binding.checkId).definition;
   if (definition.requiresReach && definition.target.type === "feature") {
-    consumeFeatureReach(state, sessionId, binding.playerId, definition.target.featureId);
+    for (const participant of participants) consumeFeatureReach(state, sessionId, participant, definition.target.featureId);
   }
   applyEffects(state, binding, { seq, sessionId, actor }, participants, effects);
   for (const [id, help] of state.sceneWorld!.checkHelp) {
