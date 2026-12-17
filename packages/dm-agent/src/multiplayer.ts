@@ -1188,6 +1188,9 @@ export class MultiplayerGame {
     this.#backupRound(journal.turn);
     if (this.#runtimeVersion === 2) this.#scheduleCompaction(state);
     if (this.finished && !this.#compactionWork) this.#release();
+    if (!this.#closing && this.#phase === "waiting" && events.some((event) => event.seq > journal.startSeq
+      && event.sessionId === this.id && event.type === "npc_utterance" && event.payload.narrativeHandoff)
+      && this.#readyHandoffDeparture(events, state)) this.#resolve();
   }
 
   #backupRound(turn: number) {
@@ -1574,11 +1577,22 @@ export class MultiplayerGame {
   }
 
   #readyHandoffDeparture(events = this.#store.read(), state = replay(events)) {
-    if (this.#runtimeVersion !== 2) return undefined;
-    const previous = this.#previousTurn(true);
-    if (!previous?.plan || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) return undefined;
-    const departures = handoffDepartures(state, events, this.id, previous.plan, true);
-    if (departures.length) return { departures, inputs: previous.plan.inputs };
+    if (this.#runtimeVersion !== 2 || state.sessions.get(this.id)?.combat) return undefined;
+    const entered = state.sceneWorld?.visits.get(this.id)?.at(-1)?.entered.seq ?? 0;
+    const boundary = events.filter((event) => event.sessionId === this.id
+      && (event.type === "combat_started" || event.type === "combat_ended")).at(-1)?.seq ?? 0;
+    const journals = this.#db.prepare("SELECT journal FROM turn_journal WHERE turn < ? ORDER BY turn DESC");
+    for (const row of journals.iterate(this.#turn)) {
+      const previous = JSON.parse(String(row.journal)) as Journal;
+      if (previous.startSeq < Math.max(entered, boundary)) break;
+      const plan = previous.plan;
+      if (!plan || previous.plannerFallback) continue;
+      if (plan.intents.some(({ kind }) => kind === "stay")
+        || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) break;
+      const departures = handoffDepartures(state, events, this.id, plan, true);
+      if (departures.length) return { departures, inputs: plan.inputs };
+      if (plan.intents.some(({ kind }) => kind === "travel")) break;
+    }
   }
 
   /**

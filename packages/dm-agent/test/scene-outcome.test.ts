@@ -2940,7 +2940,7 @@ type BeatContext = {
 };
 
 function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | Promise<object>, size: number,
-  timeoutMs = 30_000, beforeNarrating?: () => Promise<void>) {
+  timeoutMs = 30_000, beforeNarrating?: () => Promise<void>, campaign = kit()) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-beats-"));
   const path = join(dir, "game.sqlite");
   const sessionId = "beats";
@@ -2959,7 +2959,7 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     },
   };
   let game = new MultiplayerGame(model, sessionId, path, () => {}, {
-    size, timeoutMs, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit(),
+    size, timeoutMs, manualRolls: false, runtime: 2, seed: 7, kitCampaign: campaign,
   });
   const state = () => game.state(0, 0, 0, null);
   t.after(async () => {
@@ -4922,6 +4922,41 @@ test("an explicit departure with the letter in hand follows its narrative handof
   const handoff = events.find((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff);
   const arrival = events.find(({ type }) => type === "scene_traveled");
   assert.ok(handoff && arrival && handoff.seq < arrival.seq);
+});
+
+test("hosted travel consent survives a follow-up that obtains the promised handoff", async (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const departure = "Con la carta en mano, vamos a la Sala de cadenas.";
+  const first = "¿Puede bajar con la carta?";
+  const followup = "¿Podés bajar ahora y darnos la carta?";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => text === departure ? {
+      id: "travel", kind: "travel", actor: seat, span: text, routeId: "walk", departureCondition: "Con la carta en mano",
+    } : {
+      id: "ask", kind: "talk", actor: seat, span: text, npcId: "herbalist", dialogueKind: "known", answerId: "constancia",
+    }),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, departure, "departure");
+  table.submit(bea, first, "first");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.state().sceneId, "yard");
+  table.submit(bea, followup, "followup");
+  table.ready(ana, "ready");
+  await table.until(({ turn }) => turn >= 3);
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+  } finally {
+    canon.close();
+  }
+  await table.until(({ sceneId }) => sceneId === "inside");
 });
 
 test("a legal terminal crossing without proof does not award coins", (t) => {
