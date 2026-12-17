@@ -2383,6 +2383,18 @@ test("a successful boost grants only the beneficiary reach to the specified feat
   assert.equal(attempt("bea").status, "applied");
 });
 
+test("a structured reach answer takes precedence over general help", (t) => {
+  const kit = sluiceKit();
+  const lantern = kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!;
+  lantern.zone = "cuerpo_a_cuerpo";
+  lantern.approach = "cruzar el patio hasta el farol";
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  const execution = play("ana", { kind: "scene_question", reachQuestion: true, targetId: "lantern" },
+    "¿Qué puedo hacer para acercarme al farol?");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(outcome.beats.find(({ ref }) => ref === "r:i1")?.confirmedResult ?? "", /cruzar el patio hasta el farol/);
+});
+
 test("an NPC's repeated known answer confirms the canonical fact directly without re-quoting the speech", (t) => {
   const kit = sluiceKit();
   Object.assign(kit.kit.npcs[0], { answers: [{ id: "mechanism", topic: "Cómo abrir la compuerta",

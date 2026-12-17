@@ -941,7 +941,7 @@ export function buildSceneOutcome(params: {
         && visitEvent.payload.routeId
         ? state.sceneWorld?.topology.routes.find(({ id }) => id === visitEvent.payload.routeId)?.from
         : undefined;
-      if (asksForHelp(question)) {
+      if (!result.summary && asksForHelp(question)) {
         const fact = combatHelp(state, sessionId);
         if (fact) beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
         continue;
