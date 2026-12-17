@@ -10,6 +10,7 @@
 !sim/**
 !campaigns/
 !campaigns/**
+!docs/v2/rules.md
 campaigns/private/
 **/*.private.json
 **/node_modules
