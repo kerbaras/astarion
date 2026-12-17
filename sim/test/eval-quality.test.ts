@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createDefaultContextSystem, createStoryToolsContextSystem } from "@astarion/dm-agent/context";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { resolveEvalArm } from "../src/eval-arms.js";
 import { fixtureModels } from "../src/eval-fixture.js";
@@ -43,6 +44,11 @@ test("quality eval plays the existing runtime through seat-authenticated loopbac
     id: "recall:boveda_de_raices/raices_negras", sceneId: "boveda_de_raices", recallId: "raices_negras",
     fact: "Las raíces negras que abrazan el arco se tensan al compás del pulso del portal.",
   });
+});
+
+test("quality arm lookup selects story tools without changing the main arm", () => {
+  assert.equal(resolveEvalArm("story-tools"), createStoryToolsContextSystem);
+  assert.equal(resolveEvalArm("main"), createDefaultContextSystem);
 });
 
 test("quality arm lookup rejects unknown names and lists available implementations", () => {
