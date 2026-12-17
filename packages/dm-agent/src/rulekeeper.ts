@@ -114,7 +114,7 @@ const previewArgs = z.strictObject({
 export const RULEKEEPER_ADDENDUM = `Rulekeeper: es tu experto en reglas y la única vía de tus propuestas al motor. Cada intent de submit_turn_plan llega al motor a través de él; el motor valida, tira los dados y escribe el canon.
 - rules_lookup cita el manual (docs/v2/rules.md), hechizos, objetos y criaturas del kit, y las pruebas autorizadas de la escena. Ante una pregunta de reglas, consultalo y, si la respuesta no es sobre la propia ficha, agregá al intent query un ruleAnswer: text en castellano rioplatense, sustentado solo por lo citado, y citations con los id de entradas rule, spell o item del manual. Las criaturas del kit y las pruebas de la escena son solo para vos: no las cites ante los jugadores. Sin cita no hay respuesta.
 - rules_ruling decide qué Prueba o ataque exige una acción dudosa y devuelve el intent que la expresa; no fijes vos stat ni dificultad.
-- rules_preview valida intents borrador contra el motor sin escribir canon ni revelar resultados: legal, needs_roll, rejected con el motivo, o after_roll si depende de una tirada todavía pendiente.`;
+- rules_preview valida intents borrador contra el motor sin escribir canon ni revelar resultados: legal, needs_roll, rejected con el motivo, rolls_at_commit si el motor tirará al confirmarla (por ejemplo, la iniciativa al abrir un combate), o after_roll si depende de una tirada todavía pendiente.`;
 
 /** The Rulekeeper's Brain tools for one planning request. */
 export function rulekeeperTools(model: Pick<DmModel, "generate">, request: BrainContextRequest): ContextTool[] {
@@ -191,7 +191,7 @@ function scratchStore(events: readonly CanonEvent[]): CanonStore {
 }
 
 type PreviewVerdict =
-  | { intentId: string; verdict: "legal" | "not_chosen" | "after_roll" }
+  | { intentId: string; verdict: "legal" | "not_chosen" | "after_roll" | "rolls_at_commit" }
   | { intentId: string; verdict: "needs_roll"; roll?: { playerId: string; label: string; roll: string } }
   | { intentId: string; verdict: "rejected"; code: string; reason: string; alternatives: string[] };
 
@@ -212,22 +212,32 @@ function verdict(result: IntentResult, pendingRoll: PlanExecutionResult["pending
 }
 
 /**
- * Runs draft intents through the engine on a scratch copy of canon. Rolls stop at the request, so the
- * Brain learns legality and what must be rolled, never an outcome; the real log is untouched. An intent
- * the plan never reached behind a pending roll is checked on its own unless it depends on another.
+ * Runs draft intents through the engine on a scratch copy of canon; the real log is untouched. Player rolls
+ * stop at the request, and an intent whose commit would draw dice (opening combat rolls initiative and enemy
+ * turns) is reported as `rolls_at_commit` with everything after it withheld, so the Brain learns legality and
+ * what must be rolled, never an outcome. An intent the plan never reached behind a pending player roll is checked
+ * on its own unless it depends on, or is a fallback for, another.
  */
 export function previewIntents(intents: TurnPlan["intents"], request: Pick<BrainContextRequest, "sessionId" | "turn" | "state" | "events">) {
-  const run = (draft: TurnPlan["intents"]) => {
+  const run = (draft: TurnPlan["intents"]): PreviewVerdict[] => {
     const plan: TurnPlan = { runId: request.sessionId, turn: request.turn, sequence: request.state.seq, inputs: [], intents: draft };
-    const execution = executeTurnPlan(plan, scratchStore(request.events), { sessionId: request.sessionId, actor: "dm" },
+    const store = scratchStore(request.events);
+    const execution = executeTurnPlan(plan, store, { sessionId: request.sessionId, actor: "dm" },
       { manualRolls: true, stepId: "rulekeeper-preview" });
-    return execution.results.map((result) => verdict(result, execution.pendingRoll));
+    const firstDraw = store.read().slice(request.events.length).find(({ rng }) => rng.length > 0)?.seq;
+    const rolling = firstDraw === undefined ? -1
+      : execution.results.findIndex(({ eventSeqs }) => eventSeqs.some((seq) => seq >= firstDraw));
+    return execution.results.map((result, i) => rolling >= 0 && i >= rolling
+      ? { intentId: result.intentId, verdict: i === rolling ? "rolls_at_commit" : "after_roll" }
+      : verdict(result, execution.pendingRoll));
   };
   try {
     const results = run(intents);
     const reached = new Set(results.map(({ intentId }) => intentId));
+    const rolled = results.some(({ verdict }) => verdict === "rolls_at_commit");
     for (const intent of intents.filter(({ id }) => !reached.has(id))) {
-      results.push(...intent.dependsOn?.length ? [{ intentId: intent.id, verdict: "after_roll" } as const] : run([intent]));
+      results.push(...rolled || intent.dependsOn?.length || intent.fallbackFor
+        ? [{ intentId: intent.id, verdict: "after_roll" } as const] : run([intent]));
     }
     return { committed: false, results };
   } catch (error) {
