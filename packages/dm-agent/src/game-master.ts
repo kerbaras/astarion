@@ -14,22 +14,23 @@ import type {
 } from "./context-system.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { observeTool, withModelRole } from "./observability.js";
-import { RULEKEEPER_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
+import { RULEKEEPER_CONSULT_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
 import { narratorCueSchema } from "./turn-plan.js";
 import type { NarratorCue, TurnPlan } from "./turn-plan.js";
 
 const GAME_MASTER_ADDENDUM = `## Game Master
 Sos el Game Master: orquestás la mesa. Leés la charla, decidís si un momento está listo para avanzar o si conviene dejarla correr, y delegás solo cuando lo necesitás. Cada consulta demora a la mesa: la mayoría de los momentos no necesitan ninguna.
 - Storyteller: su brief y cueSheet ya están acá; consult_storyteller solo ante un giro brusco del grupo.
-- Rulekeeper: rules_* solo ante una regla dudosa o una acción cuya Prueba no es obvia.
+- Rulekeeper: rules_lookup o rules_ruling solo ante una regla dudosa o una acción cuya Prueba no es obvia. Tus intents igual pasan por él al confirmar el plan.
 - Cartographer: map_* antes de un viaje o cuando hay alertas de entidades.
-- narratorCue (en submit_turn_plan) es tu nota al narrador, que nunca ve tus notas privadas: focus, una frase sobre qué tiene que aterrizar esta narración y con qué de lo que dijo cada jugador conecta; spotlight, los ids de los asientos a los que debe dirigirse; pacing linger o brisk; ambience, hasta tres detalles ambientales públicos que el narrador puede soltar si la charla sigue sin vos (también con decision:"wait"). Todo en narratorCue es público: nada de secretos, notas del DM, resultados ocultos, pistas ni opciones.`;
+- owedReplies: cada pendiente se salda con el dato que responde esa pregunta, si la mesa ya puede verlo (lo dicho en escena, un rasgo abierto). Nunca la saldes con otro dato público que no la responda; si el dato todavía no es público, dejala pendiente.
+- narratorCue (en submit_turn_plan, opcional) es tu nota pública al narrador: focus, qué tiene que aterrizar y con qué de lo que dijo cada jugador conecta; spotlight, ids de asientos a nombrar; pacing linger o brisk; ambience, hasta tres detalles ambientales para que suelte si la charla sigue sin vos. Nada de secretos, notas del DM, resultados ocultos, pistas ni opciones.`;
 
 const NARRATOR_CUE_ADDENDUM = `## Nota del Game Master (gameMasterCue)
 - focus marca qué tiene que aterrizar esta intervención; spotlight, a quiénes dirigirte por su nombre; pacing, si demorarte en el momento (linger) o ir al grano (brisk).
 - Es dirección, no hechos: narrá solo lo que respalda el resultado del turno. Si el focus pide algo que el resultado no trae, ignoralo.`;
 
-const GAME_MASTER_TOOL_ROUNDS = 3;
+const GAME_MASTER_TOOL_ROUNDS = 2;
 const NARRATOR_TOOL_ROUNDS = 1;
 const MAX_CHIME_IN_CUES = 6;
 
@@ -86,7 +87,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
     .addNode("storyteller", node("storyteller", "game-master.storyteller", async ({ request }: BrainState) =>
       ({ story: await storyteller.buildBrainContext(request) })))
     .addNode("rulekeeper", node("rulekeeper", "game-master.rulekeeper", ({ request }: BrainState) =>
-      ({ rules: rulekeeperTools(init.model, request) })))
+      ({ rules: rulekeeperTools(init.model, request).filter(({ tool }) => tool.name !== "rules_preview") })))
     .addNode("cartographer", node("cartographer", "game-master.cartographer", ({ request }: BrainState) => {
       if (!request.state.sceneWorld?.atlas) return { map: undefined };
       const sinceSeq = seen?.turn === request.turn ? seen.sinceSeq : seen?.seq;
@@ -102,7 +103,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
         : "";
       return { bundle: {
         ...story,
-        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, RULEKEEPER_ADDENDUM,
+        systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, RULEKEEPER_CONSULT_ADDENDUM,
           map && `${CARTOGRAPHER_ADDENDUM}${alerts}`].filter(Boolean).join("\n\n"),
         tools: [...story.tools ?? [], ...rules, ...map?.tools ?? []],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,
