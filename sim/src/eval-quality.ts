@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { createLongContextSystem } from "@astarion/dm-agent/context";
 import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { openai, openaiResponses } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
@@ -14,15 +15,17 @@ const terra = "gpt-6.1-terra";
 const budgetMaximum = 100;
 
 export async function runQuality(
-  dir: string, options: { arm: string; kit: string; plays: number; judges: number; capUsd: number; timeoutMs: number },
+  dir: string, options: { arm: string; contextArm?: string; kit: string; plays: number; judges: number; capUsd: number; timeoutMs: number },
 ) {
-  const { arm, kit, plays, judges, capUsd, timeoutMs } = options;
+  const { arm, contextArm = "default", kit, plays, judges, capUsd, timeoutMs } = options;
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(arm)
     || !Number.isSafeInteger(plays) || plays < 2 || plays > 20
     || !Number.isSafeInteger(judges) || judges < 2 || judges > 10
     || !(capUsd > 0 && capUsd <= budgetMaximum)) {
     throw new Error("Quality eval requires a valid arm, 2–20 plays, 2–10 judges, and a cap in (0, 100].");
   }
+  if (contextArm !== "default" && contextArm !== "long-context") throw new Error("Unknown context arm; choose default or long-context.");
+  const contextSystem = contextArm === "long-context" ? createLongContextSystem() : undefined;
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new Error("Missing OPENAI_API_KEY");
   const kitCampaign = loadExternalKit(kit, "--kit / ASTARION_KIT_PATH");
@@ -53,7 +56,7 @@ export async function runQuality(
       const runDir = join(dir, `${scene.id}-${play}`);
       mkdirSync(runDir, { mode: 0o700 });
       const table = await playTable(models, budget, {
-        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, http: true,
+        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, http: true, contextSystem,
       });
       const reviews: Awaited<ReturnType<typeof judgeQuality>>[] = [];
       const issues = [...table.issues];
@@ -94,11 +97,12 @@ export async function runQuality(
   const spend = budget.report();
   const modelPolicy = { brain, narrator: terra, player: terra, judge: terra,
     reasoning: "medium", provider: "OpenAI direct, default tier", judgeSampling: "Reasoning API defaults; no temperature or seed control" };
-  const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: qualityFormat.name, results, spend };
+  const summary = { arm, contextArm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: qualityFormat.name, results, spend };
   save(join(dir, "summary.json"), summary);
   const f = (n: number | null) => n === null ? "—" : n.toFixed(2);
   const markdown = [
     `# DM quality: ${arm}`, "",
+    `Context arm: ${contextArm}`,
     `Source revision: \`${revision}\` · Kit SHA-256: \`${kitSha256}\``,
     `Budget: $ ${spend.estimatedUsd.toFixed(6)} estimated, $ ${spend.unconfirmedUsd.toFixed(6)} unconfirmed reserved, $ ${capUsd} cap.`,
     `Requested: ${plays} plays per scene × ${judges} judgments per play.`, "",

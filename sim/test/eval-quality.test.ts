@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createLongContextSystem } from "@astarion/dm-agent/context";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { qualityEvidence, qualityRubric, summarizeQuality, validateQuality } from "../src/eval-judge.js";
@@ -21,6 +22,37 @@ test("quality eval plays the existing runtime through seat-authenticated loopbac
   assert.equal(table.transcript.filter(({ kind }) => kind === "player").length, 3);
   assert.ok(table.events.some(({ type }) => type === "scene_traveled"));
   assert.ok(qualityEvidence(table).hiddenInfo.some(({ id }) => id.startsWith("npc:")));
+});
+
+test("the loopback quality eval sends the selected arm's public transcript to both DM roles", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-quality-long-context-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { dm, player } = fixtureModels(2);
+  const narrator = dm.narrator!;
+  const seen = new Set<string>();
+  const table = await playTable({
+    player,
+    dm: {
+      async generate(system, messages, tools) {
+        if (tools.some(({ name }) => name === "submit_turn_plan") && messages.some((message) =>
+          message.role === "user" && message.text.startsWith('{"publicTableHistory":['))) seen.add("brain");
+        return dm.generate(system, messages, tools);
+      },
+      narrator: {
+        async generate(system, messages, tools) {
+          if (messages.some((message) =>
+            message.role === "user" && message.text.startsWith('{"publicTableHistory":['))) seen.add("narrator");
+          return narrator.generate(system, messages, tools);
+        },
+      },
+    },
+  }, new EvalBudget(1), {
+    path: join(dir, "game.sqlite"), seed: 43, turns: 1,
+    personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true,
+    contextSystem: createLongContextSystem(),
+  });
+  assert.deepEqual(table.issues, []);
+  assert.deepEqual(seen, new Set(["brain", "narrator"]));
 });
 
 const judgment = (score: number): QualityJudgment => ({

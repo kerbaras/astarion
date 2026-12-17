@@ -17,8 +17,9 @@ it is **not** a replay of that private game. The second fixture tests an Icespir
 One spend ledger caps brain, narrator, player and judge requests combined, including reservations
 for unconfirmed calls. The benchmark refuses a cap above $100; when running multiple arms in the same
 round, allocate their caps so the sum is at most $100. For another arm, run this same harness and
-same kit against that arm's checkout using `--arm <label>`; this labels the reports and does not
-select or load a memory implementation. Use the same fixtures, seeds, repeat counts and rubric.
+same kit using `--context-arm long-context` to send the full public table history to both DM models.
+Omit it (or use `--context-arm default`) to run the unchanged default. The `--arm <label>` option
+only labels the reports. Use the same fixtures, seeds, repeat counts and rubric.
 Keep the per-play details/SQLite private: they may contain the kit, secrets and seat credentials.
 Only the redacted `summary.md` and `summary.json` are intended for comparison or sharing.
 

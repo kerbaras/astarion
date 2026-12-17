@@ -10,12 +10,16 @@ import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import {
   createDefaultContextSystem,
+  createLongContextSystem,
   REDACTED_CANON_PLACEHOLDER,
   sanitizeNarratorBundle,
   sanitizePublicValue,
+  tableKnowledge,
 } from "../src/context-system.js";
 import type {
   BrainContextRequest,
+  ContextBundle,
+  ContextTranscript,
   DmContextSystem,
   DmContextSystemFactory,
   NarratorContextRequest,
@@ -66,6 +70,59 @@ test("default context system leaves Brain context empty and builds identical nar
   assert.equal(ctxSys.id, "default");
   assert.deepEqual(ctxSys.exportState?.(), saved);
   assert.deepEqual(ctxSys.buildBrainContext({} as BrainContextRequest), {});
+});
+
+function publicHistory(bundle: ContextBundle) {
+  const message = bundle.messages?.[0];
+  assert.equal(message?.role, "user");
+  return JSON.parse(message.text).publicTableHistory as { speaker: string; text: string }[];
+}
+
+test("long context gives both roles verbatim public history from before and after the scene transition", async (t) => {
+  const { store, ctx, campaign } = setupSceneGame(t);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const knowledge = tableKnowledge(state, ctx.sessionId);
+  const hiddenNpc = campaign.kit.npcs[0];
+  const oldNarration = "La lluvia caía sobre el campamento. ".repeat(40);
+  const transcript: ContextTranscript = {
+    enteredAt: 10,
+    narration: [
+      { cursor: 1, seq: 2, text: oldNarration },
+      { cursor: 2, seq: 3, text: "Una confidencia para Ana.", recipients: ["ana"] },
+      { cursor: 3, seq: 4, text: `Motivo interno: ${hiddenNpc.want}` },
+      { cursor: 4, seq: 5, text: campaign.kit.clues[0].fact },
+      { cursor: 5, seq: 11, text: "Llegan al refugio." },
+      { cursor: 6, seq: 12, kind: "table", text: "Estado de conexión." },
+    ],
+    players: [
+      { afterNarration: 1, afterRoll: 3, playerId: "ana", text: "Marco el camino con tiza." },
+      { afterNarration: 5, afterRoll: 11, playerId: "ana", text: `¿Veo a ${hiddenNpc.name}?` },
+      { afterNarration: 5, afterRoll: 12, playerId: "ana", text: "Voy a buscar el mapa." },
+    ],
+    rolls: [{ seq: 6, text: "Ana saca 16." }],
+    names: new Map([["ana", "Ana"]]),
+    publishedSummary: "No uses este resumen en lugar de la historia.",
+  };
+  const system = createLongContextSystem();
+  const request = { transcript, knowledge };
+  const brain = await system.buildBrainContext(request as BrainContextRequest);
+  const narrator = await system.buildNarratorContext({
+    ...request, isPublicText: knowledge.isPublicTranscriptText,
+  } as NarratorContextRequest);
+  const expected = [
+    { speaker: "DM", text: oldNarration },
+    { speaker: "Ana", text: "Marco el camino con tiza." },
+    { speaker: "Mesa (tirada)", text: "Ana saca 16." },
+    { speaker: "DM", text: "Llegan al refugio." },
+    { speaker: "Ana", text: "Voy a buscar el mapa." },
+  ];
+  assert.deepEqual(publicHistory(brain), expected);
+  assert.deepEqual(publicHistory(narrator), expected);
+  assert.equal(system.onTurnEnd, undefined);
+
+  const capped = await createLongContextSystem(300).buildBrainContext(request as BrainContextRequest);
+  assert.deepEqual(publicHistory(capped), expected.slice(1));
 });
 
 test("swappable context system injects async Brain memory and read-only Brain tools without changing engine validation", async (t) => {
