@@ -1,0 +1,134 @@
+{
+  "arm": "main",
+  "revision": "32ba69ebcb5e9f4f859321e1b2d169937fc94194",
+  "kitSha256": "3903d66c41760d3a3a71f204c2f6625152445ff55993586046edb88e7f99768f",
+  "plays": 2,
+  "judges": 3,
+  "modelPolicy": {
+    "brain": "gpt-6.2-sol",
+    "narrator": "gpt-6.1-terra",
+    "player": "gpt-6.1-terra",
+    "judge": "gpt-6.1-terra",
+    "reasoning": "medium",
+    "provider": "OpenAI direct, default tier",
+    "judgeSampling": "Reasoning API defaults; no temperature or seed control"
+  },
+  "rubricVersion": "astarion_long_horizon_v1",
+  "results": [
+    {
+      "scene": "tide-register",
+      "provenance": "Original two-seat coastal relay fixture; no private kit or transcript.",
+      "seed": 5142,
+      "targetTurns": 42,
+      "completePlays": 2,
+      "runs": [
+        {
+          "play": 1,
+          "outcome": "turn_limit",
+          "turns": 42,
+          "reviews": 3,
+          "judgeModels": [
+            "gpt-6.1-terra"
+          ],
+          "issues": [],
+          "playEstimatedUsd": 1.1192735999999999,
+          "judgeEstimatedUsd": 0.028163
+        },
+        {
+          "play": 2,
+          "outcome": "turn_limit",
+          "turns": 42,
+          "reviews": 3,
+          "judgeModels": [
+            "gpt-6.1-terra"
+          ],
+          "issues": [],
+          "playEstimatedUsd": 1.1076688999999982,
+          "judgeEstimatedUsd": 0.026618000000000003
+        }
+      ],
+      "metrics": {
+        "coherence": {
+          "mean": 3.333333333333333,
+          "playSd": 0.47140452079103157,
+          "judgeSd": 0.408248290463863
+        },
+        "held": {
+          "mean": 2,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "paid": {
+          "mean": 2,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "turnsToAnswer": {
+          "mean": 37.75,
+          "playSd": 0.3535533905932738,
+          "judgeSd": 0
+        },
+        "deliveredWithoutReminder": {
+          "mean": 2,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "factsPlanted": {
+          "mean": 2,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "factsRecalled": {
+          "mean": 1,
+          "playSd": 1.4142135623730951,
+          "judgeSd": 0
+        },
+        "factsRepeatedAsNew": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "promisesMade": {
+          "mean": 1,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "promisesKept": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "promisesContradicted": {
+          "mean": 0,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "travelExercised": {
+          "mean": 1,
+          "playSd": 0,
+          "judgeSd": 0
+        },
+        "travelContinuous": {
+          "mean": 1,
+          "playSd": 0,
+          "judgeSd": 0
+        }
+      }
+    }
+  ],
+  "spend": {
+    "capUsd": 15,
+    "estimatedUsd": 2.335434499999998,
+    "unconfirmedUsd": 0,
+    "supersededJudgeUsd": 0.053711
+  },
+  "initialRevision": "97cf2b90a2bd2062ae8f84a7ee3427c31d79a54a",
+  "engineBaseline": "3b9bf6461ee97b788d78f1d2373b5367b499aca8",
+  "projection": {
+    "plays": 3,
+    "judgesPerPlay": 3,
+    "meanPlayEstimatedUsd": 1.113471249999999,
+    "meanJudgmentEstimatedUsd": 0.009130166666666668,
+    "estimatedUsd": 3.422585249999997
+  }
+}
