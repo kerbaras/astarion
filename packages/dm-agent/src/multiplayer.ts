@@ -28,7 +28,7 @@ import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
 import type { SeatRevocations } from "./seat-revocations.js";
-import { executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
+import { executeTurnPlan, handoffDepartures, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 
 type Starter = Pick<Extract<D20Proposal, { kind: "create_character" }>, "stats" | "trainedSkills" | "startingWeapon">;
@@ -301,6 +301,8 @@ export class MultiplayerGame {
             .get(this.id, this.#turn))
         : false;
       this.#resolve(interrupted ? "interrupted" : "play");
+    } else if (this.#phase === "waiting" && this.#readyHandoffDeparture()) {
+      this.#resolve();
     } else if (this.#phase === "waiting" && (this.#journal || this.#deadline !== null)) {
       const eligible = this.#journal?.eligible ?? this.#eligible(this.#view());
       if (this.#deadline !== null && this.#journal?.readyAt !== undefined) {
@@ -1473,15 +1475,18 @@ export class MultiplayerGame {
         id, seat, text, ...(carriedOver && { carriedOver }),
       })),
     ];
-    const mustAdvance = Boolean(journal.timedOut || view.combat.active);
-    if (!inputs.length) return "done";
+    const standing = this.#readyHandoffDeparture(events, state);
+    const mustAdvance = Boolean(journal.timedOut || view.combat.active || standing);
+    if (!inputs.length && !standing) return "done";
 
     let plan = journal.plan;
     if (!plan) {
       const previous = this.#previousTurn();
       const departure = previous && !previous.plan && !previous.combatActor ? this.#previousTurn(true) : previous;
       try {
-        plan = this.#heldConfirmation(journal, inputs)
+        plan = !inputs.length
+          ? { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [] }
+          : this.#heldConfirmation(journal, inputs)
           ? { runId: this.id, turn: this.#turn, sequence: state.seq, inputs, intents: [] }
           : await planTurn(this.#model, {
           runId: this.id,
@@ -1506,7 +1511,9 @@ export class MultiplayerGame {
       const { consumedInputIds, decision } = plan;
       const emptySelection = consumedInputIds?.length === 0;
       if (!mustAdvance && !journal.inputs.length && (decision === "wait" || emptySelection)) return "held";
-      if (emptySelection && mustAdvance) {
+      if (emptySelection && standing) {
+        plan = { ...plan, consumedInputIds: undefined, inputs, intents: [] };
+      } else if (emptySelection && mustAdvance) {
         plan.inputs = [];
         plan.intents = [];
         plan.clarification = undefined;
@@ -1563,6 +1570,14 @@ export class MultiplayerGame {
     return undefined;
   }
 
+  #readyHandoffDeparture(events = this.#store.read(), state = replay(events)) {
+    if (this.#runtimeVersion !== 2) return undefined;
+    const previous = this.#previousTurn(true);
+    if (!previous?.plan || previous.planResults?.some(({ kind, status }) => kind === "travel" && status === "applied")) return undefined;
+    const departures = handoffDepartures(state, events, this.id, previous.plan, true);
+    if (departures.length) return { departures, inputs: previous.plan.inputs };
+  }
+
   /**
    * Commits the plan's effects together with their results, so a turn resumed after a crash reuses those results
    * instead of judging the same intents again against the canon they already changed.
@@ -1576,6 +1591,15 @@ export class MultiplayerGame {
           const { rollId } = resumedRoll;
           const roll = replay(this.#store.read()).rolls.get(rollId);
           if (roll?.status === "pending") record({ type: "cancel_roll", rollId }, this.#context);
+        }
+        const standing = this.#readyHandoffDeparture();
+        if (standing && !plan.intents.some(({ kind }) => kind === "stay")) {
+          const carry = standing.departures.filter(({ actor }) => !plan.inputs.some(({ seat }) => seat === actor));
+          if (carry.length) {
+            const inputs = carry.flatMap(({ actor, span }) => standing.inputs.some(({ seat, text }) => seat === actor && text.includes(span))
+              ? [{ seat: actor, text: span, carriedOver: true }] : []);
+            plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry] };
+          }
         }
         execution = executeTurnPlan(plan, { read: () => this.#store.read(), record,
           committedCommand: (sessionId, id) => this.#store.committedCommand(sessionId, id),

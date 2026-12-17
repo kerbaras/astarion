@@ -4835,12 +4835,22 @@ test("a shared departure waits for a conditional handoff, even after a promised 
       questionOutcome: { status: "social", reply: "Enseguida les doy la nota." } },
     { id: "first", kind: "travel", actor: "ana", span: "Y nos vamos todos juntos.", routeId: "walk" },
     { id: "second", kind: "travel", actor: "bea", span: "En cuanto nos dé la nota, nos vamos.",
-      routeId: "walk", dependsOn: ["ask"] },
+      routeId: "walk", dependsOn: ["ask"], departureCondition: "En cuanto nos dé la nota" },
   ]);
   assert.equal(execution.results.find(({ intentId }) => intentId === "ask")?.status, "applied");
   assert.equal(replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.sceneId, "yard");
   assert.equal(store.read().some(({ type }) => type === "scene_traveled"), false);
   assert.match(renderSceneOutcome(outcome), /Enseguida les doy la nota/u);
+});
+
+test("a travel purpose phrased as a question does not block departure", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "travel", actor: "ana", kind: "travel", routeId: "walk",
+      span: "Volvamos todos a la Sala de cadenas para ver si nos invita un brindis." },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
 });
 
 test("a renewed request completes an authored narrative handoff without repeating it on crossing", async (t) => {
@@ -4875,6 +4885,28 @@ test("a renewed request completes an authored narrative handoff without repeatin
   })));
   assert.match(renderSceneOutcome(third.outcome), /El grupo cruza el canal/u);
   assert.doesNotMatch(renderSceneOutcome(third.outcome), /carta sellada/u);
+});
+
+test("an explicit departure with the letter in hand follows its narrative handoff without another declaration", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const ask: TurnPlanIntent = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist",
+    dialogueKind: "known", answerId: "constancia", span: "¿Podés bajar ahora y darnos la carta?" };
+  for (const turn of [1, 2]) {
+    const current = plan(store, turn, [ask]);
+    current.inputs[0].text += " Con la carta en mano, vamos a la Sala de cadenas.";
+    executeTurnPlan(current, store, ctx);
+    assert.equal(store.read().filter(({ type }) => type === "scene_traveled").length, turn - 1);
+  }
+  const events = store.read();
+  const handoff = events.find((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff);
+  const arrival = events.find(({ type }) => type === "scene_traveled");
+  assert.ok(handoff && arrival && handoff.seq < arrival.seq);
 });
 
 for (const { openRoute, obstacle } of [
