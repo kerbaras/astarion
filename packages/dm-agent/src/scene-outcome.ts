@@ -2337,7 +2337,8 @@ const assemble = ({ ambience, segments, callback, invitation }: NarrationDraft, 
     if (beat.price) prose.push(`A cambio: ${sentence(beat.price)}`);
   }
   if (callback) prose.push(sentence(callback.text));
-  if (invitation) prose.push(sentence(invitation));
+  if (outcome.stayPromptKeys?.length && outcome.invitation) prose.push(sentence(invitationPrompt(outcome.invitation)));
+  else if (invitation) prose.push(sentence(invitation));
   return prose.join(" ");
 };
 

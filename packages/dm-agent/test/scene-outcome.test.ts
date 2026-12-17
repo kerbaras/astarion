@@ -3157,6 +3157,19 @@ test("a stay veto asks only its speaker once, survives a restart, and can be wit
   assert.doesNotMatch(table.outcomes[2].invitation?.question ?? "", /¿Van con/u);
 });
 
+test("a generic turn invitation cannot silently consume the specific stay-veto question", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: ["Noa"], beats: [], motifs: [], recentImagery: [], callbacks: [],
+    invitation: { addressedTo: "Noa", question: "¿Te quedás o vas con el grupo?", choices: [] },
+    stayPromptKeys: ["stay-prompt:noa"],
+  };
+  const draft = { ...goodDraft(outcome), invitation: "Noa, ¿qué hacés ahora?" };
+  const result = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(result.fallback, false);
+  assert.match(result.text, /Noa, ¿Te quedás o vas con el grupo\?/u);
+  assert.ok(result.motifIds.includes("stay-prompt:noa"));
+});
+
 test("a stay veto gets its first named prompt when a blocked route opens", async (t) => {
   const stay = "Me quedo acá.";
   const go = "Voy por el pestillo.";
