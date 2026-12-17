@@ -2,7 +2,6 @@ import { setTimeout as wait } from "node:timers/promises";
 import { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
 import type { DmContextSystemOption } from "@astarion/dm-agent/context";
 import type { DmModel } from "@astarion/dm-agent";
-import type { DmContextSystemOption } from "@astarion/dm-agent/context";
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";

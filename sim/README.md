@@ -16,9 +16,10 @@ it is **not** a replay of that private game. The second fixture tests an Icespir
 
 One spend ledger caps brain, narrator, player and judge requests combined, including reservations
 for unconfirmed calls. The benchmark refuses a cap above $100; when running multiple arms in the same
-round, allocate their caps so the sum is at most $100. For another arm, run this same harness and
-same kit against that arm's checkout using `--arm <label>`; this labels the reports and does not
-select or load a memory implementation. Use the same fixtures, seeds, repeat counts and rubric.
+round, allocate their caps so the sum is at most $100. `--arm <label>` labels the report.
+`--context-arm` selects the implementation: `default` (also used when omitted) or `chroma`.
+For Chroma, [start the loopback service](../docs/chroma-context.md) first. Use the same checkout,
+kit, scenes, seeds, models, repeat counts and rubric for both arms.
 Keep the per-play details/SQLite private: they may contain the kit, secrets and seat credentials.
 Only the redacted `summary.md` and `summary.json` are intended for comparison or sharing.
 
@@ -26,12 +27,13 @@ The OpenAI direct judge runs independently at medium reasoning with a strict JSO
 checks every player line for asks, citing later evidence for each response. It sees the hidden facts
 and reveal events but the player models do not. With the current reasoning model, the official API
 does not offer temperature-zero or seed controls; the report records the configured and returned
-judge model IDs. All six scores are 1–5 (higher is better), including the no-unsolicited-hints
+judge model IDs. All judged scores are 1–5 (higher is better), including the no-unsolicited-hints
 criterion: only visible lack of progress **and** frustration justify gentle reorientation, never
 giving away the solution. Play SD measures between-play variation of the judge means, and judge SD
 measures variation of rejudging the same transcript. Treat small-`n` results as descriptive, not
 evidence of statistical significance or broad campaign quality. Failed/incomplete judgments are
 reported and excluded from aggregation, and an incomplete round exits nonzero.
+Speed uses mean hosted turn processing time per play, not an LLM score.
 
 `pnpm sim:eval --out-dir /path/to/new-eval` runs the hosted runtime 2 game with deterministic
 offline fixtures; no credentials or server are needed. Use a new directory
