@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { DirectorCommand, DirectorEvent, EventContext } from "./events.js";
 import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
-import { advanceSceneClock } from "./scenes.js";
+import { advanceSceneClock, sceneResolutionRoute } from "./scenes.js";
 import { reservedStakesClocks } from "./stakes-checks.js";
 
 type Turn = Extract<DirectorCommand, { type: "complete_exploration_turn" }>;
@@ -42,7 +42,7 @@ function planTurn(state: Projection, sessionId: string, turn: Omit<Turn, "type">
   const prior = director.scenes.get(sceneId);
   const progress = Math.max(scene.progressSeq, scene.sessionProgress.get(sessionId) ?? 0) > (prior?.progressCursor ?? 0);
   const engaged = actedIds.length > 0;
-  const tick = !director.paused && engaged;
+  const tick = !director.paused && engaged && !sceneResolutionRoute(state, sessionId);
   const stalled = progress ? 0 : (prior?.stalled ?? 0) + Number(tick);
   const pressureDue = tick && stalled >= (scene.definition.pressureAfterTurns ?? 2);
   const reserved = pressureDue ? reservedStakesClocks(state, sceneId) : undefined;

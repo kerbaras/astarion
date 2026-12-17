@@ -241,6 +241,7 @@
             "y": -12,
             "question": "¿Qué hacen ante el arco de raíces?",
             "sensoryFrame": "En el fondo del calabozo del sur, un arco de raíces vivas pulsa con luz pálida. Una druida vigila las runas del suelo mientras la brecha tironea del aire frío.",
+            "resolutionRouteId": "escapar_por_umbral",
             "npcIds": ["queen", "herbalista"],
             "features": [
               {
@@ -320,7 +321,7 @@
           { "id": "derrotar_reina", "from": "camara_del_portal", "to": "portal_del_sur", "method": "combat", "npcId": "queen", "requires": [] },
           { "id": "pacto_con_reina", "from": "camara_del_portal", "to": "portal_del_sur", "method": "social", "npcId": "queen", "offerId": "tregua_del_sello", "requires": [] },
           { "id": "sellar_por_runas", "from": "camara_del_portal", "to": "portal_del_sur", "method": "investigation", "clueId": "falla_del_sello", "requires": [] },
-          { "id": "escapar_por_umbral", "from": "camara_del_portal", "to": "portal_del_sur", "method": "stealth", "featureId": "sello_de_raices", "requires": [] }
+          { "id": "escapar_por_umbral", "from": "camara_del_portal", "to": "portal_del_sur", "method": "stealth", "featureId": "sello_de_raices", "requires": [], "crossing": "Con el sello firme, atraviesan el umbral sin que la brecha vuelva a tirar del aire." }
         ]
       },
       {
@@ -476,6 +477,7 @@
             "y": -12,
             "question": "¿Qué hacen ante el arco de raíces?",
             "sensoryFrame": "El agua helada lame el círculo de runas. Una druida sostiene el arco de raíces con esfuerzo; un rastreador empapado observa desde un pilar caído.",
+            "resolutionRouteId": "umbral_estabilizado",
             "npcIds": ["queen", "rastreador"],
             "features": [
               {
@@ -556,7 +558,8 @@
           { "id": "abatir_reina_inundada", "from": "camara_del_portal", "to": "portal_del_sur", "method": "combat", "npcId": "queen", "requires": [] },
           { "id": "aliarse_con_reina", "from": "camara_del_portal", "to": "portal_del_sur", "method": "social", "npcId": "queen", "offerId": "alianza_de_contencion", "requires": [] },
           { "id": "cerrar_brecha_por_runas", "from": "camara_del_portal", "to": "portal_del_sur", "method": "investigation", "clueId": "falla_del_sello", "requires": [] },
-          { "id": "evacuar_con_rastreador", "from": "camara_del_portal", "to": "portal_del_sur", "method": "social", "npcId": "rastreador", "offerId": "ruta_de_escape", "requires": [] }
+          { "id": "evacuar_con_rastreador", "from": "camara_del_portal", "to": "portal_del_sur", "method": "social", "npcId": "rastreador", "offerId": "ruta_de_escape", "requires": [] },
+          { "id": "umbral_estabilizado", "from": "camara_del_portal", "to": "portal_del_sur", "method": "stealth", "featureId": "sello_de_raices", "requires": [], "crossing": "Con la brecha contenida, atraviesan el umbral mientras el agua cede alrededor de las runas." }
         ]
       }
     ],
@@ -652,8 +655,8 @@
         "boundary": "No entrega el sello sin un compromiso verificable; si muere, los Druidas quedan hostiles.",
         "voice": "Grave, pausada y autoritaria en voseo antiguo; nunca grita cuando amenaza.",
         "answers": [
-          { "id": "sostener_las_runas", "topic": "Cómo sostener las runas exteriores o estabilizar el sello, qué tocar y qué no", "line": "Busquen la runa que cede al pie del arco. Que uno sostenga el glifo exterior mientras el otro traza el cierre sobre esa grieta. No rompan el arco; de la brecha me ocupo yo." },
-          { "id": "estado_de_la_brecha", "topic": "Qué está pasando con el portal o la runa partida; por qué hay una brecha en el arco", "line": "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha. El arco todavía aguanta, pero no por mucho." }
+          { "id": "sostener_las_runas", "topic": "Cómo estabilizar el sello; si falta reparar la grieta o qué hacer y adónde ir después de sellarla", "line": "Busquen la runa que cede al pie del arco. Que uno sostenga el glifo exterior mientras el otro traza el cierre sobre esa grieta. No rompan el arco; de la brecha me ocupo yo.", "afterFeature": { "featureId": "sello_de_raices", "state": "sellado", "line": "No queda nada que reparar en el sello. Dejen las runas como están. Si quieren seguir, ya pueden cruzar hacia el Portal del Sur." } },
+          { "id": "estado_de_la_brecha", "topic": "Qué pasa con el portal o la runa partida; si la brecha sigue siendo un peligro o si es seguro cruzar", "line": "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha. El arco todavía aguanta, pero no por mucho.", "afterFeature": { "featureId": "sello_de_raices", "state": "sellado", "line": "La brecha ya no empuja: el sello está firme. Aunque quede la marca de la grieta, el arco aguanta y el paso hacia el Portal del Sur es seguro." } }
         ],
         "offers": [
           {
@@ -735,13 +738,13 @@
         "id": "contener_la_brecha",
         "topologyId": "compuerta_inundada",
         "goal": "Verificar la contención de la Reina Druida y sellar la brecha antes de que desborde.",
-        "routeIds": ["abatir_reina_inundada", "aliarse_con_reina", "cerrar_brecha_por_runas"]
+        "routeIds": ["abatir_reina_inundada", "aliarse_con_reina", "cerrar_brecha_por_runas", "umbral_estabilizado"]
       },
       {
         "id": "extraer_al_mensajero",
         "topologyId": "compuerta_inundada",
         "goal": "Llevar la prueba del mensajero hasta la Cámara del Portal y cerrar o cruzar el umbral.",
-        "routeIds": ["abatir_reina_inundada", "aliarse_con_reina", "cerrar_brecha_por_runas", "evacuar_con_rastreador"],
+        "routeIds": ["abatir_reina_inundada", "aliarse_con_reina", "cerrar_brecha_por_runas", "evacuar_con_rastreador", "umbral_estabilizado"],
         "requires": [{ "type": "clue", "clueId": "carta_de_contencion", "sourceId": "mensajero", "handoffToNpcId": "vigia" }]
       }
     ],
