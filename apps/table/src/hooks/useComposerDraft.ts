@@ -9,13 +9,15 @@ export function useComposerDraft(key: string | undefined) {
   });
   const current = useRef(draft);
 
-  function setText(value: string | ((text: string) => string)) {
+  function setText(value: string | ((text: string) => string), clearIfStored?: string) {
     const text = typeof value === "string" ? value : value(current.current.text);
     let saved = false;
     try {
       if (key) {
         if (text) window.localStorage.setItem(key, text);
-        else window.localStorage.removeItem(key);
+        else if (clearIfStored === undefined || window.localStorage.getItem(key) === clearIfStored) {
+          window.localStorage.removeItem(key);
+        }
         saved = true;
       }
     } catch { /* Keep the draft in this table if storage is unavailable. */ }
@@ -28,7 +30,7 @@ export function useComposerDraft(key: string | undefined) {
     unsaved: Boolean(draft.text) && !draft.saved,
     setText,
     clearSent: (sent: string) => {
-      if (current.current.text === sent) setText("");
+      if (current.current.text === sent) setText("", sent);
     },
   };
 }
