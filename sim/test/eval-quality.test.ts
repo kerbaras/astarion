@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createDefaultContextSystem } from "@astarion/dm-agent/context";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { qualityEvidence, qualityRubric, summarizeQuality, validateQuality } from "../src/eval-judge.js";
@@ -12,10 +13,19 @@ import { playTable } from "../src/eval-table.js";
 test("quality eval plays the existing runtime through seat-authenticated loopback HTTP with automatic rolls", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-quality-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let brainCalls = 0;
   const table = await playTable(fixtureModels(2), new EvalBudget(1), {
     path: join(dir, "game.sqlite"), seed: 43, turns: 1,
     personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true, topologyId: "compuerta_seca",
+    contextSystem: (init) => ({
+      ...createDefaultContextSystem(init), id: "test",
+      buildBrainContext() {
+        brainCalls++;
+        return {};
+      },
+    }),
   });
+  assert.ok(brainCalls > 0);
   assert.deepEqual(table.issues, []);
   assert.equal(table.outcome, "turn_limit");
   assert.equal(table.transcript.filter(({ kind }) => kind === "player").length, 3);

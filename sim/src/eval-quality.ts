@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { createChromaContextSystem } from "@astarion/dm-agent/chroma-context";
 import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { openai, openaiResponses } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
@@ -14,9 +15,11 @@ const terra = "gpt-6.1-terra";
 const budgetMaximum = 100;
 
 export async function runQuality(
-  dir: string, options: { arm: string; kit: string; plays: number; judges: number; capUsd: number; timeoutMs: number },
+  dir: string, options: {
+    arm: string; contextArm: "default" | "chroma"; kit: string; plays: number; judges: number; capUsd: number; timeoutMs: number;
+  },
 ) {
-  const { arm, kit, plays, judges, capUsd, timeoutMs } = options;
+  const { arm, contextArm, kit, plays, judges, capUsd, timeoutMs } = options;
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(arm)
     || !Number.isSafeInteger(plays) || plays < 2 || plays > 20
     || !Number.isSafeInteger(judges) || judges < 2 || judges > 10
@@ -35,6 +38,13 @@ export async function runQuality(
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   mkdirSync(dir, { mode: 0o700 });
   const budget = new EvalBudget(capUsd);
+  let contextFallbackWarnings = 0;
+  const contextSystem = contextArm === "chroma" ? createChromaContextSystem({
+    onError() {
+      contextFallbackWarnings++;
+      console.warn("Chroma memory unavailable; using default DM context.");
+    },
+  }) : undefined;
   const models = {
     dm: {
       ...openai(key, brain, "medium", budget.intercept("brain", brain)),
@@ -53,7 +63,7 @@ export async function runQuality(
       const runDir = join(dir, `${scene.id}-${play}`);
       mkdirSync(runDir, { mode: 0o700 });
       const table = await playTable(models, budget, {
-        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, http: true,
+        ...scene, path: join(runDir, "game.sqlite"), timeoutMs, kitCampaign, http: true, contextSystem,
       });
       const reviews: Awaited<ReturnType<typeof judgeQuality>>[] = [];
       const issues = [...table.issues];
@@ -77,6 +87,7 @@ export async function runQuality(
       try { budget.check(); } catch { stopped = true; }
       runs.push({
         play, outcome: table.outcome, turns: table.timings.length,
+        processingMs: table.timings.reduce((sum, { processingMs }) => sum + processingMs, 0) / (table.timings.length || 1),
         reviews: reviews.length, judgeModels: [...new Set(reviews.map(({ model }) => model).filter(Boolean))],
         issues: issues.map(({ kind, phase }) => ({ kind, phase })),
         judgments: reviews.map(({ judgment }) => judgment),
@@ -94,12 +105,16 @@ export async function runQuality(
   const spend = budget.report();
   const modelPolicy = { brain, narrator: terra, player: terra, judge: terra,
     reasoning: "medium", provider: "OpenAI direct, default tier", judgeSampling: "Reasoning API defaults; no temperature or seed control" };
-  const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: qualityFormat.name, results, spend };
+  const summary = {
+    arm, contextArm, contextFallbackWarnings, revision, kitSha256, plays, judges, modelPolicy,
+    rubricVersion: qualityFormat.name, results, spend,
+  };
   save(join(dir, "summary.json"), summary);
   const f = (n: number | null) => n === null ? "—" : n.toFixed(2);
   const markdown = [
     `# DM quality: ${arm}`, "",
     `Source revision: \`${revision}\` · Kit SHA-256: \`${kitSha256}\``,
+    `Context: ${contextArm} (${contextFallbackWarnings} fallback warning(s)).`,
     `Budget: $ ${spend.estimatedUsd.toFixed(6)} estimated, $ ${spend.unconfirmedUsd.toFixed(6)} unconfirmed reserved, $ ${capUsd} cap.`,
     `Requested: ${plays} plays per scene × ${judges} judgments per play.`, "",
     "Means weight plays equally. Play SD is the sample SD of play means; judge SD is the pooled within-play sample SD. Only fully judged plays are included.", "",

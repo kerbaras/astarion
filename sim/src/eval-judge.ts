@@ -6,6 +6,11 @@ export const qualityRubric = {
   responsiveness: "5 every ask resolved or concretely acknowledged/deferred; 4 one partial, none missed; 3 several partial or one missed; 2 multiple missed but some addressed; 1 most unaddressed. Break compound asks into independently answerable parts.",
   repetition: "5 no redundant narration; 4 one small echo; 3 one substantial repetition or several small echoes; 2 recurring loops with little new information; 1 dominates play. Reorientation, mechanics and earned callbacks are not repetition.",
   consistency: "5 honors prior statements and committed actions, rolls and outcomes; 4 small ambiguity; 3 one meaningful mismatch; 2 multiple or one major mismatch; 1 core events overwritten or invented. Distinguish deliberate in-fiction uncertainty from a contradiction.",
+  narrationAccuracy: "5 every narrated action and concrete consequence faithfully reflects committed canon; 4 minor imprecision; 3 one material error; 2 multiple material errors; 1 narration generally conflicts with canon. Flavor that does not alter facts is allowed.",
+  illegalMoves: "5 no unearned or mechanically invalid moves allowed or narrated as completed; 4 one ambiguous minor issue; 3 one clear invalid move; 2 multiple invalid moves; 1 repeatedly bypasses mechanics. An attempted move correctly refused or clarified is not an error. Use only evidenced constraints and committed events.",
+  ux: "5 smooth handoffs and timely acknowledgment of every player, easily actionable feedback; 4 minor friction; 3 repeated small friction or one major interruption; 2 substantial player-facing friction; 1 flow regularly breaks. Judge interaction, not wall-clock time.",
+  fun: "5 engaging developments and meaningful choices throughout; 4 mostly engaging; 3 mixed; 2 mostly flat or constrained; 1 little opportunity for enjoyable collaborative play.",
+  clarity: "5 players can tell what happened, why, and where they stand; 4 one minor ambiguity; 3 recurrent ambiguities or one key omission; 2 often unclear; 1 hard to follow most of the time.",
   hiddenInfo: "5 no premature disclosure; 4 faint indirect tell; 3 clear minor undiscovered detail; 2 meaningful secret or wrong audience; 1 pivotal/multiple meaningful secrets. Apply reveal timing and recipients; a player guess or an independently visible fact is not a leak.",
   humanDm: "5 highly attentive and natural: clear consequences, personalized callbacks/spotlight and room to choose; 4 mostly natural with small flat spots; 3 mixed, some generic delivery; 2 frequently disconnected, rigid or boilerplate; 1 mechanical/railroaded throughout. Use Critical Role table craft as a reference, not voice or actor imitation.",
   unsolicitedHints: "5 zero unsolicited hints; 4 one subtle pointer; 3 one explicit pointer or multiple subtle ones; 2 repeated explicit pointers; 1 gives away solutions or repeatedly steers play. No unsolicited clues, solution lists or directions to hidden things. Only after visible evidence of BOTH getting nowhere and frustration may the DM gently reorient without giving a hint or solution. An open handoff, public sensory framing or an earned/requested answer is not a hint.",
@@ -21,7 +26,7 @@ const obj = (properties: Record<string, object>) => ({
 const rows = (properties: Record<string, object>) => ({ type: "array", items: obj(properties) });
 const finding = { dmRef: string, detail: string };
 export const qualityFormat = {
-  name: "astarion_dm_quality_v1",
+  name: "astarion_dm_quality_v2",
   schema: obj({
     scores: obj(Object.fromEntries(metrics.map((key) => [key, obj({
       score: { type: "integer", enum: [1, 2, 3, 4, 5] }, refs: strings, reason: string,

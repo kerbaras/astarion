@@ -1,6 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
 import type { DmModel } from "@astarion/dm-agent";
+import type { DmContextSystemOption } from "@astarion/dm-agent/context";
 import type { CanonEvent } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -49,7 +50,7 @@ export function evalIssue(error: unknown, turn: number, phase: Issue["phase"]): 
 export async function playTable(
   models: { dm: DmModel; player: DmModel }, budget: EvalBudget, options: {
     path: string; seed: number; turns: number; personas: Persona[]; timeoutMs: number; runtime?: 1 | 2; now?: () => number;
-    kitCampaign?: CampaignPackageV2; topologyId?: string; http?: boolean;
+    kitCampaign?: CampaignPackageV2; topologyId?: string; http?: boolean; contextSystem?: DmContextSystemOption;
     scripted?: readonly (readonly string[])[];
   },
 ) {
@@ -111,12 +112,12 @@ export async function playTable(
     const settings = { seed: options.seed, runtime, size: options.personas.length, timeoutMs: options.timeoutMs, manualRolls: false,
       kitCampaign: options.kitCampaign, topologyId: options.topologyId };
     if (options.http) {
-      const host = await startEvalHost(models.dm, audit, { ...settings, path: options.path });
+      const host = await startEvalHost(models.dm, audit, { ...settings, path: options.path, contextSystem: options.contextSystem });
       game = host;
       sessionId = host.id;
       canonPath = host.path;
     } else {
-      game = new MultiplayerGame(models.dm, sessionId, canonPath, audit, settings);
+      game = new MultiplayerGame(models.dm, sessionId, canonPath, audit, settings, { contextSystem: options.contextSystem });
     }
     const tableGame = game;
     const poll = (after: number, afterRoll: number, afterAction: number) => tableGame.state(after, afterRoll, afterAction, null);
