@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
+import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, retreatUnderway, sessionsAtLocation, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -143,15 +143,18 @@ test("a trigger that fires where the party stands moves the party into the new s
     [["square", true], ["celebration", false]]);
 });
 
-test("a trigger waits while the party's retreat from its location is still underway", (t) => {
+test("a trigger waits for the retreat travel that follows a partial retreat, not for heroes who fled a won fight", (t) => {
   const input = kit();
   input.kit.topologies[0].sceneTriggers![0].when = [{ type: "item_held", itemId: "signed_note" }];
   const { log, note } = table(t, input);
-  const retreating = log.project();
-  retreating.sessions.get("first")!.escapePositions = new Map([["ana", { sceneId: "square", exitId: "to_temple", destinationId: "nave" }]]);
   note();
-  assert.deepEqual(dueSceneTriggers(retreating), []);
-  assert.equal(log.project().sessions.get("first")!.sceneId, "celebration", "without a pending retreat it fires");
+  const retreat = { type: "combat_ended", payload: { reason: "partial_retreat", survivors: ["ana"] } } as CanonEvent;
+  assert.equal(retreatUnderway(retreat), true);
+  assert.equal(retreatUnderway({ type: "combat_ended", payload: { reason: "party_won" } } as CanonEvent), false);
+  const beforeSwitch = replay(log.read().slice(0, -1));
+  beforeSwitch.sessions.get("first")!.escapePositions = new Map([["ana", { sceneId: "square", exitId: "to_temple", destinationId: "nave" }]]);
+  assert.deepEqual(dueSceneTriggers(beforeSwitch).map(({ id }) => id), ["town_celebrates"],
+    "an escape left over from a won fight does not hold the trigger");
 });
 
 test("a trigger that ends the adventure where the party stands keeps the route that brought it there", (t) => {
