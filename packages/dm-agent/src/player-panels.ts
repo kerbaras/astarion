@@ -5,9 +5,16 @@ import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
 import type { CampaignPackage } from "@astarion/package-schema";
 import { explorationContext } from "./exploration.js";
 import { tableKnowledge } from "./table-knowledge.js";
+import type { HeardLine } from "./table-knowledge.js";
 import { routeNeed } from "./turn-plan.js";
 
-export function playerScene(state: Projection, sessionId: string, playerId: string, campaign?: CampaignPackage) {
+export function playerScene(state: Projection, sessionId: string, playerId: string, campaign?: CampaignPackage,
+  narration: readonly HeardLine[] = []) {
+  const knowledge = tableKnowledge(state, sessionId, undefined, narration);
+  const travelOption = (id: string) => {
+    const name = knowledge.sceneName(id);
+    return name ? `Ir a ${name}` : "Seguir por el camino";
+  };
   const scene = projectScene(state, sessionId);
   if (scene) {
     const { authoredText } = tableKnowledge(state, sessionId, [playerId]);
@@ -17,8 +24,7 @@ export function playerScene(state: Projection, sessionId: string, playerId: stri
       clues: [...scene.clues.values()].filter(({ discoveries }) =>
         discoveries.some(({ recipients }) => recipients.includes(playerId))).map(({ fact }) => authoredText(fact)),
       options: [...new Set(scene.reachableExits.flatMap((route) => {
-        const destination = !routeNeed(state, sessionId, route) && state.sceneWorld?.scenes.get(route.to);
-        return destination ? [`Ir a ${destination.definition.name}`] : [];
+        return routeNeed(state, sessionId, route) ? [] : [travelOption(route.to)];
       }))],
     };
   }
@@ -29,10 +35,10 @@ export function playerScene(state: Projection, sessionId: string, playerId: stri
     name: location.name,
     frame: location.description,
     clues: [],
-    options: [
-      ...(context?.exits.map(({ name }) => `Ir a ${name}`) ?? []),
+    options: [...new Set([
+      ...(context?.exits.map(({ id }) => travelOption(id)) ?? []),
       ...(context?.encounterTargets.map(({ name }) => `Atacar a ${name}`) ?? []),
-    ],
+    ])],
   };
 }
 

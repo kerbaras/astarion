@@ -660,6 +660,7 @@ export function buildPlanContext(
         id: route.id,
         to: route.to,
         toName: world.scenes.get(route.to)?.definition.name ?? route.to,
+        ...(route.crossing && { crossing: route.crossing }),
         method: route.method,
         open: !needs,
         ...(needs && { needs }),

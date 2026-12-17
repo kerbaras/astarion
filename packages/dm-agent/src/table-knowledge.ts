@@ -2,6 +2,7 @@ import type { Projection } from "@astarion/engine";
 import { parseAdventurePackage } from "@astarion/package-schema";
 
 type Npc = { name: string; archetype: string };
+export type HeardLine = { text: string; kind?: "dm" | "table"; recipients?: readonly string[] };
 
 function npcRole({ name, archetype }: Npc) {
   return name.split(", ")[1]?.toLowerCase() ?? archetype.toLowerCase();
@@ -23,13 +24,16 @@ export function tableTermPattern(terms: readonly string[]) {
 export const hiddenFeature = ({ state }: { state: string }) =>
   /^(?:ocult[oa]s?|hidden|undiscovered|sin_descubrir)$/iu.test(state);
 
-export function tableKnowledge(state: Projection, sessionId: string, audience = [...state.party.keys()]) {
+export function tableKnowledge(state: Projection, sessionId: string, audience = [...state.party.keys()],
+  narration: readonly HeardLine[] = []) {
   const world = state.sceneWorld;
   const campaign = state.run.campaignPackage === undefined ? undefined : parseAdventurePackage(state.run.campaignPackage);
   const npcs = new Map([...(campaign?.schemaVersion === 2 ? campaign.kit.npcs.map((npc) => [npc.id, npc] as const) : []),
     ...world?.npcs ?? []]);
   const publicFacts: string[] = [];
   const coversTable = (recipients: readonly string[]) => audience.every((id) => recipients.includes(id));
+  const heard = narration.filter(({ kind, recipients }) => kind !== "table" && (!recipients || coversTable(recipients)))
+    .map(({ text }) => text);
   const known = new Set<string>();
   for (const [id, npc] of world?.npcs ?? []) {
     for (const line of npc.utterances) {
@@ -93,6 +97,14 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   }) : text;
   const authoredText = (text: string) => redact(text, authoredPattern, false);
   const visibleText = (text: string) => redact(text, attributedPattern, true);
+  const visitedScenes = new Set(world?.visits.get(sessionId)?.map(({ sceneId }) => sceneId));
+  const sceneNames = world
+    ? [...world.scenes].map(([id, { definition: { name } }]) => ({ id, name, visited: visitedScenes.has(id) }))
+    : [...state.world.locations.values()];
+  const knownSceneNames = new Map(sceneNames.filter(({ name, visited }) =>
+    visited || heard.some((text) => mentionsTableTerm(text, name))).map(({ id, name }) => [id, name]));
+  const withheldSceneNames = [...new Set(sceneNames.filter(({ id }) => !knownSceneNames.has(id)).map(({ name }) => name))];
+  const scenePattern = tableTermPattern(withheldSceneNames);
   const privateClueFacts = [...world?.clues.values() ?? []].filter(({ definition }) => !publicClues.has(definition.id))
     .map(({ definition }) => definition.fact);
   const isPublicTranscriptText = (text: string) => {
@@ -118,6 +130,9 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
       return npc && !known.has(id) && isHeroName(name) ? npcRole(npc) : name;
     },
     withheldNames: unnamedForms.map(([name]) => name),
+    withheldSceneNames,
+    sceneName: (id: string) => knownSceneNames.get(id),
+    routeText: (text: string) => withheldSceneNames.length ? text.replace(scenePattern, "ese lugar") : text,
     hiddenTerms: [...hiddenTerms],
     isPublicTranscriptText,
     publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))

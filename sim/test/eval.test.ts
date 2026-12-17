@@ -98,9 +98,10 @@ test("the default evaluation uses the hosted kit and segments review at a real s
   assert.equal(travel?.payload.routeId, "bajar_al_umbral");
   const message = player.mock.calls[0].arguments[1][0];
   assert.ok(message.role === "user");
+  assert.doesNotMatch(message.text, /Bóveda de Raíces/u);
   assert.deepEqual(JSON.parse(message.text).visible.scene, {
     name: "Encrucijada", frame: table.events.find((event) => event.type === "world_generated")?.payload.topology.scenes[0].sensoryFrame,
-    clues: [], options: ["Ir a Bóveda de Raíces"],
+    clues: [], options: ["Seguir por el camino"],
   });
   const review = await reviewTable(table, models.judge, models.player, budget, 1000);
   assert.deepEqual(review.issues, []);

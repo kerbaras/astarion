@@ -145,10 +145,11 @@ function plan(store: SqliteCanonLog, turn: number, intents: TurnPlanIntent[]): T
   };
 }
 
-function play(store: SqliteCanonLog, ctx: { sessionId: string; actor: string }, turn: number, intents: TurnPlanIntent[], delivered: string[] = []) {
+function play(store: SqliteCanonLog, ctx: { sessionId: string; actor: string }, turn: number, intents: TurnPlanIntent[],
+  delivered: string[] = [], transcript?: Parameters<typeof buildSceneOutcome>[0]["transcript"]) {
   const execution = executeTurnPlan(plan(store, turn, intents), store, ctx, { manualRolls: false });
   const events = store.read();
-  return { execution, outcome: buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered }) };
+  return { execution, outcome: buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered, transcript }) };
 }
 
 const firstTurn: TurnPlanIntent[] = [
@@ -335,6 +336,21 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   const stubborn = narratorReturning({ ...goodDraft(outcome), callback: { ref: "callback:e999", text: "Recordás algo." } });
   assert.equal((await narrateTurnOutcome(stubborn.model, params)).fallback, true);
   assert.equal(stubborn.seen.length, 2);
+});
+
+test("a described exit remains available without giving the narrator its unheard name", async (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "help", kind: "scene_question", actor: "ana", span: "¿Qué podemos hacer?" },
+  ]);
+  assert.ok(outcome.invitation?.choices.includes("Seguir por el camino"));
+  const draft = { ...goodDraft(outcome), invitation: "¿Siguen hacia la Bóveda de Raíces?" };
+  const { model, seen } = narratorReturning(draft, goodDraft(outcome));
+  const events = store.read();
+  const result = await narrateTurnOutcome(model, { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
+  assert.equal(seen.length, 2);
+  assert.equal(result.fallback, false);
+  assert.doesNotMatch(result.text, /Bóveda de Raíces/u);
 });
 
 test("scene continuity compacts older public narration and intentions, without trimming the current visit", () => {
@@ -753,7 +769,7 @@ test("stabilizing the seal opens a finale handoff and changes the Queen's answer
   const { outcome: solved } = play(store, ctx, 2, [
     { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
       featureId: "sello_de_raices", transitionId: "invertir_sello" },
-  ]);
+  ], [], { narration: [{ text: "Más allá está El Portal del Sur." }] });
   const { outcome: answered } = play(store, ctx, 3, questions);
   assert.match(renderSceneOutcome(answered), /no queda nada que reparar/i);
   assert.match(renderSceneOutcome(answered), /la brecha ya no empuja/i);
@@ -775,6 +791,37 @@ test("stabilizing the seal opens a finale handoff and changes the Queen's answer
   const { outcome: ending } = play(store, ctx, 5, departure);
   assert.equal(ending.invitation, null);
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "portal_del_sur");
+});
+
+test("a spotlight invitation keeps the newly opened finale route without naming its unheard destination", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  const sceneId = topology.entrySceneId;
+  const readSeal = store.record({ type: "resolve_stakes_check", playerId: "ana", checkId: "leer_sello", manual: true }, ctx);
+  assert.ok(readSeal.type === "roll_requested");
+  store.record({ type: "answer_roll", rollId: readSeal.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(store.project(), readSeal.payload.rollId), ctx);
+  store.record({ type: "move_local", sceneId, actorId: "ana", action: "step",
+    targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } }, ctx);
+  const { execution } = play(store, ctx, 1, [
+    { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
+      featureId: "sello_de_raices", transitionId: "invertir_sello" },
+  ]);
+  assert.equal(execution.results[0]?.status, "applied");
+  const spotlight = store.record({ type: "complete_exploration_turn", sceneId, turn: 1,
+    seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [] }, ctx);
+  assert.ok(spotlight.type === "exploration_turn_completed");
+  assert.equal(spotlight.payload.invitedId, "bea");
+  const outcome = buildSceneOutcome({
+    events: store.read(), state: store.project(), sessionId: ctx.sessionId,
+    execution: { ...execution, directorSeqs: [spotlight.seq] }, delivered: [],
+  });
+  assert.equal(outcome.invitation?.addressedTo, "Bea");
+  assert.match(renderSceneOutcome(outcome), /Bea, ¿Siguen por el camino/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /El Portal del Sur/u);
+  assert.match(checkNarration(outcome, goodDraft(outcome)).join(), /Nombrá el camino/u);
 });
 
 test("the resolved finale prefers the Queen's open pact when it fulfils the rescue objective", (t) => {
@@ -993,7 +1040,7 @@ test("asked-for Vault hints omit hidden features and now-redundant gate maneuver
   assert.doesNotMatch(before.invitation!.choices.join(), /baldosa|Mireya/iu);
   store.record({ type: "change_npc_disposition", sceneId: "boveda_de_raices", npcId: "vigia", disposition: "defeated",
     cause: { sourceId: "setup" } }, ctx);
-  const after = play(store, ctx, 2, [help]).outcome;
+  const after = play(store, ctx, 2, [help], [], { narration: [{ text: "La reja lleva a la Cámara del Portal." }] }).outcome;
   assert.ok(after.invitation?.choices.includes("Ir hacia Cámara del Portal"));
   assert.ok((after.invitation?.choices.length ?? 0) <= 2);
   assert.doesNotMatch(renderSceneOutcome(after), /Forzar la reja|Correr el cerrojo/u);
@@ -1026,7 +1073,7 @@ test("asked-for hints leave the open Chamber route available after a blocked gra
   assert.ok(!closed.outcome.invitation?.choices.includes("Ir hacia Cámara del Portal"));
   store.record({ type: "change_npc_disposition", sceneId: "boveda_de_raices", npcId: "vigia", disposition: "defeated",
     cause: { sourceId: "setup" } }, ctx);
-  const opened = play(store, ctx, 2, [throughGrate, help]);
+  const opened = play(store, ctx, 2, [throughGrate, help], [], { narration: [{ text: "La reja lleva a la Cámara del Portal." }] });
   assert.equal(opened.execution.results.find(({ intentId }) => intentId === throughGrate.id)?.rejection?.code, "route_unavailable");
   assert.ok(opened.outcome.invitation?.choices.includes("Ir hacia Cámara del Portal"));
   assert.ok(!opened.outcome.invitation?.choices.some((choice) => /Forzar los barrotes|Abrir paso entre la reja/u.test(choice)));
@@ -3569,7 +3616,7 @@ test("a blocked gate names the current maneuver while keeping the open trail to 
     ({ id: `go_${actor}`, kind: "travel", actor, span: "Voy a la Bóveda por el canal", routeId: "deslizarse_compuerta" }));
   const before = play(store, ctx, 1, [...travel,
     { id: "help", kind: "scene_question", actor: "ana", span: "¿Qué podemos hacer?" },
-  ]);
+  ], [], { narration: [{ text: "El sendero va hacia la Bóveda de Raíces." }] });
   assert.match(before.outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /calzar el pasador de bronce/iu);
   assert.ok(before.outcome.invitation?.choices.includes("Ir hacia Bóveda de Raíces"));
   const after = play(store, ctx, 2, [
@@ -3618,7 +3665,7 @@ test("a refused gate maneuver does not hide another hero's conditional crossing"
     { id: "cross", kind: "travel", actor: "bea", span: "Si Ana la levanta, cruzo por la compuerta hacia la Bóveda",
       routeId: "deslizarse_compuerta", dependsOn: ["lift"] },
     { id: "help", kind: "scene_question", actor: "ana", span: "¿Qué podemos hacer?" },
-  ]);
+  ], [], { narration: [{ text: "El sendero va hacia la Bóveda de Raíces." }] });
   assert.equal(execution.results.find(({ intentId }) => intentId === "lift")?.status, "rejected");
   assert.equal(execution.results.find(({ intentId }) => intentId === "cross")?.rejection?.code, "dependency_not_met");
   assert.equal(outcome.scene?.name, "Encrucijada");
@@ -3647,7 +3694,7 @@ for (const { openRoute, obstacle } of [
       ...["bea", "cai"].map((actor): TurnPlanIntent => (
         { id: `go_${actor}`, kind: "travel", actor, span: "Voy si nos da paso", routeId: "bargain", dependsOn: ["deal"] }
       )),
-    ]);
+    ], [], { narration: [{ text: "Este paso lleva a la Sala de cadenas." }] });
     assert.equal(execution.results.find(({ intentId }) => intentId === "go_bea")?.rejection?.code, "dependency_not_met");
     assert.equal(outcome.beats.find(({ ref }) => ref === "r:go_bea")?.requiredText, obstacle);
     assert.equal(outcome.invitation?.choices.includes("Ir hacia Sala de cadenas"), openRoute);
