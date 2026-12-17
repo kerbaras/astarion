@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { replay } from "@astarion/engine";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { createGameMasterContextSystem, tableKnowledge } from "../src/context-system.js";
+import type { BrainContextRequest, ContextBundle, ContextTranscript, NarratorContextRequest, StorytellerState } from "../src/context-system.js";
+import type { DmModel, Tool } from "../src/model.js";
+import { DmTracer } from "../src/observability.js";
+import type { TurnTrace } from "../src/observability.js";
+import type { SceneOutcome } from "../src/scene-outcome.js";
+import { loadDemoKitCampaign } from "../src/text-session.js";
+import { planTurn } from "../src/turn-plan.js";
+import type { PlanContext, TurnPlan } from "../src/turn-plan.js";
+
+const sessionId = "gm-test";
+const idle: DmModel = { async generate() { return { text: "" }; } };
+
+function setup(t: TestContext) {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies[0];
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const init = { sessionId, actor: "setup" };
+  store.initialize(campaign, 43, init, { topologyId: topology.id });
+  store.record({ type: "enter_scene", sceneId: topology.entrySceneId, cause: { sourceId: "setup" } }, init);
+  const sheet: CharacterSheet = {
+    id: "ana", name: "Ana", job: "guerrero", gender: "femenino", weapon: "mandoble", armor: "ninguna",
+    stats: { FUE: 3, VIT: 2, AGI: 1, PER: 0, INT: -1 }, trainedSkills: ["atletismo"], jobSkills: [],
+    level: 1, xp: 0, hp: 10, maxHp: 10, mp: 1, maxMp: 1,
+    inventory: { weapons: ["mandoble"], armors: [], coins: 5, consumables: { pocion_vida: 1, pocion_mana: 0 } },
+    conditions: [], caido: false, zone: "cerca", deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+  };
+  store.record({ type: "set_sheet", playerId: "ana", sheet }, init);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const knowledge = tableKnowledge(state, sessionId);
+  const hidden = knowledge.hiddenTerms[0] ?? knowledge.withheldNames[0];
+  assert.ok(hidden, "the demo scene withholds something");
+  const transcript: ContextTranscript = { enteredAt: 1, narration: [], players: [], rolls: [], names: new Map([["ana", "Ana"]]) };
+  const isPublicText = (text: string) => knowledge.isPublicTranscriptText(text);
+  const brainRequest = (turn: number) => ({ sessionId, turn, state, events, inputs: [], planContext: {} as PlanContext,
+    transcript, knowledge } as BrainContextRequest);
+  const narratorRequest = (turn: number) => ({ sessionId, turn, state, events, outcome: { beats: [] } as unknown as SceneOutcome,
+    transcript, knowledge, isPublicText } as NarratorContextRequest);
+  return { state, events, knowledge, hidden, isPublicText, brainRequest, narratorRequest };
+}
+
+const plan = (turn: number, narratorCue: TurnPlan["narratorCue"]) =>
+  ({ runId: sessionId, turn, sequence: 1, inputs: [], intents: [], narratorCue }) as TurnPlan;
+
+test("the Game Master graph fans out to its sub-agents and gives the Brain every delegation tool, each node traced", async (t) => {
+  const { brainRequest } = setup(t);
+  const traces: TurnTrace[] = [];
+  const system = createGameMasterContextSystem({ sessionId, model: idle });
+  assert.equal(system.id, "game-master");
+  let bundle: ContextBundle = {};
+  await new DmTracer((trace) => { traces.push(trace); }).turn(sessionId, "turn-1", async () => {
+    bundle = await system.buildBrainContext(brainRequest(1));
+    return "done";
+  });
+  const tools = bundle.tools?.map(({ tool }) => tool.name) ?? [];
+  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "rules_ruling", "rules_preview", "map_overview"]) {
+    assert.ok(tools.includes(name), `${name} offered`);
+  }
+  assert.equal(bundle.narratorCue, true);
+  assert.equal(bundle.maxToolRounds, 3);
+  assert.match(bundle.systemAddendum ?? "", /^## Game Master/u);
+  assert.match(bundle.systemAddendum ?? "", /Rulekeeper:.*\n[\s\S]*Cartographer:/u);
+  const [brief] = bundle.messages ?? [];
+  assert.ok(brief?.role === "user" && JSON.parse(brief.text).cueSheet, "the Storyteller's cue sheet reaches the Brain");
+  const spans = traces[0].observations.filter(({ kind }) => kind === "tool").map(({ name }) => name).sort();
+  assert.deepEqual(spans, ["game-master.cartographer", "game-master.rulekeeper", "game-master.storyteller"]);
+});
+
+test("the narrator reads only this turn's public Game Master cue, with seats by name and one tool round", async (t) => {
+  const { hidden, narratorRequest } = setup(t);
+  const system = createGameMasterContextSystem({ sessionId, model: idle });
+  system.onPlan?.(plan(2, { focus: "Que Ana sienta que la escucharon.", spotlight: ["ana"], pacing: "linger" }));
+  const bundle = await system.buildNarratorContext(narratorRequest(2));
+  const cue = bundle.messages?.flatMap((message) => message.role === "user" ? [message.text] : [])
+    .find((text) => text.includes("gameMasterCue"));
+  assert.deepEqual(JSON.parse(cue!), { gameMasterCue: { focus: "Que Ana sienta que la escucharon.", spotlight: ["Ana"], pacing: "linger" } });
+  assert.match(bundle.systemAddendum ?? "", /gameMasterCue/u);
+  assert.equal(bundle.maxToolRounds, 1);
+  assert.ok(!JSON.stringify(bundle.messages).includes("gatedCues"));
+
+  const stale = await system.buildNarratorContext(narratorRequest(3));
+  assert.ok(!JSON.stringify(stale.messages ?? []).includes("gameMasterCue"), "a cue belongs to its own turn");
+
+  system.onPlan?.(plan(4, { focus: `Ana descubre ${hidden}.` }));
+  const leaked = await system.buildNarratorContext(narratorRequest(4));
+  assert.ok(!JSON.stringify(leaked).includes(hidden), "hidden canon never reaches the narrator");
+  assert.ok(!JSON.stringify(leaked.messages ?? []).includes("gameMasterCue"));
+});
+
+test("chime-ins hear the Game Master's public ambience first, and the cue survives a save", (t) => {
+  const { state, knowledge, hidden, isPublicText } = setup(t);
+  const system = createGameMasterContextSystem({ sessionId, model: idle });
+  system.onPlan?.(plan(5, { ambience: ["Un carro cruje en la calle.", `Algo se mueve junto a ${hidden}.`] }));
+  const cues = system.chimeInCues?.({ sessionId, state, knowledge, isPublicText });
+  assert.equal(cues?.freeCues[0], "Un carro cruje en la calle.");
+  assert.ok(!JSON.stringify(cues).includes(hidden));
+
+  const saved = system.exportState?.();
+  assert.deepEqual((saved as { cue: unknown }).cue, { turn: 5, cue: { ambience: ["Un carro cruje en la calle.", `Algo se mueve junto a ${hidden}.`] } });
+  const restored = createGameMasterContextSystem({ sessionId, model: idle, savedState: saved });
+  assert.deepEqual(restored.exportState?.(), saved);
+});
+
+test("games saved by the single Brain or the Storyteller arm resume under the Game Master", (t) => {
+  const { state } = setup(t);
+  const compaction = { attemptedThrough: 3, summary: { through: 3, text: "Ana llegó a la plaza." } };
+  const legacy = createGameMasterContextSystem({ sessionId, model: idle, savedState: compaction });
+  const legacyState = (legacy.exportState?.() as { storyteller?: StorytellerState }).storyteller;
+  assert.deepEqual(legacyState?.sceneCompaction ?? (legacyState as unknown), compaction);
+
+  const storyteller: StorytellerState = {
+    version: 1, lastUpdatedSeq: state.seq,
+    gmBrief: { activeGoals: ["Cruzar el puente"], openThreads: [], worldMotion: [], nextFocus: "", frustration: "none" },
+    narratorBrief: { storyBeat: "", callbacks: [], avoidRepeating: [], pacingNote: "" },
+    cueSheet: { freeCues: [], gatedCues: [] },
+  };
+  const resumed = createGameMasterContextSystem({ sessionId, model: idle, savedState: storyteller });
+  assert.deepEqual((resumed.exportState?.() as { storyteller: StorytellerState }).storyteller, storyteller);
+});
+
+test("only a Brain bundle that reads it is offered narratorCue, and the plan carries it", async (t) => {
+  const { state, events } = setup(t);
+  const offered: Tool[][] = [];
+  const cue = { focus: "Que la charla siga.", ambience: ["Un perro ladra."] };
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      offered.push([...tools ?? []]);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [], decision: "wait", narratorCue: cue } }] };
+    },
+  };
+  const params = { runId: sessionId, turn: 1, sessionId, state, events, inputs: [{ id: "m1", seat: "ana", text: "Jaja, qué día." }] };
+  const single = await planTurn(model, { ...params, brainContext: {} });
+  const gameMaster = await planTurn(model, { ...params, brainContext: { narratorCue: true } });
+  const cueProperty = (tools: Tool[]) => Object.hasOwn((tools[0].parameters as { properties: object }).properties, "narratorCue");
+  assert.equal(cueProperty(offered[0]), false);
+  assert.equal(cueProperty(offered[1]), true);
+  assert.equal(single.narratorCue, undefined);
+  assert.deepEqual(gameMaster.narratorCue, cue);
+});

@@ -609,7 +609,7 @@ export function createGmStorytellerContextSystem(init: DmContextSystemInit): DmC
   const defaultSystem = createDefaultContextSystem({
     sessionId: init.sessionId,
     model: init.model,
-    savedState: initialSaved?.sceneCompaction,
+    savedState: initialSaved ? initialSaved.sceneCompaction : init.savedState,
   });
   let storytellerState: StorytellerState | undefined = initialSaved;
   let updateWork: Promise<void> | undefined;

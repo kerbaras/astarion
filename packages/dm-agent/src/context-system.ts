@@ -10,6 +10,7 @@ import type { PlanContext, TurnPlan } from "./turn-plan.js";
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
 export type { NarrationContext, NarrationTranscript, SceneCompaction };
 export { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
+export { createGameMasterContextSystem } from "./game-master.js";
 export { withCartographer } from "./cartographer.js";
 export type { CartographerAlert, EntitySighting, MapLeg, MapRoute, RoutePlan } from "./cartographer.js";
 export { withRulekeeper } from "./rulekeeper.js";
@@ -66,6 +67,8 @@ export type ContextBundle = {
   systemAddendum?: string;
   tools?: readonly ContextTool[];
   maxToolRounds?: number;
+  /** Offers the Brain `narratorCue` in submit_turn_plan; the arm reads it back through `onPlan`. */
+  narratorCue?: boolean;
 };
 
 export type BrainContextRequest = {
@@ -132,6 +135,8 @@ export interface DmContextSystem {
   buildNarratorContext(request: NarratorContextRequest): Promise<NarratorContextResult> | NarratorContextResult;
   /** The last cycle's public cues for a narrator chime-in, or undefined when this arm has none. */
   chimeInCues?(request: ChimeInCueRequest): ChimeInCues | undefined;
+  /** The Brain's plan for a beat, held or advanced, before the engine commits it. */
+  onPlan?(plan: TurnPlan): void;
   onTurnEnd?(request: ContextSyncRequest): Promise<void> | void;
   exportState?(): unknown;
   close?(): Promise<void> | void;
