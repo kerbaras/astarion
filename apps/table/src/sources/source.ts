@@ -31,5 +31,7 @@ export interface TableSource {
   send(intent: PlayerIntent): Promise<void>;
   submit?(intent: PlayerIntent | HostedIntent): Promise<Receipt>;
   retry?(turn: number): Promise<void>;
+  /** Turns one held voice clip into text the player sends like a typed message. */
+  transcribe?(audio: Blob): Promise<string>;
   disconnect(): void;
 }

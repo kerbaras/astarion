@@ -1,6 +1,6 @@
 import { BookOpen, Backpack, ChevronLeft, Map as MapIcon, ScrollText, UserRound, Volume2, VolumeX } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Handout, Seat, TableEnding } from "../protocol/table";
 import { DM_IDENTITY } from "../protocol/table";
 import type { ConnectionStatus, TableSource } from "../sources/source";
@@ -56,7 +56,10 @@ type Props = {
 
 export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, recoveryLink }: Props) {
   const { state, connection, send, isMine } = useTable(source);
-  const voice = useVoice(source.voice);
+  const speech = Boolean(state.hosted?.speech);
+  const transcribe = useMemo(() => (speech && source.transcribe ? (audio: Blob) => source.transcribe!(audio) : undefined),
+    [source, speech]);
+  const voice = useVoice(source.voice, transcribe);
   const motion = useMotion();
   const short = useViewportHeight() < SHORT_VIEWPORT_PX;
   const [tab, setTab] = useState<Tab>("mesa");
@@ -196,7 +199,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           <span className="eyebrow">{state.turn > 0 ? `Turno ${state.turn}` : source.label}</span>
           <h1>{state.scene?.name ?? source.label}</h1>
         </div>
-        {voice.available && playing && (voice.playback ? (
+        {voice.available && !voice.dictating && playing && (voice.playback ? (
           <button
             type="button"
             className={`icon-button dm-voice${dmSpeaking ? " speaking" : ""}`}
@@ -306,7 +309,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
             }
             if (!hosted) await send({ kind: "action", playerId: seat.id, text });
             else if (!(await hostedInput.submit({ kind: query ? "query" : "action", text }))) throw new Error("Submission rejected");
-            draft.clearSent(draft.text);
+            draft.clearSent(text);
           }}
         />
       )}

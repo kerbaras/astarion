@@ -76,6 +76,33 @@ describe("Hosted Mesa", () => {
     expect(onInvalidSeat).toHaveBeenCalledTimes(code === "invalid_seat" ? 1 : 0);
   });
 
+  it("uploads a held clip as raw audio with the seat token and returns only its text", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ text: "Abro la puerta." }))
+      .mockResolvedValueOnce(Response.json({ error: "La grabación es demasiado larga." }, { status: 413 }))
+      .mockResolvedValueOnce(Response.json({ error: "Voice input is not enabled on this host." }, { status: 404 }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    const clip = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/webm;codecs=opus" });
+    await expect(source.transcribe(clip)).resolves.toBe("Abro la puerta.");
+    expect(fetcher).toHaveBeenCalledWith(path + "/transcribe", expect.objectContaining({
+      method: "POST", body: clip,
+      headers: expect.objectContaining({
+        "X-Astarion-Password": password, Authorization: `Bearer ${seat.token}`, "Content-Type": "audio/webm;codecs=opus",
+      }),
+    }));
+    await expect(source.transcribe(clip)).rejects.toThrow("La grabación es demasiado larga.");
+    await expect(source.transcribe(clip)).rejects.toThrow("No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
+    await expect(source.transcribe(clip)).rejects.toThrow("No llegó tu voz a la mesa. Revisá la conexión y probá de nuevo.");
+  });
+
+  it("turns on the hold-to-talk mic only when the host transcribes speech", () => {
+    const state = (speech?: boolean) => hostedEvents({ ...hostedState(), speech }, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId)
+      .find((event) => event.kind === "turn");
+    expect(state(true)).toMatchObject({ hosted: { speech: true } });
+    expect(state(undefined)).toMatchObject({ hosted: { speech: undefined } });
+  });
+
   it("sends strict wire messages and distinguishes matching receipts, rejection and private answers", async () => {
     const requests: unknown[] = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {

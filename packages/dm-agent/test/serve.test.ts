@@ -15,6 +15,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
 import type { DmModel } from "../src/index.js";
 import { createGameServer } from "../src/serve.js";
+import { maxAudioBytes } from "../src/speech.js";
 
 const hostToken = "test-host-token";
 const runCurl = promisify(execFile);
@@ -30,7 +31,7 @@ function tempGameDir() {
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
   existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string,
-  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame">) {
+  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe">) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
   const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, ...runOptions, audit: (event) => {
@@ -375,6 +376,71 @@ test("the invite page reveals no game data and every browser game endpoint requi
   // The action's own acceptance record is the canon head; it saw every roll before it.
   assert.deepEqual(view.actions, [{ playerId: "hero_1", text: "Escucho.", afterNarration: 1, afterRoll: view.rollCursor - 1 }]);
   assert.deepEqual((await (await player("?afterAction=1", password, undefined, token)).json()).actions, []);
+});
+
+test("a seated player's held voice clip is transcribed in memory and only its text comes back", async (t) => {
+  const password = "test-password-47";
+  const heard: { type: string; bytes: number[]; names: readonly string[] }[] = [];
+  let failing = false;
+  let pause: string | undefined;
+  const { base, create, audit } = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } },
+    15_000, undefined, false, undefined, 42, password, undefined, {
+      pauseReason: () => pause,
+      async transcribe(audio, names) {
+        if (failing) throw new Error("provider down");
+        heard.push({ type: audio.type, bytes: [...new Uint8Array(await audio.arrayBuffer())], names });
+        return "  Apoyo la oreja en la puerta del musgo.  ";
+      },
+    });
+  const { gameId } = await create(2);
+  const path = `/games/${gameId}`;
+  const headers = (token?: string, type = "audio/webm;codecs=opus") => ({
+    "x-astarion-password": password, "content-type": type, ...(token && { authorization: `Bearer ${token}` }),
+  });
+  const speak = (token: string | undefined, body: BodyInit = new Uint8Array([1, 2, 3]), type?: string) =>
+    fetch(base + path + "/transcribe", { method: "POST", headers: headers(token, type), body });
+  const join = (name: string) => fetch(base + path + "/join", {
+    method: "POST", headers: headers(undefined, "application/json"), body: JSON.stringify({ name, job: "mago" }),
+  }).then((response) => response.json());
+  const { token } = await join("Mira");
+  await join("Luz");
+
+  const missingSeat = await speak(undefined);
+  assert.equal(missingSeat.status, 401);
+  assert.equal((await missingSeat.json()).code, "invalid_seat");
+  assert.equal((await fetch(base + path + "/transcribe", { method: "POST", headers: { authorization: `Bearer ${token}` } })).status, 401);
+  assert.equal((await speak(token, "{}", "application/json")).status, 415);
+  assert.equal((await speak(token, new Uint8Array(maxAudioBytes + 1))).status, 413);
+  assert.equal((await speak(token, new Uint8Array())).status, 400);
+
+  const spoken = await speak(token);
+  assert.equal(spoken.status, 200);
+  assert.deepEqual(await spoken.json(), { text: "Apoyo la oreja en la puerta del musgo." });
+  assert.deepEqual(heard, [{ type: "audio/webm;codecs=opus", bytes: [1, 2, 3], names: ["Mira", "Luz"] }]);
+  const state = await fetch(base + path + "?after=0", { headers: headers(token) }).then((response) => response.json());
+  assert.equal(state.speech, true);
+  assert.deepEqual(state.actions, [], "a transcript is not an action until the player sends it");
+
+  failing = true;
+  const failed = await speak(token);
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).error, "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
+  failing = false;
+  pause = "Mesa en pausa por gasto.";
+  assert.equal((await speak(token)).status, 409);
+  assert.equal(heard.length, 1);
+  assert.doesNotMatch(JSON.stringify(audit), /oreja|musgo/);
+});
+
+test("hosts without a transcriber refuse voice clips and tell the table", async (t) => {
+  const { base, create, request } = await setup(t, { async generate() { return { text: "El bosque guarda silencio." }; } });
+  const { gameId, join } = await create(2);
+  const { token } = await join("Mira", "mago");
+  const response = await fetch(base + `/games/${gameId}/transcribe`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "audio/webm" }, body: new Uint8Array([1]),
+  });
+  assert.equal(response.status, 404);
+  assert.equal((await request(`/games/${gameId}?after=0`, 200, undefined, token)).speech, false);
 });
 
 test("the existing invite and seat link serve Mesa assets on the authenticated API origin", async (t) => {

@@ -686,6 +686,8 @@ img { display: block; max-width: 100%; }
 .mic { background: var(--ink-3); border: 1px solid var(--line-2); color: var(--parchment); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .mic.on { background: #5fd38a; color: var(--ink); border-color: transparent; box-shadow: 0 0 0 6px rgba(95, 211, 138, 0.2); }
 .mic:disabled { opacity: 0.4; }
+.mic.busy:disabled { opacity: 1; animation: mic-busy 1.1s ease-in-out infinite; }
+@keyframes mic-busy { 50% { box-shadow: 0 0 0 6px rgba(216, 178, 106, 0.3); } }
 .send { background: var(--gold); color: var(--ink); }
 .send:disabled { opacity: 0.3; }
 

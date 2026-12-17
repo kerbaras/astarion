@@ -39,9 +39,8 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
     element.setSelectionRange(element.value.length, element.value.length);
   }, [focusToken]);
 
-  const submit = async (event?: FormEvent) => {
+  const submit = async (event?: FormEvent, action = text.trim()) => {
     event?.preventDefault();
-    const action = text.trim();
     if (!action || sending || closed) return;
     setSending(true);
     setFailed(false);
@@ -52,6 +51,15 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
     } finally {
       setSending(false);
     }
+  };
+
+  // A transcribed clip joins whatever is already typed and goes out exactly like a typed message.
+  const releaseMic = async () => {
+    const heard = await voice.release();
+    if (!heard) return;
+    const spoken = [text.trim(), heard].filter(Boolean).join(" ");
+    onText(spoken);
+    await submit(undefined, spoken);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -71,22 +79,22 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
         {voice.available && (
           <button
             type="button"
-            className={`mic${voice.talking ? " on" : ""}`}
-            disabled={Boolean(closed)}
+            className={`mic${voice.talking ? " on" : ""}${voice.transcribing ? " busy" : ""}`}
+            disabled={Boolean(closed) || voice.transcribing || sending}
             onPointerDown={(event) => {
               event.currentTarget.setPointerCapture(event.pointerId);
               voice.press();
             }}
-            onPointerUp={voice.release}
-            onPointerCancel={voice.release}
+            onPointerUp={releaseMic}
+            onPointerCancel={releaseMic}
             onKeyDown={(event) => {
               if ((event.key === " " || event.key === "Enter") && !event.repeat) {
                 event.preventDefault();
                 voice.press();
               }
             }}
-            onKeyUp={(event) => (event.key === " " || event.key === "Enter") && voice.release()}
-            onBlur={voice.release}
+            onKeyUp={(event) => (event.key === " " || event.key === "Enter") && void releaseMic()}
+            onBlur={releaseMic}
             onContextMenu={(event) => event.preventDefault()}
             aria-pressed={voice.talking}
             aria-label="Mantené apretado para hablarle al DM"
@@ -102,7 +110,8 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
           onKeyDown={onKeyDown}
           onFocus={() => onFocus(true)}
           onBlur={() => onFocus(false)}
-          placeholder={closed ?? prompt ?? (query ? "Consultá tu ficha o las reglas…" : voice.talking ? "Te escucha el DM…" : `Contá qué hace ${name}`)}
+          placeholder={closed ?? (voice.transcribing ? "Pasando tu voz a texto…" : voice.talking ? "Te escucha el DM…" : prompt
+            ?? (query ? "Consultá tu ficha o las reglas…" : `Contá qué hace ${name}`))}
           aria-label={query ? "Tu consulta" : "Tu acción"}
           maxLength={1000}
           enterKeyHint="send"

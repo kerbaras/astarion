@@ -89,6 +89,8 @@ export type HostedTurn = {
   phase: "lobby" | "waiting" | "resolving" | "retryable" | "finished";
   canAct: boolean;
   canAside?: boolean;
+  /** The host transcribes held voice clips into typed messages. */
+  speech?: boolean;
   pauseReason?: string;
   freeFlow?: boolean;
   paused?: boolean;

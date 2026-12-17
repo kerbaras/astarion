@@ -986,6 +986,14 @@ export class MultiplayerGame {
     if (this.#pausedAt !== undefined) throw new GameError(409, "La mesa está en pausa.");
   }
 
+  /** Checks a seated player may speak to the table and names the party, so transcription spells them right. */
+  speakerNames(token: string | undefined) {
+    const { party } = this.#view(this.#events());
+    this.#seat(token, party);
+    this.#requireUnpaused();
+    return party.map(({ name }) => name);
+  }
+
   retry(token: string | undefined, turn: number) {
     this.#seat(token, this.#view(this.#events()).party);
     this.#requireUnpaused();
