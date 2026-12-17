@@ -353,6 +353,37 @@ test("post-travel perception with no applicable finding does not reuse the depar
   assert.doesNotMatch(renderSceneOutcome(outcome), /desde donde está/iu);
 });
 
+test("committed point, rear and lookout actions reach Terra and the dropped-action gate", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "lead", kind: "travel", actor: "ana", span: "Voy en punta a la sala.", routeId: "walk" },
+    { id: "rear", kind: "travel", actor: "bea", span: "Cubro la retaguardia hasta la sala.", routeId: "walk" },
+    { id: "watch", kind: "observe", actor: "ana", span: "Busco huellas junto al camino.", dependsOn: ["lead"] },
+  ]);
+  const actions = [
+    { actor: "Ana", declaration: "Voy en punta a la sala." },
+    { actor: "Bea", declaration: "Cubro la retaguardia hasta la sala." },
+    { actor: "Ana", declaration: "Busco huellas junto al camino." },
+  ];
+  const beat = outcome.beats.find(({ fact }) => /llega a .*Sala de cadenas/u.test(fact));
+  assert.deepEqual(beat?.committedActions, actions);
+  const draft = goodDraft(outcome);
+  const narrator = narratorReturning(draft);
+  const reason = "Falta la retaguardia de Bea y la búsqueda de huellas de Ana.";
+  const result = await narrateSceneOutcome({ ...narrator.model, proseGate: { async generate(system, [message]) {
+    assert.match(system, /droppedAction:/u);
+    assert.equal(message.role, "user");
+    assert.ok(JSON.parse(message.text).facts.some(({ committedActions }: { committedActions: unknown }) =>
+      JSON.stringify(committedActions) === JSON.stringify(actions)));
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 0 }, reasons: { droppedAction: reason } }) };
+  } } }, outcome, []);
+  assert.ok(result.fallback);
+  assert.equal(result.proseReviews?.[0].reasons?.droppedAction, reason);
+  assert.match(JSON.stringify(narrator.seen[0]?.messages), /retaguardia/u);
+  assert.match(JSON.stringify(narrator.seen[1]?.messages), /Falta la retaguardia de Bea/u);
+});
+
 test("Terra references a shared NPC answer without copying its text", async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
@@ -467,7 +498,7 @@ test("a low prose score spends the one repair, then rejects the draft", async ()
   const reason = "Repite la misma frase de plantilla.";
   const model = { ...narrator.model, proseGate: { async generate() {
     checks++;
-    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2 },
+    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2 },
       reasons: { stubs: reason } }) };
   } } };
   const result = await narrateSceneOutcome(model, outcome, []);
@@ -516,7 +547,7 @@ test("the hosted draft weaves approaches and seals one Sol speech before scoring
     proseGate: { async generate(_system, [message]) {
       assert.equal(message.role, "user");
       assert.equal(JSON.parse(message.text).draft, `${actions} ${lead} «${quote}» ¿Qué hacen ahora?`);
-      return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":1},"reasons":{}}' };
+      return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":1,"droppedAction":2},"reasons":{}}' };
     } },
   };
   const result = await narrateSceneOutcome(model, outcome, []);
@@ -2178,7 +2209,7 @@ test("a notice read at a cost gives Terra ink on the notice instead of a generic
   const events = store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
   const cost = outcome.beats.find((beat) => beat.clueAtCost)?.clueAtCost?.cost.join(" ") ?? "";
-  assert.match(cost, /tinta.*aviso.*entender lo esencial/u);
+  assert.match(cost, /tinta.*aviso.*solo una parte.*resto.*ilegible/u);
   assert.doesNotMatch(cost, /detalles pequeños/u);
 });
 
