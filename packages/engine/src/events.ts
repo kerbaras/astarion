@@ -182,6 +182,11 @@ export const locationSceneCauseSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("trigger"), triggerId: idSchema }),
   z.strictObject({ kind: z.literal("proposal"), reason }),
 ]);
+const moveEntity = z.strictObject({ entityId: idSchema, locationId: idSchema, reason });
+export const entityMoveCauseSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("table"), tableId: idSchema, rollSeq: z.int().positive() }),
+  z.strictObject({ kind: z.literal("proposal"), reason }),
+]);
 export const directorCommandSchema = z.discriminatedUnion("type", [
   completeExplorationTurn.extend({ type: z.literal("complete_exploration_turn") }),
   setPressurePaused.extend({ type: z.literal("set_pressure_paused") }),
@@ -211,6 +216,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   resolveStakesCheck.extend({ type: z.literal("resolve_stakes_check") }),
   ...directorCommandSchema.options,
   changeLocationScene.extend({ type: z.literal("change_location_scene") }),
+  moveEntity.extend({ type: z.literal("move_entity") }),
   moveParty.extend({ type: z.literal("move_party") }),
   killNpc.extend({ type: z.literal("kill_npc") }),
   npcArrival.extend({ type: z.literal("bring_npc_to_party") }),
@@ -305,6 +311,12 @@ const locationSceneChangedEvent = z.strictObject({
     locationId: idSchema, fromSceneId: idSchema, toSceneId: idSchema, cause: locationSceneCauseSchema,
   }),
 });
+const entityMovedEvent = z.strictObject({
+  ...envelope, type: z.literal("entity_moved"),
+  payload: z.strictObject({
+    entityId: idSchema, fromLocationId: idSchema, toLocationId: idSchema, cause: entityMoveCauseSchema,
+  }),
+});
 const checkHelpEvent = z.strictObject({ ...envelope, type: z.literal("check_help_declared"), payload: declareCheckHelp });
 const combatFledEvent = z.strictObject({ ...envelope, type: z.literal("combat_fled"),
   payload: resolveRule.extend({ action: z.literal("flee"), outcome: safeJson }) });
@@ -320,7 +332,7 @@ const directorEventSchema = z.discriminatedUnion("type", [
 ]);
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
-  checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent,
+  checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent,
   ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 export const worldGeneratedSchema = z.strictObject({
@@ -332,7 +344,7 @@ export const worldGeneratedSchema = z.strictObject({
 });
 export const eventSchemaV3 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: generatedSnapshotSchema }),
-  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
+  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;
@@ -340,6 +352,7 @@ export type SceneCommand = z.infer<typeof sceneCommandSchema>;
 export type NpcDialogueCommand = Extract<SceneCommand, { type: "npc_dialogue" }>;
 export type SceneEvent = z.infer<typeof sceneEventSchema>;
 export type LocationSceneCause = z.infer<typeof locationSceneCauseSchema>;
+export type EntityMoveCause = z.infer<typeof entityMoveCauseSchema>;
 export type DirectorCommand = z.infer<typeof directorCommandSchema>;
 export type DirectorEvent = z.infer<typeof directorEventSchema>;
 export type EventV1 = z.infer<typeof eventSchemaV1>;

@@ -1,18 +1,28 @@
 import { isDeepStrictEqual } from "node:util";
 import { locationGraph } from "@astarion/package-schema";
-import type { CampaignPackageV2, KitConnection, KitLocation, SceneCondition, SceneTrigger } from "@astarion/package-schema";
-import type { CanonEvent, EventContext, LocationSceneCause } from "./events.js";
+import type {
+  CampaignPackageV2, KitConnection, KitEntity, KitLocation, SceneCondition, SceneTrigger,
+} from "@astarion/package-schema";
+import type { CanonEvent, EntityMoveCause, EventContext, LocationSceneCause } from "./events.js";
 import type { Projection } from "./projections.js";
 import { characterSheetSchema } from "./rulesets/d20/schemas.js";
 import type { SceneWorld } from "./scenes.js";
 
 type Topology = CampaignPackageV2["kit"]["topologies"][number];
 type LocationSceneChanged = Extract<CanonEvent, { type: "location_scene_changed" }>;
+type EntityMoved = Extract<CanonEvent, { type: "entity_moved" }>;
 
 export type LocationState = {
   definition: KitLocation;
   currentSceneId: string;
   changedBy?: Pick<LocationSceneChanged, "seq" | "sessionId" | "actor"> & { cause: LocationSceneCause };
+};
+
+/** Where a roaming entity is now, and the event that last put it there. */
+export type EntityState = {
+  definition: KitEntity;
+  locationId: string;
+  movedBy?: { seq: number; cause: EntityMoveCause };
 };
 
 /** Replayed map state: stable locations, their current scenes, connections and the kit's scene triggers. */
@@ -24,6 +34,7 @@ export type Atlas = {
   sceneTriggers: SceneTrigger[];
   sceneLocation: Map<string, string>;
   firedTriggers: Map<string, number>;
+  entities: Map<string, EntityState>;
 };
 
 /** A connection seen from one end, with whether canon meets its requirements now. */
@@ -39,6 +50,8 @@ export function createAtlas(topology: Topology): Atlas {
     sceneTriggers: graph.sceneTriggers,
     sceneLocation: graph.sceneLocation,
     firedTriggers: new Map(),
+    entities: new Map(graph.entities.map((definition) => [definition.id,
+      { definition, locationId: definition.initialLocationId }])),
   };
 }
 
@@ -144,6 +157,13 @@ export function proposedSceneChange(state: Projection, locationId: string, scene
   };
 }
 
+/** Builds the payload for moving a roaming entity; the reducer validates it. */
+export function entityMove(state: Projection, entityId: string, toLocationId: string, cause: EntityMoveCause) {
+  const entity = state.sceneWorld?.atlas.entities.get(entityId);
+  if (!entity) throw new Error(`Unknown entity: ${entityId}`);
+  return { entityId, fromLocationId: entity.locationId, toLocationId, cause };
+}
+
 /** The connections leaving `locationId`, honoring one-way edges; hidden ones are included for the GM side only. */
 export function locationExits(state: Projection, locationId: string): LocationExit[] {
   const atlas = state.sceneWorld?.atlas;
@@ -201,4 +221,19 @@ export function applyLocationSceneChange(state: Projection, event: LocationScene
     if (director) delete director.invitation;
   }
   state.seq = seq;
+}
+
+export function applyEntityMove(state: Projection, event: EntityMoved) {
+  const atlas = state.sceneWorld?.atlas;
+  if (!atlas) throw new Error("Roaming entities require an adventure kit");
+  if (event.rng.length !== 0) throw new Error(`Wrong RNG draw count at event ${event.seq}`);
+  const { entityId, fromLocationId, toLocationId, cause } = event.payload;
+  const entity = atlas.entities.get(entityId);
+  if (!entity) throw new Error(`Unknown entity: ${entityId}`);
+  if (entity.locationId !== fromLocationId) throw new Error(`Entity ${entityId} is at ${entity.locationId}, not ${fromLocationId}`);
+  if (!atlas.locations.has(toLocationId)) throw new Error(`Unknown location: ${toLocationId}`);
+  if (toLocationId === fromLocationId) throw new Error(`Entity ${entityId} is already at ${toLocationId}`);
+  entity.locationId = toLocationId;
+  entity.movedBy = { seq: event.seq, cause };
+  state.seq = event.seq;
 }
