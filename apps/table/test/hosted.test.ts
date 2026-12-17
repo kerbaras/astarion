@@ -40,6 +40,7 @@ describe("Hosted Mesa", () => {
 
   it("uses the host's invite path and recovers with the separate table password", async () => {
     expect(hostedGameId(`/play/${game}`)).toBe(game);
+    expect(hostedGameId(`/play/${game}/`)).toBe(game);
     expect(hostedGameId(path)).toBeUndefined();
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(seat));
     const api = new HostedApi(game, password, fetcher);
@@ -63,6 +64,16 @@ describe("Hosted Mesa", () => {
       headers: expect.objectContaining({ "X-Astarion-Password": password }),
       body: '{"code":"seat-code","character":{"name":"Ana","job":"mago"}}',
     }));
+  });
+
+  it.each(["invalid_seat", "invalid_password"])("clears a saved seat only when polling receives %s for the seat", async (code) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ code, error: "Rejected" }, { status: 401 }));
+    const onInvalidSeat = vi.fn();
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat, onInvalidSeat);
+    const status = vi.fn();
+    await source.connect({ event: vi.fn(), status });
+    expect(status).toHaveBeenLastCalledWith("error", "Rejected");
+    expect(onInvalidSeat).toHaveBeenCalledTimes(code === "invalid_seat" ? 1 : 0);
   });
 
   it("sends strict wire messages and distinguishes matching receipts, rejection and private answers", async () => {

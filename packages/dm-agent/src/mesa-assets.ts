@@ -16,7 +16,7 @@ const types: Record<string, string> = {
 };
 
 const publicFile = /^\/(?:assets\/[\w.-]+|(?:recordings|handouts)\/[\w.-]+|icon(?:-\d+)?\.(?:png|svg)|manifest\.webmanifest)$/;
-export const playerPage = /^\/play\/game_[a-f0-9]{32}$/;
+export const playerPage = /^\/play\/game_[a-f0-9]{32}\/?$/;
 const manifestPath = "/manifest.webmanifest";
 
 export function mesaAssets(directory: string) {
@@ -31,7 +31,7 @@ export function mesaAssets(directory: string) {
     const type = types[extname(file)];
     const path = join(root, file);
     if (!type || (!play && !statSync(path, { throwIfNoEntry: false })?.isFile())) return false;
-    const content = play ? index.replace(`href="${manifestPath}"`, `href="${pathname}${manifestPath}"`)
+    const content = play ? index.replace(`href="${manifestPath}"`, `href="${pathname.replace(/\/$/, "")}${manifestPath}"`)
       : hostedManifest ? JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), start_url: launchPath, scope: launchPath })
         : readFileSync(path);
     response.writeHead(200, {

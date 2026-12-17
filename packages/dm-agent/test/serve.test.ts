@@ -399,6 +399,9 @@ test("the existing invite and seat link serve Mesa assets on the authenticated A
   const launch = `/play/${gameId}`;
   const manifestPath = `${launch}/manifest.webmanifest`;
   assert.ok(page.includes(`href="${manifestPath}"`));
+  const trailingSlash = await fetch(base + launch + "/");
+  assert.equal(trailingSlash.status, 200);
+  assert.equal(await trailingSlash.text(), page);
   const manifestResponse = await fetch(base + manifestPath);
   assert.equal(manifestResponse.headers.get("cache-control"), "no-store");
   assert.deepEqual(await manifestResponse.json(), { start_url: launch, scope: launch, display: "standalone" });
