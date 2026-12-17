@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
+import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
@@ -152,6 +152,18 @@ test("a trigger waits while the party's retreat from its location is still under
   note();
   assert.deepEqual(dueSceneTriggers(retreating), []);
   assert.equal(log.project().sessions.get("first")!.sceneId, "celebration", "without a pending retreat it fires");
+});
+
+test("a trigger that ends the adventure where the party stands keeps the route that brought it there", (t) => {
+  const input = kit();
+  input.kit.topologies[0].sceneTriggers![0].when = [{ type: "item_held", itemId: "signed_note" }];
+  const { log, travel, note } = table(t, input);
+  travel("to_temple");
+  travel("to_town");
+  note();
+  const state = log.project();
+  assert.equal(state.sessions.get("first")!.sceneId, "celebration");
+  assert.equal(objectiveOutcome(state, "first")?.route.id, "to_town");
 });
 
 test("replay rejects a scene trigger whose conditions do not hold", (t) => {

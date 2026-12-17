@@ -179,7 +179,7 @@ export function applyLocationSceneChange(state: Projection, event: LocationScene
     const visits = world.visits.get(sessionId) ?? [];
     const last = visits.at(-1);
     if (last && !last.exited) last.exited = provenance;
-    visits.push({ sceneId: toSceneId, entered: provenance });
+    visits.push({ sceneId: toSceneId, ...(last?.routeId && { routeId: last.routeId }), entered: provenance });
     world.visits.set(sessionId, visits);
     world.actions.delete(sessionId);
     session.sceneId = toSceneId;
