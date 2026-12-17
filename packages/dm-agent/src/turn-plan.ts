@@ -1425,6 +1425,7 @@ function inputCoverage(
     ? clarificationInputs[0].text : undefined;
   const coveredDispositions: Disposition[] = [];
   const uncovered: UncoveredSpan[] = [];
+  let coveredWords = 0;
   inputs.forEach(({ id, seat, text }, input) => {
     if (!isSelected(id)) return;
     const explicit = dispositions.filter((entry) => entry.input === input);
@@ -1457,6 +1458,7 @@ function inputCoverage(
         }
       }
     }
+    coveredWords += tokens.filter(({ 0: word, index }) => covered.subarray(index, index + word.length).every(Boolean)).length;
     coveredDispositions.push(...explicit.map(({ input: _input, ...entry }) => ({ seat, ...entry })));
     const hasCoverage = covered.includes(1);
     for (let start = 0; start < text.length;) {
@@ -1472,7 +1474,7 @@ function inputCoverage(
       start = end;
     }
   });
-  return { coveredDispositions, uncovered };
+  return { coveredDispositions, uncovered, coveredWords };
 }
 
 function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[],
@@ -1574,7 +1576,7 @@ export async function planTurn(
   const inputIds = new Set(params.inputs.map(({ id }) => id));
 
   const rejections: string[] = [];
-  let partial: { plan: TurnPlan; uncovered: UncoveredSpan[] } | undefined;
+  let partial: { plan: TurnPlan; uncovered: UncoveredSpan[]; coveredWords: number } | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     const reply = await withModelRole("brain", () =>
       model.generate(plannerInstructions, messages, planTools));
@@ -1643,7 +1645,7 @@ export async function planTurn(
         readings: parsed.data.clarification.options.map(({ label }) => label),
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
-      const { coveredDispositions, uncovered } = inputCoverage(params.inputs, parsed.data.intents, parsed.data.dispositions,
+      const { coveredDispositions, uncovered, coveredWords } = inputCoverage(params.inputs, parsed.data.intents, parsed.data.dispositions,
         parsed.data.clarification, parsed.data.consumedInputIds, params.clarification);
       const plan = turnPlanSchema.parse({
         runId: params.runId,
@@ -1659,7 +1661,7 @@ export async function planTurn(
         ...(clarification && { clarification }),
       });
       if (!uncovered.length || (plan.decision === "wait" && !params.mustAdvance && params.inputs.every(({ id }) => id !== undefined))) return plan;
-      partial = { plan, uncovered };
+      if (!partial || coveredWords > partial.coveredWords) partial = { plan, uncovered, coveredWords };
       problem = `Quedaron fragmentos de mensajes consumidos sin respuesta: ${uncovered.map(({ input, span }) =>
         `inputs[${input}] «${span}»`).join("; ")}. Cubrí cada uno con un intent o una disposición específica.`;
     }

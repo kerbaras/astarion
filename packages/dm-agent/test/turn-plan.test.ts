@@ -326,6 +326,32 @@ test("only after exhausting planner repair does an uncovered clause get a natura
   assert.ok(!narration.includes(inputs[0].text));
 });
 
+test("exhausted repairs keep the partial draft with the most covered input", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { seat: "ana", text: "Examino la puerta trabada." },
+    { seat: "bea", text: "Miro el farol." },
+    { seat: "bea", text: "¿Por qué vino Ana?" },
+  ];
+  const observations = inputs.slice(0, 2).map(({ seat, text }, i) => ({
+    id: `look${i}`, kind: "observe", actor: seat, span: text, featureId: i === 0 ? "door" : "lantern",
+  }));
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const intents = ++attempts === 2 ? observations : observations.slice(0, 1);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents,
+        declarations: intents.map(({ kind, actor, span }) => ({ kind, actor, span })),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 3);
+  assert.deepEqual(plan.intents.map(({ id }) => id), ["look0", "look1"]);
+  assert.deepEqual(plan.dispositions?.map(({ span, status }) => [span, status]), [[inputs[2].text, "held"]]);
+});
+
 test("a targetless search gets a result without disclosing hidden contents", (t) => {
   const { store, ctx } = setupStore(t);
   const inputs = [{ seat: "ana", text: "Busco un pasadizo oculto." }, { seat: "bea", text: "Me quedo acá." }];
