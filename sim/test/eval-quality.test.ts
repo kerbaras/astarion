@@ -15,13 +15,23 @@ test("quality eval plays the existing runtime through seat-authenticated loopbac
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const table = await playTable(fixtureModels(2), new EvalBudget(1), {
     path: join(dir, "game.sqlite"), seed: 43, turns: 1,
-    personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true,
+    personas: ["cautious", "social", "beginner"], timeoutMs: 10_000, http: true, topologyId: "compuerta_seca",
   });
   assert.deepEqual(table.issues, []);
   assert.equal(table.outcome, "turn_limit");
   assert.equal(table.transcript.filter(({ kind }) => kind === "player").length, 3);
   assert.ok(table.events.some(({ type }) => type === "scene_traveled"));
   assert.ok(qualityEvidence(table).hiddenInfo.some(({ id }) => id.startsWith("npc:")));
+  const { hiddenInfo } = qualityEvidence(table);
+  assert.deepEqual(hiddenInfo.find(({ id }) => id === "transition:crossroads/hito_del_sur/despejar_hito"), {
+    id: "transition:crossroads/hito_del_sur/despejar_hito",
+    sceneId: "crossroads", featureId: "hito_del_sur", transitionId: "despejar_hito",
+    fact: "Las marcas indican que el sendero baja hacia la Bóveda de Raíces.",
+  });
+  assert.deepEqual(hiddenInfo.find(({ id }) => id === "recall:boveda_de_raices/raices_negras"), {
+    id: "recall:boveda_de_raices/raices_negras", sceneId: "boveda_de_raices", recallId: "raices_negras",
+    fact: "Las raíces negras que abrazan el arco se tensan al compás del pulso del portal.",
+  });
 });
 
 test("the loopback quality eval sends the selected arm's public transcript to both DM roles", async (t) => {
@@ -89,4 +99,26 @@ test("quality summary separates judge noise from play variance and counts unsoli
   assert.deepEqual(summary.humanDm, { mean: 3, playSd: Math.SQRT2, judgeSd: 1 });
   assert.equal(summary.hints.mean, 0.25);
   assert.equal(summarizeQuality([[judgment(5)]]).humanDm.playSd, null);
+});
+
+test("contradictions need an earlier transcript line or already committed canon", () => {
+  const evidence = { openingScene: "test", hiddenInfo: [],
+    canon: [{ seq: 2, type: "rule_resolved", payload: {} }, { seq: 3, type: "rule_resolved", payload: {} }],
+    transcript: [
+      { ref: "L1", kind: "dm" as const, turn: 1, seq: 1, speaker: "DM", text: "La puerta está cerrada." },
+      { ref: "L2", kind: "dm" as const, turn: 1, seq: 2, speaker: "DM", text: "La puerta siempre estuvo abierta." },
+      { ref: "L3", kind: "dm" as const, turn: 2, seq: 3, speaker: "DM", text: "La puerta se abre." },
+    ],
+  } as Parameters<typeof validateQuality>[1];
+  const value = { ...judgment(3), coverage: [] };
+  for (const basis of [{ refs: ["L1"], canonSeqs: [] }, { refs: [], canonSeqs: [2] }]) {
+    assert.doesNotThrow(() => validateQuality({ ...value, contradictions: [{ dmRef: "L2", detail: "Door state", basis }] }, evidence));
+  }
+  for (const basis of [undefined, { refs: [], canonSeqs: [] }, { refs: ["L9"], canonSeqs: [] },
+    { refs: [], canonSeqs: [99] }, { refs: ["L2"], canonSeqs: [] }, { refs: ["L3"], canonSeqs: [] },
+    { refs: [], canonSeqs: [3] }]) {
+    assert.throws(() => validateQuality({
+      ...value, contradictions: [{ dmRef: "L2", detail: "Door state", basis: basis! }],
+    }, evidence), /Invalid contradiction basis/u);
+  }
 });
