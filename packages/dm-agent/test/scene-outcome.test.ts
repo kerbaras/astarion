@@ -748,6 +748,8 @@ test("stabilizing the seal opens a finale handoff and changes the Queen's answer
   assert.ok(readSeal.type === "roll_requested");
   store.record({ type: "answer_roll", rollId: readSeal.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "ana" });
   store.record(resumeRule(store.project(), readSeal.payload.rollId), ctx);
+  store.record({ type: "move_local", sceneId: topology.entrySceneId, actorId: "ana", action: "step",
+    targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } }, ctx);
   const { outcome: solved } = play(store, ctx, 2, [
     { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
       featureId: "sello_de_raices", transitionId: "invertir_sello" },
@@ -787,6 +789,8 @@ test("the resolved finale prefers the Queen's open pact when it fulfils the resc
   store.record(resumeRule(store.project(), readSeal.payload.rollId), ctx);
   const preferred = () => buildPlanContext(store.project(), store.read(), ctx.sessionId, []).scene?.resolutionRouteId;
   assert.equal(preferred(), undefined);
+  store.record({ type: "move_local", sceneId: topology.entrySceneId, actorId: "ana", action: "step",
+    targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } }, ctx);
   play(store, ctx, 1, [
     { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
       featureId: "sello_de_raices", transitionId: "invertir_sello" },
@@ -1322,6 +1326,10 @@ async function assertSharedSealInversion(t: TestContext, text: string) {
   assert.ok(requested.type === "roll_requested");
   store.record({ type: "answer_roll", rollId: requested.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "cai" });
   store.record(resumeRule(replay(store.read()), requested.payload.rollId), ctx);
+  for (const actorId of ["ana", "bea"]) {
+    store.record({ type: "move_local", sceneId: "camara_del_portal", actorId, action: "step",
+      targetZone: "cuerpo_a_cuerpo", cause: { sourceId: actorId } }, ctx);
+  }
   const events = store.read();
   const inputs = [{ seat: "ana", text }, { seat: "bea", text }];
   let calls = 0;
@@ -3784,12 +3792,63 @@ test("the table can ask about reading the failing rune without touching it, and 
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
   const finding = "La runa partida ya no sostiene el sello: por esa grieta empuja la brecha.";
   assert.ok(outcome.beats.some(({ requiredText }) => requiredText === finding));
+  const approach = "acercarse a la runa partida al pie del arco, junto al glifo exterior";
+  const inversion = "Invertir el pulso del sello para estabilizar el portal";
+  assert.ok(outcome.beats.some(({ ref, fact }) => ref === "r:rune:guidance" && fact.includes(approach)));
+  assert.ok(!renderSceneOutcome(outcome).includes(inversion));
   const seq = execution.results[0].eventSeqs.at(-1)!;
   const followUp = play(store, ctx, 3, [
     { id: "question", kind: "scene_question", actor: "bea", span: "¿Cuál de las runas cede?",
       findingRef: `${seq}:sello_de_raices:leer_runas` },
   ]);
   assert.ok(renderSceneOutcome(followUp.outcome).includes(finding));
+
+  const invert = { id: "invert", kind: "interact", actor: "bea", span: "Invierto el pulso del sello",
+    featureId: "sello_de_raices", transitionId: "invertir_sello" } satisfies TurnPlanIntent;
+  const distant = play(store, ctx, 4, [invert]);
+  assert.equal(distant.execution.results[0].rejection?.code, "out_of_range");
+  const closer = play(store, ctx, 5, [
+    { id: "approach", kind: "move_local", actor: "bea", span: "Me acerco a la runa partida", targetId: "sello_de_raices" },
+  ], outcome.guidanceKeys);
+  assert.ok(renderSceneOutcome(closer.outcome).includes(inversion));
+  assert.equal(play(store, ctx, 6, [invert]).execution.results[0].status, "applied");
+});
+
+test("combat seal guidance offers a zone step the movement executor accepts", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const dry = campaign.kit.topologies[0];
+  dry.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, dry);
+  const read = store.record({ type: "resolve_stakes_check", checkId: "leer_sello", playerId: "ana", manual: true }, { ...ctx, actor: "ana" });
+  assert.equal(read.type, "roll_requested");
+  store.record({ type: "answer_roll", rollId: read.payload.rollId, answer: { faces: [16] } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(store.project(), read.payload.rollId), ctx);
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 1 },
+    { id: "queen", isPlayer: false, agi: 1, monster: createMonster("E", { id: "queen", name: "Reina Druida" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "queen", initiative: 10 }],
+    resume: { actor: "ana", round: 1 } }, ctx);
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.combat?.actor, "ana");
+
+  const look = play(store, ctx, 1, [
+    { id: "look", kind: "observe", actor: "ana", span: "Miro la runa", featureId: "sello_de_raices" },
+  ]);
+  assert.equal(look.execution.results[0].status, "applied");
+  const guidance = look.outcome.beats.find(({ ref }) => ref === "r:look:guidance")?.fact;
+  assert.match(guidance ?? "", /moverse un tramo por turno hasta la zona de cuerpo a cuerpo/iu);
+  assert.doesNotMatch(guidance ?? "", /acercarse a la runa partida/iu);
+
+  const blocked = play(store, ctx, 2, [
+    { id: "feature", kind: "move_local", actor: "ana", span: "Me acerco a la runa", targetId: "sello_de_raices" },
+  ]);
+  assert.equal(blocked.execution.results[0].rejection?.code, "invalid_target");
+  const step = play(store, ctx, 3, [
+    { id: "step", kind: "move_local", actor: "ana", span: "Doy un paso a la zona de cuerpo a cuerpo", zone: "cuerpo_a_cuerpo" },
+  ]);
+  assert.equal(step.execution.results[0].status, "applied");
+  assert.ok(store.read().some((event) => event.type === "local_moved" && event.payload.action === "step"
+    && event.payload.actorId === "ana" && event.payload.targetZone === "cuerpo_a_cuerpo"));
 });
 
 test("a check eligibility question is answered for the scene the party leaves that turn", (t) => {
@@ -4002,6 +4061,7 @@ test("scene_question disambiguates head nouns and gives only visible maneuvers, 
   assert.match(gateText, /Reja de la Bóveda está cerrada/u);
   assert.doesNotMatch(gateText, /Baldosa del Umbral/u);
   assert.match(gateText, /para avanzar hace falta: Forzar la reja/u);
+  assert.match(gateText, /primero hay que acercarse al umbral de piedra/u);
   assert.doesNotMatch(gateText, /cerrojo|baldosa/iu);
 
   const trailQuestion = play(vault.store, vault.ctx, 2, [

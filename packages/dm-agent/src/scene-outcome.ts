@@ -1,4 +1,4 @@
-import { effectiveNpcWant, escortedNpcs, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { effectiveNpcWant, escortedNpcs, hasFeatureReach, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { SKILL_LABELS } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
@@ -11,7 +11,7 @@ import type { NarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
+import { projectCharacterSheets, routeNeed, spotlightSeats, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 
 type Npc = { id: string; name: string; archetype: string; voice: string };
@@ -345,6 +345,14 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const { action, args } = event.payload;
         fact = describeAct(outcome, nameOf, Boolean(event.payload.inspiration),
           action === "improvise" && typeof args.targetId === "string" ? args.targetId : undefined);
+        if (action === "improvise" && typeof args.reachFeatureId === "string" && typeof args.targetId === "string"
+          && (outcome as unknown as ActedOutcome).check?.success) {
+          const feature = sceneDef(state.sessions.get(sessionId)?.sceneId ?? "")?.features.find(({ id }) => id === args.reachFeatureId);
+          if (feature) {
+            const reach = `${nameOf(args.targetId)} ya puede alcanzar ${feature.name} con esa ayuda`;
+            return beat(`${sentence(fact)} ${sentence(reach)}`, { requiredText: reach });
+          }
+        }
         const finding = publicFinding(recallFinding(state, event), knowledge ??= tableKnowledge(state, sessionId));
         if (finding) return beat(fact, {
           finding, numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])],
@@ -548,6 +556,15 @@ function resolutionInvitation(state: Projection, sessionId: string, knowledge: R
   return { question: `¿Siguen hacia ${destination} o quieren hacer algo antes?`, choices: [], destination };
 }
 
+function requiredFeatureApproach(state: Projection, sessionId: string, feature: {
+  id: string; name: string; zone?: Parameters<typeof hasFeatureReach>[4]; approach?: string;
+}) {
+  const { zone } = feature;
+  if (zone === undefined || spotlightSeats(state, sessionId).some((id) => hasFeatureReach(state, sessionId, id, feature.id, zone))) return;
+  if (state.sessions.get(sessionId)?.combat) return `moverse un tramo por turno hasta la zona de ${zone.replaceAll("_", " ")}`;
+  return feature.approach ?? `acercarse a ${feature.name}`;
+}
+
 function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySet<string>, hints: boolean,
   knowledge: ReturnType<typeof tableKnowledge>): SceneOutcome["invitation"] {
   const scene = projectScene(state, sessionId);
@@ -560,9 +577,10 @@ function invitationFor(state: Projection, sessionId: string, blocked: ReadonlySe
     && (!feature.passageTo || !destinations.has(feature.passageTo)));
   const choices = hints ? [
     ...[...destinations].filter((to) => !blocked.has(to)).map((to) => `Ir hacia ${sceneName(to)}`),
-    ...currentFeatures.flatMap(({ id, state: current, transitions }) =>
-      (transitions ?? []).filter(({ from }) => from === current).map((transition) =>
-        checks.find((check) => isCheckSuccessTransition(check, id, transition.id))?.reason ?? transition.action)),
+    ...currentFeatures.flatMap((feature) =>
+      [...new Set((feature.transitions ?? []).filter(({ from }) => from === feature.state).map((transition) =>
+        checks.find((check) => isCheckSuccessTransition(check, feature.id, transition.id))?.reason
+          ?? requiredFeatureApproach(state, sessionId, feature) ?? transition.action))]),
     ...[...scene.npcs.values()].filter(({ disposition }) => disposition !== DEFEATED)
       .map(({ id }) => `Hablar con ${knowledge.npcLabel(id)}`),
   ].filter((choice) => !knowledge.hiddenTerms.some((term) => mentionsTableTerm(choice, term))) : [];
@@ -764,7 +782,7 @@ function contentWords(value: string): string[] {
 
 function matchSceneFeature(
   scene: {
-    features: ReadonlyMap<string, { id: string; name: string; state: string; transitions?: readonly { id: string; from: string; to: string; action: string }[] }>;
+    features: ReadonlyMap<string, { id: string; name: string; state: string; approach?: string; transitions?: readonly { id: string; from: string; to: string; action: string }[] }>;
   } | undefined,
   asked: ReadonlySet<string>,
 ) {
@@ -812,15 +830,21 @@ function sceneQuestionAnswer(state: Projection, sessionId: string, question: str
   const checks = scene.definition.checks ?? [];
   const next = outgoing.flatMap((edge) => {
     const check = checks.find((entry) => isCheckSuccessTransition(entry, matched.id, edge.id));
-    if (check && scene === currentScene && !presentHeroes(state, sessionId).some((actor) =>
-      !stakesCheckBlocker(state, { sessionId, actor }, actor, check.id))) return [];
-    const action = check?.reason ?? edge.action;
-    return knowledge.hiddenTerms.some((term) => mentionsTableTerm(action, term)) ? [] : [action];
+    const action = check && scene === currentScene
+      ? featureCheckGuidance(state, sessionId, check, matched.approach)
+      : check?.reason ?? edge.action;
+    return !action || knowledge.hiddenTerms.some((term) => mentionsTableTerm(action, term)) ? [] : [action];
   });
   if (!next.length) return `${matched.name} está ${stateLabel}`;
   return next.length === 1
     ? `${matched.name} está ${stateLabel}; para avanzar hace falta: ${next[0]}`
     : `${matched.name} está ${stateLabel}; para avanzar se puede: ${next.slice(0, -1).join(", ")} o ${next.at(-1)}`;
+}
+
+function featureCheckGuidance(state: Projection, sessionId: string, check: { id: string; reason: string }, approach?: string) {
+  const blockers = presentHeroes(state, sessionId).map((actor) => stakesCheckBlocker(state, { sessionId, actor }, actor, check.id));
+  if (blockers.includes(undefined)) return check.reason;
+  if (blockers.includes("Feature is out of range")) return `${check.reason} (primero hay que ${approach ?? "acercarse"})`;
 }
 
 function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanIntent, code: IntentRejection["code"]) {
@@ -844,9 +868,8 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
     from === feature.state && reachable.has(to));
   const next = options.flatMap((edge) => {
     const check = checks.find((entry) => isCheckSuccessTransition(entry, feature.id, edge.id));
-    if (check && !presentHeroes(state, sessionId).some((actor) =>
-      !stakesCheckBlocker(state, { sessionId, actor }, actor, check.id))) return [];
-    return [check?.reason ?? edge.action];
+    const action = check ? featureCheckGuidance(state, sessionId, check, feature.approach) : edge.action;
+    return action ? [action] : [];
   });
   return next.length
     ? feature.state === requested.from && code !== "gate_closed"
@@ -893,8 +916,9 @@ export function buildSceneOutcome(params: {
     .filter(({ passageTo }) => passageTo && destinations?.has(passageTo)).map(({ id }) => id));
   const mootChecks = new Set((state.sceneWorld?.scenes.get(scene?.id ?? "")?.definition.checks ?? [])
     .filter(({ target }) => target.type === "feature" && mootFeatures.has(target.featureId)).map(({ reason }) => reason));
-  const guidanceKey = (feature: { id: string; state: string }, transitionId: string) =>
-    `guidance:${JSON.stringify([sceneVisit, feature.id, feature.state, transitionId])}`;
+  const guidanceKey = (feature: { id: string; state: string }, transitionId: string | null) =>
+    `guidance:${JSON.stringify([sceneVisit, feature.id, feature.state,
+      transitionId === null && state.sessions.get(sessionId)?.combat ? "combat-approach" : transitionId])}`;
   const deliveredKeys = new Set(delivered);
   const defeated = isPartyDefeated(state);
   const ending = defeated || scene?.terminal;
@@ -957,9 +981,13 @@ export function buildSceneOutcome(params: {
         && visitEvent.payload.routeId
         ? state.sceneWorld?.topology.routes.find(({ id }) => id === visitEvent.payload.routeId)?.from
         : undefined;
-      if (asksForHelp(question)) {
+      if (!result.summary && asksForHelp(question)) {
         const fact = combatHelp(state, sessionId);
         if (fact) beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
+        continue;
+      }
+      if (result.summary) {
+        beats.push({ ref, ...eventBeat(result.summary, { confirmedResult: sentence(result.summary) }) });
         continue;
       }
       const check = intent.checkId && checkScene
@@ -1100,23 +1128,29 @@ export function buildSceneOutcome(params: {
       && state.sceneWorld?.scenes.get(scene?.id ?? "")?.definition.checks?.some(({ id, observation: inspect }) => inspect && id === observation.checkId);
     const guidedFeature = observed && observation?.target.type === "feature" ? observation.target.featureId
       : result.kind === "observe" ? intent?.featureId
-      : result.kind === "move_local" && result.eventSeqs.length === 0 ? intent?.targetId
+      : result.kind === "move_local" ? intent?.targetId
       : undefined;
     if (guidedFeature && scene && sameScene && !mootFeatures.has(guidedFeature)) {
       const candidate = scene.features.get(guidedFeature);
-      const feature = candidate && !hiddenFeature(candidate) ? candidate : undefined;
+      const position = scene.positions.get(result.actor) ?? projectCharacterSheets(state).get(result.actor)?.zone;
+      const feature = candidate && !hiddenFeature(candidate)
+        && (result.kind !== "move_local" || candidate.zone === undefined || position === candidate.zone) ? candidate : undefined;
       const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
-      const actions = feature?.transitions?.filter(({ from }) => from === feature.state).flatMap((transition) => {
+      const approach = feature && requiredFeatureApproach(state, sessionId, feature);
+      const actions = feature?.transitions?.filter(({ from }) => from === feature.state).flatMap<{ id: string | null; action: string }>((transition) => {
         const check = checks.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
-        return check ? observed ? [{ ...transition, action: check.reason }] : [] : [transition];
+        return check ? observed ? [{ id: transition.id, action: check.reason }] : []
+          : approach ? [{ id: null, action: approach }] : [transition];
       }).filter(({ action }) => !knowledge.hiddenTerms.some((term) => mentionsTableTerm(action, term))) ?? [];
-      const fresh = feature ? actions.filter(({ id }) => {
+      const fresh = feature ? [...new Map(actions.map(({ id, action }) => [id, { id, action }])).values()].filter(({ id }) => {
         const key = guidanceKey(feature, id);
         return !deliveredKeys.has(key) && !guidance.has(key);
       }) : [];
       if (feature && fresh.length) {
         for (const { id, action } of fresh) guidance.set(guidanceKey(feature, id), action);
-        const fact = sentence(`Ahora pueden: ${listed(fresh.map(({ action }) => action))}`);
+        const fact = sentence(fresh.every(({ id }) => id === null)
+          ? `Para seguir, primero hay que ${fresh[0].action}`
+          : `Ahora pueden: ${listed(fresh.map(({ action }) => action))}`);
         beats.push({ ref: `${ref}:guidance`, ...eventBeat(fact, { confirmedResult: fact }) });
       }
     }
@@ -1179,8 +1213,10 @@ export function buildSceneOutcome(params: {
   const sceneChecks = scene ? state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [] : [];
   const featureChoices = !departure && baseInvitation ? [...scene?.features.values() ?? []].flatMap((feature) =>
     (feature.transitions ?? []).filter(({ from }) => from === feature.state).flatMap((transition) => {
-      const label = sceneChecks.find((check) => isCheckSuccessTransition(check, feature.id, transition.id))?.reason ?? transition.action;
-      return baseInvitation.choices.includes(label) ? [{ choice: label, key: guidanceKey(feature, transition.id) }] : [];
+      const check = sceneChecks.find((check) => isCheckSuccessTransition(check, feature.id, transition.id));
+      const approach = !check && requiredFeatureApproach(state, sessionId, feature);
+      const label = check?.reason ?? (approach || transition.action);
+      return baseInvitation.choices.includes(label) ? [{ choice: label, key: guidanceKey(feature, approach ? null : transition.id) }] : [];
     })) : [];
   const heardChoices = new Set([...guidance.values(), ...featureChoices.filter(({ key }) => deliveredKeys.has(key)).map(({ choice }) => choice)]);
   const choices = baseInvitation?.choices.filter((choice) => !heardChoices.has(choice));

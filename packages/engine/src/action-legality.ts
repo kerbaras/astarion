@@ -9,11 +9,14 @@ import { builtinPresets } from "./rulesets/d20/presets.js";
 import { characterSheetSchema, combatantSchema, improvisationSchema, initiativeEntryInputSchema, statIdSchema } from "./rulesets/d20/schemas.js";
 import type { Combatant, MonsterSheet } from "./rulesets/d20/schemas.js";
 import type { ZoneId } from "./rulesets/d20/constants.js";
-import { DEFEATED_DISPOSITION, npcInScene } from "./scenes.js";
+import { DEFEATED_DISPOSITION, npcInScene, projectScene } from "./scenes.js";
+
+export class ReachAssistIncapacitatedTargetError extends Error {}
 
 export type ActionState = {
   monsters: Map<string, MonsterSheet>;
   positions: Map<string, ZoneId>;
+  reachAssists: Map<string, { helperId: string; featureId: string }>;
   engagements: Map<string, string>;
   deferredEngagementTarget?: string;
   actions: Map<string, { used: number; helped: boolean }>;
@@ -27,7 +30,7 @@ export function localActions(state: Projection, sessionId: string): ActionState 
   const world = state.sceneWorld!;
   let actions = world.actions.get(sessionId);
   if (!actions) {
-    actions = { monsters: new Map(), positions: new Map(), engagements: new Map(),
+    actions = { monsters: new Map(), positions: new Map(), reachAssists: new Map(), engagements: new Map(),
       actions: new Map(), deferredStuns: new Set(), round: 1, moved: false, started: false };
     world.actions.set(sessionId, actions);
   }
@@ -36,7 +39,7 @@ export function localActions(state: Projection, sessionId: string): ActionState 
 
 const actorArgs = { actorId: idSchema, targetId: idSchema.optional(), stat: statIdSchema.optional() };
 const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema });
-const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema });
+const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional() });
 const stuntArgs = z.strictObject({
   ...actorArgs,
   source: z.strictObject({ kind: z.enum(["skill", "item", "weapon", "monster"]), id: idSchema }),
@@ -46,7 +49,8 @@ export type SourcedActArgs = z.input<typeof actArgs>;
 export type SourcedStuntArgs = z.input<typeof stuntArgs>;
 const legacyActions = new Set(["attack", "use_skill", "use_item", "medicina_revive", "register_preset", "move", "apply_condition", "clear_condition"]);
 const rosterArgs = z.object({ combatants: z.array(initiativeEntryInputSchema) });
-const acted = z.object({ kind: z.literal("acted"), actor: combatantSchema, target: combatantSchema });
+const acted = z.object({ kind: z.literal("acted"), actor: combatantSchema, target: combatantSchema,
+  check: z.object({ success: z.boolean() }).nullish() });
 
 export function isSourcedAction(rule: RuleRequest): boolean {
   return rule.action === "stunt" || (rule.action === "act" && Object.hasOwn(rule.args, "actorId"));
@@ -191,6 +195,18 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
       target = activeTarget(state, sessionId, targetId);
     }
   }
+  if (improvised && input.reachFeatureId) {
+    const feature = projectScene(state, sessionId)?.features.get(input.reachFeatureId);
+    if (combat || actor.actorKind !== "character" || target?.actorKind !== "character" || actorId === targetId
+      || input.improvisation.target !== "ally" || roll?.kind !== "check" || input.improvisation.effects.length
+      || feature?.zone === undefined) {
+      throw new Error("A reach assist needs a checked exploration action, a standing ally and a feature with a position");
+    }
+    if (isActorIncapacitated(target) || target.sheet.hp <= 0) {
+      throw new ReachAssistIncapacitatedTargetError(`${target.sheet.name} no está en condiciones de aprovechar la ayuda`);
+    }
+    if (actor.sheet.zone !== target.sheet.zone) throw new Error("A reach assist needs both heroes in the same zone");
+  }
   if (rule.inspiration && (roll?.kind !== "attack" || actor.actorKind !== "character")) {
     throw new Error("Inspiración only grants Ventaja on a hero's attack");
   }
@@ -279,6 +295,7 @@ export function applyLocalMove(state: Projection, event: Extract<SceneEvent, { t
     ...(target && { engageTargetId: target.sheet.id, engageTargetZone: target.sheet.zone }),
   });
   if (outcome.action === "step") {
+    clearReachAssists(local, payload.actorId);
     local.positions.set(payload.actorId, outcome.actor.sheet.zone);
     clearEngagements(local, payload.actorId);
     if (outcome.engageTargetId) local.engagements.set(payload.actorId, outcome.engageTargetId);
@@ -286,11 +303,37 @@ export function applyLocalMove(state: Projection, event: Extract<SceneEvent, { t
   if (combat) local.moved = true;
 }
 
+function clearReachAssists(local: ActionState, actorId: string) {
+  local.reachAssists.delete(actorId);
+  for (const [beneficiary, { helperId }] of local.reachAssists) {
+    if (helperId === actorId) local.reachAssists.delete(beneficiary);
+  }
+}
+
+export function hasFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId) {
+  const actor = combatant(state, sessionId, actorId);
+  const local = localActions(state, sessionId);
+  if (actor.sheet.zone === featureZone) return true;
+  const assist = local.reachAssists.get(actorId);
+  const helper = assist?.featureId === featureId && combatant(state, sessionId, assist.helperId);
+  return Boolean(helper && helper.actorKind === "character" && helper.sheet.hp > 0 && !isActorIncapacitated(helper));
+}
+
+export function requireFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId) {
+  if (!hasFeatureReach(state, sessionId, actorId, featureId, featureZone)) throw new Error("Feature is out of range");
+}
+
+export function consumeFeatureReach(state: Projection, sessionId: string, actorId: string, featureId: string) {
+  const assists = state.sceneWorld?.actions.get(sessionId)?.reachAssists;
+  if (assists?.get(actorId)?.featureId === featureId) assists.delete(actorId);
+}
+
 export function authorizeFeatureStunt(
-  state: Projection, sessionId: string, actorId: string, featureZone: ZoneId = "cuerpo_a_cuerpo",
+  state: Projection, sessionId: string, actorId: string, featureId: string, featureZone: ZoneId = "cuerpo_a_cuerpo",
 ) {
-  const actor = ready(state, sessionId, actorId, "action");
-  if (actor.sheet.zone !== featureZone) throw new Error("Feature is out of range");
+  ready(state, sessionId, actorId, "action");
+  requireFeatureReach(state, sessionId, actorId, featureId, featureZone);
+  consumeFeatureReach(state, sessionId, actorId, featureId);
   if (state.sessions.get(sessionId)?.combat) spendAction(localActions(state, sessionId), actorId);
 }
 
@@ -300,9 +343,12 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
     case "rule_resolved": {
       const rule = event.payload;
       if (isSourcedAction(rule) || rule.action === "improvise") {
-        const { actor, target } = acted.parse(rule.outcome);
+        const { actor, target, check } = acted.parse(rule.outcome);
         saveCombatant(state, sessionId, actor);
         saveCombatant(state, sessionId, target);
+        if (rule.action === "improvise" && typeof rule.args.reachFeatureId === "string" && check?.success) {
+          localActions(state, sessionId).reachAssists.set(target.sheet.id, { helperId: actor.sheet.id, featureId: rule.args.reachFeatureId });
+        }
         if (state.sessions.get(sessionId)?.combat) spendAction(localActions(state, sessionId), actor.sheet.id);
       } else if (rule.action === "roll_initiative") {
         const result = rosterArgs.safeParse(rule.args);
@@ -336,7 +382,10 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
       delete local.deferredEngagementTarget;
       const round = state.sessions.get(sessionId)!.combat!.round;
       if (event.type === "combat_started" || local.round !== round) local.actions.clear();
-      if (event.type === "combat_started") local.deferredStuns.clear();
+      if (event.type === "combat_started") {
+        local.deferredStuns.clear();
+        local.reachAssists.clear();
+      }
       local.round = round;
       local.moved = false;
       local.started = false;

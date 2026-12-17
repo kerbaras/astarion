@@ -251,6 +251,7 @@ export function projectScene(state: Projection, sessionId: string) {
     })),
     reachableExits: reachableExits(world, visits, scene.definition.id),
     positions: new Map(world.actions.get(sessionId)?.positions),
+    reachAssists: new Map(world.actions.get(sessionId)?.reachAssists),
   };
 }
 
@@ -456,6 +457,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
     case "scene_exited":
       last!.exited = provenance;
       session.sceneId = null;
+      world.actions.get(sessionId)?.reachAssists.clear();
       if (director) delete director.invitation;
       break;
     case "feature_transitioned": {
@@ -466,7 +468,7 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       if (feature.state !== transition.from) {
         throw new Error(`Cannot apply transition ${transitionId} from Feature state ${feature.state}`);
       }
-      if (actorId !== undefined) authorizeFeatureStunt(state, sessionId, actorId, feature.zone);
+      if (actorId !== undefined) authorizeFeatureStunt(state, sessionId, actorId, featureId, feature.zone);
       if (feature.state !== transition.to) scene.progressSeq = seq;
       feature.state = transition.to;
       feature.changedBy = provenance;

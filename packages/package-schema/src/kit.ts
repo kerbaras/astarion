@@ -9,6 +9,7 @@ const featureSchema = z.strictObject({
   ...named, initialState: idSchema, states: ids.min(1),
   passageTo: idSchema.optional(),
   zone: z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]).optional(),
+  approach: text.optional(),
   transitions: z.array(z.strictObject({
     ...identified, from: idSchema, to: idSchema, action: text, observation: z.literal(true).optional(), finding: text.optional(),
   })).optional(),
@@ -27,6 +28,7 @@ const checkEdges = z.array(checkEdge).min(1);
 const stakesCheck = z.strictObject({
   ...identified,
   target: z.discriminatedUnion("type", [featureTarget, clueTarget, npcTarget, clockTarget]),
+  requiresReach: z.literal(true).optional(),
   stat: z.enum(D20_STATS), skill: z.enum(D20_SKILLS).optional(), dc: z.int().min(1).max(40), reason: text,
   help: text.optional(),
   observation: z.literal(true).optional(),

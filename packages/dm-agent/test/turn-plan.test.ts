@@ -776,6 +776,31 @@ test("two helpers both participate in one authored check and both appear in the 
   assert.match(lines[0].text, /2d20.*ayuda de Bea y Cora/);
 });
 
+test("the planner can retain an authored check after an approach declared in the same turn", async (t) => {
+  const kit = sluiceKit();
+  const yard = kit.kit.topologies[0].scenes[0];
+  yard.features[0].zone = "cuerpo_a_cuerpo";
+  yard.checks![0].requiresReach = true;
+  const { store, ctx } = setupStore(t, 12, kit);
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  const inputs = [{ seat: "ana", text: "Me acerco a la puerta y la fuerzo." }];
+  const check = buildPlanContext(state, events, ctx.sessionId, inputs).scene?.checks[0];
+  assert.deepEqual(check?.unavailableFor, []);
+  assert.deepEqual(check?.outOfReachFor, ["ana", "bea"]);
+  const intents: TurnPlanIntent[] = [
+    { id: "move", actor: "ana", kind: "move_local", targetId: "door", span: "Me acerco a la puerta" },
+    { id: "force", actor: "ana", kind: "check", checkId: "force_door", dependsOn: ["move"], span: "la fuerzo" },
+  ];
+  const plan = await planTurn({
+    async generate() {
+      return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state, events, inputs });
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "awaiting_roll"]);
+});
+
 test("executor enforces movement + primary action budget, read-only queries, and typed rejections", (t) => {
   const { store, ctx } = setupStore(t);
   const beforeSeq = store.read().at(-1)!.seq;
@@ -2481,6 +2506,81 @@ test("an out-of-order feature transition names its authored prerequisite", (t) =
     const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
     assert.match(outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /forzar la puerta/i);
   }
+});
+
+test("a feature refusal names the way into reach, and approaching it commits the movement", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.zone = "cuerpo_a_cuerpo";
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  const attempt = () => play("ana", { kind: "interact", featureId: "lantern", transitionId: "light" }, "Enciendo el farol");
+  const blocked = attempt();
+  assert.equal(blocked.results[0].rejection?.code, "out_of_range");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution: blocked, delivered: [] });
+  assert.match(outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /Farol del patio.*distancia.*acercarse/i);
+  assert.equal(play("ana", { kind: "move_local", targetId: "lantern" }, "Me acerco al farol").results[0].status, "applied");
+  assert.equal(projectScene(state(), ctx.sessionId)?.positions.get("ana"), "cuerpo_a_cuerpo");
+  assert.equal(attempt().results[0].status, "applied");
+});
+
+test("a successful boost grants only the beneficiary reach to the specified feature", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.zone = "cuerpo_a_cuerpo";
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  const light = { kind: "interact", featureId: "lantern", transitionId: "light" } as const;
+  const attempt = (actor: string) => play(actor, light, "Enciendo el farol").results[0];
+  const span = "Alzo a Bea para que alcance el farol";
+  const boost = (face: number) => {
+    const plan = {
+      runId: ctx.sessionId, turn: store.read().at(-1)!.seq, sequence: store.read().at(-1)!.seq,
+      inputs: [{ seat: "ana", text: span }],
+      intents: [{
+        id: "lift", kind: "improvise", actor: "ana", span, targetId: "bea", reachFeatureId: "lantern",
+        improvisation: { id: "lift", name: "Alzar a Bea", target: "ally", roll: "check", stat: "FUE", difficulty: "media" },
+      }],
+    } as const;
+    const draft: TurnPlan = { ...plan, inputs: [...plan.inputs], intents: [...plan.intents] };
+    const first = executeTurnPlan(draft, store, ctx, { manualRolls: true });
+    assert.equal(first.pendingRoll?.playerId, "ana");
+    return executeTurnPlan(draft, store, ctx, { manualRolls: true, existingResults: first.results,
+      resumedRoll: { rollId: first.pendingRoll!.rollId, answer: { faces: [face] } } });
+  };
+  boost(2);
+  assert.equal(attempt("bea").rejection?.code, "out_of_range");
+  boost(18);
+  assert.equal(attempt("ana").rejection?.code, "out_of_range");
+  assert.equal(play("bea", { kind: "interact", featureId: "door", transitionId: "force" }, "Fuerzo la puerta").results[0].rejection?.code,
+    "gate_closed");
+  assert.equal(projectScene(state(), ctx.sessionId)?.positions.get("bea"), undefined, "a boost is not a move");
+  assert.equal(attempt("bea").status, "applied");
+});
+
+test("a structured reach answer takes precedence over general help", (t) => {
+  const kit = sluiceKit();
+  const lantern = kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!;
+  lantern.zone = "cuerpo_a_cuerpo";
+  lantern.approach = "cruzar el patio hasta el farol";
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  const execution = play("ana", { kind: "scene_question", reachQuestion: true, targetId: "lantern" },
+    "¿Qué puedo hacer para acercarme al farol?");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(outcome.beats.find(({ ref }) => ref === "r:i1")?.confirmedResult ?? "", /cruzar el patio hasta el farol/);
+});
+
+test("a boost refused because the ally is down does not imply a spent action", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.zone = "cuerpo_a_cuerpo";
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: { ...makeSheet("bea", "Bea"), hp: 0, caido: true } }, ctx);
+  const execution = play("ana", {
+    kind: "improvise", targetId: "bea", reachFeatureId: "lantern",
+    improvisation: { id: "lift", name: "Alzar a Bea", target: "ally", roll: "check", stat: "FUE", difficulty: "media" },
+  }, "Alzo a Bea para que alcance el farol");
+  assert.equal(execution.results[0].rejection?.code, "invalid_target");
+  assert.equal(execution.results[0].spentAction, false);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const refusal = outcome.beats.find(({ kind }) => kind === "rejected");
+  assert.match(refusal?.requiredText ?? "", /Bea no está en condiciones/);
+  assert.equal(refusal?.occupiedActors, undefined);
 });
 
 test("an NPC's repeated known answer confirms the canonical fact directly without re-quoting the speech", (t) => {

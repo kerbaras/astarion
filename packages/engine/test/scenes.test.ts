@@ -1251,6 +1251,34 @@ test("canon-demo v2 kit Bóveda Feature puzzle resolves stakes checks with Ayuda
   assert.equal(scene().features.get("baldosa_umbral")?.state, "oculta");
   assert.equal(scene().features.get("reja_boveda")?.state, "cerrada");
 
+  assert.throws(() => record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "ana", manual: true }),
+    /Feature is out of range/);
+  assert.equal(log.project().rolls.size, 0);
+  record({ type: "move_local", sceneId: "boveda_de_raices", actorId: "ana", action: "step",
+    targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } });
+
+  const gateHelp = { type: "declare_check_help", checkId: "forzar_reja_boveda", playerId: "ana",
+    participation: "Hago palanca en el otro barrote al mismo tiempo" };
+  const gateCheck = { type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "ana", manual: true };
+  const moveHelper = (targetZone: CharacterSheet["zone"]) => record({
+    type: "move_local", sceneId: "boveda_de_raices", actorId: "bea", action: "step", targetZone, cause: { sourceId: "bea" },
+  }, "bea");
+  assert.throws(() => record(gateHelp, "bea"), /Feature is out of range/);
+  moveHelper("cuerpo_a_cuerpo");
+  const firstHelp = record(gateHelp, "bea");
+  moveHelper("cerca");
+  const unaided = record({ ...gateCheck, helpSeq: firstHelp.seq });
+  assert.equal(unaided.type, "roll_requested");
+  assert.equal(unaided.payload.request.count, 1);
+  assert.equal(unaided.payload.pending.args.helpSeq, undefined);
+  record({ type: "cancel_roll", rollId: unaided.payload.rollId });
+  moveHelper("cuerpo_a_cuerpo");
+  const renewedHelp = record(gateHelp, "bea");
+  const aided = record({ ...gateCheck, helpSeq: renewedHelp.seq });
+  assert.equal(aided.type, "roll_requested");
+  assert.equal(aided.payload.request.count, 2);
+  record({ type: "cancel_roll", rollId: aided.payload.rollId });
+
   // A natural 1 forcing the gate ticks the alarm twice (2/4), disallows the same hero's unchanged retry, and still leaves room for tile checks.
   const miss = answer(record({ type: "resolve_stakes_check", checkId: "forzar_reja_boveda", playerId: "ana", manual: true }), [1]);
   assert.equal(miss.type, "rule_resolved");

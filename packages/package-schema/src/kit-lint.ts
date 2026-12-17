@@ -210,6 +210,10 @@ export function lintAdventureKit(kit: Kit): string[] {
       }
       for (const check of index(scene.checks ?? [], `check in scene ${scene.id}`).values()) {
         const label = `Check ${check.id} in scene ${scene.id}`;
+        if (check.requiresReach && (check.target.type !== "feature"
+          || features.get(scene.id)!.get(check.target.featureId)?.zone === undefined)) {
+          issues.push(`${label} requires reach but does not target a positioned Feature`);
+        }
         const edges = [...check.success, ...check.failure, ...check.natural20, ...check.natural1];
         for (const edge of [undefined, ...edges]) {
           const ref = edge ?? check.target;
