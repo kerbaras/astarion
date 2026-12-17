@@ -939,17 +939,21 @@ test("NPC dialogue commits a known answer and its recipient-scoped discovery", (
   }]), /authored dialogue/);
 });
 
-test("NPC dialogue commits an authored boundary refusal without a discovery", (t) => {
+test("NPC dialogue commits a public boundary refusal without a discovery", (t) => {
   const log = dialogueLog();
   t.after(() => log.close());
-  const event = speak(log, refusal, "No open breach", []);
+  const event = speak(log, refusal, "En eso no puedo ceder.", []);
   t.diagnostic(JSON.stringify(event.payload));
+  const historical = [...log.read().slice(0, -1), { ...event, payload: { ...event.payload, gist: "No open breach" } }];
+  assert.equal(replay(historical).sceneWorld?.npcs.get("guard")?.utterances.at(-1)?.gist, "No open breach");
 });
 
-test("NPC dialogue voices an authored agenda and proposes an offer without sealing it", (t) => {
+test("NPC dialogue keeps the agenda private and proposes an offer without sealing it", (t) => {
   const log = dialogueLog();
   t.after(() => log.close());
-  speak(log, { ...dialogue, response: { kind: "agenda" } }, "Keep the sluice safe", []);
+  const event = speak(log, { ...dialogue, response: { kind: "agenda" } }, "Prefiero guardarme eso.", []);
+  const historical = [...log.read().slice(0, -1), { ...event, payload: { ...event.payload, gist: "Keep the sluice safe" } }];
+  assert.equal(replay(historical).sceneWorld?.npcs.get("guard")?.utterances.at(-1)?.gist, "Keep the sluice safe");
   speak(log, { ...dialogue, response: { kind: "offer", offerId: "proof" } }, "Prove the sluice is safe", []);
   assert.throws(() => log.record({ ...dialogue, response: { kind: "offer", offerId: "unknown" } }, context), /no offer/);
   speak(log, { ...dialogue, response: { kind: "deal", offerId: "proof" } }, "Prove the sluice is safe", []);

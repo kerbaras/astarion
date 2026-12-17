@@ -1235,7 +1235,8 @@ function adjudicateIntent(
         }
         const recipients = [...new Set([intent.actor, ...sheets.keys()])];
         const response = npcReply(state, sessionId, npc.id, intent, heard);
-        const knownLine = response.kind === "known"
+        const currentLine = response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
+          || (response.kind === "refusal" && response.reason === "boundary")
           ? resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist
           : undefined;
         const earlier = response.kind === "acknowledge" || response.kind === "escort" || response.kind === "part" || response.kind === "farewell"
@@ -1243,8 +1244,7 @@ function adjudicateIntent(
           ? undefined
           : [...npc.utterances].reverse().find((entry) => entry.response && heard(entry.seq)
               && responseKey(entry.response) === responseKey(response)
-              && (knownLine === undefined || entry.gist === knownLine)
-              && (response.kind !== "agenda" || entry.gist === npc.want)
+              && (currentLine === undefined || entry.gist === currentLine)
               && recipients.every((id) => entry.recipients.includes(id)));
         if (earlier) {
           return {
@@ -1948,7 +1948,7 @@ export async function narrateTurnOutcome(
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
-    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText));
+    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms);
   return { ...narration, text: [...queryParts.map(knowledge.visibleText), narration.text, followUp && knowledge.visibleText(followUp)]
     .filter(Boolean).join("\n\n"),
     ...(privatePayoffs.length && { privatePayoffs }) };

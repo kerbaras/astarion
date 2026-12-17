@@ -89,7 +89,7 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
   assert.match(narration.at(-1)!, /Sellaron el trato con .+\.\s+Objetivo cumplido: /);
   assert.equal(narration.join(" ").match(/Objetivo cumplido:/gu)?.length, 1, "the crossing and finale share one verdict");
   assert.match(narration.at(-1)!, /El grupo llega a El Portal del Sur/);
-  assert.match(narration.join(" "), /Reina Druida recibe el tributo/i);
+  assert.match(narration.join(" "), /soberana del calabozo del sur recibe el tributo/i);
   assert.equal(narration[2]!.match(/El grupo llega a Bóveda de Raíces\./gu)?.length, 1, "both heroes going is one journey, told once");
   assert.doesNotMatch(narration[2]!, /ya está en/u);
 });
@@ -120,7 +120,7 @@ test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which 
   ]);
   assert.deepEqual(scenes, ["crossroads", "boveda_de_raices", "boveda_de_raices", "camara_del_portal", "portal_del_sur"]);
   assert.equal(state.phase, "finished");
-  assert.match(narration.at(-1)!, /Objetivo cumplido: Verificar la contención de la Reina Druida/);
+  assert.match(narration.at(-1)!, /Objetivo cumplido: Verificar la contención de la soberana del calabozo del sur/);
 });
 
 test("hosted runtime 2 withholds the messenger objective until the promised handoff is committed and told", async (t) => {
@@ -172,7 +172,7 @@ test("hosted runtime 2 withholds the messenger objective until the promised hand
     ] },
   ]);
   assert.equal(withHandoff.state.phase, "finished");
-  assert.ok(withHandoff.narration.some((line) => line.includes("Lucho, el Mensajero:") && /aguantando la brecha/i.test(line)));
+  assert.ok(withHandoff.narration.some((line) => /el mensajero:.*aguantando la brecha/i.test(line)));
   assert.ok(withHandoff.narration.some((line) => /si rompemos el sello, Mireya no va a reconocer la prueba/i.test(line)));
   assert.match(withHandoff.narration.at(-1)!, /Objetivo cumplido: Llevar la prueba del mensajero/);
 });
@@ -199,7 +199,7 @@ test("hosted runtime 2 credits Lucho's sealed handoff to Mireya without a separa
     ] },
   ]);
   assert.equal(state.phase, "finished");
-  assert.ok(narration.some((line) => /Lucho, el Mensajero le entrega el tubo de corteza con la carta a Mireya/u.test(line)));
+  assert.ok(narration.some((line) => /el mensajero le entrega el tubo de corteza con la carta a Mireya/iu.test(line)), narration.join("\n"));
   assert.doesNotMatch(narration.join("\n"), /aguantando la brecha/i);
   assert.match(narration.at(-1)!, /Objetivo cumplido: Llevar la prueba del mensajero/);
 });

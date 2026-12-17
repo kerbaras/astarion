@@ -1,4 +1,4 @@
-import { effectiveNpcWant, escortedNpcs, hasFeatureReach, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { escortedNpcs, hasFeatureReach, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { SKILL_LABELS } from "@astarion/engine/rulesets/d20";
 import { parseAdventurePackage } from "@astarion/package-schema";
@@ -15,7 +15,7 @@ import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { projectCharacterSheets, routeNeed, spotlightSeats, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 
-type Npc = { id: string; name: string; archetype: string; voice: string };
+type Npc = { name: string; archetype: string; voice: string };
 export type OutcomeBeat = {
   ref: string;
   kind: "event" | "utterance" | "rejected" | "pending" | "result";
@@ -156,7 +156,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (mode === "recall" && (response?.kind === "escort" || response?.kind === "part" || response?.kind === "farewell" || response?.kind === "offer"
         || response?.kind === "known" || response?.kind === "identity"
         || response?.kind === "deal" || response?.kind === "acknowledge"
-        || (response?.kind === "agenda" && world && gist !== effectiveNpcWant(world, sessionId, npc))
+        || (knowledge ??= tableKnowledge(state, sessionId)).publicNpcText(gist) !== gist
         || (response?.kind === "refusal" && response.reason === "unknown"))) return undefined;
       const facts = disclosures.flatMap((id) => clueFact(id) ?? []);
       if (response?.kind === "answer") {
@@ -167,7 +167,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
           const fact = `${label}: «${quote}»`;
           return {
             kind: "utterance", fact, numbers: numbersIn(fact), quote, confirmedResult: fact,
-            npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice },
+            npc: { name: label, archetype: npc.archetype, voice: npc.voice },
             ...(facts.length && { disclosures: facts }),
           };
         }
@@ -183,17 +183,17 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         return {
           kind: "utterance", fact, numbers: numbersIn(fact), quote,
           ...(response.kind === "deal" && { settled: true as const }),
-          npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice },
+          npc: { name: label, archetype: npc.archetype, voice: npc.voice },
         };
       }
       const speaker = response?.kind === "offer" ? `${label} propone un trato` : label;
       const cost = response?.kind === "offer" ? npc.offers.find(({ id }) => id === response.offerId)?.cost : undefined;
       const price = cost && authoredText(cost);
-      const quote = authoredText(gist.trim());
+      const quote = authoredText((knowledge ??= tableKnowledge(state, sessionId)).publicNpcText(gist.trim()));
       return {
         kind: "utterance", fact: `${speaker}: «${quote}»${price ? ` A cambio de: ${price}` : ""}`,
-        numbers: numbersIn(`${gist} ${price ?? ""}`),
-        npc: { id: npc.id, name: label, archetype: npc.archetype, voice: npc.voice }, quote,
+        numbers: numbersIn(`${quote} ${price ?? ""}`),
+        npc: { name: label, archetype: npc.archetype, voice: npc.voice }, quote,
         ...(price && { price }),
         ...(facts.length && { disclosures: facts }),
       };
@@ -1279,7 +1279,7 @@ function distinctFindings(beats: readonly OutcomeBeat[]): OutcomeBeat[] {
   });
 }
 
-function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText }: ReturnType<typeof tableKnowledge>): SceneOutcome {
+function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText, publicNpcText }: ReturnType<typeof tableKnowledge>): SceneOutcome {
   return {
     ...outcome,
     scene: outcome.scene && { ...outcome.scene, name: authoredText(outcome.scene.name),
@@ -1287,7 +1287,8 @@ function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText
     beats: outcome.beats.map((beat) => ({
       ...beat,
       fact: text(beat.fact),
-      ...(beat.npc && { npc: { ...beat.npc, name: text(beat.npc.name), voice: authoredText(beat.npc.voice) } }),
+      ...(beat.npc && { npc: { name: text(beat.npc.name), voice: authoredText(publicNpcText(beat.npc.voice)),
+        archetype: authoredText(publicNpcText(beat.npc.archetype)) } }),
       ...(beat.unansweredBy && { unansweredBy: text(beat.unansweredBy) }),
       ...(beat.quote && { quote: text(beat.quote) }),
       ...(beat.price && { price: text(beat.price) }),
@@ -1303,7 +1304,8 @@ function visibleOutcome(outcome: SceneOutcome, { visibleText: text, authoredText
     motifs: outcome.motifs.map((motif) => ({ ...motif, text: authoredText(motif.text) })),
     recentImagery: outcome.recentImagery.map(authoredText),
     invitation: outcome.invitation && { ...outcome.invitation, question: text(outcome.invitation.question),
-      choices: outcome.invitation.choices.map(text) },
+      choices: outcome.invitation.choices.map(text),
+      ...(outcome.invitation.destination && { destination: authoredText(outcome.invitation.destination) }) },
   };
 }
 
@@ -1414,7 +1416,8 @@ function creditsUnmovedHero(text: string, name: string): boolean {
 }
 
 /** Outcome check: coverage, order, supported numbers, dialogue only from canon, offered motifs/callbacks, visibility. */
-export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: readonly string[] = [], hidden: readonly string[] = []): string[] {
+export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: readonly string[] = [], hidden: readonly string[] = [],
+  privateNpcTerms: readonly string[] = []): string[] {
   const parsed = narrationSchema.safeParse(raw);
   if (!parsed.success) return [`Formato inválido: ${parsed.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ")}`];
   const draft = parsed.data;
@@ -1522,22 +1525,37 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     }
   }
   const mentioned = new Set<string>();
-  if (withheld.length || hidden.length) {
-    const checkTerms = (text: string | undefined | null, fact = "") => {
+  let mentionsPrivateNpcTerm = false;
+  const privateNpcPatterns = privateNpcTerms.map((term) => tableTermPattern([term]));
+  if (withheld.length || hidden.length || privateNpcTerms.length) {
+    const checkTerms = (text: string | undefined | null, fact = "", requiredText?: string) => {
       if (!text) return;
-      const heroes = outcome.party.filter((name) => mentionsTableTerm(fact, name));
-      const allowed = new Set(heroes.map((name) => name.toLowerCase()));
-      for (const [term] of text.matchAll(tableTermPattern([...withheld, ...hidden, ...heroes]))) {
-        if (!allowed.has(term.toLowerCase())) mentioned.add(term.toLowerCase());
+      if (withheld.length || hidden.length) {
+        const heroes = outcome.party.filter((name) => mentionsTableTerm(fact, name));
+        const allowed = new Set(heroes.map((name) => name.toLowerCase()));
+        for (const [term] of text.matchAll(tableTermPattern([...withheld, ...hidden, ...heroes]))) {
+          if (!allowed.has(term.toLowerCase())) mentioned.add(term.toLowerCase());
+        }
+      }
+      if (!mentionsPrivateNpcTerm && privateNpcTerms.length) {
+        const required = requiredText && tableTermPattern([requiredText]).exec(text);
+        mentionsPrivateNpcTerm = privateNpcPatterns.some((pattern) =>
+          [...text.matchAll(pattern)].some(({ 0: term, index }) =>
+            !required || index < required.index || index + term.length > required.index + required[0].length));
       }
     };
     checkTerms(draft.ambience?.text);
-    for (const { ref, text } of draft.beats) checkTerms(text, outcome.beats.find((beat) => beat.ref === ref)?.fact);
+    for (const { ref, text } of draft.beats) {
+      const beat = outcome.beats.find((beat) => beat.ref === ref);
+      checkTerms(text, beat?.fact, beat?.requiredText);
+    }
     checkTerms(draft.callback?.text, callback ? callback.fact : undefined);
     checkTerms(draft.invitation, [outcome.invitation?.addressedTo, outcome.invitation?.question].filter(Boolean).join(" "));
   }
   for (const name of withheld) if (mentioned.has(name.toLowerCase())) problems.push(`Menciona a alguien que la mesa no conoce: ${name}`);
-  if (hidden.some((term) => mentioned.has(term.toLowerCase()))) problems.push("No menciones detalles que el grupo todavía no descubrió");
+  if (mentionsPrivateNpcTerm || hidden.some((term) => mentioned.has(term.toLowerCase()))) {
+    problems.push("No menciones detalles que el grupo todavía no descubrió");
+  }
   return problems;
 }
 
@@ -1594,6 +1612,7 @@ function mentionsChoice(text: string, choice: string): boolean {
 /** Tool-less JSON draft plus one repair against the same outcome, then the deterministic recap. Never reruns mechanics. */
 export async function narrateSceneOutcome(
   model: DmModel, outcome: SceneOutcome, withheld: readonly string[], hidden: readonly string[] = [], context?: NarrationContext,
+  privateNpcTerms: readonly string[] = [],
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messages: Message[] = [{ role: "user", text: JSON.stringify(outcome) }];
@@ -1602,7 +1621,7 @@ export async function narrateSceneOutcome(
     try {
       const reply = await withModelRole("narrator", () => narrator.generate(narratorInstructions, messages, []));
       const raw = draftFrom(reply);
-      const problems = checkNarration(outcome, raw, withheld, hidden);
+      const problems = checkNarration(outcome, raw, withheld, hidden, privateNpcTerms);
       if (!problems.length) {
         const draft = narrationSchema.parse(raw);
         const spoken = (choice: string) => Boolean(draft.invitation && mentionsChoice(draft.invitation, choice));
@@ -1614,7 +1633,7 @@ export async function narrateSceneOutcome(
         return { text: assemble({ ...draft, invitation }), motifIds, fallback: false };
       }
       const draftText = [reply.text, ...problems].join(" ");
-      const unsafe = [...withheld, ...hidden].some((term) => mentionsTableTerm(draftText, term))
+      const unsafe = [...withheld, ...hidden, ...privateNpcTerms].some((term) => mentionsTableTerm(draftText, term))
         || problems.includes("No menciones detalles que el grupo todavía no descubrió");
       if (!unsafe) messages.push({ role: "assistant", reply });
       const feedback = unsafe ? "No menciones nombres ni detalles que la mesa todavía no descubrió" : problems.join("; ");
