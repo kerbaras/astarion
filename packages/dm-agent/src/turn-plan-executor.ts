@@ -895,7 +895,7 @@ function partyDeparture(
     };
   }
   if (departures.some((other) => other.departureCondition && !departurePrerequisitesMet(other, resolved, events,
-    other.fallbackFor ? undefined : handoffEvidence(state, events, sessionId, other)))) {
+    handoffEvidence(state, events, sessionId, other)))) {
     const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
   }

@@ -5054,6 +5054,29 @@ test("a hosted letter handoff cannot carry travel past a failed stakes prerequis
   assert.equal(table.state().sceneId, "yard");
 });
 
+test("an activated fallback can depart with a letter delivered in an earlier beat", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const ask: TurnPlanIntent = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist", dialogueKind: "known",
+    answerId: "constancia", span: "¿Podés bajar ahora y darnos la carta?" };
+  play(store, ctx, 1, [ask]);
+  play(store, ctx, 2, [ask]);
+  assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+  const { execution } = play(store, ctx, 3, [
+    { id: "primary", actor: "ana", kind: "travel", routeId: "finish", span: "Voy directo a la salida." },
+    { id: "backup", actor: "ana", kind: "travel", routeId: "walk", span: "Si no, con la carta en mano voy a la Sala de cadenas.",
+      departureCondition: "Con la carta en mano", fallbackFor: { intentId: "primary", onRejection: ["route_unavailable"] } },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "primary")?.rejection?.code, "route_unavailable");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "backup")?.status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
 test("a handoff travel question without an opening question mark is not a declaration", (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
