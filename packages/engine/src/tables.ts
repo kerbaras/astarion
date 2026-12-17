@@ -22,6 +22,8 @@ export type TableRoll = {
   cause: TableRollCause;
   actorId?: string;
   revealedSeq?: number;
+  /** Game minute the roll happened at: a dawn roll happens at that dawn, even inside a longer jump of time. */
+  minute: number;
   /** For a "DM's invention" row: the effect the Game Master proposed and the engine accepted. */
   inventedSeq?: number;
 };
@@ -44,7 +46,7 @@ export type ActiveEffect = {
 
 /** Consequences the engine owes after an event; it commits them, in order, before anything else. */
 export type OwedTableWork =
-  | { kind: "roll"; tableId: string; on: TableTriggerKind; eventSeq: number; sessionId: string; actorId?: string }
+  | { kind: "roll"; tableId: string; on: TableTriggerKind; eventSeq: number; sessionId: string; actorId?: string; minute?: number }
   | { kind: "effect"; rollSeq: number }
   | { kind: "move"; rollSeq: number }
   | { kind: "expire"; effectId: string };
@@ -213,12 +215,14 @@ export function guardOwedTableWork(state: Projection, event: CanonEvent) {
 }
 
 function owe(state: Projection, sessionId: string, on: TableTriggerKind, eventSeq: number, accepts: (table: KitTable) => boolean,
-  actorId?: string) {
+  actorId?: string, minute?: number) {
   const tables = book(state);
   for (const candidate of tablesInScope(state, sessionId)) {
     if (!candidate.triggers?.some((trigger) => trigger.on === on && accepts(candidate))) continue;
     if (!rollableFaces(state, candidate).length) continue;
-    tables.owed.push({ kind: "roll", tableId: candidate.id, on, eventSeq, sessionId, ...(actorId && { actorId }) });
+    tables.owed.push({
+      kind: "roll", tableId: candidate.id, on, eventSeq, sessionId, ...(actorId && { actorId }), ...(minute !== undefined && { minute }),
+    });
   }
 }
 
@@ -226,9 +230,12 @@ export function applyTableRoll(state: Projection, event: Event<"kit_table_rolled
   const tables = book(state);
   const { tableId, face, entryIndex, cause, actorId } = event.payload;
   const rolled = table(state, tableId);
+  let minute = tables.minute;
   if (cause.kind === "trigger") {
-    takeOwed(state, event.seq, (work) => work.kind === "roll" && work.tableId === tableId && work.on === cause.on
-      && work.eventSeq === cause.eventSeq && work.sessionId === event.sessionId && work.actorId === actorId);
+    const work = tables.owed[0];
+    takeOwed(state, event.seq, (owed) => owed.kind === "roll" && owed.tableId === tableId && owed.on === cause.on
+      && owed.eventSeq === cause.eventSeq && owed.sessionId === event.sessionId && owed.actorId === actorId);
+    if (work.kind === "roll" && work.minute !== undefined) minute = work.minute;
   } else {
     if (!tableInScope(state, event.sessionId, rolled)) throw new Error(`Table ${tableId} cannot be rolled where the party is`);
     if (cause.occasion && !rolled.triggers?.some(({ on }) => on === cause.occasion)) {
@@ -242,15 +249,24 @@ export function applyTableRoll(state: Projection, event: Event<"kit_table_rolled
   if (face !== expected.face || entryIndex !== expected.entryIndex) throw new Error(`Table replay mismatch: ${tableId}`);
   state.nextDrawIndex += 1;
   tables.rolls.set(event.seq, {
-    seq: event.seq, sessionId: event.sessionId, tableId, face, entryIndex, cause, ...(actorId && { actorId }),
+    seq: event.seq, sessionId: event.sessionId, tableId, face, entryIndex, cause, minute, ...(actorId && { actorId }),
     ...(rolled.reveal === "on_roll" && { revealedSeq: event.seq }),
   });
+  dropExhaustedRolls(state, tableId);
   const entry = rolled.entries[entryIndex];
   if (entry.kind === "effect") tables.owed.unshift({ kind: "effect", rollSeq: event.seq });
   if (entry.kind === "move_entity" && state.sceneWorld!.atlas.entities.get(entry.entityId)?.locationId !== entry.toLocationId) {
     tables.owed.unshift({ kind: "move", rollSeq: event.seq });
   }
   state.seq = event.seq;
+}
+
+/** A rumor table that runs dry mid-queue (several dawns in one jump) owes no further rolls. */
+function dropExhaustedRolls(state: Projection, tableId: string) {
+  const tables = book(state);
+  const rolled = table(state, tableId);
+  if (!rolled.skipHeard || rollableFaces(state, rolled).length) return;
+  tables.owed = tables.owed.filter((work) => work.kind !== "roll" || work.tableId !== tableId);
 }
 
 /** Validates the table half of a table-caused entity move; the atlas reducer applies the move itself. */
@@ -282,10 +298,13 @@ export function applyEffect(state: Projection, event: Event<"effect_applied">) {
     roll.inventedSeq = event.seq;
   }
   const id = `effect-${event.seq}`;
+  const startsAt = source === "table" ? roll.minute : tables.minute;
+  const endsAtMinute = effect.durationMinutes ? startsAt + effect.durationMinutes : undefined;
   tables.effects.set(id, {
     id, rollSeq, effect, target: effectTarget(state, roll, effect), appliedSeq: event.seq,
-    ...(effect.durationMinutes && { endsAtMinute: tables.minute + effect.durationMinutes }),
+    ...(endsAtMinute !== undefined && { endsAtMinute }),
   });
+  if (endsAtMinute !== undefined && endsAtMinute <= tables.minute) tables.owed.unshift({ kind: "expire", effectId: id });
   state.seq = event.seq;
 }
 
@@ -318,8 +337,9 @@ export function applyTimePassed(state: Projection, event: Event<"time_passed">) 
   const expired = activeEffects(state).filter(({ endsAtMinute }) => endsAtMinute !== undefined && endsAtMinute <= tables.minute)
     .sort((a, b) => a.endsAtMinute! - b.endsAtMinute! || a.appliedSeq - b.appliedSeq);
   tables.owed.push(...expired.map(({ id }) => ({ kind: "expire" as const, effectId: id })));
-  const dawns = Math.floor(tables.minute / MINUTES_PER_DAY) - Math.floor(before / MINUTES_PER_DAY);
-  for (let day = 0; day < dawns; day++) owe(state, event.sessionId, "new_day", event.seq, () => true);
+  for (let day = Math.floor(before / MINUTES_PER_DAY) + 1; day <= Math.floor(tables.minute / MINUTES_PER_DAY); day++) {
+    owe(state, event.sessionId, "new_day", event.seq, () => true, undefined, day * MINUTES_PER_DAY);
+  }
   state.seq = event.seq;
 }
 

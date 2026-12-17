@@ -293,3 +293,22 @@ test("old saves without tables replay unchanged", (t) => {
   assert.throws(() => record({ type: "roll_kit_table", tableId: "town_tales", reason: "x" }), /Unknown table/u);
   assert.equal(commit(log.read(), { type: "pass_time", minutes: 1, reason: "x" }, context).length, 1);
 });
+
+test("a jump past several dawns rolls each dawn in turn: a rumor table that runs dry stops, and dawn effects wear off inside the jump", (t) => {
+  const news: KitTable = { id: "dawn_news", name: "Dawn News", die: 2, scope: { kind: "global" }, triggers: [{ on: "new_day" }],
+    reveal: "on_roll", skipHeard: true,
+    entries: [{ range: [1, 1], kind: "cue", cue: "A rider brings word from the coast." },
+      { range: [2, 2], kind: "cue", cue: "Smoke rises over the hills." }] };
+  const fog: KitTable = { id: "dawn_fog", name: "Dawn Fog", die: 2, scope: { kind: "global" }, triggers: [{ on: "new_day" }],
+    entries: [{ range: [1, 2], kind: "effect", effect: { name: "Fog", text: "A thick fog hides the road.",
+      target: "location", durationMinutes: 120 } }] };
+  const { log, record, events } = session(t, [news, fog]);
+  record({ type: "pass_time", minutes: 3 * 1440 + 600, reason: "Three days of rest" });
+  assert.deepEqual(events("kit_table_rolled").map(({ payload }) => payload.tableId),
+    ["dawn_news", "dawn_fog", "dawn_news", "dawn_fog", "dawn_fog"], "the news runs dry after two dawns");
+  const book = log.project().sceneWorld!.tables;
+  assert.deepEqual([...book.effects.values()].map(({ endsAtMinute }) => endsAtMinute), [1560, 3000, 4440]);
+  assert.equal(events("effect_ended").length, 3, "every dawn's fog lifted before the jump ended");
+  assert.equal(activeEffects(log.project()).length, 0);
+  assert.deepEqual(replay(log.read(), d20Ruleset), log.project());
+});
