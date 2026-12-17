@@ -177,6 +177,39 @@ test("an accessible route stays masked until its unvisited destination is heard"
   assert.deepEqual(await invoke(bundle, tools[0], { query: destination }), { matches: [] });
 });
 
+test("a clarification-only turn is a separate beat from the following turn", async (t) => {
+  const { events } = setup(t);
+  const state = replay(events, d20Ruleset);
+  const transcript: ContextTranscript = {
+    enteredAt: 0,
+    narration: [
+      { cursor: 1, seq: 12, kind: "table", text: "¿Cuál de los dos senderos?" },
+      { cursor: 2, seq: 14, kind: "dm", text: "El sendero del sur baja." },
+    ],
+    players: [
+      { afterNarration: 0, afterRoll: 11, playerId: "ana", text: "Miro el sendero." },
+      { afterNarration: 1, afterRoll: 13, playerId: "ana", text: "El del sur." },
+    ],
+    rolls: [],
+    names: new Map([["ana", "Ana"]]),
+  };
+  const system = createStoryToolsContextSystem({ sessionId, model: idle });
+  const bundle = await system.buildNarratorContext({
+    sessionId, turn: 3, state, events, transcript, knowledge: tableKnowledge(state, sessionId, undefined, transcript.narration),
+    outcome: {} as SceneOutcome, isPublicText: () => true,
+  });
+  assert.deepEqual(await invoke(bundle, tools[2]), { beats: [
+    { exchanges: [
+      { kind: "player", speaker: "Ana", text: "Miro el sendero." },
+      { kind: "table", speaker: "Mesa", text: "¿Cuál de los dos senderos?" },
+    ] },
+    { exchanges: [
+      { kind: "player", speaker: "Ana", text: "El del sur." },
+      { kind: "dm", speaker: "DM", text: "El sendero del sur baja." },
+    ] },
+  ] });
+});
+
 test("empty data and malformed arguments return stable results without enabling the default arm", async () => {
   const init = { sessionId, model: idle, savedState: { attemptedThrough: 10 } };
   const state = { party: new Map(), sessions: new Map(), world: { locations: new Map() }, run: {} } as ReturnType<typeof replay>;

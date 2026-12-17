@@ -138,7 +138,7 @@ function recentBeats(lines: readonly PositionedLine[], limit: number): StoryBeat
         exchanges = [];
       }
       awaitingReply = true;
-    } else if (line.kind === "dm") {
+    } else if (line.kind === "dm" || line.kind === "table") {
       awaitingReply = false;
     }
     if (visible) exchanges.push(line);
