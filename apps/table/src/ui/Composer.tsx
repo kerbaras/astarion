@@ -49,9 +49,10 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
   const submit = async (event?: FormEvent, action = text.trim()) => {
     event?.preventDefault();
     if (!action || sending || closed) return;
+    setTooLong(action.length > MAX_TEXT);
+    if (action.length > MAX_TEXT) return;
     setSending(true);
     setFailed(false);
-    setTooLong(false);
     try {
       await onSend(action);
     } catch {
@@ -67,8 +68,7 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
     if (!heard) return;
     const spoken = [latest.current.trim(), heard].filter(Boolean).join(" ");
     onText(spoken);
-    if (spoken.length > MAX_TEXT) setTooLong(true);
-    else await submit(undefined, spoken);
+    await submit(undefined, spoken);
   };
   const cancelMic = () => void voice.release(true);
 
