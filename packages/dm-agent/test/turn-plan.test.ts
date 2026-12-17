@@ -786,6 +786,33 @@ test("a numeric clarification reply answers the saved NPC question with the repl
   assert.equal(attempts, 1);
 });
 
+test("a numeric clarification reply can repeat an independent action from the original input", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inspection = "Examino la puerta trabada.";
+  const question = "Le pregunto qué está pasando.";
+  const selected = { id: "ask", kind: "talk" as const, actor: "ana", span: question,
+    npcId: "guard", dialogueKind: "agenda" as const };
+  const observe = { kind: "observe" as const, actor: "ana", span: inspection };
+  const intents = [selected, { ...observe, id: "look", featureId: "door" }];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents, declarations: [observe] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: `1. ${inspection}` }],
+    clarification: { seat: "ana", originalText: `${question} ${inspection}`,
+      question: "¿A quién le preguntás?", readings: ["Al sereno", "A la herbolaria"],
+      plannedSpans: [inspection], optionIntents: [selected, { ...selected, id: "other", npcId: "herbalist" }] },
+  });
+  assert.deepEqual(plan.intents, intents);
+  assert.deepEqual(plan.dispositions, []);
+  assert.equal(attempts, 1);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
