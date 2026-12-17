@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
 import type { DmModel } from "../src/index.js";
 import { createGameServer } from "../src/serve.js";
 
@@ -28,10 +29,11 @@ function tempGameDir() {
 }
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
-  existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string) {
+  existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string,
+  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason">) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
-  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, audit: (event) => {
+  const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, ...runOptions, audit: (event) => {
     audit.push(event);
     auditWrite?.(event);
   } });
@@ -1248,6 +1250,59 @@ test("host startup prints a fresh invite even after restoring eight unfinished l
     [...restoredIds, invite[1]].map((id) => `${id}.sqlite`).sort());
 });
 
+test("four dedicated seat invites bind seats and reopen the same characters after restart", async (t) => {
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const password = "test-password-47";
+  const start = async () => {
+    const host = createGameServer({ async generate() { assert.fail("Seating must not call a model"); } }, {
+      dataDir, timeoutMs: 2000, hostToken, gamePassword: password, defaultRuntime: 2, audit() {},
+    });
+    await new Promise<void>((resolve) => host.server.listen(0, "127.0.0.1", resolve));
+    let closing: Promise<void> | undefined;
+    const stop = () => closing ??= host.close();
+    t.after(stop);
+    const base = `http://127.0.0.1:${(host.server.address() as AddressInfo).port}`;
+    return { host, stop, post: (path: string, input: object, headers?: Record<string, string>) => fetch(base + path, {
+      method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(input),
+    }) };
+  };
+  const { host, post, stop } = await start();
+  const bearer = { authorization: `Bearer ${hostToken}` };
+  assert.equal((await post("/games", { size: 4 }, bearer)).status, 201);
+  assert.equal((await post("/games", { size: 5 }, bearer)).status, 400);
+  const { gameId } = host.createLobby(4, 2, undefined, true);
+  const path = `/games/${gameId}`;
+  const auth = { "x-astarion-password": password };
+  const invites = host.seatInvites(gameId);
+  assert.equal(new Set(invites.map(({ code }) => code)).size, 4);
+  const character = { name: "Iria", job: "mago" };
+  assert.equal((await post(`${path}/join`, character, auth)).status, 403);
+  assert.equal((await post(`${path}/seat`, { code: invites[3].code, character })).status, 401);
+  assert.equal((await post(`${path}/seat`, { code: "z".repeat(43), character }, auth)).status, 401);
+  const available = await post(`${path}/seat`, { code: invites[3].code }, auth);
+  assert.equal(available.status, 200);
+  assert.equal(await available.json(), null);
+  const occupied = new Map();
+  for (const i of [3, 1, 0, 2]) {
+    const response = await post(`${path}/seat`, { code: invites[i].code, character: {
+      name: ["Arla", "Bela", "Cora", "Dara"][i], job: "mago",
+    } }, auth);
+    assert.equal(response.status, 200);
+    const seat = await response.json();
+    assert.equal(seat.playerId, `hero_${i + 1}`);
+    occupied.set(i, seat);
+  }
+  await stop();
+  const restarted = await start();
+  assert.deepEqual(restarted.host.seatInvites(gameId), invites);
+  for (const [i, seat] of occupied) {
+    const response = await restarted.post(`${path}/seat`, { code: invites[i].code }, auth);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), seat);
+  }
+});
+
 test("another process cannot restore hosted games while their server owns the data directory", async (t) => {
   const model: DmModel = { async generate() { throw new Error("Unexpected model call"); } };
   const first = await setup(t, model);
@@ -1264,6 +1319,75 @@ test("another process cannot restore hosted games while their server owns the da
   assert.equal((await game.state()).phase, "lobby");
   await first.stop();
   await second();
+});
+
+test("a completed combat round snapshot restores with an expired deadline rearmed", async (t) => {
+  const checkpointsDir = tempGameDir();
+  const restoredDir = tempGameDir();
+  t.after(() => [checkpointsDir, restoredDir].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+  const model: DmModel = { async generate(_system, messages, tools) {
+    if (!tools.length || messages.length > 1) return { text: "[[hero_1]] y [[hero_2]] se preparan." };
+    const { canon } = JSON.parse((messages[0] as { text: string }).text);
+    if (canon.here === "crossroads") {
+      return { calls: [{ id: "move", name: "move_party", args: { locationId: "southern_dungeon" } }] };
+    }
+    return { calls: [{ id: "combat", name: "start_combat", args: { participants: ["hero_1", "hero_2", "queen"] } }] };
+  } };
+  const host = await setup(t, model, 10_000, undefined, false, undefined, 42, undefined, undefined, { checkpointsDir });
+  const game = await host.create(2);
+  const first = await game.join("Tomás", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Voy al calabozo del sur.", first.token);
+  await game.act(1, "Te acompaño.", second.token);
+  await poll(game.state, ({ turn }) => turn === 2);
+  await game.act(2, "Desafío a la reina.", first.token);
+  await game.act(2, "Tomo posición.", second.token);
+  const combat = await poll(game.state, ({ turn }) => turn === 3);
+  assert.ok(combat.combat.active);
+  assert.ok(combat.deadline > Date.now());
+  const dir = join(checkpointsDir, game.gameId);
+  assert.deepEqual(readdirSync(dir).sort(), ["round-1.sqlite", "round-2.sqlite"]);
+  const source = new DatabaseSync(join(dir, "round-2.sqlite"), { readOnly: true });
+  const path = join(restoredDir, `${game.gameId}.sqlite`);
+  try { await backup(source, path); } finally { source.close(); }
+  const restoredCopy = new DatabaseSync(path);
+  restoredCopy.exec("UPDATE hosted_game SET checkpoint = json_set(checkpoint, '$.deadline', 1)");
+  assert.equal(restoredCopy.prepare("SELECT stage FROM turn_journal WHERE turn = 2").get()?.stage, "narrated");
+  restoredCopy.close();
+  await host.stop();
+  const restarted = await setup(t, { async generate() { assert.fail("Restore should not spend on an expired combat deadline"); } },
+    10_000, undefined, false, restoredDir);
+  const current = await restarted.request(`/games/${game.gameId}`, 200, undefined, hostToken);
+  assert.equal(current.turn, 3);
+  assert.equal(current.combat.currentActor, combat.combat.currentActor);
+  assert.equal(current.rollCursor, combat.rollCursor);
+  assert.ok(current.deadline > Date.now());
+});
+
+test("a refusing model budget pauses the table and exposes the reason to seated players", async (t) => {
+  const dataDir = tempGameDir();
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const spend = openHostBudget(dataDir, 0.001)!;
+  t.after(spend.close);
+  const model = "gpt-6.1-terra";
+  const request = JSON.stringify({ model, max_completion_tokens: 4096 });
+  const capped = await setup(t, { async generate() {
+    return spend.budget.intercept("brain", model)(request, async () => assert.fail("Unexpected model request"));
+  } }, 2000, undefined, false, dataDir, 42, undefined, undefined, {
+    pauseReason: () => spend.exhausted() ? spendCapNotice : undefined,
+  });
+  const game = await capped.create(2);
+  const first = await game.join("Ana", "guerrero");
+  const second = await game.join("Lena", "mago");
+  await game.act(1, "Vigilo.", first.token);
+  await game.act(1, "Escucho.", second.token);
+  const path = `/games/${game.gameId}`;
+  const playerState = await poll(() => capped.request(path, 200, undefined, first.token), ({ pauseReason }) => Boolean(pauseReason));
+  assert.equal(playerState.pauseReason, spendCapNotice);
+  assert.equal(playerState.canAct, false);
+  assert.equal(playerState.deadline, null);
+  assert.deepEqual(await capped.request(`${path}/retry`, 409, { turn: 1 }, first.token), { error: spendCapNotice });
+  await capped.stop();
 });
 
 for (const exhaustToolRounds of [false, true]) {

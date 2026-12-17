@@ -20,6 +20,7 @@ function savedSeat(path: string): HostedSeat | null {
 
 export function HostedTable({ gameId }: { gameId: string }) {
   const [recovery, setRecovery] = useState<string | null>(null);
+  const [invite, setInvite] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [api, setApi] = useState<HostedApi | null>(null);
   const [session, setSession] = useState<{ seat: HostedSeat; source: HostedSource; attempt: number } | null>(null);
@@ -31,10 +32,11 @@ export function HostedTable({ gameId }: { gameId: string }) {
   const path = `/games/${gameId}`;
 
   useEffect(() => {
-    const readRecovery = () => {
-      const code = new URLSearchParams(location.hash.slice(1)).get("recovery");
-      if (!code) return;
-      history.replaceState(history.state, "", location.pathname + location.search);
+    const readInvite = () => {
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      const code = fragment.get("recovery");
+      setInvite(code ? null : fragment.get("seat"));
+      if (code) history.replaceState(history.state, "", location.pathname + location.search);
       navigation.current += 1;
       setRecovery(code);
       setSession(null);
@@ -42,9 +44,9 @@ export function HostedTable({ gameId }: { gameId: string }) {
       setBusy(false);
       setError("");
     };
-    window.addEventListener("hashchange", readRecovery);
-    readRecovery();
-    return () => window.removeEventListener("hashchange", readRecovery);
+    window.addEventListener("hashchange", readInvite);
+    readInvite();
+    return () => window.removeEventListener("hashchange", readInvite);
   }, []);
 
   const sit = (client: HostedApi, seat: HostedSeat, attempt = 0) => {
@@ -61,7 +63,8 @@ export function HostedTable({ gameId }: { gameId: string }) {
     setError("");
     try {
       if (api) {
-        const seat = await api.join(name.trim(), job);
+        const seat = await (invite ? api.invitedSeat(invite, { name: name.trim(), job }) : api.join(name.trim(), job));
+        if (!seat) throw new Error("No se pudo abrir este asiento.");
         if (revision === navigation.current) sit(api, seat);
       } else {
         const client = new HostedApi(gameId, password);
@@ -70,6 +73,11 @@ export function HostedTable({ gameId }: { gameId: string }) {
           if (revision !== navigation.current) return;
           sit(client, seat);
           setRecovery(null);
+        } else if (invite) {
+          const seat = await client.invitedSeat(invite);
+          if (revision !== navigation.current) return;
+          if (seat) sit(client, seat);
+          else setApi(client);
         } else {
           const lobby = await client.lobby();
           if (revision !== navigation.current) return;

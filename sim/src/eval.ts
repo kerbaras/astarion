@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { loadExternalKit } from "@astarion/dm-agent/kit";
 import { openai } from "@astarion/dm-agent/providers";
-import { EvalBudget } from "./eval-budget.js";
+import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { fixtureModels } from "./eval-fixture.js";
 import { markdown } from "./eval-report.js";
 import type { EvalReport } from "./eval-report.js";

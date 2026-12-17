@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { openai } from "@astarion/dm-agent/providers";
 import { parseAdventurePackage } from "@astarion/package-schema";
-import { EvalBudget, EvalStop } from "../src/eval-budget.js";
+import { EvalBudget, EvalStop } from "@astarion/dm-agent/request-budget";
 import { fixtureModels } from "../src/eval-fixture.js";
 import { markdown } from "../src/eval-report.js";
 import { reviewTable, segmentScenes, speedScore } from "../src/eval-review.js";

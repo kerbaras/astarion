@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { DmModel } from "@astarion/dm-agent";
 import { resolvePinnedCampaign } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
-import type { EvalBudget } from "./eval-budget.js";
+import type { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { evalIssue } from "./eval-table.js";
 import type { Line, TableResult } from "./eval-table.js";
 

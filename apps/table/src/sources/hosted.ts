@@ -4,7 +4,9 @@ import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protoco
 import type { SourceListener, TableSource } from "./source";
 
 type PlayerState = ReturnType<MultiplayerGame["playerState"]>;
-export type HostedState = Omit<PlayerState, "canAct" | "canAside" | "freeFlow"> & Partial<Pick<PlayerState, "canAct" | "canAside" | "freeFlow">>;
+export type HostedState = Omit<PlayerState, "canAct" | "canAside" | "freeFlow"> & Partial<Pick<PlayerState, "canAct" | "canAside" | "freeFlow">> & {
+  pauseReason?: string;
+};
 type Message = Parameters<MultiplayerGame["message"]>[1];
 type Reply = ReturnType<MultiplayerGame["message"]>;
 export type HostedSeat = ReturnType<MultiplayerGame["recover"]>;
@@ -76,6 +78,9 @@ export class HostedApi {
   async join(name: Join[0], job: Join[1]): Promise<HostedSeat> {
     const seat = await this.request<Omit<HostedSeat, "name">>("/join", { name, job });
     return { ...seat, name };
+  }
+  invitedSeat(code: string, character?: { name: Join[0]; job: Join[1] }) {
+    return this.request<HostedSeat | null>("/seat", { code, character });
   }
   recover(code: string) { return this.request<HostedSeat>("/recover", { code }); }
   recovery(token: string) { return this.request<{ code: string }>("/recovery", {}, token); }
@@ -149,6 +154,7 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
       kind: "turn", turn, deadline, phase: phase === "resolving" ? "resolving" : turnOrder ? "combat" : "collecting",
       hosted: {
         phase, ready,
+        pauseReason: state.pauseReason,
         canAct: state.canAct ?? (phase === "waiting" && !ready && state.eligible.includes(playerId)),
         canAside: state.canAside,
         freeFlow: state.freeFlow,

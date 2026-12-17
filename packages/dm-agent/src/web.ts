@@ -102,7 +102,7 @@ export const gamePage = `<!doctype html>
 </html>`;
 
 function webClient() {
-  type State = ReturnType<MultiplayerGame["playerState"]>;
+  type State = ReturnType<MultiplayerGame["playerState"]> & { pauseReason?: string };
   type Seat = ReturnType<MultiplayerGame["join"]> & { name: string };
   const api = "/games/" + location.pathname.split("/").at(-1);
   let recoveryCode = new URLSearchParams(location.hash?.slice(1)).get("recovery");
@@ -262,12 +262,12 @@ function webClient() {
       updateProgress(state);
       const roll = state.pendingRolls.find((item) => item.playerId === playerId);
       const confirmed = state.readiness.find((item) => item.playerId === playerId)?.ready;
-      const awaitingInput = state.eligible.includes(playerId) && !confirmed;
-      canKeepSending = state.freeFlow || state.canAside;
+      const awaitingInput = !state.pauseReason && state.eligible.includes(playerId) && !confirmed;
+      canKeepSending = !state.pauseReason && (state.freeFlow || state.canAside);
       canPass = awaitingInput && !roll && !state.canAside;
       turn = canKeepSending || awaitingInput ? state.turn : undefined;
-      pendingRollId = roll?.rollId;
-      retryTurn = state.phase === "retryable" ? state.turn : undefined;
+      pendingRollId = state.pauseReason ? undefined : roll?.rollId;
+      retryTurn = !state.pauseReason && state.phase === "retryable" ? state.turn : undefined;
       updateAction();
       const actor = [...state.party, ...state.combat.monsters].find(({ id }) => id === state.combat.currentActor);
       if (state.phase === "finished") {
@@ -276,14 +276,14 @@ function webClient() {
         status.textContent = "La partida terminó.";
         return;
       }
-      status.textContent = state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
+      status.textContent = state.pauseReason ?? (state.phase === "lobby" ? "Esperando jugadores (" + state.party.length + "/" + state.size + ")…"
         : state.phase === "resolving" ? (canKeepSending ? "El DM está resolviendo; podés seguir enviando mensajes." : "El DM está resolviendo las acciones…")
           : state.phase === "retryable" ? "Turno " + state.turn + " · Podés reintentar sin volver a enviar tu acción."
             : turn !== undefined ? "Turno " + turn + " · " + (roll
               ? "Tirada pendiente: " + roll.roll + ". " + roll.instructions
               : canKeepSending ? "Escribí tu mensaje." : "Escribí tu acción.")
               : "Turno " + state.turn + " · " + (state.submitted.includes(playerId) ? "Acción recibida."
-                : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…");
+                : confirmed ? "Confirmado: pasaste." : "Esperando a " + (actor?.name ?? "la mesa") + "…"));
     } catch (cause) {
       turn = undefined;
       retryTurn = undefined;

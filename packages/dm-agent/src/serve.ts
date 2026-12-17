@@ -15,7 +15,7 @@ import { mesaAssets, playerPage } from "./mesa-assets.js";
 
 const help = `Astarion multiplayer playtest
 
-Host: POST /games with {"size":3} (2 or 3, default 3) and Authorization: Bearer $HOST_TOKEN.
+Host: POST /games with {"size":3} (2–4, default 3) and Authorization: Bearer $HOST_TOKEN.
 New games use runtime 2 with the canon-demo adventure kit; add "runtime":1 for the legacy runtime.
 Share only the returned gameId, not the host token.
 Players set BASE to this URL and GAME to the gameId supplied by your host.
@@ -56,7 +56,7 @@ Games resume from SQLite after a restart; the host keeps a separate transcript l
 `;
 
 const createInput = z.strictObject({
-  size: z.int().min(2).max(3).default(3),
+  size: z.int().min(2).max(4).default(3),
   runtime: z.union([z.literal(1), z.literal(2)]).optional(),
   topologyId: z.string().regex(/^[a-z][a-z0-9_-]*$/).optional(),
 });
@@ -71,7 +71,8 @@ const actionInput = z.strictObject({
 });
 const retryInput = z.strictObject({ turn: tableTurn });
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
-const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|actions|retry|lobby|messages|recovery|recover|close))?$/;
+const seatInput = recoveryInput.extend({ character: joinInput.optional() });
+const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close))?$/;
 const gameFile = /^(game_[a-f0-9]{32})\.sqlite$/;
 const bearer = (request: IncomingMessage) => /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -135,7 +136,9 @@ function lockDataDir(dataDir: string) {
   }
 }
 
-export function createGameServer(model: DmModel, options: {
+type HostRunOptions = { pauseReason?: () => string | undefined; checkpointsDir?: string };
+
+export function createGameServer(model: DmModel, options: HostRunOptions & {
   audit: Audit; seed?: number; timeoutMs: number; hostToken: string; dataDir: string; manualRolls?: boolean;
   gamePassword?: string; defaultRuntime?: 1 | 2; kitCampaign?: CampaignPackageV2; mesaDir?: string;
 }) {
@@ -160,7 +163,7 @@ export function createGameServer(model: DmModel, options: {
       if (!file.isFile() || !match) continue;
       const [, gameId] = match;
       try {
-        const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit);
+        const game = new MultiplayerGame(model, gameId, join(options.dataDir, file.name), audit, undefined, options);
         games.set(gameId, game);
         game.resume();
       } catch {
@@ -174,7 +177,7 @@ export function createGameServer(model: DmModel, options: {
     lock.close();
     throw error;
   }
-  function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string) {
+  function createLobby(size: number, runtime: 1 | 2 = options.defaultRuntime ?? 2, topologyId?: string, seatInvites = false) {
     if (runtime === 1 && topologyId !== undefined) {
       throw new GameError(400, "topologyId is only supported for runtime 2.");
     }
@@ -183,9 +186,9 @@ export function createGameServer(model: DmModel, options: {
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
     const game = new MultiplayerGame(model, gameId, path, audit, {
       seed: options.seed ?? randomInt(2 ** 48 - 1), size, timeoutMs: options.timeoutMs, manualRolls: options.manualRolls ?? false,
-      runtime, ...(topologyId !== undefined && { topologyId }),
+      runtime, seatInvites, ...(topologyId !== undefined && { topologyId }),
       ...(runtime === 2 && options.kitCampaign && { kitCampaign: options.kitCampaign }),
-    });
+    }, options);
     games.set(gameId, game);
     return { gameId, size, runtime };
   }
@@ -250,25 +253,39 @@ export function createGameServer(model: DmModel, options: {
           const afterAction = url.searchParams.get("afterAction") ?? "0";
           const actionCursor = Number(afterAction);
           if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
-          return send(response, 200, host ? game.state(cursor, rollCursor, actionCursor, null)
-            : game.playerState(cursor, rollCursor, actionCursor, token));
+          const state = host ? game.state(cursor, rollCursor, actionCursor, null)
+            : game.playerState(cursor, rollCursor, actionCursor, token);
+          const pauseReason = options.pauseReason?.();
+          return send(response, 200, pauseReason && state.phase !== "finished"
+            ? { ...state, pauseReason, deadline: null, canAct: false, canAside: false } : state);
         }
         if (route === "join" && method === "POST") {
           const { name, job, gender } = await body(request, joinInput);
           return send(response, 201, game.join(name, job, gender));
         }
+        if (route === "seat" && method === "POST" && passwordDigest) {
+          const { code, character } = await body(request, seatInput);
+          return send(response, 200, game.invitedSeat(code, character));
+        }
         if (route === "actions" && method === "POST") {
           const { turn, text, commandId } = await body(request, actionInput);
+          const pauseReason = options.pauseReason?.();
+          if (pauseReason) throw new GameError(409, pauseReason);
           game.submit(token, turn, text, commandId);
           return send(response, 202, { accepted: true, turn });
         }
         if (route === "retry" && method === "POST") {
           const { turn } = await body(request, retryInput);
+          const pauseReason = options.pauseReason?.();
+          if (pauseReason) throw new GameError(409, pauseReason);
           game.retry(token, turn);
           return send(response, 202, { accepted: true, turn });
         }
         if (route === "messages" && method === "POST") {
-          const result = game.message(token, await body(request, tableMessage));
+          const message = await body(request, tableMessage);
+          const pauseReason = options.pauseReason?.();
+          if (pauseReason && message.kind !== "query") throw new GameError(409, pauseReason);
+          const result = game.message(token, message);
           return send(response, result.kind === "query" ? 200 : 202, result);
         }
         if (route === "recovery" && method === "POST") return send(response, 201, game.recoveryLink(token));
@@ -291,6 +308,11 @@ export function createGameServer(model: DmModel, options: {
   return {
     server,
     createLobby,
+    seatInvites(gameId: string) {
+      const game = games.get(gameId);
+      if (!game) throw new Error(`No se encontró la partida ${gameId}.`);
+      return game.seatInvites();
+    },
     async close() {
       if (server.listening) {
         await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -305,9 +327,10 @@ export function createGameServer(model: DmModel, options: {
 
 export async function serve(
   model: DmModel, path: string, dataDir: string, port: number, seed: number | undefined, timeoutMs: number, manualRolls: boolean,
-  web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0" },
+  web?: { publicOrigin?: string; password?: string; bind?: "127.0.0.1" | "0.0.0.0"; seats?: number; resumeGame?: string },
   defaultRuntime: 1 | 2 = 2,
   kitCampaign?: CampaignPackageV2,
+  runOptions?: HostRunOptions,
 ) {
   const configuredToken = process.env.ASTARION_HOST_TOKEN;
   if (configuredToken !== undefined && !/^\S+$/.test(configuredToken)) {
@@ -320,10 +343,11 @@ export async function serve(
   }
   const game = createGameServer(model, {
     audit: fileAudit(path), dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword: password, defaultRuntime,
-    mesaDir: process.env.ASTARION_MESA_DIR, kitCampaign,
+    mesaDir: process.env.ASTARION_MESA_DIR, kitCampaign, ...runOptions,
   });
   const localOrigin = `http://127.0.0.1:${port}`;
-  let lobby: ReturnType<typeof game.createLobby> | undefined;
+  let gameId: string | undefined;
+  let invites: ReturnType<typeof game.seatInvites> = [];
   try {
     await new Promise<void>((resolve, reject) => {
       game.server.once("error", reject);
@@ -332,7 +356,10 @@ export async function serve(
         resolve();
       });
     });
-    if (web) lobby = game.createLobby(2);
+    if (web) {
+      gameId = web.resumeGame ?? game.createLobby(web.seats ?? 2, defaultRuntime, undefined, web.seats !== undefined).gameId;
+      invites = game.seatInvites(gameId);
+    }
   } catch (error) {
     await game.close();
     throw error;
@@ -342,9 +369,12 @@ export async function serve(
     ? `runtime 2 (kit ${kitCampaign?.id ?? "canon-demo"} v2)` : "runtime 1 (legado)";
   console.log(`Partidas nuevas: ${runtimeLabel}, ${
     seed === undefined ? "semilla nueva por partida" : `semilla ${seed}`}.`);
-  if (lobby) {
-    const invitePath = `/play/${lobby.gameId}`;
-    console.log(`Invitación: ${web?.publicOrigin ?? localOrigin}${invitePath}`);
+  if (gameId) {
+    const invitePath = `/play/${gameId}`;
+    const inviteUrl = `${web?.publicOrigin ?? localOrigin}${invitePath}`;
+    if (invites.length) {
+      for (const [i, { code }] of invites.entries()) console.log(`Asiento ${i + 1}: ${inviteUrl}#seat=${code}`);
+    } else console.log(`Invitación: ${inviteUrl}`);
     if (!web?.publicOrigin) console.log(`Para compartir vía ngrok, agregá ${invitePath} a la URL HTTPS del túnel.`);
     if (web?.password === undefined) console.log(`Contraseña de la mesa (compartila por separado): ${password}`);
   }
