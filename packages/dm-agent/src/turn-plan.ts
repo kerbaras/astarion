@@ -15,6 +15,7 @@ export const TURN_PLAN_KINDS = [
   "stunt",
   "improvise",
   "move_local",
+  "observe",
   "travel",
   "check",
   "check_condition",
@@ -146,6 +147,11 @@ export type Clarification = z.infer<typeof clarificationSchema>;
 
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
+  declarations: z.array(z.strictObject({
+    actor: idSchema,
+    span: z.string().trim().min(1).max(400),
+    kind: z.enum(["observe", "guard", "stay"]),
+  })).max(24).optional(),
   clarification: clarificationDraftSchema.optional(),
   decision: z.enum(["advance", "wait"]).optional(),
   consumedInputIds: z.array(z.string().min(1)).optional(),
@@ -177,8 +183,13 @@ const planInputSchema = z.strictObject({
   id: z.string().min(1).optional(), seat: idSchema, text: z.string().trim().min(1).max(1000), carriedOver: z.boolean().optional(),
 });
 
-const heldDepartureSchema = z.strictObject({ actor: idSchema, routeId: idSchema, destinationId: idSchema });
+const heldDepartureSchema = z.strictObject({
+  actor: idSchema, routeId: idSchema, destinationId: idSchema, vetoIds: z.array(idSchema).optional(),
+});
 type HeldDeparture = z.infer<typeof heldDepartureSchema>;
+
+const stayVetoSchema = z.strictObject({ actor: idSchema, agreedRouteIds: z.array(idSchema) });
+type StayVeto = z.infer<typeof stayVetoSchema>;
 
 export const turnPlanSchema = z.strictObject({
   runId: z.string().min(1),
@@ -187,6 +198,7 @@ export const turnPlanSchema = z.strictObject({
   inputs: z.array(planInputSchema),
   intents: z.array(turnPlanIntentSchema).max(24),
   heldDepartures: z.array(heldDepartureSchema).optional(),
+  stayVetoes: z.array(stayVetoSchema).optional(),
   clarification: clarificationSchema.optional(),
   decision: z.enum(["advance", "wait"]).optional(),
   consumedInputIds: z.array(z.string().min(1)).optional(),
@@ -199,7 +211,8 @@ export type IntentRejection = {
   message: string;
   alternatives: string[];
   obstacle?: string;
-  waitingFor?: string[];
+  routeId?: string;
+  vetoIds?: string[];
 };
 
 export type IntentResult = {
@@ -263,20 +276,21 @@ Reglas estrictas:
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
-- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo ("¿hay algo raro en el desagüe?", "¿el guardia parece nervioso?") es kind:"check" con la prueba de scene.checks que corresponda (o kind:"interact" si el jugador declara la transición). En cambio, una pregunta al DM sobre lo que ya sabe la mesa ("¿cómo sabemos su nombre?", "¿ya quedó abierta la compuerta?", "¿qué podemos hacer?") es kind:"scene_question", NUNCA un kind:"check" ni un kind:"interact" que el jugador no pidió. Si quiere mirar o acercarse a un feature de la escena sin prueba en scene.checks y sin declarar una transición, usá kind:"move_local" con targetId = id del feature (fuera de combate) para observarlo; nunca omitas la inspección de un jugador porque no haya prueba. Una pregunta a los compañeros es charla de mesa y no lleva intent.
+- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
 - Revisar si un aliado responde o respira es kind:"check_condition" con su targetId; no requiere herramienta, no cura ni estabiliza. Si declara también una curación, planificala por separado con la habilidad o consumible disponible; no inventes un tratamiento ni Esquivar.
 - Revisar, inspeccionar o saquear a un PNJ caído fuera de combate: usá kind:"search_body" con npcId de scene.bodies y bodyAction:"inspect", "search" o "take". «Reviso el cuerpo» es "search": si hay un solo cuerpo presente, usá ese npcId; si hay varios y no se identifica cuál, pedí aclaración. Buscar o inspeccionar no cambia la custodia y es válido aunque no haya objetos. Usá "take" solo si pide llevarse algo o saquear. Si nombra un objeto, copiá su nombre textual de span en itemSpan, incluso si el cuerpo no lo tiene. Agregá clueId solo si corresponde a ese mismo objeto en scene.props y el cuerpo lo tiene. Omití tanto itemSpan como clueId solo si pide saquear el cuerpo en general. No inventes objetos, no abras objetos ni reveles su contenido. No uses talk, check_condition, move_local ni handoff para registrar un cuerpo.
 - Posturas y apoyo: no omitas las declaraciones claras que no requieren tirar. Usá kind:"support" con supportAction:"cover" para cubrir al grupo, "guard" para montar guardia o mantenerse cerca protegiendo a alguien, "watch" para hacer de vigía, "listen" para ponerse a escuchar y "assist" para apoyar una maniobra sin una Ayuda autorizada. Conservá el detalle declarado en span. No son ataques, Esquivar ni maniobras que cambien el estado del lugar. En combate, "me cubro de los bastonazos" o esquivar para protegerse a sí mismo es kind:"defend".
 - Si alguien declara Esquivar y solo expresa que queda disponible, alerta o cerca para ayudar si hace falta, eso describe su postura al esquivar, no una segunda acción de support o help. Emití solo defend para la postura; conservá por separado cualquier movimiento que realmente haya declarado. No hagas depender Esquivar de ese movimiento salvo que el jugador lo haya condicionado.
-  - "Me quedo cerca de Mara" o "me quedo junto a la reja con el mandoble listo" son "guard": incluí el targetId de Mara o el featureId de la reja. "Me pongo junto a Mara" sí declara un movimiento.
+  - Antes de resolver, listá en declarations cada observación y cada guardia explícita, con actor, kind ("observe" o "guard") y su span textual. Citá exactamente ese mismo span al resolverla: observe se resuelve con observe o check y guard con supportAction:"guard". Proximidad, cautela, tener el arma lista, estar atento mientras viaja o examina no son montar guardia. No emitas support para una inspección. Una finalidad del viaje no se ejecuta antes de partir.
 - Posición en combate: si dice que se pone junto a un aliado o que avanza un tramo hacia un enemigo, usá kind:"move_local", moveAction:"step" y targetId como referencia (zone opcional; sin zone, el motor da un paso hacia esa referencia). Esto no traba combate, incluso en la misma zona. Solo si explícitamente busca trabarse cuerpo a cuerpo con un enemigo, usá moveAction:"engage" con ese targetId. Si se queda donde ya está para cubrir o vigilar, es support, no un movimiento obligatorio.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
-- Consentimiento de viaje: tomá la decisión explícita de cada jugador aunque la pregunta se haya dirigido a otro, incluida una reafirmación como «Voy hacia la Bóveda, ya lo dije». heldDepartures contiene el consentimiento ya dado para una salida pendiente. No lo pidas otra vez ni repitas intents de beats anteriores. Si un jugador nuevo dice que va con alguien de heldDepartures, usá la routeId de esa persona aunque haya varias salidas abiertas. Si nombra el destino sin elegir camino y hay una sola ruta pendiente hacia allí, usá esa routeId.
+- Consentimiento de viaje: el grupo sigue al héroe que declara viajar por una salida abierta salvo que otro declare quedarse o elija otro camino abierto. El silencio, pasar y resolver una acción local antes de partir no son objeciones. No generes intents travel para los que no lo dijeron. heldDepartures contiene la decisión previa y vetoIds identifica a quien dijo que se queda. No repitas intents de beats anteriores. Si un jugador dice que va con alguien de heldDepartures, usá la routeId de esa persona aunque haya varias salidas abiertas. Si nombra el destino sin elegir camino y hay una sola ruta pendiente hacia allí, usá esa routeId.
 - Si scene.resolutionRouteId está presente, esa ruta ya está abierta por lo que el grupo resolvió en canon. Usala para avanzar hacia su destino si los jugadores no eligen otra ruta. No repitas la maniobra resuelta ni conviertas una pregunta sobre el paso en consentimiento para cruzar.
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
-- Ante una propuesta de viaje, "me quedo acá" o "no voy" es una respuesta concreta: consumí ese mensaje y emití kind:"stay" con el span textual, aunque el jugador haga otra cosa en el lugar. No es indecisión: no vuelvas a pedir que elijan entre salir y quedarse. Si ese mismo jugador se corrige explícitamente después, usá solo su última decisión.
+- Ante una propuesta de viaje, si un jugador rechaza cruzar o dice que se queda en la escena cuando los demás se vayan, registrá declarations kind:"stay" y el intent stay con el mismo span. Distinguilo de describir dónde hace una acción local: «Me quedo junto a la reja y escucho si se acercan» declara escuchar ahí, no quedarse atrás; «Me quedo junto al grupo y examino las raíces» declara examinar, no vetar el viaje. No emitas stay por postura, proximidad ni acciones locales. Si el jugador se corrige explícitamente, usá solo su última decisión.
+- stayVetoes registra quién declaró quedarse y las rutas específicas que después aceptó. Aceptar una ruta no implica aceptar las demás.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
   - Las preguntas directas sobre lo que el grupo vio u oyó también merecen respuesta aunque la escena no aporte ningún indicio. Si no hay un PNJ pertinente ni evidencia visible que responda, usá "scene_question" con la pregunta textual en span; no inventes lo que otros héroes contestarían ni reveles información oculta. No lo uses para preguntas retóricas, reglas, decisiones para otros jugadores ni propuestas como «¿vamos?». Una pregunta y una acción en el mismo mensaje pueden resolverse juntas.
   - Si un héroe hace un comentario de pasada y declara una acción concreta en el mismo beat, resolvé la acción: el comentario sin pedido o pregunta no es un intent talk. Conservá las preguntas, los pedidos y los tratos genuinos.
@@ -326,6 +340,11 @@ export function travelDestination(state: Projection, { destinationId, routeId }:
   return destinationId ?? state.sceneWorld?.topology.routes.find(({ id }) => id === routeId)?.to;
 }
 
+export function openTravelRoute(state: Projection, sessionId: string, intent: TurnPlanIntent) {
+  return projectScene(state, sessionId)?.reachableExits.find((route) =>
+    (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route));
+}
+
 type PendingClarification = Clarification & { originalText: string; plannedSpans: string[] };
 
 export function pendingClarification(plan: TurnPlan): PendingClarification | undefined {
@@ -363,24 +382,57 @@ function clarificationContext(
 
 /** Consent for the pending departure, not an action to replay on a later beat. */
 export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[], state: Projection, sessionId: string): HeldDeparture[] {
-  if (state.sessions.get(sessionId)?.combat || results.some(({ kind, status, rejection }) =>
-    ((kind === "travel" || kind === "stay") && status === "applied") || rejection?.code === "party_stayed")) return [];
+  if (state.sessions.get(sessionId)?.combat || results.some(({ kind, status }) =>
+    kind === "travel" && status === "applied")) return [];
 
   const scene = projectScene(state, sessionId);
   const heroes = new Set(spotlightSeats(state, sessionId));
-  const held = new Map((plan.heldDepartures ?? []).map((departure) => [departure.actor, departure]));
+  const held = new Map((plan.heldDepartures ?? []).map((departure) => [departure.actor, { ...departure }]));
+  const withdrawn = new Map<string, Set<string>>();
   for (const result of results) {
     if (result.kind !== "travel" || result.status !== "rejected") continue;
     const travel = plan.intents.find(({ id }) => id === result.intentId);
-    if (travel?.fallbackFor && result.rejection?.code !== "party_split") continue;
-    held.delete(result.actor);
-    if (!travel || result.rejection?.code !== "party_split") continue;
+    const pending = result.rejection?.code === "party_split" || result.rejection?.code === "party_stayed";
+    if (travel?.fallbackFor && !pending) continue;
+    if (!travel || !pending) continue;
     const exit = scene?.reachableExits.find((route) => (travel.routeId ? route.id === travel.routeId : route.to === travel.destinationId)
       && !routeNeed(state, sessionId, route));
-    if (exit) held.set(result.actor, { actor: result.actor, routeId: exit.id, destinationId: exit.to });
+    if (exit) {
+      if (plan.heldDepartures?.some(({ routeId, vetoIds }) => routeId === exit.id && vetoIds?.includes(result.actor))) {
+        const actors = withdrawn.get(exit.id) ?? new Set<string>();
+        actors.add(result.actor);
+        withdrawn.set(exit.id, actors);
+      }
+      held.set(result.actor, { actor: result.actor, routeId: exit.id, destinationId: exit.to,
+        ...(result.rejection?.vetoIds?.length && { vetoIds: result.rejection.vetoIds }) });
+    }
+  }
+  const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
+  if (stays.length || withdrawn.size) for (const departure of held.values()) {
+    departure.vetoIds = [...new Set([...(departure.vetoIds ?? []).filter((actor) =>
+      !withdrawn.get(departure.routeId)?.has(actor)), ...stays])];
   }
   return [...held.values()].filter(({ actor, routeId }) => heroes.has(actor)
     && scene?.reachableExits.some((route) => route.id === routeId && !routeNeed(state, sessionId, route)));
+}
+
+export function departureStayVetoes(plan: TurnPlan, results: readonly IntentResult[], state: Projection, sessionId: string): StayVeto[] {
+  if (state.sessions.get(sessionId)?.combat || results.some(({ kind, status }) =>
+    (kind === "travel" || kind === "flee") && status === "applied")) return [];
+
+  const seats = new Set(spotlightSeats(state, sessionId));
+  const vetoes = new Map((plan.stayVetoes ?? []).map(({ actor, agreedRouteIds }) => [actor, new Set(agreedRouteIds)]));
+  const stays = new Set(results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor));
+  for (const actor of stays) vetoes.set(actor, new Set());
+  for (const result of results) {
+    const agreed = vetoes.get(result.actor);
+    if (!agreed || stays.has(result.actor) || result.kind !== "travel" || result.status !== "rejected"
+      || (result.rejection?.code !== "party_stayed" && result.rejection?.code !== "party_split")) continue;
+    const intent = plan.intents.find(({ id }) => id === result.intentId);
+    const route = intent && openTravelRoute(state, sessionId, intent);
+    if (route) agreed.add(route.id);
+  }
+  return [...vetoes].flatMap(([actor, agreed]) => seats.has(actor) ? [{ actor, agreedRouteIds: [...agreed] }] : []);
 }
 
 /** What the fiction still asks before the party can take an authored route, or undefined once the engine opens it. */
@@ -418,6 +470,13 @@ function leftIn(state: Projection, sessionId: string, heroId: string): string | 
 
 export type PlanContext = ReturnType<typeof buildPlanContext>;
 
+const legacyDemoObservations = new Set([
+  "compuerta_seca/crossroads/inspeccionar_compuerta",
+  "compuerta_seca/boveda_de_raices/buscar_baldosa",
+  "compuerta_seca/camara_del_portal/leer_sello",
+  "compuerta_inundada/boveda_de_raices/examinar_baldosa_inundada",
+]);
+
 export function buildPlanContext(
   state: Projection,
   events: readonly CanonEvent[],
@@ -426,6 +485,7 @@ export function buildPlanContext(
   held: readonly HeldDeparture[] = [],
   clarification?: PendingClarification,
   mustAdvance?: boolean,
+  stayVetoes: readonly StayVeto[] = [],
 ) {
   const scene = projectScene(state, sessionId);
   const world = state.sceneWorld;
@@ -484,6 +544,8 @@ export function buildPlanContext(
       skill: check.skill ?? null,
       dc: check.dc,
       reason: check.reason,
+      observation: check.observation ?? (state.run.campaignId === "canon_demo"
+        && legacyDemoObservations.has(`${world.topology.id}/${scene.id}/${check.id}`) ? true : undefined),
       help: check.help ?? null,
       unavailableFor: party.flatMap(({ id }) => {
         const reason = stakesCheckBlocker(state, { sessionId, actor: id }, id, check.id);
@@ -582,10 +644,10 @@ export function buildPlanContext(
     spentActors: actionState ? [...actionState.actions.entries()].filter(([, s]) => s.used > 0).map(([actor]) => actor) : [],
   } : { active: false };
 
-  const heldContext = held.flatMap(({ actor, routeId, destinationId }) => {
+  const heldContext = held.flatMap(({ actor, routeId, destinationId, vetoIds }) => {
     const exit = scene?.reachableExits.find((route) => routeId ? route.id === routeId : route.to === destinationId);
     const leader = sheets.get(actor);
-    return exit && leader ? [{ leaderId: actor, leaderName: leader.name, routeId: exit.id, to: exit.to }] : [];
+    return exit && leader ? [{ leaderId: actor, leaderName: leader.name, routeId: exit.id, to: exit.to, vetoIds }] : [];
   });
 
   return {
@@ -594,6 +656,7 @@ export function buildPlanContext(
     combat: combatContext,
     party,
     heldDepartures: heldContext,
+    ...(stayVetoes.length && { stayVetoes }),
     ...(mustAdvance !== undefined && { mustAdvance }),
     inputs: inputs.map((input) => clarification?.seat === input.seat
       ? { ...input, clarification: clarificationContext(clarification, input.text) }
@@ -966,7 +1029,7 @@ function droppedIndependentInspection(
     const matched = featureTokens.find(({ tokens: ft }) => [...ft].some((word) => tokens.has(word)));
     if (matched) {
       return `${input.seat} declaró una acción independiente («${input.text}») sobre ${matched.feature.name} y no figura en intents. `
-        + `Incluí su intent (check, interact o move_local con targetId:"${matched.feature.id}") junto con la aclaración.`;
+        + `Incluí su intent (observe, check, interact o move_local con targetId:"${matched.feature.id}") junto con la aclaración.`;
     }
   }
   return undefined;
@@ -1127,6 +1190,38 @@ function intentSourceProblem(
   }
 }
 
+function declaredObservationProblem(
+  declarations: TurnPlanDraft["declarations"], intents: readonly TurnPlanIntent[],
+  inputs: readonly TurnPlan["inputs"][number][], clarification: ClarificationDraft | undefined,
+  scene: PlanContext["scene"],
+) {
+  const options = clarification?.options.map(({ intent }) => intent) ?? [];
+  const planned = [...intents, ...options];
+  const matches = (intent: TurnPlanIntent, declaration: NonNullable<TurnPlanDraft["declarations"]>[number]) =>
+    intent.actor === declaration.actor && intent.span === declaration.span;
+  const isGuard = (intent: TurnPlanIntent) => intent.kind === "support" && intent.supportAction === "guard";
+  for (const intent of planned) {
+    const kind = isGuard(intent) ? "guard" : intent.kind === "observe" || intent.kind === "stay" ? intent.kind : undefined;
+    if (kind && !declarations?.some((declaration) => declaration.kind === kind && matches(intent, declaration))) {
+      return `La acción de ${intent.actor} («${intent.span}») requiere una declaración textual de tipo ${kind}.`;
+    }
+  }
+  for (const declaration of declarations ?? []) {
+    const { actor, span, kind } = declaration;
+    if (!inputs.some(({ seat, text }) => seat === actor && text.includes(span))) {
+      return `Copiá el span textual de ${actor} para la declaración ${kind}.`;
+    }
+    const mapped = planned.filter((intent) => matches(intent, declaration));
+    const valid = (intent: TurnPlanIntent) => kind === "guard" ? isGuard(intent) : kind === "stay" ? intent.kind === "stay"
+      : intent.kind === "observe" || (intent.kind === "check" && scene?.checks.some(({ id, observation }) => id === intent.checkId && observation));
+    if (!mapped.length || mapped.some((intent) => !valid(intent)) || (kind === "observe" && planned.some((intent) =>
+      intent.actor === actor && intent.kind === "support"
+      && (intent.span.includes(span) || span.includes(intent.span))))) {
+      return `Conservá la declaración ${kind} de ${actor} («${span}») con su span exacto y sin sustituirla por otra acción.`;
+    }
+  }
+}
+
 export async function planTurn(
   model: DmModel,
   params: {
@@ -1137,12 +1232,13 @@ export async function planTurn(
     events: readonly CanonEvent[];
     inputs: readonly TurnPlan["inputs"][number][];
     heldDepartures?: readonly HeldDeparture[];
+    stayVetoes?: readonly StayVeto[];
     clarification?: PendingClarification;
     mustAdvance?: boolean;
   },
 ): Promise<TurnPlan> {
   const context = buildPlanContext(
-    params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance,
+    params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance, params.stayVetoes,
   );
   const messages: Message[] = [{ role: "user", text: JSON.stringify(context) }];
   const inputIds = new Set(params.inputs.map(({ id }) => id));
@@ -1191,6 +1287,7 @@ export async function planTurn(
           ?? (consumedInputIds?.length === 0
             ? undefined : intentSourceProblem(intents, beatInputs, params.clarification))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
+          ?? declaredObservationProblem(parsed.data.declarations, intents, beatInputs, clarification, context.scene)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(intents, context.scene, beatInputs)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)
@@ -1211,6 +1308,7 @@ export async function planTurn(
         inputs: [...params.inputs],
         intents: parsed.data.intents,
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
+        ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),
         ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),
