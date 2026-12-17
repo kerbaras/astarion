@@ -11,6 +11,8 @@ import type { Combatant, MonsterSheet } from "./rulesets/d20/schemas.js";
 import type { ZoneId } from "./rulesets/d20/constants.js";
 import { DEFEATED_DISPOSITION, npcInScene, projectScene } from "./scenes.js";
 
+export class ReachAssistIncapacitatedTargetError extends Error {}
+
 export type ActionState = {
   monsters: Map<string, MonsterSheet>;
   positions: Map<string, ZoneId>;
@@ -197,8 +199,11 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
     const feature = projectScene(state, sessionId)?.features.get(input.reachFeatureId);
     if (combat || actor.actorKind !== "character" || target?.actorKind !== "character" || actorId === targetId
       || input.improvisation.target !== "ally" || roll?.kind !== "check" || input.improvisation.effects.length
-      || feature?.zone === undefined || isActorIncapacitated(target) || target.sheet.caido || target.sheet.hp <= 0) {
+      || feature?.zone === undefined) {
       throw new Error("A reach assist needs a checked exploration action, a standing ally and a feature with a position");
+    }
+    if (isActorIncapacitated(target) || target.sheet.hp <= 0) {
+      throw new ReachAssistIncapacitatedTargetError(`${target.sheet.name} no está en condiciones de aprovechar la ayuda`);
     }
     if (actor.sheet.zone !== target.sheet.zone) throw new Error("A reach assist needs both heroes in the same zone");
   }

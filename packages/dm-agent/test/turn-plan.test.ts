@@ -2395,6 +2395,23 @@ test("a structured reach answer takes precedence over general help", (t) => {
   assert.match(outcome.beats.find(({ ref }) => ref === "r:i1")?.confirmedResult ?? "", /cruzar el patio hasta el farol/);
 });
 
+test("a boost refused because the ally is down does not imply a spent action", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!.zone = "cuerpo_a_cuerpo";
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: { ...makeSheet("bea", "Bea"), hp: 0, caido: true } }, ctx);
+  const execution = play("ana", {
+    kind: "improvise", targetId: "bea", reachFeatureId: "lantern",
+    improvisation: { id: "lift", name: "Alzar a Bea", target: "ally", roll: "check", stat: "FUE", difficulty: "media" },
+  }, "Alzo a Bea para que alcance el farol");
+  assert.equal(execution.results[0].rejection?.code, "invalid_target");
+  assert.equal(execution.results[0].spentAction, false);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const refusal = outcome.beats.find(({ kind }) => kind === "rejected");
+  assert.match(refusal?.requiredText ?? "", /Bea no está en condiciones/);
+  assert.equal(refusal?.occupiedActors, undefined);
+});
+
 test("an NPC's repeated known answer confirms the canonical fact directly without re-quoting the speech", (t) => {
   const kit = sluiceKit();
   Object.assign(kit.kit.npcs[0], { answers: [{ id: "mechanism", topic: "Cómo abrir la compuerta",

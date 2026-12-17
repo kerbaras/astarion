@@ -1,4 +1,4 @@
-import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resumeRule, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -1880,6 +1880,9 @@ function adjudicateAct(
   } catch (error) {
     combatSeqs.push(...opening);
     if (error instanceof CombatRangeError) return { result: rejectRange(intent, error, read(), sessionId) };
+    if (error instanceof ReachAssistIncapacitatedTargetError) {
+      return { result: reject(intent, "invalid_target", error.message, read(), sessionId, error.message) };
+    }
     const message = error instanceof Error ? error.message : String(error);
     return { result: reject(intent, classifyError(message), message, read(), sessionId) };
   }

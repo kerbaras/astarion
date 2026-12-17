@@ -1,6 +1,6 @@
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { validateActionCommand } from "./action-legality.js";
-export { isCheckSuccessTransition } from "./action-legality.js";
+export { isCheckSuccessTransition, ReachAssistIncapacitatedTargetError } from "./action-legality.js";
 import { bossTactic } from "./boss-tactics.js";
 import { DEFAULT_CHECK_OPTIONS } from "./check-options.js";
 import type { CheckOptions } from "./check-options.js";
