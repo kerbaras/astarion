@@ -294,3 +294,22 @@ test("serve rejects a relative or invalid external kit before creating game data
     assert.ok(!existsSync(log) && !existsSync(`${log}.games`));
   }
 });
+
+test("host and serve reject external kits with runtime 1 before loading the file", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-legacy-kit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, "audit.jsonl");
+  const kit = join(dir, "missing.private.json");
+  for (const command of ["host", "serve"]) {
+    for (const option of ["--kit", "ASTARION_KIT_PATH"]) {
+      const args = option === "--kit" ? ["--kit", kit] : [];
+      const env = option === "ASTARION_KIT_PATH" ? { ASTARION_KIT_PATH: kit } : {};
+      const result = spawnSync(process.execPath, [cli, command, "--log", log, "--runtime", "1", ...args], {
+        env: { ...env, HOME: dir, USERPROFILE: dir }, encoding: "utf8", timeout: 5000,
+      });
+      assert.equal(result.status, 1, result.stderr);
+      assert.ok(result.stderr.includes(`${option} requiere runtime 2; no se puede usar con --runtime 1.`), result.stderr);
+      assert.ok(!existsSync(log) && !existsSync(`${log}.games`));
+    }
+  }
+});

@@ -158,8 +158,11 @@ async function main() {
     return;
   }
   const kitPath = hosted ? values.kit ?? process.env.ASTARION_KIT_PATH : undefined;
-  const kitCampaign = kitPath === undefined ? undefined
-    : loadExternalKit(kitPath, values.kit === undefined ? "ASTARION_KIT_PATH" : "--kit");
+  const kitOption = values.kit === undefined ? "ASTARION_KIT_PATH" : "--kit";
+  if (kitPath !== undefined && values.runtime === "1") {
+    throw new Error(`${kitOption} requiere runtime 2; no se puede usar con --runtime 1.`);
+  }
+  const kitCampaign = kitPath === undefined ? undefined : loadExternalKit(kitPath, kitOption);
   const manualRolls = values.dados !== "auto";
   const narratorProvider = narratorName ? (narratorOverride ?? provider) : undefined;
   const usesOpenRouter = provider === "openrouter" || narratorProvider === "openrouter";
