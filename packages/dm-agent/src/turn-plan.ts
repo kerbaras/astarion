@@ -443,7 +443,7 @@ Reglas estrictas:
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
 - Si varios héroes declaran hacer por su cuenta la misma maniobra directa disponible sin prueba, conservá los intentos kind:"interact" con el mismo transitionId explícito. El motor aplica el cambio una sola vez; no inventes otro paso ni una aclaración.
 - Ambigüedad genuina: usá clarification SOLO cuando una declaración tenga 2-4 lecturas distintas y TODAS sean ejecutables ahora mismo en canon. Cada entrada de options lleva { label, intent } con un intent distinto y ejecutable para ese seat (PNJ presente y no derrotado, transición cuyo from coincida con feature.state, prueba disponible, salida con open:true, objetivo existente). Si solo una lectura es ejecutable ahora (p. ej. una compuerta trabada solo admite calzar el pasador, no levantarla), ejecutala directamente sin preguntar. No inventes alternativas que el jugador no mencionó, ni pidas aclaración para un seat que ya viaja a otra escena en este turno. La mesa lee question y los label textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones e inspecciones independientes y claras del turno, incluso de otros seats y otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
-- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. options vincula cada displayedLabel con su opción. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Para ejecutar la opción elegida, conservá la acción de selectedIntent; podés cambiar su id. Para contestar una pregunta elegida por número o etiqueta, usá ese número o etiqueta literal como span y completá questionOutcome. Aplicá la elección a la parte pendiente de originalText, sin arrastrar los plannedSpans que ya se procesaron. Si el jugador agrega o vuelve a declarar algo en la respuesta, cubrilo por separado con un intent o una disposición que cite ese fragmento nuevo. Si cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
+- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. options vincula cada displayedLabel con su opción. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Para ejecutar la opción elegida, conservá la acción y el span original de selectedIntent; podés cambiar su id y completar questionOutcome. Aplicá la elección a la parte pendiente de originalText, sin arrastrar los plannedSpans que ya se procesaron. Si el jugador agrega o vuelve a declarar algo en la respuesta, cubrilo por separado con un intent o una disposición que cite ese fragmento nuevo. Si cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
 
 export function projectCharacterSheets(state: Projection): Map<string, CharacterSheet> {
   const result = new Map<string, CharacterSheet>();
@@ -536,6 +536,14 @@ function clarificationSelection(pending: PendingClarification | undefined, { sea
   if (!selectedIntent) return undefined;
   const marker = numberedClarificationChoice(text)?.[0] ?? text.trim();
   return { option: selectedIntent, reading: selectedReading, marker, end: text.length - text.trimStart().length + marker.length };
+}
+
+function selectedOption(intent: TurnPlanIntent, inputs: readonly TurnPlan["inputs"][number][], pending?: PendingClarification) {
+  for (const input of inputs) {
+    const selection = clarificationSelection(pending, input);
+    if (selection && (intent.span === selection.option.span || declarationWords(intent.span) === declarationWords(selection.marker))
+      && matchesClarificationOption(intent, selection.option)) return selection.option;
+  }
 }
 
 /** Consent for the pending departure, not an action to replay on a later beat. */
@@ -1653,6 +1661,8 @@ export async function planTurn(
         const beatInputs = consumedInputIds?.length
           ? params.inputs.filter(({ id }) => id === undefined || consumedInputIds.includes(id))
           : params.inputs;
+        const hasLiteralSource = (intent: TurnPlanIntent) => beatInputs.some(({ seat, text }) => seat === intent.actor && text.includes(intent.span))
+          || selectedOption(normalizeAllyCallout(intent, context.party), beatInputs, params.clarification)?.span === intent.span;
         const deferredCheer = intents.some(({ kind }) => kind === "travel") && consumedInputIds?.length
           && params.inputs.some(({ id, text }) => id !== undefined && isTravelCheer(text) && !consumedInputIds.includes(id));
         problem = (clarification
@@ -1661,11 +1671,9 @@ export async function planTurn(
           ?? (intents.some(({ kind, actor, span }) => kind === "pass_turn"
             && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
             ? 'Para pass_turn, copiá en span la declaración textual del propio jugador.' : undefined)
-          ?? (intents.some(({ kind, actor, span }) => kind === "scene_question"
-            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+          ?? (intents.some((intent) => intent.kind === "scene_question" && !hasLiteralSource(intent))
             ? 'Para scene_question, copiá en span la pregunta textual del propio jugador.' : undefined)
-          ?? (intents.some(({ questionOutcome, actor, span }) => questionOutcome
-            && !beatInputs.some(({ seat, text }) => seat === actor && text.includes(span)))
+          ?? (intents.some((intent) => intent.questionOutcome && !hasLiteralSource(intent))
             ? "Cada questionOutcome tiene que apuntar al fragmento literal del mensaje de quien pregunta." : undefined)
           ?? (consumedInputIds?.length === 0 ? undefined
             : intentSourceProblem(intents.map((intent) => normalizeAllyCallout(intent, context.party)), beatInputs, params.clarification))
@@ -1689,12 +1697,17 @@ export async function planTurn(
       const intents = parsed.data.intents.map((intent) => normalizeAllyCallout(intent, context.party));
       const { coveredDispositions, uncovered, intentWords, coveredWords } = inputCoverage(params.inputs, intents, parsed.data.dispositions,
         parsed.data.clarification, parsed.data.consumedInputIds, params.clarification);
+      const beatInputs = params.inputs.filter(({ id }) =>
+        id === undefined || parsed.data.consumedInputIds === undefined || parsed.data.consumedInputIds.includes(id));
       const plan = turnPlanSchema.parse({
         runId: params.runId,
         turn: params.turn,
         sequence: context.sequence,
         inputs: [...params.inputs],
-        intents,
+        intents: intents.map((intent) => {
+          const option = selectedOption(intent, beatInputs, params.clarification);
+          return option ? { ...intent, span: option.span } : intent;
+        }),
         dispositions: coveredDispositions,
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),

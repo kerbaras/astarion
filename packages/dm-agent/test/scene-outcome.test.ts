@@ -5358,6 +5358,40 @@ test("a renewed request completes an authored narrative handoff without repeatin
   assert.doesNotMatch(renderSceneOutcome(third.outcome), /carta sellada/u);
 });
 
+test("a numbered clarification preserves the authored handoff request when it executes", async (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "En cuanto pueda bajar sin peligro, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "Con la entrada despejada, la herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const originalText = "¿Podés bajar ahora y darnos la carta?";
+  const selected: TurnPlanIntent = { id: "option", kind: "talk", actor: "ana", span: originalText,
+    npcId: "herbalist", dialogueKind: "known", answerId: "constancia" };
+  const first = play(store, ctx, 1, [{ ...selected, span: "¿Puede bajar con la carta?" }]);
+  assert.match(renderSceneOutcome(first.outcome), /sin peligro/u);
+
+  const planned = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ ...selected, span: "1", questionOutcome: { status: "answered" } }],
+      } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: store.project(), events: store.read(),
+    inputs: [{ seat: "ana", text: "1" }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le pedís la carta?",
+      readings: ["A la herbolaria", "Al sereno"], plannedSpans: [], optionIntents: [
+        selected, { id: "other", kind: "talk", actor: "ana", span: originalText, npcId: "guard", dialogueKind: "agenda" },
+      ] },
+  });
+  executeTurnPlan(planned, store, ctx, { manualRolls: false });
+  assert.ok(store.read().some((event) => event.type === "npc_utterance"
+    && event.payload.narrativeHandoff?.answerId === "constancia"));
+  assert.equal(planned.intents[0].span, originalText);
+});
+
 test("an explicit departure with the letter in hand follows its narrative handoff without another declaration", (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [

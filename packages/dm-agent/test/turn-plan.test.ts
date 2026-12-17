@@ -781,7 +781,7 @@ test("a numeric clarification reply answers the saved NPC question with the repl
       plannedSpans: [], optionIntents: [selected, { id: "option2", kind: "talk", actor: "ana", span: originalText,
         npcId: "guard", dialogueKind: "agenda" }] },
   });
-  assert.deepEqual(plan.intents, [answer]);
+  assert.deepEqual(plan.intents, [{ ...answer, span: originalText }]);
   assert.deepEqual(plan.dispositions, []);
   assert.equal(attempts, 1);
 });
