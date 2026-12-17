@@ -338,6 +338,14 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         const { action, args } = event.payload;
         fact = describeAct(outcome, nameOf, Boolean(event.payload.inspiration),
           action === "improvise" && typeof args.targetId === "string" ? args.targetId : undefined);
+        if (action === "improvise" && typeof args.reachFeatureId === "string" && typeof args.targetId === "string"
+          && (outcome as unknown as ActedOutcome).check?.success) {
+          const feature = sceneDef(state.sessions.get(sessionId)?.sceneId ?? "")?.features.find(({ id }) => id === args.reachFeatureId);
+          if (feature) {
+            const reach = `${nameOf(args.targetId)} ya puede alcanzar ${feature.name} con esa ayuda`;
+            return beat(`${sentence(fact)} ${sentence(reach)}`, { requiredText: reach });
+          }
+        }
       } else if (outcome.kind === "attack_resolved") {
         const target = nameOf(String(outcome.targetId));
         fact = `${nameOf(String(outcome.attackerId))} ${outcome.hit ? "impacta a" : "falla contra"} ${target} (${Number(outcome.total)} contra defensa ${Number(outcome.targetDef)}${outcome.hit ? `, ${Number(outcome.damage)} de daño` : ""})${outcome.targetDowned ? `; ${target} cae` : ""}`;
@@ -933,7 +941,7 @@ export function buildSceneOutcome(params: {
         if (fact) beats.push({ ref, ...eventBeat(fact, { confirmedResult: fact }) });
         continue;
       }
-      const direct = sceneQuestionAnswer(state, sessionId, question, knowledge, intent.targetId, crossedFrom);
+      const direct = result.summary ?? sceneQuestionAnswer(state, sessionId, question, knowledge, intent.targetId, crossedFrom);
       const undisclosed = [...knowledge.withheldNames, ...knowledge.hiddenTerms].some((term) => mentionsTableTerm(question, term));
       const fact = direct ?? `${nameOf(result.actor)}, por ahora no hay indicios que respondan a esta pregunta${undisclosed ? "" : `: ${question}`}`;
       beats.push({ ref, ...eventBeat(sentence(fact), { confirmedResult: sentence(fact) }) });
@@ -1036,10 +1044,12 @@ export function buildSceneOutcome(params: {
         ? { ref, ...eventBeat(result.summary, { confirmedResult: result.summary }) }
         : { ref, kind: "result", fact: sentence(result.summary), numbers: numbersIn(result.summary) });
     }
-    if (result.kind === "move_local" && result.eventSeqs.length === 0 && intent?.targetId && scene && sameScene
+    if (result.kind === "move_local" && intent?.targetId && scene && sameScene
       && !mootFeatures.has(intent.targetId)) {
       const candidate = scene.features.get(intent.targetId);
-      const feature = candidate && !hiddenFeature(candidate) ? candidate : undefined;
+      const position = scene.positions.get(result.actor) ?? projectCharacterSheets(state).get(result.actor)?.zone;
+      const feature = candidate && !hiddenFeature(candidate) && (candidate.zone === undefined || position === candidate.zone)
+        ? candidate : undefined;
       const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
       const actions = feature?.transitions?.filter(({ id, from }) => from === feature.state
         && !checks.some((check) => isCheckSuccessTransition(check, feature.id, id))) ?? [];

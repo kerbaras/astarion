@@ -1234,6 +1234,10 @@ async function assertSharedSealInversion(t: TestContext, text: string) {
   assert.ok(requested.type === "roll_requested");
   store.record({ type: "answer_roll", rollId: requested.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "cai" });
   store.record(resumeRule(replay(store.read()), requested.payload.rollId), ctx);
+  for (const actorId of ["ana", "bea"]) {
+    store.record({ type: "move_local", sceneId: "camara_del_portal", actorId, action: "step",
+      targetZone: "cuerpo_a_cuerpo", cause: { sourceId: actorId } }, ctx);
+  }
   const events = store.read();
   const inputs = [{ seat: "ana", text }, { seat: "bea", text }];
   let calls = 0;

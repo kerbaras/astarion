@@ -84,6 +84,8 @@ export const turnPlanIntentSchema = z.strictObject({
   abilityId: idSchema.optional(),
   itemId: idSchema.optional(),
   featureId: idSchema.optional(),
+  reachFeatureId: idSchema.optional().describe("Feature cuyo alcance otorga una prueba de ayuda física exitosa a targetId; solo para improvise."),
+  reachQuestion: z.literal(true).optional().describe("Pregunta al DM sobre cómo alcanzar el feature indicado por targetId."),
   transitionId: idSchema.optional(),
   checkId: idSchema.optional(),
   inspiration: z.literal(true).optional(),
@@ -111,11 +113,15 @@ export const turnPlanIntentSchema = z.strictObject({
   question: z.string().trim().min(1).max(400).optional(),
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
-}).superRefine(({ kind, improvisation }, ctx) => {
+}).superRefine(({ kind, improvisation, reachFeatureId, targetId, actor }, ctx) => {
   const message = kind === "improvise"
     ? improvisation ? improvisationCheckError(improvisation) : "Falta describir la maniobra improvisada."
     : improvisation && "Solo kind:improvise lleva improvisation.";
   if (message) ctx.addIssue({ code: "custom", path: ["improvisation"], message });
+  if (reachFeatureId && (kind !== "improvise" || improvisation?.roll !== "check"
+    || improvisation.target !== "ally" || !targetId || targetId === actor)) {
+    ctx.addIssue({ code: "custom", path: ["reachFeatureId"], message: "Indicá una prueba improvisada para ayudar a otro héroe a alcanzar un feature." });
+  }
 });
 
 export type TurnPlanIntent = z.infer<typeof turnPlanIntentSchema>;
@@ -257,6 +263,8 @@ Reglas estrictas:
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
 - Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes.
+- Alcance en exploración: scene.features[].approach describe cómo llegar a ese elemento; su zone es la posición que exige la interacción directa. Para acercarse, usá move_local con targetId del feature, no una improvisación ni un viaje. Si pregunta cómo llegar o qué le impide alcanzar un elemento, usá scene_question con reachQuestion:true y targetId del feature. Usá el elemento canónico para sus partes: los barrotes o el cerrojo para la reja, y la grieta, runa partida o glifo para el sello del arco. No inventes una altura ni otra barrera. Un intento de empujar la reja usa su transición de abrir si existe, aun si antes falta soltar o forzar el cierre.
+- Si un héroe alza, impulsa o sostiene a otro para que alcance directamente un feature con zone, registrá kind:"improvise" con reachFeatureId de ese feature, targetId del aliado, target:"ally" y roll:"check". Ordenalo antes de la maniobra beneficiada si se declaran juntas. Un éxito se refleja en scene.reachAssists y habilita la interacción sin acercamiento separado; no repitas la tirada si el mismo aliado sigue sosteniéndolo. Esto no abre rutas ni cambia el estado del elemento sin su acción canónica. Por ejemplo, trazar el cierre en la grieta del sello es la transición que lo sella; si ya se selló no se necesita repetirla, y si aún no se leyó la runa, ese paso sigue siendo necesario.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
 - Conservá el orden declarado por cada jugador. En combate, el movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
 - En combate, si el jugador activo declara que cede la iniciativa ("Paso turno", "Termino mi turno"), usá kind:"pass_turn", con esa declaración literal en span, aunque venga después de charla o ya haya usado el movimiento. No es Esquivar ni consume una acción. No lo uses para preguntas, sugerencias a otro jugador ni charla que no declare ceder el turno.
@@ -464,10 +472,12 @@ export function buildPlanContext(
     question: scene.question,
     sensoryFrame: scene.sensoryFrame ?? null,
     terminal: scene.terminal,
+    reachAssists: [...scene.reachAssists].map(([heroId, assist]) => ({ heroId, ...assist })),
     features: [...scene.features.values()].map((feature) => ({
       id: feature.id,
       name: feature.name,
       state: feature.state,
+      ...(feature.zone !== undefined && { zone: feature.zone, approach: feature.approach }),
       transitions: (feature.transitions ?? [])
         .map(({ id, from, to, action }) => {
           const gate = checks.find((check) => isCheckSuccessTransition(check, feature.id, id));
@@ -884,7 +894,7 @@ function optionSignature(intent: TurnPlanIntent): string {
     intent.kind, intent.targetId, intent.npcId, intent.dialogueKind, intent.clueId, intent.offerId,
     intent.featureId, intent.transitionId, intent.checkId, intent.routeId, intent.exitId,
     intent.destinationId, intent.abilityId, intent.itemId, intent.helpedPlayerId, intent.zone,
-    intent.moveAction, intent.restKind, intent.stuntSource, intent.question, intent.improvisation, intent.bodyAction, intent.itemSpan,
+    intent.moveAction, intent.restKind, intent.stuntSource, intent.question, intent.improvisation, intent.reachFeatureId, intent.bodyAction, intent.itemSpan,
   ]);
 }
 

@@ -35,6 +35,14 @@
             "npcIds": ["vigia", "rastreador"],
             "features": [
               {
+                "id": "cadena_del_sendero",
+                "name": "Cadena de Hierro",
+                "zone": "cuerpo_a_cuerpo",
+                "approach": "bajar por el sendero de la hondonada hasta la cadena",
+                "initialState": "tendida",
+                "states": ["tendida"]
+              },
+              {
                 "id": "hito_del_sur",
                 "name": "Hito del Sur",
                 "initialState": "cubierto",
@@ -140,6 +148,8 @@
                 "id": "reja_boveda",
                 "name": "Reja de la Bóveda",
                 "passageTo": "camara_del_portal",
+                "zone": "cuerpo_a_cuerpo",
+                "approach": "acercarse al umbral de piedra, del lado de la Bóveda",
                 "initialState": "cerrada",
                 "states": ["cerrada", "forzada", "abierta"],
                 "transitions": [
@@ -246,6 +256,8 @@
               {
                 "id": "sello_de_raices",
                 "name": "Sello de Raíces",
+                "zone": "cuerpo_a_cuerpo",
+                "approach": "acercarse a la runa partida al pie del arco, junto al glifo exterior",
                 "initialState": "inestable",
                 "states": ["inestable", "leido", "sellado"],
                 "transitions": [

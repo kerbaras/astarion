@@ -17,7 +17,7 @@ import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
-import { tableKnowledge } from "./table-knowledge.js";
+import { hiddenFeature, tableKnowledge } from "./table-knowledge.js";
 import { declarationContains, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
@@ -130,6 +130,17 @@ function rejectRange(intent: TurnPlanIntent, error: CombatRangeError, state: Pro
   const obstacle = error.movementLimit ? `${subject} está a ${distance}; solo podés avanzar 1 zona por turno.`
     : `${subject} está a ${distance}, fuera de alcance.`;
   return reject(intent, "out_of_range", error.message, state, sessionId, obstacle);
+}
+
+type SceneView = NonNullable<ReturnType<typeof projectScene>>;
+
+function featureReachLine(scene: SceneView, actor: CharacterSheet, feature: NonNullable<ReturnType<SceneView["features"]["get"]>>) {
+  const zone = scene.positions.get(actor.id) ?? actor.zone;
+  const targetZone = feature.zone!;
+  const distance = Math.abs(ZONE_ORDER[zone] - ZONE_ORDER[targetZone]);
+  const approach = feature.approach ?? `acercarse a ${feature.name}`;
+  if (!distance || scene.reachAssists.get(actor.id)?.featureId === feature.id) return undefined;
+  return `${feature.name} queda a distancia (${distance} ${distance === 1 ? "tramo" : "tramos"}); para llegar hay que ${approach}`;
 }
 
 function reject(
@@ -859,8 +870,13 @@ function adjudicateIntent(
     }
     switch (intent.kind) {
       case "scene_question": {
+        const hero = sheets.get(intent.actor);
+        const feature = intent.reachQuestion && intent.targetId && scene?.features.get(intent.targetId);
+        const summary = scene && hero && feature && !hiddenFeature(feature) && feature.zone !== undefined
+          ? featureReachLine(scene, hero, feature) ?? `${feature.name} ya está a tu alcance`
+          : undefined;
         return {
-          result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], spentAction: false },
+          result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], summary, spentAction: false },
         };
       }
 
@@ -925,14 +941,29 @@ function adjudicateIntent(
             ? scene.features.get(intent.targetId) : undefined;
           if (approachedFeature) {
             const heroName = hero?.name ?? intent.actor;
-            const summary = `${heroName} se acerca a ${approachedFeature.name} y observa el lugar desde ahí.`;
+            const zone = scene.positions.get(intent.actor) ?? actor.sheet.zone;
+            const featureZone = approachedFeature.zone;
+            const previous = recordIdempotent.previous(intent.id, "approach-feature");
+            const priorZone = previous?.type === "local_moved" && previous.payload.action === "step"
+              ? previous.payload.targetZone : undefined;
+            const step = featureZone !== undefined && !hiddenFeature(approachedFeature) && (priorZone || zone !== featureZone)
+              ? recordIdempotent({
+                type: "move_local", sceneId: scene.id, actorId: intent.actor, action: "step",
+                targetZone: priorZone ?? ZONES[ZONE_ORDER[zone] + Math.sign(ZONE_ORDER[featureZone] - ZONE_ORDER[zone])],
+                cause: { sourceId: intent.actor },
+              }, intent.id, "approach-feature")
+              : undefined;
+            const arrived = !step || (step.type === "local_moved" && step.payload.action === "step" && step.payload.targetZone === featureZone);
+            const summary = arrived
+              ? `${heroName} se acerca a ${approachedFeature.name} y observa el lugar desde ahí.`
+              : `${heroName} avanza un tramo hacia ${approachedFeature.name}; todavía le falta otro para llegar.`;
             return {
               result: {
                 intentId: intent.id,
                 kind: intent.kind,
                 actor: intent.actor,
                 status: "applied",
-                eventSeqs: [],
+                eventSeqs: step ? [step.seq] : [],
                 summary,
                 spentAction: false,
               },
@@ -940,7 +971,10 @@ function adjudicateIntent(
           }
           if ((intent.targetId && !target) || (engage && !target) || target?.sheet.id === actor.sheet.id
             || (target && combat && !combat.order.some(({ id, active }) => id === target.sheet.id && active))) {
-            return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId) };
+            const obstacle = !inCombat && intent.targetId && !target
+              ? "desde acá no hay un punto identificado al que acercarse; pueden precisar qué quieren mirar o pedir una referencia"
+              : undefined;
+            return { result: reject(intent, "invalid_target", "No se encontró el objetivo para acercarse.", state, sessionId, obstacle) };
           }
           const currentZone = scene.positions.get(intent.actor) ?? actor.sheet.zone;
           const currentRank = ZONE_ORDER[currentZone];
@@ -1370,7 +1404,8 @@ function adjudicateIntent(
         }
         const feature = intent.featureId ? scene.features.get(intent.featureId) : undefined;
         if (!feature) {
-          return { result: reject(intent, "invalid_target", "Ese elemento no existe en esta escena.", state, sessionId) };
+          const obstacle = !inCombat ? "ese elemento no está identificado en este lugar; pueden pedir una referencia antes de acercarse" : undefined;
+          return { result: reject(intent, "invalid_target", "Ese elemento no existe en esta escena.", state, sessionId, obstacle) };
         }
         const transition = intent.transitionId
           ? feature.transitions?.find(({ id }) => id === intent.transitionId)
@@ -1405,10 +1440,16 @@ function adjudicateIntent(
         if (gate) {
           return { result: reject(intent, "gate_closed", `La maniobra requiere: ${gate.reason}.`, state, sessionId) };
         }
+        const hero = sheets.get(intent.actor);
+        if (hero && feature.zone !== undefined && !hiddenFeature(feature)) {
+          const obstacle = featureReachLine(scene, hero, feature);
+          if (obstacle) return { result: reject(intent, "out_of_range", obstacle, state, sessionId, obstacle) };
+        }
         const event = recordIdempotent({
-          type: "transition_feature",
+          ...(feature.zone !== undefined
+            ? { type: "stunt" as const, source: { kind: "feature" as const, id: feature.id }, actorId: intent.actor }
+            : { type: "transition_feature" as const, featureId: feature.id }),
           sceneId: scene.id,
-          featureId: feature.id,
           transitionId: transition.id,
           cause: { sourceId: intent.actor },
         }, intent.id, "feature");
@@ -1805,6 +1846,7 @@ function adjudicateAct(
       action: typeof action === "string" ? "act" : "improvise",
       args: {
         actorId: hero.id, ...(typeof action === "string" ? { presetId: action } : { improvisation: action }),
+        ...(typeof action !== "string" && intent.reachFeatureId && { reachFeatureId: intent.reachFeatureId }),
         ...(targetId && { targetId }), ...(intent.stat && { stat: intent.stat }),
       },
       ...(intent.inspiration && { inspiration: true }),
