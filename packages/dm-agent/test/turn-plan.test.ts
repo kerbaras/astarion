@@ -205,6 +205,86 @@ function setupStore(t: TestContext, dc = 12, kit = sluiceKit(dc)) {
   return { store, ctx };
 }
 
+test("both seats and both halves of a question receive a public disposition", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { id: "msg-ana", seat: "ana", text: "Estoy hablando y no me están escuchando." },
+    { id: "msg-bea", seat: "bea", text: "¿Qué hace el sereno? ¿Por qué vino Ana?" },
+  ];
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: inputs.map(({ id }) => id),
+        intents: [{ id: "yard", kind: "scene_question", actor: "bea", span: "¿Qué hace el sereno?", targetId: "guard",
+          questionOutcome: { status: "visible", description: "El sereno vigila la entrada." } }],
+        dispositions: [
+          { input: 0, span: inputs[0].text, status: "acknowledged", reason: "Ana, te escucho. Vamos por partes." },
+          { input: 1, span: "¿Por qué vino Ana?", status: "held", reason: "Bea, solo Ana puede decir por qué vino." },
+        ],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  const execution = executeTurnPlan(plan, store, ctx);
+  const outcome = buildSceneOutcome({ events: store.read(), state: replay(store.read()),
+    sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(renderSceneOutcome(outcome), /Ana, te escucho/);
+  assert.match(renderSceneOutcome(outcome), /vigila la entrada/);
+  assert.match(renderSceneOutcome(outcome), /solo Ana puede decir por qué vino/);
+  const draft = { ambience: null, callback: null, invitation: outcome.invitation?.question,
+    segments: outcome.beats.map(({ fact }) => ({ kind: "narration", text: fact })) };
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[outcome.beats.findIndex(({ fact }) => fact.includes("te escucho"))].text = "Sigue lloviendo.";
+  assert.ok(checkNarration(outcome, draft).some((problem) => problem.includes("falta el resultado confirmado")));
+});
+
+test("an uncited clause is explicitly held, without answering messages left in the inbox", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { id: "now", seat: "ana", text: "Miro al sereno. ¿Por qué vino Bea?" },
+    { id: "later", seat: "bea", text: "Ya les voy a contar." },
+  ];
+  const observed = "Miro al sereno.";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        consumedInputIds: ["now"],
+        intents: [{ id: "look", kind: "observe", actor: "ana", span: observed }],
+        declarations: [{ kind: "observe", actor: "ana", span: observed }],
+        ...(attempts === 1 && { dispositions: [
+          { input: 1, span: inputs[1].text, status: "acknowledged", reason: "Te escucho, Bea." },
+        ] }),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.deepEqual(plan.dispositions?.map(({ seat, span, status }) => [seat, span, status]), [
+    ["ana", "¿Por qué vino Bea?", "held"],
+  ]);
+  assert.equal(attempts, 2);
+});
+
+test("a targetless search gets a result without disclosing hidden contents", (t) => {
+  const { store, ctx } = setupStore(t);
+  const inputs = [{ seat: "ana", text: "Busco un pasadizo oculto." }, { seat: "bea", text: "Me quedo acá." }];
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: store.read().at(-1)!.seq, inputs,
+    intents: [
+      { id: "search", kind: "observe", actor: "ana", span: inputs[0].text },
+      { id: "stay", kind: "stay", actor: "bea", span: inputs[1].text },
+    ],
+  }, store, ctx);
+  const events = store.read();
+  assert.deepEqual(execution.committedSeqs, []);
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /Ana .*no distingue nada nuevo a simple vista/);
+  assert.match(narration, /Bea dice que quiere quedarse/);
+  assert.doesNotMatch(narration, /pestillo oculto/);
+});
+
 test("a beat cannot consume authored transitions as observation or unrelated dialogue", async (t) => {
   const kit = sluiceKit();
   kit.kit.topologies[0].scenes[0].features.push({
@@ -1289,6 +1369,13 @@ test("each asker gets their own rules line once, and an unmatched question adds 
     state: replay(store.read(), d20Ruleset), events: store.read(), sessionId: ctx.sessionId, execution: unanswered,
   });
   assert.equal(scene.text, "El agua de la esclusa golpea las piedras mientras la mesa decide.");
+  const covered = await narrateTurnOutcome(narrator, {
+    state: replay(store.read(), d20Ruleset), events: store.read(), sessionId: ctx.sessionId,
+    execution: { ...unanswered, plan: { ...unmatched, dispositions: [] } },
+  });
+  assert.deepEqual(covered.privateQueries, [
+    { seat: "ana", text: "No encontré una respuesta para esa consulta. ¿Podés hacerla más específica?" },
+  ]);
 });
 
 test("authorized fallback runs only on matching typed rejection and is not_chosen when primary succeeds", (t) => {
@@ -1346,6 +1433,14 @@ test("authorized fallback runs only on matching typed rejection and is not_chose
   const scene = projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)!;
   assert.equal(scene.id, "yard");
   assert.equal(scene.clues.get("latch")?.discoveries.length, 1);
+  const events = store.read();
+  const [primary, alternative] = planPrimarySucceeds.intents;
+  const [input] = planPrimarySucceeds.inputs;
+  const plan = { ...planPrimarySucceeds, dispositions: [], intents: [primary, { ...alternative, span: "si no responde, entro" }] };
+  assert.ok(input.text.includes(plan.intents[1].span));
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId,
+    execution: { ...exec2, plan }, delivered: [] });
+  assert.match(renderSceneOutcome(outcome), /si no responde, entro.*Alternativa no usada/);
 });
 
 test("an unaffordable Inspiración spend is rejected before dice and leaves the check available", (t) => {

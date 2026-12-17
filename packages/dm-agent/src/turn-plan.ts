@@ -198,6 +198,7 @@ export type ClarificationOption = z.infer<typeof clarificationOptionSchema>;
 
 export const clarificationDraftSchema = z.strictObject({
   seat: idSchema,
+  span: z.string().trim().min(1).max(1000).optional(),
   question: z.string().trim().min(1).max(240),
   options: z.array(clarificationOptionSchema).min(2).max(4),
 });
@@ -213,8 +214,15 @@ export const clarificationSchema = z.strictObject({
 
 export type Clarification = z.infer<typeof clarificationSchema>;
 
+const dispositionSchema = z.strictObject({
+  span: z.string().trim().min(1).max(1000),
+  status: z.enum(["acknowledged", "held", "refused"]),
+  reason: z.string().trim().min(1).max(240),
+});
+
 export const turnPlanDraftSchema = z.strictObject({
   intents: z.array(turnPlanIntentSchema).max(24),
+  dispositions: z.array(dispositionSchema.extend({ input: z.int().nonnegative() })).optional(),
   declarations: z.array(z.union([z.strictObject({
     actor: idSchema,
     span: z.string().trim().min(1).max(400),
@@ -276,6 +284,7 @@ export const turnPlanSchema = z.strictObject({
   sequence: z.int().nonnegative(),
   inputs: z.array(planInputSchema),
   intents: z.array(turnPlanIntentSchema).max(24),
+  dispositions: z.array(dispositionSchema.extend({ seat: idSchema })).optional(),
   heldDepartures: z.array(heldDepartureSchema).optional(),
   stayVetoes: z.array(stayVetoSchema).optional(),
   clarification: clarificationSchema.optional(),
@@ -304,6 +313,7 @@ export type IntentResult = {
   rollCancelled?: true;
   rejection?: IntentRejection;
   queryAnswer?: string;
+  unansweredQuery?: true;
   summary?: string;
   approach?: { targetId: string; arrived: boolean };
   visibleInspection?: string;
@@ -351,6 +361,8 @@ Reglas estrictas:
 - Los mensajes de mesa llegan en orden (id, seat, text). Un mismo jugador puede enviar varios y los jugadores pueden conversar entre sí. Agrupá las correcciones, ampliaciones y acciones coordinadas en un solo momento coherente; respondé decision:"advance" y listá sus IDs en consumedInputIds. Si al final hay mensajes de otro momento o charla aparte, no incluyas sus IDs: quedan para el próximo momento.
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
+- Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero), span (fragmento literal), status:"acknowledged" para comentarios de mesa, correcciones o advertencias ya entendidas, "held" si falta algo para proceder, y "refused" si no corresponde hacerlo. En reason escribí una frase pública y específica para esa persona: reconocé lo que dijo o explicá por qué no se hace, sin inventar hechos, motivos ajenos, hallazgos ni cambios. Si alguien dice que no lo están escuchando, respondé a ese reclamo directamente. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
+- Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
@@ -358,7 +370,7 @@ Reglas estrictas:
 - Alcance en exploración: scene.features[].approach describe cómo llegar a ese elemento; su zone es la posición que exige la interacción directa. Para acercarse, usá move_local con targetId del feature, no una improvisación ni un viaje. Si pregunta cómo llegar o qué le impide alcanzar un elemento, usá scene_question con reachQuestion:true y targetId del feature. Para una maniobra narrativa sin transición canónica sobre un feature, usá improvise con targetId del feature, target:"any", roll:"none" o "check" según el riesgo, y sin efectos sobre combatientes. Eso no cambia el estado canónico del feature. Usá el elemento canónico para sus partes: los barrotes o el cerrojo para la reja, y la grieta, runa partida o glifo para el sello del arco. No inventes una altura ni otra barrera. Un intento de empujar la reja usa su transición de abrir si existe, aun si antes falta soltar o forzar el cierre.
 - Si un héroe alza, impulsa o sostiene a otro para que alcance directamente un feature con zone, registrá kind:"improvise" con reachFeatureId de ese feature, targetId del aliado, target:"ally" y roll:"check". Ordenalo antes de la maniobra beneficiada si se declaran juntas. Un éxito se refleja en scene.reachAssists y habilita la interacción sin acercamiento separado; no repitas la tirada si el mismo aliado sigue sosteniéndolo. Esto no abre rutas ni cambia el estado del elemento sin su acción canónica. Por ejemplo, trazar el cierre en la grieta del sello es la transición que lo sella; si ya se selló no se necesita repetirla, y si aún no se leyó la runa, ese paso sigue siendo necesario.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
-- Conservá el orden declarado por cada jugador. En combate, el movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
+- Conservá el orden declarado por cada jugador. En combate, si dos acciones compiten por el mismo recurso, ordená primero la que el jugador priorizó explícitamente, o seguí el orden escrito si no indicó prioridad; no omitas la otra. El resultado debe dejar claro por qué no se hizo. El movimiento local (move_local) precede a la acción si el jugador pide moverse antes de actuar; indicá dependsOn cuando un paso depende de otro.
 - En combate, si el jugador activo declara que cede la iniciativa ("Paso turno", "Termino mi turno"), usá kind:"pass_turn", con esa declaración literal en span, aunque venga después de charla o ya haya usado el movimiento. No es Esquivar ni consume una acción. No lo uses para preguntas, sugerencias a otro jugador ni charla que no declare ceder el turno.
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
@@ -1120,6 +1132,9 @@ function validateClarification(
   if (!inputs.some(({ seat }) => seat === clarification.seat)) {
     return "La aclaración debe dirigirse a un seat presente en inputs.";
   }
+  if (clarification.span && !inputs.some(({ seat, text }) => seat === clarification.seat && text.includes(clarification.span!))) {
+    return "El span de clarification debe ser un fragmento literal del mensaje de ese jugador.";
+  }
   if (intents.some(({ actor, kind }) => actor === clarification.seat && kind === "travel")) {
     return `${clarification.seat} ya viaja a otra escena en este turno; no pidas una aclaración sobre la escena que deja atrás.`;
   }
@@ -1376,6 +1391,51 @@ function intentSourceProblem(
   }
 }
 
+type PlannedDisposition = NonNullable<TurnPlanDraft["dispositions"]>[number];
+
+export function inputDispositions(
+  inputs: readonly TurnPlan["inputs"][number][],
+  intents: readonly TurnPlanIntent[],
+  dispositions: readonly PlannedDisposition[] = [],
+  clarification?: ClarificationDraft,
+  consumedInputIds?: readonly string[],
+): NonNullable<TurnPlan["dispositions"]> {
+  const selected = consumedInputIds === undefined ? undefined : new Set(consumedInputIds);
+  const isSelected = (id: string | undefined) => id === undefined || !selected || selected.has(id);
+  const clarificationInputs = clarification ? inputs.filter(({ id, seat }) => seat === clarification.seat && isSelected(id)) : [];
+  const clarificationSpans = clarification?.span ? [clarification.span] : clarification?.options.map(({ intent }) => intent.span) ?? [];
+  const legacyClarificationText = clarificationInputs.length === 1 && !clarification?.span
+    && !intents.some(({ actor }) => actor === clarification?.seat) && !dispositions.length
+    ? clarificationInputs[0].text : undefined;
+  return inputs.flatMap(({ id, seat, text }, input) => {
+    if (!isSelected(id)) return [];
+    const explicit = dispositions.filter((entry) => entry.input === input);
+    const spans = [
+      ...explicit.map(({ span }) => span),
+      ...intents.filter(({ actor }) => actor === seat).flatMap(({ span, gestureSpan }) => gestureSpan ? [span, gestureSpan] : [span]),
+      ...(clarification?.seat === seat ? legacyClarificationText ? [legacyClarificationText] : clarificationSpans : []),
+    ];
+    const covered = new Uint8Array(text.length);
+    for (const span of spans) {
+      for (let start = text.indexOf(span); start !== -1; start = text.indexOf(span, start + span.length)) {
+        covered.fill(1, start, start + span.length);
+      }
+    }
+    const entries: NonNullable<TurnPlan["dispositions"]> = explicit.map(({ input: _input, ...entry }) => ({ seat, ...entry }));
+    for (let start = 0; start < text.length;) {
+      const value = covered[start];
+      let end = start + 1;
+      while (end < text.length && covered[end] === value) end++;
+      const span = text.slice(start, end).trim();
+      if (!value && /[\p{L}\p{N}]/u.test(span)) {
+        entries.push({ seat, span, status: "held", reason: "Necesito que me aclares esa parte para poder seguir." });
+      }
+      start = end;
+    }
+    return entries;
+  });
+}
+
 function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[],
   scene: PlanContext["scene"]) {
   if (!scene?.npcs.length) return undefined;
@@ -1495,11 +1555,17 @@ export async function planTurn(
     if (!parsed.success) {
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
-      const { clarification, consumedInputIds, decision, intents } = parsed.data;
+      const { clarification, consumedInputIds, decision, dispositions, intents } = parsed.data;
       if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
         problem = 'Usá decision:"wait" en vez de avanzar sin consumir mensajes.';
       } else if (consumedInputIds?.some((id) => !inputIds.has(id))) {
         problem = "consumedInputIds solo puede incluir IDs de los mensajes recibidos.";
+      } else if (dispositions?.some(({ input, span }) => {
+        const source = params.inputs[input];
+        return !source?.text.includes(span)
+          || (source.id !== undefined && consumedInputIds !== undefined && !consumedInputIds.includes(source.id));
+      })) {
+        problem = "Cada disposición debe citar un fragmento literal de su propio mensaje consumido.";
       } else {
         const beatInputs = consumedInputIds?.length
           ? params.inputs.filter(({ id }) => id === undefined || consumedInputIds.includes(id))
@@ -1543,6 +1609,8 @@ export async function planTurn(
         sequence: context.sequence,
         inputs: [...params.inputs],
         intents: parsed.data.intents.map((intent) => normalizeAllyCallout(intent, context.party)),
+        dispositions: inputDispositions(params.inputs, parsed.data.intents, parsed.data.dispositions,
+          parsed.data.clarification, parsed.data.consumedInputIds),
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
         ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),

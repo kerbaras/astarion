@@ -25,7 +25,7 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { departureStayVetoes, heldDepartures, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
+import { departureStayVetoes, heldDepartures, inputDispositions, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
@@ -1566,7 +1566,7 @@ export class MultiplayerGame {
         if (!(error instanceof TurnPlanRejectedError)) throw error;
         this.#auditTurnError(error, true);
         journal.plannerFallback = true;
-        plan = emptyPlan;
+        plan = { ...emptyPlan, dispositions: inputDispositions(inputs, []) };
       }
     }
     if (journal.inboxInputs?.length) {
@@ -1577,10 +1577,11 @@ export class MultiplayerGame {
         return "held";
       }
       if (emptySelection && standing) {
-        plan = { ...plan, consumedInputIds: undefined, inputs, intents: [] };
+        plan = { ...plan, consumedInputIds: undefined, inputs, intents: [], dispositions: inputDispositions(inputs, []) };
       } else if (emptySelection && mustAdvance) {
         plan.inputs = [];
         plan.intents = [];
+        plan.dispositions = [];
         plan.clarification = undefined;
       } else if (consumedInputIds !== undefined) {
         const consumed = new Set(consumedInputIds);

@@ -1183,6 +1183,7 @@ function adjudicateIntent(
             status: "applied",
             eventSeqs: [],
             queryAnswer,
+            ...(!own.length && !rules.length && { unansweredQuery: true as const }),
             summary: queryAnswer,
             spentAction: false,
           },
@@ -1197,7 +1198,9 @@ function adjudicateIntent(
         const feature = intent.featureId && scene.features.get(intent.featureId);
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
-          ...(feature && { summary: `${hero.name} examina ${feature.name}.` }), spentAction: false,
+          summary: feature ? `${hero.name} examina ${feature.name}.`
+            : `${hero.name} mira alrededor y no distingue nada nuevo a simple vista.`,
+          spentAction: false,
         } };
       }
 
@@ -1633,8 +1636,11 @@ function adjudicateIntent(
           eventSeqs: [], spentAction: false } };
       }
 
-      case "stay":
-        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], spentAction: false } };
+      case "stay": {
+        const hero = sheets.get(intent.actor);
+        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
+          summary: hero && `${hero.name} dice que quiere quedarse.`, spentAction: false } };
+      }
 
       case "check_condition": {
         const actor = sheets.get(intent.actor);
@@ -2349,9 +2355,13 @@ export async function narrateTurnOutcome(
     name ? `${name}, ${clarification.question}` : clarification.question,
     clarification.readings.map((reading, i) => `${i + 1}) ${reading}`).join(" "),
   ].join(" "))) };
-  const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer }) => kind === "query" && queryAnswer
-    ? [{ seat: actor, text: knowledge.visibleText(queryAnswer) }] : []);
-  if (privateQueries.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
+  const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer, unansweredQuery }) => {
+    if (kind !== "query") return [];
+    const text = queryAnswer ?? (unansweredQuery && execution.plan.dispositions
+      ? "No encontré una respuesta para esa consulta. ¿Podés hacerla más específica?" : undefined);
+    return text ? [{ seat: actor, text: knowledge.visibleText(text) }] : [];
+  });
+  if (privateQueries.length && !execution.plan.dispositions?.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
     return { ...plain, ...followUp, privateQueries };
   }
