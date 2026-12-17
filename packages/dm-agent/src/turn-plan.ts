@@ -443,7 +443,7 @@ Reglas estrictas:
 - Si declaran pasos distintos sobre el mismo feature, indicá el transitionId de cada paso según lo que dijo el héroe. Una transición cuyo from todavía no coincide con state requiere un paso previo que la habilite; no la uses para convertir dos intentos de la misma maniobra en pasos distintos.
 - Si varios héroes declaran hacer por su cuenta la misma maniobra directa disponible sin prueba, conservá los intentos kind:"interact" con el mismo transitionId explícito. El motor aplica el cambio una sola vez; no inventes otro paso ni una aclaración.
 - Ambigüedad genuina: usá clarification SOLO cuando una declaración tenga 2-4 lecturas distintas y TODAS sean ejecutables ahora mismo en canon. Cada entrada de options lleva { label, intent } con un intent distinto y ejecutable para ese seat (PNJ presente y no derrotado, transición cuyo from coincida con feature.state, prueba disponible, salida con open:true, objetivo existente). Si solo una lectura es ejecutable ahora (p. ej. una compuerta trabada solo admite calzar el pasador, no levantarla), ejecutala directamente sin preguntar. No inventes alternativas que el jugador no mencionó, ni pidas aclaración para un seat que ya viaja a otra escena en este turno. La mesa lee question y los label textualmente: escribilas dentro de la ficción, sin preámbulo, IDs ni explicaciones sobre requisitos de salidas, transiciones o el plan. Un camino cerrado no vuelve ambigua una maniobra independiente que sí se puede hacer. Omití solo la acción ambigua y las que dependen de aclararla. Incluí en intents todas las acciones e inspecciones independientes y claras del turno, incluso de otros seats y otras acciones de ese mismo seat. Dejá intents vacío solo si no queda ninguna.
-- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. options vincula cada displayedLabel con su opción. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Para ejecutar la opción elegida, conservá los campos de selectedIntent; podés cambiar su id. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
+- Respuesta a una aclaración: si un input trae clarification, interpretá su text como posible respuesta a esa pregunta. options vincula cada displayedLabel con su opción. selectedReading (y selectedIntent si aparece) ya indican la opción que eligió; si no, reconocé cuando el jugador nombra o describe una de las readings. Para ejecutar la opción elegida, conservá la acción de selectedIntent; podés cambiar su id. Para contestar una pregunta elegida por número o etiqueta, usá ese número o etiqueta literal como span y completá questionOutcome. Aplicá la elección a la parte pendiente de originalText, sin repetir los plannedSpans que ya se procesaron. Si el jugador cambia de tema, respondé solo a su nueva declaración. Nunca uses la aclaración de un seat para otro.`;
 
 export function projectCharacterSheets(state: Projection): Map<string, CharacterSheet> {
   const result = new Map<string, CharacterSheet>();
@@ -492,6 +492,14 @@ export function pendingClarification(plan: TurnPlan, displayedReadings?: readonl
 
 function numberedClarificationChoice(reply: string) {
   return /^(?:opci[oó]n\s+)?([1-4])(?:$|[).,:;-])/iu.exec(reply.trim());
+}
+
+function clarificationAction({ id: _id, span: _span, questionOutcome: _outcome, ...action }: TurnPlanIntent) {
+  return action;
+}
+
+function matchesClarificationOption(intent: TurnPlanIntent, option: TurnPlanIntent) {
+  return isDeepStrictEqual(clarificationAction(intent), clarificationAction(option));
 }
 
 function clarificationContext(
@@ -1444,7 +1452,7 @@ function inputCoverage(
     const option = reply?.selectedIntent;
     const prefix = numberedClarificationChoice(text)?.[0];
     const choice = prefix ?? text;
-    const matchesOption = (intent: TurnPlanIntent) => option && isDeepStrictEqual({ ...intent, id: option.id }, option);
+    const matchesOption = (intent: TurnPlanIntent) => option && matchesClarificationOption(intent, option);
     const selectsPending = intents.some(matchesOption);
     if (option && intents.some((intent) => intent.actor === seat && !matchesOption(intent)
       && (intent.id === option.id || declarationContains(reply.originalText, intent.span) || declarationContains(choice, intent.span)))) {

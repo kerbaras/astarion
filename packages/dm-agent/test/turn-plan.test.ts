@@ -761,6 +761,31 @@ test("a displayed clarification label repairs a draft that resolves the wrong op
   assert.deepEqual(plan.dispositions, []);
 });
 
+test("a numeric clarification reply answers the saved NPC question with the reply's span", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Le pregunto qué está pasando.";
+  const selected = { id: "option1", kind: "talk" as const, actor: "ana", span: originalText,
+    npcId: "herbalist", dialogueKind: "answer" as const, clueId: "latch" };
+  const answer = { ...selected, id: "ask", span: "1", questionOutcome: { status: "answered" as const } };
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [answer] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "1" }],
+    clarification: { seat: "ana", originalText, question: "¿A quién le preguntás?", readings: ["A la herbolaria", "Al sereno"],
+      plannedSpans: [], optionIntents: [selected, { id: "option2", kind: "talk", actor: "ana", span: originalText,
+        npcId: "guard", dialogueKind: "agenda" }] },
+  });
+  assert.deepEqual(plan.intents, [answer]);
+  assert.deepEqual(plan.dispositions, []);
+  assert.equal(attempts, 1);
+});
+
 test("the Brain sees the ordered stream and returns a beat decision with known message IDs", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
