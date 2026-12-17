@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { replay, resumeRule } from "@astarion/engine";
+import { objectiveOutcome, replay, resumeRule } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { createMonster, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
@@ -21,7 +21,7 @@ import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome
 import type { SceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
-import { planTurn } from "../src/turn-plan.js";
+import { buildPlanContext, planTurn } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
@@ -773,6 +773,36 @@ test("stabilizing the seal opens a finale handoff and changes the Queen's answer
   const { outcome: ending } = play(store, ctx, 5, departure);
   assert.equal(ending.invitation, null);
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "portal_del_sur");
+});
+
+test("the resolved finale prefers the Queen's open pact when it fulfils the rescue objective", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_seca")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  assert.equal(store.project().generatedWorld?.objectiveId, "rescatar_al_rastreador");
+  const readSeal = store.record({ type: "resolve_stakes_check", playerId: "ana", checkId: "leer_sello", manual: true }, ctx);
+  assert.ok(readSeal.type === "roll_requested");
+  store.record({ type: "answer_roll", rollId: readSeal.payload.rollId, answer: { total: 16 } }, { ...ctx, actor: "ana" });
+  store.record(resumeRule(store.project(), readSeal.payload.rollId), ctx);
+  const preferred = () => buildPlanContext(store.project(), store.read(), ctx.sessionId, []).scene?.resolutionRouteId;
+  assert.equal(preferred(), undefined);
+  play(store, ctx, 1, [
+    { id: "invert", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
+      featureId: "sello_de_raices", transitionId: "invertir_sello" },
+  ]);
+  assert.equal(preferred(), "escapar_por_umbral");
+  store.record({
+    type: "npc_dialogue", sceneId: topology.entrySceneId, npcId: "queen", recipients: ["ana", "bea", "cai"],
+    response: { kind: "deal", offerId: "tregua_del_sello" }, cause: { sourceId: "ana" },
+  }, ctx);
+  const routeId = preferred();
+  const departure = ["ana", "bea", "cai"].map((actor): TurnPlanIntent => ({
+    id: actor, kind: "travel", actor, span: "Cruzo el Portal del Sur", routeId,
+  }));
+  play(store, ctx, 2, departure);
+  const ending = objectiveOutcome(store.project(), ctx.sessionId);
+  assert.deepEqual([ending?.route.id, ending?.achieved], ["pacto_con_reina", true]);
 });
 
 test("the Queen reacts when negotiation turns to combat and when she agrees to a ceasefire", (t) => {

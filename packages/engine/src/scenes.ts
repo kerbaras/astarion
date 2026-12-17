@@ -130,8 +130,14 @@ export function sceneResolutionRoute(state: Projection, sessionId: string) {
   if (!world || !sceneId) return;
   const resolutionRouteId = world.scenes.get(sceneId)?.definition.resolutionRouteId;
   if (!resolutionRouteId) return;
-  return reachableExits(world, world.visits.get(sessionId) ?? [], sceneId)
-    .find((route) => route.id === resolutionRouteId && !routeBlocker(world, sessionId, route));
+  const exits = reachableExits(world, world.visits.get(sessionId) ?? [], sceneId);
+  const handoff = exits.find((route) => route.id === resolutionRouteId);
+  if (!handoff || routeBlocker(world, sessionId, handoff)) return;
+  const { objective } = world;
+  if (!objective || objective.routeIds.includes(handoff.id)
+    || !objectiveRequirementsMet(world, sessionId, handoff.to, objective)) return handoff;
+  return exits.find((route) => route.to === handoff.to && objective.routeIds.includes(route.id)
+    && !routeBlocker(world, sessionId, route)) ?? handoff;
 }
 
 export function dealStruck(npc: NpcState | undefined, sessionId: string, offerId: string, heard = (_seq: number) => true) {
