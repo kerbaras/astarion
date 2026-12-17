@@ -188,6 +188,9 @@ const heldDepartureSchema = z.strictObject({
 });
 type HeldDeparture = z.infer<typeof heldDepartureSchema>;
 
+const stayVetoSchema = z.strictObject({ actor: idSchema, agreedRouteIds: z.array(idSchema) });
+type StayVeto = z.infer<typeof stayVetoSchema>;
+
 export const turnPlanSchema = z.strictObject({
   runId: z.string().min(1),
   turn: z.int().positive(),
@@ -195,6 +198,7 @@ export const turnPlanSchema = z.strictObject({
   inputs: z.array(planInputSchema),
   intents: z.array(turnPlanIntentSchema).max(24),
   heldDepartures: z.array(heldDepartureSchema).optional(),
+  stayVetoes: z.array(stayVetoSchema).optional(),
   clarification: clarificationSchema.optional(),
   decision: z.enum(["advance", "wait"]).optional(),
   consumedInputIds: z.array(z.string().min(1)).optional(),
@@ -286,6 +290,7 @@ Reglas estrictas:
 - Huir (flee): en combate, si el jugador declara huir o escapar por una salida, usá kind:"flee" con exitId de reachableExits. Si declara que carga a un aliado caído para llevárselo, incluí carryId (ID de ese aliado) en el mismo intent; no inventes una huida separada para el aliado.
 - Un héroe con leftIn quedó en esa escena tras una retirada: no está con el grupo ni actúa acá. Volver a buscarlo es kind:"travel" hacia esa escena por reachableExits; al llegar, se reúne con el grupo.
 - Ante una propuesta de viaje, si un jugador rechaza cruzar o dice que se queda en la escena cuando los demás se vayan, registrá declarations kind:"stay" y el intent stay con el mismo span. Distinguilo de describir dónde hace una acción local: «Me quedo junto a la reja y escucho si se acercan» declara escuchar ahí, no quedarse atrás; «Me quedo junto al grupo y examino las raíces» declara examinar, no vetar el viaje. No emitas stay por postura, proximidad ni acciones locales. Si el jugador se corrige explícitamente, usá solo su última decisión.
+- stayVetoes registra quién declaró quedarse y las rutas específicas que después aceptó. Aceptar una ruta no implica aceptar las demás.
 - Diálogo: hablar con un PNJ presente es kind:"talk" con npcId. Elegí dialogueKind por lo que preguntó o dijo el jugador, no por lo que el PNJ podría ofrecer. No contestes una pregunta con un trato no relacionado.
   - Las preguntas directas sobre lo que el grupo vio u oyó también merecen respuesta aunque la escena no aporte ningún indicio. Si no hay un PNJ pertinente ni evidencia visible que responda, usá "scene_question" con la pregunta textual en span; no inventes lo que otros héroes contestarían ni reveles información oculta. No lo uses para preguntas retóricas, reglas, decisiones para otros jugadores ni propuestas como «¿vamos?». Una pregunta y una acción en el mismo mensaje pueden resolverse juntas.
   - Si un héroe hace un comentario de pasada y declara una acción concreta en el mismo beat, resolvé la acción: el comentario sin pedido o pregunta no es un intent talk. Conservá las preguntas, los pedidos y los tratos genuinos.
@@ -411,6 +416,25 @@ export function heldDepartures(plan: TurnPlan, results: readonly IntentResult[],
     && scene?.reachableExits.some((route) => route.id === routeId && !routeNeed(state, sessionId, route)));
 }
 
+export function departureStayVetoes(plan: TurnPlan, results: readonly IntentResult[], state: Projection, sessionId: string): StayVeto[] {
+  if (state.sessions.get(sessionId)?.combat || results.some(({ kind, status }) =>
+    (kind === "travel" || kind === "flee") && status === "applied")) return [];
+
+  const seats = new Set(spotlightSeats(state, sessionId));
+  const vetoes = new Map((plan.stayVetoes ?? []).map(({ actor, agreedRouteIds }) => [actor, new Set(agreedRouteIds)]));
+  const stays = new Set(results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor));
+  for (const actor of stays) vetoes.set(actor, new Set());
+  for (const result of results) {
+    const agreed = vetoes.get(result.actor);
+    if (!agreed || stays.has(result.actor) || result.kind !== "travel" || result.status !== "rejected"
+      || (result.rejection?.code !== "party_stayed" && result.rejection?.code !== "party_split")) continue;
+    const intent = plan.intents.find(({ id }) => id === result.intentId);
+    const route = intent && openTravelRoute(state, sessionId, intent);
+    if (route) agreed.add(route.id);
+  }
+  return [...vetoes].flatMap(([actor, agreed]) => seats.has(actor) ? [{ actor, agreedRouteIds: [...agreed] }] : []);
+}
+
 /** What the fiction still asks before the party can take an authored route, or undefined once the engine opens it. */
 export function routeNeed(state: Projection, sessionId: string, route: Route): string | undefined {
   const world = state.sceneWorld;
@@ -461,6 +485,7 @@ export function buildPlanContext(
   held: readonly HeldDeparture[] = [],
   clarification?: PendingClarification,
   mustAdvance?: boolean,
+  stayVetoes: readonly StayVeto[] = [],
 ) {
   const scene = projectScene(state, sessionId);
   const world = state.sceneWorld;
@@ -631,6 +656,7 @@ export function buildPlanContext(
     combat: combatContext,
     party,
     heldDepartures: heldContext,
+    ...(stayVetoes.length && { stayVetoes }),
     ...(mustAdvance !== undefined && { mustAdvance }),
     inputs: inputs.map((input) => clarification?.seat === input.seat
       ? { ...input, clarification: clarificationContext(clarification, input.text) }
@@ -1206,12 +1232,13 @@ export async function planTurn(
     events: readonly CanonEvent[];
     inputs: readonly TurnPlan["inputs"][number][];
     heldDepartures?: readonly HeldDeparture[];
+    stayVetoes?: readonly StayVeto[];
     clarification?: PendingClarification;
     mustAdvance?: boolean;
   },
 ): Promise<TurnPlan> {
   const context = buildPlanContext(
-    params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance,
+    params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance, params.stayVetoes,
   );
   const messages: Message[] = [{ role: "user", text: JSON.stringify(context) }];
   const inputIds = new Set(params.inputs.map(({ id }) => id));
@@ -1281,6 +1308,7 @@ export async function planTurn(
         inputs: [...params.inputs],
         intents: parsed.data.intents,
         ...(params.heldDepartures?.length && { heldDepartures: params.heldDepartures }),
+        ...(params.stayVetoes?.length && { stayVetoes: params.stayVetoes }),
         ...(parsed.data.decision !== undefined && { decision: parsed.data.decision }),
         ...(parsed.data.consumedInputIds !== undefined && { consumedInputIds: parsed.data.consumedInputIds }),
         ...(clarification && { clarification }),

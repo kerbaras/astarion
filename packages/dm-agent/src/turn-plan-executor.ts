@@ -752,10 +752,14 @@ function partyDeparture(
   const sheets = projectCharacterSheets(state);
   const present = new Set(presentHeroes(state, sessionId));
   const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
-  const priorVetoes = new Set((plan.heldDepartures ?? []).flatMap(({ routeId, vetoIds }) => routeId === route.id ? vetoIds ?? [] : []));
+  const priorVetoes = new Set([
+    ...(plan.heldDepartures ?? []).flatMap(({ routeId, vetoIds }) => routeId === route.id ? vetoIds ?? [] : []),
+    ...(plan.stayVetoes ?? []).flatMap(({ actor, agreedRouteIds }) => agreedRouteIds.includes(route.id) ? [] : [actor]),
+  ]);
   const vetoIds = [...new Set([...stays, ...priorVetoes])]
     .filter((actor) => present.has(actor) && (sheets.get(actor)?.hp ?? 0) > 0
       && (stays.includes(actor) || !plan.intents.some((other) => other.actor === actor && headingThere(other)
+        && !other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
         && openTravelRoute(state, sessionId, other)?.id === route.id)));
   if (vetoIds.length) {
     return {

@@ -21,7 +21,7 @@ import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
-import { heldDepartures, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
+import { departureStayVetoes, heldDepartures, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, sessionRecap } from "./scene-outcome.js";
 import { tableKnowledge } from "./table-knowledge.js";
@@ -1312,6 +1312,7 @@ export class MultiplayerGame {
           inputs,
           mustAdvance,
           heldDepartures: departure?.plan ? heldDepartures(departure.plan, departure.planResults ?? [], state, this.id) : [],
+          stayVetoes: departure?.plan ? departureStayVetoes(departure.plan, departure.planResults ?? [], state, this.id) : [],
           clarification: previous?.outcomeNarrated && previous.plan ? pendingClarification(previous.plan) : undefined,
         });
       } catch (error) {

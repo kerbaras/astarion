@@ -19,6 +19,7 @@ import { createGameServer } from "../src/serve.js";
 import { tableRollResults } from "../src/table-display.js";
 import {
   buildPlanContext,
+  departureStayVetoes,
   heldDepartures,
   pendingClarification,
   spotlightSeats,
@@ -1095,6 +1096,43 @@ test("agreeing to one held route preserves that player's veto on the other route
   }, store, ctx);
   assert.equal(later.results[0].rejection?.code, "party_stayed");
   assert.deepEqual(later.results[0].rejection?.vetoIds, ["cai"]);
+});
+
+test("a stay still blocks a new route after the player agrees to a different route", (t) => {
+  const { store, ctx } = setupStore(t);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: makeSheet("cai", "Caio") }, ctx);
+  store.record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "door",
+    recipients: ["bea"], cause: { sourceId: "setup" } }, ctx);
+  const plan: TurnPlan = {
+    runId: "run_1", turn: 1, sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "Voy por la puerta" }, { seat: "bea", text: "Me quedo" }, { seat: "cai", text: "Me quedo" }],
+    intents: [
+      { id: "door", kind: "travel", actor: "ana", span: "Voy por la puerta", routeId: "enter_travel" },
+      { id: "stay-bea", kind: "stay", actor: "bea", span: "Me quedo" },
+      { id: "stay-cai", kind: "stay", actor: "cai", span: "Me quedo" },
+    ],
+  };
+  const first = executeTurnPlan(plan, store, ctx);
+  const consent: TurnPlan = {
+    ...plan, turn: 2, sequence: store.project().seq,
+    inputs: [{ seat: "bea", text: "Voy por la puerta" }],
+    heldDepartures: heldDepartures(plan, first.results, store.project(), ctx.sessionId),
+    stayVetoes: departureStayVetoes(plan, first.results, store.project(), ctx.sessionId),
+    intents: [{ id: "door", kind: "travel", actor: "bea", span: "Voy por la puerta", routeId: "enter_travel" }],
+  };
+  const second = executeTurnPlan(consent, store, ctx);
+  assert.deepEqual(second.results[0].rejection?.vetoIds, ["cai"]);
+  const reroute: TurnPlan = {
+    ...plan, turn: 3, sequence: store.project().seq,
+    inputs: [{ seat: "cai", text: "Voy por el pestillo" }],
+    heldDepartures: heldDepartures(consent, second.results, store.project(), ctx.sessionId),
+    stayVetoes: departureStayVetoes(consent, second.results, store.project(), ctx.sessionId),
+    intents: [{ id: "latch", kind: "travel", actor: "cai", span: "Voy por el pestillo", routeId: "search" }],
+  };
+  const third = executeTurnPlan(reroute, store, ctx);
+  assert.equal(third.results[0].rejection?.code, "party_stayed");
+  assert.deepEqual(third.results[0].rejection?.vetoIds, ["bea"]);
+  assert.equal(projectScene(store.project(), ctx.sessionId)?.id, "yard");
 });
 
 test("a companion's fallback shares the party's committed travel on the same route", (t) => {
