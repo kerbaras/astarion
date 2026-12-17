@@ -1148,12 +1148,17 @@ export class MultiplayerGame {
       this.#turn++;
       const hero = view.party.find(({ id }) => id === view.combat.currentActor);
       if (hero) {
+        const continuing = journal.combatActor === hero.id && !events.some(({ type, seq, sessionId }) =>
+          type === "turn_started" && seq > journal.startSeq && sessionId === this.id);
+        const actionLeft = (state.sceneWorld?.actions.get(this.id)?.actions.get(hero.id)?.used ?? 0) === 0;
         const pending = this.#heldDeclarations.filter(({ intent }) => intent.actor === hero.id)
           .map(({ intent }) => `«${intent.span}»`).join("; ");
         if (!view.pendingRolls.some(({ playerId }) => playerId === hero.id)) {
           this.#say("dm", pending
             ? `${hero.name}, quedó pendiente: ${pending}. Escribí «Confirmo» para intentarlo, o decí qué hacés en cambio.`
-            : `¿Qué hacés, ${hero.name}?`, hero.id);
+            : continuing
+              ? `${hero.name}, seguís en el mismo turno de iniciativa.${actionLeft ? " Todavía te queda la acción." : ""}`
+              : `¿Qué hacés, ${hero.name}?`, hero.id);
         }
         this.#arm();
       }

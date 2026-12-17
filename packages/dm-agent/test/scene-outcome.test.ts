@@ -3575,6 +3575,35 @@ test("an empty selection does not bypass declaration coverage for a hosted comba
   ]);
 });
 
+test("runtime 2 marks a movement-only continuation without changing the next initiative actor", async (t) => {
+  const table = hostedBeats(t, () => ({ intents: [
+    { id: "step", kind: "move_local", actor: "hero_1", span: "Doy un paso atrás.", zone: "lejos" },
+  ] }), 2);
+  const ana = table.join("Ana");
+  table.join("Bea");
+  const store = new SqliteCanonLog(table.path, d20Ruleset);
+  try {
+    const ctx = { sessionId: table.sessionId, actor: "dm" };
+    const raider = createMonster("E", { id: "raider", name: "Saqueador", zone: "cuerpo_a_cuerpo" });
+    store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+      { id: "hero_1", isPlayer: true, agi: 1 }, { id: "hero_2", isPlayer: true, agi: 1 },
+      { id: "raider", isPlayer: false, agi: raider.agi, monster: raider },
+    ] } }, ctx);
+    store.record({ type: "start_combat", order: [
+      { id: "hero_1", initiative: 20 }, { id: "hero_2", initiative: 15 }, { id: "raider", initiative: 10 },
+    ], resume: { actor: "hero_1", round: 1 } }, ctx);
+  } finally {
+    store.close();
+  }
+  const turn = table.state().turn;
+  table.action(ana, "step", "Doy un paso atrás.");
+  await table.until((state) => state.turn === turn + 1);
+  const state = table.state();
+  assert.equal(state.turnOrder?.current?.id, "hero_1");
+  assert.equal(state.turnOrder?.next?.id, "hero_2");
+  assert.match(state.narration.at(-1)?.text ?? "", /Ana, seguís en el mismo turno de iniciativa\. Todavía te queda la acción\./u);
+});
+
 test("combat roll labels replace the placeholder with the revealed creature descriptor", () => {
   const line = "La criatura que embiste la puerta · Golpe 2 sobre Maia: 1d20 vs DEF 13 → impacto";
   assert.equal(publicCombatLabel(line, ["La criatura abre las alas."]),
