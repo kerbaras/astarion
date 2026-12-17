@@ -395,6 +395,15 @@ function lintLocations(topology: Topology, kit: Kit): string[] {
   const owner = `Topology ${topology.id}`;
   const scenes = new Map(topology.scenes.map((scene) => [scene.id, scene]));
   const locations = new Map((topology.locations ?? []).map((location) => [location.id, location]));
+  const mapLocations = new Set(locationGraph(topology).locations.map(({ id }) => id));
+  const seenEntities = new Set<string>();
+  for (const entity of topology.entities ?? []) {
+    if (seenEntities.has(entity.id)) issues.push(`Duplicate entity in topology ${topology.id}: ${entity.id}`);
+    seenEntities.add(entity.id);
+    if (!mapLocations.has(entity.initialLocationId)) {
+      issues.push(`Entity ${entity.id} starts at unknown location ${entity.initialLocationId}`);
+    }
+  }
   if (!locations.size) {
     if (topology.connections?.length || topology.sceneTriggers?.length) {
       issues.push(`${owner} declares connections or scene triggers without locations`);

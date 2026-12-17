@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { replay } from "@astarion/engine";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import type { CampaignPackageV2 } from "@astarion/package-schema";
+import {
+  CARTOGRAPHER_SYSTEM, cartographerAlerts, mapOverview, partyLocationId, planRoute, planSceneRoute, withCartographer,
+} from "../src/cartographer.js";
+import { createDefaultContextSystem, tableKnowledge } from "../src/context-system.js";
+import type { BrainContextRequest, ContextBundle, ContextTool, NarratorContextRequest } from "../src/context-system.js";
+import type { DmModel, Reply } from "../src/model.js";
+import { DmTracer } from "../src/observability.js";
+import type { TurnTrace } from "../src/observability.js";
+import type { PlanContext } from "../src/turn-plan.js";
+
+const sessionId = "map-test";
+const scene = (id: string, locationId: string, x: number, features: CampaignPackageV2["kit"]["topologies"][number]["scenes"][number]["features"] = []) =>
+  ({ id, locationId, name: id, regionId: "vale", x, y: 0, question: `What waits at ${id}?`, npcIds: [], features });
+const place = (id: string, name: string, x: number, initialSceneId: string) => ({ id, name, regionId: "vale", x, y: 0, initialSceneId });
+
+function kit(): CampaignPackageV2 {
+  return {
+    schemaVersion: 2, id: "vale_map", title: "Vale map",
+    ruleset: { id: "astarion-d20", version: "0.3.0" }, language: "es", toneNotes: [], contentToAvoid: [],
+    kit: {
+      regions: [{ id: "vale", name: "Vale" }],
+      topologies: [{
+        id: "vale", entrySceneId: "square",
+        locations: [
+          place("town", "Phandalin", 0, "square"), place("road", "Triboar Trail", 1, "path"),
+          { ...place("temple", "Hollow Temple", 2, "nave"), gmNotes: "The altar lever opens the stair." }, place("crypt", "Crypt", 3, "vault"),
+          place("ridge", "Ridge", 4, "lookout"),
+        ],
+        connections: [
+          { id: "town_road", between: ["town", "road"], kind: "road", travelHours: 2 },
+          { id: "road_temple", between: ["road", "temple"], kind: "trail", travelHours: 1 },
+          { id: "secret_stair", between: ["temple", "crypt"], kind: "hidden_passage", hidden: true,
+            requires: [{ type: "clue_discovered", clueId: "lever" }] },
+          { id: "ridge_drop", between: ["ridge", "town"], kind: "trail", oneWay: true, travelHours: 3 },
+        ],
+        entities: [
+          { id: "dragon", name: "Venomfang", initialLocationId: "ridge" },
+          { id: "shade", name: "Shade", initialLocationId: "crypt", hidden: true, gmNotes: "Guards the vault." },
+        ],
+        scenes: [
+          scene("square", "town", 0),
+          { ...scene("path", "road", 1, [{ id: "gate", name: "Gate", initialState: "shut", states: ["shut"] }]), npcIds: ["warden"] },
+          scene("nave", "temple", 2, [{ id: "altar", name: "Altar", initialState: "still", states: ["still"] }]),
+          { ...scene("vault", "crypt", 3), terminal: true }, scene("lookout", "ridge", 4), scene("nave_open", "temple", 2),
+        ],
+        sceneTriggers: [{ id: "stair_found", when: [{ type: "clue_discovered", clueId: "lever" }],
+          setScene: { locationId: "temple", sceneId: "nave_open" } }],
+        routes: [
+          { id: "walk_out", from: "square", to: "path", method: "travel", requires: [] },
+          { id: "walk_back", from: "path", to: "square", method: "travel", requires: [] },
+          { id: "climb", from: "path", to: "lookout", method: "travel", requires: [] },
+          { id: "drop", from: "lookout", to: "square", method: "travel", requires: [] },
+          { id: "walk_on", from: "path", to: "nave", method: "travel", requires: [] },
+          { id: "fight", from: "path", to: "nave", method: "combat", npcId: "warden", requires: [] },
+          { id: "talk", from: "path", to: "nave", method: "social", npcId: "warden", offerId: "escort", requires: [] },
+          { id: "search", from: "path", to: "nave", method: "investigation", clueId: "key", requires: [] },
+          { id: "descend", from: "nave", to: "vault", method: "travel", requires: [] },
+          { id: "descend_open", from: "nave_open", to: "vault", method: "travel", requires: [] },
+        ],
+      }],
+      npcs: [{ id: "warden", name: "Warden", archetype: "Guard", want: "Keep the road shut", fear: "Raiders",
+        boundary: "No strangers at night", voice: "Gruff", offers: [{ id: "escort", terms: "Escort us", cost: "Pay the toll" }] }],
+      clues: [
+        { id: "key", fact: "The gate key hangs inside",
+          discoveries: [{ topologyId: "vale", sceneId: "path", featureId: "gate", method: "inspect" }] },
+        { id: "lever", fact: "A lever behind the altar",
+          discoveries: [{ topologyId: "vale", sceneId: "nave", featureId: "altar", method: "inspect" }] },
+      ],
+      objectives: [{ id: "reach", topologyId: "vale", goal: "Cross the road", routeIds: ["fight", "talk", "search"] }],
+      complications: [], twists: [], bosses: [], palettes: [],
+    },
+  };
+}
+
+const ana: CharacterSheet = {
+  id: "ana", name: "Ana", job: "mago", gender: "femenino", weapon: "baston", armor: "ninguna",
+  stats: { INT: 3, PER: 2, AGI: 1, VIT: 0, FUE: -1 }, trainedSkills: ["investigar"], jobSkills: [],
+  level: 1, xp: 0, hp: 10, maxHp: 10, mp: 10, maxMp: 10,
+  inventory: { weapons: ["baston"], armors: [], coins: 5, consumables: { pocion_vida: 1, pocion_mana: 0 } },
+  conditions: [], caido: false, zone: "cerca",
+  deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
+};
+
+function table(t: TestContext) {
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  t.after(() => store.close());
+  const setup = { sessionId, actor: "setup" };
+  store.initialize(kit(), 7, setup);
+  store.record({ type: "enter_scene", sceneId: "square", cause: { sourceId: "setup" } }, setup);
+  store.record({ type: "set_sheet", playerId: "ana", sheet: ana }, setup);
+  const dm = { sessionId, actor: "dm" };
+  return {
+    store,
+    state: () => replay(store.read(), d20Ruleset),
+    travel: (sceneId: string, routeId: string) =>
+      store.record({ type: "travel", sceneId, routeId, actorIds: ["ana"], cause: { sourceId: "ana" } }, dm),
+    move: (entityId: string, locationId: string) =>
+      store.record({ type: "move_entity", entityId, locationId, reason: "patrol" }, dm),
+  };
+}
+
+function brainRequest(store: SqliteCanonLog, turn: number): BrainContextRequest {
+  const events = store.read();
+  const state = replay(events, d20Ruleset);
+  return { sessionId, turn, state, events, inputs: [], planContext: {} as PlanContext, knowledge: tableKnowledge(state, sessionId) };
+}
+
+
+test("routes take the fastest open way and name the legs whose requirements still fail", (t) => {
+  const { state, travel } = table(t);
+  travel("square", "walk_out");
+  travel("path", "walk_on");
+  const now = state();
+  assert.equal(partyLocationId(now, sessionId), "temple");
+
+  const back = planRoute(now, "temple", "town");
+  assert.equal(back.status, "open");
+  assert.deepEqual(back.status === "open" && [back.route.locationIds, back.route.hours], [["temple", "road", "town"], 3]);
+
+  const crypt = planRoute(now, "temple", "crypt");
+  assert.equal(crypt.status, "blocked");
+  assert.deepEqual(crypt.status === "blocked" && crypt.blockedBy.map(({ connectionId, hidden, requires }) => ({ connectionId, hidden, requires })), [
+    { connectionId: "secret_stair", hidden: true, requires: [{ type: "clue_discovered", clueId: "lever" }] },
+  ]);
+  assert.deepEqual(crypt.sightings.map(({ entityId, where, hidden }) => ({ entityId, where, hidden })), [
+    { entityId: "shade", where: "destination", hidden: true },
+  ]);
+
+  assert.deepEqual(planRoute(now, "town", "ridge"), { status: "unreachable", fromLocationId: "town", toLocationId: "ridge" },
+    "a one-way trail is never walked backwards");
+  assert.equal(planRoute(now, "ridge", "town").status, "open");
+});
+
+test("a hidden passage opens once canon meets its requirement", (t) => {
+  const { store, state, travel } = table(t);
+  travel("square", "walk_out");
+  travel("path", "walk_on");
+  store.record({ type: "reveal_clue", sceneId: "nave", clueId: "lever", method: "inspect", sourceId: "altar",
+    recipients: ["ana"], cause: { sourceId: "ana" } }, { sessionId, actor: "dm" });
+  const plan = planSceneRoute(state(), sessionId, "descend");
+  assert.ok(!("error" in plan));
+  assert.equal(plan.status, "open");
+  assert.deepEqual(plan.status === "open" && plan.route.legs.map(({ connectionId, open }) => [connectionId, open]), [["secret_stair", true]]);
+  assert.deepEqual(planSceneRoute(state(), sessionId, "walk_out"), { error: "La ruta walk_out no sale de la locación del grupo." });
+});
+
+test("a scene exit the engine would refuse is reported closed even when the map connection is open", (t) => {
+  const { state, travel } = table(t);
+  travel("square", "walk_out");
+  assert.equal(planRoute(state(), "road", "temple").status, "open");
+  assert.deepEqual(planSceneRoute(state(), sessionId, "search"), { error: "La salida search no está abierta: clue key is not discovered" });
+});
+
+test("the overview places the party and every roaming entity, with how far each one is", (t) => {
+  const { state, move } = table(t);
+  move("dragon", "road");
+  const overview = mapOverview(state(), sessionId);
+  assert.ok(!("error" in overview));
+  assert.equal(overview.party.locationId, "town");
+  assert.deepEqual(overview.exits.map(({ connectionId, toLocationId, open }) => [connectionId, toLocationId, open]), [["town_road", "road", true]]);
+  assert.deepEqual(overview.entities.map(({ entityId, locationId, hoursAway }) => [entityId, locationId, hoursAway]), [
+    ["dragon", "road", 2], ["shade", "crypt", 4],
+  ]);
+});
+
+test("alerts fire once when an entity reaches, nears or crosses the party", (t) => {
+  const { store, state, travel, move } = table(t);
+  const since = store.read().at(-1)!.seq;
+  move("dragon", "road");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, since).map(({ kind, entityId }) => [kind, entityId]), [
+    ["entity_approaching", "dragon"],
+  ]);
+
+  const beforeTrip = store.read().at(-1)!.seq;
+  travel("square", "walk_out");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, beforeTrip).map(({ kind }) => kind), ["entity_at_party"],
+    "walking into the dragon's location is an alert");
+
+  const onRoad = store.read().at(-1)!.seq;
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, onRoad), [], "nothing new since the last look");
+  move("dragon", "town");
+  travel("path", "walk_back");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, onRoad).map(({ kind }) => kind), ["entity_at_party"]);
+
+  const inTown = store.read().at(-1)!.seq;
+  move("dragon", "road");
+  travel("square", "walk_out");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, inTown).map(({ kind }) => kind), ["entity_at_party"]);
+  const back = store.read().at(-1)!.seq;
+  move("dragon", "town");
+  travel("path", "walk_back");
+  move("dragon", "road");
+  const crossed = cartographerAlerts(state(), store.read(), sessionId, back);
+  assert.deepEqual(crossed.map(({ kind, locationId }) => [kind, locationId]), [["crossed_paths", "road"]],
+    "the dragon flew road to town while the party walked town to road");
+});
+
+test("a scene change where the party stands is not a new encounter", (t) => {
+  const { store, state, travel, move } = table(t);
+  move("dragon", "temple");
+  travel("square", "walk_out");
+  travel("path", "walk_on");
+  const arrived = store.read().at(-1)!.seq;
+  store.record({ type: "reveal_clue", sceneId: "nave", clueId: "lever", method: "inspect", sourceId: "altar",
+    recipients: ["ana"], cause: { sourceId: "ana" } }, { sessionId, actor: "dm" });
+  assert.equal(state().sessions.get(sessionId)?.sceneId, "nave_open", "the trigger moved the party's scene");
+  assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, arrived), []);
+});
+
+test("withCartographer gives the Brain map tools and alerts, traced as cartographer, and leaves the narrator alone", async (t) => {
+  const { store, move } = table(t);
+  const asked: string[] = [];
+  const model: DmModel = {
+    async generate(system, messages): Promise<Reply> {
+      assert.equal(system, CARTOGRAPHER_SYSTEM);
+      asked.push(messages[0]!.role === "user" ? messages[0]!.text : "");
+      return { calls: [{ id: "a1", name: "submit_map_answer",
+        args: { answer: "Venomfang está en el camino, a dos horas.", locationIds: ["road"], entityIds: ["dragon"] } }] };
+    },
+  };
+  const system = withCartographer(createDefaultContextSystem)({ sessionId, model });
+  assert.equal(system.id, "default+cartographer");
+
+  const first = await system.buildBrainContext(brainRequest(store, 1)) as ContextBundle;
+  assert.doesNotMatch(first.systemAddendum!, /Alertas del Cartographer/, "no entity is near the party yet");
+  move("dragon", "road");
+  const second = await system.buildBrainContext(brainRequest(store, 2)) as ContextBundle;
+  assert.match(second.systemAddendum!, /Venomfang se movió a road, a un tramo del grupo\./);
+  const retry = await system.buildBrainContext(brainRequest(store, 2)) as ContextBundle;
+  assert.match(retry.systemAddendum!, /Venomfang se movió a road/, "a planning retry of the same turn keeps its alerts");
+  const third = await system.buildBrainContext(brainRequest(store, 3)) as ContextBundle;
+  assert.doesNotMatch(third.systemAddendum!, /Alertas del Cartographer/);
+
+  const tool = (name: string) => third.tools!.find(({ tool: { name: toolName } }) => toolName === name) as ContextTool;
+  assert.ok(tool("lookup_gm_notes"), "the base system's tools are kept");
+  const traces: TurnTrace[] = [];
+  const tracer = new DmTracer((trace) => { traces.push(trace); });
+  await tracer.turn(sessionId, {}, async () => {
+    const route = await tool("map_route").execute({ toLocationId: "temple" });
+    assert.deepEqual((route as { sightings: { entityId: string; where: string }[] }).sightings
+      .map(({ entityId, where }) => [entityId, where]), [["dragon", "on_route"], ["shade", "adjacent"]]);
+    assert.deepEqual(await tool("map_route").execute({ toLocationId: "temple", routeId: "walk_out" }),
+      { error: "✖ Indicá toLocationId o routeId, no ambos." });
+    assert.deepEqual(await tool("ask_cartographer").execute({ question: "¿Dónde está el dragón?" }),
+      { answer: "Venomfang está en el camino, a dos horas.", locationIds: ["road"], entityIds: ["dragon"] });
+    return "";
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(asked[0]!, /"entityId":"dragon"/);
+  assert.doesNotMatch(asked[0]!, /Guards the vault/, "GM notes stay out of the map brief");
+  assert.deepEqual(traces[0]?.observations.filter(({ kind }) => kind === "tool").map(({ name }) => name),
+    ["cartographer.route", "cartographer.route", "cartographer.ask"]);
+
+  const narrator = await system.buildNarratorContext({ sessionId, state: brainRequest(store, 3).state } as NarratorContextRequest);
+  assert.deepEqual(narrator, {}, "the narrator gets nothing from the Cartographer");
+});

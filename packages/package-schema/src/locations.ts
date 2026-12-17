@@ -61,6 +61,18 @@ export const kitConnectionSchema = z.strictObject({
 });
 export type KitConnection = z.infer<typeof kitConnectionSchema>;
 
+/**
+ * Something that roams the map on its own, such as a dragon. Where it is now lives in canon: the engine moves it on
+ * table results and accepted Game Master proposals. `gmNotes` and hidden entities never reach the narrator.
+ */
+export const kitEntitySchema = z.strictObject({
+  id: idSchema, name: text, initialLocationId: idSchema,
+  description: text.optional(),
+  gmNotes: text.optional(),
+  hidden: z.literal(true).optional(),
+});
+export type KitEntity = z.infer<typeof kitEntitySchema>;
+
 /** Kit-declared rule: once every condition holds in canon, the engine switches `setScene.locationId` to `setScene.sceneId`. */
 export const sceneTriggerSchema = z.strictObject({
   id: idSchema,
@@ -77,6 +89,7 @@ type GraphTopology = {
   locations?: readonly KitLocation[];
   connections?: readonly KitConnection[];
   sceneTriggers?: readonly SceneTrigger[];
+  entities?: readonly KitEntity[];
 };
 
 export type LocationGraph = {
@@ -85,6 +98,7 @@ export type LocationGraph = {
   locations: KitLocation[];
   connections: KitConnection[];
   sceneTriggers: SceneTrigger[];
+  entities: KitEntity[];
   /** Owning location of every scene. */
   sceneLocation: Map<string, string>;
 };
@@ -100,6 +114,7 @@ export function locationGraph(topology: GraphTopology): LocationGraph {
       locations: [...topology.locations],
       connections: [...topology.connections ?? []],
       sceneTriggers: [...topology.sceneTriggers ?? []],
+      entities: [...topology.entities ?? []],
       sceneLocation: new Map(topology.scenes.flatMap(({ id, locationId }) => locationId ? [[id, locationId] as const] : [])),
     };
   }
@@ -117,6 +132,7 @@ export function locationGraph(topology: GraphTopology): LocationGraph {
     locations: topology.scenes.map(({ id, name, regionId, x, y }) => ({ id, name, regionId, x, y, initialSceneId: id })),
     connections: [...connections.values()],
     sceneTriggers: [],
+    entities: [...topology.entities ?? []],
     sceneLocation: new Map(topology.scenes.map(({ id }) => [id, id])),
   };
 }

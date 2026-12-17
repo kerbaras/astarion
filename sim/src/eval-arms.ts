@@ -1,4 +1,4 @@
-import { createDefaultContextSystem, createGmStorytellerContextSystem, withRulekeeper } from "@astarion/dm-agent/context";
+import { createDefaultContextSystem, createGmStorytellerContextSystem, withCartographer, withRulekeeper } from "@astarion/dm-agent/context";
 import type { DmContextSystemFactory } from "@astarion/dm-agent/context";
 
 const arms = new Map<string, DmContextSystemFactory>([
@@ -6,6 +6,8 @@ const arms = new Map<string, DmContextSystemFactory>([
   ["gm-storyteller", createGmStorytellerContextSystem],
   ["gm-rulekeeper", withRulekeeper(createDefaultContextSystem)],
   ["gm-storyteller-rulekeeper", withRulekeeper(createGmStorytellerContextSystem)],
+  ["gm-cartographer", withCartographer(createDefaultContextSystem)],
+  ["gm-storyteller-rulekeeper-cartographer", withCartographer(withRulekeeper(createGmStorytellerContextSystem))],
 ]);
 
 export function resolveEvalArm(name: string): DmContextSystemFactory {

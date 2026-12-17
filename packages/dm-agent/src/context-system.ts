@@ -10,6 +10,8 @@ import type { PlanContext, TurnPlan } from "./turn-plan.js";
 export { buildNarrationContext, compactScene, safeSummary, tableKnowledge };
 export type { NarrationContext, NarrationTranscript, SceneCompaction };
 export { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
+export { withCartographer } from "./cartographer.js";
+export type { CartographerAlert, EntitySighting, MapLeg, MapRoute, RoutePlan } from "./cartographer.js";
 export { withRulekeeper } from "./rulekeeper.js";
 export type { RuleEntry, RuleEntryKind, RulekeeperRuling } from "./rulekeeper.js";
 export type {

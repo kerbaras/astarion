@@ -8,7 +8,7 @@ import { proposeDirector } from "./director.js";
 import { commandSchema, eventSchemaV1, eventSchemaV3, worldGeneratedSchema } from "./events.js";
 import type { CanonEvent, Command, EventContext, RuleRequest, RunStarted } from "./events.js";
 import { isFleeRule } from "./flee.js";
-import { dueSceneTriggers, proposedSceneChange, sceneTriggerEvent } from "./locations.js";
+import { dueSceneTriggers, entityMove, proposedSceneChange, sceneTriggerEvent } from "./locations.js";
 import { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, hashCampaignPackage } from "./package-pin.js";
 import { createLocation, drawTable } from "./projections.js";
 import type { Projection } from "./projections.js";
@@ -24,7 +24,7 @@ import { generateWorld } from "./world-generation.js";
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
-  CanonEvent, Command, EventContext, LocationSceneCause, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
+  CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
@@ -45,10 +45,10 @@ export { openRoll } from "./rolls.js";
 export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION, resolvePinnedCampaign } from "./package-pin.js";
 export { reducerRegistry, replay } from "./replay.js";
 export {
-  applyLocationSceneChange, arrivalSceneId, conditionHolds, createAtlas, dueSceneTriggers, locationExits, sceneLocation,
+  applyEntityMove, applyLocationSceneChange, arrivalSceneId, conditionHolds, createAtlas, dueSceneTriggers, locationExits, sceneLocation,
   sessionsAtLocation,
 } from "./locations.js";
-export type { Atlas, LocationExit, LocationState } from "./locations.js";
+export type { Atlas, EntityState, LocationExit, LocationState } from "./locations.js";
 export { DEFEATED_DISPOSITION, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
 export { ClueAlreadyKnownError, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "./stakes-checks.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
@@ -172,6 +172,10 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       case "change_location_scene": return {
         ...envelope, type: "location_scene_changed",
         payload: proposedSceneChange(state, command.locationId, command.sceneId, command.reason),
+      };
+      case "move_entity": return {
+        ...envelope, type: "entity_moved",
+        payload: entityMove(state, command.entityId, command.locationId, { kind: "proposal", reason: command.reason }),
       };
       case "move_party": return { ...envelope, type: "party_moved", payload };
       case "kill_npc": return { ...envelope, type: "npc_killed", payload };

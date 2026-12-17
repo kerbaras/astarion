@@ -241,3 +241,22 @@ test("commit returns only the command's event when no trigger is due", () => {
   const events = commit(log, { type: "enter_scene", sceneId: "square", cause }, context);
   assert.deepEqual(events.map(({ type }) => type), ["scene_entered"]);
 });
+
+test("a roaming entity starts where the kit puts it and moves only through validated, replayed entity_moved events", (t) => {
+  const input = kit();
+  input.kit.topologies[0].entities = [{ id: "dragon", name: "Venomfang", initialLocationId: "ranch", hidden: true }];
+  const { log, record } = table(t, input);
+  assert.equal(log.project().sceneWorld!.atlas.entities.get("dragon")!.locationId, "ranch");
+  assert.throws(() => record({ type: "move_entity", entityId: "dragon", locationId: "nowhere", reason: "Hunting" }),
+    /Unknown location: nowhere/u);
+  assert.throws(() => record({ type: "move_entity", entityId: "dragon", locationId: "ranch", reason: "Resting" }),
+    /already at ranch/u);
+  const moved = record({ type: "move_entity", entityId: "dragon", locationId: "temple", reason: "Smells the incense" });
+  assert.deepEqual(moved.payload, { entityId: "dragon", fromLocationId: "ranch", toLocationId: "temple",
+    cause: { kind: "proposal", reason: "Smells the incense" } });
+  const dragon = replay(log.read()).sceneWorld!.atlas.entities.get("dragon")!;
+  assert.equal(dragon.locationId, "temple");
+  assert.deepEqual(dragon.movedBy, { seq: moved.seq, cause: { kind: "proposal", reason: "Smells the incense" } });
+  const forged = [...log.read(), { ...moved, seq: moved.seq + 1 }];
+  assert.throws(() => replay(forged), /Entity dragon is at temple, not ranch/u);
+});
