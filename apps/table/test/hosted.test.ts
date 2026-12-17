@@ -91,6 +91,35 @@ describe("Hosted Mesa", () => {
     expect(onInvalidSeat).toHaveBeenCalledTimes(code === "invalid_seat" ? 1 : 0);
   });
 
+  it("announces typing at most every two seconds and each push-to-talk change once, ignoring failures", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ accepted: true }, { status: 202 }));
+      const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+      const sent = () => fetcher.mock.calls.map(([url, init]) => [url, JSON.parse(String(init?.body)).activity]);
+      source.activity("idle");
+      source.activity("typing");
+      source.activity("typing");
+      vi.advanceTimersByTime(2_000);
+      source.activity("typing");
+      source.activity("talking");
+      source.activity("talking");
+      fetcher.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      source.activity("idle");
+      expect(sent()).toEqual([[path + "/activity", "typing"], [path + "/activity", "typing"],
+        [path + "/activity", "talking"], [path + "/activity", "idle"]]);
+      await vi.runAllTimersAsync();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names the other seats that are composing", () => {
+    const table = hostedEvents({ ...hostedState(), composing: [{ playerId: "hero_2", kind: "talking" }] },
+      { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+    expect(table.hosted?.composing).toEqual([{ name: "Luz", kind: "talking" }]);
+  });
+
   it("uploads a held clip as raw audio with the seat token and returns only its text", async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ text: "Abro la puerta." }))

@@ -16,7 +16,11 @@ import { advanceCombat } from "../src/combat-driver.js";
 import { createLongContextSystem } from "../src/context-system.js";
 import { d20Canon } from "../src/d20.js";
 import { committedFindings, publicFinding } from "../src/findings.js";
+import { chimeInInstructions } from "../src/chime-in.js";
+import { createDefaultContextSystem } from "../src/context-system.js";
+import type { DmContextSystemOption } from "../src/context-system.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
+import { tablePacing } from "../src/table-pacing.js";
 import { ProviderRejection } from "../src/providers.js";
 import { readGroupSpeech, reviewProse } from "../src/prose-gate.js";
 import { buildNarrationContext } from "../src/narration-context.js";
@@ -3242,16 +3246,23 @@ type BeatContext = {
   mustAdvance: boolean;
 };
 
+const chimeText = "Desde la calle llegan martillazos de obreros.";
+
 function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | Promise<object>, size: number,
-  timeoutMs = 30_000, beforeNarrating?: () => Promise<void>, campaign = kit()) {
+  timeoutMs = 30_000, beforeNarrating?: () => Promise<void>, campaign = kit(), contextSystem?: DmContextSystemOption) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-beats-"));
   const path = join(dir, "game.sqlite");
   const sessionId = "beats";
   const seen: BeatContext[] = [];
   const outcomes: SceneOutcome[] = [];
+  const chimes: { lastNarration?: string; tableTalk: { speaker: string; text: string }[]; freeCues: string[] }[] = [];
   const model: DmModel = {
-    async generate(_system, messages, tools) {
+    async generate(system, messages, tools) {
       const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (system === chimeInInstructions) {
+        chimes.push(payload);
+        return { text: JSON.stringify({ text: chimeText }) };
+      }
       if (!tools.some(({ name }) => name === "submit_turn_plan")) {
         outcomes.push(payload);
         await beforeNarrating?.();
@@ -3272,14 +3283,15 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
   };
   let game = new MultiplayerGame(model, sessionId, path, () => {}, {
     size, timeoutMs, manualRolls: false, runtime: 2, seed: 7, kitCampaign: campaign,
-  });
+  }, { contextSystem });
   const state = () => game.state(0, 0, 0, null);
   t.after(async () => {
     await game.close();
     rmSync(dir, { recursive: true, force: true });
   });
   return {
-    seen, outcomes, state, path, sessionId,
+    seen, outcomes, chimes, state, path, sessionId,
+    activity: (token: string, activity: "typing" | "talking" | "idle") => game.activity(token, activity),
     join: (name: string) => game.join(name, "guerrero").token,
     action: (token: string, inputId: string, text: string, turn = state().turn) => game.message(token, { kind: "action", turn, inputId, text }),
     ready: (token: string, inputId: string) => game.message(token, { kind: "ready", turn: state().turn, inputId }),
@@ -3292,7 +3304,7 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     },
     restart: async () => {
       await game.close();
-      game = new MultiplayerGame(model, sessionId, path, () => {});
+      game = new MultiplayerGame(model, sessionId, path, () => {}, undefined, { contextSystem });
       game.resume();
     },
   };
@@ -4247,7 +4259,7 @@ test("runtime 2 restores the quiet window and never extends it past the collecti
   const bea = table.join("Bea");
   table.action(ana, "banter", "¡Qué oscuro!");
   const deadline = table.state().deadline;
-  assert.equal(table.state().settling, false);
+  assert.equal(table.state().settling, true);
   t.mock.timers.tick(100);
   table.action(bea, "first", "Espero a Ana.");
   t.mock.timers.tick(100);
@@ -4262,6 +4274,75 @@ test("runtime 2 restores the quiet window and never extends it past the collecti
   assert.deepEqual(table.seen[0].inputs.map(({ id }) => id), ["m1", "m2", "m3"]);
   assert.equal(table.seen[0].mustAdvance, true);
   assert.equal(table.state().settling, false);
+});
+
+test("runtime 2 closes a burst after the table's quiet instead of waiting for every seat", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const table = hostedBeats(t, () => ({ decision: "wait", consumedInputIds: [], intents: [] }), 2);
+  const ana = table.join("Ana");
+  table.join("Bea");
+  table.action(ana, "banter", "¡Qué frío hace acá!");
+  assert.equal(table.state().settling, true);
+  t.mock.timers.tick(tablePacing.defaultQuietMs - 1);
+  assert.equal(table.seen.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(table.seen.map(({ inputs, mustAdvance }) => [inputs.map(({ id }) => id), mustAdvance]), [[["m1"], false]]);
+});
+
+test("runtime 2 holds a burst while another seat types, up to the hard cap", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const table = hostedBeats(t, () => ({ decision: "wait", consumedInputIds: [], intents: [] }), 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "banter", "¿Y ahora qué?");
+  t.mock.timers.tick(1_000);
+  table.activity(bea, "typing");
+  assert.deepEqual(table.player(ana).composing, [{ playerId: "hero_2", kind: "typing" }]);
+  assert.deepEqual(table.player(bea).composing, []);
+  for (let at = 3_000; at < tablePacing.hardCapMs; at += 2_000) {
+    t.mock.timers.tick(2_000);
+    table.activity(bea, "typing");
+    assert.equal(table.seen.length, 0, `still held at ${at} ms`);
+  }
+  t.mock.timers.tick(999);
+  assert.equal(table.seen.length, 0);
+  t.mock.timers.tick(1);
+  assert.equal(table.seen.length, 1);
+  assert.equal(table.seen[0].mustAdvance, false);
+});
+
+test("runtime 2 keeps a burst open for a seat still typing when the last seat passes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const table = hostedBeats(t, () => ({ decision: "wait", consumedInputIds: [], intents: [] }), 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "banter", "Esperen, que les cuento algo…");
+  table.activity(ana, "typing");
+  table.ready(bea, "pass");
+  t.mock.timers.tick(tablePacing.allSpokenQuietMs);
+  assert.equal(table.seen.length, 0);
+  t.mock.timers.tick(tablePacing.typingTtlMs - tablePacing.allSpokenQuietMs);
+  assert.equal(table.seen.length, 1);
+});
+
+test("runtime 2 lets the narrator chime in from free cues after a burst the Brain lets ride, without touching canon", async (t) => {
+  const freeCues = ["Martillazos de obreros a lo lejos."];
+  const table = hostedBeats(t, ({ inputs }) => inputs.some(({ text }) => text.includes("Abro"))
+    ? { decision: "advance", intents: [] } : { decision: "wait", consumedInputIds: [], intents: [] }, 1, 30_000, undefined, kit(),
+  (init) => ({ ...createDefaultContextSystem(init), chimeInCues: () => ({ freeCues }) }));
+  const ana = table.join("Ana");
+  const before = table.state();
+  table.action(ana, "banter", "¡Qué noche más fría!");
+  await table.until(({ narration }) => narration.some(({ text }) => text === chimeText));
+  assert.deepEqual(table.chimes, [{ lastNarration: before.narration.at(-1)?.text,
+    tableTalk: [{ speaker: "Ana", text: "¡Qué noche más fría!" }], freeCues }]);
+  assert.equal(table.state().turn, before.turn);
+  assert.equal(table.state().rollCursor, before.rollCursor);
+  const chime = table.player(ana).narration.find(({ text }) => text === chimeText);
+  assert.equal(chime?.kind, "dm");
+  table.action(ana, "act", "Abro la puerta de la posada.");
+  await table.until(({ turn }) => turn === before.turn + 1);
+  assert.equal(table.chimes.length, 1, "a burst the Brain resolves gets no chime-in");
 });
 
 test("a held beat stays silent and keeps its messages across restart until a follow-up", async (t) => {

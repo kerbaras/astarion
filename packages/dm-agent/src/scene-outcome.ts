@@ -1,4 +1,4 @@
-import { escortedNpcs, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
+import { escortedNpcs, isCheckSuccessTransition, objectiveOutcome, presentHeroes, projectScene, replay, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, FleeOutcome, Projection, StakesCheckOutcome } from "@astarion/engine";
 import { CONSUMABLES, initiativeProposalSchema, JOB_SKILLS, SKILL_EFFECTS, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { ActOutcome, D20Outcome } from "@astarion/engine/rulesets/d20";
@@ -113,6 +113,58 @@ const OFFERED_MOTIFS = 3;
 const OFFERED_CALLBACKS = 3;
 const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 const dialogueQuotes = /[«»“”"]/gu;
+const LEADING_ARTICLE = /^(?:el|la|los|las|un|una|unos|unas)\s+/iu;
+const FORBIDDEN_OBSERVATION_TEXT = [
+  /\bdesde donde est[aá]s\b/iu,
+  /\bla informaci[oó]n disponible\b|\bya sabe lo que buscaba\b|\bcontra (?:CD|defensa)\b|\bmaniobra realizada\b|\b\d+\s*XP\b|\busa Atacar\b|\bqueda fuera de combate\b|\bel combate termina[^.!?]*\bvictoria\b|\b\d+\s+de\s+\d+\s+segmentos\b|\bgana(?:n)? Inspiraci[oó]n\b/iu,
+  /(?:^|\n)\s*(?:[-*•]\s|\d+[.)]\s)/u,
+  /\bno te puedo confirmar\b/iu,
+  /\bya est[aá] acordado\b/iu,
+  /\bla (?:escena|atenci[oó]n) se vuelve hacia\b/iu,
+];
+
+export function defaultTargetlessObservation(actorName: string): string {
+  return `${actorName} mira alrededor y no distingue nada nuevo a simple vista.`;
+}
+
+export function safeTargetlessObservation(
+  text: string | undefined,
+  state: Projection,
+  sessionId: string,
+  knowledge = tableKnowledge(state, sessionId),
+): string | undefined {
+  if (!text) return undefined;
+  const cleaned = text.replace(/\s+/gu, " ").trim();
+  if (!cleaned || !/[\p{L}\p{N}]/u.test(cleaned)) return undefined;
+  if (dialogueMark.test(cleaned)) return undefined;
+  if (FORBIDDEN_OBSERVATION_TEXT.some((pattern) => pattern.test(cleaned))) return undefined;
+  if (!knowledge.isPublicTranscriptText(cleaned) || knowledge.routeText(cleaned) !== cleaned) return undefined;
+  const scene = projectScene(state, sessionId);
+  if (scene) {
+    for (const feature of scene.features.values()) {
+      if (hiddenFeature(feature)) continue;
+      const name = feature.name.trim();
+      if (!name) continue;
+      if (mentionsTableTerm(cleaned, name)) return undefined;
+      const stripped = name.replace(LEADING_ARTICLE, "").trim();
+      if (stripped && mentionsTableTerm(cleaned, stripped)) return undefined;
+      const head = stripped.split(/\s+/u)[0];
+      if (head && head.length >= 3 && mentionsTableTerm(cleaned, head)) return undefined;
+    }
+    const world = state.sceneWorld;
+    if (world) {
+      const openDestIds = new Set(
+        scene.reachableExits.filter((route) => !routeBlocker(world, sessionId, route)).map(({ to }) => to),
+      );
+      for (const route of scene.reachableExits) {
+        if (openDestIds.has(route.to) || !routeBlocker(world, sessionId, route)) continue;
+        const dest = world.scenes.get(route.to)?.definition.name.trim();
+        if (dest && mentionsTableTerm(cleaned, dest)) return undefined;
+      }
+    }
+  }
+  return cleaned;
+}
 const numbersIn = (text: string) => [...text.matchAll(/\d+/gu)].map(([n]) => Number(n));
 const sentence = (text: string) => /[.!?»]$/u.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 const listed = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} y ${items.at(-1)}` : items[0] ?? "";
@@ -1318,6 +1370,7 @@ export function buildSceneOutcome(params: {
   let findings: ReturnType<typeof committedFindings> | undefined;
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
   let currentVisit = execution.plan.sequence;
+  let currentSeq = execution.plan.sequence;
   for (const result of execution.results) {
     if (result.kind === "query") continue;
     const ref = `r:${result.intentId}`;
@@ -1340,6 +1393,7 @@ export function buildSceneOutcome(params: {
     }
     const plannedQuestion = intent?.questionOutcome;
     for (const seq of result.eventSeqs) {
+      currentSeq = Math.max(currentSeq, seq);
       if (bySeq.get(seq)?.type === "scene_traveled") currentVisit = Math.max(currentVisit, seq);
     }
     if (intent && stationaryPosition(intent) && ((result.status === "applied" && !result.deferredAttack) || recoveredPosition(result))) {
@@ -1735,16 +1789,24 @@ export function buildSceneOutcome(params: {
       }) });
     }
     if (beats.length === before && !suppressed && result.summary) {
+      const targetlessObserve = result.kind === "observe" && !intent?.featureId;
+      const resultState = targetlessObserve ? stateAt(state, events, currentSeq) : undefined;
+      const safeObs = resultState
+        ? safeTargetlessObservation(result.summary, resultState, sessionId, tableKnowledge(resultState, sessionId, undefined, params.transcript?.narration))
+        : undefined;
+      const summary = targetlessObserve
+        ? (safeObs ?? defaultTargetlessObservation(nameOf(result.actor)))
+        : result.summary;
       const positioning = (result.kind === "move_local" || (result.kind === "observe" && Boolean(intent?.featureId)))
         && result.status === "applied" && !result.eventSeqs.length
         && !intent?.dependsOn?.length && !intent?.fallbackFor && !result.combatConstraint
         && !stateAt(state, events, currentVisit).sessions.get(sessionId)?.combat && intent && publicQuestionText(intent.span);
-      const fact = sentence(result.summary);
+      const fact = sentence(summary);
       const confirmedStep = allyStep && result.status === "applied" && !result.eventSeqs.length;
       beats.push(result.kind === "pass_turn"
         ? { ref, ...eventBeat(`${nameOf(result.actor)} deja que otro actúe`) }
-        : { ref, kind: "result", fact, numbers: numbersIn(result.summary),
-          ...((confirmedStep || result.kind === "stay" || result.kind === "observe" && !intent?.featureId) && { confirmedResult: fact }),
+        : { ref, kind: "result", fact, numbers: numbersIn(summary),
+          ...((confirmedStep || result.kind === "stay" || targetlessObserve) && { confirmedResult: fact }),
           ...(positioning && !confirmedStep && { localActions: [{ actor: nameOf(result.actor), declaration: positioning }] }) });
       const gesture = confirmedStep && intent?.gestureSpan && publicQuestionText(intent.gestureSpan);
       if (gesture) {

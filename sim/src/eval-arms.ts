@@ -1,8 +1,9 @@
-import { createDefaultContextSystem, createLongContextSystem } from "@astarion/dm-agent/context";
+import { createDefaultContextSystem, createGmStorytellerContextSystem, createLongContextSystem } from "@astarion/dm-agent/context";
 import type { DmContextSystemFactory } from "@astarion/dm-agent/context";
 
 const arms = new Map<string, DmContextSystemFactory>([
   ["main", createDefaultContextSystem],
+  ["gm-storyteller", createGmStorytellerContextSystem],
   ["long-context", () => createLongContextSystem()],
 ]);
 

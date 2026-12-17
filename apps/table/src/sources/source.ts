@@ -24,6 +24,9 @@ export interface VoiceChannel {
  * only on this interface; recorded games, LiveKit rooms and the hosted game
  * server are interchangeable implementations.
  */
+/** What this seat is doing in the composer; the hosted table holds a burst of talk while someone composes. */
+export type SeatActivity = "typing" | "talking" | "idle";
+
 export interface TableSource {
   readonly label: string;
   readonly voice?: VoiceChannel;
@@ -34,5 +37,6 @@ export interface TableSource {
   retry?(turn: number): Promise<void>;
   /** Turns one held voice clip into text the player sends like a typed message. */
   transcribe?(audio: Blob): Promise<string>;
+  activity?(activity: SeatActivity): void;
   disconnect(): void;
 }

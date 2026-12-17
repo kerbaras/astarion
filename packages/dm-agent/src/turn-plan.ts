@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
-import { characterSheetSchema, JOB_SKILLS, WEAPONS } from "@astarion/engine/rulesets/d20";
+import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+type Zone = CharacterSheet["zone"];
 import { idSchema } from "@astarion/package-schema";
+import type { StakesCheckDefinition } from "@astarion/package-schema";
 import { z } from "zod";
 import type { ContextBundle, ContextTranscript, DmContextSystem } from "./context-system.js";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
@@ -12,7 +14,7 @@ import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
-import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -101,7 +103,7 @@ export const turnPlanIntentSchema = z.strictObject({
   itemId: idSchema.optional(),
   featureId: idSchema.optional(),
   observationResult: z.string().trim().min(1).max(240).optional()
-    .describe("Para observe sin featureId: qué ve o descarta el personaje en escena sin inventar secretos ni rasgos ocultos."),
+    .describe("Para observe sin featureId: qué ve o descarta el personaje en escena sin comillas ni diálogo, sin inventar secretos ni rasgos ocultos y sin describir ni alterar el estado de elementos de scene.features."),
   reachFeatureId: idSchema.optional().describe("Feature cuyo alcance otorga una prueba de ayuda física exitosa a targetId; solo para improvise."),
   reachQuestion: z.literal(true).optional().describe("Pregunta al DM sobre cómo alcanzar el feature indicado por targetId."),
   transitionId: idSchema.optional(),
@@ -416,7 +418,7 @@ Reglas estrictas:
 - Una pregunta durante un viaje se responde desde el destino o con lo que se vio al pasar, no desde el punto de partida. Si no hay señales visibles del camino en la llegada, decilo desde la llegada sin nombrar la escena anterior.
 - Para status:"partially_answered", usá unresolved para lo que falta y, si no hay una fuente canónica ejecutada que ya lo cuenta, confirmed para el dato visible. Nunca juntes ambos en una sola frase. Para una respuesta desconocida que solo puede describir el DM, usá status:"unknown" y voice:"narrator". Si un PNJ responde, hablá en primera persona y desde su propia posición, nunca describas al PNJ desde la perspectiva de los héroes.
 - En scene_question, escribí la respuesta para la mesa: nombrá al héroe que observó el detalle y usá la tercera persona, nunca «desde donde estás» ni «distinguís».
-- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico; si no hay featureId, incluí observationResult con qué ve o qué queda descartado en la escena, sin inventar secretos ni rasgos ocultos. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
+- Preguntas dentro de la ficción no son query: preguntarle algo a un PNJ presente es kind:"talk"; mirar, revisar o buscar algo es kind:"check" con la prueba de observación correspondiente en scene.checks, o kind:"observe" sin prueba aplicable. Para observe, agregá featureId si describe un elemento canónico; si no hay featureId, incluí observationResult con qué ve o qué queda descartado en la escena, sin comillas ni diálogo, sin inventar secretos ni rasgos ocultos y sin afirmar el estado de elementos visibles de scene.features. Solo usá move_local si el jugador declara desplazarse; mirar desde donde está no mueve al héroe. Una pregunta al DM sobre lo que ya sabe la mesa es kind:"scene_question"; una pregunta a los compañeros es charla de mesa. Nunca elijas una prueba de manipulación ni una transición solo porque comparte el objetivo de una inspección.
 - Para intentar recordar algo que coincide con scene.recalls, usá kind:"improvise" con recallId, sin improvisation ni targetId. Si pregunta qué se leyó, identificó o recordó, usá kind:"scene_question" con findingRef de scene.knownFindings que conteste esa pregunta, incluso si alguien vuelve a intentar la acción este turno; no tires de nuevo. Solo si todavía no hay un hallazgo conocido que responda y la lectura, identificación o recuerdo es una acción de este mismo plan, usá findingFromIntentId con el id de esa acción; no supongas que tuvo éxito. Si solo pregunta si puede intentar una prueba canónica, usá kind:"scene_question" con checkId de scene.checks. Si pide intentar la prueba ahora, usá kind:"check" con ese checkId.
 - Revisar si un aliado responde o respira es kind:"check_condition" con su targetId; no requiere herramienta, no cura ni estabiliza. Si declara también una curación, planificala por separado con la habilidad o consumible disponible; no inventes un tratamiento ni Esquivar.
 - Revisar, inspeccionar o saquear a un PNJ caído fuera de combate: usá kind:"search_body" con npcId de scene.bodies y bodyAction:"inspect", "search" o "take". «Reviso el cuerpo» es "search": si hay un solo cuerpo presente, usá ese npcId; si hay varios y no se identifica cuál, pedí aclaración. Buscar o inspeccionar no cambia la custodia y es válido aunque no haya objetos. Usá "take" solo si pide llevarse algo o saquear. Si nombra un objeto, copiá su nombre textual de span en itemSpan, incluso si el cuerpo no lo tiene. Agregá clueId solo si corresponde a ese mismo objeto en scene.props y el cuerpo lo tiene. Omití tanto itemSpan como clueId solo si pide saquear el cuerpo en general. No inventes objetos, no abras objetos ni reveles su contenido. No uses talk, check_condition, move_local ni handoff para registrar un cuerpo.
@@ -1762,6 +1764,166 @@ export function authoredHandoff(state: Projection, sessionId: string, sceneId: s
   }
 }
 
+/**
+ * Declared order, except that a hero's travel, with whatever that hero declared after it and whatever hangs on it,
+ * runs after every other action taken in place.
+ */
+export function departureLast(intents: readonly TurnPlanIntent[]): TurnPlanIntent[] {
+  const leaving = new Set<string>();
+  const travellers = new Set<string>();
+  for (const intent of intents) {
+    const farewell = intent.kind === "talk" && intent.dialogueKind === "farewell";
+    if (intent.kind === "travel" || (travellers.has(intent.actor) && !farewell) || intent.dependsOn?.some((id) => leaving.has(id))
+      || (intent.fallbackFor && leaving.has(intent.fallbackFor.intentId))) {
+      leaving.add(intent.id);
+      if (intent.kind === "travel") travellers.add(intent.actor);
+    }
+  }
+  return [...intents.filter(({ id }) => !leaving.has(id)), ...intents.filter(({ id }) => leaving.has(id))];
+}
+
+function withFeatureState(state: Projection, sceneId: string, featureId: string, featureState: string): Projection {
+  const world = state.sceneWorld;
+  const scene = world?.scenes.get(sceneId);
+  const feature = scene?.features.get(featureId);
+  if (!world || !scene || !feature || feature.state === featureState) return state;
+  const features = new Map(scene.features);
+  features.set(featureId, { ...feature, state: featureState });
+  const scenes = new Map(world.scenes);
+  scenes.set(sceneId, { ...scene, features });
+  return { ...state, sceneWorld: { ...world, scenes } };
+}
+
+function advanceProjectedFeatures(
+  intent: TurnPlanIntent,
+  scene: NonNullable<ReturnType<typeof projectScene>>,
+  checks: readonly StakesCheckDefinition[],
+  featureStates: Map<string, Set<string>>,
+  positions: Map<string, Set<Zone>>,
+  reachAssists: Map<string, Set<string>>,
+  inCombat: boolean,
+  engagements: ReadonlyMap<string, string> | undefined,
+) {
+  const canReach = (actorId: string, feature: NonNullable<ReturnType<typeof scene.features.get>>) =>
+    feature.zone === undefined || hiddenFeature(feature)
+    || reachAssists.get(actorId)?.has(feature.id) === true
+    || positions.get(actorId)?.has(feature.zone) === true;
+
+  if (intent.kind === "move_local") {
+    const current = positions.get(intent.actor);
+    if (!current) return;
+    const action = intent.moveAction ?? "step";
+    if (action === "disengage" && !inCombat) return;
+    const approachedFeature = !inCombat && intent.targetId && action === "step"
+      ? scene.features.get(intent.targetId)
+      : undefined;
+    const anchorZones = !approachedFeature && intent.targetId && intent.targetId !== intent.actor
+      ? positions.get(intent.targetId)
+      : undefined;
+    const explicitZone = approachedFeature?.zone !== undefined && !hiddenFeature(approachedFeature)
+      ? approachedFeature.zone
+      : action === "engage"
+        ? "cuerpo_a_cuerpo"
+        : intent.zone;
+    if (!explicitZone && !anchorZones && action !== "disengage") return;
+    const sharedFoe = inCombat && action === "step" && !intent.zone && intent.targetId !== undefined
+      && engagements !== undefined && [...engagements].some(([from, to]) => {
+        const foe = from === intent.actor ? to : to === intent.actor ? from : undefined;
+        return foe !== undefined && (engagements.get(foe) === intent.targetId || engagements.get(intent.targetId!) === foe);
+      });
+    const next = new Set<Zone>();
+    for (const zone of current) {
+      if (intent.fallbackFor) next.add(zone);
+      if (explicitZone) {
+        const diff = ZONE_ORDER[explicitZone] - ZONE_ORDER[zone];
+        const stepped = approachedFeature
+          ? ZONES[ZONE_ORDER[zone] + Math.sign(diff)]
+          : Math.abs(diff) <= 1 ? explicitZone : zone;
+        next.add(action === "disengage" && ZONE_ORDER[stepped] < ZONE_ORDER[zone] ? zone : stepped);
+      } else if (anchorZones) {
+        for (const anchor of anchorZones) {
+          const diff = ZONE_ORDER[anchor] - ZONE_ORDER[zone];
+          const stepped = sharedFoe && Math.abs(diff) <= 1
+            ? zone
+            : ZONES[ZONE_ORDER[zone] + Math.sign(diff)];
+          next.add(action === "disengage" && ZONE_ORDER[stepped] < ZONE_ORDER[zone] ? zone : stepped);
+        }
+      } else {
+        next.add(ZONES[Math.min(ZONE_ORDER[zone] + 1, ZONE_ORDER.lejos)]);
+      }
+    }
+    positions.set(intent.actor, next);
+    return;
+  }
+
+  if (intent.kind === "improvise" && intent.reachFeatureId && intent.targetId) {
+    const target = reachAssists.get(intent.targetId) ?? new Set<string>();
+    target.add(intent.reachFeatureId);
+    reachAssists.set(intent.targetId, target);
+    return;
+  }
+
+  const featureId = intent.kind === "interact"
+    ? intent.featureId
+    : intent.kind === "stunt" && intent.stuntSource?.kind === "feature"
+      ? intent.stuntSource.id
+      : undefined;
+  if (featureId) {
+    const feature = scene.features.get(featureId);
+    const current = featureStates.get(featureId);
+    if (!feature || !current || !canReach(intent.actor, feature)) return;
+    const transitionId = intent.kind === "stunt"
+      ? intent.stuntSource?.transitionId ?? intent.transitionId
+      : intent.transitionId;
+    const next = new Set<string>();
+    for (const currentState of current) {
+      const transition = transitionId
+        ? feature.transitions?.find(({ id, from }) => id === transitionId && from === currentState)
+        : feature.transitions?.filter(({ from }) => from === currentState).length === 1
+          ? feature.transitions.find(({ from }) => from === currentState)
+          : undefined;
+      if (transition && !checks.some((check) => isCheckSuccessTransition(check, feature.id, transition.id))) {
+        if (intent.fallbackFor) next.add(currentState);
+        next.add(transition.to);
+      } else {
+        next.add(currentState);
+      }
+    }
+    featureStates.set(featureId, next);
+    return;
+  }
+
+  const check = intent.kind === "check" && intent.checkId
+    ? checks.find(({ id }) => id === intent.checkId)
+    : intent.kind === "talk" && (intent.dialogueKind === "threat" || intent.dialogueKind === "plea") && intent.npcId
+      ? checks.find((entry) => entry.target.type === "npc" && entry.target.npcId === intent.npcId
+          && entry.skill === (intent.dialogueKind === "threat" ? "intimidar" : "persuadir"))
+      : undefined;
+  if (!check) return;
+  if (check.requiresReach && check.target.type === "feature") {
+    const targetFeature = scene.features.get(check.target.featureId);
+    if (targetFeature && !canReach(intent.actor, targetFeature)) return;
+  }
+
+  for (const branch of [check.success, check.natural20, check.failure, check.natural1]) {
+    const branchStates = new Map([...featureStates].map(([id, states]) => [id, new Set(states)]));
+    for (const edge of branch) {
+      if (edge.type !== "feature") continue;
+      const feature = scene.features.get(edge.featureId);
+      const transition = feature?.transitions?.find(({ id }) => id === edge.transitionId);
+      const current = branchStates.get(edge.featureId);
+      if (!transition || !current?.has(transition.from)) continue;
+      const next = new Set(current);
+      next.add(transition.to);
+      branchStates.set(edge.featureId, next);
+    }
+    for (const [id, states] of branchStates) {
+      const target = featureStates.get(id);
+      if (target) for (const s of states) target.add(s);
+    }
+  }
+}
+
 function critiqueTurnPlan(
   intents: readonly TurnPlanIntent[],
   state: Projection,
@@ -1769,52 +1931,94 @@ function critiqueTurnPlan(
 ): { key: string; kind: PlanCritique["kind"]; intentId: string; detail: string; nudge: string } | undefined {
   const scene = projectScene(state, sessionId);
   if (!scene) return undefined;
-  const partyIds = [...projectCharacterSheets(state).keys()];
+  const sheets = projectCharacterSheets(state);
+  const partyIds = [...sheets.keys()];
+  const inCombat = Boolean(state.sessions.get(sessionId)?.combat);
+  const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
+  const sceneChecks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
+  const featureStates = new Map(
+    [...scene.features.entries()].map(([id, feature]) => [id, new Set([feature.state])]),
+  );
+  const positions = new Map<string, Set<Zone>>(
+    [...sheets.entries()].map(([id, sheet]) => [id, new Set([scene.positions.get(id) ?? sheet.zone])]),
+  );
+  const reachAssists = new Map<string, Set<string>>(
+    [...scene.reachAssists.entries()].map(([heroId, assist]) => [heroId, new Set([assist.featureId])]),
+  );
 
-  for (const intent of intents) {
+  for (const intent of departureLast(intents)) {
     if (intent.kind === "observe" && !intent.featureId && !intent.observationResult) {
       return {
         key: `empty_observe:${intent.actor}:${intent.span}`,
         kind: "empty_observe",
         intentId: intent.id,
         detail: `observe sin featureId ni observationResult (${intent.span})`,
-        nudge: `El intent observe «${intent.span}» (${intent.id}) no apunta a ningún featureId ni trae observationResult, así que resolvería sin nada que narrar. Si corresponde a un elemento visible de scene.features, agregá su featureId; si no hay nada oculto ahí, agregá observationResult indicando brevemente qué revisa el personaje y qué queda descartado sin inventar secretos.`,
+        nudge: `El intent observe «${intent.span}» (${intent.id}) no apunta a ningún featureId ni trae observationResult, así que resolvería sin nada que narrar. Si corresponde a un elemento visible de scene.features, agregá su featureId; si no hay nada oculto ahí, agregá observationResult sin comillas ni diálogo indicando brevemente qué revisa el personaje y qué queda descartado sin inventar secretos ni describir elementos de scene.features.`,
       };
     }
 
     const response = plannedRepeatableDialogue(intent);
-    if (!response || !intent.npcId || !scene.npcs.has(intent.npcId)) continue;
-    const npc = state.sceneWorld?.npcs.get(intent.npcId);
-    if (!npc) continue;
-    const recipients = [...new Set([intent.actor, ...partyIds])];
-    let currentLine: string | undefined;
-    if (response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
-      || (response.kind === "refusal" && response.reason === "boundary")) {
-      try {
-        currentLine = resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist;
-      } catch {
-        continue;
+    if (response && intent.npcId && scene.npcs.has(intent.npcId)) {
+      const npc = state.sceneWorld?.npcs.get(intent.npcId);
+      if (npc) {
+        const recipients = [...new Set([intent.actor, ...partyIds])];
+        let candidates: Array<{ state: Projection; line: string }> | undefined;
+        if (response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
+          || (response.kind === "refusal" && response.reason === "boundary")) {
+          const afterFeatureId = response.kind === "known"
+            ? npc.answers?.find(({ id }) => id === response.answerId)?.afterFeature?.featureId
+            : undefined;
+          const statesToCheck = afterFeatureId && featureStates.has(afterFeatureId)
+            ? [...featureStates.get(afterFeatureId)!].map((fs) => withFeatureState(state, scene.id, afterFeatureId, fs))
+            : [state];
+          const resolved: Array<{ state: Projection; line: string }> = [];
+          let failed = false;
+          for (const candidateState of statesToCheck) {
+            try {
+              const line = resolveNpcDialogue(candidateState, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist;
+              resolved.push({ state: candidateState, line });
+            } catch {
+              failed = true;
+              break;
+            }
+          }
+          if (failed || !resolved.length) {
+            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat, engagements);
+            continue;
+          }
+          candidates = resolved;
+        }
+        const targetKey = critiqueResponseKey(response);
+        if (!inCombat && response.kind === "known" && candidates?.length) {
+          const priorHandoff = npc.utterances.find((entry) => entry.narrativeHandoff?.answerId === response.answerId
+            && recipients.every((id) => entry.recipients.includes(id)));
+          if (!priorHandoff && candidates.some(({ state: candidateState, line }) =>
+            authoredHandoff(candidateState, sessionId, scene.id, line, intent.span))) {
+            advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat, engagements);
+            continue;
+          }
+        }
+        const earlierFor = (line: string | undefined) => [...npc.utterances].reverse().find((entry) => entry.response && entry.seq <= state.seq
+          && critiqueResponseKey(entry.response) === targetKey
+          && (line === undefined || entry.gist === line)
+          && recipients.every((id) => entry.recipients.includes(id)));
+        const earlier = candidates === undefined
+          ? earlierFor(undefined)
+          : candidates.every(({ line }) => earlierFor(line) !== undefined)
+            ? earlierFor(candidates[0].line)
+            : undefined;
+        if (earlier) {
+          return {
+            key: `repeated_npc_reply:${npc.id}:${targetKey}`,
+            kind: "repeated_npc_reply",
+            intentId: intent.id,
+            detail: `${npc.name} repetiría la respuesta ${targetKey} ya entregada en #${earlier.seq}`,
+            nudge: `${npc.name} ya le dijo esa misma respuesta a la mesa («${earlier.gist}») y la situación de la escena no cambió. En vez de repetir la misma respuesta (${targetKey}), elegí un ángulo nuevo que responda a lo que preguntó el jugador (por ejemplo otra respuesta canónica, dialogueKind:"banter" con questionOutcome.status:"social", o questionOutcome.status:"unknown" si no sabe nada nuevo).`,
+          };
+        }
       }
     }
-    const targetKey = critiqueResponseKey(response);
-    if (!state.sessions.get(sessionId)?.combat && response.kind === "known" && currentLine) {
-      const priorHandoff = npc.utterances.find((entry) => entry.narrativeHandoff?.answerId === response.answerId
-        && recipients.every((id) => entry.recipients.includes(id)));
-      if (!priorHandoff && authoredHandoff(state, sessionId, scene.id, currentLine, intent.span)) continue;
-    }
-    const earlier = [...npc.utterances].reverse().find((entry) => entry.response && entry.seq <= state.seq
-      && critiqueResponseKey(entry.response) === targetKey
-      && (currentLine === undefined || entry.gist === currentLine)
-      && recipients.every((id) => entry.recipients.includes(id)));
-    if (earlier) {
-      return {
-        key: `repeated_npc_reply:${npc.id}:${targetKey}`,
-        kind: "repeated_npc_reply",
-        intentId: intent.id,
-        detail: `${npc.name} repetiría la respuesta ${targetKey} ya entregada en #${earlier.seq}`,
-        nudge: `${npc.name} ya le dijo esa misma respuesta a la mesa («${earlier.gist}») y la situación de la escena no cambió. En vez de repetir la misma respuesta (${targetKey}), elegí un ángulo nuevo que responda a lo que preguntó el jugador (por ejemplo otra respuesta canónica, dialogueKind:"banter" con questionOutcome.status:"social", o questionOutcome.status:"unknown" si no sabe nada nuevo).`,
-      };
-    }
+    advanceProjectedFeatures(intent, scene, sceneChecks, featureStates, positions, reachAssists, inCombat, engagements);
   }
   return undefined;
 }

@@ -7,6 +7,7 @@ import { replay } from "@astarion/engine";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { d20Canon, isSoloDefeated } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
+import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import { hostDefaults, hostLangfuseEnv, newHostLog } from "./host-defaults.js";
 import { hasHostBudget, openHostBudget, spendCapNotice } from "./host-budget.js";
 import { loadExternalKit } from "./kit.js";
@@ -112,7 +113,7 @@ async function main() {
       "data-dir": { type: "string" }, "public-url": { type: "string" }, bind: { type: "string" },
       runtime: { type: "string" }, kit: { type: "string" },
       seats: { type: "string" }, "resume-game": { type: "string" }, "cap-usd": { type: "string" },
-      "checkpoints-dir": { type: "string" },
+      "checkpoints-dir": { type: "string" }, context: { type: "string" },
     },
   });
   const [action = "play"] = positionals;
@@ -151,13 +152,15 @@ async function main() {
     || ((narratorOverride !== undefined || narratorEffort !== undefined) && !narratorName)
     || openrouterProviderFlag === ""
     || narratorName === "" || !["manual", "auto", undefined].includes(values.dados)
-    || (values.runtime !== undefined && (!hosted || !["1", "2"].includes(values.runtime)))) {
+    || (values.runtime !== undefined && (!hosted || !["1", "2"].includes(values.runtime)))
+    || (values.context !== undefined && (!hosted || !["default", "gm-storyteller"].includes(values.context)))) {
     throw new Error("Uso: pnpm dm [play|replay] --log <archivo.sqlite> [--seed n] [--dados manual|auto] [--trace]\n"
       + "     pnpm dm serve --log <archivo.jsonl> [--data-dir <directorio>] [--port 8787] [--turn-timeout 90] [--seed n] [--dados manual|auto] [--runtime 1|2]\n"
       + "     pnpm dm langfuse-import --log <archivo.jsonl> --sqlite <partida.sqlite> --game <id>\n"
       + "     pnpm dm host [--log <archivo.jsonl>] [--port 8787] [--public-url https://tu-túnel] [--bind 127.0.0.1] [--runtime 1|2] [--seats 2|3|4 | --resume-game <id>]\n"
       + "Partidas nuevas de serve y host: runtime 2 con el kit canon-demo v2 y una semilla nueva por partida; --runtime 1 elige el runtime anterior.\n"
       + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
+      + "En host y serve, --context gm-storyteller suma el Storyteller y las intervenciones libres del narrador fuera de combate.\n"
       + "En host y serve, --cap-usd <monto> limita el gasto estimado de OpenAI; --checkpoints-dir <directorio> guarda una copia por ronda.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
@@ -267,6 +270,7 @@ async function main() {
         strictNarration: action === "host",
         transcribe: action === "host" && process.env.OPENAI_API_KEY ? openaiTranscriber(process.env.OPENAI_API_KEY, spend?.budget) : undefined,
         terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
+        ...(values.context === "gm-storyteller" && { contextSystem: createGmStorytellerContextSystem }),
       });
     return;
   }

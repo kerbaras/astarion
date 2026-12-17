@@ -1,10 +1,11 @@
 import type { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
 import { tableSheet } from "../protocol/engine-sheet";
 import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protocol/table";
-import type { SourceListener, TableSource } from "./source";
+import type { SeatActivity, SourceListener, TableSource } from "./source";
 
 type PlayerState = ReturnType<MultiplayerGame["playerState"]>;
-export type HostedState = Omit<PlayerState, "canAct" | "canAside" | "freeFlow" | "paused"> & Partial<Pick<PlayerState, "canAct" | "canAside" | "freeFlow" | "paused">> & { pauseReason?: string; speech?: boolean };
+type Optional = "canAct" | "canAside" | "freeFlow" | "paused" | "composing";
+export type HostedState = Omit<PlayerState, Optional> & Partial<Pick<PlayerState, Optional>> & { pauseReason?: string; speech?: boolean };
 type Message = Parameters<MultiplayerGame["message"]>[1];
 type Reply = ReturnType<MultiplayerGame["message"]>;
 export type HostedSeat = ReturnType<MultiplayerGame["recover"]>;
@@ -92,6 +93,9 @@ export class HostedApi {
   message(token: string, message: Message, signal?: AbortSignal): Promise<Reply> {
     return this.request<Reply>("/messages", message, token, signal);
   }
+  activity(token: string, activity: SeatActivity, signal?: AbortSignal) {
+    return this.request<{ accepted: true }>("/activity", { activity }, token, signal, 5_000);
+  }
   async transcribe(token: string, audio: Blob, signal?: AbortSignal) {
     return (await this.request<{ text: string }>("/transcribe", audio, token, signal, 40_000)).text;
   }
@@ -107,6 +111,8 @@ export class HostedApi {
 }
 
 const ZERO = { cursor: 0, rollCursor: 0, actionCursor: 0 };
+/** Typing is re-announced this often while the draft keeps changing; the host forgets it a few seconds later. */
+const TYPING_HEARTBEAT_MS = 2_000;
 
 function rollRequestNote(text: string, actor?: string) {
   const prompt = /^([\s\S]+?): roll\((.+)\)\. Respondé \/tirar con .+, o \/tirar solo para que tire la mesa\.$/u.exec(text);
@@ -175,6 +181,10 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
         canAside: state.canAside,
         speech: state.speech,
         freeFlow: state.freeFlow,
+        composing: (state.composing ?? []).flatMap(({ playerId: id, kind }) => {
+          const name = state.party.find((seat) => seat.id === id)?.name;
+          return name ? [{ name, kind }] : [];
+        }),
         combat: turnOrder ? {
           actorId: turnOrder.current?.id ?? null,
           actorName: turnOrder.current?.name ?? null,
@@ -205,6 +215,7 @@ export class HostedSource implements TableSource {
   #active?: AbortController;
   #timer?: ReturnType<typeof setTimeout>;
   #pending?: Exclude<Message, { kind: "query" }>;
+  #activity: { kind: SeatActivity; at: number } = { kind: "idle", at: 0 };
 
   constructor(private readonly api: HostedApi, private readonly seat: HostedSeat, private readonly onInvalidSeat?: () => void) {}
 
@@ -271,6 +282,14 @@ export class HostedSource implements TableSource {
     catch (cause) {
       throw new Error(cause instanceof HostedError ? rejection(cause).error : "No se pudo retomar el turno.");
     }
+  }
+
+  activity(kind: SeatActivity) {
+    const now = Date.now();
+    if (kind === this.#activity.kind && (kind !== "typing" || now - this.#activity.at < TYPING_HEARTBEAT_MS)) return;
+    this.#activity = { kind, at: now };
+    // Presence is a courtesy to the table: a lost update only means the burst closes on its usual timing.
+    this.api.activity(this.seat.token, kind, this.#active?.signal).catch(() => {});
   }
 
   async transcribe(audio: Blob) {

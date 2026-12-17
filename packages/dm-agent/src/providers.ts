@@ -101,7 +101,17 @@ export function openai(
   key: string, model = defaultOpenAiModel, reasoningEffort?: ReasoningEffort, intercept?: RequestInterceptor,
 ): DmModel {
   if (/^gpt-6\.\d+-sol(?:-|$)/u.test(model)) return openaiResponses(key, model, reasoningEffort, "default", intercept);
-  return chatCompletions("OpenAI", "https://api.openai.com/v1/chat/completions", key, model, reasoningEffort, undefined, intercept);
+  const chat = chatCompletions("OpenAI", "https://api.openai.com/v1/chat/completions", key, model, reasoningEffort, undefined, intercept);
+  if (!reasoningEffort) return chat;
+  const responses = openaiResponses(key, model, reasoningEffort, "default", intercept);
+  return withActionIntentCheck({
+    generate(system, messages, tools) {
+      const needsResponses = tools.length > 0
+        || messages.some((message) => message.role === "tool"
+          || (message.role === "assistant" && Array.isArray(message.reply.providerData)));
+      return (needsResponses ? responses : chat).generate(system, messages, tools);
+    },
+  });
 }
 
 type ResponsesItem = { id?: string } & (

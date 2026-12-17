@@ -17,11 +17,11 @@ import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
-import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef } from "./scene-outcome.js";
+import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, replyAnswerRef, safeTargetlessObservation } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
-import { authoredHandoff, declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, departureLast, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -960,24 +960,6 @@ function fallbackActivated(rule: NonNullable<TurnPlanIntent["fallbackFor"]>, pri
     && (!rule.onRejection || (primary.rejection !== undefined && rule.onRejection.includes(primary.rejection.code)));
 }
 
-/**
- * Declared order, except that a hero's travel, with whatever that hero declared after it and whatever hangs on it,
- * runs after every other action taken in place.
- */
-function departureLast(intents: readonly TurnPlanIntent[]): TurnPlanIntent[] {
-  const leaving = new Set<string>();
-  const travellers = new Set<string>();
-  for (const intent of intents) {
-    const farewell = intent.kind === "talk" && intent.dialogueKind === "farewell";
-    if (intent.kind === "travel" || (travellers.has(intent.actor) && !farewell) || intent.dependsOn?.some((id) => leaving.has(id))
-      || (intent.fallbackFor && leaving.has(intent.fallbackFor.intentId))) {
-      leaving.add(intent.id);
-      if (intent.kind === "travel") travellers.add(intent.actor);
-    }
-  }
-  return [...intents.filter(({ id }) => !leaving.has(id)), ...intents.filter(({ id }) => leaving.has(id))];
-}
-
 const listNames = (names: readonly string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names.at(-1)}` : names[0] ?? "";
 
@@ -1194,14 +1176,10 @@ function adjudicateIntent(
         }
         const feature = intent.featureId && scene.features.get(intent.featureId);
         const knowledge = tableKnowledge(state, sessionId);
-        const safeObservation = intent.observationResult
-          && !knowledge.hiddenTerms.some((term) => mentionsTableTerm(intent.observationResult!, term))
-          && !knowledge.withheldNames.some((term) => mentionsTableTerm(intent.observationResult!, term))
-          ? intent.observationResult
-          : undefined;
+        const safeObservation = safeTargetlessObservation(intent.observationResult, state, sessionId, knowledge);
         const summary = feature && !hiddenFeature(feature)
           ? observeFeature(hero.name, feature, intent.span)
-          : safeObservation ?? `${hero.name} mira alrededor y no distingue nada nuevo a simple vista.`;
+          : safeObservation ?? defaultTargetlessObservation(hero.name);
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
           summary, spentAction: false,

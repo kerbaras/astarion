@@ -77,7 +77,7 @@ test("the loopback quality eval sends the selected arm's public transcript to bo
 });
 
 test("quality arm lookup rejects unknown names and lists available implementations", () => {
-  assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main, long-context/u);
+  assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main, gm-storyteller, long-context/u);
 });
 
 const judgment = (score: number): QualityJudgment => ({

@@ -16,6 +16,7 @@ import { describeVictoryOutcomes, resolveD20Tool } from "./d20.js";
 import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
+import { narrateChimeIn } from "./chime-in.js";
 import { castNarration } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
 import { playerScene, playerSheet } from "./player-panels.js";
@@ -28,7 +29,9 @@ import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitC
 import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, messageReply, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
 import type { IntentResult, MessageReply, OwedReply, TurnPlan } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
-import { tableKnowledge } from "./table-knowledge.js";
+import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { TablePacer, tablePacing } from "./table-pacing.js";
+import type { SeatActivity } from "./table-pacing.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "./turn-plan-executor.js";
 import type { DeparturePlan, HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
@@ -53,7 +56,6 @@ const nameKey = (name: string) => name.normalize("NFC").toLowerCase().normalize(
 const recoveryDigest = (code: string) => createHash("sha256").update(code).digest("hex");
 const recoveryLifetime = 5 * 60_000;
 const presenceLifetime = 5_000;
-const explorationQuietMs = 250;
 const lateCombatMove = "That turn's deadline has passed.";
 
 export class GameError extends Error {
@@ -176,6 +178,10 @@ export class MultiplayerGame {
   #pauseKind?: PauseCause;
   #work?: Promise<void>;
   #contextSyncWork?: Promise<void>;
+  #chimeInWork?: Promise<void>;
+  /** Player messages already heard by a chime-in, so each burst gets at most one. */
+  #chimedThrough = 0;
+  readonly #pacer = new TablePacer();
   #savedContextState?: unknown;
   readonly #contextSystem: DmContextSystem;
   #closing = false;
@@ -720,6 +726,7 @@ export class MultiplayerGame {
       freeFlow,
       canAct,
       canAside: this.#canAside(view, player.id),
+      composing: this.#pacer.composing(Date.now(), player.id),
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
       panels: {
         scene,
@@ -748,6 +755,19 @@ export class MultiplayerGame {
 
   get finished() {
     return this.#phase === "finished";
+  }
+
+  /** A seat started or stopped typing or holding push-to-talk; an open burst waits for it, up to the hard cap. */
+  activity(token: string | undefined, activity: SeatActivity) {
+    const view = this.#view(this.#events());
+    const player = this.#seat(token, view.party);
+    const now = Date.now();
+    this.#pacer.activity(player.id, activity, now);
+    if (this.#runtimeVersion !== 2 || view.combat.active || this.#pausedAt !== undefined || this.#closing
+      || this.#phase !== "waiting" || this.#deadline === null || this.#journal?.suspendedRollId || !this.#pacer.open) return;
+    const readyAt = this.#burstCloseAt(this.#eligible(view), now);
+    if (this.#journal) this.#journal.readyAt = readyAt;
+    this.#arm(this.#deadline, readyAt);
   }
 
   submit(token: string | undefined, turn: number, text: string, commandId?: string) {
@@ -882,10 +902,11 @@ export class MultiplayerGame {
     const collecting = this.#phase === "waiting" && !journal.suspendedRollId;
     if (!journal.suspendedRollId) this.#pending.set(playerId, text);
     const now = Date.now();
+    this.#pacer.message(playerId, now);
     const collectingDeadline = collecting ? (this.#deadline ??= now + this.#settings.timeoutMs) : null;
     if (collectingDeadline !== null) {
       journal.deadline = collectingDeadline;
-      if (journal.eligible.every((id) => this.#ready(id))) journal.readyAt = now + explorationQuietMs;
+      journal.readyAt = this.#burstCloseAt(journal.eligible, now);
     }
     const priorInbox = this.#inbox;
     const priorLedger = journal.replyLedger;
@@ -948,7 +969,8 @@ export class MultiplayerGame {
     journal.deadline = this.#deadline;
     const allReady = eligible.every((id) => this.#ready(id));
     if (allReady && !view.combat.active && !journal.suspendedRollId && this.#inbox.length) {
-      journal.readyAt = Date.now() + explorationQuietMs;
+      const now = Date.now();
+      journal.readyAt = this.#burstCloseAt(eligible, now) ?? now + tablePacing.allSpokenQuietMs;
     }
     try {
       this.#save(commandReceipt, accepted);
@@ -1111,6 +1133,7 @@ export class MultiplayerGame {
     this.#clearTimer();
     try {
       await this.#work;
+      await this.#chimeInWork;
       await this.#contextSyncWork;
       await this.#contextSystem.close?.();
     } finally {
@@ -1162,6 +1185,10 @@ export class MultiplayerGame {
     this.#timer.unref();
   }
 
+  #burstCloseAt(eligible: readonly string[], now: number) {
+    return this.#pacer.closeAt(eligible, now, eligible.filter((id) => this.#ready(id)));
+  }
+
   #clearTimer() {
     clearTimeout(this.#timer);
     this.#timer = undefined;
@@ -1176,6 +1203,7 @@ export class MultiplayerGame {
     journal.readyAt = undefined;
     if (this.#runtimeVersion === 2 && !view.combat.active && !journal.suspendedRollId && !journal.plan) {
       journal.inboxInputs ??= [...this.#inbox];
+      this.#pacer.close();
     }
     if (timedOut) journal.timedOut = true;
     this.#clearTimer();
@@ -1204,10 +1232,11 @@ export class MultiplayerGame {
       if (outcome === "held") {
         this.#phase = "waiting";
         journal.held = true;
-        this.#arm(journal.deadline ?? undefined);
+        this.#arm(journal.deadline ?? undefined, this.#burstCloseAt(journal.eligible, Date.now()));
         this.#save();
         this.#journal = undefined;
         this.audit({ event: "turn_held", gameId: this.id, turn: journal.turn, ...journal.holdReasons?.at(-1) });
+        this.#chimeIn();
         return;
       }
       if (outcome === "awaiting_roll") {
@@ -1252,6 +1281,47 @@ export class MultiplayerGame {
       this.#phase = "retryable";
       if (selfPaused) this.#setPaused(true, "narration", false);
       this.#publishRecaps(journal);
+    });
+  }
+
+  /** System 1: after a burst the Brain let ride, the narrator may add a short public aside from the last cue sheet. */
+  #chimeIn() {
+    if (!this.#contextSystem.chimeInCues || this.#chimeInWork || this.#closing || this.host.pauseReason?.()) return;
+    const heard = [...this.#entries].reverse().find(({ kind, recipients }) => kind === "dm" && !recipients);
+    const fresh = this.#actions.slice(this.#chimedThrough).filter(({ afterNarration }) => afterNarration >= (heard?.cursor ?? 0));
+    if (!fresh.length) return;
+    const events = this.#store.read();
+    const state = replay(events);
+    const view = this.#view(events, state);
+    if (view.combat.active) return;
+    const knowledge = tableKnowledge(state, this.id, undefined, this.#entries);
+    const forbidden = [...knowledge.withheldNames, ...knowledge.hiddenTerms, ...knowledge.withheldSceneNames, ...knowledge.privateNpcTerms];
+    const isPublicText = (text: string) => knowledge.isPublicTranscriptText(text)
+      && !forbidden.some((term) => mentionsTableTerm(text, term));
+    const cues = this.#contextSystem.chimeInCues({ sessionId: this.id, state, knowledge, isPublicText });
+    if (!cues) return;
+    const names = new Map(view.party.map(({ id, name }) => [id, name]));
+    this.#chimedThrough = this.#actions.length;
+    const turn = this.#turn;
+    const cursor = this.#entries.length;
+    const heardThrough = this.#actions.length;
+    this.#chimeInWork = narrateChimeIn(this.#model, {
+      cues, isPublicText, lastNarration: heard?.text,
+      talk: fresh.slice(-12).map(({ playerId, text }) => ({ speaker: names.get(playerId) ?? playerId, text })),
+    }).then((result) => {
+      const current = "text" in result && this.#turn === turn && this.#entries.length === cursor
+        && this.#actions.length === heardThrough && this.#phase === "waiting"
+        && this.#pausedAt === undefined && !this.#closing && !this.#view().combat.active;
+      if (!current) {
+        this.audit({ event: "chime_in", gameId: this.id, turn, dropped: "dropped" in result ? result.dropped : "stale" });
+        return;
+      }
+      this.#say("dm", result.text, undefined, undefined, [], undefined, undefined, [{ text: result.text }]);
+      this.#save();
+    }).catch((error: unknown) => {
+      this.audit({ event: "chime_in", gameId: this.id, turn, dropped: "error", error: String(error) });
+    }).finally(() => {
+      this.#chimeInWork = undefined;
     });
   }
 
@@ -1330,8 +1400,8 @@ export class MultiplayerGame {
     this.#passed.clear();
     if (this.#phase === "waiting" && !view.combat.active && this.#inbox.length) {
       for (const { playerId, text } of this.#inbox) this.#pending.set(playerId, text);
-      this.#arm();
-    }
+      this.#arm(undefined, this.#burstCloseAt(this.#eligible(view), Date.now()));
+    } else this.#pacer.close();
     this.#retryFromCanon = false;
     journal.stage = "narrated";
     this.#publishRecaps(journal);

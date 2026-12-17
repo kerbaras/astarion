@@ -102,6 +102,8 @@ export type HostedTurn = {
   pauseReason?: string;
   pause?: HostedPause;
   freeFlow?: boolean;
+  /** Other seats typing or holding push-to-talk right now. */
+  composing?: { name: string; kind: "typing" | "talking" }[];
   paused?: boolean;
   ready: boolean;
   combat: { actorId: string | null; actorName: string | null; initiative?: string } | null;
