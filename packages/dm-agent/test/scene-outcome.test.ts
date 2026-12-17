@@ -4916,6 +4916,20 @@ test("an unconditional companion cannot bypass one of two required stakes change
   assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
 });
 
+test("a conditional departure waits for acceptance, not merely proposed terms", (t) => {
+  const { store, ctx } = setup(t);
+  const offer: TurnPlanIntent = { id: "terms", kind: "talk", actor: "ana", span: "¿Qué trato proponés?",
+    npcId: "guard", dialogueKind: "offer", offerId: "proof" };
+  const travel: TurnPlanIntent = { id: "walk", kind: "travel", actor: "bea", span: "Cuando cerremos el trato, cruzamos.",
+    routeId: "walk", departureCondition: "Cuando cerremos el trato", dependsOn: ["terms"] };
+  const proposed = play(store, ctx, 1, [offer, travel]).execution;
+  assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.response?.kind === "offer"));
+  assert.equal(proposed.results.find(({ intentId }) => intentId === "walk")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+  const accepted = play(store, ctx, 2, [{ ...offer, span: "Acepto el trato.", dialogueKind: "deal" }, travel]).execution;
+  assert.equal(accepted.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+});
+
 test("a renewed request completes an authored narrative handoff without repeating it on crossing", async (t) => {
   const campaign = kit();
   const npc = campaign.kit.npcs.find(({ id }) => id === "herbalist")!;

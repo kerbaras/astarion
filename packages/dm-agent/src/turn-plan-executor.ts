@@ -304,8 +304,10 @@ function recordsCompletedAct(event: CanonEvent): boolean {
     case "roll_answered":
     case "roll_cancelled":
       return false;
-    case "npc_utterance":
-      return event.payload.response?.kind !== "refusal";
+    case "npc_utterance": {
+      const response = event.payload.response?.kind;
+      return response !== "refusal" && response !== "offer";
+    }
     case "rule_resolved": {
       const outcome = event.payload.outcome as { success?: boolean; hit?: boolean; attack?: { hit: boolean } | null };
       return outcome.success !== false && outcome.hit !== false && outcome.attack?.hit !== false;
