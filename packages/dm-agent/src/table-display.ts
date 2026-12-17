@@ -6,11 +6,12 @@ import type { d20Canon } from "./d20.js";
 
 type Table = Pick<ReturnType<typeof d20Canon>, "combat" | "party">;
 
-export function tableTurnOrder({ combat, party }: Table, state: Projection, sessionId: string) {
+export function tableTurnOrder({ combat, party }: Table, state: Projection, sessionId: string,
+  monsterLabel: (name: string) => string = (name) => name) {
   if (!combat.active) return null;
   const actors = new Map([
     ...party.map(({ id, name, deathSaves }) => [id, { id, name, alive: !deathSaves.dead }] as const),
-    ...combat.monsters.map(({ id, name, defeated }) => [id, { id, name, alive: !defeated }] as const),
+    ...combat.monsters.map(({ id, name, defeated }) => [id, { id, name: monsterLabel(name), alive: !defeated }] as const),
   ]);
   const turns = state.sessions.get(sessionId)?.combat ?? {
     actor: combat.currentActor,
@@ -69,7 +70,7 @@ function checkResult(check: Omit<CheckOutcome, "kind">, label: string) {
   return `${label}: ${d20Total(check.roll, check.total)} vs CD ${check.dc} → ${check.success ? "éxito" : "fallo"}`;
 }
 
-function outcomeLines(outcome: D20Outcome, name: (id: string) => string): string[] {
+function outcomeLines(outcome: D20Outcome, name: (id: string) => string, attackNumber?: number): string[] {
   switch (outcome.kind) {
     case "initiative_rolled":
       return outcome.entries.map(({ id, roll, agi, total }) => `Iniciativa · ${name(id)}: 1d20: ${roll}${bonusTerm(agi)} = ${total}`);
@@ -104,7 +105,7 @@ function outcomeLines(outcome: D20Outcome, name: (id: string) => string): string
     case "acted": {
       const { actor, target, preset, attack, check, effects } = outcome;
       const targetLabel = outcome.improvised && actor.sheet.id === target.sheet.id ? "" : ` sobre ${target.sheet.name}`;
-      const label = `${actor.sheet.name} · ${preset.name}${targetLabel}`;
+      const label = `${actor.sheet.name} · ${preset.name}${attackNumber === undefined ? "" : ` ${attackNumber}`}${targetLabel}`;
       const lines = attack ? [attackRoll(attack, label)] : check ? [checkResult(check, label)] : [];
       for (const effect of effects) {
         if (effect.before === null || effect.after === null || effect.amount === null) continue;
@@ -163,19 +164,32 @@ function fleeLines({ check, retaliation, actorId, carryId }: FleeOutcome, name: 
 export function tableRollResults(events: readonly CanonEvent[], after: number, sessionId: string, { party, combat }: Table,
   npcNameForText?: (id: string, name: string) => string) {
   const names = new Map([...party, ...combat.monsters].map(({ id, name }) => [id, name]));
+  const attacks = new Map<string, number>();
   return events.flatMap((event) => {
-    if (event.sessionId !== sessionId || (event.type !== "rule_resolved" && event.type !== "combat_fled")) return [];
+    if (event.sessionId !== sessionId) return [];
+    if (event.type === "turn_started") attacks.clear();
+    if (event.type === "boss_tactic_used" && event.payload.effect.kind === "frighten" && event.seq > after) {
+      const name = names.get(event.payload.effect.targetId);
+      return name ? [{ seq: event.seq, text: `${name} · Asustado por el rugido (sin tirada de salvación).` }] : [];
+    }
+    if (event.type !== "rule_resolved" && event.type !== "combat_fled") return [];
     const outcome = event.payload.outcome as D20Outcome | StakesCheckOutcome | FleeOutcome;
     if (outcome.kind === "initiative_rolled") {
       for (const { id, monster } of initiativeProposalSchema.parse({ kind: "roll_initiative", ...event.payload.args }).combatants) {
         if (monster) names.set(id, npcNameForText?.(id, monster.name) ?? monster.name);
       }
     }
+    let attackNumber: number | undefined;
+    if (outcome.kind === "acted" && outcome.attack && outcome.actor.actorKind === "monster") {
+      const id = outcome.actor.sheet.id;
+      attackNumber = (attacks.get(id) ?? 0) + 1;
+      attacks.set(id, attackNumber);
+    }
     if (event.seq <= after) return [];
     const nameOf = (id: string) => names.get(id) ?? id;
     const lines = outcome.kind === "stakes_check_resolved"
       ? [stakesCheckLine(outcome, nameOf, Boolean(event.payload.inspiration))]
-      : outcome.kind === "flee_resolved" ? fleeLines(outcome, nameOf) : outcomeLines(outcome, nameOf);
+      : outcome.kind === "flee_resolved" ? fleeLines(outcome, nameOf) : outcomeLines(outcome, nameOf, attackNumber);
     return lines.map((text) => ({ seq: event.seq, text }));
   });
 }

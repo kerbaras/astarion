@@ -8,8 +8,9 @@ import { CombatRangeError, combatDistance, isActorIncapacitated, resolveMove } f
 import { builtinPresets } from "./rulesets/d20/presets.js";
 import { characterSheetSchema, combatantSchema, improvisationSchema, initiativeEntryInputSchema, statIdSchema } from "./rulesets/d20/schemas.js";
 import type { Combatant, MonsterSheet } from "./rulesets/d20/schemas.js";
+import { ZONE_ORDER } from "./rulesets/d20/constants.js";
 import type { ZoneId } from "./rulesets/d20/constants.js";
-import { DEFEATED_DISPOSITION, npcInScene, projectScene } from "./scenes.js";
+import { defeatedNpcInScene, DEFEATED_DISPOSITION, npcInScene, projectScene } from "./scenes.js";
 
 export class ReachAssistIncapacitatedTargetError extends Error {}
 
@@ -39,7 +40,8 @@ export function localActions(state: Projection, sessionId: string): ActionState 
 
 const actorArgs = { actorId: idSchema, targetId: idSchema.optional(), stat: statIdSchema.optional() };
 const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema });
-const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional() });
+const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional(),
+  quickLook: z.literal(true).optional() });
 const stuntArgs = z.strictObject({
   ...actorArgs,
   source: z.strictObject({ kind: z.enum(["skill", "item", "weapon", "monster"]), id: idSchema }),
@@ -122,7 +124,7 @@ export function applyTurnStun(local: ActionState, id: string, losesAction: boole
   if ((losesAction || deferred) && !helped) spendAction(local, id);
 }
 
-function ready(state: Projection, sessionId: string, id: string, use: "action" | "move"): Combatant {
+function ready(state: Projection, sessionId: string, id: string, use: "action" | "move" | "quickLook"): Combatant {
   const session = state.sessions.get(sessionId);
   if (!session?.sceneId) throw new Error("No active scene");
   const actor = combatant(state, sessionId, id);
@@ -173,8 +175,15 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   const input = rule.action === "improvise" ? improviseArgs.parse(rule.args)
     : rule.action === "stunt" ? stuntArgs.parse(rule.args) : actArgs.parse(rule.args);
   const { actorId, targetId, stat } = input;
-  const actor = ready(state, sessionId, actorId, "action");
   const improvised = "improvisation" in input;
+  const quickLook = improvised && input.quickLook === true;
+  if (quickLook) {
+    const { roll, target, effects, range, itemId, consumedItemIds, requiredItems, requiredSkills } = input.improvisation;
+    if (!targetId || targetId === actorId || target !== "any" || roll?.kind !== "check" || roll.stat !== "PER"
+      || roll.skill !== "percibir" || effects.length || range || itemId || consumedItemIds || requiredItems || requiredSkills
+      || input.reachFeatureId || stat) throw new Error("A quick look must be an unmodified Perception check without effects");
+  }
+  const actor = ready(state, sessionId, actorId, quickLook ? "quickLook" : "action");
   if (improvised && state.sessions.get(sessionId)?.leftBehind?.has(actorId)) {
     throw new Error(`Actor ${actorId} is not present`);
   }
@@ -196,7 +205,8 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
       }
       if (feature.zone !== undefined) requireFeatureReach(state, sessionId, actorId, feature.id, feature.zone);
       action = { ...action, target: "self" };
-    } else if (bystander && bystander.disposition !== DEFEATED_DISPOSITION
+    } else if (bystander && (bystander.disposition !== DEFEATED_DISPOSITION
+      || (sceneId && defeatedNpcInScene(state.sceneWorld, sessionId, sceneId, targetId)))
       && action.target === "any" && action.effects.length === 0) {
       action = { ...action, target: "self" };
     } else {
@@ -225,6 +235,9 @@ export function authorizeRule(state: Projection, sessionId: string, rule: RuleRe
   });
   const notActed = target && combat && combat.order.findIndex(({ id }) => id === target.sheet.id)
     > combat.order.findIndex(({ id }) => id === actorId);
+  if (quickLook && target && combatDistance(actor.sheet.zone, target.sheet.zone, engaged(local, actorId, target.sheet.id)) > ZONE_ORDER.cerca) {
+    action = { ...action, range: "lejos" };
+  }
   const args: Record<string, JsonValue> = {
     actor, [improvised ? "improvisation" : "preset"]: action,
     ...(stat && { stat }), ...(rule.inspiration && { advantage: true }),
@@ -357,7 +370,9 @@ export function applyActionEvent(state: Projection, event: Exclude<CanonEvent, {
         if (rule.action === "improvise" && typeof rule.args.reachFeatureId === "string" && check?.success) {
           localActions(state, sessionId).reachAssists.set(target.sheet.id, { helperId: actor.sheet.id, featureId: rule.args.reachFeatureId });
         }
-        if (state.sessions.get(sessionId)?.combat) spendAction(localActions(state, sessionId), actor.sheet.id);
+        if (state.sessions.get(sessionId)?.combat && !(rule.action === "improvise" && rule.args.quickLook === true)) {
+          spendAction(localActions(state, sessionId), actor.sheet.id);
+        }
       } else if (rule.action === "roll_initiative") {
         const result = rosterArgs.safeParse(rule.args);
         if (!result.success) return;

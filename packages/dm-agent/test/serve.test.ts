@@ -266,6 +266,34 @@ test("typed table: closing an abandoned lobby requires the host and preserves pr
   assert.deepEqual((await replay.json()).narration, ended.narration);
 });
 
+test("a host pause survives restart and freezes an armed exploration deadline", async (t) => {
+  const model: DmModel = { async generate() { return { text: "Mira escucha." }; } };
+  const first = await setup(t, model, 750);
+  const game = await first.create(2);
+  const mira = await game.join("Mira", "mago");
+  const luz = await game.join("Luz", "sanador");
+  const path = `/games/${game.gameId}`;
+  await game.act(1, "Escucho.", mira.token);
+  const before = await game.state();
+  assert.ok(before.deadline > Date.now());
+  await first.request(path + "/pause", 401, {}, mira.token);
+  assert.deepEqual(await first.request(path + "/pause", 200, {}, hostToken), { paused: true, turn: 1 });
+  await game.act(1, "También escucho.", luz.token, 409);
+  await delay(Math.max(0, before.deadline - Date.now()) + 20);
+  assert.equal((await game.state()).turn, 1);
+  await first.stop();
+  const second = await setup(t, model, 750, undefined, false, first.dataDir);
+  const state = () => second.request(path, 200, undefined, hostToken);
+  const paused = await state();
+  assert.equal(paused.paused, true);
+  assert.equal(paused.deadline, null);
+  assert.equal(paused.turn, 1);
+  assert.deepEqual(await second.request(path + "/resume", 200, {}, hostToken), { paused: false, turn: 1 });
+  assert.ok((await state()).deadline > Date.now());
+  const resolved = await poll(state, ({ turn }) => turn === 2);
+  assert.equal(resolved.paused, false);
+});
+
 test("typed table: an exploration timeout replays one notice naming only the absent seats", async (t) => {
   const { create } = await setup(t, { async generate() { return { text: "Mira escucha." }; } }, 100);
   const game = await create(2);
@@ -564,12 +592,13 @@ test("a failed combat pass publishes its notice before the retry error with stab
     }
     await request(path + "/retry", 202, { turn }, seat.token);
     const closed = await poll(() => game.state(before.cursor), (state) => state.turn === turn + 1);
-    assert.deepEqual(closed.narration.map(({ cursor }: { cursor: number }) => cursor),
-      closed.narration.map((_: unknown, index: number) => before.cursor + index + 1));
     assert.equal(failed.narration[0]?.text, "El jugador pasó su turno.");
     assert.match(failed.narration[1]?.text ?? "", /^No se pudo completar el turno\./u);
+    assert.equal(failed.narration[0].cursor, before.cursor + 1);
+    assert.equal(failed.narration[1].cursor, before.cursor + 2);
     const tail = await game.state(failed.cursor);
-    assert.deepEqual(closed.narration, [...failed.narration, ...tail.narration]);
+    assert.deepEqual(closed.narration, [failed.narration[0], ...tail.narration]);
+    assert.equal(closed.cursor, tail.cursor);
     return;
   }
   assert.fail("No provider failure followed a combat pass");
@@ -1444,7 +1473,6 @@ test("a refusing model budget pauses the table and exposes the reason to seated 
   assert.deepEqual(await capped.request(`${path}/retry`, 409, { turn: 1 }, first.token), { error: spendCapNotice });
   await capped.stop();
 });
-
 for (const exhaustToolRounds of [false, true]) {
   test(`hosted play keeps committed canon when the narrator fails ${exhaustToolRounds ? "at the tool limit" : "after the brain drafts prose"}`, async (t) => {
     let brainCalls = 0;

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 
-type Role = "brain" | "narrator" | "action-intent" | "travel-intent";
+type Role = "brain" | "narrator" | "action-intent" | "travel-intent" | "group-speech" | "prose-gate";
 type Observation = {
   name: string;
   start: number;

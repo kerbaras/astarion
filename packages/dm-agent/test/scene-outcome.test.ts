@@ -14,19 +14,65 @@ import type { DmModel, Message, Reply, Tool } from "../src/model.js";
 import { d20Canon } from "../src/d20.js";
 import { committedFindings, publicFinding } from "../src/findings.js";
 import { MultiplayerGame } from "../src/multiplayer.js";
+import { ProviderRejection } from "../src/providers.js";
+import { readGroupSpeech, reviewProse } from "../src/prose-gate.js";
 import { buildNarrationContext } from "../src/narration-context.js";
 import { playerScene } from "../src/player-panels.js";
 import { tableRollResults } from "../src/table-display.js";
 import { tableKnowledge } from "../src/table-knowledge.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
-import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
+import { adventureEnding, buildSceneOutcome, checkNarration, narrateSceneOutcome, publicCombatLabel, renderedOutcomeKeys, renderSceneOutcome, sessionRecap, withheldNames } from "../src/scene-outcome.js";
 import type { SceneOutcome } from "../src/scene-outcome.js";
-import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import { completedConditionalDepartures, executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
+import { terminalRewardCommands } from "../src/terminal-reward.js";
+
+for (const reasons of [undefined, {}, { grounding: "Un resultado inventado.", extra: "Comentario extra." }]) {
+  test(`a hard score blocks with incomplete or extra reasons: ${JSON.stringify(reasons)}`, async () => {
+    const review = await reviewProse({ async generate() {
+      return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
+        failForward: 2, grounding: 0, droppedAction: 2, flat: 2 }, reasons }) };
+    } }, "Se rindió.", { facts: {}, sealedReplies: [], committedAttacks: [] }, 1, () => true);
+    assert.equal(review.accepted, false);
+    assert.ok(review.hard?.grounding);
+    assert.equal(review.soft, undefined);
+  });
+}
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
-import { buildPlanContext, planTurn, turnPlanDraftSchema } from "../src/turn-plan.js";
+import { buildPlanContext, planTurn, turnPlanDraftSchema, turnPlanIntentSchema } from "../src/turn-plan.js";
 import type { TurnPlan, TurnPlanIntent } from "../src/turn-plan.js";
 
 const SECRET = "La reina duerme bajo el dique";
+
+test("model names in public prose are hard failures unless part of an authored name", async () => {
+  const model = { async generate() {
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 2, flat: 2 } }) };
+  } };
+  const evidence = { facts: {}, sealedReplies: [{ text: "Les agradezco la Tierra preocupación." }],
+    committedAttacks: [], authoredNames: ["Puerta del Sol"] };
+  for (const draft of ["«Les agradezco la Tierra preocupación.»", "Terra baja.", "La puerta cede. Sol toma nota."]) {
+    const review = await reviewProse(model, draft, evidence, 1, () => true);
+    assert.equal(review.accepted, false);
+    assert.ok(review.hard?.stubs);
+  }
+  assert.equal((await reviewProse(model, "Cruzan la Puerta del Sol bajo el sol.", evidence, 1, () => true)).accepted, true);
+});
+
+test("narration cannot omit or contradict a sealed partial answer", () => {
+  const fact = "Bea: el consejo firma los avisos. No figura quién paga.";
+  const outcome: SceneOutcome = {
+    scene: null, party: ["Bea"], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: [{ ref: "question:notice", kind: "event", fact, numbers: [],
+      questionOutcome: { status: "partially_answered", text: fact } }],
+  };
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+  for (const text of ["Bea mira los avisos.", "Bea: el consejo firma los avisos.",
+    "Bea: el consejo paga.", fact + " El consejo paga."]) {
+    const draft = goodDraft(outcome);
+    draft.segments[0].text = text;
+    assert.match(checkNarration(outcome, draft).join(), /question:notice/u);
+  }
+});
 
 function kit(): CampaignPackageV2 {
   return {
@@ -147,6 +193,576 @@ function plan(store: SqliteCanonLog, turn: number, intents: TurnPlanIntent[]): T
   };
 }
 
+test("structured NPC questions seal partial canon and in-character welfare replies", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "latch", kind: "talk", actor: "ana", span: "¿Qué oculta la puerta y quién la hizo?", npcId: "herbalist",
+      dialogueKind: "answer", clueId: "latch", questionOutcome: { status: "partially_answered", unresolved: "No hay una firma en la puerta que diga quién la hizo." } },
+    { id: "well", kind: "talk", actor: "bea", span: "¿Cómo estás, Ilse?", npcId: "herbalist",
+      dialogueKind: "banter", questionOutcome: { status: "social", reply: "Me las arreglo, gracias por preguntar." } },
+    { id: "builder", kind: "talk", actor: "cai", span: "¿Sabés quién hizo la puerta?", npcId: "herbalist",
+      dialogueKind: "refusal_unknown", questionOutcome: { status: "unknown", reason: "No sé quién hizo la puerta." } },
+  ]);
+  assert.deepEqual(outcome.beats.flatMap(({ questionOutcome }) => questionOutcome?.status ?? []),
+    ["partially_answered", "social", "unknown"]);
+  assert.match(outcome.beats.find(({ questionOutcome }) => questionOutcome?.status === "partially_answered")?.quote ?? "",
+    /No hay una firma en la puerta que diga quién la hizo/);
+  assert.match(renderSceneOutcome(outcome), /le dice herbolaria a Bea/iu);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /(?:Ana|Bea|Caio):|Herbolaria, a Bea:/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Ilse/u);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+});
+
+test("an offer of shelter gets an in-character banter reaction, not a private-agenda refusal", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome, execution } = play(store, ctx, 1, [
+    { id: "offer", kind: "talk", actor: "bea", span: "Podés refugiarte con nosotros.", npcId: "herbalist", dialogueKind: "banter" },
+  ]);
+  assert.equal(execution.results[0].spentAction, false);
+  assert.match(renderSceneOutcome(outcome), /Gracias/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Prefiero guardarme eso/iu);
+});
+
+test("a grounded partial NPC reply is told once and cannot acquire a contradictory second line", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs[0].answers = [{ id: "dragon", topic: "dragón", line: "Yo no vi al dragón. Vi cerrar dos negocios." }];
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "dragon", kind: "talk", actor: "ana", span: "¿Alguien vio al dragón de cerca?", npcId: "guard", dialogueKind: "known",
+      answerId: "dragon", questionOutcome: { status: "partially_answered",
+        unresolved: "No puedo confirmar que alguien lo haya visto de cerca." } },
+    { id: "repeat", kind: "talk", actor: "ana", span: "¿Vieron al dragón de cerca?", npcId: "guard", dialogueKind: "known",
+      answerId: "dragon", questionOutcome: { status: "answered" } },
+  ]);
+  const replies = outcome.beats.filter(({ questionOutcome }) => questionOutcome);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0].quote ?? "", /Yo no vi al dragón.*No puedo confirmar/u);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[outcome.beats.indexOf(replies[0])].lead = "Pero le asegura que sí vio al dragón: «Sí lo vi»";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+});
+
+test("a public clue can disclose a name and the narrator cannot use it earlier", (t) => {
+  const campaign = kit();
+  const clue = campaign.kit.clues.find(({ id }) => id === "secret")!;
+  clue.fact = "Una nota identifica a Ilse como la autora.";
+  const { store, ctx } = setup(t, campaign);
+  const before = store.project().seq;
+  const reveal = store.record({ type: "reveal_clue", sceneId: "yard", clueId: "secret", method: "inspect",
+    sourceId: "door", recipients: ["ana", "bea", "cai"], cause: { sourceId: "dm" } }, ctx);
+  const outcome = buildSceneOutcome({ events: store.read(), state: store.project(), sessionId: ctx.sessionId, delivered: [],
+    execution: { plan: { ...plan(store, 1, []), sequence: before }, results: [], committedSeqs: [reveal.seq], directorSeqs: [reveal.seq] } });
+  assert.match(renderSceneOutcome(outcome), /identifica a Ilse/);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[0].text = "Ilse escribió esto. " + draft.segments[0].text;
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+});
+
+test("an unresolved clause is preserved even if its own wording contains pero", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "ask", kind: "talk", actor: "ana", span: "¿Qué oculta la puerta y quién la hizo?", npcId: "herbalist",
+    dialogueKind: "answer", clueId: "latch",
+    questionOutcome: { status: "partially_answered", confirmed: "El pestillo abre la reja.",
+      unresolved: "No sé quién la hizo, pero la marca no es una firma." },
+  }]);
+  assert.match(renderSceneOutcome(outcome), /No sé quién la hizo/);
+});
+
+test("an NPC can direct players to a public local shop without promising its stock", (t) => {
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes.push({
+    id: "shop", name: "Almacén del puente", regionId: "south", x: 1, y: 0,
+    sensoryFrame: "Un mostrador de madera.", question: "¿Qué hacen?", npcIds: [], features: [], terminal: true,
+  });
+  campaign.kit.topologies[0].routes.push({ id: "shop_route", from: "yard", to: "shop", method: "travel", requires: [] });
+  const { store, ctx } = setup(t, campaign);
+  const transcript = { narration: [{ text: "Ven el cartel: Almacén del puente." }] };
+  const { outcome } = play(store, ctx, 1, [{
+    id: "buy", kind: "talk", actor: "ana", span: "¿Dónde consigo vendas?", npcId: "guard",
+    dialogueKind: "local_guidance", routeId: "shop_route",
+    questionOutcome: { status: "partially_answered", unresolved: "No sé si les quedan vendas." },
+  }], [], transcript);
+  assert.match(renderSceneOutcome(outcome), /Preguntá en Almacén del puente.*No sé si les quedan vendas/iu);
+  const { outcome: reachable } = play(store, ctx, 2, [{
+    id: "directions", kind: "talk", actor: "ana", span: "¿Dónde compro vendas?", npcId: "guard",
+    dialogueKind: "local_guidance", routeId: "shop_route",
+  }]);
+  assert.match(renderSceneOutcome(reachable), /Preguntá en Almacén del puente/iu);
+});
+
+test("an observational NPC question does not quote the narrator or repeat the same answer", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
+    id: actor, kind: "talk", actor, npcId: "herbalist", dialogueKind: "refusal_unknown",
+    span: "¿Está herida la herbolaria?", questionOutcome: { status: "unknown",
+      reason: "Desde el patio se la ve asomada, pero no se distingue si está herida.", voice: "narrator" },
+  })));
+  assert.equal(outcome.beats.filter(({ fact }) => fact.includes("no se distingue")).length, 1);
+  assert.equal(outcome.beats.find(({ fact }) => fact.includes("no se distingue"))?.quote, undefined);
+});
+
+test("an improvisation against a visible NPC preserves the target without putting check mechanics in the story", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "flank", kind: "improvise", actor: "ana", targetId: "guard", span: "Me deslizo alrededor del centinela.",
+    improvisation: { id: "flank", name: "Rodear al centinela", target: "any", roll: "check", stat: "AGI", difficulty: "media" },
+  }]);
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /centinela/iu);
+  assert.doesNotMatch(narration, /contra CD|objetivo:|maniobra realizada/iu);
+});
+
+test("a visible creature's overlapping descriptor does not turn it into a person", (t) => {
+  const campaign = kit();
+  Object.assign(campaign.kit.npcs.find(({ id }) => id === "guard")!, {
+    name: "Bestia alada", archetype: "bestia alada que golpea la puerta",
+  });
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "flank", kind: "improvise", actor: "ana", targetId: "guard", span: "Rodeo al animal.",
+    improvisation: { id: "flank", name: "Ganar el flanco", target: "any", roll: "check", stat: "AGI", difficulty: "media" },
+  }]);
+  assert.match(renderSceneOutcome(outcome), /con la criatura que golpea la puerta/iu);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /la persona/iu);
+});
+
+test("a repeated in-character welfare reply answers both heroes once", (t) => {
+  const { store, ctx } = setup(t);
+  const reply = "No puedo revisarme mientras golpea la puerta.";
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
+    id: actor, actor, kind: "talk" as const, npcId: "guard", dialogueKind: "refusal_unknown" as const,
+    span: "¿Está herido?", questionOutcome: { status: "unknown" as const, reason: reply },
+  })));
+  const answers = outcome.beats.filter(({ quote }) => quote === reply);
+  assert.equal(answers.length, 1);
+  assert.deepEqual(answers[0].questionOutcome?.askers, ["Ana", "Bea"]);
+});
+
+test("visible bulk and a successful look at a creature are narrated without recording clues", (t) => {
+  const { store, ctx } = setup(t);
+  const ana = sheet("ana", "Ana");
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...ana, stats: { ...ana.stats, PER: 6 } } }, ctx);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "size", actor: "ana", kind: "scene_question", targetId: "guard", span: "¿Qué tamaño tiene?",
+      questionOutcome: turnPlanIntentSchema.shape.questionOutcome.parse({ status: "visible", description: "Ocupa casi lo mismo que un caballo." }) },
+    { id: "glance", actor: "ana", kind: "improvise", targetId: "guard", span: "¿Mira hacia la puerta?",
+      improvisation: { id: "glance", name: "Seguir su mirada", target: "any", roll: "check", stat: "PER", difficulty: "facil" } },
+    { id: "direction", actor: "ana", kind: "scene_question", targetId: "guard", span: "¿Mira hacia la puerta?",
+      findingFromIntentId: "glance",
+      questionOutcome: turnPlanIntentSchema.shape.questionOutcome.parse({ status: "visible", description: "Tiene la vista fija en la puerta." }) },
+  ]);
+  assert.match(renderSceneOutcome(outcome), /lo mismo que un caballo/iu);
+  assert.match(renderSceneOutcome(outcome), /vista fija en la puerta/iu);
+  assert.equal(store.read().filter((event) => event.type === "rule_resolved").length, 1);
+  assert.equal(store.read().some((event) => event.type === "clue_revealed"), false);
+});
+
+test("repeated farewells are voiced once and mechanical prose is rejected", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
+    id: actor, kind: "talk" as const, actor, span: "Hasta luego.", npcId: "guard", dialogueKind: "farewell" as const,
+  })));
+  assert.equal(outcome.beats.filter(({ quote }) => quote).length, 1);
+  const draft = goodDraft(outcome);
+  draft.segments[0].lead = "La información disponible indica que sigue lloviendo.";
+  assert.match(checkNarration(outcome, draft).join(), /voz de sistema/iu);
+});
+
+test("post-travel perception with no applicable finding does not reuse the departure scene or stock observation prose", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "go", kind: "travel", actor: "ana", span: "Voy a la sala.", routeId: "walk" },
+    { id: "look", kind: "observe", actor: "ana", span: "Miro el camino.", dependsOn: ["go"] },
+  ]);
+  assert.match(renderSceneOutcome(outcome), /Sala de cadenas/iu);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /desde donde está/iu);
+});
+
+test("committed point, rear and lookout actions reach Terra and the dropped-action gate", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "lead", kind: "travel", actor: "ana", span: "Voy en punta a la sala.", routeId: "walk" },
+    { id: "rear", kind: "travel", actor: "bea", span: "Cubro la retaguardia hasta la sala.", routeId: "walk" },
+    { id: "watch", kind: "observe", actor: "ana", span: "Busco huellas junto al camino.", dependsOn: ["lead"] },
+  ]);
+  const actions = [
+    { actor: "Ana", declaration: "Voy en punta a la sala." },
+    { actor: "Bea", declaration: "Cubro la retaguardia hasta la sala." },
+    { actor: "Ana", declaration: "Busco huellas junto al camino." },
+  ];
+  const beat = outcome.beats.find(({ fact }) => /llega a .*Sala de cadenas/u.test(fact));
+  assert.deepEqual(beat?.committedActions, actions);
+  const draft = goodDraft(outcome);
+  const narrator = narratorReturning(draft);
+  const reason = "Falta la retaguardia de Bea y la búsqueda de huellas de Ana.";
+  const result = await narrateSceneOutcome({ ...narrator.model, proseGate: { async generate(system, [message]) {
+    assert.match(system, /droppedAction:/u);
+    assert.equal(message.role, "user");
+    assert.ok(JSON.parse(message.text).facts.beats.some(({ committedActions }: { committedActions: unknown }) =>
+      JSON.stringify(committedActions) === JSON.stringify(actions)));
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 0, flat: 2 }, reasons: { droppedAction: reason } }) };
+  } } }, outcome, []);
+  assert.ok(result.fallback);
+  assert.equal(result.proseReviews?.[0].reasons?.droppedAction, reason);
+  assert.match(JSON.stringify(narrator.seen[0]?.messages), /retaguardia/u);
+  assert.match(JSON.stringify(narrator.seen[1]?.messages), /Falta la retaguardia de Bea/u);
+});
+
+test("the host inserts a player’s direct shout in guillemets", async (t) => {
+  const { store, ctx } = setup(t);
+  const shout = "¡Estoy acá para ayudar!";
+  const { outcome } = play(store, ctx, 1, [
+    { id: "shout", kind: "talk", actor: "ana", span: shout, npcId: "guard", dialogueKind: "callout" },
+  ]);
+  const beat = outcome.beats.find(({ ref }) => ref === "r:shout");
+  assert.equal(beat?.quote, shout);
+  const draft = goodDraft(outcome);
+  const narrator = narratorReturning(draft);
+  const narrated = await narrateSceneOutcome(narrator.model, outcome, []);
+  assert.equal(narrated.fallback, false);
+  assert.ok(narrated.text.includes(`«${shout}»`));
+  const message = narrator.seen[0].messages[0];
+  assert.equal(message.role, "user");
+  const facts = JSON.parse(message.text);
+  assert.equal(facts.beats.find(({ replyId }: { replyId?: string }) => replyId === "r:shout").speaker, "Ana");
+  assert.doesNotMatch(JSON.stringify(facts), /Estoy acá para ayudar/u);
+});
+
+test("Terra gets visible alternatives to the combat placeholder and the gate rejects it even if Sol misses it", async () => {
+  const label = "La criatura que embiste la puerta";
+  const outcome: SceneOutcome = {
+    scene: null, party: ["Ana"], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    visibleCombatDetails: ["Algo pesado, con alas y cola espinosa, golpea la puerta."],
+    beats: [{ ref: "e1", kind: "event", fact: `${label} recibe el golpe de Ana.`, numbers: [] }],
+    committedAttacks: [{ seq: 1, attacker: "Ana", target: label, hit: true, damage: 4 }],
+  };
+  const narrator = narratorReturning({ ...goodDraft(outcome), segments: [{
+    kind: "narration", text: `${label} recibe el golpe de Ana y se le sacuden las alas.`,
+  }] });
+  const result = await narrateSceneOutcome({ ...narrator.model, proseGate: { async generate() {
+    return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":2,"droppedAction":2,"flat":2},"reasons":{}}' };
+  } } }, outcome, []);
+  const message = narrator.seen[0].messages[0];
+  assert.equal(message.role, "user");
+  assert.doesNotMatch(message.text, /la criatura que embiste la puerta/iu);
+  assert.match(message.text, /criatura alada/u);
+  assert.match(message.text, /de cola espinosa/u);
+  assert.equal(result.proseReviews?.[0].scores?.flat, 0);
+  assert.ok(result.proseReviews?.[0].hard?.flat);
+  assert.ok(result.fallback);
+});
+
+test("Terra references a shared NPC answer without copying its text", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
+    ...firstTurn[1], id: actor, actor, questionOutcome: { status: "answered" },
+  })));
+  const beat = outcome.beats[0];
+  const reply = { kind: "reply", replyId: beat.ref, lead: "La herbolaria se inclina hacia Ana y Bea" };
+  const draft = { ambience: null, segments: [reply], callback: null, invitation: "¿Qué hacen ahora?" };
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  assert.match(checkNarration(outcome, { ...draft, segments: [{ kind: "reply", replyId: beat.ref }] }).join(), /enlace/u);
+  assert.notDeepEqual(checkNarration(outcome, { ...draft, segments: [reply, reply] }), []);
+  assert.notDeepEqual(checkNarration(outcome, { ...draft, segments: [{ ...reply, lead: beat.quote }] }), []);
+  const narration = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.equal(narration.text, `La herbolaria se inclina hacia Ana y Bea. «${beat.quote}» ¿Qué hacen ahora?`);
+});
+
+test("a shared NPC answer must be voiced by the NPC and addressed to every asker", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({
+    ...firstTurn[1], id: actor, actor, questionOutcome: { status: "answered" },
+  })));
+  const beat = outcome.beats.find(({ questionOutcome }) => questionOutcome?.status === "answered")!;
+  const draft = goodDraft(outcome);
+  const index = outcome.beats.indexOf(beat);
+  draft.segments[index] = { kind: "narration", text: `«${beat.quote}» —responde Ana a Bea ante la herbolaria.` };
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+  draft.segments[index] = { kind: "reply", replyId: "otro" };
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+  draft.segments[index] = { kind: "reply", replyId: beat.ref, lead: "Se vuelve hacia Ana y Bea" };
+  assert.deepEqual(checkNarration(outcome, draft), []);
+});
+
+test("a shared answer keeps each follow-up with its asker without overfilling a sealed beat", async (t) => {
+  const { store, ctx } = setup(t);
+  const followUp = "El aviso no dice " + "todo lo ocurrido cerca del molino, ".repeat(9) + "ni quién sigue allí.";
+  const { execution, outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor, i) => ({
+    ...firstTurn[1], id: actor, actor,
+    questionOutcome: { status: "partially_answered", unresolved: i ? "El aviso no indica cómo ayudar." : followUp },
+  })));
+  const answers = outcome.beats.filter(({ questionOutcome }) => questionOutcome);
+  assert.deepEqual(answers.map(({ questionOutcome }) => questionOutcome?.askers), [["Ana", "Bea"], ["Ana"], ["Bea"]]);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const events = store.read();
+  const narration = await narrateTurnOutcome(narratorReturning(draft).model, {
+    execution, events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, delivered: [],
+  });
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(followUp));
+});
+
+test("a shared conversation follows the approaches of everyone it answers", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].flatMap((actor) => [
+    { id: `near_${actor}`, actor, kind: "move_local" as const, span: "Me acerco", targetId: "herbalist" },
+    { ...firstTurn[1], id: actor, actor, questionOutcome: { status: "answered" as const } },
+  ]));
+  assert.deepEqual(outcome.beats.slice(0, 2).map(({ approach }) => approach?.actor), ["Ana", "Bea"]);
+  assert.deepEqual(outcome.beats[2].questionOutcome?.askers, ["Ana", "Bea"]);
+});
+
+test("a first inspection after an NPC shares the clue credits the spoken answer, not a prior inspection", (t) => {
+  const campaign = checkKit();
+  campaign.kit.clues.find(({ id }) => id === "tubo")!.discoveries.push({
+    topologyId: "dique", sceneId: "yard", method: "ask", npcId: "herbalist",
+    answer: "La carta explica cómo contener la crecida.",
+  });
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "ask", kind: "talk", actor: "ana", span: "¿Qué dice la carta?", npcId: "herbalist", dialogueKind: "answer", clueId: "tubo" },
+    { id: "read", kind: "check", actor: "bea", span: "Leo la carta también.", checkId: "mirar" },
+  ]);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /Herbolaria ya compartió ese dato/iu);
+  assert.doesNotMatch(text, /ya se intentó|nada cambió|ya es conocida/iu);
+});
+
+test("reply segments follow reveal order and allow brief connectives", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: ["Ana", "Bea", "Caio"], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: ["Ana", "Bea", "Caio"].map((asker, index) => {
+      const quote = ["El molino queda al sur.", "La boticaria vive allí.", "El aviso pide que comprueben que está a salvo."][index];
+      const fact = `«${quote}» —le dice la vecina a ${asker}.`;
+      return { ref: asker, kind: "utterance", fact, numbers: [], quote,
+        questionOutcome: { status: "answered", text: fact, speaker: "vecina", askers: [asker] } };
+    }),
+  };
+  const draft = goodDraft(outcome);
+  assert.match(checkNarration(outcome, { ...draft, segments: [...draft.segments].reverse() }).join(), /orden/u);
+  draft.segments[1].lead = "Se vuelve hacia Bea";
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  const result = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.ok(result.text.includes("Se vuelve hacia Bea. «La boticaria vive allí.»"));
+  assert.doesNotMatch(result.text, /vecina|—/iu);
+  draft.segments[1].lead = undefined;
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.segments[2].lead = undefined;
+  assert.match(checkNarration(outcome, draft).join(), /enlace/u);
+  draft.segments[2].lead = "La voz apenas se oye";
+  draft.segments[1].lead = "- Se vuelve hacia Bea";
+  assert.match(checkNarration(outcome, draft).join(), /lista/u);
+});
+
+test("a soft prose finding is logged and publishes the first draft without repair", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
+  };
+  const narrator = narratorReturning({ ambience: null, segments: [{ kind: "narration", text: "Llueve." }], callback: null, invitation: null });
+  const result = await narrateSceneOutcome({ ...narrator.model,
+    captureRejectedDraft: () => assert.fail("soft findings must not capture a rejected draft"), proseGate: { async generate() {
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 0, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 2, flat: 0 }, reasons: {
+      repetition: "La imagen vuelve a aparecer.", flat: "La frase es demasiado llana.",
+    } }) };
+  } } }, outcome, []);
+  assert.equal(result.fallback, false);
+  assert.equal(narrator.seen.length, 1);
+  assert.equal(result.proseReviews?.[0].accepted, true);
+  assert.equal(result.proseReviews?.[0].soft?.flat, "La frase es demasiado llana.");
+});
+
+test("a hard prose finding spends the one repair, then rejects the draft", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: [], motifs: [], recentImagery: [], callbacks: [], invitation: null,
+    beats: [{ ref: "rain", kind: "event", fact: "Llueve.", numbers: [] }],
+  };
+  const narrator = narratorReturning({ ambience: null, segments: [{ kind: "narration", text: "Llueve." }], callback: null, invitation: null });
+  let checks = 0;
+  const reason = "Repite la misma frase de plantilla.";
+  const captured: unknown[] = [];
+  const model: DmModel = { ...narrator.model, captureRejectedDraft: (entry) => { captured.push(entry); }, proseGate: { async generate() {
+    checks++;
+    return { text: JSON.stringify({ scores: { stubs: 0, rollCall: 2, repetition: 2, localVoice: 2, failForward: 2, grounding: 2, droppedAction: 2, flat: 2 },
+      reasons: { stubs: reason } }) };
+  } } };
+  const result = await narrateSceneOutcome(model, outcome, []);
+  assert.equal(checks, 2);
+  assert.equal(result.fallback, true);
+  assert.deepEqual(result.proseReviews?.map(({ accepted, scores }) => [accepted, scores?.stubs]), [[false, 0], [false, 0]]);
+  assert.equal(result.proseReviews?.[0].hard?.stubs, reason);
+  assert.deepEqual(captured, [1, 2].map((attempt) => ({ attempt, stage: "prose_gate", draft: "Llueve." })));
+  assert.match(JSON.stringify(narrator.seen[1]?.messages), new RegExp(reason, "u"));
+});
+
+test("Sol's grouped sentences must cover all question IDs without leaking a hidden term", () => {
+  const ids = ["q1", "q2"];
+  const allowed = (text: string) => !text.includes("Nombre oculto");
+  const sentence = { text: "Ahí arriba vive la boticaria.", questionIds: ["q1"] };
+  assert.throws(() => readGroupSpeech({ speeches: [[sentence]] }, ids, allowed), /coverage/u);
+  assert.throws(() => readGroupSpeech({ speeches: [[sentence, { text: "Se llama Nombre oculto.", questionIds: ["q2"] }]] },
+    ids, allowed), /content/u);
+  const grouped = [[sentence, { text: "Suban a ver cómo está.", questionIds: ["q2"] }]];
+  assert.deepEqual(readGroupSpeech({ speeches: grouped }, ids, allowed), grouped);
+});
+
+test("the hosted draft weaves approaches and seals one Sol speech before scoring", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, ["ana", "bea"].flatMap((actor) => [
+    { id: `near_${actor}`, actor, kind: "move_local" as const, span: "Me acerco", targetId: "herbalist" },
+    { ...firstTurn[1], id: actor, actor, questionOutcome: { status: "answered" as const } },
+  ]));
+  const quote = "Bajo el musgo hay un pestillo, tocalo despacio.";
+  const actions = "Al pie de la reja, Ana y Bea se arriman a la herbolaria.";
+  const lead = "La mujer les señala el musgo:";
+  outcome.beats.push({ ref: "combat-opening", kind: "event", fact: "El centinela se pone en guardia.", numbers: [], combatOpening: true });
+  let terraFacts: unknown;
+  let gateFacts: unknown;
+  const model: DmModel = {
+    async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      const { questions } = JSON.parse(message.text);
+      assert.deepEqual(questions.map(({ id }: { id: string }) => id), ["q1", "q2"]);
+      return { text: JSON.stringify({ speeches: [[{ text: quote, questionIds: ["q1", "q2"] }]] }) };
+    },
+    narrator: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      terraFacts = JSON.parse(message.text);
+      const { beats } = JSON.parse(message.text);
+      assert.equal(beats.length, 2);
+      assert.equal(beats[0].actions.length, 2);
+      assert.ok(!message.text.includes(quote));
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: "¿Qué hacen ahora?",
+        segments: [{ kind: "narration", text: actions }, { kind: "reply", replyId: beats[1].replyId, lead }] }) };
+    } },
+    proseGate: { async generate(_system, [message]) {
+      assert.equal(message.role, "user");
+      assert.equal(JSON.parse(message.text).draft, `${actions} ${lead} «${quote}» ¿Qué hacen ahora?`);
+      const evidence = JSON.parse(message.text);
+      gateFacts = evidence.facts;
+      const { replyId, speaker } = evidence.facts.beats[1];
+      assert.ok(speaker);
+      assert.deepEqual(evidence.sealedReplies, [{ replyId, speaker, text: quote }]);
+      assert.deepEqual(evidence.committedAttacks, []);
+      return { text: '{"scores":{"stubs":2,"rollCall":2,"repetition":2,"localVoice":2,"failForward":2,"grounding":1,"droppedAction":2,"flat":2},"reasons":{}}' };
+    } },
+  };
+  const result = await narrateSceneOutcome(model, outcome, []);
+  assert.deepEqual(gateFacts, terraFacts);
+  assert.equal(result.fallback, false);
+  assert.equal(result.proseReviews?.[0]?.accepted, true);
+});
+
+test("question fallback does not reveal an unvisited destination from a social reply", async (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "well", kind: "talk", actor: "bea", span: "¿Cómo estás?", npcId: "herbalist",
+      dialogueKind: "banter", questionOutcome: { status: "social", reply: "Bien, me espera la Salida del dique." } },
+  ]);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Salida del dique/iu);
+  const events = store.read();
+  const offline = narratorReturning(new Error("offline"));
+  const final = await narrateTurnOutcome(offline.model, { execution, events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId });
+  assert.equal(final.fallback, true);
+  assert.doesNotMatch(final.text, /Salida del dique/iu);
+});
+
+test("a partial scene answer keeps the unresolved reason when a concurrent finding is narrated", (t) => {
+  const campaign = kit();
+  campaign.kit.topologies[0].scenes[0].features[0].transitions![0].finding = "Hay una marca de tiza en el farol.";
+  const { store, ctx } = setup(t, campaign);
+  const reason = "La marca de tiza no indica quién la dibujó.";
+  const { outcome } = play(store, ctx, 1, [firstTurn[0], {
+    id: "mark", kind: "scene_question", actor: "ana", span: "¿Hay una marca y quién la dibujó?",
+    findingFromIntentId: firstTurn[0].id, questionOutcome: { status: "partially_answered", unresolved: reason },
+  }]);
+  assert.ok(renderSceneOutcome(outcome).includes(reason));
+});
+
+test("a scene question sees the feature state at its place in the turn", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "before", kind: "scene_question", actor: "ana", span: "¿Cómo está el farol?" },
+    firstTurn[0],
+    { id: "after", kind: "scene_question", actor: "cai", span: "¿En qué estado está ahora el farol?" },
+  ]);
+  assert.match(outcome.beats.find(({ ref }) => ref === "r:before")?.fact ?? "", /está unlit/);
+  assert.match(outcome.beats.find(({ ref }) => ref === "r:after")?.fact ?? "", /está lit/);
+});
+
+test("a direct scene reply seals its unresolved clause exactly once", (t) => {
+  const { store, ctx } = setup(t);
+  const reason = "No se ve quién dejó el farol allí.";
+  const { outcome } = play(store, ctx, 1, [{
+    id: "ask", kind: "scene_question", actor: "ana", span: "¿Cómo está el farol y quién lo dejó allí?",
+    questionOutcome: { status: "partially_answered", unresolved: reason },
+  }]);
+  assert.equal(outcome.beats.filter(({ questionOutcome }) => questionOutcome?.text.includes(reason)).length, 1);
+  assert.equal(renderSceneOutcome(outcome).split(reason).length - 1, 1);
+});
+
+test("a saved visible-state answer names its observer before being sealed", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "ask", kind: "scene_question", actor: "ana", span: "¿Sigue respirando?",
+    questionOutcome: { status: "partially_answered", confirmed: "La criatura está caída.",
+      unresolved: "Desde donde estás no distinguís si sigue respirando." },
+  }]);
+  const rendered = renderSceneOutcome(outcome);
+  assert.match(rendered, /Desde donde está, Ana no distingue si sigue respirando/u);
+  assert.doesNotMatch(rendered, /estás|distinguís/u);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+});
+
+test("a saved unknown scene fact reads as in-world uncertainty before sealing", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "ask", kind: "scene_question", actor: "ana", span: "¿Acepta el alguacil una espina?",
+    questionOutcome: { status: "unknown", voice: "narrator", reason: "No está establecido que el alguacil acepte una espina." },
+  }]);
+  assert.match(renderSceneOutcome(outcome), /Ana no puede dar por hecho que el alguacil acepte una espina/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /está establecido/u);
+});
+
+test("sealed NPC limitations keep the NPC voice instead of mentioning canon", (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "ask", kind: "talk", actor: "ana", npcId: "herbalist", dialogueKind: "answer", clueId: "latch",
+    span: "¿Quién dejó el estuche?", questionOutcome: { status: "partially_answered",
+      unresolved: "No se sabe en canon quién dejó el estuche. No está establecido que alguien vuelva a buscarlo." },
+  }]);
+  const quotes = outcome.beats.map(({ quote }) => quote ?? "").join(" ");
+  assert.match(quotes, /No sé quién dejó el estuche\. No puedo dar por hecho que alguien vuelva/u);
+  assert.doesNotMatch(quotes, /en canon|está establecido/u);
+});
+
+test("a gated question retains the NPC's committed prerequisite", (t) => {
+  const campaign = kit();
+  const discovery = campaign.kit.clues[0].discoveries[0];
+  assert.equal(discovery.method, "ask");
+  discovery.gate = {
+    featureId: "lantern", state: "lit", refusal: "Primero prendan el farol.",
+  };
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [{
+    id: "gate", kind: "talk", actor: "ana", span: "¿Cómo se abre la reja?", npcId: "herbalist",
+    dialogueKind: "refusal_gated", clueId: "latch",
+    questionOutcome: { status: "unknown", reason: "No hay suficiente luz para explicar el mecanismo." },
+  }]);
+  assert.match(renderSceneOutcome(outcome), /Primero prendan el farol/);
+  const draft = goodDraft(outcome);
+  const reply = draft.segments[outcome.beats.findIndex(({ quote }) => quote?.includes("Primero prendan el farol"))];
+  reply.lead = "La herbolaria le responde a Ana: «No se puede pasar.»";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+});
+
 function play(store: SqliteCanonLog, ctx: { sessionId: string; actor: string }, turn: number, intents: TurnPlanIntent[],
   delivered: string[] = [], transcript?: Parameters<typeof buildSceneOutcome>[0]["transcript"]) {
   const execution = executeTurnPlan(plan(store, turn, intents), store, ctx, { manualRolls: false });
@@ -175,16 +791,19 @@ test("a hero sharing an undisclosed NPC's name keeps it in action narration", (t
 });
 
 /** A draft that satisfies the outcome check, as a well-behaved narrator would write it. */
-function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" | "invitation">) {
+type DraftSegment = { kind: "reply" | "narration"; text?: string; lead?: string; replyId?: string };
+function goodDraft(outcome: Pick<SceneOutcome, "beats" | "motifs" | "callbacks" | "invitation" | "stayPromptKeys">) {
   return {
     ambience: outcome.motifs[0] ? { motifId: outcome.motifs[0].id, text: `${outcome.motifs[0].text}, lenta.` } : null,
-    beats: outcome.beats.map((beat) => ({
-      ref: beat.ref,
-      text: beat.quote ? `${beat.npc!.name} baja la voz: «${beat.quote}»` : beat.confirmedResult ?? beat.requiredText
-        ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro."),
-    })),
+    segments: outcome.beats.map((beat): DraftSegment => {
+      const replyId = "replyId" in beat ? String(beat.replyId) : beat.quote !== undefined ? beat.ref : undefined;
+      return replyId ? { kind: "reply", replyId, ...(!beat.handoffLead && { lead: "La voz se abre paso entre los ruidos" }) } : { kind: "narration",
+        text: beat.questionOutcome?.text ?? beat.confirmedResult ?? beat.requiredText
+          ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde sin apuro.") };
+    }),
     callback: outcome.callbacks[0] ? { ref: outcome.callbacks[0].ref, text: "Todavía resuena lo de antes." } : null,
-    invitation: outcome.invitation?.addressedTo ? `¿${outcome.invitation.addressedTo}, qué hacés ahora?`
+    invitation: outcome.invitation?.addressedTo ? outcome.stayPromptKeys?.length
+      ? `${outcome.invitation.addressedTo}, ${outcome.invitation.question}` : `¿${outcome.invitation.addressedTo}, qué hacés ahora?`
       : outcome.invitation ? "¿Qué hacen ahora?" : null,
   };
 }
@@ -300,14 +919,14 @@ test("outcome check rejects missing, reordered, invented-number, invented-dialog
     patch(draft);
     return checkNarration(outcome, draft, withheld);
   };
-  assert.ok(broken((d) => { d.beats.pop(); }).length, "missing outcome");
-  assert.ok(broken((d) => { d.beats.reverse(); }).length, "wrong order");
-  assert.ok(broken((d) => { d.beats.push({ ...d.beats[0] }); }).length, "duplicate outcome");
-  assert.ok(broken((d) => { d.beats[0].text = "Bea enciende el farol y gana 7 de vida."; }).length, "invented number");
-  assert.match(broken((d) => { d.beats[0].text = "La escena responde sin apuro."; }).join(), /falta el resultado confirmado: .*Encender el farol/);
-  assert.ok(broken((d) => { d.beats[0].text = "El farol prende. «Pasen», dice alguien."; }).length, "dialogue outside an utterance");
-  assert.ok(broken((d) => { d.beats[1].text = "Ilse asiente en silencio."; }).length, "utterance without voice");
-  assert.ok(broken((d) => { d.beats[3].text = "La Reina Ceniza bloquea el paso."; }).length, "hidden NPC");
+  assert.ok(broken((d) => { d.segments.pop(); }).length, "missing outcome");
+  assert.ok(broken((d) => { d.segments.reverse(); }).length, "wrong order");
+  assert.ok(broken((d) => { d.segments.push({ ...d.segments[0] }); }).length, "duplicate outcome");
+  assert.ok(broken((d) => { d.segments[0].text = "Bea enciende el farol y gana 7 de vida."; }).length, "invented number");
+  assert.match(broken((d) => { d.segments[0].text = "La escena responde sin apuro."; }).join(), /falta el resultado confirmado: .*Encender el farol/);
+  assert.ok(broken((d) => { d.segments[0].text = "El farol prende. «Pasen», dice alguien."; }).length, "dialogue outside an utterance");
+  assert.ok(broken((d) => { d.segments[1].text = "Ilse asiente en silencio."; }).length, "utterance without voice");
+  assert.ok(broken((d) => { d.segments[3].text = "La Reina Ceniza bloquea el paso."; }).length, "hidden NPC");
   assert.ok(broken((d) => { d.ambience = { motifId: "inventado#9", text: "Truenos." }; }).length, "unknown motif");
 });
 
@@ -318,7 +937,7 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   const params = { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] };
   const outcome = buildSceneOutcome(params);
 
-  const repaired = narratorReturning({ ...goodDraft(outcome), beats: [] }, goodDraft(outcome));
+  const repaired = narratorReturning({ ...goodDraft(outcome), segments: [] }, goodDraft(outcome));
   const accepted = await narrateTurnOutcome(repaired.model, params);
   assert.equal(repaired.seen.length, 2);
   assert.deepEqual(repaired.seen.map(({ tools }) => tools), [[], []]);
@@ -334,10 +953,77 @@ test("narrator gets one repair against the same outcome, then a deterministic re
   assert.equal(fallback.fallback, true);
   assert.equal(fallback.text, renderSceneOutcome(outcome));
   assert.deepEqual(fallback.motifIds, []);
+  assert.deepEqual(fallback.fallbackReasons, [{ stage: "provider" }, { stage: "provider" }]);
 
   const stubborn = narratorReturning({ ...goodDraft(outcome), callback: { ref: "callback:e999", text: "Recordás algo." } });
-  assert.equal((await narrateTurnOutcome(stubborn.model, params)).fallback, true);
+  const wrongShape = narratorReturning({ ...goodDraft(outcome), invitation: [] });
+  const malformed = await narrateTurnOutcome(wrongShape.model, params);
+  assert.match(malformed.fallbackReasons?.[0].reasons?.join() ?? "", /invitation.*invalid_type/u);
+  const timedOut = narratorReturning(new DOMException("host details", "TimeoutError"));
+  const timeout = await narrateTurnOutcome(timedOut.model, params);
+  assert.deepEqual(timeout.fallbackReasons?.[0], { stage: "provider", reasons: ["timeout"] });
+  const provider = narratorReturning(new ProviderRejection("private response", "HTTP 503"),
+    new ProviderRejection("private refusal", "refusal"));
+  const unavailable = await narrateTurnOutcome(provider.model, params);
+  assert.deepEqual(unavailable.fallbackReasons, [
+    { stage: "provider", reasons: ["HTTP 503"] }, { stage: "provider", reasons: ["refusal"] },
+  ]);
+  const rejected = await narrateTurnOutcome(stubborn.model, params);
+  assert.equal(rejected.fallback, true);
+  assert.deepEqual(rejected.fallbackReasons, [
+    { stage: "validator", reasons: ["Callback no ofrecido"] },
+    { stage: "validator", reasons: ["Callback no ofrecido"] },
+  ]);
   assert.equal(stubborn.seen.length, 2);
+});
+
+test("mixed rules queries are private and the gate receives the whole public entry", async (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "q", kind: "query", actor: "ana", span: "¿Qué es la ventaja?" },
+    { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  ]);
+  const events = store.read();
+  const narrator = narratorReturning(goodDraft(outcome));
+  let reviewed = "";
+  const narration = await narrateTurnOutcome({ ...narrator.model, proseGate: { async generate(_system, [message]) {
+    assert.equal(message.role, "user");
+    reviewed = JSON.parse(message.text).draft;
+    return { text: JSON.stringify({ scores: { stubs: 2, rollCall: 2, repetition: 2, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 2, flat: 2 }, reasons: {} }) };
+  } } }, { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
+  assert.equal(narration.text, reviewed);
+  assert.doesNotMatch(narration.text, /dos d20/u);
+  assert.deepEqual(narration.privateQueries, [{ seat: "ana",
+    text: "Con ventaja tirás dos d20 y te quedás con el mayor; con desventaja, con el menor. No se acumulan y una cancela a la otra." }]);
+});
+
+test("saved clarification wording cannot block the repair of shared fiction", async (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+  ]);
+  execution.plan.clarification = {
+    seat: "ana", question: "¿Qué acción querés gastar?", readings: ["Mirar el farol", "Seguir por el camino"],
+  };
+  const events = store.read();
+  const params = { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] };
+  const draft = goodDraft(buildSceneOutcome(params));
+  const narrator = narratorReturning(draft);
+  const reviewed: string[] = [];
+  const narration = await narrateTurnOutcome({ ...narrator.model, proseGate: { async generate(_system, [message]) {
+    assert.equal(message.role, "user");
+    const { draft } = JSON.parse(message.text);
+    reviewed.push(draft);
+    const rejected = /gastar/u.test(draft) || reviewed.length === 1;
+    return { text: JSON.stringify({ scores: { stubs: rejected ? 0 : 2, rollCall: 2, repetition: 2, localVoice: 2,
+      failForward: 2, grounding: 2, droppedAction: 2, flat: 2 }, reasons: rejected ? { stubs: "Lenguaje del sistema." } : {} }) };
+  } } }, params);
+  assert.equal(narration.fallback, false);
+  assert.deepEqual(narration.proseReviews?.map(({ accepted }) => accepted), [false, true]);
+  assert.equal(narration.text, reviewed[1]);
+  assert.ok(reviewed.every((text) => !text.includes("gastar")));
+  assert.equal(narration.clarification, "Ana, ¿Qué acción querés gastar? 1) Mirar el farol 2) Seguir por el camino");
 });
 
 test("a described exit remains available without giving the narrator its unheard name", async (t) => {
@@ -437,7 +1123,7 @@ test("hosted scene compaction runs in the background, persists across resume and
         const outcome: SceneOutcome = JSON.parse(first.text);
         const draft = goodDraft(outcome);
         for (const [i, beat] of outcome.beats.entries()) {
-          if (/El grupo llega a /u.test(beat.fact)) draft.beats[i].text = beat.fact;
+          if (/El grupo llega a /u.test(beat.fact)) draft.segments[i].text = beat.fact;
         }
         return { text: JSON.stringify(draft) };
       },
@@ -582,6 +1268,22 @@ test("a refusal-only turn offers no scene callbacks, but a later substantive tur
   assert.ok(mixed.callbacks.some(({ ref }) => ref === `callback:${first.beats[0].ref}`));
 });
 
+test("a sealed NPC offer publishes its separate price without relying on the draft", async (t) => {
+  const campaign = kit();
+  const npc = campaign.kit.npcs.find(({ id }) => id === "guard")!;
+  npc.offers[0].cost = "Esperar 2 rondas";
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "offer", kind: "talk", actor: "ana", span: "¿Qué ofrecés?", npcId: "guard", dialogueKind: "offer", offerId: "proof" },
+  ]);
+  const offer = outcome.beats.find(({ price }) => price === "Esperar 2 rondas");
+  assert.ok(offer?.quote);
+  const result = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.equal(result.fallback, false);
+  assert.ok(result.text.includes(`«${offer.quote}»`));
+  assert.match(result.text, /Esperar 2 rondas/u);
+});
+
 test("callbacks cannot reopen a sealed deal or change its agreed price", async (t) => {
   const campaign = kit();
   campaign.kit.npcs.find(({ id }) => id === "guard")!.offers[0].cost = "Esperar 2 rondas";
@@ -617,7 +1319,8 @@ for (const dialogueKind of ["banter", "agenda", "fear", "refusal_boundary"] as c
     ]);
     const events = store.read();
     const utterance = events.find(({ type }) => type === "npc_utterance");
-    assert.equal(utterance?.type, "npc_utterance");
+    if (dialogueKind === "banter") assert.equal(utterance, undefined);
+    else assert.equal(utterance?.type, "npc_utterance");
     const params = { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution };
     const narrator = narratorReturning(goodDraft(outcome));
     const accepted = await narrateTurnOutcome(narrator.model, params);
@@ -625,7 +1328,7 @@ for (const dialogueKind of ["banter", "agenda", "fear", "refusal_boundary"] as c
     assert.equal(accepted.fallback, false);
     assert.equal(fallback.fallback, true);
     assert.deepEqual({
-      canon: privateText.test(utterance.payload.gist),
+      canon: privateText.test(utterance?.payload.gist ?? ""),
       brain: privateText.test(JSON.stringify(buildPlanContext(params.state, events, ctx.sessionId, []))),
       prompt: privateText.test(JSON.stringify(narrator.seen[0].messages)),
       accepted: privateText.test(accepted.text),
@@ -672,9 +1375,8 @@ test("NPC privacy: withheld names stay out of narrator metadata and repair histo
     { id: "talk", kind: "talk", actor: "ana", span: "Pregunto por el pestillo.", npcId: npc.id, dialogueKind: "answer", clueId: "latch" },
   ]);
   const good = goodDraft(outcome);
-  good.beats[0].text = "La herbolaria dice: «Bajo el musgo hay un pestillo, tocalo despacio.»";
   const bad = structuredClone(good);
-  bad.beats[0].text = good.beats[0].text.replace("La herbolaria", npc.name);
+  bad.segments[0].lead = `Se acerca ${npc.name}`;
   const narrator = narratorReturning(bad, good);
   const events = store.read();
   const result = await narrateTurnOutcome(narrator.model, {
@@ -705,7 +1407,7 @@ test("NPC privacy: replayed private dialogue cannot teach a name or return via t
   } };
   const good = goodDraft(buildSceneOutcome({ ...params, delivered: [] }));
   const bad = structuredClone(good);
-  bad.beats[0].text = `Dice: «${npc.want}»`;
+  bad.segments[0].text = `Dice: «${npc.want}»`;
   const narrator = narratorReturning(bad, good);
   const narration = await narrateTurnOutcome(narrator.model, params);
   assert.equal(narration.fallback, false);
@@ -727,15 +1429,35 @@ test("an introduction and a practical answer use NPC knowledge without revealing
   assert.equal(replay(store.read(), d20Ruleset).sceneWorld!.clues.get("latch")!.discoveries.length, 0);
 });
 
+test("a public introduction unlocks an NPC's name only after its spoken reveal", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs[0].answers = [{ id: "weather", topic: "lluvia", line: "Llovió toda la noche." }];
+  const { store, ctx } = setup(t, campaign);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "before", kind: "talk", actor: "ana", span: "¿Llovió?", npcId: "guard", dialogueKind: "known",
+      answerId: "weather", questionOutcome: { status: "answered" } },
+    { id: "intro", kind: "talk", actor: "bea", span: "¿Cómo te llamás?", npcId: "guard", dialogueKind: "identity",
+      questionOutcome: { status: "answered" } },
+  ]);
+  const rendered = renderSceneOutcome(outcome);
+  assert.equal(rendered.indexOf("Sereno"), rendered.indexOf("Me llamo Sereno.") + "Me llamo ".length);
+  assert.match(rendered, /Me llamo Sereno\.[^.!?]*»[^.!?]*\bSereno\b/);
+  const draft = goodDraft(outcome);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+  draft.ambience = null;
+  draft.segments[0].lead = "Sereno se vuelve hacia Ana";
+  assert.match(checkNarration(outcome, draft).join(), /antes de/u);
+});
+
 test("a completed feature allows natural narration and a natural deterministic recap", async (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [firstTurn[0]]);
   const draft = goodDraft(outcome);
-  draft.beats[0].text = "Bea prende el farol.";
+  draft.segments[0].text = "Bea prende el farol.";
   const narrated = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
   assert.equal(narrated.fallback, false);
   assert.match(narrated.text, /Bea prende el farol/);
-  draft.beats[0].text = "Ana prende el farol.";
+  draft.segments[0].text = "Ana prende el farol.";
   assert.notDeepEqual(checkNarration(outcome, draft), []);
   for (const text of [
     "Bea toca el farol, pero la tapa sigue cerrada.",
@@ -743,7 +1465,7 @@ test("a completed feature allows natural narration and a natural deterministic r
     "Bea empuja el farol, pero no se mueve.",
     "Bea toca el farol y nada cambia.",
   ]) {
-    draft.beats[0].text = text;
+    draft.segments[0].text = text;
     assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/, text);
   }
   const recap = await narrateSceneOutcome(narratorReturning(new Error("offline")).model, outcome, []);
@@ -761,16 +1483,39 @@ test("an indirect question yields an audible NPC non-answer without pasting the 
   const draft = goodDraft(outcome);
   const narrated = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
   assert.equal(narrated.fallback, false);
-  assert.match(narrated.text, /Centinela dice que no sabe lo suficiente para responder/);
+  assert.match(narrated.text, /Centinela admite que no lo sabe/);
   assert.equal(outcome.beats[0].disclosures, undefined);
   assert.doesNotMatch(JSON.stringify(outcome.beats), /le pregunto/i);
   const recap = await narrateSceneOutcome(narratorReturning(new Error("offline")).model, outcome, []);
   assert.equal(recap.fallback, true);
-  assert.match(recap.text, /Centinela dice que no sabe lo suficiente para responder/);
+  assert.match(recap.text, /Centinela admite que no lo sabe/);
   assert.doesNotMatch(recap.text, /le pregunto/i);
 });
 
-test("one message's two informational questions share a talk action but a separate maneuver still costs an action", (t) => {
+test("exploration greetings and questions do not spend or require the primary action", (t) => {
+  const campaign = checkKit();
+  campaign.kit.npcs[0].answers = [{ id: "sluice", topic: "Cómo probar el dique", line: "Poné el oído contra la piedra." }];
+  const { store, ctx } = setup(t, campaign);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "read", kind: "check", actor: "ana", span: "Reviso la puerta", checkId: "mirar" },
+    { id: "ask", kind: "talk", actor: "ana", span: "Cómo probamos el dique", npcId: "guard", dialogueKind: "known", answerId: "sluice" },
+    { id: "greet", kind: "talk", actor: "bea", span: "Buenas tardes", npcId: "guard", dialogueKind: "banter" },
+    { id: "unknown", kind: "talk", actor: "bea", span: "Quién construyó la reja", npcId: "guard", dialogueKind: "refusal_unknown" },
+    { id: "reread", kind: "check", actor: "bea", span: "Reviso la puerta yo también", checkId: "mirar" },
+  ]);
+  assert.deepEqual(execution.results.slice(0, 4).map(({ status, spentAction }) => [status, spentAction]), [
+    ["applied", true], ["applied", false], ["applied", false], ["applied", false],
+  ]);
+  assert.match(renderSceneOutcome(outcome), /Ana.*ya|ya.*Ana/iu);
+  assert.match(renderSceneOutcome(outcome), /Poné el oído contra la piedra/u);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /contra CD|nada cambió desde entonces/iu);
+  assert.deepEqual(outcome.beats.find(({ quote }) => quote === "Poné el oído contra la piedra.")?.questions,
+    [{ asker: "Ana", text: "Cómo probamos el dique" }]);
+  assert.deepEqual(outcome.beats.find(({ unansweredBy }) => unansweredBy)?.questions,
+    [{ asker: "Bea", text: "Quién construyó la reja" }]);
+});
+
+test("informational questions in one or several messages leave a primary action for a separate maneuver", (t) => {
   const { store, ctx } = setup(t);
   const first = "¿Qué querés proteger?";
   const second = "¿Qué te preocupa?";
@@ -784,21 +1529,21 @@ test("one message's two informational questions share a talk action but a separa
     ...plan(store, 1, intents), inputs: [{ seat: "bea", text: `${first} ${second} ${third}` }],
   }, store, ctx, { manualRolls: false });
   assert.deepEqual(execution.results.map(({ status, spentAction, rejection }) => [status, spentAction, rejection?.code]), [
-    ["applied", true, undefined], ["applied", false, undefined], ["rejected", false, "action_budget_exhausted"],
+    ["applied", false, undefined], ["applied", false, undefined], ["applied", true, undefined],
   ]);
   const events = store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
   assert.match(renderSceneOutcome(outcome), /Prefiero guardarme eso.*De eso no quiero hablar/is);
-  assert.doesNotMatch(renderSceneOutcome(outcome), /ya usó su acción|Enciendo el farol/i);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /ya usó su acción/i);
   const draft = goodDraft(outcome);
-  draft.beats.at(-1)!.text = "Bea sigue pendiente del centinela y no alcanza a prender el farol.";
+  draft.segments.at(-1)!.text = "Bea prende el farol.";
   assert.deepEqual(checkNarration(outcome, draft), []);
-  draft.beats.at(-1)!.text = "Bea prende el farol.";
-  assert.match(checkNarration(outcome, draft).join(), /no llega a hacer lo segundo/);
+  draft.segments.at(-1)!.text = "Bea no logra prender el farol.";
+  assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/);
 
   const secondTable = setup(t);
   const separate = executeTurnPlan(plan(secondTable.store, 1, intents.slice(0, 2)), secondTable.store, secondTable.ctx, { manualRolls: false });
-  assert.equal(separate.results[1].rejection?.code, "action_budget_exhausted");
+  assert.equal(separate.results[1].spentAction, false);
 
   const followUpTable = setup(t);
   const thirdQuestion = "¿Cómo podemos ayudar?";
@@ -809,7 +1554,7 @@ test("one message's two informational questions share a talk action but a separa
     inputs: [{ seat: "bea", text: `${first} ${second}` }, { seat: "bea", text: `${first} ${thirdQuestion}` }],
   }, followUpTable.store, followUpTable.ctx, { manualRolls: false });
   assert.deepEqual(followUp.results.map(({ status, spentAction, rejection }) => [status, spentAction, rejection?.code]), [
-    ["applied", true, undefined], ["applied", false, undefined], ["rejected", false, "action_budget_exhausted"],
+    ["applied", false, undefined], ["applied", false, undefined], ["applied", false, undefined],
   ]);
 });
 
@@ -818,7 +1563,7 @@ test("an unknown answer stays audible now but is not offered as a callback", (t)
   const first = play(store, ctx, 1, [
     { id: "q", kind: "talk", actor: "ana", span: "¿Quién construyó el dique?", npcId: "guard", dialogueKind: "refusal_unknown" },
   ]);
-  assert.match(first.outcome.beats[0].fact, /Centinela dice que no sabe lo suficiente para responder/i);
+  assert.match(first.outcome.beats[0].fact, /Centinela admite que no lo sabe/i);
   assert.doesNotMatch(renderSceneOutcome(first.outcome), /No sé/);
   const { outcome } = play(store, ctx, 2, [
     { id: "w", kind: "travel", actor: "ana", span: "Cruzamos", routeId: "walk" },
@@ -835,10 +1580,10 @@ test("a grounded NPC answer suppresses a generic refusal but keeps a separate un
       { id: "name", kind: "talk", actor: "ana", span: "¿Cómo te llamás?", npcId: "guard", dialogueKind: "identity" },
     ]);
     assert.deepEqual(outcome.beats.map(({ quote }) => quote), [undefined, "Me llamo Sereno."]);
-    assert.match(outcome.beats[0].fact, /Sereno dice que no sabe lo suficiente para responder/i);
+    assert.match(outcome.beats[0].fact, /Centinela admite que no lo sabe/i);
     const draft = goodDraft(outcome);
     assert.deepEqual(checkNarration(outcome, draft), []);
-    draft.beats[0].text = "Sereno: «No sé lo suficiente de eso para contestarte.»";
+    draft.segments[0].text = "Sereno: «No sé lo suficiente de eso para contestarte.»";
     assert.notEqual(checkNarration(outcome, draft).length, 0);
   }
 });
@@ -1006,6 +1751,15 @@ test("attacking the Queen after a factual answer does not interrupt a negotiatio
   ]);
   assert.match(renderSceneOutcome(opening.outcome), /soberana del calabozo del sur se pone en guardia ante el ataque del grupo/iu);
   assert.doesNotMatch(renderSceneOutcome(opening.outcome), /corta la negociación/u);
+  const attacks = store.read().filter((event) => event.type === "rule_resolved"
+    && (event.payload.outcome as { attack?: unknown }).attack);
+  assert.ok(attacks.length > 0);
+  assert.deepEqual(opening.outcome.committedAttacks?.map(({ seq }) => seq), attacks.map(({ seq }) => seq));
+  assert.deepEqual(opening.outcome.combatEquipment?.map(({ seq }) => seq), attacks.map(({ seq }) => seq));
+  assert.ok(opening.outcome.committedAttacks?.every(({ hit, damage }) => typeof hit === "boolean" && damage >= 0));
+  const empty = buildSceneOutcome({ events: store.read(), state: store.project(), sessionId: ctx.sessionId,
+    execution: { ...opening.execution, committedSeqs: [], combatSeqs: [], directorSeqs: [], results: [] }, delivered: [] });
+  assert.deepEqual(empty.committedAttacks, []);
 });
 
 test("returning from a partial retreat and asking for help never sound like a fresh meeting with the Queen", (t) => {
@@ -1228,7 +1982,7 @@ test("an authored prop changes custody and the public outcome must show each han
   const first = hand(2, "herbalist", "ana");
   assert.equal(first.execution.results[0].status, "applied");
   assert.equal(first.outcome.beats[0].confirmedResult, "Herbolaria le entrega la llave de hierro a Ana.");
-  assert.match(checkNarration(first.outcome, { ...goodDraft(first.outcome), beats: [{ ref: first.outcome.beats[0].ref, text: "Herbolaria le muestra la llave a Ana." }] }).join(" "), /resultado confirmado/);
+  assert.match(checkNarration(first.outcome, { ...goodDraft(first.outcome), segments: [{ kind: "narration", text: "Herbolaria le muestra la llave a Ana." }] }).join(" "), /resultado confirmado/);
   assert.equal(hand(3, "herbalist", "guard").execution.results[0].status, "rejected", "Ilse no longer has it");
   assert.equal(hand(4, "ana", "guard").outcome.beats[0].confirmedResult, "Ana le entrega la llave de hierro a centinela.");
 });
@@ -1295,13 +2049,14 @@ test("the planner can match one player's acceptance with another player's proof 
   assert.deepEqual(event?.payload.response, { kind: "deal", offerId: "proof" });
 });
 
-test("session recap names the scene, the last committed choices and the open question", (t) => {
+test("session recap names the scene and the open question without replaying dialogue", (t) => {
   const { store, ctx } = setup(t);
   play(store, ctx, 1, firstTurn);
   const events = store.read();
   const recap = sessionRecap(events, replay(events, d20Ruleset), ctx.sessionId);
   assert.match(recap ?? "", /^Hasta acá: están en Patio del dique\./);
-  assert.match(recap ?? "", /Centinela: «En eso no puedo ceder\.»/);
+  assert.doesNotMatch(recap ?? "", /«|\n/u);
+  assert.ok(recap && recap.length < 100);
   assert.match(recap ?? "", /¿Qué hacen ahora\?$/u);
   assert.doesNotMatch(recap ?? "", new RegExp(SECRET));
 });
@@ -1327,7 +2082,9 @@ test("hosted runtime 2 opens with the action, recaps once on resume and falls ba
       const outcome = payload as unknown as SceneOutcome;
       offered.push(outcome.motifs.map(({ id }) => id));
       if (narratorDown) throw new Error("narrator offline");
-      return { text: JSON.stringify(goodDraft(outcome)) };
+      const draft = goodDraft(outcome);
+      if (draft.segments[0]?.kind === "reply") draft.segments[0].lead = "Herbolaria dice:";
+      return { text: JSON.stringify(draft) };
     },
   };
   const audit = () => {};
@@ -1342,9 +2099,13 @@ test("hosted runtime 2 opens with the action, recaps once on resume and falls ba
   game.submit(bea.token, 1, "Enciendo el farol");
   await waitTurn(game, 2);
   const turnOne = game.state(0, 0, 0, null).narration.filter(({ kind, turn }) => kind === "dm" && turn === 1).at(-1)!;
-  assert.match(turnOne.text, /^Herbolaria baja la voz:/u);
-  assert.match(turnOne.text, /Herbolaria baja la voz: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
+  assert.match(turnOne.text, /^Herbolaria dice:/u);
+  assert.match(turnOne.text, /Herbolaria dice: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
   assert.ok(!("motifs" in turnOne), "delivered motif ids stay server-side");
+
+  game.setPaused(true);
+  game.setPaused(false);
+  assert.ok(!game.state(0, 0, 0, null).narration.some(({ text }) => text.startsWith("Hasta acá:")));
 
   for (let restart = 0; restart < 2; restart++) {
     await game.close();
@@ -1354,7 +2115,7 @@ test("hosted runtime 2 opens with the action, recaps once on resume and falls ba
   t.after(async () => { await game.close(); });
   const recaps = game.state(0, 0, 0, null).narration.filter(({ text }) => text.startsWith("Hasta acá:"));
   assert.equal(recaps.length, 1, "resume recaps once per canon head");
-  assert.match(recaps[0].text, /Herbolaria: «Bajo el musgo hay un pestillo, tocalo despacio\.»/);
+  assert.doesNotMatch(recaps[0].text, /«|Bajo el musgo/u);
 
   narratorDown = true;
   game.submit(ana.token, 2, "Cruzamos a la sala");
@@ -1614,10 +2375,10 @@ test("a natural-one failure with two ticks of the same clock tells the horn once
   const text = renderSceneOutcome(buildSceneOutcome({ events, state, sessionId: ctx.sessionId, execution, delivered: [] }));
   assert.equal(text.match(/Retumba el cuerno/g)?.length, 1, text);
   assert.match(text, /El agua desborda el patio/);
-  assert.match(text, /2 de 2 segmentos/u);
+  assert.doesNotMatch(text, /segmentos/u);
 });
 
-test("a failed Portal check gives the actual clock progress without announcing a fill", (t) => {
+test("a failed Portal check narrates the clock signal without raw segments or announcing a fill", (t) => {
   const campaign = loadDemoKitCampaign();
   const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
   topology.entrySceneId = "camara_del_portal";
@@ -1629,8 +2390,77 @@ test("a failed Portal check gives the actual clock progress without announcing a
     resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [2] } } });
   const events = store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.ok(outcome.beats.some(({ requiredText }) => /1 de 3 segmentos/u.test(requiredText ?? "")));
+  assert.doesNotMatch(renderSceneOutcome(outcome), /\d+ de \d+ segmentos/u);
   assert.ok(!outcome.beats.some(({ complicationCue }) => complicationCue));
+});
+
+test("a failed stakes check that grants a clue narrates discovery at a cost without exposing the clue", (t) => {
+  const campaign = checkKit();
+  const [force, inspect] = campaign.kit.topologies[0].scenes[0].checks!;
+  force.failure.push(inspect.success[0]);
+  const { store, ctx } = setup(t, campaign);
+  const proposal = plan(store, 1, [{ id: "force", kind: "check", actor: "ana", span: "Fuerzo el farol", checkId: "forzar" }]);
+  const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll);
+  const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [2] } } });
+  const events = store.read();
+  const text = renderSceneOutcome(buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] }));
+  assert.match(text, /Ana.*consigue.*pista.*pero/iu);
+  assert.match(text, /El agua sube por la reja/u);
+  assert.doesNotMatch(text, /no consigue|se guarda una pista|segmentos|gana Inspiración|Una carta sellada/iu);
+});
+
+test("a notice read at a cost gives Terra ink on the notice instead of a generic rain signal", (t) => {
+  const campaign = checkKit();
+  const yard = campaign.kit.topologies[0].scenes[0];
+  const [force, inspect] = yard.checks!;
+  yard.clocks![0].signal = "La lluvia aumenta; se pierden detalles pequeños del paisaje.";
+  yard.checks![0] = { ...force, observation: true, reason: "Leer un aviso con las letras corridas.",
+    success: inspect.success, failure: [{ type: "clock", clockId: "crecida", amount: 1 }, ...inspect.success], natural20: [] };
+  const { store, ctx } = setup(t, campaign);
+  const proposal = plan(store, 1, [{ id: "read", kind: "check", actor: "ana", span: "Leo el aviso", checkId: "forzar" }]);
+  const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+  assert.ok(pending.pendingRoll, JSON.stringify(pending.results));
+  const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+    resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [2] } } });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events), sessionId: ctx.sessionId, execution, delivered: [] });
+  const cost = outcome.beats.find((beat) => beat.clueAtCost)?.clueAtCost?.cost.join(" ") ?? "";
+  assert.match(cost, /tinta.*aviso.*solo una parte.*resto.*ilegible/u);
+  assert.doesNotMatch(cost, /detalles pequeños/u);
+});
+
+test("a live host pauses rather than publishing deterministic narration when Terra stays unavailable", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-narration-pause-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let calls = 0;
+  const model: DmModel = {
+    narrator: { async generate() { calls++; throw new Error("Terra offline"); } },
+    async generate() { return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] }; },
+  };
+  const audit: Record<string, unknown>[] = [];
+  const host = { strictNarration: true, checkpointsDir: dir };
+  const game = new MultiplayerGame(model, "narration-pause", join(dir, "game.sqlite"), (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: checkKit(),
+  }, host);
+  t.after(() => game.close());
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+  assert.ok(audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 0));
+  game.submit(ana.token, 1, "Espero.");
+  game.submit(bea.token, 1, "Espero.");
+  for (let i = 0; i < 200 && !audit.some(({ event }) => event === "narration_fallback"); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const state = game.state(0, 0, 0, null);
+  assert.equal(calls, 2);
+  assert.equal(state.turn, 1);
+  assert.equal(state.phase, "retryable");
+  assert.equal(state.paused, true);
+  assert.equal(state.narration.filter(({ kind }) => kind === "dm").length, 1, "only the opening scene is public");
+  assert.ok(!state.narration.some(({ text }) => text.includes("reintentar")));
+  assert.ok(!audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 1));
 });
 
 test("an exploration step in the current zone gives the hero a beat without location bookkeeping", (t) => {
@@ -1639,6 +2469,26 @@ test("an exploration step in the current zone gives the hero a beat without loca
   const text = renderSceneOutcome(outcome);
   assert.match(text, /Bea se mueve por el lugar/);
   assert.doesNotMatch(text, /Movimiento local|sin abandonar/i);
+});
+
+test("Terra gets same-moment positioning together even across a sealed reply", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "cover", kind: "move_local", actor: "ana", span: "Me cubro detrás de la reja." },
+    { ...firstTurn[1], id: "answer", questionOutcome: { status: "answered" } },
+    { id: "shield", kind: "move_local", actor: "bea", span: "Levanto mi escudo junto a Ana.", targetId: "ana" },
+  ]);
+  let payload: { beats: { localActions?: unknown; replyId?: string }[] } | undefined;
+  const model: DmModel = { async generate(_system, [message]) {
+    if (message.role === "user") payload = JSON.parse(message.text);
+    throw new Error("Only capture Terra input");
+  }, proseGate: { async generate() { assert.fail("No draft"); } } };
+  await narrateSceneOutcome(model, outcome, []);
+  assert.deepEqual(payload?.beats[0]?.localActions, [
+    { actor: "Ana", declaration: "Me cubro detrás de la reja." },
+    { actor: "Bea", declaration: "Levanto mi escudo junto a Ana." },
+  ]);
+  assert.ok(payload?.beats[1]?.replyId);
 });
 
 test("the planner repairs a clarification that prefixes its question with engine reasoning", async (t) => {
@@ -1663,28 +2513,29 @@ test("the planner repairs a clarification that prefixes its question with engine
     inputs: [{ seat: "ana", text: "Nos ocupamos del desagüe y salimos" }] });
   const execution = executeTurnPlan(planned, store, ctx);
   const { model: narrator } = narratorReturning(new Error("provider down"));
-  const { text } = await narrateTurnOutcome(narrator, { events, state, sessionId: ctx.sessionId, execution });
-  assert.equal(text, `Ana, ${question} 1) Despejar el desagüe 2) Buscar otro paso`);
+  const { text, clarification } = await narrateTurnOutcome(narrator, { events, state, sessionId: ctx.sessionId, execution });
+  assert.equal(text, "");
+  assert.equal(clarification, `Ana, ${question} 1) Despejar el desagüe 2) Buscar otro paso`);
   assert.equal(calls, 2);
 });
 
-test("a stakes check calls its roll aloud and tells every committed clock tick, complication, Inspiración and clue", (t) => {
+test("a stakes check narrates its outcome and committed effects while the roll feed carries the numbers", (t) => {
   const { store, ctx } = setup(t, checkKit());
   const first = play(store, ctx, 1, [
     { id: "f1", kind: "check", actor: "ana", span: "Fuerzo el farol", checkId: "forzar" },
     { id: "m1", kind: "check", actor: "bea", span: "Reviso la puerta", checkId: "mirar" },
   ]).outcome.beats.map(({ fact }) => fact);
-  assert.match(first[0], /^Ana no logra: Forzar el farol oxidado \(\d+ contra CD 40\)\.$/);
-  assert.ok(first.includes("La crecida: 2 de 2 segmentos. El agua sube por la reja."), first.join("\n"));
+  assert.equal(first[0], "Ana no consigue forzar el farol oxidado.");
+  assert.ok(first.includes("El agua sube por la reja."), first.join("\n"));
   assert.ok(first.includes("El agua desborda el patio."), first.join("\n"));
-  assert.ok(first.includes("Ana gana Inspiración."), first.join("\n"));
+  assert.ok(!first.some((fact) => fact.includes("Inspiración")), first.join("\n"));
   assert.ok(first.includes("Bea se guarda una pista."), first.join("\n"));
   assert.ok(!first.some((fact) => fact.includes("Una carta sellada")), "a clue only some seats found stays off the shared narration");
 
   const second = play(store, ctx, 2, [
     { id: "t2", kind: "check", actor: "ana", span: "Gasto mi Inspiración y trepo", checkId: "trepar", inspiration: true },
   ]).outcome.beats;
-  assert.match(second[0].fact, /^Ana logra: Trepar hasta el farol \(\d+ contra CD 1, con Ventaja por Inspiración\)\.$/);
+  assert.equal(second[0].fact, "Ana consigue trepar hasta el farol.");
 
   const events = store.read();
   const rolls = tableRollResults(events, 0, ctx.sessionId, d20Canon(replay(events, d20Ruleset), events, ctx.sessionId)).map(({ text }) => text);
@@ -1705,14 +2556,13 @@ test("committed payoff: a repeatable check tells its Feature result, not just th
 
   const draft = goodDraft(outcome);
   const [roll, payoff] = outcome.beats;
-  const total = /\((\d+) contra CD 1/.exec(roll.fact)?.[1];
-  assert.ok(total, roll.fact);
+  assert.deepEqual(roll.numbers, []);
   assert.equal(payoff.featureResult?.actor, "Ana");
-  draft.beats[0].text = `A Ana le basta con un ${total} en la tirada para alcanzar el farol.`;
-  draft.beats[1].text = "Ana prende el farol.";
+  draft.segments[0].text = "Ana alcanza el farol.";
+  draft.segments[1].text = "Ana prende el farol.";
   const natural = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
   assert.equal(natural.fallback, false);
-  assert.match(natural.text, /para alcanzar el farol\. Ana prende el farol\./);
+  assert.match(natural.text, /Ana alcanza el farol\. Ana prende el farol\./);
   assert.doesNotMatch(natural.text, /logra completar la maniobra/i);
 
   const { model } = narratorReturning(new Error("provider down"));
@@ -1750,7 +2600,7 @@ test("committed payoff: the natural 20 tells both Feature transitions, including
   const outcome = buildSceneOutcome({ events, state, sessionId: ctx.sessionId, execution, delivered: [] });
   const draft = goodDraft(outcome);
   assert.deepEqual(checkNarration(outcome, draft), []);
-  const disarm = draft.beats.find(({ text }) => /Calzar el pasador para dejar muda la campana/i.test(text));
+  const disarm = draft.segments.find(({ text }) => /Calzar el pasador para dejar muda la campana/i.test(text ?? ""));
   assert.ok(disarm);
   disarm.text = "Ana solo intenta calzar el pasador para dejar muda la campana; la baldosa sigue activa.";
   assert.match(checkNarration(outcome, draft).join(), /falta el resultado confirmado/);
@@ -1815,7 +2665,7 @@ test("the Vault clock's committed cue uses the unmet Queen's role without allowi
   assert.ok(withheld.includes("Reina Druida"));
   const draft = goodDraft(outcome);
   const visibleCue = complication.cue.replace("Reina Druida", "soberana del calabozo del sur");
-  const cue = draft.beats.find(({ text }) => text === visibleCue);
+  const cue = draft.segments.find(({ text }) => text === visibleCue);
   assert.ok(cue);
   assert.deepEqual(checkNarration(outcome, draft), []);
   const { model, seen } = narratorReturning(draft);
@@ -1861,7 +2711,7 @@ for (const pinned of [false, true]) test(`the ${pinned ? "previously pinned" : "
       const draft = goodDraft(outcome);
       const cue = outcome.beats.find(({ fact }) => /El pilar caído/iu.test(fact));
       assert.ok(cue);
-      draft.beats.find(({ ref }) => ref === cue.ref)!.text = cue.fact.replace("el rastreador", "Tomás");
+      draft.segments[outcome.beats.indexOf(cue)].text = cue.fact.replace("el rastreador", "Tomás");
       assert.match(checkNarration(outcome, draft, withheldNames(state, ctx.sessionId)).join(), /no conoce: Tomás/iu);
     }
     return;
@@ -1975,8 +2825,10 @@ test("hosted runtime 2 narrates a seat's clarification and the other seats' acti
   const narration = beaState().narration.filter(({ turn, kind }) => turn === 1 && kind === "dm").map(({ text }) => text).join("\n");
   assert.match(narration, /carta sellada/i);
   assert.match(narration, /prefiero guardarme eso/i);
-  assert.ok(narration.includes(`Ana, ${question}`), narration);
-  assert.equal(narration.split(question).length, 2, narration);
+  assert.doesNotMatch(narration, /¿A quién le preguntás por el paso\?/u);
+  const tableNotes = beaState().narration.filter(({ turn, kind }) => turn === 1 && kind === "table").map(({ text }) => text).join("\n");
+  assert.ok(tableNotes.includes(`Ana, ${question}`), tableNotes);
+  assert.equal(tableNotes.split(question).length, 2, tableNotes);
 });
 
 test("hosted runtime 2 narrates a committed handoff once when a later manual roll expires", async (t) => {
@@ -2060,6 +2912,10 @@ test("a numbered clarification reply uses that player's previous options after a
   game.submit(ana.token, 1, originalText);
   game.message(bea.token, { kind: "ready", turn: 1, inputId: "pass-1" });
   await untilTurn(2);
+  const clarification = game.playerState(0, 0, 0, ana.token).narration.filter(({ text }) => text.includes(question));
+  assert.deepEqual(clarification.map(({ kind, text }) => ({ kind, text })), [
+    { kind: "table", text: `Ana, ${question} 1) A herbolaria 2) Al centinela` },
+  ]);
   await game.close();
   game = new MultiplayerGame(model, "reply", path, () => {});
   game.resume();
@@ -2084,7 +2940,7 @@ type BeatContext = {
 };
 
 function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | Promise<object>, size: number,
-  timeoutMs = 30_000, beforeNarrating?: () => Promise<void>) {
+  timeoutMs = 30_000, beforeNarrating?: () => Promise<void>, campaign = kit()) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-beats-"));
   const path = join(dir, "game.sqlite");
   const sessionId = "beats";
@@ -2103,7 +2959,7 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
     },
   };
   let game = new MultiplayerGame(model, sessionId, path, () => {}, {
-    size, timeoutMs, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit(),
+    size, timeoutMs, manualRolls: false, runtime: 2, seed: 7, kitCampaign: campaign,
   });
   const state = () => game.state(0, 0, 0, null);
   t.after(async () => {
@@ -2425,6 +3281,19 @@ test("a stay veto asks only its speaker once, survives a restart, and can be wit
   await table.until(({ turn }) => turn === 4);
   assert.equal(table.state().sceneId, "inside");
   assert.doesNotMatch(table.outcomes[2].invitation?.question ?? "", /¿Van con/u);
+});
+
+test("a generic turn invitation cannot silently consume the specific stay-veto question", async () => {
+  const outcome: SceneOutcome = {
+    scene: null, party: ["Noa"], beats: [], motifs: [], recentImagery: [], callbacks: [],
+    invitation: { addressedTo: "Noa", question: "¿Te quedás o vas con el grupo?", choices: [] },
+    stayPromptKeys: ["stay-prompt:noa"],
+  };
+  const draft = { ...goodDraft(outcome), invitation: "Noa, ¿qué hacés ahora?" };
+  const result = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(result.fallback, false);
+  assert.match(result.text, /Noa, ¿Te quedás o vas con el grupo\?/u);
+  assert.ok(result.motifIds.includes("stay-prompt:noa"));
 });
 
 test("a stay veto gets its first named prompt when a blocked route opens", async (t) => {
@@ -2761,6 +3630,45 @@ test("an empty selection does not bypass declaration coverage for a hosted comba
   ]);
 });
 
+test("runtime 2 marks a movement-only continuation without changing the next initiative actor", async (t) => {
+  const table = hostedBeats(t, () => ({ intents: [
+    { id: "step", kind: "move_local", actor: "hero_1", span: "Doy un paso atrás.", zone: "lejos" },
+  ] }), 2);
+  const ana = table.join("Ana");
+  table.join("Bea");
+  const store = new SqliteCanonLog(table.path, d20Ruleset);
+  try {
+    const ctx = { sessionId: table.sessionId, actor: "dm" };
+    const raider = createMonster("E", { id: "raider", name: "la criatura que embiste la puerta", zone: "cuerpo_a_cuerpo" });
+    store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+      { id: "hero_1", isPlayer: true, agi: 1 }, { id: "hero_2", isPlayer: true, agi: 1 },
+      { id: "raider", isPlayer: false, agi: raider.agi, monster: raider },
+    ] } }, ctx);
+    store.record({ type: "start_combat", order: [
+      { id: "hero_1", initiative: 20 }, { id: "hero_2", initiative: 15 }, { id: "raider", initiative: 10 },
+    ], resume: { actor: "hero_1", round: 1 } }, ctx);
+  } finally {
+    store.close();
+  }
+  const turn = table.state().turn;
+  table.action(ana, "step", "Doy un paso atrás.");
+  await table.until((state) => state.turn === turn + 1);
+  const state = table.state();
+  assert.equal(state.turnOrder?.current?.id, "hero_1");
+  assert.equal(state.turnOrder?.next?.id, "hero_2");
+  assert.equal(state.turnOrder?.order.find(({ id }) => id === "raider")?.name, "la criatura");
+  assert.doesNotMatch(state.turnOrder?.text ?? "", /embiste la puerta/u);
+  assert.match(state.narration.at(-1)?.text ?? "", /Ana, seguís en el mismo turno de iniciativa\. Todavía te queda la acción\./u);
+});
+
+test("combat roll labels replace the placeholder with the revealed creature descriptor", () => {
+  const line = "La criatura que embiste la puerta · Golpe 2 sobre Maia: 1d20 vs DEF 13 → impacto";
+  assert.equal(publicCombatLabel(line, ["La criatura abre las alas."]),
+    "La criatura alada · Golpe 2 sobre Maia: 1d20 vs DEF 13 → impacto");
+  assert.equal(publicCombatLabel(line, []),
+    "La criatura · Golpe 2 sobre Maia: 1d20 vs DEF 13 → impacto");
+});
+
 test("runtime 2 refuses a combat move sent after its own turn timed out but keeps later asides", async (t) => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -2967,7 +3875,7 @@ test("unanswered scene questions get one acknowledgment without quoting the play
     id: `q${i}`, actor: "ana", kind: "scene_question", span,
   })));
   const rendered = renderSceneOutcome(outcome);
-  assert.equal(rendered.match(/por ahora no hay indicios/g)?.length, 1);
+  assert.equal(rendered.match(/lo que ven y oyen acá no alcanza para saberlo/g)?.length, 1);
   for (const question of questions) assert.ok(!rendered.includes(question));
 });
 
@@ -2984,7 +3892,7 @@ test("a clue learned from an NPC does not imply an earlier attempt to examine it
     { id: "inspect", kind: "check", actor: "bea", span: "Reviso la puerta trabada", checkId: "mirar" },
   ]);
   const rendered = renderSceneOutcome(outcome);
-  assert.match(rendered, /la pista ya es conocida/i);
+  assert.match(rendered, /herbolaria ya compartió ese dato/i);
   assert.doesNotMatch(rendered, /ya se intentó|última vez/i);
 });
 
@@ -3030,7 +3938,7 @@ test("terminal arrival and ending account for downed heroes carried through the 
   assert.ok(ending.some((line) => /Ana cruza cargando a Bea y Caio, inconscientes/i.test(line)), ending.join("\n"));
 
   const glossed = goodDraft(outcome);
-  glossed.beats[0].text = "Ana, Bea y Caio llegan a Salida del dique.";
+  glossed.segments[0].text = "Ana, Bea y Caio llegan a Salida del dique.";
   assert.match(checkNarration(outcome, glossed).join(" "), /cargando a Bea y Caio, inconscientes/i);
 
   const honest = goodDraft(outcome);
@@ -3564,7 +4472,7 @@ test("runtime 2 narration respects hero gender in entangle, partyGenders and che
   store.record({ type: "set_sheet", playerId: "ivo", sheet: { ...sheet("ivo", "Ivo"), gender: "masculino" } }, init);
   store.record({ type: "set_sheet", playerId: "noa", sheet: { ...sheet("noa", "Noa"), gender: "neutro" } }, init);
 
-  const syntheticEntangle = (targetId: string, seq: number): CanonEvent => ({
+  const syntheticEntangle = (targetId: string, seq: number): Extract<CanonEvent, { type: "boss_tactic_used" }> => ({
     seq, sessionId: ctx.sessionId, actor: "dm", rng: [], type: "boss_tactic_used",
     payload: {
       actorId: "queen", sceneId: "camara_del_portal",
@@ -3581,6 +4489,13 @@ test("runtime 2 narration respects hero gender in entangle, partyGenders and che
   });
 
   const maraOutcome = buildSceneOutcome({ events: [...base, syntheticEntangle("mara", 90)], state, sessionId: ctx.sessionId, execution: execFor(90), delivered: [] });
+  const entangle = syntheticEntangle("mara", 90);
+  const frighten: CanonEvent = { ...entangle, payload: {
+    ...entangle.payload, tactic: "Ruge de frente para amedrentar.", effect: { kind: "frighten", targetId: "mara" },
+  } };
+  const fear = buildSceneOutcome({ events: [...base, frighten], state, sessionId: ctx.sessionId, execution: execFor(90), delivered: [] }).beats[0];
+  assert.equal(fear.requiredText, undefined);
+  assert.ok(Object.hasOwn(fear, "frightened"));
   assert.match(maraOutcome.beats[0].fact, /Mara queda en el suelo, enredada en las raíces/u);
   assert.doesNotMatch(maraOutcome.beats[0].fact, /enredado/u);
   assert.deepEqual(maraOutcome.partyGenders, { Mara: "femenino", Ivo: "masculino", Noa: "neutro" });
@@ -3599,9 +4514,9 @@ test("runtime 2 narration respects hero gender in entangle, partyGenders and che
     state, sessionId: ctx.sessionId, execution: execFor(93), delivered: [],
   });
   assert.match(dodgeOutcome.beats[0].fact, /^Mara /u);
-  const wrongGender = { ...goodDraft(dodgeOutcome), beats: [{ ref: dodgeOutcome.beats[0].ref, text: "Mara adopta una postura defensiva, listo para esquivar." }] };
+  const wrongGender = { ...goodDraft(dodgeOutcome), segments: [{ kind: "narration", text: "Mara adopta una postura defensiva, listo para esquivar." }] };
   assert.notEqual(checkNarration(dodgeOutcome, wrongGender).length, 0);
-  const rightGender = { ...goodDraft(dodgeOutcome), beats: [{ ref: dodgeOutcome.beats[0].ref, text: "Mara adopta una postura defensiva, lista para esquivar." }] };
+  const rightGender = { ...goodDraft(dodgeOutcome), segments: [{ kind: "narration", text: "Mara adopta una postura defensiva, lista para esquivar." }] };
   assert.deepEqual(checkNarration(dodgeOutcome, rightGender), []);
 });
 
@@ -3611,8 +4526,8 @@ test("off-turn combat support is rejected as timing without phantom paralysis, a
   const { store, ctx } = setup(t, campaign);
   const { execution, outcome } = play(store, ctx, 1, [
     { id: "atk", kind: "attack", actor: "ana", span: "Ataco a la Reina Druida", targetId: "queen" },
-    { id: "supB", kind: "support", actor: "bea", span: "Me quedo cerca de Ana", supportAction: "guard", targetId: "ana" },
-    { id: "supC", kind: "support", actor: "cai", span: "Me quedo cerca de Ana", supportAction: "guard", targetId: "ana" },
+    { id: "supB", kind: "support", actor: "bea", span: "Monto guardia para proteger a Ana", supportAction: "guard", targetId: "ana" },
+    { id: "supC", kind: "support", actor: "cai", span: "Monto guardia para proteger a Ana", supportAction: "guard", targetId: "ana" },
   ]);
   const offTurn = execution.results.find(({ intentId, status }) => intentId.startsWith("sup") && status === "rejected");
   assert.ok(offTurn, "at least one off-turn support is rejected");
@@ -3632,7 +4547,7 @@ test("off-turn combat support is rejected as timing without phantom paralysis, a
     `expected named dodge beat for ${activeName}, got ${JSON.stringify(dodgeTurn.outcome.beats)}`);
 });
 
-test("asking for help in combat answers with visible actions without reopening exploration", (t) => {
+test("asking for help in combat answers privately without reopening exploration", async (t) => {
   const { store, ctx } = setup(t);
   store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
     { id: "ana", isPlayer: true, agi: 3 },
@@ -3645,8 +4560,75 @@ test("asking for help in combat answers with visible actions without reopening e
   assert.equal(execution.results[0].status, "applied");
   assert.equal(outcome.invitation, null);
   const text = renderSceneOutcome(outcome);
-  assert.match(text, /Esquivar.*Pasar turno/iu);
+  assert.doesNotMatch(text, /Esquivar|Pasar turno/iu);
   assert.doesNotMatch(text, /Sereno|Encender el farol|Sala de cadenas/iu);
+  const events = store.read();
+  const narration = await narrateTurnOutcome({ async generate() { assert.fail("no public narration needed"); } },
+    { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
+  assert.equal(narration.text, "");
+  assert.equal(narration.combatGuidance?.[0].seat, "ana");
+  assert.match(narration.combatGuidance?.[0].text ?? "", /Esquivar.*Pasar turno/iu);
+});
+
+test("an off-turn combat question privately tells the asking seat to wait", async (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 3 }, { id: "bea", isPlayer: true, agi: 1 },
+    { id: "guard", isPlayer: false, agi: 1, monster: createMonster("E", { id: "guard", name: "Sereno" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "bea", initiative: 10 }, { id: "guard", initiative: 5 }],
+    resume: { actor: "ana", round: 1 } }, ctx);
+  const { execution } = play(store, ctx, 1, [
+    { id: "help", kind: "scene_question", actor: "bea", span: "¿Qué puedo hacer?" },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  const events = store.read();
+  const narration = await narrateTurnOutcome({ async generate() { assert.fail("no public narration needed"); } },
+    { events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution });
+  assert.equal(narration.text, "");
+  assert.deepEqual(narration.combatGuidance, [{ seat: "bea", text: "Todavía no es tu turno en el combate." }]);
+});
+
+test("a sealed combat scene answer keeps movement controls private", (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "bea", initiative: 10 }],
+    resume: { actor: "ana", round: 1 } }, ctx);
+  const control = "Ya usaste tu movimiento en este turno.";
+  const sceneFact = "No se ve quién dejó el farol allí.";
+  const { execution } = play(store, ctx, 1, [{
+    id: "ask", kind: "scene_question", actor: "ana", span: "¿Cómo está el farol y quién lo dejó allí?",
+    questionOutcome: { status: "partially_answered", unresolved: `${sceneFact} ${control}` },
+  }]);
+  const combatGuidance: { seat: string; text: string }[] = [];
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+    execution, delivered: [], combatGuidance });
+  assert.doesNotMatch(JSON.stringify(outcome), /Ya usaste/u);
+  assert.match(renderSceneOutcome(outcome), /No se ve quién dejó el farol allí/u);
+  assert.deepEqual(combatGuidance, [{ seat: "ana", text: control }]);
+});
+
+test("combat banter spends the active hero's action and hands off initiative", (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 3 },
+    { id: "bea", isPlayer: true, agi: 2 },
+    { id: "guard", isPlayer: false, agi: 1, monster: createMonster("E", { id: "guard", name: "Sereno" }) },
+  ] } }, ctx);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 20 }, { id: "bea", initiative: 15 },
+    { id: "guard", initiative: 10 }] }, ctx);
+  store.record({ type: "next_turn" }, ctx);
+  store.record({ type: "resolve_rule", action: "start_turn", args: { actorId: "ana" } }, ctx);
+  const { execution, outcome } = play(store, ctx, 1, [{
+    id: "banter", kind: "talk", actor: "ana", span: "Le doy las gracias", npcId: "herbalist", dialogueKind: "banter",
+    questionOutcome: { status: "social", reply: "Me alegra poder ayudar." },
+  }]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(execution.results[0].spentAction, true);
+  assert.equal(replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.combat?.actor, "bea");
+  assert.match(renderSceneOutcome(outcome), /«Me alegra poder ayudar\.» —le dice herbolaria a Ana/iu);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /Prefiero guardarme eso/iu);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
 });
 
 test("stock cues (Ya está acordado, spotlight cue, Recuerdan el trato) do not appear in runtime 2 outcomes", (t) => {
@@ -3776,6 +4758,26 @@ test("a blocked gate names the current maneuver while keeping the open trail to 
   assert.match(after.outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "", /levantar la compuerta sin hacer sonar la cadena/iu);
 });
 
+test("Terra receives a structured action refusal, not forced host prose", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, [
+    { id: "plea", kind: "talk", actor: "bea", span: "Te suplico que nos dejes pasar", npcId: "guard", dialogueKind: "plea" },
+    { id: "cover", kind: "support", actor: "bea", span: "Cubro a Ana", supportAction: "cover", targetId: "ana" },
+  ]);
+  const draft = goodDraft(outcome);
+  const index = outcome.beats.findIndex(({ kind }) => kind === "rejected");
+  draft.segments[index].text = "Bea sigue con el centinela, sin poder cubrir a Ana.";
+  const terra = narratorReturning(draft);
+  const result = await narrateSceneOutcome(terra.model, outcome, []);
+  assert.equal(result.fallback, false);
+  const message = terra.seen[0].messages[0];
+  assert.ok("text" in message && message.text);
+  const beat = JSON.parse(message.text).beats[index];
+  assert.deepEqual(beat.rejectedAction, { actor: "Bea", reason: "action_used", declaration: "Cubro a Ana" });
+  assert.equal(beat.requiredText, undefined);
+  assert.equal(beat.fact, undefined);
+});
+
 test("a budget refusal anchors what the hero actually did", (t) => {
   const { store, ctx } = setup(t);
   const { execution, outcome } = play(store, ctx, 1, [
@@ -3785,21 +4787,22 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   assert.equal(execution.results[1].rejection?.code, "action_budget_exhausted");
   assert.equal(outcome.beats[0].confirmedResult, "Bea se queda cubriendo a Ana.");
   const dialogue = play(store, ctx, 2, [
-    { id: "greet", kind: "talk", actor: "bea", span: "Sereno, ¿qué querés hacer?", npcId: "guard", dialogueKind: "agenda" },
+    { id: "threat", kind: "talk", actor: "bea", span: "Dejame pasar o vas a ver", npcId: "guard", dialogueKind: "threat" },
     { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
   ]);
   assert.equal(dialogue.execution.results[1].rejection?.code, "action_budget_exhausted");
   assert.equal(dialogue.outcome.beats[0].confirmedResult, "Bea habla con centinela.");
   assert.equal(dialogue.outcome.beats[1].npc?.name, "Centinela");
-  const cover = play(store, ctx, 3, [
-    { id: "greet", kind: "talk", actor: "bea", span: "Sereno, ¿qué temés?", npcId: "guard", dialogueKind: "fear" },
+  const separate = setup(t);
+  const cover = play(separate.store, separate.ctx, 1, [
+    { id: "plea", kind: "talk", actor: "bea", span: "Te suplico que nos dejes pasar", npcId: "guard", dialogueKind: "plea" },
     { id: "cover", kind: "support", actor: "bea", span: "Cubro a Ana", supportAction: "cover", targetId: "ana" },
   ]);
   const refused = cover.outcome.beats.find(({ kind }) => kind === "rejected");
   assert.match(refused?.fact ?? "", /cubrir a Ana.*se ocupa de lo anterior/u);
   assert.doesNotMatch(renderSceneOutcome(cover.outcome), /no llega a hacer otra cosa/u);
   const draft = goodDraft(cover.outcome);
-  const coverLine = draft.beats.find(({ ref }) => ref === refused?.ref)!;
+  const coverLine = draft.segments[cover.outcome.beats.indexOf(refused!)];
   coverLine.text = "Bea sigue con el centinela, sin poder cubrir a Ana.";
   assert.deepEqual(checkNarration(cover.outcome, draft), []);
   coverLine.text = "Bea se pone delante de Ana y la cubre.";
@@ -3823,6 +4826,679 @@ test("a refused gate maneuver does not hide another hero's conditional crossing"
   assert.match(crossing?.fact ?? "", /Bea.*cruce hacia Bóveda de Raíces no se concreta/iu);
   assert.match(crossing?.requiredText ?? "", /falta calzar el pasador de bronce/iu);
   assert.ok(outcome.invitation?.choices.includes("Ir hacia Bóveda de Raíces"));
+});
+
+test("a shared departure waits for a conditional handoff, even after a promised reply", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "ask", kind: "talk", actor: "ana", npcId: "herbalist",
+      span: "Espero a que bajes y nos des la nota.", dialogueKind: "banter",
+      questionOutcome: { status: "social", reply: "Enseguida les doy la nota." } },
+    { id: "first", kind: "travel", actor: "ana", span: "Y nos vamos todos juntos.", routeId: "walk", sharedDeparture: true },
+    { id: "second", kind: "travel", actor: "bea", span: "En cuanto nos dé la nota, nos vamos.",
+      routeId: "walk", sharedDeparture: true, dependsOn: ["ask"], departureCondition: [{ kind: "item_received", clueId: "latch" }] },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "ask")?.status, "applied");
+  assert.equal(replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)?.sceneId, "yard");
+  assert.equal(store.read().some(({ type }) => type === "scene_traveled"), false);
+  assert.match(renderSceneOutcome(outcome), /Enseguida les doy la nota/u);
+});
+
+test("a successful stakes transition satisfies its dependent departure", (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" },
+    { id: "walk", kind: "travel", actor: "bea", span: "Con el farol encendido, cruzamos.", routeId: "walk",
+      departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "light" }], dependsOn: ["light"] },
+  ]);
+  assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+});
+
+test("a travel purpose phrased as a question does not block departure", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "travel", actor: "ana", kind: "travel", routeId: "walk",
+      span: "Volvamos todos a la Sala de cadenas para ver si nos invita un brindis." },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("a committed farewell and a lit lantern satisfy both prerequisites for departure", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" },
+    { id: "bye", kind: "talk", actor: "bea", span: "Hasta luego, Ilse.", npcId: "herbalist", dialogueKind: "farewell" },
+    { id: "walk", kind: "travel", actor: "cai", span: "Con el farol encendido y después de despedirnos, cruzamos.",
+      routeId: "walk", departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "light" },
+        { kind: "act_completed", intentId: "bye" }], dependsOn: ["light", "bye"] },
+  ]);
+  assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.response?.kind === "farewell"));
+  assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+for (const earlier of [false, true]) {
+  test(`a canonical prop transfer ${earlier ? "from the previous beat" : "in this beat"} satisfies departure without dialogue`, (t) => {
+    const campaign = kit();
+    campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+      releases: [{ topologyId: "dique", sceneId: "yard" }] };
+    campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+      "La herbolaria les entrega una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+    const { store, ctx } = setup(t, campaign);
+    const transfer: TurnPlanIntent = { id: "letter", kind: "handoff", actor: "ana", span: "Ilse, pasame la carta sellada.",
+      clueId: "latch", fromId: "herbalist", targetId: "ana" };
+    const travel: TurnPlanIntent = { id: "walk", kind: "travel", actor: "bea", span: "Con la carta sellada en mano, cruzamos.",
+      routeId: "walk", departureCondition: [{ kind: "item_received", clueId: "latch" }], ...(earlier ? {} : { dependsOn: ["letter"] }) };
+    const before = play(store, ctx, 1, [{ ...travel, dependsOn: undefined }]);
+    assert.equal(before.execution.results[0].rejection?.code, "dependency_not_met");
+    if (earlier) play(store, ctx, 2, [transfer]);
+    const { execution, outcome } = play(store, ctx, earlier ? 3 : 2, earlier ? [travel] : [transfer, travel]);
+    assert.ok(store.read().some(({ type }) => type === "clue_handed_off"));
+    assert.ok(store.read().every(({ type }) => type !== "npc_utterance"));
+    assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+    assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+    const text = renderSceneOutcome(outcome);
+    assert.match(text, /El grupo cruza el canal/u);
+    assert.match(text, /Mostrásela al guardia/u);
+    assert.doesNotMatch(text, /les entrega una carta sellada/u);
+  });
+}
+
+test("departure as soon as the party receives the letter requires no second act", (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+    releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria les entrega una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  play(store, ctx, 1, [{ id: "letter", kind: "handoff", actor: "ana", span: "Ilse, pasame la carta sellada.",
+    clueId: "latch", fromId: "herbalist", targetId: "ana" }]);
+  assert.ok(store.read().some(({ type }) => type === "clue_handed_off"));
+  const { execution } = play(store, ctx, 2, [{ id: "walk", kind: "travel", actor: "bea",
+    span: "En cuanto nos dé la carta, cruzamos.", routeId: "walk", departureCondition: [{ kind: "item_received", clueId: "latch" }] }]);
+  assert.equal(execution.results[0].status, "applied");
+});
+
+test("departure after hearing the terms does not require accepting the deal", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "terms", kind: "talk", actor: "ana", span: "¿Qué trato proponés?", npcId: "guard", dialogueKind: "offer", offerId: "proof" },
+    { id: "walk", kind: "travel", actor: "bea", span: "En cuanto oigamos tus condiciones, cruzamos.",
+      routeId: "walk", departureCondition: [{ kind: "terms_heard", npcId: "guard", offerId: "proof" }], dependsOn: ["terms"] },
+  ]);
+  assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.response?.kind === "offer"));
+  assert.equal(execution.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+});
+
+test("an unconditional companion cannot bypass one of two required stakes changes", (t) => {
+  const { store, ctx } = setup(t, checkKit());
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "check", actor: "ana", span: "Trepo hasta el farol", checkId: "trepar" },
+    { id: "unlock", kind: "check", actor: "bea", span: "Fuerzo el mecanismo", checkId: "forzar" },
+    { id: "walk", kind: "travel", actor: "bea", span: "Con el farol encendido y el mecanismo libre, cruzamos.",
+      routeId: "walk", sharedDeparture: true,
+      departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "light" },
+        { kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "unlock" }], dependsOn: ["light", "unlock"] },
+    { id: "follow", kind: "travel", actor: "cai", span: "Vamos a la Sala de cadenas.", routeId: "walk", sharedDeparture: true },
+  ]);
+  assert.equal(store.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "lit");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "follow")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
+test("a conditional departure waits for acceptance, not merely proposed terms", (t) => {
+  const { store, ctx } = setup(t);
+  const offer: TurnPlanIntent = { id: "terms", kind: "talk", actor: "ana", span: "¿Qué trato proponés?",
+    npcId: "guard", dialogueKind: "offer", offerId: "proof" };
+  const travel: TurnPlanIntent = { id: "walk", kind: "travel", actor: "bea", span: "Cuando cerremos el trato, cruzamos.",
+    routeId: "walk", departureCondition: [{ kind: "deal_accepted", npcId: "guard", offerId: "proof" }], dependsOn: ["terms"] };
+  const proposed = play(store, ctx, 1, [offer, travel]).execution;
+  assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.response?.kind === "offer"));
+  assert.equal(proposed.results.find(({ intentId }) => intentId === "walk")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+  const accepted = play(store, ctx, 2, [{ ...offer, span: "Acepto el trato.", dialogueKind: "deal" }, travel]).execution;
+  assert.equal(accepted.results.find(({ intentId }) => intentId === "walk")?.status, "applied");
+});
+
+test("a renewed request completes an authored narrative handoff without repeating it on crossing", async (t) => {
+  const campaign = kit();
+  const npc = campaign.kit.npcs.find(({ id }) => id === "herbalist")!;
+  npc.answers = [{ id: "constancia", topic: "carta", line: "En cuanto pueda bajar sin peligro, te doy una carta sellada." }];
+  const route = campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!;
+  route.crossing = "Con la entrada despejada, la herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const request = (actor: string, span: string): TurnPlanIntent => ({
+    id: actor, kind: "talk", actor, span, npcId: "herbalist", dialogueKind: "known", answerId: "constancia",
+    questionOutcome: { status: "answered" },
+  });
+  const first = play(store, ctx, 1, [request("ana", "¿Puede bajar con la carta?")]);
+  assert.match(renderSceneOutcome(first.outcome), /sin peligro/u);
+  const second = play(store, ctx, 2, [
+    request("ana", "¿Podés bajar ahora y darnos la carta?"),
+    { ...request("bea", "Tiranos la carta por la ventana."), questionOutcome: {
+      status: "partially_answered", unresolved: "No sé si puedo pasarla por la ventana.",
+    } },
+  ]);
+  const text = renderSceneOutcome(second.outcome);
+  assert.match(text, /baja y les pone en la mano una carta sellada/u);
+  assert.match(text, /ventana/u);
+  assert.doesNotMatch(text, /sin peligro|No sé si puedo/u);
+  const narration = await narrateSceneOutcome(narratorReturning(goodDraft(second.outcome)).model, second.outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.match(narration.text, /carta sellada y dice: «Mostrásela al guardia/u);
+  assert.equal(store.read().filter(({ type }) => type === "clue_handed_off").length, 0);
+  const third = play(store, ctx, 3, ["ana", "bea", "cai"].map((actor) => ({
+    id: actor, kind: "travel", actor, span: "Cruzo a la Sala de cadenas.", routeId: "walk",
+  })));
+  assert.match(renderSceneOutcome(third.outcome), /El grupo cruza el canal/u);
+  assert.doesNotMatch(renderSceneOutcome(third.outcome), /carta sellada/u);
+});
+
+test("an explicit departure with the letter in hand follows its narrative handoff without another declaration", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const ask: TurnPlanIntent = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist",
+    dialogueKind: "known", answerId: "constancia", span: "¿Podés bajar ahora y darnos la carta?" };
+  for (const turn of [1, 2]) {
+    const current = plan(store, turn, [ask]);
+    current.inputs[0].text += " Con la carta en mano, vamos a la Sala de cadenas.";
+    current.inputs.push({ seat: "bea", text: "Con la carta en mano, vamos a la Sala de cadenas." });
+    current.intents.push(...["ana", "bea"].map((actor): TurnPlanIntent => ({
+      id: `travel_${actor}`, kind: "travel", actor, span: "Con la carta en mano, vamos a la Sala de cadenas.",
+      routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }],
+    })));
+    const result = executeTurnPlan(current, store, ctx);
+    assert.deepEqual(result.results.filter(({ kind }) => kind === "travel").map(({ status }) => status),
+      turn === 1 ? ["rejected", "rejected"] : ["applied", "applied"]);
+    assert.equal(store.read().filter(({ type }) => type === "scene_traveled").length, turn - 1);
+  }
+  const events = store.read();
+  const handoff = events.find((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff);
+  const arrival = events.find(({ type }) => type === "scene_traveled");
+  assert.ok(handoff && arrival && handoff.seq < arrival.seq);
+});
+
+test("hosted travel consent survives a follow-up that obtains the promised handoff", async (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const departure = "Con la carta en mano, vamos a la Sala de cadenas.";
+  const first = "¿Puede bajar con la carta?";
+  const followup = "¿Podés bajar ahora y darnos la carta?";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => text === departure ? {
+      id: "travel", kind: "travel", actor: seat, span: text, routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }],
+    } : {
+      id: "ask", kind: "talk", actor: seat, span: text, npcId: "herbalist", dialogueKind: "known", answerId: "constancia",
+    }),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, departure, "departure");
+  table.submit(bea, first, "first");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.state().sceneId, "yard");
+  table.submit(bea, followup, "followup");
+  table.ready(ana, "ready");
+  await table.until(({ turn }) => turn >= 3);
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+  } finally {
+    canon.close();
+  }
+  await table.until(({ sceneId }) => sceneId === "inside");
+});
+
+async function hostedPropDeparture(t: TestContext, extra: string) {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+    releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria les entrega una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const condition = `Con la carta sellada en mano${extra}`;
+  const departure = `${condition}, vamos a la Sala de cadenas.`;
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
+      id: seat, actor: seat, span: text,
+      ...(text === departure ? { kind: "travel", routeId: "walk", departureCondition: [{ kind: "item_received", clueId: "latch" },
+        ...(extra ? [{ kind: "feature_changed" as const, featureId: "lantern", state: "lit" }] : [])] }
+        : { kind: "handoff", clueId: "latch", fromId: "herbalist", targetId: seat }),
+    })),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, departure, "departure");
+  table.ready(bea, "pass");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.state().sceneId, "yard");
+  table.submit(bea, "Ilse, pasame la carta sellada.", "handoff");
+  table.ready(ana, "ready");
+  await table.until(({ turn }) => turn >= 3);
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some(({ type }) => type === "clue_handed_off"));
+    assert.equal(canon.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "unlit");
+  } finally {
+    canon.close();
+  }
+  if (extra) {
+    await table.until(({ phase }) => phase === "waiting");
+    assert.equal(table.state().sceneId, "yard");
+  } else {
+    await table.until(({ sceneId }) => sceneId === "inside");
+  }
+}
+
+test("a prop transfer on the follow-up fulfills a hosted standing departure", (t) => hostedPropDeparture(t, ""));
+test("a prop transfer cannot fulfill a compound hosted standing departure", (t) =>
+  hostedPropDeparture(t, " y el farol encendido"));
+
+for (const dependency of [false, true]) {
+  test(dependency ? "a hosted retry cannot discard another traveler's rejected dependency" :
+    "standing travel waits for both travelers' separate conditions", async (t) => {
+    const campaign = kit();
+    campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+      releases: [{ topologyId: "dique", sceneId: "yard" }] };
+    if (dependency) {
+      const feature = campaign.kit.topologies[0].scenes[0].features.find(({ id }) => id === "lantern")!;
+      feature.states.push("ready");
+      feature.transitions = [
+        { id: "prime", from: "unlit", to: "ready", action: "Preparar el farol" },
+        { id: "light", from: "ready", to: "lit", action: "Encender el farol" },
+      ];
+    }
+    const letter = "Con la carta en mano, cruzamos.";
+    const lantern = dependency ? "Enciendo el farol. Con la carta en mano, cruzamos." : "Con el farol encendido, cruzamos.";
+    const table = hostedBeats(t, ({ inputs }) => ({
+      intents: inputs.flatMap(({ seat, text }): TurnPlanIntent[] => {
+        const of = { actor: seat, span: text };
+        if (text === letter) return [{ ...of, id: "letter-trip", kind: "travel", routeId: "walk", sharedDeparture: true,
+          departureCondition: [{ kind: "item_received", clueId: "latch" }] }];
+        if (text === lantern) return [
+          ...(dependency ? [{ ...of, span: "Enciendo el farol.", id: "light", kind: "interact" as const,
+            featureId: "lantern", transitionId: "light" }] : []),
+          { ...of, id: "lantern-trip", kind: "travel", routeId: "walk", sharedDeparture: true,
+            ...(dependency ? { span: letter, departureCondition: [{ kind: "item_received", clueId: "latch" }], dependsOn: ["light"] }
+              : { departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit" }] }) },
+        ];
+        if (text === "Pasame la carta.") return [{ ...of, id: "transfer", kind: "handoff", clueId: "latch", fromId: "herbalist", targetId: seat }];
+        if (text === "Cruzamos.") return [{ ...of, id: "retry", kind: "travel", routeId: "walk" }];
+        if (text === "Preparo el farol.") return [{ ...of, id: "prime", kind: "interact", featureId: "lantern", transitionId: "prime" }];
+        return [{ ...of, id: "light-now", kind: "interact", featureId: "lantern", transitionId: "light" }];
+      }).sort((a, b) => Number(a.kind === "travel") - Number(b.kind === "travel")),
+    }), 2, 30_000, undefined, campaign);
+    const ana = table.join("Ana");
+    const bea = table.join("Bea");
+    table.submit(ana, letter, "letter");
+    table.submit(bea, lantern, "lantern");
+    await table.until(({ turn }) => turn === 2);
+    table.submit(ana, "Pasame la carta.", "transfer");
+    if (dependency) table.submit(bea, "Cruzamos.", "retry");
+    else table.ready(bea, "pass");
+    await table.until(({ turn, phase }) => turn >= 3 && phase === "waiting");
+    assert.equal(table.state().sceneId, "yard");
+    const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+    try {
+      assert.ok(canon.read().some(({ type }) => type === "clue_handed_off"));
+      assert.equal(canon.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "unlit");
+    } finally {
+      canon.close();
+    }
+    if (dependency) {
+      table.ready(ana, "pass-prime");
+      table.submit(bea, "Preparo el farol.", "prime");
+      await table.until(({ turn, phase }) => turn >= 4 && phase === "waiting");
+      assert.equal(table.state().sceneId, "yard");
+    }
+    table.ready(ana, "pass-light");
+    table.submit(bea, "Enciendo el farol.", "light");
+    await table.until(({ sceneId }) => sceneId === "inside");
+  });
+}
+
+test("a rejected explicit travel dependency blocks a companion joining the declared crossing", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol.", featureId: "lantern", transitionId: "missing" },
+    { id: "wait", kind: "travel", actor: "ana", span: "Después de encenderlo, cruzamos juntos.",
+      routeId: "walk", sharedDeparture: true, dependsOn: ["light"] },
+    { id: "follow", kind: "travel", actor: "bea", span: "Cruzamos juntos.", routeId: "walk", sharedDeparture: true },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "light")?.status, "rejected");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "follow")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
+test("an independent crossing does not fulfill or inherit another traveler's personal condition", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "go", kind: "travel", actor: "ana", span: "Cruzo ahora.", routeId: "walk" },
+    { id: "wait", kind: "travel", actor: "bea", span: "Cruzo cuando esté encendido el farol.", routeId: "walk",
+      departureCondition: [{ kind: "feature_changed", featureId: "lantern", state: "lit" }] },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.status, "applied");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "wait")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("an applied scene question is committed departure evidence without a canonical event", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué se ve al otro lado?" },
+    { id: "go", kind: "travel", actor: "ana", span: "Después de saberlo, cruzo.", routeId: "walk",
+      dependsOn: ["ask"], departureCondition: [{ kind: "act_completed", intentId: "ask" }] },
+  ]);
+  const question = execution.results.find(({ intentId }) => intentId === "ask");
+  assert.equal(question?.status, "applied");
+  assert.deepEqual(question.eventSeqs, []);
+  assert.ok(question.questionSequence);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("an unknown scene question outcome cannot unlock departure to learn the fact", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "ask", kind: "scene_question", actor: "ana", span: "¿Quién nos espera al otro lado?",
+      questionOutcome: { status: "unknown", voice: "narrator", reason: "No se sabe quién los espera." } },
+    { id: "go", kind: "travel", actor: "ana", span: "Cruzo cuando sepa quién nos espera.", routeId: "walk",
+      dependsOn: ["ask"], departureCondition: [{ kind: "act_completed", intentId: "ask" }] },
+  ]);
+  const question = execution.results.find(({ intentId }) => intentId === "ask");
+  assert.equal(question?.status, "applied");
+  assert.deepEqual(question.eventSeqs, []);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
+test("an unknown scene question outcome still satisfies a sequencing dependency", (t) => {
+  const { store, ctx } = setup(t);
+  const { execution } = play(store, ctx, 1, [
+    { id: "ask", kind: "scene_question", actor: "ana", span: "¿Quién nos espera al otro lado?",
+      questionOutcome: { status: "unknown", voice: "narrator", reason: "No se sabe quién los espera." } },
+    { id: "go", kind: "travel", actor: "ana", span: "Pregunto y después cruzo.", routeId: "walk", dependsOn: ["ask"] },
+  ]);
+  const question = execution.results.find(({ intentId }) => intentId === "ask");
+  assert.equal(question?.status, "applied");
+  assert.deepEqual(question.eventSeqs, []);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "go")?.status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("a later eventless answer wakes the pending crossing only for its own question", (t) => {
+  const { store, ctx } = setup(t);
+  const ask: TurnPlanIntent = { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué se ve al otro lado?" };
+  const original = play(store, ctx, 1, [
+    { id: "light", kind: "interact", actor: "ana", span: "Enciendo el farol.", featureId: "lantern", transitionId: "missing" },
+    { ...ask, dependsOn: ["light"] },
+    { id: "go", kind: "travel", actor: "ana", span: "Después de saberlo, cruzo.", routeId: "walk", dependsOn: ["ask"] },
+  ]).execution;
+  assert.notEqual(original.results.find(({ intentId }) => intentId === "ask")?.status, "applied");
+  const unrelated = play(store, ctx, 2, [{ ...ask, span: "¿Cómo está el farol?" }]).execution;
+  const answer = play(store, ctx, 3, [ask]).execution;
+  const departures = (entries: PlanExecutionResult[], turn: number) => {
+    const state = store.project();
+    return completedConditionalDepartures(state, store.read(), ctx.sessionId, entries, { seq: state.seq, turn });
+  };
+  assert.deepEqual(departures([original, unrelated], 2), []);
+  assert.deepEqual(departures([original, unrelated, answer], 3).map(({ routeId }) => routeId), ["walk"]);
+  assert.deepEqual(departures([original, unrelated, answer], 4), []);
+});
+
+test("a pending shared crossing does not wait for its own follower links after a handoff", async (t) => {
+  const campaign = kit();
+  campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
+    releases: [{ topologyId: "dique", sceneId: "yard" }] };
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => {
+      const base = { actor: seat, span: text };
+      if (text === "Pasame la carta.") return { ...base, id: "transfer", kind: "handoff", clueId: "latch",
+        fromId: "herbalist", targetId: seat };
+      if (text === "Con la carta, cruzamos juntos.") return { ...base, id: "lead", kind: "travel", routeId: "walk",
+        sharedDeparture: true, departureCondition: [{ kind: "item_received", clueId: "latch" }] };
+      return { ...base, id: "follow", kind: "travel", routeId: "walk", sharedDeparture: true, dependsOn: ["lead"] };
+    }),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, "Con la carta, cruzamos juntos.", "lead");
+  table.submit(bea, "Te sigo.", "follow");
+  await table.until(({ turn }) => turn === 2);
+  assert.equal(table.state().sceneId, "yard");
+  table.submit(ana, "Pasame la carta.", "transfer");
+  table.ready(bea, "pass");
+  await table.until(({ turn, phase }) => turn >= 3 && phase === "waiting");
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some(({ type }) => type === "clue_handed_off"));
+    await table.until(({ sceneId }) => sceneId === "inside");
+    assert.equal(canon.read().filter(({ type }) => type === "scene_traveled").length, 1);
+  } finally {
+    canon.close();
+  }
+});
+
+test("a named prerequisite replaces the same traveler's earlier unnamed act", (t) => {
+  const { store, ctx } = setup(t);
+  const original = play(store, ctx, 1, [
+    { id: "wait", kind: "travel", actor: "ana", span: "Cruzo después de hacer una cosa.", routeId: "walk",
+      departureCondition: [{ kind: "act_completed" }] },
+  ]).execution;
+  const pendingDepartures = [{ plan: original.plan, results: original.results }];
+  const retry = executeTurnPlan(plan(store, 2, [
+    { id: "retry", kind: "travel", actor: "ana", span: "Cruzo ahora.", routeId: "walk" },
+  ]), store, ctx, { manualRolls: false, pendingDepartures });
+  assert.equal(retry.results[0].rejection?.code, "dependency_not_met");
+  const clarified = executeTurnPlan(plan(store, 3, [
+    { id: "bye", kind: "talk", actor: "ana", span: "Hasta luego, Ilse.", npcId: "herbalist", dialogueKind: "farewell" },
+    { id: "go", kind: "travel", actor: "ana", span: "Me refería a despedirme y después cruzar.", routeId: "walk",
+      departureCondition: [{ kind: "act_completed", intentId: "bye" }], dependsOn: ["bye"] },
+  ]), store, ctx, { manualRolls: false, pendingDepartures });
+  assert.equal(clarified.results.find(({ intentId }) => intentId === "bye")?.status, "applied");
+  assert.equal(clarified.results.find(({ intentId }) => intentId === "go")?.status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("clarifying one of two unnamed departure acts leaves the other required", (t) => {
+  const { store, ctx } = setup(t);
+  const original = play(store, ctx, 1, [
+    { id: "wait", kind: "travel", actor: "ana", span: "Cruzo después de hacer esas dos cosas.", routeId: "walk",
+      departureCondition: [{ kind: "act_completed" }, { kind: "act_completed" }] },
+  ]).execution;
+  const pendingDepartures = [{ plan: original.plan, results: original.results }];
+  const goodbye: TurnPlanIntent = { id: "bye", kind: "talk", actor: "ana", span: "Hasta luego, Ilse.",
+    npcId: "herbalist", dialogueKind: "farewell" };
+  const go: TurnPlanIntent = { id: "go", kind: "travel", actor: "ana", span: "Primero me despido y después cruzo.",
+    routeId: "walk", departureCondition: [{ kind: "act_completed", intentId: "bye" }] };
+  const partial = executeTurnPlan(plan(store, 2, [goodbye, go]), store, ctx, { manualRolls: false, pendingDepartures });
+  assert.equal(partial.results.find(({ intentId }) => intentId === "bye")?.status, "applied");
+  assert.equal(partial.results.find(({ intentId }) => intentId === "go")?.rejection?.code, "dependency_not_met");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
+test("a delivered handoff does not start a departure round while a stay veto remains", async (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const stay = "Me quedo acá.";
+  const departure = "Con la carta en mano, vamos a la Sala de cadenas.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    declarations: inputs.filter(({ text }) => text === stay).map(({ seat, text }) => ({ actor: seat, kind: "stay", span: text })),
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
+      id: seat, actor: seat, span: text,
+      ...(text === stay ? { kind: "stay" }
+        : text === departure ? { kind: "travel", routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }] }
+        : { kind: "talk", npcId: "herbalist", dialogueKind: "known", answerId: "constancia" }),
+    })),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, "¿Puede bajar con la carta?", "promise");
+  table.submit(bea, stay, "stay");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, departure, "departure");
+  table.ready(bea, "pass-departure");
+  await table.until(({ turn }) => turn === 3);
+  table.submit(ana, "¿Podés bajar ahora y darnos la carta?", "handoff");
+  table.ready(bea, "pass-handoff");
+  await table.until(({ turn }) => turn >= 4 && table.state().phase === "waiting");
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+  } finally {
+    canon.close();
+  }
+  assert.equal(table.state().sceneId, "yard");
+  assert.equal(table.state().turn, 4);
+});
+
+test("a hosted letter handoff cannot carry travel past a failed stakes prerequisite", async (t) => {
+  const campaign = checkKit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const check = "Fuerzo el farol.";
+  const departure = "Con la carta en mano y el farol encendido, vamos a la Sala de cadenas.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => ({
+      id: seat, actor: seat, span: text,
+      ...(text === check ? { kind: "check", checkId: "forzar" }
+        : text === departure ? { kind: "travel", routeId: "walk", departureCondition: [
+          { kind: "item_received", npcId: "herbalist", answerId: "constancia" },
+          { kind: "feature_changed", featureId: "lantern", state: "lit", intentId: "hero_3" },
+        ], dependsOn: ["hero_3"] }
+        : { kind: "talk", npcId: "herbalist", dialogueKind: "known", answerId: "constancia" }),
+    })).sort((a, b) => Number(a.kind === "travel") - Number(b.kind === "travel")),
+  }), 3, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  const cai = table.join("Caio");
+  table.submit(ana, departure, "departure");
+  table.submit(bea, "¿Puede bajar con la carta?", "promise");
+  table.submit(cai, check, "check");
+  await table.until(({ turn }) => turn === 2);
+  table.ready(ana, "pass-ana");
+  table.submit(bea, "¿Podés bajar ahora y darnos la carta?", "handoff");
+  table.ready(cai, "pass-cai");
+  await table.until(({ turn, phase }) => turn >= 3 && phase === "waiting");
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    assert.ok(canon.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+    assert.equal(canon.project().sceneWorld?.scenes.get("yard")?.features.get("lantern")?.state, "unlit");
+  } finally {
+    canon.close();
+  }
+  assert.equal(table.state().sceneId, "yard");
+});
+
+test("an activated fallback can depart with a letter delivered in an earlier beat", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const ask: TurnPlanIntent = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist", dialogueKind: "known",
+    answerId: "constancia", span: "¿Podés bajar ahora y darnos la carta?" };
+  play(store, ctx, 1, [ask]);
+  play(store, ctx, 2, [ask]);
+  assert.ok(store.read().some((event) => event.type === "npc_utterance" && event.payload.narrativeHandoff));
+  const { execution } = play(store, ctx, 3, [
+    { id: "primary", actor: "ana", kind: "travel", routeId: "finish", span: "Voy directo a la salida." },
+    { id: "backup", actor: "ana", kind: "travel", routeId: "walk", span: "Si no, con la carta en mano voy a la Sala de cadenas.",
+      departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }], fallbackFor: { intentId: "primary", onRejection: ["route_unavailable"] } },
+  ]);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "primary")?.rejection?.code, "route_unavailable");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "backup")?.status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+});
+
+test("a handoff travel question without an opening question mark is not a declaration", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const { store, ctx } = setup(t, campaign);
+  const ask: TurnPlanIntent = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist", dialogueKind: "known",
+    answerId: "constancia", span: "¿Podés bajar ahora y darnos la carta?" };
+  play(store, ctx, 1, [ask]);
+  play(store, ctx, 2, [ask]);
+  assert.ok(store.read().some((e) => e.type === "npc_utterance" && e.payload.narrativeHandoff));
+  const question = plan(store, 3, []);
+  question.inputs = [{ seat: "ana", text: "Con la carta en mano, vamos a la Sala de cadenas?" }];
+  executeTurnPlan(question, store, ctx);
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "yard");
+});
+
+test("a legal terminal crossing without proof does not award coins", (t) => {
+  const campaign = kit();
+  const topology = campaign.kit.topologies[0];
+  topology.scenes.find(({ id }) => id === "inside")!.terminal = true;
+  topology.scenes = topology.scenes.filter(({ id }) => id !== "end");
+  topology.routes = topology.routes.filter(({ id }) => id !== "finish");
+  campaign.kit.objectives[0].routeIds.push("walk");
+  const { store, ctx } = setup(t, campaign);
+  const { execution } = play(store, ctx, 1, [
+    { id: "go", actor: "ana", kind: "travel", routeId: "walk", span: "Vamos a la Sala de cadenas." },
+  ]);
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, "inside");
+  const config = { fromSceneId: "yard", sceneId: "inside", npcId: "guard", recipientTitle: "el centinela", presenterId: "ana", amount: 25 };
+  assert.deepEqual(terminalRewardCommands(config, store.project(), ctx.sessionId, store.read(), execution.plan.sequence), []);
+});
+
+test("a terminal reward consumes the narrative proof once and credits the presenter the remainder", (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  const topology = campaign.kit.topologies[0];
+  topology.scenes.find(({ id }) => id === "inside")!.terminal = true;
+  topology.scenes = topology.scenes.filter(({ id }) => id !== "end");
+  topology.routes = topology.routes.filter(({ id }) => id !== "finish");
+  topology.routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  campaign.kit.objectives[0].routeIds.push("walk");
+  const { store, ctx } = setup(t, campaign);
+  const ask: TurnPlanIntent = { id: "ask", actor: "ana", kind: "talk", npcId: "herbalist", dialogueKind: "known",
+    answerId: "constancia", span: "¿Podés bajar ahora y darnos la carta?" };
+  play(store, ctx, 1, [ask]);
+  play(store, ctx, 2, [ask]);
+  const { execution } = play(store, ctx, 3, [
+    { id: "go", actor: "ana", kind: "travel", routeId: "walk", span: "Vamos a la Sala de cadenas." },
+  ]);
+  const config = { fromSceneId: "yard", sceneId: "inside", npcId: "guard", recipientTitle: "el centinela", presenterId: "bea", amount: 25 };
+  const reward = () => terminalRewardCommands(config, store.project(), ctx.sessionId, store.read(), execution.plan.sequence);
+  const commands = reward();
+  assert.equal(commands.length, 4);
+  execution.committedSeqs.push(...commands.map((command) => store.record(command, ctx).seq));
+  assert.deepEqual(reward(), []);
+  assert.deepEqual([...store.project().party].map(([id, player]) => [id, player.inventory.get("coins")]),
+    [["ana", 8], ["bea", 9], ["cai", 8]]);
+  const outcome = buildSceneOutcome({ events: store.read(), state: store.project(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const rendered = renderSceneOutcome(outcome);
+  assert.match(rendered, /Bea le entrega la nota firmada al centinela.*25 po: 8 po para cada integrante y 1 po más para Bea/u);
+  assert.equal(rendered.match(/25 po/gu)?.length, 1);
 });
 
 for (const { openRoute, obstacle } of [
@@ -3873,6 +5549,41 @@ test("a party wipe closes the outcome even though the scene has open exits", (t)
   assert.notDeepEqual(checkNarration(outcome, { ...goodDraft(outcome), invitation: "¿A dónde van ahora?" }), []);
 });
 
+test("victory keeps XP out of the story and returns the decision to the party", (t) => {
+  const { store, ctx } = setup(t);
+  const actionPlan = plan(store, 1, []);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] }, ctx);
+  const xp = store.record({ type: "grant_xp", playerId: "ana", amount: 25 }, ctx);
+  const victory = store.record({ type: "end_combat", reason: "party_won" }, ctx);
+  const director = store.record({ type: "complete_exploration_turn", sceneId: replay(store.read(), d20Ruleset).sessions.get(ctx.sessionId)!.sceneId!,
+    turn: 1, seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [] }, ctx);
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId,
+    execution: { plan: actionPlan, results: [], committedSeqs: [xp.seq, victory.seq], combatSeqs: [xp.seq, victory.seq], directorSeqs: [director.seq] },
+    delivered: [] });
+  assert.equal(outcome.invitation?.addressedTo, undefined);
+  assert.equal(outcome.invitation?.destination, undefined);
+  assert.doesNotMatch(renderSceneOutcome(outcome), /\bXP\b|el combate termina/iu);
+  assert.match(renderSceneOutcome(outcome), /¿Qué hacen ahora\?/u);
+  const draft = goodDraft(outcome);
+  draft.invitation = "Ana, ¿seguís hacia el camino?";
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+  draft.invitation = "¿Qué hacen ahora?";
+  draft.segments[0] = { kind: "narration", text: "Desde donde estás no se distingue si sigue en pie." };
+  assert.notDeepEqual(checkNarration(outcome, draft), []);
+});
+
+test("the first exploration turn after victory closes to the party", (t) => {
+  const { store, ctx } = setup(t);
+  store.record({ type: "start_combat", order: [{ id: "ana", initiative: 12 }, { id: "guard", initiative: 10 }] }, ctx);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  store.record({ type: "end_combat", reason: "party_won" }, ctx);
+  const { outcome } = play(store, ctx, 2, []);
+  assert.equal(outcome.afterVictory, true);
+  assert.equal(outcome.invitation?.question, "¿Qué hacen ahora?");
+});
+
 test("reading the South Marker says what its trail marks show, and the table can ask again", (t) => {
   const { store, ctx } = setup(t, loadDemoKitCampaign());
   const question = (turn: number, seq: number) => {
@@ -3881,7 +5592,7 @@ test("reading the South Marker says what its trail marks show, and the table can
         findingRef: `${seq}:hito_del_sur:despejar_hito` },
     ]).outcome);
   };
-  assert.match(question(1, store.read().at(-1)!.seq + 1), /no hay indicios/iu);
+  assert.match(question(1, store.read().at(-1)!.seq + 1), /no alcanza para saberlo/iu);
   const { execution, outcome } = play(store, ctx, 2, [
     { id: "read", kind: "interact", actor: "ana", span: "Aparto la corteza del hito para leer las marcas",
       featureId: "hito_del_sur", transitionId: "despejar_hito" },
@@ -3913,7 +5624,7 @@ test("an earned finding stays public even when its text overlaps private NPC mot
 
   const good = goodDraft(outcome);
   const bad = structuredClone(good);
-  const otherBeat = bad.beats.find(({ text }) => !text.includes(finding));
+  const otherBeat = bad.segments.find(({ text }) => text && !text.includes(finding));
   assert.ok(otherBeat);
   otherBeat.text += ` ${npc.fear}.`;
   const narrator = narratorReturning(bad, good);
@@ -3996,7 +5707,7 @@ for (const face of [2, 16]) {
       assert.match(JSON.stringify(context()?.knownFindings), finding);
     } else {
       assert.doesNotMatch(renderSceneOutcome(outcome), finding);
-      assert.match(renderSceneOutcome(answer.outcome), /no hay indicios/iu);
+      assert.match(renderSceneOutcome(answer.outcome), /no alcanza para saberlo/iu);
       assert.deepEqual(context()?.knownFindings, []);
     }
   });
@@ -4302,14 +6013,14 @@ test("scene_question disambiguates head nouns and gives only visible maneuvers, 
   ]);
   const trailText = renderSceneOutcome(trailQuestion.outcome);
   assert.doesNotMatch(trailText, /Reja de la Bóveda/u);
-  assert.match(trailText, /no hay indicios/u);
+  assert.match(trailText, /no alcanza para saberlo/u);
 
   const ironDoorQuestion = play(vault.store, vault.ctx, 3, [
     { id: "q_door", kind: "scene_question", actor: "ana", span: "¿Ya está abierta la puerta de hierro del umbral?" },
   ]);
   const ironDoorText = renderSceneOutcome(ironDoorQuestion.outcome);
   assert.doesNotMatch(ironDoorText, /Baldosa del Umbral/u);
-  assert.match(ironDoorText, /no hay indicios/u);
+  assert.match(ironDoorText, /no alcanza para saberlo/u);
 
   const backRoute = dryVault.routes.find(({ from, to }) => from === "boveda_de_raices" && to === "crossroads")!.id;
   const leaveWithGateQ = play(vault.store, vault.ctx, 4, [
@@ -4392,7 +6103,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   ]) {
     const valid = {
       ...base,
-      beats: base.beats.map((b, i) => i === arrivalIndex ? { ...b, text: goodText } : b),
+      segments: base.segments.map((b, i) => i === arrivalIndex ? { ...b, text: goodText } : b),
     };
     assert.deepEqual(checkNarration(back.outcome, valid), [], goodText);
   }
@@ -4400,7 +6111,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   // Rewriting the arrival as "Mara e Ivo llegan" must fail.
   const movedBoth = {
     ...base,
-    beats: base.beats.map((b, i) => i === arrivalIndex
+    segments: base.segments.map((b, i) => i === arrivalIndex
       ? { ...b, text: "Mara e Ivo llegan a Cámara del Portal." }
       : b),
   };
@@ -4417,7 +6128,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   ]) {
     const bad = {
       ...base,
-      beats: base.beats.map((b, i) => i === arrivalIndex ? { ...b, text: badText } : b),
+      segments: base.segments.map((b, i) => i === arrivalIndex ? { ...b, text: badText } : b),
     };
     assert.notEqual(checkNarration(back.outcome, bad).length, 0, badText);
   }
@@ -4431,7 +6142,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   ]) {
     const badReaction = {
       ...base,
-      beats: base.beats.map((b, i) => i === reactionIndex ? { ...b, text: badReactionText } : b),
+      segments: base.segments.map((b, i) => i === reactionIndex ? { ...b, text: badReactionText } : b),
     };
     assert.notEqual(checkNarration(back.outcome, badReaction).length, 0, badReactionText);
   }

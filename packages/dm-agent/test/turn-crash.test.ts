@@ -79,13 +79,13 @@ function model(failures: Failures): DmModel {
         return { text: "", calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
       }
       if (failures.narrator > 0 && failures.narrator--) throw new Error("narrator offline");
-      const outcome = payload as SceneOutcome;
+      const outcome = payload as Omit<SceneOutcome, "beats"> & { beats: (SceneOutcome["beats"][number] | { replyId: string })[] };
       const motif = outcome.motifs[0];
       return { text: JSON.stringify({
         ambience: motif ? { motifId: motif.id, text: `${motif.text}, lenta.` } : null,
-        beats: outcome.beats.map(({ ref, quote, npc, fact, confirmedResult, requiredText, featureResult, unansweredBy, occupiedActors }) => ({
-          ref, text: quote ? `${npc!.name} baja la voz: «${quote}»` : confirmedResult ?? requiredText
-            ?? (featureResult || unansweredBy || occupiedActors ? fact : "La escena responde."),
+        segments: outcome.beats.map((beat) => "replyId" in beat ? { kind: "reply", replyId: beat.replyId, lead: "Alguien toma la palabra" } : ({
+          kind: "narration", text: beat.confirmedResult ?? beat.requiredText
+            ?? (beat.featureResult || beat.unansweredBy || beat.occupiedActors ? beat.fact : "La escena responde."),
         })),
         callback: null, invitation: null,
       }) };

@@ -2,6 +2,8 @@
 
 Build the server and Mesa with `pnpm build` and `pnpm --filter @astarion/table build`, then set `ASTARION_MESA_DIR` to the absolute path to `apps/table/dist`. Supply the provider key and `ASTARION_GAME_PASSWORD` in the environment. Keep game data, logs and checkpoints in a private directory outside the checkout.
 
+To retain rejected narration for calibration, set `ASTARION_PRIVATE_TERRA_TRACE` to an absolute JSONL path in that private directory. The host writes rejected drafts there, not to canon or the public audit. Drafts may contain information withheld from players; do not share them with the table.
+
 ```sh
 pnpm dm host --runtime 2 --seats 4 --dados auto --cap-usd 100 \
   --log "$RUN/audit.jsonl" --data-dir "$RUN/games" \

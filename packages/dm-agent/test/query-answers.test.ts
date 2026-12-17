@@ -13,6 +13,19 @@ test("a named skill's mana cost is not a request for another sheet", () => {
   assert.match(answerQuery(sheet, "¿Cuánto maná cuesta Curar?"), /Curar: 1 PM/);
 });
 
+test("private difficulty questions include the standard check thresholds", () => {
+  assert.match(answerQuery(sheet, "¿Cuál es la CD de una prueba de dificultad media?"), /media 12/);
+});
+
+test("a qualified roll noun still asks about procedure", () => {
+  assert.match(answerQuery(sheet, "¿Cómo funciona una tirada de ataque?"), /tirás un d20/);
+});
+
+test("how-to questions about a check get rules, not permission to act in the scene", () => {
+  assert.match(answerQuery(sheet, "¿Cómo se resuelve una prueba?"), /tirás un d20/);
+  assert.equal(answerQuery(sheet, "¿Cómo puedo tirar una prueba para ver mejor?"), "");
+});
+
 test("an ally's life question does not return the asker's life total", () => {
   const answer = answerQuery(sheet, "¿Cuánta vida tiene mi aliado?");
   assert.match(answer, /No puedo dar los puntos de vida/);
@@ -145,4 +158,8 @@ test("a question with no rules answer gets no canned help menu", () => {
   for (const question of ["¿Alguien tiene una soga?", "¿Qué hay en el desagüe?", "¿El guardia parece nervioso?"]) {
     assert.equal(answerQuery(sheet, question), "", question);
   }
+});
+
+test("permission to roll for a scene action is not a rules reference request", () => {
+  assert.doesNotMatch(answerQuery(sheet, "¿Puedo tirar algo para ver mejor? Tengo Percibir"), /tirás un d20/u);
 });

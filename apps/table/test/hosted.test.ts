@@ -158,6 +158,14 @@ describe("Hosted Mesa", () => {
     };
   }
 
+  it("shows a waiting seat its place in initiative", () => {
+    const order = [turnOrder.current, { id: "hero_3", name: "Nara" }, { id: seat.playerId, name: seat.name }];
+    const table = hostedEvents({ ...hostedState(), turnOrder: { ...turnOrder, order } },
+      { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+    const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
+    expect(bar).toContain(`Iniciativa: Luz → Nara → ${seat.name}`);
+  });
+
   it.each(["waiting", "resolving"] as const)("keeps a ready seat open to messages while %s in free flow", (phase) => {
     const state: HostedState = {
       ...hostedState(), phase, freeFlow: true, canAct: true, turnOrder: null,
@@ -169,6 +177,39 @@ describe("Hosted Mesa", () => {
     const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
     expect(bar).toContain("Recibiendo mensajes");
     expect(bar).not.toContain("Confirmaste");
+  });
+
+  it("shows an explicit host pause instead of advertising that the table is collecting actions", () => {
+    const table = hostedEvents({ ...hostedState(), paused: true, canAct: false, freeFlow: false },
+      { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+    const bar = renderToStaticMarkup(createElement(HostedTurnBar, { state: table.hosted!, playerId: seat.playerId, seconds: null }));
+    expect(bar).toContain("Mesa en pausa");
+    expect(bar).not.toContain("Recibiendo acciones");
+  });
+
+  it("hides the old retry notice and control while the table is paused", () => {
+    const source = new HostedSource(new HostedApi(game, password), seat);
+    const table = vi.spyOn(tableHooks, "useTable");
+    vi.stubGlobal("window", { innerHeight: 768 });
+    try {
+      const base = hostedState();
+      const state = hostedEvents({ ...base, phase: "retryable", paused: true, canAct: false,
+        narration: [...base.narration, { cursor: 2, seq: 10, kind: "table", turn: base.turn,
+          text: "No se pudo completar el turno. Podés reintentar desde el último estado registrado, sin repetir acciones." }],
+      }, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);
+      table.mockReturnValue({ state, connection: { status: "live" }, send: vi.fn(), isMine: () => false });
+      const html = renderToStaticMarkup(createElement(Table, {
+        seat: { id: seat.playerId, name: seat.name, job: "mago" }, source, recorded: false, onLeave: vi.fn(), onRestart: vi.fn(),
+      }));
+      expect(html).toContain("Mesa en pausa");
+      expect(html).not.toContain("Podés reintentar");
+      expect(html).not.toContain("Retomar turno");
+      expect(html).toContain("Consulta privada");
+      expect(html).not.toContain("Pasar turno");
+    } finally {
+      table.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each(["waiting", "resolving"] as const)("opens the off-turn composer but not Pass while %s", (phase) => {
@@ -221,6 +262,18 @@ describe("Hosted Mesa", () => {
     }
   });
 
+  it("does not append the current scene after historical narration on reload", () => {
+    const state = hostedState();
+    const snapshot = { cursor: 0, rollCursor: 0, actionCursor: 0 };
+    const table = hostedEvents(state, snapshot, seat.playerId).reduce(applyTableEvent, emptyTable);
+    expect(table.scene?.name).toBe("Puerta");
+    expect(table.feed.filter(({ kind }) => kind === "scene")).toEqual([]);
+    const arriving = { ...state, panels: { ...state.panels, scene: { ...state.panels.scene!, name: "Patio" } } };
+    const delta = { cursor: state.cursor, rollCursor: state.rollCursor, actionCursor: state.actionCursor };
+    const moved = hostedEvents(arriving, delta, seat.playerId).reduce(applyTableEvent, table);
+    expect(moved.feed.filter(({ kind }) => kind === "scene")).toMatchObject([{ name: "Patio" }]);
+  });
+
   it("keeps a runtime-1 status answer as narration before the compact roll note", () => {
     const state = hostedState();
     const answer = "Tenés 12 de 12 puntos de vida.";
@@ -256,7 +309,8 @@ describe("Hosted Mesa", () => {
       expect(renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: 24 })))
         .toContain("Combate · Luz · Acción bloqueada");
       expect(state.sheets[seat.playerId]).toMatchObject({ name: "Ana", inspiration: 1 });
-      expect(state.feed.map(({ kind }) => kind)).toEqual(["narration", "table_note", "action", "scene"]);
+      expect(state.scene?.name).toBe("Puerta");
+      expect(state.feed.map(({ kind }) => kind)).toEqual(["narration", "table_note", "action"]);
       await vi.advanceTimersByTimeAsync(1_250);
       expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
         path + "?after=0&afterRoll=0&afterAction=0", path + "?after=1&afterRoll=10&afterAction=1",
@@ -265,7 +319,8 @@ describe("Hosted Mesa", () => {
       const unlocked = renderToStaticMarkup(createElement(HostedTurnBar, { state: state.hosted!, playerId: seat.playerId, seconds: null }));
       expect(unlocked).toContain("Combate · Tu turno");
       expect(unlocked).not.toContain("Acción bloqueada");
-      expect(state.feed).toHaveLength(4);
+      expect(state.scene?.name).toBe("Puerta");
+      expect(state.feed).toHaveLength(3);
     } finally {
       source.disconnect();
     }

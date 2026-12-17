@@ -10,6 +10,19 @@ export type CombatRecorder = (command: Command, key: string) => CanonEvent;
 
 export const DEFEATED = DEFEATED_DISPOSITION;
 
+export function combatRecovery(state: Projection, participants: readonly string[], sources: ReadonlySet<string>,
+  ended: boolean): Extract<Command, { type: "set_sheet" }>[] {
+  const heroes = projectCharacterSheets(state);
+  return participants.flatMap((playerId) => {
+    const sheet = heroes.get(playerId);
+    if (!sheet) return [];
+    const conditions = sheet.conditions.filter(({ kind, sourceId }) =>
+      !(ended && kind === "derribado") && (sourceId === null || !sources.has(sourceId)));
+    return conditions.length === sheet.conditions.length ? []
+      : [{ type: "set_sheet", playerId, sheet: { ...sheet, conditions } }];
+  });
+}
+
 const REACH: Record<ZoneId, number> = { cuerpo_a_cuerpo: 0, cerca: 1, lejos: 2 };
 const cause = { sourceId: "combat" };
 
@@ -83,17 +96,25 @@ export function advanceCombat(
     const active = combat.order.filter(({ active }) => active).map(({ id }) => id);
     const foes = combat.order.filter(({ id }) => local.monsters.has(id));
     const party = active.filter((id) => heroes.has(id));
-    if (!foes.some(({ id, active }) => active && local.monsters.get(id)!.hp > 0)) {
+    const participants = combat.order.map(({ id }) => id);
+    const noFoes = !foes.some(({ id, active }) => active && local.monsters.get(id)!.hp > 0);
+    const noParty = party.every((id) => heroes.get(id)!.hp <= 0);
+    const ended = noFoes || noParty;
+    const sources = new Set(ended ? participants : participants.filter((id) =>
+      (local.monsters.get(id)?.hp ?? Infinity) <= 0 || heroes.get(id)?.deathSaves.dead));
+    for (const command of combatRecovery(state, participants, sources, ended)) {
+      apply(command, `recover-${state.seq}-${command.playerId}`);
+    }
+    if (noFoes) {
       if (combat.order.some(({ truce }) => truce)) apply({ type: "end_combat", reason: "truce" }, "truce-end");
       else if (foes.every(({ id }) => local.monsters.get(id)!.hp <= 0)) finish(state, sessionId, foes.map(({ id }) => id), party, apply);
       else apply({ type: "end_combat", reason: "ended" }, "no-foes-end");
       return events;
     }
-    if (party.every((id) => heroes.get(id)!.hp <= 0)) {
+    if (noParty) {
       const escaped = state.sessions.get(sessionId)?.escapePositions;
-      const participants = combat.order.map(({ id }) => id).filter((id) => heroes.has(id));
-      const survivors = participants.filter((id) => escaped?.has(id) && heroes.get(id)!.hp > 0 && !heroes.get(id)!.caido);
-      const fallen = participants.filter((id) => !escaped?.has(id) && heroes.get(id)!.hp <= 0);
+      const survivors = participants.filter((id) => escaped?.has(id) && (heroes.get(id)?.hp ?? 0) > 0 && !heroes.get(id)?.caido);
+      const fallen = participants.filter((id) => !escaped?.has(id) && (heroes.get(id)?.hp ?? Infinity) <= 0);
       apply(survivors.length
         ? { type: "end_combat", reason: "partial_retreat", survivors, fallen }
         : { type: "end_combat", reason: "party_defeated" }, "loss-end");

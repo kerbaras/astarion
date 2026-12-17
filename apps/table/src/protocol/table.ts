@@ -91,8 +91,9 @@ export type HostedTurn = {
   canAside?: boolean;
   pauseReason?: string;
   freeFlow?: boolean;
+  paused?: boolean;
   ready: boolean;
-  combat: { actorId: string | null; actorName: string | null } | null;
+  combat: { actorId: string | null; actorName: string | null; initiative?: string } | null;
   manualRolls: boolean;
   roll: HostedRoll | null;
 };
@@ -104,7 +105,7 @@ export type Receipt =
 
 export type TableEvent =
   | { kind: "seats"; seats: Seat[] }
-  | { kind: "scene"; name: string; frame?: string; clues?: string[]; options?: string[] }
+  | { kind: "scene"; name: string; frame?: string; clues?: string[]; options?: string[]; snapshot?: true }
   | { kind: "turn"; turn: number; phase: "collecting" | "resolving" | "combat"; deadline?: number | null; hosted?: HostedTurn }
   | { kind: "table_note"; id: string; text: string; turn?: number }
   | { kind: "narration"; id: string; turn: number; text: string }

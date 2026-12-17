@@ -6,7 +6,7 @@ export type FeedEntry = Extract<TableEvent, { kind: "narration" | "action" | "ro
 
 export type TableState = {
   seats: Seat[];
-  scene: Omit<Extract<TableEvent, { kind: "scene" }>, "kind"> | null;
+  scene: Omit<Extract<TableEvent, { kind: "scene" }>, "kind" | "snapshot"> | null;
   turn: number;
   phase: Extract<TableEvent, { kind: "turn" }>["phase"];
   deadline: number | null;
@@ -36,8 +36,8 @@ export function applyTableEvent(state: TableState, event: TableEvent): TableStat
     case "seats":
       return { ...state, seats: event.seats };
     case "scene": {
-      const { kind: _, ...scene } = event;
-      if (state.scene?.name === event.name) return { ...state, scene };
+      const { kind: _, snapshot, ...scene } = event;
+      if (snapshot || state.scene?.name === event.name) return { ...state, scene };
       const entry: SceneEntry = { kind: "scene", id: `scene-${state.feed.length}`, name: event.name, turn: state.turn };
       return { ...appendFeed(state, entry), scene };
     }

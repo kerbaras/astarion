@@ -1,13 +1,13 @@
 import { tokenCost, tokenRates } from "./pricing.js";
 import type { RequestInterceptor } from "./providers.js";
 
-type ModelRole = "brain" | "narrator" | "player" | "judge";
+type ModelRole = "brain" | "narrator" | "player" | "judge" | "prose-gate";
 type Usage = { input: number; cached: number; output: number };
 type Call = { role: ModelRole; model: string; reservedUsd: number; estimatedUsd?: number; usage?: Usage };
 export type SpendLedger = {
   exhausted(): boolean;
-  reserve(usd: number): boolean;
-  settle(deltaUsd: number): void;
+  reserve(usd: number, role: ModelRole, inFlight: boolean): boolean;
+  settle(deltaUsd: number, role: ModelRole): void;
 };
 export type StopKind = "spend_cap" | "stall" | "exception" | "dead_end";
 
@@ -33,6 +33,7 @@ function readUsage(value: unknown): Usage | undefined {
 export class EvalBudget {
   readonly #calls: Call[] = [];
   #committed = 0;
+  #inFlight = 0;
   #stop?: EvalStop;
   signal?: AbortSignal;
 
@@ -64,13 +65,16 @@ export class EvalBudget {
       // Reserve uncached UTF-8 bytes plus framing headroom, and all allowed output (including reasoning).
       const maxInput = Buffer.byteLength(body) + 8192;
       const reservedUsd = tokenCost(rates, maxInput, maxOutput).total;
-      if (this.ledger ? !this.ledger.reserve(reservedUsd) : this.#committed + reservedUsd >= this.capUsd) {
-        this.#halt("spend_cap", `Stopped before ${role} (${model}); next reservation $ ${reservedUsd.toFixed(6)} would reach the cap`);
+      if (this.ledger ? !this.ledger.reserve(reservedUsd, role, this.#inFlight > 0) : this.#committed + reservedUsd >= this.capUsd) {
+        const message = `Stopped before ${role} (${model}); next reservation $ ${reservedUsd.toFixed(6)} would reach the cap`;
+        if (this.ledger) throw new EvalStop("spend_cap", message);
+        this.#halt("spend_cap", message);
       }
       const call: Call = { role, model, reservedUsd };
       this.#calls.push(call);
       this.#committed += reservedUsd;
       let response;
+      this.#inFlight++;
       try {
         response = await send(this.signal);
       } catch (error) {
@@ -81,6 +85,8 @@ export class EvalBudget {
           this.#halt("stall", `${role} (${model}) timed out`);
         }
         this.#halt("exception", `${role} (${model}) request failed${status ? ` (HTTP ${status})` : ""}`);
+      } finally {
+        this.#inFlight--;
       }
       const usage = readUsage(response);
       if (!usage) {
@@ -90,7 +96,7 @@ export class EvalBudget {
       }
       call.usage = usage;
       call.estimatedUsd = tokenCost(rates, usage.input, usage.output, usage.cached).total;
-      this.ledger?.settle(call.estimatedUsd - reservedUsd);
+      this.ledger?.settle(call.estimatedUsd - reservedUsd, role);
       this.#committed += call.estimatedUsd - reservedUsd;
       if (usage.input > maxInput || usage.output > maxOutput) {
         this.#halt("exception", `${role} (${model}) usage exceeded the request estimate bound`);

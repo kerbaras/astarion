@@ -1,4 +1,6 @@
 import { randomInt } from "node:crypto";
+import { appendFileSync, closeSync, constants, fstatSync, openSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { replay } from "@astarion/engine";
@@ -11,11 +13,12 @@ import { loadExternalKit } from "./kit.js";
 import { configureLangfuse } from "./langfuse.js";
 import { importLangfuse } from "./langfuse-import.js";
 import { tokenRates } from "./pricing.js";
-import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openrouter } from "./providers.js";
+import { defaultGeminiModel, defaultOpenAiModel, gemini, openai, openaiResponses, openrouter } from "./providers.js";
 import type { RequestInterceptor } from "./providers.js";
 import { serve } from "./serve.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import { startTextSession, textSnapshot } from "./text-session.js";
+import { terminalRewardConfig } from "./terminal-reward.js";
 
 const defaultBrain = { provider: "openai", name: "gpt-6.2-sol", effort: "medium" };
 const defaultNarrator = { provider: "openai", name: "gpt-6.1-terra", effort: "medium" };
@@ -202,6 +205,30 @@ async function main() {
   const model = brain.create(spend?.budget.intercept("brain", brain.name));
   const narration = narrator === brain ? model : narrator.create(spend?.budget.intercept("narrator", narrator.name));
   model.narrator = { generate: narration.generate.bind(narration) };
+  if (action === "host" && provider === "openai") {
+    const sol = /^gpt-6\.\d+-sol(?:-|$)/u.test(brain.name) ? brain.name : "gpt-6.2-sol";
+    model.proseGate = openaiResponses(process.env.OPENAI_API_KEY!, sol, "low", "default",
+      spend?.budget.intercept("prose-gate", sol), 1024);
+  }
+  const draftLog = action === "host" ? process.env.ASTARION_PRIVATE_TERRA_TRACE : undefined;
+  if (draftLog) {
+    if (!isAbsolute(draftLog)) throw new Error("ASTARION_PRIVATE_TERRA_TRACE debe ser una ruta absoluta.");
+    const fd = openSync(draftLog, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT
+      | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.nlink !== 1) {
+      closeSync(fd);
+      throw new Error("ASTARION_PRIVATE_TERRA_TRACE requiere un archivo privado regular (0600).");
+    }
+    process.once("exit", () => closeSync(fd));
+    model.captureRejectedDraft = (entry) => {
+      try {
+        appendFileSync(fd, JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
+      } catch {
+        console.error("No se pudo guardar un borrador rechazado en el registro privado.");
+      }
+    };
+  }
   const langfuseEnv = host ? hostLangfuseEnv() : process.env;
   model.observability = configureLangfuse(langfuseEnv);
   if (hosted) {
@@ -232,10 +259,13 @@ async function main() {
     if (spend) console.log(`Límite de gasto del director: USD ${spend.budget.capUsd}.`);
     const password = process.env.ASTARION_GAME_PASSWORD;
     const defaultRuntime: 1 | 2 = values.runtime === "1" ? 1 : 2;
+    const terminalReward = process.env.ASTARION_TERMINAL_REWARD;
     await serve(model, hostedLog!, dataDir!, port, seed, timeout * 1000, manualRolls,
       action === "host" || password !== undefined ? { publicOrigin: publicUrl?.origin, password, bind, seats, resumeGame } : undefined,
       defaultRuntime, kitCampaign, {
         pauseReason: spend && (() => spend.exhausted() ? spendCapNotice : undefined), checkpointsDir: values["checkpoints-dir"],
+        strictNarration: action === "host",
+        terminalReward: terminalReward === undefined ? undefined : terminalRewardConfig.parse(JSON.parse(terminalReward)),
       });
     return;
   }

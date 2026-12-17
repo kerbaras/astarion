@@ -14,7 +14,8 @@ const range = /\b(?:alcance|distancia|rango de ataque)\b/;
 const professions = /\b(?:habilidades(?! entrenad[ao]s?\b)|hechizos|conjuros)\b/;
 const training = /\b(?:entrenad[oa]s?|entrenamientos?)\b/;
 const resource = /\b(?:(mis?) (?:puntos de )?)?(?<!\b(?:0|cero|sin) )(pv|hp|vida|pm|mp|mana|estado|como estoy)\b/g;
-const dice = /\b(?:dados?|tir(?:o|as|ar|ada|adas)|pruebas?|chequeos?|dificultad|cd)\b/;
+const dice = /\b(?:que dado|que (?:tengo que|debo) tirar|dificultad|cd)\b/;
+const checkProcedure = /(?:^|[¿?]\s*)como (?:se )?\p{L}+ (?:una )?(?:prueba|chequeo|tirada)(?: de \p{L}+(?: \p{L}+)?)?(?=\s*\?|$)/u;
 const dying = /\b(?:0|cero|sin) (?:pv|hp|vida|puntos de vida)\b|\b(?:caigo|caid[oa]|muer[oe]|morir|muerte)\b/;
 const experience = /\b(?:xp|experiencia|subo de nivel|subir de nivel|niveles?)\b/;
 const self = /\b(?:tengo|me quedan?|me restan?|yo|mi personaje)\b/;
@@ -108,11 +109,13 @@ function rulesAnswers(question: string): string[] {
   if (asks(/\b(?:ventaja|desventaja)\b/)) {
     answers.push("Con ventaja tirás dos d20 y te quedás con el mayor; con desventaja, con el menor. No se acumulan y una cancela a la otra.");
   }
-  if (asks(dice)) {
-    answers.push("Para una prueba, tirás un d20, sumás el modificador del atributo y, si estás entrenado en la habilidad, tu rango. "
-      + `Igualar o superar la dificultad alcanza: fácil ${DIFFICULTIES.facil}, media ${DIFFICULTIES.media}, difícil ${DIFFICULTIES.dificil}, `
-      + `muy difícil ${DIFFICULTIES.muy_dificil}, casi imposible ${DIFFICULTIES.casi_imposible}. `
-      + "En una prueba válida, un 20 natural tiene éxito y un 1 natural falla, sin importar el total.");
+  if (asks(dice) || checkProcedure.test(question.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase())) {
+    answers.push("En una prueba tirás un d20, sumás el modificador del atributo y tu rango si tenés entrenamiento. "
+      + "Igualar la dificultad alcanza; un 20 natural siempre acierta y un 1 natural siempre falla.");
+    if (asks(/\b(?:dificultad|cd)\b/)) {
+      answers.push(`CD por dificultad: fácil ${DIFFICULTIES.facil}, media ${DIFFICULTIES.media}, difícil ${DIFFICULTIES.dificil}, `
+        + `muy difícil ${DIFFICULTIES.muy_dificil}, casi imposible ${DIFFICULTIES.casi_imposible}.`);
+    }
   }
   if (asks(dying)) {
     answers.push(`A 0 puntos de vida quedás Caído: al empezar cada turno tirás un d20 y con ${DEATH_SAVE_DC} o más sumás un éxito. `

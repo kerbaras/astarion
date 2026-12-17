@@ -151,7 +151,7 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
 
   const actions = { onInfo: setInfo, onRoll: (preset: RollPreset) => setDice({ preset }), onUse: prefill };
   const dmSpeaking = voice.speakers.includes(DM_IDENTITY);
-  const hostedClosed = query || canAct || hosted?.canAside ? null : "Esperá tu turno para actuar.";
+  const hostedClosed = query ? null : hosted?.paused ? "Mesa en pausa" : canAct || hosted?.canAside ? null : "Esperá tu turno para actuar.";
   const sheetOpen = Boolean(dice || viewing || info || confirmLeave || hostedInput.answer !== null);
   const receiptText = hostedInput.receipt?.kind === "accepted" ? "Confirmado por la mesa."
     : hostedInput.receipt?.kind === "rejected" ? hostedInput.receipt.error : null;
@@ -204,7 +204,9 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
       <main className="panel" key={tab}>
         {tab === "mesa" && (
           <Feed
-            feed={state.feed}
+            feed={hosted ? state.feed.filter((entry) => entry.kind !== "table_note"
+              || !entry.text.startsWith("No se pudo completar el turno.")
+              || (!hosted.paused && (entry.turn ?? state.turn) >= state.turn)) : state.feed}
             seats={state.seats}
             isMine={(entry) => hosted && entry.kind === "action" ? entry.playerId === seat.id : isMine(entry)}
             onOpen={open}
@@ -243,9 +245,9 @@ export function Table({ seat, source, recorded, onLeave, onRestart, recoveryLink
       {hosted && tab === "mesa" && status === "live" && (
         <div className="hosted-actions">
           <button type="button" className="ghost" aria-pressed={query} disabled={hostedInput.sending} onClick={() => setQuery(!query)}>{query ? "Volver a mi acción" : "Consulta privada"}</button>
-          {hosted.phase === "retryable"
+          {!hosted.paused && (hosted.phase === "retryable"
             ? <button type="button" className="ghost" disabled={hostedInput.sending || Boolean(hosted.pauseReason)} onClick={() => void hostedInput.retry()}>Retomar turno</button>
-            : <button type="button" className="ghost" disabled={!canAct || Boolean(hostedRoll) || hostedInput.sending || (hosted.freeFlow && (hosted.phase !== "waiting" || hosted.ready || hostedInput.confirmed || seconds === 0))} onClick={() => void hostedInput.submit({ kind: "ready" })}>Pasar turno</button>}
+            : <button type="button" className="ghost" disabled={!canAct || Boolean(hostedRoll) || hostedInput.sending || (hosted.freeFlow && (hosted.phase !== "waiting" || hosted.ready || hostedInput.confirmed || seconds === 0))} onClick={() => void hostedInput.submit({ kind: "ready" })}>Pasar turno</button>)}
         </div>
       )}
       {hosted?.pauseReason && <p className="composer-notice" role="status">{hosted.pauseReason}</p>}

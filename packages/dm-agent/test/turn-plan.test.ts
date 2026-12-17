@@ -28,11 +28,19 @@ import {
   turnPlanIntentSchema,
 } from "../src/turn-plan.js";
 import type { TurnPlan } from "../src/turn-plan.js";
-import { buildSceneOutcome, checkNarration } from "../src/scene-outcome.js";
+import { buildSceneOutcome, checkNarration, renderSceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { PlanExecutionResult } from "../src/turn-plan-executor.js";
 import type { TurnPlanIntent } from "../src/turn-plan.js";
 import { loadDemoKitCampaign, restoreKitCampaign, textSnapshot } from "../src/text-session.js";
+
+test("private motives and fears may be explicitly unanswered in a talk intent", () => {
+  for (const dialogueKind of ["agenda", "fear"] as const) {
+    const parsed = turnPlanIntentSchema.safeParse({ id: "ask", actor: "ana", kind: "talk", npcId: "guard",
+      span: "¿Qué temés?", dialogueKind, questionOutcome: { status: "unknown", reason: "El centinela no quiere hablar de eso." } });
+    assert.equal(parsed.success, true);
+  }
+});
 
 function sluiceKit(dc = 12): CampaignPackageV2 {
   const door = { type: "feature" as const, featureId: "door" };
@@ -523,7 +531,7 @@ test("the Brain can advance with an empty selection only when it must advance", 
 test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "improvise", "move_local", "observe", "travel",
-    "check", "check_condition", "search_body", "talk", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
+    "check", "check_condition", "search_body", "talk", "callout", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",
@@ -617,8 +625,8 @@ test("runtime 2 resolves an improvised rope throw and hiding without changing au
   assert.equal(projectScene(state, ctx.sessionId)?.features.get("walkway")?.state, "loose");
   const outcome = buildSceneOutcome({ state, events: finalEvents, sessionId: ctx.sessionId, execution: done, delivered: [] });
   const facts = outcome.beats.map(({ fact }) => fact).join("\n");
-  assert.match(facts, /Atar y tirar la soga.*Bea.*éxito/iu);
-  assert.match(facts, /Esconderse.*fallo/iu);
+  assert.match(facts, /Atar y tirar la soga.*Bea.*lo consigue/iu);
+  assert.match(facts, /Esconderse.*no lo consigue/iu);
 });
 
 test("a feature action prefix does not override a literal rope throw, but securing the walkway still uses the transition", async (t) => {
@@ -666,6 +674,30 @@ test("a feature action prefix does not override a literal rope throw, but securi
   assert.equal(walkway(), "secured");
 });
 
+test("effect-free exploration improvisations can act on authored and unauthored scenery", (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: events.at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Golpeo la puerta. Luego palmeo la pared." }],
+    intents: [
+      { id: "knock", actor: "ana", kind: "improvise", span: "Golpeo la puerta", targetId: "door",
+        improvisation: { id: "knock_door", name: "Golpear suavemente la puerta", target: "any", roll: "none" } },
+      { id: "pat", actor: "ana", kind: "improvise", span: "palmeo la pared",
+        improvisation: { id: "pat_wall", name: "Palmear la pared", target: "any", roll: "none" } },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status, spentAction }) => [status, spentAction]), [["applied", false], ["applied", false]]);
+  const final = store.read();
+  const state = replay(final, d20Ruleset);
+  assert.equal(projectScene(state, ctx.sessionId)?.features.get("door")?.state,
+    projectScene(replay(events, d20Ruleset), ctx.sessionId)?.features.get("door")?.state);
+  const facts = buildSceneOutcome({ state, events: final, sessionId: ctx.sessionId, execution, delivered: [] }).beats
+    .map(({ fact }) => fact).join("\n");
+  assert.match(facts, /Golpear suavemente la puerta/iu);
+  assert.match(facts, /Palmear la pared/iu);
+});
+
 test("an improvised action without stakes can address a present NPC without rolling or opening combat", (t) => {
   const { store, ctx } = setupStore(t);
   const span = "Le tiro la soga al sereno";
@@ -686,7 +718,7 @@ test("an improvised action without stakes can address a present NPC without roll
   assert.equal(state.sessions.get(ctx.sessionId)?.combat, undefined);
   const outcome = buildSceneOutcome({ state, events, sessionId: ctx.sessionId, execution: done, delivered: [] });
   const facts = outcome.beats.map(({ fact }) => fact).join("\n");
-  assert.match(facts, /Tirar la soga.*Centinela.*maniobra realizada/i);
+  assert.match(facts, /Tirar la soga.*Centinela.*lo consigue/i);
   assert.doesNotMatch(facts, /\bSereno\b/i);
 });
 
@@ -1070,6 +1102,31 @@ test("a closed route's local fallback resolves before a companion's open departu
   assert.ok(light!.eventSeqs[0] < go!.eventSeqs[0]);
 });
 
+test("the party resolves an agreed intermediate stop before its common departure", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].routes.push({ id: "direct", from: "yard", to: "end", method: "travel", requires: [] });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const stop = { id: "stop", kind: "travel" as const, actor: "ana", span: "pasando primero por la sala", routeId: "enter_travel", intermediateStop: true as const };
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "Al valle, pasando primero por la sala." }, { seat: "bea", text: "Voy al valle." }],
+    intents: [
+      stop,
+      { ...stop, id: "bea_stop", actor: "bea" },
+      { id: "ask", kind: "talk", actor: "ana", span: "por la sala", npcId: "guard", dialogueKind: "identity", dependsOn: ["stop"] },
+      { id: "bea_end", kind: "travel", actor: "bea", span: "Voy al valle", routeId: "walk", dependsOn: ["ask"] },
+      { id: "ana_end", kind: "travel", actor: "ana", span: "Al valle", routeId: "walk", dependsOn: ["ask"] },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ intentId, status }) => [intentId, status]), [
+    ["stop", "applied"], ["bea_stop", "applied"], ["ask", "applied"], ["bea_end", "applied"], ["ana_end", "applied"],
+  ]);
+  const traveled = store.read().filter((event) => event.type === "scene_traveled");
+  assert.deepEqual(traveled.map(({ payload }) => [payload.routeId, payload.actorIds]), [
+    ["enter_travel", ["ana", "bea"]], ["walk", ["ana", "bea"]],
+  ]);
+});
+
 test("heroes who pick different open routes to the same scene are asked which way the party goes", (t) => {
   const { store, ctx } = setupStore(t);
   store.record({ type: "reveal_clue", sceneId: "yard", clueId: "latch", method: "inspect", sourceId: "door",
@@ -1187,7 +1244,7 @@ test("a companion's fallback shares the party's committed travel on the same rou
   assert.notEqual(outcome.invitation?.question, "¿Van con Ana hacia Sala de cadenas?");
 });
 
-test("several askers in one turn never repeat a rules line, and an unmatched question adds no help menu", async (t) => {
+test("each asker gets their own rules line once, and an unmatched question adds no help menu", async (t) => {
   const { store, ctx } = setupStore(t);
   const plan: TurnPlan = {
     runId: "run_1",
@@ -1198,23 +1255,26 @@ test("several askers in one turn never repeat a rules line, and an unmatched que
       { id: "q1", kind: "query", actor: "ana", span: "¿Qué dado tiro?", question: "¿Qué dado tiro?" },
       { id: "q2", kind: "query", actor: "ana", span: "¿Alguien tiene una soga?", question: "¿Alguien tiene una soga?" },
       { id: "q3", kind: "query", actor: "bea", span: "¿Cómo funciona una prueba?", question: "¿Cómo funciona una prueba?" },
+      { id: "q4", kind: "query", actor: "ana", span: "¿Qué dado tiro?", question: "¿Qué dado tiro?" },
     ],
   };
   const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
   assert.match(execution.results[0].queryAnswer ?? "", /tirás un d20/);
   assert.equal(execution.results[1].queryAnswer, undefined);
-  assert.equal(execution.results[2].queryAnswer, undefined);
+  assert.equal(execution.results[2].queryAnswer, execution.results[0].queryAnswer);
+  assert.equal(execution.results[3].queryAnswer, undefined);
 
   const narrator: DmModel = {
     async generate(): Promise<Reply> {
       const invitation = "El agua de la esclusa golpea las piedras mientras la mesa decide.";
-      return { text: JSON.stringify({ ambience: null, beats: [], callback: null, invitation }), calls: [] };
+      return { text: JSON.stringify({ ambience: null, segments: [], callback: null, invitation }), calls: [] };
     },
   };
   const prose = await narrateTurnOutcome(narrator, {
     state: replay(store.read(), d20Ruleset), events: store.read(), sessionId: ctx.sessionId, execution,
   });
-  assert.equal(prose.text.match(/tirás un d20/g)?.length, 1);
+  assert.equal(prose.text, "");
+  assert.deepEqual(prose.privateQueries, ["ana", "bea"].map((seat) => ({ seat, text: execution.results[0].queryAnswer })));
   assert.doesNotMatch(prose.text, /Podés preguntar/);
 
   const unmatched: TurnPlan = {
@@ -1398,7 +1458,7 @@ test("a stalled hosted runtime 2 scene commits the kit's pressure move after pre
   await req(`/games/${gameId}/messages`, ana, { kind: "roll", turn: 1, inputId: "roll1", rollId: roll.rollId, answer: "2" });
   await turn(2, question);
   const questionTurn = await until(ana, (body) => body.turn === 3 && body.phase === "waiting");
-  assert.ok((questionTurn.narration as { text: string }[]).some(({ text }) => text.includes("por ahora no hay indicios")));
+  assert.ok((questionTurn.narration as { text: string }[]).some(({ text }) => text.includes("no alcanza para saberlo")));
   await turn(3);
   const { narration } = await until(ana, (body) => body.turn === 4 && body.phase === "waiting");
   await srv.close();
@@ -2019,8 +2079,9 @@ test("an opening spell stays uncast when initiative gives another hero the turn"
   assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
   assert.equal(state().party.get("bea")?.sheet.mp, 3);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.ok(outcome.beats.some(({ requiredText }) =>
-    requiredText === "Bea todavía no lanza Proyectil arcano; lo usará cuando llegue su turno"));
+  const pending = outcome.beats.find(({ localActions }) => localActions?.some(({ actor }) => actor === "Bea"));
+  assert.match(pending?.localActions?.[0].declaration ?? "", /Se prepara sin llegar a realizar.*Proyectil arcano/);
+  assert.equal(pending?.requiredText, undefined);
 });
 
 test("a spent potion names the item and uses the ally's canonical standing state", (t) => {
@@ -2102,9 +2163,8 @@ test("attacking a present NPC opens initiative and the fight runs to victory wit
   const outcome = buildSceneOutcome({ events: store.read(), state: final, sessionId: ctx.sessionId, execution: executions.at(-1)!, delivered: [] });
   const facts = outcome.beats.map(({ fact }) => fact).join(" ");
   assert.equal(outcome.invitation?.choices.includes("Hablar con Sereno"), false);
-  assert.match(facts, /Ana gana 25 XP/);
-  assert.match(facts, /Centinela queda fuera de combate/);
-  assert.match(facts, /El combate termina: el grupo vence/);
+  assert.doesNotMatch(facts, /\bXP\b|queda fuera de combate|El combate termina/iu);
+  assert.match(facts, /Centinela ya no se levanta/);
 
   const search = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "search" }, "Reviso el cuerpo");
   assert.equal(search.results[0].status, "applied");
@@ -2233,6 +2293,30 @@ test("planner supports a body search intent for the player's literal words", asy
   assert.deepEqual(plan.intents, [intent]);
 });
 
+test("an improvised act on a defeated creature is not a loot search", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  store.record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated",
+    cause: { sourceId: "ana" } }, ctx);
+  const text = "Corto una escama del cuerpo como recuerdo";
+  const model: DmModel = {
+    async generate() {
+      return { text: JSON.stringify({ intents: [{ id: "harvest", actor: "ana", span: text, kind: "improvise",
+        targetId: "guard", improvisation: { id: "harvest_scale", name: "Cortar una escama del cuerpo", target: "any", roll: "none" } }] }) };
+    },
+  };
+  const plan = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, events: store.read(),
+    state: state(), inputs: [{ seat: "ana", text }] });
+  const execution = executeTurnPlan(plan, store, ctx);
+  assert.equal(execution.results[0]?.status, "applied", JSON.stringify(execution.results[0]?.rejection));
+  const events = store.read();
+  assert.ok(events.some((event) => event.type === "rule_resolved" && event.payload.args.targetId === "guard"));
+  assert.ok(!events.some(({ type }) => type === "clue_handed_off"));
+  const facts = buildSceneOutcome({ state: state(), events, sessionId: ctx.sessionId, execution, delivered: [] }).beats
+    .map(({ fact }) => fact).join("\n");
+  assert.match(facts, /cortar una escama.*lo consigue/iu);
+  assert.doesNotMatch(facts, /no encuentra/iu);
+});
+
 test("an opening mandoble attack waits for its hero's turn and resolves on it in round 1", (t) => {
   const { store, ctx, state, play, combat, rules } = combatTable(t);
   const execution = play("bea", { kind: "attack", targetId: "guard" }, "Te ataco con mi mandoble");
@@ -2240,7 +2324,9 @@ test("an opening mandoble attack waits for its hero's turn and resolves on it in
   assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
   assert.match(execution.results[0].summary ?? "", /Bea atacará cuando llegue su turno/);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.ok(outcome.beats.some(({ fact }) => /Bea atacará cuando llegue su turno/.test(fact)));
+  const pending = outcome.beats.find(({ fact }) => /Bea se prepara, pero todavía no actúa/u.test(fact));
+  assert.ok(pending);
+  assert.equal(pending.requiredText, undefined);
 
   const next = play("ana", { kind: "attack", targetId: "guard" });
   assert.deepEqual(next.results.map(({ actor, status }) => [actor, status]), [["ana", "applied"], ["bea", "applied"]]);
@@ -2253,6 +2339,423 @@ test("an opening mandoble attack waits for its hero's turn and resolves on it in
   assert.deepEqual(store.read().find((event) => event.type === "turn_started" && event.seq > attack!.seq)?.payload,
     { actor: "guard", round: 2 });
   assert.deepEqual(next.heldDeclarations, []);
+});
+
+test("opening movement and defense wait for the player's confirmation on their own initiative", (t) => {
+  const { store, ctx, combat } = combatTable(t);
+  const run = (turn: number, intents: TurnPlanIntent[], heldDeclarations?: PlanExecutionResult["heldDeclarations"], confirmHeld?: string) =>
+    executeTurnPlan({
+      runId: "run_1", turn, sequence: store.read().at(-1)!.seq,
+      inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+    }, store, ctx, { heldDeclarations, waitForHeldConfirmation: true, confirmHeld });
+  const opening = run(1, [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: "Ataco al centinela" },
+    { id: "step", actor: "bea", kind: "move_local", moveAction: "step", zone: "cuerpo_a_cuerpo", span: "Me acerco un tramo" },
+    { id: "guard", actor: "bea", kind: "defend", span: "Me preparo para esquivar" },
+  ]);
+  assert.equal(combat()?.actor, "bea");
+  assert.deepEqual(opening.heldDeclarations?.map(({ intent }) => intent.id), ["step", "guard"]);
+  const confirmed = run(2, [], opening.heldDeclarations, "bea");
+  assert.deepEqual(confirmed.results.map(({ intentId, status }) => [intentId, status]),
+    [["held:1:step", "applied"], ["held:1:guard", "applied"]]);
+  assert.deepEqual(confirmed.heldDeclarations, []);
+});
+
+test("Maia's opening call-out leaves her one primary action for the gaze check", (t) => {
+  const { store, ctx, state, rules, combat } = combatTable(t);
+  const run = (turn: number, intents: TurnPlanIntent[], heldDeclarations?: PlanExecutionResult["heldDeclarations"], confirmHeld?: string) =>
+    executeTurnPlan({ runId: ctx.sessionId, turn, sequence: store.read().at(-1)!.seq,
+      inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+    }, store, ctx, { heldDeclarations, waitForHeldConfirmation: true, confirmHeld });
+  const opening = run(1, [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: "Ataco al centinela" },
+    turnPlanIntentSchema.parse({ id: "warning", actor: "bea", kind: "talk", npcId: "guard",
+      dialogueKind: "callout", span: "¡Señora, quedese adentro y trabe la puerta!" }),
+    { id: "talk", actor: "bea", kind: "talk", npcId: "guard", dialogueKind: "banter",
+      span: "Converso con el centinela", questionOutcome: { status: "social", reply: "Te escucho." } },
+    { id: "gaze", actor: "bea", kind: "improvise", quickLook: true, targetId: "guard", span: "está mirándonos a nosotros o a la puerta?",
+      improvisation: { id: "read_gaze", name: "Seguir la mirada", target: "any", roll: "check", stat: "PER", skill: "percibir", difficulty: "media" } },
+    { id: "answer", actor: "bea", kind: "scene_question", targetId: "guard", span: "está mirándonos a nosotros o a la puerta?",
+      findingFromIntentId: "gaze", questionOutcome: { status: "visible", description: "Mira hacia la puerta." } },
+    { id: "defend", actor: "bea", kind: "defend", span: "Después intento esquivar" },
+  ]);
+  assert.equal(combat()?.actor, "bea");
+  const openingStory = renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution: opening, delivered: [] }));
+  assert.doesNotMatch(openingStory, /no alcanza a distinguir hacia dónde mira/iu);
+  const confirmed = run(2, [], opening.heldDeclarations, "bea");
+  const results = [...opening.results, ...confirmed.results];
+  assert.ok(results.some(({ kind, intentId, spentAction, status }) =>
+    kind === "talk" && intentId.endsWith("warning") && status === "applied" && spentAction === false));
+  assert.equal(confirmed.results.filter(({ spentAction }) => spentAction).length, 1);
+  assert.equal(rules("improvise").filter(({ payload }) => payload.args.targetId === "guard").length, 1);
+  assert.equal(confirmed.results.find(({ intentId }) => intentId.endsWith(":talk"))?.spentAction, true);
+  assert.equal(confirmed.results.find(({ intentId }) => intentId.endsWith(":defend"))?.rejection?.code, "action_budget_exhausted");
+  assert.ok(confirmed.results.some(({ heldIntent }) => heldIntent?.findingFromIntentId === "held:1:gaze"));
+  const story = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution: confirmed, delivered: [] });
+  assert.deepEqual(story.beats.find(({ rejectedAction }) => rejectedAction)?.rejectedAction,
+    { actor: "Bea", reason: "action_used", declaration: "Después intento esquivar" });
+});
+
+test("an off-turn opening warning is delivered before any held action is confirmed", (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const intents: TurnPlanIntent[] = [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: "Ataco al centinela" },
+    { id: "warning", actor: "bea", kind: "talk", npcId: "guard", dialogueKind: "callout", span: "¡Quédese adentro y trabe la puerta!" },
+    { id: "defend", actor: "bea", kind: "defend", span: "Me preparo para esquivar" },
+  ];
+  const opening = executeTurnPlan({ runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+  }, store, ctx, { waitForHeldConfirmation: true });
+  const story = renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution: opening, delivered: [] }));
+  assert.match(story, /Quédese adentro y trabe la puerta/u);
+  assert.deepEqual(opening.heldDeclarations?.map(({ intent }) => intent.id), ["defend"]);
+});
+
+test("a confirmed opening Help cannot spend a turn without an ally retreating", (t) => {
+  const { store, ctx, combat } = combatTable(t);
+  const run = (turn: number, intents: TurnPlanIntent[], heldDeclarations?: PlanExecutionResult["heldDeclarations"], confirmHeld?: string) =>
+    executeTurnPlan({ runId: ctx.sessionId, turn, sequence: store.read().at(-1)!.seq,
+      inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+    }, store, ctx, { heldDeclarations, waitForHeldConfirmation: true, confirmHeld });
+  const open = run(1, [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: "Ataco al centinela" },
+    { id: "help", actor: "bea", kind: "help", helpedPlayerId: "ana", span: "Ayudo a Ana" },
+  ]);
+  assert.equal(combat()?.actor, "bea");
+  assert.equal(open.heldDeclarations?.[0].intent.id, "help");
+  const confirmed = run(2, [], open.heldDeclarations, "bea");
+  assert.equal(confirmed.results[0].rejection?.code, "combat_restriction");
+  assert.equal(confirmed.results[0].spentAction, false);
+  assert.equal(combat()?.actor, "bea");
+});
+
+test("a fallback for an opening move waits until the confirmed move is rejected", (t) => {
+  const { store, ctx, combat, rules } = combatTable(t);
+  const run = (turn: number, intents: TurnPlanIntent[], heldDeclarations?: PlanExecutionResult["heldDeclarations"], confirmHeld?: string) =>
+    executeTurnPlan({ runId: ctx.sessionId, turn, sequence: store.read().at(-1)!.seq,
+      inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+    }, store, ctx, { heldDeclarations, waitForHeldConfirmation: true, confirmHeld });
+  const open = run(1, [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: "Ataco al centinela" },
+    { id: "step", actor: "bea", kind: "move_local", span: "Voy por el costado" },
+    { id: "dodge", actor: "bea", kind: "defend", span: "Si no, esquivo", fallbackFor: { intentId: "step" } },
+  ]);
+  assert.equal(combat()?.actor, "bea");
+  const confirmed = run(2, [], open.heldDeclarations, "bea");
+  assert.deepEqual(confirmed.results.map(({ kind, status }) => [kind, status]), [["move_local", "rejected"], ["defend", "applied"]]);
+  assert.equal(rules("dodge").length, 1);
+});
+
+test("confirming a held fallback preserves the opening skill's mana rejection", (t) => {
+  const { store, ctx, combat, rules } = combatTable(t);
+  const caster = makeSheet("bea", "Bea");
+  store.record({ type: "set_sheet", playerId: caster.id, sheet: {
+    ...caster, jobSkills: ["proyectil_arcano"], mp: 0, maxMp: 3,
+  } }, ctx);
+  const run = (turn: number, intents: TurnPlanIntent[], heldDeclarations?: PlanExecutionResult["heldDeclarations"], confirmHeld?: string) =>
+    executeTurnPlan({ runId: ctx.sessionId, turn, sequence: store.read().at(-1)!.seq,
+      inputs: intents.map(({ actor, span }) => ({ seat: actor, text: span })), intents,
+    }, store, ctx, { heldDeclarations, waitForHeldConfirmation: true, confirmHeld });
+  const open = run(1, [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: "Ataco al centinela" },
+    { id: "spell", actor: "bea", kind: "skill", abilityId: "proyectil_arcano", targetId: "guard", span: "Lanzo Proyectil arcano" },
+    { id: "dodge", actor: "bea", kind: "defend", span: "Si no, esquivo", fallbackFor: { intentId: "spell", onRejection: ["insufficient_mp"] } },
+  ]);
+  assert.equal(open.results.find(({ intentId }) => intentId === "spell")?.rejection?.code, "insufficient_mp");
+  assert.equal(open.heldDeclarations?.[0].intent.id, "dodge");
+  assert.equal(combat()?.actor, "bea");
+  const confirmed = run(2, [], open.heldDeclarations, "bea");
+  assert.equal(confirmed.results.find(({ intentId }) => intentId === "held:1:dodge")?.status, "applied");
+  assert.equal(rules("dodge").length, 1);
+});
+
+for (const hold of [
+  "Sigo pegada a Bea.", "Me quedo junto a Bea.", "No me muevo de al lado de Bea.",
+  "Me quedo plantada al lado de Bea para que no la vuelva a tirar.",
+]) test(`keeping position is free: ${hold}`, async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const attack = "Tiro un tajo al centinela.";
+  const cover = "Cubro a Bea con el escudo.";
+  const intents: TurnPlanIntent[] = [
+    { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: attack },
+    { id: "hold", actor: "ana", kind: "support", supportAction: "position", targetId: "bea", span: hold },
+    { id: "cover", actor: "ana", kind: "support", supportAction: "cover", targetId: "bea", span: cover },
+  ];
+  const inputs = [{ seat: "ana", text: [attack, hold, cover].join(" ") }];
+  const before = store.read();
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: before, inputs });
+  assert.equal(plan.intents.find(({ id }) => id === "hold")?.supportAction, "position");
+  const execution = executeTurnPlan({ ...plan, intents }, store, ctx);
+  const position = execution.results.find(({ intentId }) => intentId === "hold");
+  assert.equal(position?.status, "applied");
+  assert.equal(position.spentAction, false);
+  assert.deepEqual(position.eventSeqs, []);
+  assert.equal(execution.results.find(({ intentId }) => intentId === "cover")?.rejection?.code, "action_budget_exhausted");
+  const coverRejection = execution.results.find(({ intentId }) => intentId === "cover")!.rejection!;
+  const legacy = { ...execution, results: execution.results.map((result) => result === position
+    ? { ...result, status: "rejected" as const, rejection: coverRejection } : result) };
+  const replayed = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution: legacy, delivered: [] });
+  assert.deepEqual(replayed.beats.find(({ ref }) => ref === "r:hold")?.localActions, [{ actor: "Ana", declaration: hold }]);
+  assert.equal(replayed.beats.find(({ ref }) => ref === "r:hold")?.kind, "event");
+});
+
+for (const cover of ["Me quedo al lado de Bea para cubrirla.", "Cubro a Bea sin moverme.", "La protejo."]) {
+  test(`declared protection is not free positioning: ${cover}`, async (t) => {
+    const { store, ctx, state } = combatTable(t);
+    const attack = "Tiro un tajo al centinela.";
+    const plan = await planTurn({ async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "strike", actor: "ana", kind: "attack", targetId: "guard", span: attack },
+        { id: "cover", actor: "ana", kind: "support", supportAction: "cover", targetId: "bea", span: cover },
+      ] } }] };
+    } }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+      inputs: [{ seat: "ana", text: `${attack} ${cover}` }] });
+    assert.equal(plan.intents[1].supportAction, "cover");
+    const execution = executeTurnPlan(plan, store, ctx);
+    assert.equal(execution.results.find(({ intentId }) => intentId === "cover")?.rejection?.code, "action_budget_exhausted");
+  });
+}
+
+test("a shout to an ally alongside an attack never enters NPC dialogue", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const attack = "Ataco al centinela.";
+  const shout = "¡Aguantá, Bea, ya te cubro!";
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: attack },
+        { id: "shout", actor: "ana", kind: "talk", dialogueKind: "callout", targetId: "bea", span: shout },
+      ] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: `${attack} ${shout}` }] });
+  assert.equal(plan.intents[1].kind, "callout");
+  const execution = executeTurnPlan(plan, store, ctx);
+  const result = execution.results.find(({ intentId }) => intentId === "shout");
+  assert.deepEqual(result && [result.status, result.spentAction, result.eventSeqs], ["applied", false, []]);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const beat = outcome.beats.find(({ quote }) => quote === shout);
+  assert.deepEqual(beat?.playerCallout, { speaker: "Ana", target: "Bea" });
+  assert.ok(renderSceneOutcome(outcome).includes(`«${shout}»`));
+});
+
+test("an absent NPC's rejected shout is not recovered as an ally callout", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].scenes.find(({ id }) => id === "inside")!.npcIds = [];
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  play("ana", { kind: "travel", routeId: "enter_travel" }, "Entro al dique");
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "inside");
+  const shout = "¡Sereno, trabá la puerta!";
+  const execution = play("ana", { kind: "talk", dialogueKind: "callout", npcId: "guard" }, shout);
+  assert.equal(execution.results[0].rejection?.code, "invalid_target");
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(!outcome.beats.some(({ quote, playerCallout }) => quote === shout || playerCallout));
+});
+
+test("a shouted demand alongside an attack is a free callout, not an intimidation check", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const attack = "Le clavo la espada al centinela";
+  const callout = "¡Si hablás, decinos qué querés antes de que te bajemos!";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: attack },
+        { id: "shout", actor: "ana", kind: "talk", npcId: "guard", span: callout,
+          dialogueKind: attempts++ === 0 ? "threat" : "callout" },
+      ] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: `${attack}, gritándole: "${callout}"` }] });
+  assert.equal(plan.intents[1].dialogueKind, "callout");
+  const execution = executeTurnPlan(plan, store, ctx);
+  assert.ok(execution.results.some(({ intentId, status, spentAction }) =>
+    intentId === "shout" && status === "applied" && !spentAction));
+});
+
+test("a rogue's flank-and-stab declaration is not downgraded by its trailing permission question", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Bea"), jobSkills: ["golpe_en_las_sombras"], mp: 2, maxMp: 2,
+  } }, ctx);
+  const strike = "Rodeo al centinela para quedar a su espalda y le clavo la daga.";
+  const question = "¿Puedo hacer el ataque furtivo?";
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      const intent = { id: "strike", actor: "bea", targetId: "guard", span: strike };
+      const skill = attempts++ > 0;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: skill
+        ? { intents: [{ ...intent, kind: "skill", abilityId: "golpe_en_las_sombras" }],
+          declarations: [{ actor: "bea", span: strike, kind: "skill", abilityId: "golpe_en_las_sombras" }] }
+        : { intents: [{ ...intent, kind: "attack" }, { id: "question", actor: "bea", kind: "query", span: question }],
+          declarations: [{ actor: "bea", span: strike, kind: "attack" }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "bea", text: `${strike} ${question}` }] });
+  assert.deepEqual(planned.intents.map(({ kind, abilityId }) => [kind, abilityId]), [["skill", "golpe_en_las_sombras"]]);
+});
+
+test("a rogue can circle scenery without declaring a flank", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  store.record({ type: "set_sheet", playerId: "bea", sheet: {
+    ...makeSheet("bea", "Bea"), jobSkills: ["golpe_en_las_sombras"], mp: 2, maxMp: 2,
+  } }, ctx);
+  const span = "Rodeo el barril y ataco al centinela de frente.";
+  const planned = await planTurn({ async generate() {
+    return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+      intents: [{ id: "strike", actor: "bea", targetId: "guard", span, kind: "attack" }],
+      declarations: [{ actor: "bea", span, kind: "attack" }],
+    } }] };
+  } }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "bea", text: span }] });
+  assert.equal(planned.intents[0].kind, "attack");
+});
+
+test("a standalone sneak attack needs an explicit weapon-or-profession declaration", async (t) => {
+  const { store, ctx, state } = combatTable(t);
+  const rogue = makeSheet("bea", "Bea");
+  store.record({ type: "set_sheet", playerId: rogue.id, sheet: {
+    ...rogue, jobSkills: ["golpe_en_las_sombras"], mp: 3, maxMp: 3,
+  } }, ctx);
+  const span = "Ataque furtivo";
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      const intent = { id: "strike", actor: "bea", targetId: "guard", span };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: attempts++ === 0
+        ? { intents: [{ ...intent, kind: "attack" }] }
+        : { intents: [{ ...intent, kind: "skill", abilityId: "golpe_en_las_sombras" }],
+          declarations: [{ actor: "bea", span, kind: "skill", abilityId: "golpe_en_las_sombras" }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "bea", text: span }] });
+  assert.equal(planned.intents[0].abilityId, "golpe_en_las_sombras");
+  assert.equal(attempts, 2);
+});
+
+test("a nonlethal Embestida narrates the committed knockdown", (t) => {
+  const { store, ctx, state, play, rules } = positionedCombat(t, { guardDef: 1 });
+  store.record({ type: "set_sheet", playerId: "ana", sheet: {
+    ...makeSheet("ana", "Ana"), jobSkills: ["embestida"], mp: 3, maxMp: 3,
+  } }, ctx);
+  const execution = play("ana", { kind: "skill", abilityId: "embestida", targetId: "guard" }, "Uso Embestida sobre el centinela.");
+  const hit = rules("act").find(({ payload }) => payload.args.presetId === "embestida");
+  assert.ok(hit);
+  const outcome = hit.payload.outcome as { targetDowned: boolean; effects: { stat: string; value: unknown }[] };
+  assert.equal(outcome.targetDowned, false);
+  assert.ok(outcome.effects.some(({ stat, value }) => stat === "condition" && value === "derribado"));
+  const scene = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(renderSceneOutcome(scene), /recibe el ataque de Ana y queda en el suelo/iu);
+});
+
+test("declining a named profession ability does not discard the player's other action", async (t) => {
+  const { store, ctx } = combatTable(t);
+  const rogue = makeSheet("bea", "Bea");
+  store.record({ type: "set_sheet", playerId: rogue.id, sheet: {
+    ...rogue, jobSkills: ["golpe_en_las_sombras"], mp: 3, maxMp: 3,
+  } }, ctx);
+  const events = store.read();
+  const span = "Le pego con la daga";
+  const planned = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "strike", actor: "bea", targetId: "guard", kind: "attack", span },
+      ], declarations: [{ actor: "bea", kind: "attack", span }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "bea", text: `No voy a usar Golpe en las sombras. ${span}.` }] });
+  assert.equal(planned.intents[0].kind, "attack");
+});
+
+test("a visible creature's gaze question cannot be answered without its committed Perception check", async (t) => {
+  const { store, ctx, state, rules } = combatTable(t);
+  const span = "¿Está mirando al grupo o a la puerta?";
+  const question = { id: "gaze", actor: "ana", targetId: "guard", kind: "scene_question", span,
+    questionOutcome: { status: "visible", description: "Tiene la vista puesta en la puerta." } };
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      const intents = attempts++ === 0 ? [question] : [
+        { id: "look", actor: "ana", targetId: "guard", kind: "improvise", quickLook: true, span,
+          improvisation: { id: "read_gaze", name: "Seguir la mirada", target: "any", roll: "check", stat: "PER", skill: "percibir", difficulty: "media" } },
+        { ...question, findingFromIntentId: "look" },
+      ];
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: span }] });
+  assert.equal(attempts, 2);
+  executeTurnPlan(planned, store, ctx);
+  assert.equal(rules("improvise").filter(({ payload }) => payload.args.targetId === "guard").length, 1);
+});
+
+test("an absent creature's gaze can be unknown without dropping a separate declared action", async (t) => {
+  const { store, ctx, state, rules } = combatTable(t);
+  const span = "¿Hacia dónde mira el dragón?";
+  const action = "Ataco al centinela.";
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "gaze", actor: "ana", kind: "scene_question", span,
+          questionOutcome: { status: "unknown", reason: "No hay ningún dragón a la vista." } },
+        { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: action },
+      ] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ seat: "ana", text: `${span} ${action}` }] });
+  assert.equal(attempts, 1);
+  assert.deepEqual(planned.intents.map(({ id }) => id), ["gaze", "attack"]);
+  const execution = executeTurnPlan(planned, store, ctx);
+  assert.ok(rules("act").some(({ payload }) => payload.args.actorId === "ana" && payload.args.targetId === "guard"));
+  assert.equal(rules("improvise").length, 0);
+  const story = renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId,
+    execution, delivered: [] }));
+  assert.match(story, /No hay ningún dragón a la vista/u);
+});
+
+test("a named sneak attack retains its profession ability and takes one action on its hero's first initiative turn", async (t) => {
+  const { store, ctx, combat, rules } = combatTable(t);
+  const rogue = makeSheet("bea", "Bea");
+  store.record({ type: "set_sheet", playerId: rogue.id, sheet: {
+    ...rogue, jobSkills: ["golpe_en_las_sombras"], mp: 3, maxMp: 3,
+  } }, ctx);
+  const span = "Me meto por su costado y le clavo la daga. Ataque furtivo.";
+  const events = store.read();
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [
+        { id: "strike", actor: "bea", targetId: "guard", span, ...(attempts++ === 0
+          ? { kind: "attack" } : { kind: "skill", abilityId: "golpe_en_las_sombras" }) },
+      ], declarations: [{ actor: "bea", span, kind: "skill", abilityId: "golpe_en_las_sombras" }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "bea", text: span }] });
+  assert.equal(attempts, 2);
+  const opening = executeTurnPlan(planned, store, ctx);
+  assert.match(opening.results[0].deferredAttack!, /prepara/iu);
+  assert.equal(rules("act").filter(({ payload }) => payload.args.actorId === "bea").length, 0);
+  assert.equal(combat()?.actor, "ana");
+  const pass = "Cedo mi turno.";
+  const resumed = executeTurnPlan({ ...planned, turn: 2, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: pass }],
+    intents: [{ id: "pass", actor: "ana", kind: "pass_turn", span: pass }] },
+    store, ctx, { heldDeclarations: opening.heldDeclarations });
+  assert.ok(resumed.results.some(({ actor, spentAction }) => actor === "bea" && spentAction));
+  const strikes = rules("act").filter(({ payload }) => payload.args.actorId === "bea");
+  assert.deepEqual(strikes.map(({ payload }) => [payload.args.presetId, payload.args.targetId]), [["golpe_en_las_sombras", "guard"]]);
+  const turn = store.read().filter(({ type, seq }) => type === "turn_started" && seq < strikes[0].seq).at(-1);
+  assert.ok(turn?.type === "turn_started" && turn.payload.actor === "bea" && turn.payload.round === 1);
 });
 
 test("an attack declared before initiative resolves in round 1 after the heroes ahead of it act in the same plan", (t) => {
@@ -2288,8 +2791,8 @@ test("an attack declared in the plan that opened combat by a hero later in initi
   assert.deepEqual(execution.heldDeclarations, []);
 });
 
-test("a held opening attack takes its hero's primary action for the rest of the plan", (t) => {
-  const { store, ctx, rules } = combatTable(t);
+test("two pending attacks are adjudicated on initiative without giving the hero a second primary action", (t) => {
+  const { store, ctx, rules, combat } = combatTable(t);
   const execution = executeTurnPlan({
     runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
     inputs: [{ seat: "bea", text: "Lo ataco y después le pego otra vez" }],
@@ -2298,9 +2801,16 @@ test("a held opening attack takes its hero's primary action for the rest of the 
       { id: "i2", actor: "bea", span: "le pego otra vez", kind: "attack", targetId: "guard" },
     ],
   }, store, ctx, { manualRolls: false });
-  assert.equal(execution.results[1].rejection?.code, "action_budget_exhausted");
-  assert.deepEqual(execution.heldDeclarations?.map(({ intent }) => intent.id), ["i1"]);
+  assert.deepEqual(execution.heldDeclarations?.map(({ intent }) => intent.id), ["i1", "i2"]);
   assert.equal(rules("act").some(({ payload }) => payload.args.actorId === "bea"), false);
+  assert.equal(combat()?.actor, "ana");
+  const resumed = executeTurnPlan({
+    runId: "run_1", turn: 2, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Paso turno" }],
+    intents: [{ id: "pass", actor: "ana", span: "Paso turno", kind: "pass_turn" }],
+  }, store, ctx, { heldDeclarations: execution.heldDeclarations });
+  assert.equal(resumed.results.find(({ intentId }) => intentId === "held:1:i2")?.rejection?.code, "action_budget_exhausted");
+  assert.equal(rules("act").filter(({ payload }) => payload.args.actorId === "bea").length, 1);
 });
 
 test("an attack declared in the opening plan at a foe outside the fight is rejected, not held", (t) => {
@@ -2369,6 +2879,26 @@ test("sealing a combatant's deal ends the fight without another attack or victor
   assert.equal(store.read().some(({ type }) => type === "xp_granted"), false);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
   assert.ok(outcome.beats.some(({ fact }) => /trato.*combate/.test(fact)));
+});
+
+test("ending combat records recovery from combat fear and prone without clearing poison", (t) => {
+  const { store, ctx, state, play, combat } = combatTable(t);
+  play("ana", { kind: "attack", targetId: "guard" });
+  const actor = combat()!.actor!;
+  const sheet = makeSheet(actor, actor);
+  store.record({ type: "set_sheet", playerId: actor, sheet: { ...sheet, conditions: [
+    { kind: "asustado", sourceId: "guard" }, { kind: "derribado", sourceId: null },
+    { kind: "envenenado", sourceId: null },
+  ] } }, ctx);
+  const seq = state().seq;
+  play(actor, { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" });
+  assert.equal(combat(), undefined);
+  assert.deepEqual(state().party.get(actor)?.sheet.conditions, [{ kind: "envenenado", sourceId: null }]);
+  assert.ok(store.read().some((event) => event.seq > seq && event.type === "sheet_set" && event.payload.playerId === actor));
+  const [standing] = play(actor, { kind: "move_local", moveAction: "stand_up" }, "Me pongo de pie.").results;
+  assert.equal(standing.status, "applied");
+  assert.equal(standing.spentAction, false);
+  assert.match(standing.summary ?? "", /se pone de pie/u);
 });
 
 test("a deal removes only its signer from a fight with two foes", (t) => {
@@ -2702,8 +3232,8 @@ test("a direct question with no visible lead gets a scoped answer alongside othe
     ],
   }, store, ctx);
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-  const answer = outcome.beats.find(({ ref }) => ref === "r:ask")?.confirmedResult ?? "";
-  assert.match(answer, /Ana.*no hay indicios/i);
+  const answer = outcome.beats.find(({ ref }) => ref === "r:ask")?.fact ?? "";
+  assert.match(answer, /Ana.*no alcanza para saberlo/i);
   assert.ok(!answer.includes(span));
   assert.equal(execution.results[1]?.status, "applied");
 });
@@ -2783,11 +3313,76 @@ test("same-band positioning beside an ally spends movement before an out-of-rang
   assert.deepEqual(store.read().filter(({ seq }) => seq > start.seq).filter((event) => event.type === "local_moved")
     .flatMap(({ payload }) => payload.action === "step" ? [[payload.actorId, payload.targetZone]] : []), [[actor, "cerca"]]);
   assert.equal(rules("act").length, 0);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  const refusal = outcome.beats.find(({ ref }) => ref === "r:attack");
+  assert.deepEqual(refusal?.rejectedAction, { actor: "Ana", reason: "out_of_reach", target: "Centinela" });
+  assert.equal(refusal?.requiredText, undefined);
+  assert.doesNotMatch(JSON.stringify(outcome), /\bzona\b|Esquivar|Pasar turno|combat:finish-turn/u);
+});
+
+function sharedFoeCombat(t: TestContext) {
+  const { store, ctx, state, rules } = combatTable(t);
+  const record = (command: Command) => store.record(command, ctx);
+  const foe = createMonster("E", { id: "guard", name: "Sereno", zone: "cuerpo_a_cuerpo" });
+  record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
+    { id: "ana", isPlayer: true, agi: 1 }, { id: "bea", isPlayer: true, agi: 1 },
+    { id: "guard", isPlayer: false, agi: foe.agi, monster: foe },
+  ] } });
+  record({ type: "start_combat", order: [{ id: "guard", initiative: 20 }, { id: "ana", initiative: 15 }, { id: "bea", initiative: 10 }] });
+  const next = (actorId: string) => {
+    record({ type: "next_turn" });
+    record({ type: "resolve_rule", action: "start_turn", args: { actorId } });
+  };
+  const engage = (actorId: string, targetId: string) => record({
+    type: "move_local", sceneId: "yard", actorId, action: "step", targetZone: "cuerpo_a_cuerpo", targetId, cause: { sourceId: actorId },
+  });
+  next("guard"); engage("guard", "bea");
+  next("ana"); engage("ana", "guard");
+  next("bea"); next("guard"); next("ana");
+  return { store, ctx, state, rules };
+}
+
+test("interposing beside an ally engaged with the same foe preserves melee reach", (t) => {
+  const { store, ctx, state, rules } = sharedFoeCombat(t);
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: "ana", text: "Me planto entre Bea y el Sereno y le pego." }],
+    intents: [
+      { id: "step", actor: "ana", kind: "move_local", targetId: "bea", span: "Me planto entre Bea y el Sereno" },
+      { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: "le pego" },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status, rejection }) => [status, rejection?.code]), [
+    ["applied", undefined], ["applied", undefined],
+  ]);
+  assert.equal(rules("act").filter(({ payload }) => payload.args.actorId === "ana").length, 1);
+});
+
+test("approaching a shared foe's adjacent ally puts that ally within checking reach", (t) => {
+  const { store, ctx, state, rules } = sharedFoeCombat(t);
+  const local = () => state().sceneWorld!.actions.get(ctx.sessionId)!;
+  assert.equal(local().positions.get("ana"), "cuerpo_a_cuerpo");
+  assert.equal(state().party.get("bea")?.sheet.zone, "cerca");
+  const execution = executeTurnPlan({
+    runId: ctx.sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: "ana", text: "Me pongo junto a Bea, reviso si está consciente y le pego al Sereno." }],
+    intents: [
+      { id: "step", actor: "ana", kind: "move_local", targetId: "bea", span: "Me pongo junto a Bea" },
+      { id: "check", actor: "ana", kind: "check_condition", targetId: "bea", span: "reviso si está consciente" },
+      { id: "attack", actor: "ana", kind: "attack", targetId: "guard", span: "le pego al Sereno" },
+    ],
+  }, store, ctx);
+  assert.deepEqual(execution.results.map(({ status, rejection }) => [status, rejection?.code]), [
+    ["applied", undefined], ["applied", undefined], ["applied", undefined],
+  ]);
+  const afterStep = replay(store.read().filter(({ seq }) => seq <= execution.results[0].eventSeqs[0]), d20Ruleset);
+  assert.equal(afterStep.sceneWorld?.actions.get(ctx.sessionId)?.engagements.get("ana"), "guard");
+  assert.equal(rules("act").filter(({ payload }) => payload.args.actorId === "ana").length, 1);
 });
 
 function positionedCombat(t: TestContext, {
-  zone = "cerca", allyZone = "cerca", engaged = true,
-}: { zone?: ZoneId; allyZone?: ZoneId; engaged?: boolean } = {}) {
+  zone = "cerca", allyZone = "cerca", engaged = true, guardDef,
+}: { zone?: ZoneId; allyZone?: ZoneId; engaged?: boolean; guardDef?: number } = {}) {
   const table = combatTable(t);
   const { store, ctx, state } = table;
   const record = (command: Command) => store.record(command, ctx);
@@ -2795,6 +3390,7 @@ function positionedCombat(t: TestContext, {
     record({ type: "set_sheet", playerId: id, sheet: { ...makeSheet(id, name), zone: band } });
   }
   const guard = createMonster("E", { id: "guard", name: "Sereno", zone: "cuerpo_a_cuerpo" });
+  if (guardDef !== undefined) Object.assign(guard, { def: guardDef, hp: 50, maxHp: 50 });
   record({ type: "resolve_rule", action: "roll_initiative", args: { combatants: [
     { id: "ana", isPlayer: true, agi: 1 }, { id: "bea", isPlayer: true, agi: 1 },
     { id: "guard", isPlayer: false, agi: guard.agi, monster: guard },
@@ -2813,6 +3409,17 @@ function positionedCombat(t: TestContext, {
   assert.equal(position("bea"), allyZone);
   return { ...table, fight, position };
 }
+
+test("a free quick look reaches an active enemy at Lejos without spending the turn", (t) => {
+  const { play, combat, rules } = positionedCombat(t, { zone: "lejos", engaged: false });
+  const execution = play("ana", { kind: "improvise", quickLook: true, targetId: "guard",
+    improvisation: { id: "gaze", name: "Seguir la mirada", target: "any", roll: "check", stat: "PER", skill: "percibir", difficulty: "media" },
+  }, "Sigo la mirada del Sereno");
+  assert.equal(execution.results[0].status, "applied", execution.results[0].rejection?.message);
+  assert.equal(execution.results[0].spentAction, false);
+  assert.equal(combat()?.actor, "ana");
+  assert.equal(rules("improvise").length, 1);
+});
 
 test("fear explains the blocked approach and the declared carry that depended on it", (t) => {
   const { store, ctx, state, combat, position } = positionedCombat(t, { allyZone: "cuerpo_a_cuerpo", engaged: false });
@@ -2877,7 +3484,7 @@ test("an out-of-range carry names Mara and points to the movement that would hel
   assert.match(text, /Acercarse a Mara/);
 });
 
-test("a two-zone combat move names the distance and one-zone movement limit in narration", (t) => {
+test("a two-zone combat move reports who is out of reach without quoting the movement limit", (t) => {
   const { store, ctx, state, play, position } = positionedCombat(t, {
     zone: "lejos", allyZone: "cuerpo_a_cuerpo", engaged: false,
   });
@@ -2889,8 +3496,9 @@ test("a two-zone combat move names the distance and one-zone movement limit in n
   assert.equal(execution.results[0].rejection?.code, "out_of_range");
   assert.equal(position("ana"), "lejos");
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-  const obstacle = outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText ?? "";
-  assert.match(obstacle, /Mara está a 2 zonas.*solo .*1 zona/u);
+  const refusal = outcome.beats.find(({ kind }) => kind === "rejected");
+  assert.deepEqual(refusal?.rejectedAction, { actor: "Ana", reason: "out_of_reach", target: "Mara" });
+  assert.equal(refusal?.requiredText, undefined);
   const attack = play("ana", { kind: "attack", targetId: "guard" }, "Ataco al Sereno.");
   assert.equal(attack.results[0].rejection?.code, "out_of_range");
   assert.match(attack.results[0].rejection?.obstacle ?? "", /Sereno está a 2 zonas/u);
@@ -2913,8 +3521,9 @@ test("a refused move reports the destination's distance without naming an ally w
   const execution = play("ana", { kind: "move_local", targetId: "bea", zone: "cuerpo_a_cuerpo" },
     "Me acerco a Bea, hacia la zona de cuerpo a cuerpo.");
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.equal(outcome.beats.find(({ kind }) => kind === "rejected")?.requiredText,
-    "Esa zona está a 2 zonas; solo podés avanzar 1 zona por turno.");
+  const refusal = outcome.beats.find(({ kind }) => kind === "rejected");
+  assert.deepEqual(refusal?.rejectedAction, { actor: "Ana", reason: "out_of_reach" });
+  assert.equal(refusal?.requiredText, undefined);
 });
 
 test("a planned Paso turno hands off after movement without spending a primary action", async (t) => {
@@ -2939,7 +3548,8 @@ test("a planned Paso turno hands off after movement without spending a primary a
   assert.equal(execution.results[0].spentAction, false);
   assert.equal(combat()?.actor, "bea");
   const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-  assert.match(outcome.beats[0].confirmedResult ?? "", /Ana.*cede.*iniciativa/u);
+  assert.match(outcome.beats[0].fact, /Ana deja que otro actúe/u);
+  assert.equal(outcome.beats[0].confirmedResult, undefined);
   const outOfTurn = executeTurnPlan({ ...plan, turn: 3, sequence: state().seq }, store, ctx);
   assert.equal(outOfTurn.results[0].rejection?.code, "invalid_timing");
   assert.equal(combat()?.actor, "bea");
@@ -2956,7 +3566,7 @@ test("checking Mara's breathing reports her condition without suggesting dodge o
   assert.match(results[0].summary ?? "", /Mara.*inconsciente/);
 });
 
-test("a short rescue step and subsequent movement refusal tell the hero how to finish the turn", (t) => {
+test("a short rescue step and subsequent movement refusal offer finish-turn controls outside the fiction", (t) => {
   const { store, ctx, play, state, combat, rules } = positionedCombat(t, {
     zone: "cuerpo_a_cuerpo", allyZone: "lejos", engaged: false,
   });
@@ -2979,14 +3589,12 @@ test("a short rescue step and subsequent movement refusal tell the hero how to f
   assert.equal(retry.results[0].rejection?.code, "movement_budget_exhausted");
   assert.equal(combat()?.actor, "ana");
   for (const execution of [first, retry]) {
-    const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
-    const guidance = outcome.beats.find(({ confirmedResult }) => confirmedResult?.includes("Pasar turno"));
-    assert.match(guidance?.fact ?? "", /Ana.*movimiento.*Esquivar.*Pasar turno/u);
-    const draft = {
-      ambience: null, callback: null, invitation: null,
-      beats: outcome.beats.map(({ ref, fact }) => ({ ref, text: ref === guidance?.ref ? "¿Qué hacés?" : fact })),
-    };
-    assert.ok(checkNarration(outcome, draft).some((problem) => problem.includes(guidance!.fact)));
+    const combatGuidance: { seat: string; text: string }[] = [];
+    const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [], combatGuidance });
+    assert.equal(combatGuidance.length, 1);
+    assert.equal(combatGuidance[0].seat, "ana");
+    assert.match(combatGuidance[0].text, /Ana.*movimiento.*Esquivar.*Pasar turno/u);
+    assert.doesNotMatch(JSON.stringify(outcome), /(?:Esquivar|Pasar turno|combat:finish-turn)/u);
   }
   assert.equal(play("ana", { kind: "defend" }, "Uso Esquivar").results[0].status, "applied");
   assert.equal(rules("dodge").length, 1);
@@ -3075,6 +3683,15 @@ test("destinationless retreat moves one band outward, breaks melee, and holds at
     assert.equal(result.eventSeqs.length, zone === expected ? 0 : 1);
     assert.equal(combat()?.actor, "ana");
   }
+});
+
+test("a same-band combat move without a destination explains why it cannot resolve", (t) => {
+  const { store, ctx, play, state } = positionedCombat(t, { engaged: false });
+  const execution = play("ana", { kind: "move_local", zone: "cerca" }, "Me arrimo por el costado");
+  assert.equal(execution.results[0].rejection?.code, "rule_rejected");
+  assert.match(execution.results[0].rejection?.message ?? "", /misma distancia.*destino/u);
+  const outcome = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.match(renderSceneOutcome(outcome), /misma distancia.*destino/u);
 });
 
 test("a retreat toward an ally cannot move inward, but can reposition beside an ally in the same band", (t) => {
@@ -3376,6 +3993,9 @@ test("a partial Huir retreat takes the escaped heroes out, leaves the fallen beh
   assert.equal(farHeal.results[0].rejection?.code, "invalid_target", "a hero left in another room is out of reach");
   assert.equal((state().party.get(left)!.sheet as CharacterSheet).hp, 0);
 
+  const shout = play(carrier, { kind: "callout", targetId: left }, `¡Aguantá, ${leftName}!`);
+  assert.equal(shout.results[0].rejection?.code, "invalid_target", "a hero left in another scene cannot hear a callout");
+
   const back = play(carrier, { kind: "travel", routeId: "back" }, "Vuelvo al patio a buscar a mi compañera");
   assert.equal(back.results[0].status, "applied", JSON.stringify(back.results[0].rejection));
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
@@ -3439,7 +4059,8 @@ test("a retreat split across exits does not move anyone", (t) => {
   }
 });
 
-test("a hosted runtime 2 table drops talk queued before a fight and leaves the room after a full retreat", async (t) => {
+for (const split of [false, true]) test(split ? "a split retreat publishes the resume recap to both seats"
+  : "a hosted runtime 2 table drops talk queued before a fight and leaves the room after a full retreat", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-r2-retreat-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const planned: { text: string; inCombat: boolean }[][] = [];
@@ -3452,7 +4073,8 @@ test("a hosted runtime 2 table drops talk queued before a fight and leaves the r
       planned.push(inputs.map(({ text }) => ({ text, inCombat: fought })));
       const intents = inputs.flatMap(({ seat, text }, i): Record<string, string>[] => {
         if (text === "Ataco al Sereno") return [{ id: `a${i}`, kind: "attack", actor: seat, span: text, targetId: "guard" }];
-        if (text === "Huyo a la sala") return [{ id: `f${i}`, kind: "flee", actor: seat, span: text, exitId: "enter_travel" }];
+        if (text === "Huyo a la sala" || text === "Huyo por el otro lado") return [{ id: `f${i}`, kind: "flee", actor: seat,
+          span: text, exitId: text === "Huyo a la sala" ? "enter_travel" : "dash" }];
         return [];
       });
       const attack = inputs.find(({ text }) => text === "Ataco al Sereno");
@@ -3464,8 +4086,10 @@ test("a hosted runtime 2 table drops talk queued before a fight and leaves the r
     },
   };
   const hostToken = "retreat-host";
+  const kit = sluiceKit(12);
+  if (split) kit.kit.topologies[0].routes.push({ id: "dash", from: "yard", to: "end", method: "travel", requires: [] });
   const srv = createGameServer(model, {
-    audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, manualRolls: false, kitCampaign: sluiceKit(12),
+    audit: () => {}, dataDir: dir, seed: 7, timeoutMs: 30_000, hostToken, manualRolls: false, kitCampaign: kit,
   });
   await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
@@ -3496,10 +4120,26 @@ test("a hosted runtime 2 table drops talk queued before a fight and leaves the r
     for (const [i, { body }] of states.map((body) => ({ body })).entries()) {
       const seat = body.party[i].id;
       if (body.combat.monsters.length && body.phase === "waiting" && body.eligible.includes(seat) && !body.submitted.includes(seat)) {
-        await req(`/games/${gameId}/messages`, tokens[i], { kind: "action", turn: body.turn, inputId: `t${body.turn}`, text: "Huyo a la sala" });
+        await req(`/games/${gameId}/messages`, tokens[i], { kind: "action", turn: body.turn, inputId: `t${body.turn}`,
+          text: split && i === 1 ? "Huyo por el otro lado" : "Huyo a la sala" });
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  if (split) {
+    await srv.close();
+    const path = join(dir, `${gameId}.sqlite`);
+    const log = new SqliteCanonLog(path, undefined, { readOnly: true });
+    try {
+      assert.ok(log.read().some(({ type }) => type === "combat_fled"), "the party retreats");
+      assert.ok(!log.read().some(({ type }) => type === "scene_traveled"), "the party split across exits");
+    } finally { log.close(); }
+    const resumed = new MultiplayerGame(model, gameId, path, () => {});
+    t.after(() => resumed.close());
+    resumed.resume();
+    for (const token of tokens) assert.match(
+      resumed.playerState(Number(state.cursor), 0, 0, token).narration.map(({ text }) => text).join(" "), /Hasta acá:/u);
+    return;
   }
   const regrouped = Number(state.turn);
   await req(`/games/${gameId}/messages`, tokens[0], { kind: "action", turn: regrouped, inputId: "a-after", text: "Miro a Bea" });
@@ -3532,7 +4172,10 @@ async function hostedFight(t: TestContext, { timeoutMs, idle }: { timeoutMs: num
         text: "",
         calls: [{
           id: "plan", name: "submit_turn_plan",
-          args: { intents: inputs.map(({ seat }, i) => ({ id: `a${i}`, kind: "attack", actor: seat, span: "ataco al Sereno", targetId: "guard" })) },
+          args: {
+            intents: inputs.map(({ seat }, i) => ({ id: `a${i}`, kind: "attack", actor: seat, span: "ataco al Sereno", targetId: "guard" })),
+            declarations: inputs.map(({ seat }) => ({ actor: seat, kind: "attack", span: "ataco al Sereno" })),
+          },
         }],
       };
     },
@@ -3588,7 +4231,7 @@ test("a hosted runtime 2 combat turn that times out hands the turn on and narrat
   const { narration } = await hostedFight(t, { timeoutMs: 300, idle: 1 });
   const timedOut = narration.indexOf("Se agotó el tiempo de este turno.");
   assert.ok(timedOut > 0);
-  assert.match(narration[timedOut + 1], /Centinela usa Golpe contra/);
+  assert.match(narration[timedOut + 1], /(?:recibe|evita) el ataque de centinela/iu);
 });
 
 test("new hosted games default to runtime 2 on the canon-demo kit with a fresh seed; legacy checkpoints still restore", async (t) => {
@@ -3684,7 +4327,7 @@ test("a farewell gets an acknowledgment before travel, not a refusal or an escor
   assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
 });
 
-test("an unmatched NPC question is left open without stock dialogue or an unrelated offer", (t) => {
+test("an unmatched NPC acknowledges not knowing without stock dialogue or an unrelated offer", (t) => {
   const { store, state, ctx, play } = combatTable(t);
   const execution = play("ana", { kind: "talk", npcId: "guard" }, "Sereno, ¿quién construyó este dique?");
   const [reply] = utterances(store);
@@ -3692,7 +4335,7 @@ test("an unmatched NPC question is left open without stock dialogue or an unrela
   assert.deepEqual(reply.payload.disclosures, []);
   const [beat] = buildSceneOutcome({ events: store.read(), state: state(), sessionId: ctx.sessionId, execution, delivered: [] }).beats;
   assert.equal(beat.quote, undefined);
-  assert.match(beat.fact, /Centinela dice que no sabe lo suficiente para responder/i);
+  assert.match(beat.fact, /Centinela admite que no lo sabe/i);
   assert.equal(beat.price, undefined);
 
   play("ana", { kind: "talk", npcId: "guard", dialogueKind: "fear" }, "Sereno, ¿qué te preocupa?");
@@ -3715,11 +4358,9 @@ test("NPCs acknowledge a commitment and honor it after a scene change instead of
   assert.match(sealed.beats[0].quote ?? "", /trato hecho/i);
   assert.doesNotMatch(sealed.beats[0].fact, /Esperar inspección/);
   assert.ok(!sealed.callbacks.some(({ ref }) => ref === `callback:e${offer.seq}`));
-  const draft = (text: string) => ({
-    ambience: null, beats: [{ ref: sealed.beats[0].ref, text }], callback: null, invitation: null,
-  });
-  assert.deepEqual(checkNarration(sealed, draft(sealed.beats[0].fact)), []);
-  assert.match(checkNarration(sealed, draft("Sereno: «Todavía no hay trato.»")).join(" "), /trato sellado/);
+  const draft = { ambience: null, segments: [{ kind: "reply", replyId: sealed.beats[0].ref, lead: "Sereno cierra el acuerdo" }], callback: null, invitation: null };
+  assert.deepEqual(checkNarration(sealed, draft), []);
+  assert.match(checkNarration(sealed, { ...draft, segments: [{ kind: "narration", text: "Sereno: «Todavía no hay trato.»" }] }).join(" "), /réplica sellada/);
 
   assert.equal(play("bea", { kind: "travel", routeId: "talk" }).results[0].status, "applied");
   const context = buildPlanContext(state(), store.read(), ctx.sessionId, []);
@@ -3747,7 +4388,7 @@ test("an agreed escort is shown in arrival narration and remains available to th
   const arrival = outcome(journey);
   assert.match(arrival.beats[0].fact, /junto a centinela/i);
   const incomplete = {
-    ambience: null, beats: [{ ref: arrival.beats[0].ref, text: "El grupo llega a la sala de cadenas." }],
+    ambience: null, segments: [{ kind: "narration", text: "El grupo llega a la sala de cadenas." }],
     callback: null, invitation: null,
   };
   assert.match(checkNarration(arrival, incomplete).join(" "), /falta el resultado confirmado: junto a centinela/);
@@ -3796,7 +4437,7 @@ test("a present NPC can offer terms, refuse a gated question, keep their agenda 
   assert.equal(offerBeat?.price, "Esperar inspección");
 
   play("bea", { kind: "talk", npcId: "guard", dialogueKind: "refusal_gated", clueId: "latch" });
-  play("ana", { kind: "talk", npcId: "guard", dialogueKind: "banter" });
+  play("ana", { kind: "talk", npcId: "guard", dialogueKind: "agenda" }, "¿Cuáles son tus motivos?");
   assert.deepEqual(utterances(store).slice(1).map(({ payload }) => [payload.response, payload.gist]), [
     [{ kind: "refusal", reason: "gated", clueId: "latch" }, "Primero aseguren la puerta."],
     [{ kind: "agenda" }, "Prefiero guardarme eso."],
@@ -3901,7 +4542,7 @@ test("approaching a present NPC succeeds and the dependent question is answered"
   assert.equal(utterances(store).length, 1);
 });
 
-test("a held opening attack resolves on its hero's round-1 turn when the hero ahead passes at the table", async (t) => {
+test("a held opening attack appears in the prompt and resolves on confirmation in round 1", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-held-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "game.sqlite");
@@ -3947,7 +4588,12 @@ test("a held opening attack resolves on its hero's round-1 turn when the hero ah
   assert.deepEqual(strikes(), []);
 
   game.message(ana.token, { kind: "ready", turn: 2, inputId: "pass-2" });
-  await settled(3);
+  const pending = await settled(3);
+  assert.equal(pending.combat.currentActor, bea.playerId);
+  assert.ok(game.playerState(0, 0, 0, bea.token).narration.some(({ text }) => text.includes("Te ataco, Mireya") && text.includes("Confirmo")));
+  assert.deepEqual(strikes(), []);
+  game.submit(bea.token, 3, "Confirmo");
+  await settled(4);
   const [strike] = strikes();
   assert.ok(strike, "Bea's declared attack resolved without her typing it again");
   const turn = events().filter((event) => event.type === "turn_started" && event.seq < strike.seq).at(-1);

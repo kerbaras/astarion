@@ -63,8 +63,14 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const unnamed = [...npcs].filter(([id]) => !known.has(id)).map(([, npc]) => npc);
   const npcRole = ({ name, archetype }: Npc) => {
     const role = name.split(", ")[1] ?? archetype;
-    return unnamed.some((npc) => nameForms(npc.name).some((term) => mentionsTableTerm(role, term)))
-      || mentionsPrivateNpcTerm(role) ? "la persona" : role.toLowerCase();
+    const safe = (label: string) => !unnamed.some((npc) =>
+      nameForms(npc.name).some((term) => mentionsTableTerm(label, term))) && !mentionsPrivateNpcTerm(label);
+    if (safe(role)) return role.toLowerCase();
+    if (/^(?:bestia|criatura|animal)\b/iu.test(name) && role.toLowerCase().startsWith(name.toLowerCase() + " ")) {
+      const descriptor = `la criatura${role.slice(name.length)}`;
+      if (safe(descriptor)) return descriptor.toLowerCase();
+    }
+    return "la persona";
   };
   const heroNames = new Set([...state.party.values()].map(({ sheet }) => String(sheet.name).toLowerCase()));
   const isHeroName = (name: string) => heroNames.has(name.toLowerCase());
@@ -95,8 +101,9 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const replacementFor = (term: string, preserveHeroes: boolean) =>
     preserveHeroes && isHeroName(term) ? undefined : byTerm.get(term.toLowerCase());
   const redact = (text: string, pattern: RegExp, preserveHeroes: boolean) => authoredTerms.length ? text.replace(pattern, (match, offset: number) => {
-    const replacement = replacementFor(match, preserveHeroes);
+    let replacement = replacementFor(match, preserveHeroes);
     if (!replacement) return match;
+    if (replacement.startsWith("la criatura ") && /\bla\s+$/iu.test(text.slice(0, offset))) replacement = replacement.slice(3);
     return offset === 0 && /^[\p{Lu}]/u.test(match)
       ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement;
   }) : text;
@@ -124,6 +131,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   };
   return {
     knowsName: (id: string) => known.has(id),
+    publicNames: [...state.party.values()].map(({ sheet }) => String(sheet.name))
+      .concat([...known].flatMap((id) => nameForms(npcs.get(id)!.name)), [...knownSceneNames.values()]),
     mentionsName: (id: string, text: string) => {
       const npc = npcs.get(id);
       return npc && nameForms(npc.name).some((name) => mentionsTableTerm(text, name));

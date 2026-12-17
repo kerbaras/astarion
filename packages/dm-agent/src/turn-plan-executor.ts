@@ -1,15 +1,17 @@
-import { ClueAlreadyKnownError, clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, stakesCheckBlocker } from "@astarion/engine";
+import { isDeepStrictEqual } from "node:util";
+import { clueProp, dealStruck, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
 } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
-import { advanceCombat, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
+import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { toImprovisation } from "./d20.js";
 import { recallPresetPrefix } from "./findings.js";
+import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
@@ -19,7 +21,7 @@ import { rollInstructions } from "./roll-input.js";
 import { buildSceneOutcome, isPartyDefeated, narrateSceneOutcome, renderedOutcomeKeys, renderSceneOutcome } from "./scene-outcome.js";
 import type { Narration, PrivatePayoff } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
-import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, travelDestination } from "./turn-plan.js";
+import { declarationContains, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -45,12 +47,17 @@ type IntentRecorder = {
   previous(intentId: string, subKey: string): CanonEvent | undefined;
 };
 
+export type DeparturePlan = { plan: TurnPlan; results: readonly IntentResult[] };
+
 type ExecutionOptions = {
   manualRolls?: boolean;
   stepId?: string;
   existingResults?: readonly IntentResult[];
   resumedRoll?: { rollId: string; answer?: RollAnswer };
   heldDeclarations?: readonly HeldDeclaration[];
+  waitForHeldConfirmation?: boolean;
+  confirmHeld?: string;
+  pendingDepartures?: readonly DeparturePlan[];
 };
 
 const SKILL_RANGES: Record<string, "self" | "cuerpo_a_cuerpo" | "cerca" | "lejos"> = {
@@ -176,6 +183,15 @@ function reject(
   };
 }
 
+function combatHelpRejection(intent: TurnPlanIntent, state: Projection, sessionId: string,
+  intents: readonly TurnPlanIntent[]): IntentResult | undefined {
+  if (intent.kind !== "help" || !state.sessions.get(sessionId)?.combat
+    || intents.some(({ kind, actor }) => kind === "flee" && actor === (intent.helpedPlayerId ?? intent.targetId))) return;
+  const obstacle = "no puede ayudar porque ese aliado no está huyendo en este turno";
+  return reject(intent, "combat_restriction", "En combate, la Ayuda solo sirve para la huida de un aliado en este mismo turno.",
+    state, sessionId, obstacle);
+}
+
 function summarizeRuleOutcome(event: CanonEvent, state?: Projection): string {
   if ((event.type === "combat_fled" || event.type === "rule_resolved") && event.payload.action === "flee") {
     const sheets = state ? projectCharacterSheets(state) : undefined;
@@ -249,6 +265,212 @@ function resolveCombatant(
 
 type DialogueResponse = Extract<Command, { type: "npc_dialogue" }>["response"];
 
+function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
+  switch (event.type) {
+    case "roll_requested":
+    case "roll_answered":
+    case "roll_cancelled":
+      return false;
+    case "clue_handed_off":
+    case "feature_transitioned":
+      return !explicitAct;
+    case "npc_utterance": {
+      const response = event.payload.response?.kind;
+      return response !== "refusal" && (!explicitAct || (!event.payload.narrativeHandoff && response !== "offer"
+        && response !== "deal" && response !== "acknowledge"));
+    }
+    case "rule_resolved": {
+      const outcome = event.payload.outcome as { success?: boolean; hit?: boolean; attack?: { hit: boolean } | null };
+      return outcome.success !== false && outcome.hit !== false && outcome.attack?.hit !== false;
+    }
+    default:
+      return true;
+  }
+}
+
+type DepartureCondition = NonNullable<TurnPlanIntent["departureCondition"]>[number];
+type DepartureEvidence = { seqs: number[]; questionTurns: number[] };
+type LinkedEvidence = { events: CanonEvent[]; questions: { turn: number; answered: boolean }[] };
+
+function conditionEvidence(requirement: DepartureCondition, state: Projection, sessionId: string,
+  linked: (id: string) => LinkedEvidence): DepartureEvidence | undefined {
+  if (requirement.kind === "act_completed") {
+    if (!requirement.intentId) return;
+    const { events, questions } = linked(requirement.intentId);
+    const questionTurns = questions.filter(({ answered }) => answered).map(({ turn }) => turn);
+    const seqs = events.filter((event) => recordsCompletedAct(event)).map(({ seq }) => seq);
+    return seqs.length || questionTurns.length ? { seqs, questionTurns } : undefined;
+  }
+  const world = state.sceneWorld;
+  const visit = world?.visits.get(sessionId)?.at(-1);
+  const heroes = new Set(presentHeroes(state, sessionId));
+  const seq = (() => {
+    switch (requirement.kind) {
+      case "item_received": {
+        if ("clueId" in requirement) {
+          const transfer = world?.clues.get(requirement.clueId)?.handoffs?.filter((event) => event.sessionId === sessionId).at(-1);
+          return transfer && heroes.has(transfer.toId) ? transfer.seq : undefined;
+        }
+        return world?.npcs.get(requirement.npcId)?.utterances.filter((utterance) => utterance.sessionId === sessionId
+          && utterance.sceneId === visit?.sceneId && utterance.seq > (visit?.entered.seq ?? 0)
+          && utterance.narrativeHandoff?.answerId === requirement.answerId
+          && utterance.recipients.some((id) => heroes.has(id))).at(-1)?.seq;
+      }
+      case "terms_heard":
+      case "deal_accepted": {
+        const response = requirement.kind === "terms_heard" ? "offer" : "deal";
+        return world?.npcs.get(requirement.npcId)?.utterances.filter((utterance) => utterance.sessionId === sessionId
+          && utterance.response?.kind === response && utterance.response.offerId === requirement.offerId
+          && utterance.recipients.some((id) => heroes.has(id))).at(-1)?.seq;
+      }
+      case "feature_changed": {
+        const feature = visit && world?.scenes.get(visit.sceneId)?.features.get(requirement.featureId);
+        const change = feature?.changedBy;
+        return feature?.state === requirement.state && change?.sessionId === sessionId
+          && (!requirement.intentId || linked(requirement.intentId).events.some(({ seq }) => seq === change.seq)) ? change.seq : undefined;
+      }
+    }
+  })();
+  return seq === undefined ? undefined : { seqs: [seq], questionTurns: [] };
+}
+
+function departureTravelers(state: Projection, sessionId: string, { plan, results }: DeparturePlan) {
+  const present = new Set(presentHeroes(state, sessionId));
+  return plan.intents.filter((intent) => intent.kind === "travel" && present.has(intent.actor)
+    && plan.inputs.some(({ id, seat }) => seat === intent.actor
+      && (id === undefined || !plan.consumedInputIds || plan.consumedInputIds.includes(id)))
+    && (!intent.fallbackFor || fallbackActivated(intent.fallbackFor, results.find(({ intentId }) => intentId === intent.fallbackFor?.intentId))));
+}
+
+function prerequisiteAction({ id: _id, span, dependsOn: _dependsOn, fallbackFor: _fallbackFor, ...action }: TurnPlanIntent) {
+  return action.kind === "scene_question" ? { ...action, span } : action;
+}
+
+function crossingTravelers(intent: TurnPlanIntent, plans: readonly DeparturePlan[], state: Projection, sessionId: string) {
+  const destination = travelDestination(state, intent);
+  const route = intent.routeId ?? openTravelRoute(state, sessionId, intent)?.id;
+  const travelers = plans.map((plan) => departureTravelers(state, sessionId, plan).filter((traveler) => {
+    const otherRoute = traveler.routeId ?? openTravelRoute(state, sessionId, traveler)?.id;
+    return travelDestination(state, traveler) === destination && (!route || !otherRoute || otherRoute === route);
+  }));
+  const sharedActors = new Set(travelers.flatMap((entries) => entries.filter(({ sharedDeparture }) => sharedDeparture)
+    .map(({ actor }) => actor)));
+  const shared = intent.sharedDeparture || sharedActors.has(intent.actor);
+  return travelers.map((entries) => entries.filter(({ actor }) => actor === intent.actor || (shared && sharedActors.has(actor))));
+}
+
+function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readonly CanonEvent[], sessionId: string) {
+  const canon = new Map(events.filter((event) => event.sessionId === sessionId).map((event) => [event.seq, event]));
+  const missing: LinkedEvidence = { events: [], questions: [] };
+  const cacheByPlan = plans.map(() => new Map<string, LinkedEvidence>());
+  const hasProof = ({ events, questions }: LinkedEvidence) => events.length > 0 || questions.length > 0;
+  const completed = (action: TurnPlanIntent, index: number): LinkedEvidence => {
+    const { plan, results } = plans[index];
+    const result = results.find(({ intentId }) => intentId === action.id);
+    if (result?.status !== "applied" || result.deferredAttack
+      || action.dependsOn?.some((id) => !hasProof(linked(id, index)))) return missing;
+    const events = [...new Set([...result.eventSeqs, result.repeatOf])].flatMap((seq) => {
+      const event = seq === undefined ? undefined : canon.get(seq);
+      return event && recordsCompletedAct(event, false) ? [event] : [];
+    });
+    const questions = action.kind === "scene_question" && result.questionSequence !== undefined
+      ? [{ turn: plan.turn, answered: action.questionOutcome?.status !== "unknown" }] : [];
+    return { events, questions };
+  };
+  const linked = (id: string, index: number): LinkedEvidence => {
+    const cache = cacheByPlan[index];
+    const cached = cache.get(id);
+    if (cached) return cached;
+    cache.set(id, missing);
+    const original = plans[index].plan.intents.find((action) => action.id === id);
+    if (!original) return missing;
+    const proofs = [
+      completed(original, index),
+      ...plans.slice(index + 1).flatMap(({ plan }, offset) => plan.intents
+        .filter((retry) => isDeepStrictEqual(prerequisiteAction(original), prerequisiteAction(retry)))
+        .map((retry) => completed(retry, index + 1 + offset))),
+    ];
+    const proof = { events: proofs.flatMap(({ events }) => events), questions: proofs.flatMap(({ questions }) => questions) };
+    cache.set(id, proof);
+    return proof;
+  };
+  return linked;
+}
+
+function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly DeparturePlan[], state: Projection,
+  sessionId: string, events: readonly CanonEvent[]): DepartureEvidence | undefined {
+  const travelers = crossingTravelers(intent, plans, state, sessionId);
+  const linked = linkedDepartureEvidence(plans, events, sessionId);
+  const clarified = new Map<string, Set<number>>();
+  const evidence: DepartureEvidence = { seqs: [], questionTurns: [] };
+  for (let index = plans.length - 1; index >= 0; index--) {
+    const crossingIds = new Set(travelers[index].map(({ id }) => id));
+    const resolve = (id: string) => linked(id, index);
+    const namedActs: [actor: string, slot: number][] = [];
+    for (const traveler of travelers[index]) {
+      if (traveler.departureCondition && (!Array.isArray(traveler.departureCondition) || !traveler.departureCondition.length)) return;
+      for (const id of traveler.dependsOn ?? []) {
+        if (crossingIds.has(id)) continue;
+        const { events, questions } = resolve(id);
+        if (!events.length && !questions.length) return;
+        evidence.seqs.push(...events.map(({ seq }) => seq));
+        evidence.questionTurns.push(...questions.map(({ turn }) => turn));
+      }
+      let actSlot = 0;
+      for (const condition of traveler.departureCondition ?? []) {
+        if (condition.kind === "act_completed") {
+          const slot = actSlot++;
+          if (condition.intentId) {
+            if (crossingIds.has(condition.intentId)) continue;
+            namedActs.push([traveler.actor, slot]);
+          } else if (clarified.get(traveler.actor)?.has(slot)) continue;
+        }
+        const proof = conditionEvidence(condition, state, sessionId, resolve);
+        if (!proof) return;
+        evidence.seqs.push(...proof.seqs);
+        evidence.questionTurns.push(...proof.questionTurns);
+      }
+    }
+    for (const [actor, slot] of namedActs) {
+      const slots = clarified.get(actor) ?? new Set<number>();
+      slots.add(slot);
+      clarified.set(actor, slots);
+    }
+  }
+  return evidence;
+}
+
+export function completedConditionalDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
+  plans: readonly DeparturePlan[], since?: { seq: number; turn: number }): TurnPlanIntent[] {
+  const session = state.sessions.get(sessionId);
+  if (!session || session.combat) return [];
+  const chosen = new Map<string, TurnPlanIntent>();
+  for (const entry of [...plans].reverse()) for (const intent of departureTravelers(state, sessionId, entry)) {
+    const { actor } = intent;
+    if (chosen.has(actor) || !(intent.departureCondition || intent.dependsOn?.length)) continue;
+    const route = openTravelRoute(state, sessionId, intent);
+    const evidence = partyDepartureEvidence(intent, plans, state, sessionId, events);
+    if (!route || !evidence || !(evidence.seqs.some((seq) => seq > (since?.seq ?? 0))
+      || (since ? evidence.questionTurns.includes(since.turn) : evidence.questionTurns.length > 0))) continue;
+    chosen.set(actor, { ...intent, id: `handoff-travel_${actor}`, dependsOn: undefined, fallbackFor: undefined,
+      departureCondition: undefined,
+      routeId: route.id, destinationId: route.to });
+  }
+  return [...chosen.values()];
+}
+
+const authoredHandoff = (state: Projection, sessionId: string, sceneId: string, line: string, request: string) => {
+  const promise = line.match(/\b(?:te|les) (?:doy|daré|entrego|entregaré|paso|pasaré) ((?:un|una|el|la) [^.!?;]+)/iu);
+  const item = promise && handoffItem(promise[1]);
+  if (!item || !mentionsTableTerm(request, item)
+    || !/\b(?:baj\p{L}*|darnos|dar[nm]e|entreg\p{L}*|pas\p{L}*|tir\p{L}*|esper\p{L}*)\b/iu.test(request)) return;
+  for (const route of state.sceneWorld?.topology.routes ?? []) {
+    if (route.from !== sceneId || routeNeed(state, sessionId, route)) continue;
+    const handoff = crossingHandoff(route.crossing);
+    if (handoff?.item === item) return handoff;
+  }
+};
+
 const responseKey = (response: DialogueResponse) => [
   response.kind,
   "reason" in response ? response.reason : "",
@@ -270,31 +492,17 @@ function npcReply(state: Projection, sessionId: string, npcId: string, intent: T
   if (mode === "refusal_boundary" || mode === "threat" || mode === "plea") return { kind: "refusal", reason: "boundary" };
   if (mode === "refusal_gated" && clueId) return { kind: "refusal", reason: "gated", clueId };
   if ((mode === "answer" || !mode) && clueId) return { kind: "answer", clueId };
-  if (mode === "agenda" || mode === "banter") return { kind: "agenda" };
+  if (mode === "agenda") return { kind: "agenda" };
   if (mode === "fear") return { kind: "fear" };
   return { kind: "refusal", reason: "unknown" };
 }
 
 function freeNpcReply(state: Projection, sessionId: string, response: DialogueResponse) {
+  if (state.sessions.get(sessionId)?.combat) return false;
   if (response.kind === "farewell" || response.kind === "acknowledge") return true;
-  if (response.kind === "identity") return !state.sessions.get(sessionId)?.combat;
-  if (response.kind !== "answer" && !(response.kind === "refusal" && response.reason === "gated")) return false;
-  const world = state.sceneWorld;
-  const session = state.sessions.get(sessionId);
-  return Boolean(world && session?.sceneId && !session.combat && clueProp(world, sessionId, session.sceneId, response.clueId));
-}
-
-function informationalTalk(intent: TurnPlanIntent): boolean {
-  return intent.kind === "talk" && (intent.dialogueKind === undefined
-    ? intent.span.includes("?")
-    : ["answer", "identity", "known", "agenda", "fear", "refusal_gated", "refusal_unknown"].includes(intent.dialogueKind));
-}
-
-function sharesTalkAction(first: TurnPlanIntent, second: TurnPlanIntent, inputs: TurnPlan["inputs"]): boolean {
-  if (!first.npcId || first.npcId !== second.npcId || !informationalTalk(first) || !informationalTalk(second)
-    || first.span.includes(second.span) || second.span.includes(first.span)) return false;
-  const source = inputs.find(({ seat, text }) => seat === first.actor && text.includes(first.span));
-  return source?.text.includes(second.span) ?? false;
+  return response.kind === "identity" || response.kind === "known" || response.kind === "answer"
+    || response.kind === "agenda" || response.kind === "fear"
+    || (response.kind === "refusal" && response.reason !== "boundary");
 }
 
 function isEngaged(state: Projection, sessionId: string, a: string, b: string): boolean {
@@ -411,12 +619,13 @@ export function executeTurnPlan(
         };
       }
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
-      const regrouped = followRetreat(resumedEvent, waiting.intentId, recordIdempotent,
+      const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
         () => replay(store.read(), d20Ruleset), context.sessionId);
       if (regrouped) waiting.eventSeqs.push(regrouped.seq);
       waiting.status = "applied";
       waiting.rollId = undefined;
-      waiting.spentAction = PRIMARY_ACTION_KINDS.has(waiting.kind);
+      waiting.spentAction = PRIMARY_ACTION_KINDS.has(waiting.kind)
+        && !(resumedEvent.type === "rule_resolved" && resumedEvent.payload.args.quickLook === true);
       waiting.summary = summarizeRuleOutcome(resumedEvent, stateAfterAnswer);
     }
   }
@@ -427,20 +636,19 @@ export function executeTurnPlan(
   // 2. Reconstruct per-actor budget & help declarations from prior results + current projection
   const initialState = replay(store.read(), d20Ruleset);
   const actionSpent = new Set<string>();
-  const spendingIntents = new Map<string, TurnPlanIntent>();
-  const spendAction = (actor: string, intent: TurnPlanIntent | undefined) => {
-    actionSpent.add(actor);
-    if (intent) spendingIntents.set(actor, intent);
-  };
   const movementUsed = new Set<string>();
   const spendsMovement = (result: IntentResult) => result.kind === "move_local" &&
-    (result.eventSeqs.length > 0 || plan.intents.find(({ id }) => id === result.intentId)?.moveAction !== "disengage");
+    (result.eventSeqs.length > 0 || !["disengage", "stand_up"].includes(
+      plan.intents.find(({ id }) => id === result.intentId)?.moveAction ?? ""));
   const helpSeqByTarget = new Map<string, number[]>();
   const combatHelperByTarget = new Map<string, string>();
   const answeredQueries = new Set<string>();
 
   const initialFight = initialState.sessions.get(context.sessionId)?.combat
     ? initialState.sceneWorld?.actions.get(context.sessionId) : undefined;
+  const openingInPlan = (events: readonly CanonEvent[]) => events.some(
+    (event) => event.seq > plan.sequence && event.sessionId === context.sessionId && event.type === "combat_started",
+  );
   if (initialFight) {
     for (const [actor, spent] of initialFight.actions) {
       if (spent.used > 0) actionSpent.add(actor);
@@ -448,8 +656,8 @@ export function executeTurnPlan(
   }
   for (const r of results) {
     if (r.status === "applied" || r.status === "awaiting_roll") {
-      if (spendsMovement(r)) movementUsed.add(r.actor);
-      if (r.spentAction || r.deferredAttack) spendAction(r.actor, plan.intents.find(({ id }) => id === r.intentId));
+      if (!r.deferredAttack && spendsMovement(r)) movementUsed.add(r.actor);
+      if (r.spentAction) actionSpent.add(r.actor);
     }
     const help = r.kind === "help" && r.status === "applied" && r.eventSeqs.length
       ? plan.intents.find(({ id }) => id === r.intentId) : undefined;
@@ -481,6 +689,13 @@ export function executeTurnPlan(
     // Check authorized fallback condition
     if (intent.fallbackFor) {
       const primary = resultsById.get(intent.fallbackFor.intentId);
+      const hero = primary?.deferredAttack && primary.actor === intent.actor && projectCharacterSheets(state).get(intent.actor);
+      if (hero) {
+        const held = holdForTurn(intent, hero.name, undefined, [], "").result;
+        results.push(held);
+        resultsById.set(intent.id, held);
+        continue;
+      }
       if (!fallbackActivated(intent.fallbackFor, primary)) {
         const skipped: IntentResult = {
           intentId: intent.id,
@@ -532,18 +747,34 @@ export function executeTurnPlan(
       }
     }
 
+    const combat = state.sessions.get(context.sessionId)?.combat;
+    const freeReply = intent.kind === "talk" && intent.npcId
+      && freeNpcReply(state, context.sessionId, npcReply(state, context.sessionId, intent.npcId, intent, heard));
+    const linked = intent.findingFromIntentId ? resultsById.get(intent.findingFromIntentId) : undefined;
+    if ((linked?.actor === intent.actor && linked.deferredAttack) || (combat?.round === 1 && openingInPlan(events)
+      && turnIndex(combat, intent.actor) > turnIndex(combat, combat.actor)
+      && intent.kind !== "query" && intent.kind !== "scene_question" && intent.dialogueKind !== "callout"
+      && intent.kind !== "callout" && !freeReply && !stationaryPosition(intent))) {
+      const hero = projectCharacterSheets(state).get(intent.actor);
+      if (hero && intent.kind !== "attack" && intent.kind !== "skill") {
+        const result = holdForTurn(intent, hero.name, undefined, [], "").result;
+        results.push(result);
+        resultsById.set(intent.id, result);
+        continue;
+      }
+    }
+
     // Combat Help only lasts for this plan, so it must back an ally's Huir declared in it.
-    if (intent.kind === "help" && state.sessions.get(context.sessionId)?.combat
-      && !plan.intents.some(({ kind, actor }) => kind === "flee" && actor === (intent.helpedPlayerId ?? intent.targetId))) {
-      const rejected = reject(intent, "combat_restriction",
-        "En combate, la Ayuda solo sirve para la huida de un aliado en este mismo turno.", state, context.sessionId);
-      results.push(rejected);
-      resultsById.set(intent.id, rejected);
+    const rejectedHelp = combatHelpRejection(intent, state, context.sessionId, plan.intents);
+    if (rejectedHelp) {
+      results.push(rejectedHelp);
+      resultsById.set(intent.id, rejectedHelp);
       continue;
     }
 
     if (intent.kind === "support" && state.sessions.get(context.sessionId)?.combat && independent(intent)
-      && plan.intents.some((other) => other.kind === "defend" && other.actor === intent.actor && independent(other))
+      && plan.intents.some((other) => other.kind === "defend" && other.actor === intent.actor
+        && (intent.supportAction === "assist" || other.span === intent.span) && independent(other))
       && !plan.intents.some(({ dependsOn, fallbackFor }) => dependsOn?.includes(intent.id) || fallbackFor?.intentId === intent.id)) {
       const skipped: IntentResult = {
         intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "not_chosen", eventSeqs: [], spentAction: false,
@@ -560,12 +791,8 @@ export function executeTurnPlan(
       resultsById.set(intent.id, rejected);
       continue;
     }
-    const freeReply = intent.kind === "talk" && intent.npcId
-      && freeNpcReply(state, context.sessionId, npcReply(state, context.sessionId, intent.npcId, intent, heard));
-    const priorAction = spendingIntents.get(intent.actor);
-    const sameTalk = priorAction && !state.sessions.get(context.sessionId)?.combat
-      && sharesTalkAction(priorAction, intent, plan.inputs);
-    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !sameTalk && actionSpent.has(intent.actor)) {
+    const freeImprovisation = !combat && freeExplorationImprovisation(intent, state, context.sessionId);
+    if (PRIMARY_ACTION_KINDS.has(intent.kind) && !freeReply && !freeImprovisation && !freeCombatIntent(intent) && actionSpent.has(intent.actor)) {
       const rejected = reject(
         intent,
         "action_budget_exhausted",
@@ -598,7 +825,7 @@ export function executeTurnPlan(
           continue;
         }
       }
-      const departure = partyDeparture(intent, plan, results, state, context.sessionId);
+      const departure = partyDeparture(intent, plan, results, state, context.sessionId, events, options.pendingDepartures ?? []);
       if (departure) {
         results.push(departure);
         resultsById.set(intent.id, departure);
@@ -622,14 +849,12 @@ export function executeTurnPlan(
       heard,
     );
 
-    if (sameTalk) outcome.result.spentAction = false;
     results.push(outcome.result);
     resultsById.set(intent.id, outcome.result);
 
     if (outcome.result.status === "applied" || outcome.result.status === "awaiting_roll") {
-      if (spendsMovement(outcome.result)) movementUsed.add(intent.actor);
-      // A held opening action is the hero's primary action, taken when their turn comes.
-      if (outcome.result.spentAction || outcome.result.deferredAttack) spendAction(intent.actor, intent);
+      if (!outcome.result.deferredAttack && spendsMovement(outcome.result)) movementUsed.add(intent.actor);
+      if (outcome.result.spentAction) actionSpent.add(intent.actor);
     }
 
     if (outcome.pendingRollEvent) {
@@ -648,9 +873,14 @@ export function executeTurnPlan(
   const fightSeq = () => store.read().filter((event) => event.type === "combat_started"
     && event.sessionId === context.sessionId).at(-1)?.seq;
   const openingFight = fightSeq();
-  const declared = [...options.heldDeclarations ?? [], ...results.flatMap((result) => {
+  const overrides = new Set(options.waitForHeldConfirmation && !options.confirmHeld
+    ? plan.intents.filter(({ kind }) => kind !== "query" && kind !== "scene_question").map(({ actor }) => actor) : []);
+  const declared = [...options.heldDeclarations?.filter(({ intent }) => !overrides.has(intent.actor)) ?? [], ...results.flatMap((result) => {
     const intent = result.deferredAttack && plan.intents.find(({ id }) => id === result.intentId);
-    return intent && openingFight !== undefined ? [{ turn: plan.turn, combatSeq: openingFight, intent }] : [];
+    if (!intent || openingFight === undefined) return [];
+    const { fallbackFor } = intent;
+    const alreadyActivated = fallbackFor && fallbackActivated(fallbackFor, resultsById.get(fallbackFor.intentId));
+    return [{ turn: plan.turn, combatSeq: openingFight, intent: alreadyActivated ? { ...intent, fallbackFor: undefined } : intent }];
   })];
   const heldId = ({ turn, intent }: HeldDeclaration) => `held:${turn}:${intent.id}`;
   const waiting = () => {
@@ -661,31 +891,69 @@ export function executeTurnPlan(
   // Hand off only for a pass or action taken during this combat turn.
   let handOff = results.some((r) => r.actor === turnActor && (r.spentAction || r.kind === "pass_turn") && r.status === "applied"
     && (plan.sequence >= turnStart || r.eventSeqs.some((seq) => seq > turnStart))) ? turnActor : undefined;
+  let continuing = Boolean(options.confirmHeld && options.confirmHeld === turnActor && handOff);
   for (;;) {
-    const turns = advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff })
+    const turns = continuing ? [] : advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key), { handOff })
       .map(({ seq }) => seq);
+    if (!continuing) handOff = undefined;
     const state = read();
     const actor = state.sessions.get(context.sessionId)?.combat?.actor;
-    const held = actor && state.sceneWorld?.actions.get(context.sessionId)?.started
-      ? waiting().find(({ intent }) => intent.actor === actor) : undefined;
+    const queued = actor && (!options.waitForHeldConfirmation || options.confirmHeld === actor)
+      && state.sceneWorld?.actions.get(context.sessionId)?.started ? waiting().filter(({ intent }) => intent.actor === actor) : [];
+    const held = queued[0];
     if (!held) {
+      if (continuing) {
+        continuing = false;
+        continue;
+      }
       combatSeqs.push(...turns);
       break;
     }
     // The hero's declared action resolves at the start of their own turn, told after the turns that led to it.
-    const intent = { ...held.intent, id: heldId(held) };
-    const outcome = adjudicateIntent(intent, state, context.sessionId, Boolean(options.manualRolls), recordIdempotent,
-      syncCombatSheets, helpSeqByTarget, combatHelperByTarget, answeredQueries, read, combatSeqs, heard);
-    if (outcome.result.status === "rejected") combatSeqs.push(...turns);
+    const intent = { ...held.intent, id: heldId(held), ...(held.intent.findingFromIntentId && {
+      findingFromIntentId: `held:${held.turn}:${held.intent.findingFromIntentId}`,
+    }) };
+    const obstacle = intent.dependsOn?.map((id) => resultsById.get(`held:${held.turn}:${id}`))
+      .some((dependency) => dependency?.status === "rejected");
+    const budgetSpent = PRIMARY_ACTION_KINDS.has(intent.kind) && !freeCombatIntent(intent)
+      && (handOff === intent.actor || Boolean(state.sceneWorld?.actions.get(context.sessionId)?.actions.get(intent.actor)?.used));
+    const rejectedHelp = combatHelpRejection(intent, state, context.sessionId, plan.intents);
+    const closedFallback = intent.fallbackFor
+      && !fallbackActivated(intent.fallbackFor, resultsById.get(`held:${held.turn}:${intent.fallbackFor.intentId}`));
+    const outcome: Adjudication = closedFallback
+      ? { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor,
+        status: "not_chosen", eventSeqs: [], spentAction: false } }
+      : obstacle
+      ? { result: reject(intent, "dependency_not_met", "El paso previo no se concretó.", state, context.sessionId, "no puede hacerlo porque el paso anterior no se concretó") }
+      : budgetSpent
+        ? { result: reject(intent, "action_budget_exhausted", "Ya usaste tu acción en este turno.", state, context.sessionId) }
+        : rejectedHelp ? { result: rejectedHelp }
+        : adjudicateIntent(intent, state, context.sessionId, Boolean(options.manualRolls), recordIdempotent,
+          syncCombatSheets, helpSeqByTarget, combatHelperByTarget, answeredQueries, read, combatSeqs, heard);
+    outcome.result.heldIntent = intent;
+    if (outcome.result.status === "rejected" || outcome.result.status === "not_chosen") combatSeqs.push(...turns);
     else outcome.result.eventSeqs.unshift(...combatSeqs.splice(0), ...turns);
     results.push(outcome.result);
     resultsById.set(intent.id, outcome.result);
     if (outcome.pendingRollEvent) {
       return { plan, results, committedSeqs, pendingRoll: pendingRollInfo(outcome.pendingRollEvent, intent.id) };
     }
-    handOff = outcome.result.status === "applied" && outcome.result.spentAction ? held.intent.actor : undefined;
+    if (outcome.result.status === "applied" && (outcome.result.spentAction || intent.kind === "pass_turn")) handOff = intent.actor;
+    continuing = queued.length > 1;
   }
-  return { plan, results, committedSeqs, combatSeqs, heldDeclarations: waiting() };
+  const state = read();
+  const combat = state.sessions.get(context.sessionId)?.combat;
+  const heldDeclarations = waiting().filter(({ intent }) => combat && turnIndex(combat, intent.actor) >= turnIndex(combat, combat.actor));
+  for (const held of declared) {
+    if (resultsById.has(heldId(held)) || heldDeclarations.includes(held)) continue;
+    const intent = { ...held.intent, id: heldId(held) };
+    const hero = projectCharacterSheets(state).get(intent.actor);
+    const obstacle = !combat ? "no puede hacer la maniobra pendiente porque terminó la pelea"
+      : hero?.caido || (hero && hero.hp <= 0) ? "no puede hacer la maniobra pendiente porque cayó"
+      : "no hizo la maniobra pendiente antes de ceder la iniciativa";
+    results.push({ ...reject(intent, "invalid_timing", obstacle, state, context.sessionId, obstacle), heldIntent: intent });
+  }
+  return { plan, results, committedSeqs, combatSeqs, heldDeclarations };
 }
 
 function fallbackActivated(rule: NonNullable<TurnPlanIntent["fallbackFor"]>, primary: IntentResult | undefined) {
@@ -727,6 +995,7 @@ const supportDescriptions = {
   watch: "se queda de vigía y vigila los alrededores",
   listen: "se queda escuchando con atención",
   assist: "presta apoyo a la maniobra",
+  position: "sigue en el mismo sitio",
 };
 
 function partyDeparture(
@@ -735,34 +1004,47 @@ function partyDeparture(
   results: readonly IntentResult[],
   state: Projection,
   sessionId: string,
+  events: readonly CanonEvent[],
+  pending: readonly DeparturePlan[],
 ): IntentResult | undefined {
   const destination = travelDestination(state, intent);
   if (!destination) return undefined;
   const resolved = new Map(results.map((result) => [result.intentId, result]));
-  const headingThere = (other: TurnPlanIntent) => other.kind === "travel"
-    && travelDestination(state, other) === destination
+  const present = new Set(presentHeroes(state, sessionId));
+  const sameDestination = (other: TurnPlanIntent) => other.kind === "travel" && travelDestination(state, other) === destination;
+  const headingThere = (other: TurnPlanIntent) => sameDestination(other)
     && !other.dependsOn?.some((id) => resolved.has(id) && resolved.get(id)!.status !== "applied")
     && (!other.fallbackFor || fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)));
   const departed = results.find((result) => result.kind === "travel" && result.status === "applied"
     && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
   const arrival = state.sceneWorld?.visits.get(sessionId)?.at(-1);
-  if (departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId)) {
+  const joined = departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId);
+  const before = joined ? replay(events.filter(({ seq }) => seq < arrival.entered.seq), d20Ruleset) : state;
+  if (!partyDepartureEvidence(intent, [...pending, { plan, results }], before, sessionId, events)) {
+    const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
+    return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
+  }
+  if (joined) {
     return {
-      intentId: intent.id,
-      kind: intent.kind,
-      actor: intent.actor,
-      status: "applied",
-      eventSeqs: [...departed.eventSeqs],
-      spentAction: false,
+      intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+      eventSeqs: [...departed.eventSeqs], spentAction: false,
     };
   }
-  if (results.some(({ kind, status }) => kind === "travel" && status === "applied")) {
+  const dependencies = new Set(intent.dependsOn);
+  for (const id of dependencies) {
+    for (const dep of plan.intents.find((other) => other.id === id)?.dependsOn ?? []) dependencies.add(dep);
+  }
+  const stops = new Set(results.filter(({ kind, status, intentId }) => kind === "travel" && status === "applied"
+    && dependencies.has(intentId) && plan.intents.some((other) => other.id === intentId && other.intermediateStop))
+    .flatMap(({ eventSeqs }) => eventSeqs));
+  if (results.some(({ kind, status, intentId, eventSeqs }) => kind === "travel" && status === "applied"
+    && !eventSeqs.some((seq) => stops.has(seq))
+    && !plan.intents.some((other) => other.id === intentId && other.intermediateStop && dependencies.has(intentId)))) {
     return reject(intent, "route_unavailable", "Esa ruta no está disponible desde la escena actual.", state, sessionId);
   }
   const route = openTravelRoute(state, sessionId, intent);
   if (!route) return undefined;
   const sheets = projectCharacterSheets(state);
-  const present = new Set(presentHeroes(state, sessionId));
   const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
   const priorVetoes = new Set([
     ...(plan.heldDepartures ?? []).flatMap(({ routeId, vetoIds }) => routeId === route.id ? vetoIds ?? [] : []),
@@ -842,7 +1124,8 @@ function adjudicateIntent(
       const actor = sheets.get(intent.actor);
       const support = intent.supportAction;
       if (!support) return { result: reject(intent, "invalid_source", "Indicá cómo querés apoyar.", state, sessionId) };
-      if (combat && combat.actor !== intent.actor) {
+      const positioning = stationaryPosition(intent);
+      if (combat && combat.actor !== intent.actor && !positioning) {
         return { result: reject(intent, "invalid_timing", "Todavía no es tu turno en el combate.", state, sessionId) };
       }
       if (!scene || !actor || actor.hp <= 0 || actor.caido || actor.conditions.some(({ kind }) => kind === "aturdido")) {
@@ -850,13 +1133,14 @@ function adjudicateIntent(
       }
       const ally = intent.targetId && intent.targetId !== actor.id ? sheets.get(intent.targetId) : undefined;
       const feature = intent.featureId ? scene.features.get(intent.featureId) : undefined;
-      const posture = support === "cover" && ally ? `se queda cubriendo a ${ally.name}`
+      const posture = positioning ? supportDescriptions.position
+        : support === "cover" && ally ? `se queda cubriendo a ${ally.name}`
         : support === "guard" && ally ? `se queda de guardia junto a ${ally.name}`
         : support === "guard" && feature ? `se queda de guardia junto a ${feature.name}`
         : supportDescriptions[support];
       return { result: {
         intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
-        summary: `${actor.name} ${posture}.`, spentAction: true,
+        summary: `${actor.name} ${posture}.`, spentAction: !positioning,
       } };
     }
     switch (intent.kind) {
@@ -867,7 +1151,8 @@ function adjudicateIntent(
           ? featureReachLine(scene, hero, feature) ?? `${feature.name} ya está a tu alcance`
           : undefined;
         return {
-          result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], summary, spentAction: false },
+          result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+            eventSeqs: [], summary, spentAction: false, questionSequence: state.seq },
         };
       }
 
@@ -878,7 +1163,7 @@ function adjudicateIntent(
         }
         const otherNames = [...sheets.values()].filter(({ id }) => id !== hero.id).map(({ name }) => name);
         const { sheet: own, rules } = queryAnswers(makeQuerySheet(hero), intent.question ?? intent.span, otherNames);
-        const fresh = [...own.map((line) => [`${hero.id}:${line}`, line]), ...rules.map((line) => [line, line])]
+        const fresh = [...own, ...rules].map((line) => [`${hero.id}:${line}`, line])
           .filter(([key]) => !answeredQueries.has(key));
         fresh.forEach(([key]) => answeredQueries.add(key));
         const queryAnswer = fresh.map(([, line]) => line).join(" ") || undefined;
@@ -902,10 +1187,9 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_actor", "El personaje no puede observar desde acá.", state, sessionId) };
         }
         const feature = intent.featureId && scene.features.get(intent.featureId);
-        const subject = feature ? ` hacia ${feature.name}` : " con atención";
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
-          summary: `${hero.name} mira${subject} desde donde está.`, spentAction: false,
+          ...(feature && { summary: `${hero.name} examina ${feature.name}.` }), spentAction: false,
         } };
       }
 
@@ -920,6 +1204,10 @@ function adjudicateIntent(
             return { result: reject(intent, "invalid_actor", "El personaje no puede moverse ahora.", state, sessionId) };
           }
           const action = intent.moveAction ?? "step";
+          if (!inCombat && action === "stand_up" && !actor.sheet.conditions.some(({ kind }) => kind === "derribado")) {
+            return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+              eventSeqs: [], summary: `${actor.sheet.name} se pone de pie.`, spentAction: false } };
+          }
           const engage = action === "engage";
           const disengage = action === "disengage";
           if (disengage && !inCombat) {
@@ -936,6 +1224,7 @@ function adjudicateIntent(
                 actor: intent.actor,
                 status: "applied",
                 eventSeqs: [],
+                approach: { targetId: approached.id, arrived: true },
                 summary: `${hero?.name ?? intent.actor} se acerca a ${npcName(approached.id, approached.name)}.`,
                 spentAction: false,
               },
@@ -968,6 +1257,7 @@ function adjudicateIntent(
                 actor: intent.actor,
                 status: "applied",
                 eventSeqs: step ? [step.seq] : [],
+                approach: { targetId: approachedFeature.id, arrived },
                 summary,
                 spentAction: false,
               },
@@ -987,12 +1277,16 @@ function adjudicateIntent(
             : disengage ? ZONES[Math.min(currentRank + 1, ZONE_ORDER.lejos)] : currentZone;
           const committed = recordIdempotent.previous(intent.id, "move-local");
           const step = committed?.type === "local_moved" && committed.payload.action === "step" ? committed.payload : undefined;
-          const targetZone = step?.targetZone ?? (engage ? "cuerpo_a_cuerpo" : intent.zone ?? nextBand);
+          const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
+          const sharedEngagement = inCombat && action === "step" && !intent.zone
+            && target?.actorKind === actor.actorKind && anchorZone !== undefined
+            && Math.abs(ZONE_ORDER[anchorZone] - currentRank) <= 1
+            && shareEngagedFoe(engagements, intent.actor, target.sheet.id);
+          const targetZone = step?.targetZone ?? (engage ? "cuerpo_a_cuerpo" : intent.zone ?? (sharedEngagement ? currentZone : nextBand));
           const sameBand = !committed && targetZone === currentZone;
           const sameBandStep = sameBand && action === "step";
           const sameBandRetreat = sameBand && disengage;
-          const engagements = sameBandRetreat ? state.sceneWorld?.actions.get(sessionId)?.engagements : undefined;
-          const engaged = engagements && (engagements.has(intent.actor) || [...engagements.values()].includes(intent.actor));
+          const engaged = sameBandRetreat && engagements && (engagements.has(intent.actor) || [...engagements.values()].includes(intent.actor));
           if (!committed && disengage && ZONE_ORDER[targetZone] < currentRank) {
             return { result: reject(intent, "rule_rejected", "No podés retroceder hacia una zona más cercana.", state, sessionId) };
           }
@@ -1005,7 +1299,8 @@ function adjudicateIntent(
             return { result: reject(intent, "invalid_timing", "No es su turno de moverse.", state, sessionId) };
           }
           if (sameBandStep && inCombat && !target) {
-            return { result: reject(intent, "rule_rejected", "Elegí otra posición.", state, sessionId) };
+            const obstacle = "ya está a esa misma distancia y no indicó un destino concreto al que moverse";
+            return { result: reject(intent, "rule_rejected", "Ya estás a esa misma distancia. Indicá un destino concreto para moverte.", state, sessionId, obstacle) };
           }
           if ((sameBandStep && !inCombat) || holdingAtRange) {
             return {
@@ -1055,7 +1350,7 @@ function adjudicateIntent(
                 ? `${actor.sheet.name} ${target?.actorKind === actor.actorKind && targetZone === anchorZone
                   ? `retrocede junto a ${npcName(target.sheet.id, target.sheet.name)}` : "retrocede un tramo"}.`
                 : action !== "stand_up" && target
-                  ? `${actor.sheet.name} ${engagementTarget ? "se traba cuerpo a cuerpo con" : target.actorKind === actor.actorKind && targetZone === anchorZone
+                  ? `${actor.sheet.name} ${engagementTarget ? "se traba cuerpo a cuerpo con" : target.actorKind === actor.actorKind && (targetZone === anchorZone || sharedEngagement)
                   ? "se coloca junto a" : reposition ? "se coloca en dirección a" : "avanza un tramo hacia"} ${npcName(target.sheet.id, target.sheet.name)}.`
                   : undefined,
               spentAction: false,
@@ -1142,6 +1437,8 @@ function adjudicateIntent(
         if (!intent.bodyAction) {
           return { result: reject(intent, "invalid_source", "Indicá cómo querés revisar el cuerpo.", state, sessionId) };
         }
+        const monster = world.actions.get(sessionId)?.monsters.get(body.id);
+        const bodyState = monster && monster.hp <= 0 ? " El cuerpo no respira." : "";
         const taking = intent.bodyAction === "take";
         if (taking && intent.itemSpan && !declarationContains(intent.span, intent.itemSpan)) {
           return { result: reject(intent, "invalid_source", "Indicá el objeto que se mencionó al revisar el cuerpo.", state, sessionId) };
@@ -1176,9 +1473,10 @@ function adjudicateIntent(
         if (taking && intent.clueId && !eventSeqs.length) {
           return { result: reject(intent, "missing_item", "Ese objeto no se puede recuperar de este cuerpo.", state, sessionId) };
         }
-        const summary = eventSeqs.length ? undefined : names.length
+        const found = eventSeqs.length ? undefined : names.length
           ? `${actor.name} revisa el cuerpo y encuentra: ${names.join(", ")}.`
           : `${actor.name} revisa el cuerpo y no encuentra nada${taking ? " que pueda llevarse" : ""}.`;
+        const summary = found && `${found}${taking ? "" : bodyState}`;
         return { result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs, summary, spentAction: false,
         } };
@@ -1212,6 +1510,18 @@ function adjudicateIntent(
           };
         }
         const mode = intent.dialogueKind;
+        if (mode === "local_guidance") {
+          const route = intent.routeId && openTravelRoute(state, sessionId, intent);
+          if (!route || state.sceneWorld?.scenes.get(route.to)?.definition.regionId !== scene.regionId) {
+            return { result: reject(intent, "invalid_source", "No hay una ruta abierta hacia ese lugar de la localidad.", state, sessionId) };
+          }
+          return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied", eventSeqs: [],
+            spentAction: inCombat, guidanceDestinationId: route.to } };
+        }
+        if (mode === "banter" || mode === "callout") {
+          return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied",
+            eventSeqs: [], spentAction: inCombat && mode !== "callout" } };
+        }
         if (mode === "threat" || mode === "plea") {
           const skill = mode === "threat" ? "intimidar" : "persuadir";
           const check = (state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? []).find((entry) =>
@@ -1239,6 +1549,28 @@ function adjudicateIntent(
           || (response.kind === "refusal" && response.reason === "boundary")
           ? resolveNpcDialogue(state, sessionId, { sceneId: scene.id, npcId: npc.id, response, recipients }).gist
           : undefined;
+        if (!inCombat && response.kind === "known" && currentLine) {
+          const previous = recordIdempotent.previous(intent.id, "narrative-handoff");
+          const priorHandoff = npc.utterances.find((entry) => entry.narrativeHandoff?.answerId === response.answerId
+            && recipients.every((id) => entry.recipients.includes(id)));
+          const promised = npc.utterances.some((entry) => entry.response?.kind === "known"
+            && entry.response.answerId === response.answerId && entry.gist === currentLine && heard(entry.seq));
+          const handoff = promised ? authoredHandoff(state, sessionId, scene.id, currentLine, intent.span) : undefined;
+          if (previous || handoff && !priorHandoff) {
+            const event = previous ?? (handoff && recordIdempotent({
+              type: "record_npc_utterance", sceneId: scene.id, npcId: npc.id, recipients, disclosures: [],
+              gist: handoff.gist,
+              narrativeHandoff: { answerId: response.answerId, lead: handoff.lead },
+              cause: { sourceId: intent.actor },
+            }, intent.id, "narrative-handoff"));
+            if (event) return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied",
+              eventSeqs: [event.seq], spentAction: false } };
+          }
+          if (handoff && priorHandoff) {
+            return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied",
+              eventSeqs: [], spentAction: false, repeatOf: priorHandoff.seq } };
+          }
+        }
         const earlier = response.kind === "acknowledge" || response.kind === "escort" || response.kind === "part" || response.kind === "farewell"
           || (response.kind === "refusal" && response.reason === "unknown")
           ? undefined
@@ -1282,6 +1614,16 @@ function adjudicateIntent(
         };
       }
 
+      case "callout": {
+        const ally = intent.targetId && sheets.get(intent.targetId);
+        if (!scene || (intent.targetId && (!ally || ally.id === intent.actor
+          || session?.leftBehind?.has(ally.id) || session?.escapePositions?.has(ally.id)))) {
+          return { result: reject(intent, "invalid_target", "No hay un aliado presente a quien llamar.", state, sessionId) };
+        }
+        return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
+          eventSeqs: [], spentAction: false } };
+      }
+
       case "stay":
         return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [], spentAction: false } };
 
@@ -1298,7 +1640,9 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_target", "No hay un aliado presente para revisar.", state, sessionId) };
         }
         const zone = (hero: CharacterSheet) => scene.positions.get(hero.id) ?? hero.zone;
-        if (inCombat && zone(actor) !== zone(ally)) {
+        const distance = Math.abs(ZONE_ORDER[zone(actor)] - ZONE_ORDER[zone(ally)]);
+        const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
+        if (inCombat && distance !== 0 && !(distance === 1 && shareEngagedFoe(engagements, actor.id, ally.id))) {
           const obstacle = `${ally.name} está fuera de alcance`;
           return { result: reject(intent, "out_of_range", obstacle, state, sessionId, obstacle) };
         }
@@ -1515,7 +1859,7 @@ function adjudicateIntent(
             pendingRollEvent: event,
           };
         }
-        const regrouped = followRetreat(event, intent.id, recordIdempotent, read, sessionId);
+        const regrouped = followRetreat(event, intent.id, state, recordIdempotent, read, sessionId);
         return {
           result: {
             intentId: intent.id,
@@ -1529,8 +1873,19 @@ function adjudicateIntent(
         };
       }
 
-      case "attack":
-        return adjudicateAct(intent, "atacar", state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
+      case "attack": {
+        const outcome = adjudicateAct(intent, "atacar", state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
+        const hero = sheets.get(intent.actor);
+        const sheet = state.party.get(intent.actor)?.sheet;
+        const hasShield = typeof sheet === "object" && sheet !== null && "shield" in sheet && sheet.shield;
+        if (intent.shieldUp && hero && !hasShield && !outcome.result.deferredAttack) {
+          const weapon = WEAPONS[hero.weapon];
+          outcome.result.combatConstraint = weapon.twoHanded
+            ? `${hero.name} no tiene escudo: empuña ${weapon.name.toLowerCase()} a dos manos.`
+            : `${hero.name} no tiene un escudo equipado.`;
+        }
+        return outcome;
+      }
 
       case "improvise": {
         if (intent.recallId) {
@@ -1548,7 +1903,8 @@ function adjudicateIntent(
         if (!intent.improvisation || intent.improvisation.id.startsWith(recallPresetPrefix)) {
           return { result: reject(intent, "invalid_source", "Falta describir la maniobra improvisada.", state, sessionId) };
         }
-        const improvisation = toImprovisation(intent.improvisation, intent.span, true);
+        const improvisation = toImprovisation(freeExplorationImprovisation(intent, state, sessionId) && !intent.targetId
+          ? { ...intent.improvisation, target: "self" } : intent.improvisation, intent.span, true);
         return adjudicateAct(intent, improvisation, state, sessionId, manualRolls, recordIdempotent, read, combatSeqs);
       }
 
@@ -1731,8 +2087,21 @@ function adjudicateIntent(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof ClueAlreadyKnownError) {
-      return { result: reject(intent, "already_resolved", message, state, sessionId, "la pista ya es conocida; examinarla no aporta información nueva") };
+    if (error instanceof StakesCheckClueAlreadyKnownError) {
+      const source = error.discovery.method === "ask" ? scene?.npcs.get(error.discovery.sourceId) : undefined;
+      const check = state.sceneWorld?.scenes.get(scene?.id ?? "")?.definition.checks?.find(({ id }) => id === intent.checkId);
+      const feature = check?.target.type === "feature" && scene?.features.get(check.target.featureId);
+      const observation = check?.observation && feature;
+      const obstacle = observation ? undefined
+        : source ? `${npcName(source.id, source.name)} ya compartió ese dato`
+          : "la información que busca ya salió a la luz por otra vía";
+      return { result: { ...reject(intent, "already_resolved", message, state, sessionId, obstacle),
+        ...(observation && { visibleInspection: observation.id }) } };
+    }
+    if (error instanceof StakesCheckAlreadySucceededError) {
+      const successfulHero = sheets.get(error.playerId)?.name;
+      const obstacle = successfulHero ? `${successfulHero} ya resolvió esa prueba; no hace falta repetirla` : undefined;
+      return { result: reject(intent, "already_resolved", message, state, sessionId, obstacle) };
     }
     if (intent.kind === "move_local" && message === "An Asustado combatant cannot approach the source of fear") {
       const actor = resolveCombatant(state, sessionId, intent.actor);
@@ -1770,23 +2139,52 @@ type Adjudication = ReturnType<typeof adjudicateIntent>;
  * stays behind there. A party split across exits stays put.
  */
 function followRetreat(
-  event: CanonEvent, intentId: string, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
+  event: CanonEvent, intentId: string, before: Projection, recordIdempotent: IntentRecorder, read: () => Projection, sessionId: string,
 ): CanonEvent | undefined {
   if (event.type !== "combat_fled") return undefined;
   const { actorId } = event.payload.outcome as FleeOutcome;
+  const participants = before.sessions.get(sessionId)?.combat?.order.map(({ id }) => id) ?? [];
+  for (const command of combatRecovery(read(), participants, new Set(participants), true)) {
+    recordIdempotent(command, intentId, `retreat-recover-${command.playerId}`);
+  }
   const travel = retreatTravel(read(), sessionId, actorId);
   return travel && recordIdempotent(travel, intentId, "retreat-travel");
 }
 
 const turnIndex = (combat: Combat, actor: string | null) => combat.order.findIndex(({ id }) => id === actor);
 
+function shareEngagedFoe(engagements: ReadonlyMap<string, string> | undefined, actorId: string, allyId: string) {
+  return engagements !== undefined && [...engagements].some(([from, to]) => {
+    const foe = from === actorId ? to : to === actorId ? from : undefined;
+    return foe !== undefined && (engagements.get(foe) === allyId || engagements.get(allyId) === foe);
+  });
+}
+
+function freeExplorationImprovisation(intent: TurnPlanIntent, state: Projection, sessionId: string) {
+  const action = intent.improvisation;
+  const scene = state.sessions.get(sessionId)?.sceneId;
+  return intent.kind === "improvise" && action?.target === "any" && action.roll === "none"
+    && !action.damage && !action.healing && !action.condition && !action.consumedItemIds?.length
+    && !intent.reachFeatureId && !state.sessions.get(sessionId)?.combat
+    && (intent.targetId === undefined || projectScene(state, sessionId)?.features.has(intent.targetId)
+      || scene && state.sceneWorld && defeatedNpcInScene(state.sceneWorld, sessionId, scene, intent.targetId));
+}
+
 /** Keeps an action declared before its hero's round-1 turn, to resolve when that turn comes. */
+function freeCombatIntent(intent: TurnPlanIntent) {
+  return intent.kind === "callout" || intent.kind === "talk" && intent.dialogueKind === "callout" || intent.kind === "improvise" && intent.quickLook
+    || stationaryPosition(intent);
+}
+
 function holdForTurn(
-  intent: TurnPlanIntent, heroName: string, preset: { id: string; name: string }, eventSeqs: number[], lead: string,
+  intent: TurnPlanIntent, heroName: string, preset: { id: string; name: string } | undefined, eventSeqs: number[], lead: string,
 ): Adjudication {
-  const deferredAttack = preset.id === "atacar"
+  const deferredAttack = !preset ? `${heroName} reserva su maniobra para cuando llegue su turno`
+    : preset.id === "atacar"
     ? `${heroName} atacará cuando llegue su turno`
-    : `${heroName} todavía no lanza ${preset.name}; lo usará cuando llegue su turno`;
+    : preset.id === "golpe_en_las_sombras"
+      ? `${heroName} prepara el ataque furtivo y espera su turno para lanzar ${preset.name}`
+      : `${heroName} todavía no lanza ${preset.name}; lo usará cuando llegue su turno`;
   return { result: {
     intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs,
     summary: `${lead ? `${lead} ` : ""}${deferredAttack}.`, deferredAttack, spentAction: false,
@@ -1877,6 +2275,7 @@ function adjudicateAct(
       action: typeof action === "string" ? "act" : "improvise",
       args: {
         actorId: hero.id, ...(typeof action === "string" ? { presetId: action } : { improvisation: action }),
+        ...(typeof action !== "string" && intent.quickLook && { quickLook: true }),
         ...(typeof action !== "string" && intent.reachFeatureId && { reachFeatureId: intent.reachFeatureId }),
         ...(targetId && { targetId }), ...(intent.stat && { stat: intent.stat }),
       },
@@ -1889,7 +2288,7 @@ function adjudicateAct(
         result: {
           intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "awaiting_roll", eventSeqs,
           rollId: event.payload.rollId, summary: `Esperando tirada para ${preset.name} (${formatRoll(event.payload.request)}).`,
-          spentAction: true,
+          spentAction: !intent.quickLook,
         },
         pendingRollEvent: event,
       };
@@ -1897,7 +2296,7 @@ function adjudicateAct(
     return {
       result: {
         intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs,
-        summary: summarizeRuleOutcome(event), spentAction: true,
+        summary: summarizeRuleOutcome(event), spentAction: !intent.quickLook && !freeExplorationImprovisation(intent, state, sessionId),
       },
     };
   } catch (error) {
@@ -1926,33 +2325,45 @@ export async function narrateTurnOutcome(
   const { execution, state, sessionId } = params;
   const knowledge = tableKnowledge(state, sessionId, undefined, params.transcript?.narration);
   const defeated = isPartyDefeated(state);
-  const plain = (text: string): Narration => ({ text: knowledge.visibleText(text), motifIds: [], fallback: false });
+  const plain: Narration = { text: "", motifIds: [], fallback: false };
   const clarification = !defeated && execution.plan.clarification;
   const name = clarification && projectCharacterSheets(state).get(clarification.seat)?.name;
-  const followUp = clarification && knowledge.routeText([
+  const followUp = clarification && { clarification: knowledge.visibleText(knowledge.routeText([
     name ? `${name}, ${clarification.question}` : clarification.question,
     clarification.readings.map((reading, i) => `${i + 1}) ${reading}`).join(" "),
-  ].join(" "));
-  const queryParts = execution.results
-    .filter((r) => r.kind === "query" && r.queryAnswer)
-    .map((r) => r.queryAnswer!);
-  if (queryParts.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
+  ].join(" "))) };
+  const privateQueries = execution.results.flatMap(({ kind, actor, queryAnswer }) => kind === "query" && queryAnswer
+    ? [{ seat: actor, text: knowledge.visibleText(queryAnswer) }] : []);
+  if (privateQueries.length && !execution.combatSeqs?.length && !execution.directorSeqs?.length
     && execution.results.every((r) => r.kind === "query")) {
-    return plain([...queryParts, followUp].filter(Boolean).join("\n\n"));
+    return { ...plain, ...followUp, privateQueries };
   }
   const privatePayoffs: PrivatePayoff[] = [];
-  const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs });
+  const combatGuidance: NonNullable<Narration["combatGuidance"]> = [];
+  const outcome = buildSceneOutcome({ ...params, delivered: params.delivered ?? [], privatePayoffs, combatGuidance });
+  if (combatGuidance.length && !outcome.beats.length && !outcome.invitation) {
+    return { ...plain, ...followUp, combatGuidance, ...(privateQueries.length && { privateQueries }) };
+  }
   const disclosed = outcome.beats.flatMap(({ fact, frame, quote, disclosures }) => [fact, frame ?? "", quote ?? "", ...disclosures ?? []]);
   const hidden = [...knowledge.hiddenTerms, ...knowledge.withheldSceneNames.filter((name) =>
     !disclosed.some((text) => mentionsTableTerm(text, name)))];
-  if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return plain(followUp);
+  if (followUp && outcome.beats.length === 0 && execution.results.length === 0) return { ...plain, ...followUp };
   const narration = params.plannerFallback && !defeated ? {
     text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
     motifIds: renderedOutcomeKeys(outcome),
     fallback: false,
   } : await narrateSceneOutcome(model, outcome, knowledge.withheldNames, hidden,
-    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms);
-  return { ...narration, text: [...queryParts.map(knowledge.visibleText), narration.text, followUp && knowledge.visibleText(followUp)]
-    .filter(Boolean).join("\n\n"),
-    ...(privatePayoffs.length && { privatePayoffs }) };
+    params.transcript && buildNarrationContext(params.transcript, knowledge.isPublicTranscriptText), knowledge.privateNpcTerms,
+    knowledge.isPublicTranscriptText, { gameId: sessionId, turn: execution.plan.turn });
+  const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const publicAnswers = outcome.beats.flatMap(({ quote, disclosures, requiredText }) => [quote, requiredText, ...disclosures ?? []])
+    .filter((text): text is string => Boolean(text)).map(normalize);
+  const untoldPayoffs = privatePayoffs.filter(({ fact }) => {
+    const key = normalize(fact);
+    return !key || !publicAnswers.some((answer) => ` ${answer} `.includes(` ${key} `));
+  });
+  return { ...narration, ...followUp,
+    ...(privateQueries.length && { privateQueries }),
+    ...(combatGuidance.length && { combatGuidance }),
+    ...(untoldPayoffs.length && { privatePayoffs: untoldPayoffs }) };
 }

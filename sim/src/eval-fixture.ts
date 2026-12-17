@@ -36,10 +36,11 @@ export function fixtureModels(runtime: 1 | 2) {
       const message = messages[0];
       if (message.role !== "user") throw new Error("Invalid fixture narration request");
       const { beats, invitation }: {
-        beats: { ref: string; fact: string; frame?: string }[]; invitation: { question: string } | null;
+        beats: ({ fact: string; frame?: string } | { replyId: string })[]; invitation: { question: string } | null;
       } = JSON.parse(message.text);
       return { text: JSON.stringify({
-        beats: beats.map(({ ref, fact, frame }) => ({ ref, text: frame ? `${fact}. ${frame}` : fact })),
+        segments: beats.map((beat) => "replyId" in beat ? { kind: "reply", replyId: beat.replyId, lead: "Una voz rompe el silencio" }
+          : { kind: "narration", text: beat.frame ? `${beat.fact}. ${beat.frame}` : beat.fact ?? "La escena sigue." }),
         ambience: null, callback: null, invitation: invitation?.question ?? null,
       }) };
     } },

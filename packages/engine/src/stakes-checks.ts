@@ -39,6 +39,18 @@ export type StakesCheckOutcome = Omit<CheckOutcome, "kind"> & {
   inspirationGranted?: boolean;
 };
 
+export class StakesCheckAlreadySucceededError extends Error {
+  constructor(readonly playerId: string) {
+    super("Cannot retry a check that already succeeded");
+  }
+}
+
+export class StakesCheckClueAlreadyKnownError extends ClueAlreadyKnownError {
+  constructor(clueId: string, readonly discovery: { method: string; sourceId: string }) {
+    super(`Clue ${clueId} is already known to all participants`);
+  }
+}
+
 export function reservedStakesClocks(state: Projection, sceneId: string): Set<string> {
   const reserved = new Set<string>();
   for (const roll of state.rolls.values()) {
@@ -213,10 +225,11 @@ function applyEffects(
       }
       case "clue": {
         const { clueId, method, sourceId } = effect;
-        const known = new Set(world.clues.get(clueId)?.discoveries
-          .filter((entry) => entry.sessionId === scope.sessionId).flatMap(({ recipients }) => recipients));
+        const discoveries = world.clues.get(clueId)?.discoveries.filter((entry) => entry.sessionId === scope.sessionId) ?? [];
+        const known = new Set(discoveries.flatMap(({ recipients }) => recipients));
         const recipients = participants.filter((id) => !known.has(id));
-        if (!recipients.length) throw new ClueAlreadyKnownError(`Clue ${clueId} is already known to all participants`);
+        if (!recipients.length) throw new StakesCheckClueAlreadyKnownError(clueId,
+          discoveries.filter(({ recipients }) => recipients.includes(participants[0])).at(-1)!);
         event = { ...base, type: "clue_revealed", payload: { ...location, clueId, method, sourceId, recipients } };
         break;
       }
@@ -262,7 +275,7 @@ export function stakesRuleset(state: Projection, rule: RuleRequest, scope: Scope
     if (previous.sessionId !== binding.sessionId || previous.sceneId !== sceneId || previous.checkId !== checkId) continue;
     const outcome = result.outcome as StakesCheckOutcome;
     if (outcome.success && outcome.targetStateAfter === binding.targetState) {
-      throw new Error("Cannot retry a check that already succeeded");
+      throw new StakesCheckAlreadySucceededError(previous.playerId);
     }
     // Another hero, newly declared Ayuda or progress since the miss (a clue, a feature, an NPC) changes the attempt.
     if (previous.playerId === playerId && previous.targetState === binding.targetState && !progressSince(seq)
