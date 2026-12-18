@@ -30,6 +30,12 @@ export function useSimulation(state: TableState, dispatch: (action: Action) => v
     dispatch({ type: "think" });
   }, [narration, queue.length, sending, held, ended, dispatch]);
 
+  // An open-call turn lasts a sentence, then its transcript lands like a released hold.
+  useEffect(() => {
+    if (!state.callSpeaking) return;
+    return after(2400, () => dispatch({ type: "callSpeak", on: false }));
+  }, [state.callSpeaking, dispatch]);
+
   useEffect(() => {
     if (narration !== "thinking") return;
     return after(1100, () => dispatch({ type: "speak" }));

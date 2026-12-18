@@ -29,11 +29,22 @@ function MenuRow({ icon, title, note, onClick, href }: { icon: IconName; title: 
 
 /** The top bar's menu: what you change rarely, out of the reading and the thumb row. */
 export function Menu() {
-  const { state, open } = useTable();
+  const { state, dispatch, open, back } = useTable();
   const ciro = !state.voice ? "Solo texto" : state.narration === "paused" ? "Pausado" : "Con voz";
   return (
     <ul className="menu">
       <MenuRow icon="voice" title="Voz y micrófono" note={`${ciro} · ${state.mic === "llamada" ? "llamada abierta" : "mantené para hablar"}`} onClick={(event) => open({ kind: "voz" }, event.currentTarget)} />
+      {state.mic === "llamada" && !state.muted ? (
+        <MenuRow
+          icon="mic"
+          title="Simular que hablás"
+          note="Prototipo: Ciro te escucha una frase en la llamada"
+          onClick={() => {
+            dispatch({ type: "callSpeak", on: true });
+            back();
+          }}
+        />
+      ) : null}
       <MenuRow icon="keyboard" title="Escribir" onClick={(event) => open({ kind: "escribir" }, event.currentTarget)} />
       <MenuRow icon="alert" title="Estados del prototipo" note="Combate, errores, mesa vacía…" onClick={(event) => open({ kind: "prototipo" }, event.currentTarget)} />
       <MenuRow icon="map" title="Guía de diseño" href="#/guia" />

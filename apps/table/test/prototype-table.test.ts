@@ -39,3 +39,23 @@ describe("prototype table", () => {
     expect(state.tab).toBe("bolso");
   });
 });
+
+describe("prototype voice transcripts", () => {
+  it("never sends an unsent written draft by voice, and keeps it for Escribir", () => {
+    const state = play({ type: "draft", text: "Uso la cuerda" }, { type: "pttStart" }, { type: "pttRelease" }, { type: "pttSend" });
+    expect(state.entries.at(-1)).toMatchObject({ kind: "player" });
+    expect(state.entries.at(-1)).not.toMatchObject({ text: "Uso la cuerda" });
+    expect(state.draft).toBe("Uso la cuerda");
+    expect(reducer(state, { type: "send", text: "Uso la cuerda" }).draft).toBeUndefined();
+  });
+
+  it("posts a transcript when you finish speaking in an open call, never while muted", () => {
+    const call = play({ type: "mic", mode: "llamada" });
+    const speaking = reducer(call, { type: "callSpeak", on: true });
+    expect(speaking.callSpeaking).toBe(true);
+    const done = reducer(speaking, { type: "callSpeak", on: false });
+    expect(done).toMatchObject({ callSpeaking: false, sending: done.entries.at(-1)?.id });
+    const muted = reducer(call, { type: "mute" });
+    expect(reducer(muted, { type: "callSpeak", on: true }).callSpeaking).toBe(false);
+  });
+});

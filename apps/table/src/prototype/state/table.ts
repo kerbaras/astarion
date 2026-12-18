@@ -136,7 +136,7 @@ function nextTurn(state: TableState): TableState {
 function sendLine(state: TableState, text: string): TableState {
   const callout = state.mode === "combate" && !isMyTurn(state);
   const entry: Entry = { id: id(state, "p"), kind: "player", seatId: state.seatId, text, callout };
-  return { ...state, counter: state.counter + 1, entries: [...state.entries, entry], sending: entry.id, draft: undefined, ptt: "ready" as const, callSpeaking: false };
+  return { ...state, counter: state.counter + 1, entries: [...state.entries, entry], sending: entry.id, ptt: "ready" as const, callSpeaking: false };
 }
 
 /** Ciro's answer to whatever the player just said, once it reaches the table. A quick callout gets none. */
@@ -154,6 +154,13 @@ function replyTo(state: TableState, sent?: Entry): TableState {
 /** A roll request stops being rollable once it is rolled or the scene moves on. */
 function resolveRequests(entries: Entry[]): Entry[] {
   return entries.map((entry) => (entry.kind === "request" && !entry.resolved ? { ...entry, resolved: true } : entry));
+}
+
+/** The simulated transcript of what you just said, by voice or in the call. */
+function sendTranscript(state: TableState): TableState {
+  const sheet = CHARACTERS[state.seatId];
+  if (state.mode === "combate") return sendLine(state, isMyTurn(state) ? sheet.combatLine : sheet.callout);
+  return sendLine({ ...state, lineIndex: state.lineIndex + 1 }, sheet.lines[state.lineIndex % sheet.lines.length]);
 }
 
 export function reducer(state: TableState, action: Action): TableState {
@@ -212,15 +219,10 @@ export function reducer(state: TableState, action: Action): TableState {
     case "pttRelease":
       if (state.ptt === "cancelling") return { ...state, ptt: "ready" };
       return state.ptt === "recording" ? { ...state, ptt: "transcribing" } : state;
-    case "pttSend": {
-      if (state.ptt !== "transcribing") return state;
-      const sheet = CHARACTERS[state.seatId];
-      if (state.mode === "combate") return sendLine(state, isMyTurn(state) ? sheet.combatLine : sheet.callout);
-      const text = state.draft ?? sheet.lines[state.lineIndex % sheet.lines.length];
-      return sendLine({ ...state, lineIndex: state.draft ? state.lineIndex : state.lineIndex + 1 }, text);
-    }
+    case "pttSend":
+      return state.ptt === "transcribing" ? sendTranscript(state) : state;
     case "send":
-      return sendLine(state, action.text);
+      return sendLine({ ...state, draft: undefined }, action.text);
     case "settle":
       return state.sending ? replyTo({ ...state, sending: undefined }, state.entries.find((entry) => entry.id === state.sending)) : state;
     case "draft":
@@ -252,7 +254,8 @@ export function reducer(state: TableState, action: Action): TableState {
     case "mute":
       return { ...state, muted: !state.muted, callSpeaking: false };
     case "callSpeak":
-      return { ...state, callSpeaking: action.on };
+      if (action.on) return state.mic === "llamada" && !state.muted ? { ...state, callSpeaking: true } : state;
+      return state.callSpeaking ? sendTranscript(state) : state;
     case "other":
       return { ...state, other: action.name };
     case "reconnecting":
