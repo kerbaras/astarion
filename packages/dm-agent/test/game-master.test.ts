@@ -70,7 +70,7 @@ test("the Game Master graph fans out to its sub-agents and gives the Brain every
     return "done";
   });
   const tools = bundle.tools?.map(({ tool }) => tool.name) ?? [];
-  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "act", "map_overview", "detect"]) {
+  for (const name of ["remember_story", "consult_storyteller", "rules_lookup", "act", "map_overview", "detect", "investigate"]) {
     assert.ok(tools.includes(name), `${name} offered`);
   }
   assert.ok(!tools.includes("describe"), "describe is narrator-only");
@@ -100,6 +100,7 @@ test("the narrator reads only this turn's public Game Master cue, with seats by 
   assert.ok(tools.includes("describe"), "describe is offered to the narrator");
   assert.ok(!tools.includes("detect"), "detect is Brain-only");
   assert.ok(!JSON.stringify(bundle.messages).includes("gatedCues"));
+  assert.ok(!bundle.tools?.some(({ tool }) => tool.name === "investigate"));
 
   const stale = await system.buildNarratorContext(narratorRequest(3));
   assert.ok(!JSON.stringify(stale.messages ?? []).includes("gameMasterCue"), "a cue belongs to its own turn");
@@ -108,6 +109,34 @@ test("the narrator reads only this turn's public Game Master cue, with seats by 
   const leaked = await system.buildNarratorContext(narratorRequest(4));
   assert.ok(!JSON.stringify(leaked).includes(hidden), "hidden canon never reaches the narrator");
   assert.ok(!JSON.stringify(leaked.messages ?? []).includes("gameMasterCue"));
+});
+
+test("investigate gets the saved Storyteller gate only on the Brain side", async (t) => {
+  const { state, brainRequest, narratorRequest, knowledge, isPublicText } = setup(t);
+  const secret = "La firma pertenece a una falsificadora.";
+  const savedState: StorytellerState = {
+    version: 1, lastUpdatedSeq: state.seq,
+    gmBrief: { activeGoals: [], openThreads: [], worldMotion: [], nextFocus: "", frustration: "none" },
+    narratorBrief: { storyBeat: "", callbacks: [], avoidRepeating: [], pacingNote: "" },
+    cueSheet: { freeCues: [], gatedCues: [{ id: "sello_fractal", trigger: "Revisar la firma", secret }] },
+  };
+  const system = createGameMasterContextSystem({ sessionId, model: idle, savedState });
+  const brain = await system.buildBrainContext(brainRequest(2));
+  const tool = brain.tools?.find(({ tool }) => tool.name === "investigate");
+  assert.ok(tool);
+  const traces: TurnTrace[] = [];
+  await new DmTracer((trace) => { traces.push(trace); }).turn(sessionId, "investigate", async () => {
+    const result = await tool.execute({ actor: "ana", target: "sello_fractal" });
+    assert.match(JSON.stringify(result), /"hiddenFromNarrator":true/u);
+    assert.ok(JSON.stringify(result).includes(secret));
+    return "done";
+  });
+  assert.ok(traces[0].observations.some(({ name }) => name === "rulekeeper.investigate"));
+  system.onPlan?.(plan(2, { focus: secret, ambience: [secret] }));
+  const narrator = await system.buildNarratorContext(narratorRequest(2));
+  assert.ok(!narrator.tools?.some(({ tool }) => tool.name === "investigate"));
+  assert.ok(!JSON.stringify(narrator.messages).includes(secret));
+  assert.ok(!JSON.stringify(system.chimeInCues?.({ sessionId, state, knowledge, isPublicText }) ?? {}).includes(secret));
 });
 
 test("long Qdrant memory augments the Game Master, narrator and Storyteller without indexing private text", async (t) => {
