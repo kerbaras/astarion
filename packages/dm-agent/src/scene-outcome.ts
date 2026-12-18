@@ -1160,7 +1160,7 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
   const edges = feature.transitions ?? [];
   const requested = edges.find(({ id }) => id === (source?.transitionId ?? intent.transitionId));
   if (!requested) return;
-  if (feature.state === requested.to) return `esa maniobra en ${feature.name} ya quedó hecha`;
+  if (feature.state === requested.to) return { text: `esa maniobra en ${feature.name} ya quedó hecha` };
   const checks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
   const reachable = new Set([requested.from]);
   for (let size = 0; size !== reachable.size;) {
@@ -1172,13 +1172,13 @@ function featureObstacle(state: Projection, sessionId: string, intent: TurnPlanI
   const next = options.flatMap((edge) => {
     const check = checks.find((entry) => isCheckSuccessTransition(entry, feature.id, edge.id));
     const action = check ? featureCheckGuidance(state, sessionId, check, feature.approach) : edge.action;
-    return action ? [action] : [];
+    return action ? [action.charAt(0).toLowerCase() + action.slice(1)] : [];
   });
-  return next.length
-    ? feature.state === requested.from && code !== "gate_closed"
-      ? `ahora sí queda al alcance: ${listed(next)}`
-      : `para avanzar con ${feature.name}, primero hace falta: ${listed(next)}`
-    : undefined;
+  if (!next.length) return;
+  const need = listed(next);
+  return { need, text: feature.state === requested.from && code !== "gate_closed"
+    ? `ahora sí queda al alcance: ${need}`
+    : `${feature.name} todavía no cede: antes hay que ${need}` };
 }
 
 export function buildSceneOutcome(params: {
@@ -1446,7 +1446,7 @@ export function buildSceneOutcome(params: {
   };
   const farewells = new Set<string>();
   let findings: ReturnType<typeof committedFindings> | undefined;
-  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
+  const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; need?: string; spent?: boolean }>();
   // Owed replies answer lines from earlier turns, so they come before this turn's actions.
   for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
     const safeAnswer = publicAnswer(answer);
@@ -1740,8 +1740,9 @@ export function buildSceneOutcome(params: {
         }) });
         continue;
       }
-      let obstacle = result.rejection.obstacle ?? (intent && sameScene
-        ? featureObstacle(state, sessionId, intent, result.rejection.code) : undefined);
+      const featureNeed = !result.rejection.obstacle && intent && sameScene
+        ? featureObstacle(state, sessionId, intent, result.rejection.code) : undefined;
+      let obstacle = result.rejection.obstacle ?? featureNeed?.text;
       if (!obstacle && result.rejection.code === "action_budget_exhausted"
         && intent?.kind === "support" && intent.supportAction === "cover") {
         const target = intent.targetId && (state.party.has(intent.targetId) || scene?.npcs.has(intent.targetId)) && nameOf(intent.targetId);
@@ -1787,7 +1788,7 @@ export function buildSceneOutcome(params: {
         && result.rejection.code === "route_unavailable" && ROUTE_NEED.test(result.rejection.message)) blocked.add(destination);
       if (obstacle) obstacle = knowledge.routeText(obstacle);
       const cause = obstacle ?? knowledge.routeText(refusalLine(result.kind, result.rejection));
-      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle,
+      const group = refusals.get(cause) ?? { ref, actors: [], alternatives: [], obstacle, need: featureNeed?.need,
         spent: result.rejection.code === "action_budget_exhausted" };
       if (!group.actors.includes(result.actor)) group.actors.push(result.actor);
       if (state.sessions.get(sessionId)?.combat) group.alternatives.push(...result.rejection.alternatives.map(knowledge.routeText));
@@ -1932,14 +1933,14 @@ export function buildSceneOutcome(params: {
     told.add(seq);
   }
   const blockedChoices = new Set([...blocked].map((id) => `Viajar a ${state.sceneWorld?.scenes.get(id)?.definition.name ?? id}`));
-  for (const [cause, { ref, actors, alternatives, obstacle, spent }] of refusals) {
+  for (const [cause, { ref, actors, alternatives, obstacle, need, spent }] of refusals) {
     const actorNames = actors.map(nameOf);
     const refusal = spent && actorNames.length > 1 ? cause.replace(/^no llega\b/u, "no llegan") : cause;
     const fact = sentence(`${listed(actorNames)}${spent ? " " : ": "}${refusal}`);
     const options = [...new Set(alternatives)].filter((choice) => !blockedChoices.has(choice) && !mootChecks.has(choice)).slice(0, 3);
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(spent && { occupiedActors: actorNames }),
-      ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: obstacle }) });
+      ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: need ?? obstacle }) });
   }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);

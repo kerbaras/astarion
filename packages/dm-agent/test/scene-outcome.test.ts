@@ -7418,3 +7418,25 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
   assert.deepEqual(steers(vent(5)), [], "progress resets the count: one idle turn after it is not enough");
   assert.equal(steers(vent(6)).length, 1, "two idle turns after progress steer again");
 });
+
+test("a seal that still needs steadying asks for the step in the table's words, not as an engine requirement", (t) => {
+  const campaign = loadDemoKitCampaign();
+  const topology = campaign.kit.topologies.find(({ id }) => id === "compuerta_inundada")!;
+  topology.entrySceneId = "camara_del_portal";
+  const { store, ctx } = setup(t, campaign, topology);
+  store.record({ type: "move_local", sceneId: topology.entrySceneId, actorId: "ana", action: "step",
+    targetZone: "cuerpo_a_cuerpo", cause: { sourceId: "ana" } }, ctx);
+  const { execution, outcome } = play(store, ctx, 1, [
+    { id: "close", kind: "interact", actor: "ana", span: "Trazo el cierre sobre la grieta",
+      featureId: "sello_de_raices", transitionId: "invertir_sello" },
+  ]);
+  assert.equal(execution.results[0]?.rejection?.code, "invalid_timing");
+  const refusal = outcome.beats.find(({ ref }) => ref === "r:close");
+  assert.equal(refusal?.requiredText, "estabilizar el Sello de Raíces antes de que ceda por la crecida");
+  assert.doesNotMatch(renderSceneOutcome(outcome), /primero hace falta|para avanzar con/u);
+  const draft = goodDraft(outcome);
+  draft.segments = draft.segments.map((segment, index) => outcome.beats[index] === refusal ? { kind: "narration",
+    text: "El agua helada sube por la grieta y Ana entiende que antes tiene que estabilizar el Sello de Raíces antes de que ceda por la crecida." }
+    : segment);
+  assert.deepEqual(checkNarration(outcome, draft), []);
+});
