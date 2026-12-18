@@ -674,13 +674,14 @@ function numberedClarificationChoice(reply: string) {
 }
 
 function clarificationAction({ id: _id, span: _span, questionOutcome: _outcome, observationResult: _observation, ...action }: TurnPlanIntent) {
-  if (!action.improvisation?.finding) return action;
-  const { finding: _finding, ...improvisation } = action.improvisation;
-  return { ...action, improvisation };
+  return action;
 }
 
+/** An option offered before its check had a finding still matches once the planner commits one. */
 function matchesClarificationOption(intent: TurnPlanIntent, option: TurnPlanIntent) {
-  return isDeepStrictEqual(clarificationAction(intent), clarificationAction(option));
+  const finding = !option.improvisation?.finding && intent.improvisation?.finding;
+  const offered = finding && option.improvisation ? { ...option, improvisation: { ...option.improvisation, finding } } : option;
+  return isDeepStrictEqual(clarificationAction(intent), clarificationAction(offered));
 }
 
 function clarificationContext(

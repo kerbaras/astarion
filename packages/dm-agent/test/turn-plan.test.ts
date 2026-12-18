@@ -854,6 +854,31 @@ test("a chosen clarification check still resolves after the planner adds its fin
   assert.equal(plan.intents[0].improvisation?.finding, finding);
 });
 
+test("a chosen clarification check keeps the finding it was offered with", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Reviso la puerta.";
+  const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
+    stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
+  const selected = { id: "hinge", kind: "improvise" as const, actor: "ana", span: originalText,
+    improvisation: { ...improvisation, finding: "La bisagra de abajo está suelta." } };
+  const other = { ...selected, id: "lock", improvisation: { ...improvisation, finding: "El cerrojo tiene rasguños frescos." } };
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const intent = attempts++ === 0 ? { ...other, id: selected.id } : selected;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [intent] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "Opción 1" }],
+    clarification: { seat: "ana", originalText, question: "¿Qué mirás de la puerta?", readings: ["La bisagra", "El cerrojo"],
+      plannedSpans: [], optionIntents: [selected, other] },
+  });
+  assert.equal(attempts, 2);
+  assert.equal(plan.intents[0].improvisation?.finding, selected.improvisation.finding);
+});
+
 test("a displayed clarification label repairs a draft that resolves the wrong option", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
