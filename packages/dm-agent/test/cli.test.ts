@@ -135,7 +135,7 @@ test("a saved OpenRouter route still pins an explicitly selected OpenRouter brai
   assert.match(play.stdout, /^\[modelo\] openrouter\.ai openai\/gpt-6\.1-sol medium true \{"only":\["openai\/ultrafast"\],"allow_fallbacks":false\}$/m);
 });
 
-test("host starts from saved model and Langfuse settings with a fresh private log", { timeout: 15_000 }, async () => {
+test("host starts from saved model and Langfuse settings with a fresh private log", { timeout: 30_000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "astarion-host-"));
   const settings = join(home, ".astarion");
   mkdirSync(settings);

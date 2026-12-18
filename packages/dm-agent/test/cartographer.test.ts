@@ -9,12 +9,15 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import {
   CARTOGRAPHER_SYSTEM, cartographerAlerts, mapOverview, partyLocationId, planRoute, planSceneRoute, withCartographer,
 } from "../src/cartographer.js";
-import { createDefaultContextSystem, tableKnowledge } from "../src/context-system.js";
+import { createDefaultContextSystem, createGameMasterContextSystem, tableKnowledge } from "../src/context-system.js";
 import type { BrainContextRequest, ContextBundle, ContextTool, NarratorContextRequest } from "../src/context-system.js";
 import type { DmModel, Reply } from "../src/model.js";
 import { DmTracer } from "../src/observability.js";
 import type { TurnTrace } from "../src/observability.js";
+import { buildSceneOutcome } from "../src/scene-outcome.js";
+import { planTurn, turnPlanSchema } from "../src/turn-plan.js";
 import type { PlanContext } from "../src/turn-plan.js";
+import { executeTurnPlan } from "../src/turn-plan-executor.js";
 
 const sessionId = "map-test";
 const scene = (id: string, locationId: string, x: number, features: CampaignPackageV2["kit"]["topologies"][number]["scenes"][number]["features"] = []) =>
@@ -261,4 +264,111 @@ test("withCartographer gives the Brain map tools and alerts, traced as cartograp
 
   const narrator = await system.buildNarratorContext({ sessionId, state: brainRequest(store, 3).state } as NarratorContextRequest);
   assert.deepEqual(narrator, {}, "the narrator gets nothing from the Cartographer");
+});
+
+test("navigate commits party and roaming movement through the Game Master and replays once", async (t) => {
+  const { store, state } = table(t);
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      assert.ok(tools.some(({ name }) => name === "navigate"));
+      const proposals = messages.filter((message) => message.role === "tool");
+      if (!proposals.length) return { calls: [
+        { id: "party", name: "navigate", args: { toLocationId: "road" } },
+        { id: "dragon", name: "navigate", args: { entityId: "dragon", toLocationId: "temple" } },
+      ] };
+      const [party, roaming] = proposals.map(({ result }) => result as Record<string, object>);
+      assert.deepEqual(party.travel, { kind: "travel", routeId: "walk_out",
+        navigation: { fromLocationId: "town", connectionIds: ["town_road"] } });
+      assert.deepEqual(roaming.entityMove, { entityId: "dragon", locationId: "temple",
+        navigation: { fromLocationId: "ridge", connectionIds: ["ridge_drop", "town_road", "road_temple"] } });
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "walk", actor: "ana", span: "Viajo al camino", ...party.travel }],
+        entityMoves: [{ ...roaming.entityMove, reason: "Patrulla." }],
+      } }] };
+    },
+  };
+  const system = createGameMasterContextSystem({ sessionId, model });
+  const before = store.read();
+  const plan = await planTurn(model, { sessionId, runId: sessionId, turn: 1, state: state(), events: before,
+    inputs: [{ seat: "ana", text: "Viajo al camino" }], contextSystem: system });
+  assert.deepEqual(store.read(), before, "planning never writes");
+  const context = { sessionId, actor: "dm" };
+  const first = executeTurnPlan(plan, store, context);
+  assert.equal(first.results[0]?.status, "applied");
+  assert.equal(first.entityMoveRejections, undefined);
+  assert.equal(partyLocationId(state(), sessionId), "road");
+  assert.equal(state().sceneWorld?.atlas.entities.get("dragon")?.locationId, "temple");
+  const committed = store.read();
+  const retry = executeTurnPlan(plan, store, context);
+  assert.deepEqual(retry.committedSeqs, first.committedSeqs);
+  assert.deepEqual(store.read(), committed, "retry preserves both command receipts");
+  assert.deepEqual(store.project(), state(), "canon alone reconstructs the movement");
+  t.diagnostic(committed.filter(({ seq, type }) => seq > plan.sequence && ["entity_moved", "scene_traveled"].includes(type))
+    .map(({ seq, type }) => `#${seq} ${type}`).join("; ") + " — party: town → road; dragon: ridge → temple; retry: no new events");
+});
+
+test("navigate requires the chosen scene exit when several open exits share a destination", async (t) => {
+  const { store, travel } = table(t);
+  travel("square", "walk_out");
+  const model: DmModel = { async generate() { throw new Error("navigate should not call a model"); } };
+  const system = createGameMasterContextSystem({ sessionId, model });
+  const navigate = async (args: object) => (await system.buildBrainContext(brainRequest(store, 1)))
+    .tools!.find(({ tool }) => tool.name === "navigate")!.execute(args);
+
+  assert.deepEqual(await navigate({ routeId: "search" }), { error: "No hay una salida de escena habilitada con ese id." });
+  store.record({ type: "reveal_clue", sceneId: "path", clueId: "key", method: "inspect", sourceId: "gate",
+    recipients: ["ana"], cause: { sourceId: "ana" } }, { sessionId, actor: "dm" });
+  assert.deepEqual(await navigate({ toLocationId: "temple" }), {
+    error: "Hay más de una salida habilitada; indicá la routeId que eligió el grupo.", routeIds: ["walk_on", "search"],
+  });
+  assert.deepEqual(await navigate({ routeId: "search" }), {
+    travel: { kind: "travel", routeId: "search", navigation: { fromLocationId: "road", connectionIds: ["road_temple"] } },
+  });
+});
+
+test("navigate rejects unknown and unreachable destinations and never exposes an undiscovered passage", async (t) => {
+  const { store, state, travel } = table(t);
+  const model: DmModel = { async generate() { throw new Error("navigate should not call a model"); } };
+  const system = createGameMasterContextSystem({ sessionId, model });
+  const navigate = async (args: object) => (await system.buildBrainContext(brainRequest(store, 1)))
+    .tools!.find(({ tool }) => tool.name === "navigate")!.execute(args);
+  assert.deepEqual(await navigate({ toLocationId: "nowhere" }), { error: "Locación de destino desconocida." });
+  assert.deepEqual(await navigate({ toLocationId: "ridge" }), { error: "No hay un camino abierto al destino." });
+  travel("square", "walk_out");
+  travel("path", "walk_on");
+  const blocked = await navigate({ toLocationId: "crypt" });
+  assert.deepEqual(blocked, { error: "No hay un camino abierto al destino." });
+  const context = { sessionId, actor: "dm" };
+  const navigation = { fromLocationId: "temple", connectionIds: ["secret_stair"] };
+  assert.throws(() => store.record({ type: "travel", sceneId: "nave", routeId: "descend", actorIds: ["ana"],
+    cause: { sourceId: "ana" }, navigation }, context), /Navigation path is not open/);
+  assert.throws(() => store.record({ type: "move_entity", entityId: "shade", locationId: "temple", reason: "Patrol",
+    navigation: { ...navigation, fromLocationId: "crypt" } }, context), /Navigation path is not open/);
+  const intent = { id: "descend", kind: "travel", actor: "ana", span: "Busco una salida", routeId: "descend", navigation };
+  const plan = turnPlanSchema.parse({ runId: sessionId, turn: 1, sequence: state().seq,
+    inputs: [{ seat: "ana", text: intent.span }], intents: [intent],
+    narratorCue: { focus: "Shade waits at the secret_stair in Crypt." } });
+  const execution = executeTurnPlan(plan, store, context);
+  assert.equal(execution.results[0]?.rejection?.code, "route_unavailable");
+  assert.equal(partyLocationId(state(), sessionId), "temple");
+  const events = store.read();
+  const current = state();
+  const outcome = buildSceneOutcome({ sessionId, state: current, events, execution, delivered: [] });
+  const knowledge = tableKnowledge(current, sessionId);
+  system.onPlan?.(plan);
+  const narration = await system.buildNarratorContext({ sessionId, turn: 1, events, state: current, outcome, knowledge,
+    isPublicText: (text) => knowledge.isPublicTranscriptText(text) && knowledge.routeText(text) === text });
+  assert.doesNotMatch(JSON.stringify({ outcome, narration }), /secret_stair|crypt|vault|shade|lever/iu);
+
+  store.record({ type: "reveal_clue", sceneId: "nave", clueId: "lever", method: "inspect", sourceId: "altar",
+    recipients: ["ana"], cause: { sourceId: "ana" } }, context);
+  const opened = await navigate({ toLocationId: "crypt" }) as { travel: object };
+  assert.deepEqual(opened.travel, { kind: "travel", routeId: "descend_open", navigation });
+  const next = turnPlanSchema.parse({ ...plan, turn: 2, sequence: state().seq, intents: [{ ...intent, ...opened.travel }] });
+  const applied = executeTurnPlan(next, store, context);
+  assert.equal(applied.results[0]?.status, "applied");
+  assert.equal(partyLocationId(state(), sessionId), "crypt");
+  const arrival = buildSceneOutcome({ sessionId, state: state(), events: store.read(), execution: applied, delivered: [] });
+  assert.match(JSON.stringify(arrival), /llega a vault/);
+  assert.doesNotMatch(JSON.stringify(arrival), /secret_stair|shade/iu);
 });

@@ -111,9 +111,12 @@ const previewArgs = z.strictObject({
     .describe("Intents borrador con el mismo formato de submit_turn_plan."),
 });
 
-export const RULEKEEPER_ADDENDUM = `Rulekeeper: es tu experto en reglas y la única vía de tus propuestas al motor. Cada intent de submit_turn_plan llega al motor a través de él; el motor valida, tira los dados y escribe el canon.
+/** The Rulekeeper as a consultant: cited rule answers and rulings, no dry runs. */
+export const RULEKEEPER_CONSULT_ADDENDUM = `Rulekeeper: es tu experto en reglas y la única vía de tus propuestas al motor. Cada intent de submit_turn_plan llega al motor a través de él; el motor valida, tira los dados y escribe el canon.
 - rules_lookup cita el manual (docs/v2/rules.md), hechizos, objetos y criaturas del kit, y las pruebas autorizadas de la escena. Ante una pregunta de reglas, consultalo y, si la respuesta no es sobre la propia ficha, agregá al intent query un ruleAnswer: text en castellano rioplatense, sustentado solo por lo citado, y citations con los id de entradas rule, spell o item del manual. Las criaturas del kit y las pruebas de la escena son solo para vos: no las cites ante los jugadores. Sin cita no hay respuesta.
-- rules_ruling decide qué Prueba o ataque exige una acción dudosa y devuelve el intent que la expresa; no fijes vos stat ni dificultad.
+- rules_ruling decide qué Prueba o ataque exige una acción dudosa y devuelve el intent que la expresa; no fijes vos stat ni dificultad.`;
+
+export const RULEKEEPER_ADDENDUM = `${RULEKEEPER_CONSULT_ADDENDUM}
 - rules_preview valida intents borrador contra el motor sin escribir canon ni revelar resultados: legal, needs_roll, rejected con el motivo, rolls_at_commit si el motor tirará al confirmarla (por ejemplo, la iniciativa al abrir un combate), o after_roll si depende de una tirada todavía pendiente.`;
 
 /** The Rulekeeper's Brain tools for one planning request. */
