@@ -25,8 +25,8 @@ function transcriptionPrompt(names: readonly string[]) {
   return `${promptLead}${names.length ? ` Personajes: ${names.join(", ")}.` : ""}`;
 }
 
-function words(text: string) {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+function words(text: string): string[] {
+  return text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
 function longestSharedRun(a: readonly string[], b: readonly string[]) {
@@ -43,15 +43,15 @@ function longestSharedRun(a: readonly string[], b: readonly string[]) {
 }
 
 /**
- * Whether a transcript is the model reading its own prompt back, as it can on a silent clip: no words, only the
- * prompt's own words (OpenAI marks a read-back with "context:"), or mostly prompt words that repeat five in a row.
+ * Whether a transcript is the model reading its own prompt back, as it can on a silent clip: no words, a stretch of
+ * the prompt word for word (OpenAI may mark a read-back with "context:"), or mostly prompt words, five of them in a row.
  */
 function echoesPrompt(text: string, prompt: string) {
-  const heard = words(text);
+  const heard = words(text).filter((word) => word !== "context");
   const said = words(prompt);
-  const vocabulary = new Set([...said, "context"]);
-  const shared = heard.filter((word) => vocabulary.has(word)).length;
-  return shared === heard.length || (shared / heard.length >= 0.8 && longestSharedRun(heard, said) >= 5);
+  const shared = heard.filter((word) => said.includes(word)).length;
+  const run = longestSharedRun(heard, said);
+  return run === heard.length || (shared / heard.length >= 0.8 && run >= 5);
 }
 
 type Usage = { input_tokens?: number; output_tokens?: number; input_token_details?: { audio_tokens?: number; text_tokens?: number } };

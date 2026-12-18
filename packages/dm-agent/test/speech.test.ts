@@ -30,6 +30,8 @@ for (const text of [
   "Ema le habla al guardia en voz baja.",
   "¿Puedo hacer una tirada de rol para convencerlo?",
   "Director, ¿puedo atacar al orco?",
+  "Mati, hablá.",
+  "Hablá con el director.",
 ]) {
   test(`a player's own words that share prompt words still come through: ${text}`, async (t) => {
     assert.equal(await transcribing(t, text), text);
