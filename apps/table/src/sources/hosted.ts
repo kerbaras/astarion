@@ -104,7 +104,9 @@ export class HostedApi {
   }
   async narrationAudio(token: string, cursor: number, segment: number, signal: AbortSignal) {
     const response = await this.fetch(`/narration-audio?cursor=${cursor}&segment=${segment}`, undefined, token, signal, 15_000);
-    if (response.ok && response.headers.get("content-type") === "audio/mpeg") return response.arrayBuffer();
+    if (response.ok && response.headers.get("content-type") === "audio/mpeg") {
+      return { audio: await response.arrayBuffer(), delivery: response.headers.get("x-narration-delivery") ?? undefined };
+    }
     await response.body?.cancel();
     return null;
   }

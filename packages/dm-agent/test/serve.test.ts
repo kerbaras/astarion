@@ -26,6 +26,8 @@ import { tableKnowledge } from "../src/context-system.js";
 import { describeTool } from "../src/describe.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 import { rulekeeperTools } from "../src/rulekeeper.js";
+import { adventureEnding } from "../src/scene-outcome.js";
+import { planTurn } from "../src/turn-plan.js";
 import type { PlanContext } from "../src/turn-plan.js";
 import { systemTable } from "../src/system-table.js";
 
@@ -243,6 +245,168 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   assert.equal((await ask("¿Cuántos PG? ¿Qué defensa tiene Bea?")).answer, otherSeatHelp);
   assert.equal((await ask("¿Cuántos PG tiene Bea?\n¿Y mis atributos")).answer, otherSeatHelp);
 });
+
+test("hosted Blades joins scoundrels and resolves an action roll through the registry", async (t) => {
+  const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
+  const ruleset = { id: "blades-in-the-dark", version: "1.0.0" };
+  const model: DmModel = {
+    async generate(_system, [message], tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "" };
+      assert.equal(message.role, "user");
+      const { inputs, system } = JSON.parse(message.text) as PlanContext;
+      assert.ok(system);
+      assert.equal(system.label, "Blades in the Dark");
+      assert.ok(system.actions.some(({ action, schema }) => action === "action_roll" && schema));
+      assert.ok(system.actions.some(({ action, schema }) => action === "harm" && schema));
+      const [input] = inputs;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        decision: "advance", consumedInputIds: [input.id],
+        intents: [{ id: "prowl", actor: input.seat, span: input.text, kind: "check",
+          systemAction: input.text === "Acepto la herida sin resistir."
+            ? { action: "harm", args: { level: 2, description: "Costillas magulladas" } }
+            : { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard", push: ["dice"] } } }],
+      } }] };
+    },
+  };
+  const { request, audit, dataDir } = await setup(t, model, 2_000, undefined, false, undefined, 42, undefined, undefined,
+    { defaultRuntime: 2, kitCampaign: kit });
+  const { gameId } = await request("/games", 201, { runtime: 2, size: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ada = await request(game + "/join", 201, { name: "Ada", job: "asesino" });
+  await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+  const state = () => request(game, 200, undefined, ada.token);
+  const first = await state();
+  const sheet = first.panels.character;
+  assert.equal(sheet.systemLabel, "Blades in the Dark");
+  assert.equal(sheet.job, "Lurk");
+  assert.equal(sheet.showVitals, false);
+  assert.equal(sheet.attributes.length, 12);
+  assert.deepEqual(sheet.attributes.find(({ label }: { label: string }) => label === "prowl"),
+    { label: "prowl", value: 2, detail: "prowess" });
+  assert.deepEqual(sheet.facts, ["Daño leve", "Daño moderado", "Daño grave"].map((label) => ({ label, value: "—" })));
+  assert.deepEqual(sheet.resources.slice(0, 2), [
+    { label: "Estrés", remaining: 0, max: 9 }, { label: "Trauma", remaining: 0, max: 4 },
+  ]);
+  await request(game + "/messages", 202,
+    { kind: "action", turn: first.turn, text: "Me escabullo por la pasarela.", inputId: "prowl" }, ada.token);
+  const after = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
+    .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
+  assert.equal(after.phase, "waiting");
+  assert.deepEqual(after.panels.character.resources[0], { label: "Estrés", remaining: 2, max: 9 });
+  assert.ok(after.rollResults.some(({ text, dice }: { text: string; dice?: { sides: number; count: number; total: number }[] }) =>
+    /^Ada · action_roll: [1-6] → (crítico|éxito|éxito con complicación|fallo)$/.test(text)
+    && dice?.some(({ sides, count, total }) => sides === 6 && count === 3 && total >= 1 && total <= 6)));
+  await request(game + "/messages", 202,
+    { kind: "action", turn: after.turn, text: "Acepto la herida sin resistir.", inputId: "accept_harm" }, ada.token);
+  const injured = await poll(state, (view) => view.turn > after.turn || view.phase === "retryable");
+  assert.equal(injured.phase, "waiting");
+  assert.deepEqual(injured.panels.character.facts[1], { label: "Daño moderado", value: "Costillas magulladas" });
+  const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
+  try {
+    assert.deepEqual(log.project().run.ruleset, ruleset);
+    assert.ok(log.read().some((event) => event.type === "rule_resolved" && event.payload.action === "action_roll"
+      && event.payload.args.actorId === ada.playerId));
+    assert.ok(log.read().some((event) => event.type === "rule_resolved" && event.payload.action === "harm"
+      && event.payload.args.actorId === ada.playerId));
+  } finally { log.close(); }
+});
+
+for (const roll of ["success", "failure", "manual success"] as const) {
+  test(`Ink and Iron records the ledger theft after a ${roll} roll only if effective`, async (t) => {
+    const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
+    const store = new SqliteCanonLog(":memory:");
+    t.after(() => store.close());
+    const ctx = { sessionId: "table", actor: "dm" };
+    const actor = "hero_1";
+    const table = systemTable(kit.ruleset)!;
+    const failed = roll === "failure";
+    const manualRolls = roll === "manual success";
+    store.initialize(kit, failed ? 5 : 2, ctx);
+    store.record({ type: "resolve_rule", action: table.starterAction!, args: table.starter(actor, "Ada", "asesino") }, ctx);
+    store.record({ type: "set_sheet", playerId: actor, sheet: { id: actor, name: "Ada", job: "asesino" } }, ctx);
+    store.record({ type: "enter_scene", sceneId: "printworks", cause: { sourceId: "setup" } }, ctx);
+    const theft = "Saco el cuaderno de cuentas del atril";
+    const escape = "Si lo consigo, escapo al callejón";
+    const intents = [
+      { id: "steal", kind: "check", actor, span: theft, featureId: "window", transitionId: "take_ledger",
+        systemAction: { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard" } } },
+      { id: "escape", kind: "travel", actor, span: escape, routeId: "alley_route",
+        departureCondition: [{ kind: "act_completed", intentId: "steal" }] },
+    ];
+    const plan = await planTurn({ async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    } }, { runId: ctx.sessionId, sessionId: ctx.sessionId, turn: 1, state: store.project(), events: store.read(),
+      inputs: [{ seat: actor, text: `${theft}. ${escape}.` }] });
+    assert.deepEqual(plan.intents.map(({ kind }) => kind), ["check", "travel"]);
+    const first = executeTurnPlan(plan, store, ctx, { manualRolls });
+    if (manualRolls) {
+      assert.ok(first.pendingRoll);
+      assert.ok(!store.read().some(({ type }) => type === "feature_transitioned"));
+      executeTurnPlan(plan, store, ctx, { manualRolls, existingResults: first.results,
+        resumedRoll: { rollId: first.pendingRoll.rollId, answer: { faces: [5, 1] } } });
+    }
+    const thefts = store.read().filter((event) => event.type === "feature_transitioned" && event.payload.transitionId === "take_ledger");
+    assert.equal(thefts.length, failed ? 0 : 1);
+    const state = store.project();
+    assert.equal(state.sessions.get(ctx.sessionId)?.sceneId, failed ? "printworks" : "alley");
+    if (!failed) assert.deepEqual(adventureEnding(state, ctx.sessionId), [
+      "Pasaron por la ventana de la imprenta.",
+      "Objetivo cumplido: Robar el cuaderno de cuentas y escapar por el callejón.",
+    ]);
+  });
+}
+
+for (const id of ["blades-in-the-dark", "dnd5e", "astarion-d10"]) {
+  test(`${id} conditional departure requires a successful system action`, async (t) => {
+    for (const result of id === "blades-in-the-dark" ? ["failure", "success", "zero effect"] : ["failure", "success"]) {
+      await t.test(result, () => {
+        const succeeds = result !== "failure";
+        const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
+        const ruleset = { id, version: "1.0.0" };
+        kit.kit.topologies[0].routes = [{ id: "alley_route", method: "travel", from: "printworks", to: "alley", requires: [] }];
+        const table = systemTable(ruleset)!;
+        const store = new SqliteCanonLog(":memory:");
+        const ctx = { sessionId: "table", actor: "dm" };
+        const actor = "hero_1";
+        try {
+          store.initialize({ ...kit, ruleset }, result === "failure" ? 5 : 2, ctx);
+          store.record({ type: "resolve_rule", action: table.starterAction ?? "create_character",
+            args: table.starter(actor, "Ada", "asesino") }, ctx);
+          store.record({ type: "set_sheet", playerId: actor, sheet: { id: actor, name: "Ada", job: "asesino" } }, ctx);
+          store.record({ type: "enter_scene", sceneId: "printworks", cause: { sourceId: "setup" } }, ctx);
+          const systemAction: { action: string; args: Record<string, JsonValue> } = id === "blades-in-the-dark"
+            ? { action: "action_roll", args: { action: "prowl", position: "risky", effect: result === "zero effect" ? "zero" : "standard" } }
+            : id === "dnd5e" ? { action: "check", args: { skill: "perception", dc: succeeds ? 1 : 30 } }
+              : { action: "check", args: { attribute: "mind", difficulty: succeeds ? 0 : 60 } };
+          const check = "Cruzo la pasarela.";
+          const travel = "Si logro cruzar, voy al callejón.";
+          const execution = executeTurnPlan({
+            runId: ctx.sessionId, turn: 1, sequence: store.project().seq,
+            inputs: [{ seat: actor, text: `${check} ${travel}` }],
+            intents: [
+              { id: "cross", kind: "check", actor, span: check, systemAction },
+              { id: "escape", kind: "travel", actor, span: travel, routeId: "alley_route",
+                departureCondition: [{ kind: "act_completed", intentId: "cross" }] },
+            ],
+          }, store, ctx);
+          assert.equal(execution.results.find(({ intentId }) => intentId === "cross")?.status, "applied");
+          const event = store.read().find((event) => event.type === "rule_resolved" && event.payload.action === systemAction.action);
+          assert.equal(event?.type, "rule_resolved");
+          const outcome = event.payload.outcome as { success?: boolean; effect?: string; roll?: { result: string } };
+          if (id === "blades-in-the-dark") {
+            assert.equal(outcome.roll?.result, result === "failure" ? "failure" : "partial");
+            assert.equal(outcome.effect, result === "zero effect" ? "zero" : "standard");
+          }
+          else assert.equal(outcome.success, succeeds);
+          const departure = execution.results.find(({ intentId }) => intentId === "escape");
+          if (succeeds) assert.equal(departure?.status, "applied");
+          else assert.equal(departure?.rejection?.code, "dependency_not_met");
+          assert.equal(store.project().sessions.get(ctx.sessionId)?.sceneId, succeeds ? "alley" : "printworks");
+        } finally { store.close(); }
+      });
+    }
+  });
+}
 
 for (const ruleset of [{ id: "dnd5e", version: "1.0.0" }, { id: "astarion-d10", version: "1.0.0" }]) {
   test(`${ruleset.id} seats travel and hear NPC replies together and appear in describe and Rulekeeper tools`, async (t) => {
@@ -510,7 +674,7 @@ test("hosted feed stays plain while a cue selects Spanish v3 for the whole narra
     await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
     await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
     const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
-    const first = { text: `[whispers] ${text}`, model_id: "eleven_v3", language_code: "es" };
+    const first = { text: `[whispers] ${text}`, model_id: "eleven_v4_turbo", language_code: "es" };
     // A listening table gets the first clip while the prose gate reviews the draft; a muted one spends nothing ahead.
     assert.deepEqual(bodies, listening ? [first] : []);
     const entry = state.narration.at(-1);
@@ -520,10 +684,11 @@ test("hosted feed stays plain while a cue selects Spanish v3 for the whole narra
     for (let segment = 0; segment < entry.audioSegments; segment++) {
       const response = await clip(entry.cursor, segment);
       assert.equal(response.status, 200);
+      assert.equal(response.headers.get("x-narration-delivery"), segment === 0 ? "whispers" : null);
       assert.equal(await response.text(), "audio");
     }
     assert.equal(opening.length, listening ? 1 : 0);
-    assert.deepEqual(bodies, [first, { text: `${followup} ${invitation}`, model_id: "eleven_v3", language_code: "es" }]);
+    assert.deepEqual(bodies, [first, { text: `${followup} ${invitation}`, model_id: "eleven_v4_turbo", language_code: "es" }]);
   }
 });
 

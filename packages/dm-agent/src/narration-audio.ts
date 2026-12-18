@@ -2,6 +2,9 @@ export const deliveryCues = ["whispers", "laughs", "sighs", "sarcastic", "curiou
 type DeliveryCue = typeof deliveryCues[number];
 export type SpokenSegment = { text: string; npcId?: string; delivery?: DeliveryCue };
 
+/** Performs audio tags on our professional voice clones; eleven_v3 read `[whispers]` lines aloud at full voice. */
+const EXPRESSIVE_MODEL_ID = "eleven_v4_turbo";
+
 export const DEFAULT_NARRATOR_VOICE_ID = "W48EpZKz6eizt72PKBn8";
 export const DEFAULT_NPC_CAST: readonly string[] = [
   "LpFgGZKnqzZNQYkCyARb", "5QBvsPE0xvNJervBOXBu", "sRJO39TFBL0JSuZYwaTn",
@@ -110,10 +113,10 @@ export function createNarrationAudio(
   /** Clips are cached by what is spoken, so a clip synthesized ahead of publication serves the published segment. */
   return (voice: string, text: string, { delivery, expressive }: { delivery?: DeliveryCue; expressive?: boolean } = {}) => {
     const cue = delivery && deliveryCues.includes(delivery) ? delivery : undefined;
-    const v3 = expressive || cue !== undefined;
-    const prose = v3 ? text.replace(/[\[\]]/gu, "") : text;
+    const tagged = expressive || cue !== undefined;
+    const prose = tagged ? text.replace(/[\[\]]/gu, "") : text;
     const input = cue ? `[${cue}] ${prose}` : prose;
-    const id = JSON.stringify([voice, v3, input]);
+    const id = JSON.stringify([voice, tagged, input]);
     const cached = clips.get(id);
     if (cached) {
       const size = retainedSizes.get(id);
@@ -130,8 +133,8 @@ export function createNarrationAudio(
       const response = await fetcher(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/stream?output_format=mp3_44100_64`, {
         method: "POST",
         headers: { "xi-api-key": apiKey, "content-type": "application/json" },
-        body: JSON.stringify(v3
-          ? { text: input, model_id: "eleven_v3", language_code: "es" }
+        body: JSON.stringify(tagged
+          ? { text: input, model_id: EXPRESSIVE_MODEL_ID, language_code: "es" }
           : { text: input, model_id: "eleven_multilingual_v2" }),
         signal: AbortSignal.timeout(12_000),
         redirect: "error",

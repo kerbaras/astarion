@@ -322,7 +322,8 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           if (!options.narrationAudio || !part) throw new GameError(404, "Narration audio is unavailable.");
           const clip = await options.narrationAudio(part.voice, part.text, part);
           if (!clip) throw new GameError(503, "Narration audio is unavailable.");
-          response.writeHead(200, { "content-type": "audio/mpeg", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+          response.writeHead(200, { "content-type": "audio/mpeg", "cache-control": "no-store", "x-content-type-options": "nosniff",
+            ...(part.delivery && { "x-narration-delivery": part.delivery }) });
           return response.end(clip);
         }
         if (route === "join" && method === "POST") {

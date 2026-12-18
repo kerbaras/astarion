@@ -2843,6 +2843,51 @@ test("a live host pauses rather than publishing deterministic narration when Ter
   assert.ok(!audit.some(({ event, turn }) => event === "round_checkpoint" && turn === 1));
 });
 
+test("a host retry hands the narrator the rejection that paused the turn instead of resending the same request", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-narration-retry-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const requests: string[] = [];
+  const model: DmModel = {
+    narrator: { async generate(_system, messages) {
+      requests.push(JSON.stringify(messages));
+      return { text: JSON.stringify({ ambience: null, segments: [{ kind: "reply", replyId: "r:nadie" }], callback: null,
+        invitation: "¿Qué hacen ahora?" }) };
+    } },
+    async generate() { return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [] } }] }; },
+  };
+  const audit: Record<string, unknown>[] = [];
+  const game = new MultiplayerGame(model, "narration-retry", join(dir, "game.sqlite"), (event) => audit.push(event), {
+    size: 2, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: checkKit(),
+  }, { strictNarration: true, checkpointsDir: dir });
+  t.after(() => game.close());
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "sanador");
+  const fallbacks = async (count: number) => {
+    for (let i = 0; i < 200 && audit.filter(({ event }) => event === "narration_fallback").length < count; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  game.submit(ana.token, 1, "Espero.");
+  game.submit(bea.token, 1, "Espero.");
+  await fallbacks(1);
+  assert.equal(requests.length, 2);
+  const [paused] = audit.filter(({ event }) => event === "narration_fallback") as { attempts: { reasons?: string[] }[] }[];
+  const reason = paused.attempts.at(-1)?.reasons?.[0];
+  assert.ok(reason);
+  assert.ok(!requests[0].includes("borradores anteriores"));
+  game.hostRetry(1);
+  await fallbacks(2);
+  assert.equal(requests.length, 4);
+  assert.notEqual(requests[2], requests[0], "the retry never rebuilds the request that already failed");
+  assert.ok(requests[2].includes("2 borradores anteriores de este mismo outcome no pasaron el control"));
+  assert.ok(requests[2].includes(JSON.stringify(reason).slice(1, -1)));
+  game.hostRetry(1);
+  await fallbacks(3);
+  assert.equal(requests.length, 6);
+  assert.notEqual(requests[4], requests[2], "a second retry of the same rejection still asks differently");
+  assert.ok(requests[4].includes("4 borradores anteriores de este mismo outcome no pasaron el control"));
+});
+
 test("an exploration step in the current zone gives the hero a beat without location bookkeeping", (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [{ id: "move", kind: "move_local", actor: "bea", span: "Me muevo por el patio" }]);
@@ -7385,7 +7430,7 @@ test("partial travel and return to an unconscious ally never credit unmoved hero
   }
 });
 
-test("a frustrated table that keeps getting nowhere is steered in the fiction, never handed a hint", (t) => {
+test("a frustrated table that keeps getting nowhere is steered in the fiction, never handed a hint", async (t) => {
   const { store, ctx } = setup(t);
   const completeTurn = (turn: number) => store.record({ type: "complete_exploration_turn", sceneId: "yard", turn,
     seatIds: ["ana", "bea", "cai"], actedIds: ["ana"], passedIds: [] }, ctx);
@@ -7412,6 +7457,24 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
   const vague = goodDraft(steered);
   vague.segments = vague.segments.map((segment, i) => steered.beats[i] === beat ? { kind: "narration", text: "Algo cambia en el patio." } : segment);
   assert.match(checkNarration(steered, vague).join(" "), /volver a atraer la atención hacia Farol del patio/u);
+  const steerTold = (text: string, steer = "Farol del patio") => {
+    const outcome = { ...steered, beats: steered.beats.map((b) => b === beat ? { ...b, steer } : b) };
+    const draft = goodDraft(outcome);
+    draft.segments = draft.segments.map((segment, i) => outcome.beats[i].steer ? { kind: "narration", text } : segment);
+    return checkNarration(outcome, draft);
+  };
+  assert.deepEqual(steerTold("La llama del farol, allá en el patio, tiembla."), [], "a paraphrase points at the lead");
+  assert.match(steerTold("Un farol de la calle parpadea.").join(" "), /volver a atraer la atención hacia Farol del patio/u);
+  const digger = "excavador con un martillo al cinto";
+  assert.deepEqual(steerTold("El excavador con el martillo al cinto se mueve y la atención vuelve hacia él.", digger), []);
+  assert.deepEqual(steerTold("El excavador del martillo al cinto se mueve, y la atención vuelve hacia él.", digger), []);
+  assert.match(steerTold("Un excavador levanta la vista.", digger).join(" "), /volver a atraer la atención hacia excavador/u);
+  assert.match(steerTold("Un martillo cae al piso.", digger).join(" "), /volver a atraer la atención hacia excavador/u);
+  const { model, seen } = narratorReturning(vague);
+  const narration = await narrateSceneOutcome(model, steered, []);
+  assert.equal(seen.length, 2);
+  assert.match(JSON.stringify(seen[1].messages), /volver a atraer la atención hacia Farol del patio/u, "the first miss is repaired");
+  assert.equal(narration.fallback, false, "a steer the last draft misses never pauses the table");
 
   const lit = turn(4, { id: "light", kind: "interact", actor: "bea", span: "Enciendo el farol", featureId: "lantern", transitionId: "light" }, true);
   assert.deepEqual(steers(lit), [], "the turn that makes progress is not idle");

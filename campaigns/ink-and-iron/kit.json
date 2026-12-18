@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "id": "ink_and_iron",
+  "title": "Tinta y hierro",
+  "language": "es",
+  "toneNotes": ["Un golpe nocturno breve. Presentá los riesgos con claridad y no decidas por los canallas."],
+  "contentToAvoid": [],
+  "ruleset": { "id": "blades-in-the-dark", "version": "1.0.0" },
+  "kit": {
+    "regions": [{ "id": "dyers_quay", "name": "Muelle de los tintoreros" }],
+    "topologies": [{
+      "id": "score",
+      "entrySceneId": "printworks",
+      "scenes": [
+        {
+          "id": "printworks", "name": "Imprenta del muelle",
+          "question": "¿Cómo sacan el cuaderno de cuentas sin alertar al sereno?",
+          "sensoryFrame": "El cuaderno de cuentas descansa sobre un atril junto a la ventana abierta. Una pasarela de hierro cruza por encima del canal hasta la ventana. Las chapas flojas tintinean al viento y un sereno recorre el muelle con un farol.",
+          "regionId": "dyers_quay", "x": 0, "y": 0, "npcIds": ["watchman"],
+          "features": [
+            { "id": "catwalk", "name": "Pasarela de hierro", "initialState": "loose", "states": ["loose"] },
+            {
+              "id": "window", "name": "la ventana de la imprenta", "passageTo": "alley", "initialState": "on_stand", "states": ["on_stand", "taken"],
+              "transitions": [{ "id": "take_ledger", "from": "on_stand", "to": "taken", "action": "Sacar el cuaderno de cuentas del atril" }]
+            }
+          ]
+        },
+        {
+          "id": "alley", "name": "Callejón de los secaderos",
+          "question": "¿Dónde esconden el cuaderno?",
+          "sensoryFrame": "Las telas colgadas apagan los pasos. Del otro lado del muro llega el rumor del agua.",
+          "regionId": "dyers_quay", "x": 1, "y": 0, "terminal": true, "npcIds": [], "features": []
+        }
+      ],
+      "routes": [{ "id": "alley_route", "from": "printworks", "to": "alley", "method": "stealth", "featureId": "window", "requires": [] }]
+    }],
+    "objectives": [{
+      "id": "ledger", "topologyId": "score", "goal": "Robar el cuaderno de cuentas y escapar por el callejón",
+      "routePolicy": "any", "routeIds": ["alley_route"]
+    }],
+    "npcs": [{
+      "id": "watchman", "name": "Bruno", "archetype": "el sereno del muelle",
+      "want": "Terminar la ronda sin sobresaltos", "fear": "Que le roben el cuaderno",
+      "boundary": "Investiga cualquier ruido en la pasarela", "voice": "Cansada y seca", "offers": []
+    }],
+    "clues": [],
+    "bosses": [],
+    "twists": [],
+    "complications": [],
+    "palettes": []
+  }
+}

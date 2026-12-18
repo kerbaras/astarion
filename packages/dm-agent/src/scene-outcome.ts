@@ -471,9 +471,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "rule_resolved": {
       const outcome = event.payload.outcome as Record<string, unknown>;
       const { action, args } = event.payload;
-      if (systemTable(state.run.ruleset) && typeof args.actorId === "string") {
+      const table = systemTable(state.run.ruleset);
+      if (table && typeof args.actorId === "string") {
         const actor = nameOf(args.actorId);
         const target = typeof args.targetId === "string" ? nameOf(args.targetId) : undefined;
+        const description = table.describeOutcome?.(action, event.payload.outcome, actor);
+        if (description) return beat(description);
         let result: string | undefined;
         if (action === "check" && typeof outcome.success === "boolean") {
           result = args.skill === "perception"
@@ -2497,7 +2500,7 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (beat.confirmedResult && text.toLowerCase() !== beat.confirmedResult.toLowerCase()) {
       problems.push(`${ref}: falta el resultado confirmado: ${beat.confirmedResult}`);
     }
-    if (beat.steer && !mentionsTableTerm(text, beat.steer)) {
+    if (beat.steer && !mentionsLead(text, beat.steer)) {
       problems.push(`${ref}: el cambio en la ficción tiene que volver a atraer la atención hacia ${beat.steer}`);
     }
     if (beat.questionOutcome && text !== beat.questionOutcome.text) {
@@ -2734,6 +2737,15 @@ function mentionsPhrase(text: string, phrase: string): boolean {
   const words = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const expected = words(phrase);
   return Boolean(expected && ` ${words(text)} `.includes(` ${expected} `));
+}
+
+/** A lead is told when the text names its head word and at least half (rounded up) of its other content words, in any wording. */
+function mentionsLead(text: string, lead: string): boolean {
+  if (mentionsTableTerm(text, lead)) return true;
+  const [head, ...rest] = contentWords(lead).map(stem);
+  if (!head) return false;
+  const told = new Set(contentWords(text).map(stem));
+  return told.has(head) && rest.filter((word) => told.has(word)).length >= Math.ceil(rest.length / 2);
 }
 
 function stem(word: string): string {

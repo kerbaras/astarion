@@ -145,7 +145,7 @@ test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallbac
   assert.match(speech[2].text, /¿Qué hacen ahora\?/u);
 });
 
-test("expressive synthesis sends only allowlisted tags and keeps uncued clips in Spanish v3", async () => {
+test("expressive synthesis sends only allowlisted tags and keeps uncued clips in Spanish on the expressive model", async () => {
   const requests: unknown[] = [];
   const audio = createNarrationAudio("test-key", async (_url, options) => {
     requests.push(JSON.parse(String(options?.body)));
@@ -155,7 +155,7 @@ test("expressive synthesis sends only allowlisted tags and keeps uncued clips in
   assert.ok(await audio("voice", "[otra marca] No hagas ruido.", { delivery: "whispers" }));
   assert.equal(await audio("voice", "Sí.", { delivery: "sighs" }), null);
   assert.deepEqual(requests, [
-    { text: "Pasá.", model_id: "eleven_v3", language_code: "es" },
-    { text: "[whispers] otra marca No hagas ruido.", model_id: "eleven_v3", language_code: "es" },
+    { text: "Pasá.", model_id: "eleven_v4_turbo", language_code: "es" },
+    { text: "[whispers] otra marca No hagas ruido.", model_id: "eleven_v4_turbo", language_code: "es" },
   ]);
 });

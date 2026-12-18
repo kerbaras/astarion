@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { integratedLoudness, NARRATION_TARGET_LUFS, narrationGain } from "../src/hooks/narrationLoudness";
+import { integratedLoudness, NARRATION_TARGET_LUFS, narrationGain, WHISPER_TARGET_LUFS } from "../src/hooks/narrationLoudness";
 
 const RATE = 48_000;
 const sine = (amplitude: number, seconds = 2, hz = 1_000) =>
@@ -31,6 +31,14 @@ it("brings quiet and loud voices to the same level", () => {
   }
   expect(db(narrationGain(clip(quiet)))).toBeCloseTo(10, 0);
   expect(db(narrationGain(clip(loud)))).toBeCloseTo(-16, 0);
+});
+
+it("keeps a whispered clip under the narration instead of raising it to the same level", () => {
+  const whisper = sine(10 ** (-27 / 20));
+  const gain = narrationGain(clip(whisper), "whispers");
+  expect(integratedLoudness([whisper.map((sample) => sample * gain)], RATE)).toBeCloseTo(WHISPER_TARGET_LUFS, 1);
+  expect(WHISPER_TARGET_LUFS).toBeLessThan(NARRATION_TARGET_LUFS);
+  expect(narrationGain(clip(whisper), "laughs")).toBe(narrationGain(clip(whisper)));
 });
 
 it("never boosts a peak past -1 dBFS", () => {

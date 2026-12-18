@@ -303,7 +303,7 @@ function resolveCombatant(
 
 type DialogueResponse = Extract<Command, { type: "npc_dialogue" }>["response"];
 
-function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
+function recordsCompletedAct(event: CanonEvent, table: ReturnType<typeof systemTable>, explicitAct = true): boolean {
   switch (event.type) {
     case "roll_requested":
     case "roll_answered":
@@ -319,7 +319,8 @@ function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
     }
     case "rule_resolved": {
       const outcome = event.payload.outcome as { success?: boolean; hit?: boolean; attack?: { hit: boolean } | null };
-      return outcome.success !== false && outcome.hit !== false && outcome.attack?.hit !== false;
+      return table?.actionSucceeded?.(event.payload.action, event.payload.outcome)
+        ?? (outcome.success !== false && outcome.hit !== false && outcome.attack?.hit !== false);
     }
     default:
       return true;
@@ -338,7 +339,8 @@ function conditionEvidence(requirement: DepartureCondition, state: Projection, s
     if (!requirement.intentId) return;
     const { events, questions, unrecorded } = linked(requirement.intentId);
     const questionTurns = questions.filter(({ answered }) => answered).map(({ turn }) => turn);
-    const seqs = events.filter((event) => recordsCompletedAct(event)).map(({ seq }) => seq);
+    const table = systemTable(state.run.ruleset);
+    const seqs = events.filter((event) => recordsCompletedAct(event, table)).map(({ seq }) => seq);
     return seqs.length || questionTurns.length || unrecorded.length ? { seqs, questionTurns } : undefined;
   }
   const world = state.sceneWorld;
@@ -399,7 +401,8 @@ function crossingTravelers(intent: TurnPlanIntent, plans: readonly DeparturePlan
   return travelers.map((entries) => entries.filter(({ actor }) => actor === intent.actor || (shared && sharedActors.has(actor))));
 }
 
-function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readonly CanonEvent[], sessionId: string) {
+function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readonly CanonEvent[], sessionId: string,
+  table: ReturnType<typeof systemTable>) {
   const canon = new Map(events.filter((event) => event.sessionId === sessionId).map((event) => [event.seq, event]));
   const missing: LinkedEvidence = { events: [], questions: [], unrecorded: [] };
   const cacheByPlan = plans.map(() => new Map<string, LinkedEvidence>());
@@ -411,7 +414,7 @@ function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readon
       || action.dependsOn?.some((id) => !hasProof(linked(id, index)))) return missing;
     const events = [...new Set([...result.eventSeqs, result.repeatOf])].flatMap((seq) => {
       const event = seq === undefined ? undefined : canon.get(seq);
-      return event && recordsCompletedAct(event, false) ? [event] : [];
+      return event && recordsCompletedAct(event, table, false) ? [event] : [];
     });
     const questions = action.kind === "scene_question" && result.questionSequence !== undefined
       ? [{ turn: plan.turn, answered: action.questionOutcome?.status !== "unknown" }] : [];
@@ -445,7 +448,7 @@ function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readon
 function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly DeparturePlan[], state: Projection,
   sessionId: string, events: readonly CanonEvent[]): DepartureEvidence | DepartureWait {
   const travelers = crossingTravelers(intent, plans, state, sessionId);
-  const linked = linkedDepartureEvidence(plans, events, sessionId);
+  const linked = linkedDepartureEvidence(plans, events, sessionId, systemTable(state.run.ruleset));
   const clarified = new Map<string, Set<number>>();
   const evidence: DepartureEvidence = { seqs: [], questionTurns: [] };
   for (let index = plans.length - 1; index >= 0; index--) {
@@ -680,7 +683,7 @@ export function executeTurnPlan(
       }
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
       const intent = plan.intents.find(({ id }) => id === waiting.intentId);
-      if (intent) waiting.eventSeqs.push(...systemCheckDiscoveries(intent, resumedEvent, stateAfterAnswer,
+      if (intent) waiting.eventSeqs.push(...systemCheckEffects(intent, resumedEvent, stateAfterAnswer,
         context.sessionId, recordIdempotent).map(({ seq }) => seq));
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
         () => replay(store.read(), ruleset), context.sessionId);
@@ -1295,7 +1298,7 @@ function adjudicateIntent(
           status: "awaiting_roll", rollId: event.payload.rollId },
         pendingRollEvent: event,
       };
-      return { result: applied([event, ...systemCheckDiscoveries(intent, event, state, sessionId, recordIdempotent)],
+      return { result: applied([event, ...systemCheckEffects(intent, event, state, sessionId, recordIdempotent)],
         summarizeRuleOutcome(event, state)) };
     }
     if (intent.kind === "support") {
@@ -2343,25 +2346,45 @@ function traveledIntent(intent: TurnPlanIntent, events: CanonEvent[]): IntentRes
   };
 }
 
-function systemCheckDiscoveries(intent: TurnPlanIntent, event: CanonEvent, state: Projection, sessionId: string,
+function systemCheckEffects(intent: TurnPlanIntent, event: CanonEvent, state: Projection, sessionId: string,
   record: IntentRecorder): CanonEvent[] {
-  if (!intent.systemAction || event.type !== "rule_resolved" || event.payload.action !== "check") return [];
-  const { outcome } = event.payload;
-  if (!outcome || typeof outcome !== "object" || !("success" in outcome) || outcome.success !== true) return [];
+  if (!intent.systemAction || event.type !== "rule_resolved") return [];
+  const { action, outcome } = event.payload;
+  const revealsClue = action === "check" && outcome && typeof outcome === "object" && "success" in outcome && outcome.success === true;
+  const canTransition = intent.featureId && intent.transitionId
+    && systemTable(state.run.ruleset)?.actionSucceeded?.(action, outcome) === true;
+  if (!revealsClue && !canTransition) return [];
   const { sceneWorld: world } = state;
   const scene = projectScene(state, sessionId);
   const featureId = intent.featureId ?? intent.targetId;
-  if (!world || !scene || !featureId || !scene.features.has(featureId)) return [];
-  return [...world.clues.entries()].flatMap(([clueId, clue]) => {
+  const feature = featureId && scene?.features.get(featureId);
+  if (!world || !scene || !featureId || !feature) return [];
+  const effects: CanonEvent[] = [];
+  if (canTransition && feature.zone === undefined) {
+    const transition = feature.transitions?.find(({ id }) => id === intent.transitionId);
+    const gated = transition && world.scenes.get(scene.id)?.definition.checks
+      ?.some((check) => isCheckSuccessTransition(check, featureId, transition.id));
+    if (transition && !gated) {
+      const key = "system-check-feature";
+      const previous = record.previous(intent.id, key);
+      if (previous) effects.push(previous);
+      else if (feature.state === transition.from) effects.push(record({ type: "transition_feature", sceneId: scene.id,
+        featureId, transitionId: transition.id, cause: { sourceId: intent.actor } }, intent.id, key));
+    }
+  }
+  if (!revealsClue) return effects;
+  for (const [clueId, clue] of world.clues) {
     if (!clue.definition.discoveries.some((route) => route.method === "inspect" && route.featureId === featureId
-      && route.topologyId === world.topology.id && route.sceneId === scene.id)) return [];
+      && route.topologyId === world.topology.id && route.sceneId === scene.id)) continue;
     const subKey = `system-check-clue-${clueId}`;
     const previous = record.previous(intent.id, subKey);
-    if (previous) return [previous];
-    if (clue.discoveries.some((discovery) => discovery.sessionId === sessionId && discovery.recipients.includes(intent.actor))) return [];
-    return [record({ type: "reveal_clue", sceneId: scene.id, clueId, method: "inspect", sourceId: featureId,
-      recipients: [intent.actor], cause: { sourceId: intent.actor } }, intent.id, subKey)];
-  });
+    if (previous) effects.push(previous);
+    else if (!clue.discoveries.some((discovery) => discovery.sessionId === sessionId && discovery.recipients.includes(intent.actor))) {
+      effects.push(record({ type: "reveal_clue", sceneId: scene.id, clueId, method: "inspect", sourceId: featureId,
+        recipients: [intent.actor], cause: { sourceId: intent.actor } }, intent.id, subKey));
+    }
+  }
+  return effects;
 }
 
 /**
@@ -2626,6 +2649,8 @@ export async function narrateTurnOutcome(
     queuedSeats?: readonly string[];
     /** Sees each narrator draft's speech before the prose gate rules on it; nothing it does reaches the table. */
     onDraftSpeech?: (speech: readonly SpokenSegment[]) => void;
+    /** Why each earlier narrator draft of this same execution was rejected. */
+    priorRejections?: readonly string[];
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
@@ -2736,6 +2761,7 @@ export async function narrateTurnOutcome(
       { gameId: sessionId, turn: execution.plan.turn },
       narratorContext,
       params.onDraftSpeech,
+      params.priorRejections,
     );
   }
   const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
