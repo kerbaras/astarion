@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { activeEffects, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+import { activeEffects, agentEffectSchema, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
   tablesInScope } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
@@ -81,6 +81,24 @@ const questionOutcomeSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("visible"), description: z.string().trim().min(1).max(240) }),
 ]);
 
+type QuestionStatus = z.infer<typeof questionOutcomeSchema>["status"];
+const talkQuestionStatuses: Partial<Record<z.infer<typeof dialogueKindSchema>, readonly QuestionStatus[]>> = {
+  known: ["answered", "partially_answered"], answer: ["answered", "partially_answered"],
+  identity: ["answered", "partially_answered"], local_guidance: ["answered", "partially_answered"],
+  refusal_unknown: ["unknown"], refusal_gated: ["unknown"], agenda: ["unknown"], fear: ["unknown"], banter: ["social"],
+};
+
+function questionOutcomeMismatch(kind: string, dialogueKind: z.infer<typeof dialogueKindSchema> | undefined, status: QuestionStatus) {
+  if (kind === "scene_question") {
+    return status === "social" ? 'status:"social" solo va en kind:"talk" con dialogueKind:"banter".' : undefined;
+  }
+  if (kind !== "talk") return 'solo kind:"talk" o kind:"scene_question" llevan questionOutcome.';
+  const accepted = dialogueKind && talkQuestionStatuses[dialogueKind];
+  if (!accepted) return `dialogueKind:${JSON.stringify(dialogueKind ?? null)} no lleva questionOutcome.`;
+  return accepted.includes(status) ? undefined
+    : `con dialogueKind:"${dialogueKind}" usá ${accepted.map((entry) => `status:"${entry}"`).join(" o ")}.`;
+}
+
 export const stuntSourceSchema = z.strictObject({
   kind: z.enum(["skill", "item", "feature"]),
   id: idSchema,
@@ -121,6 +139,7 @@ export const turnPlanIntentSchema = z.strictObject({
   bodyAction: z.enum(["inspect", "search", "take"]).optional(),
   itemSpan: z.string().trim().min(1).max(160).optional(),
   dialogueKind: dialogueKindSchema.optional(),
+  calloutMode: z.enum(["say", "ask", "shout"]).optional(),
   answerId: idSchema.optional(),
   clueId: idSchema.optional(),
   fromId: idSchema.optional(),
@@ -156,11 +175,7 @@ export const turnPlanIntentSchema = z.strictObject({
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   quickLook: z.literal(true).optional(),
-  shout: z.literal(true).optional(),
-}).superRefine(({ kind, shout, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId }, ctx) => {
-  if (shout && kind !== "callout") {
-    ctx.addIssue({ code: "custom", path: ["shout"], message: "Solo kind:callout lleva shout." });
-  }
+}).superRefine(({ kind, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId }, ctx) => {
   if (navigation && (kind !== "travel" || !routeId || destinationId)) {
     ctx.addIssue({ code: "custom", path: ["navigation"], message: "navigation requiere un intent travel con routeId, sin destinationId." });
   }
@@ -205,12 +220,10 @@ export const turnPlanIntentSchema = z.strictObject({
   if (questionOutcome?.status === "visible" && (kind !== "scene_question" || !targetId || findingRef)) {
     ctx.addIssue({ code: "custom", path: ["questionOutcome"], message: "Describí un objetivo visible de la escena, no una pista." });
   }
-  if (questionOutcome && (kind !== "talk" && kind !== "scene_question"
-    || questionOutcome.status === "social" && (kind !== "talk" || dialogueKind !== "banter")
-    || kind === "talk" && questionOutcome.status !== "social"
-      && (questionOutcome.status === "unknown" ? !["refusal_unknown", "refusal_gated", "agenda", "fear"].includes(dialogueKind ?? "")
-        : !["known", "answer", "identity", "local_guidance"].includes(dialogueKind ?? "")))) {
-    ctx.addIssue({ code: "custom", path: ["questionOutcome"], message: "El resultado debe corresponder a la pregunta y al tipo de respuesta canónica." });
+  const outcomeMismatch = questionOutcome && questionOutcomeMismatch(kind, dialogueKind, questionOutcome.status);
+  if (outcomeMismatch) {
+    ctx.addIssue({ code: "custom", path: ["questionOutcome"],
+      message: `El resultado debe corresponder a la pregunta y al tipo de respuesta canónica: ${outcomeMismatch}` });
   }
 });
 
@@ -277,6 +290,7 @@ export const tableActionsSchema = z.strictObject({
   })).max(4).optional(),
   reveals: z.array(z.strictObject({ rollSeq: z.int().positive() })).max(4).optional(),
   inventions: z.array(z.strictObject({ rollSeq: z.int().positive(), effect: tableEffectSchema })).max(2).optional(),
+  applyEffects: z.array(agentEffectSchema).max(4).optional(),
   endEffects: z.array(z.strictObject({ effectId: idSchema, reason: tableReason })).max(4).optional(),
   passTime: z.strictObject({ minutes: z.int().positive().max(7 * MINUTES_PER_DAY), reason: tableReason }).optional(),
 });
@@ -399,6 +413,8 @@ export type IntentRejection = {
   obstacle?: string;
   routeId?: string;
   vetoIds?: string[];
+  /** Scene each alternative leads to, in the order of `alternatives`. */
+  destinationIds?: string[];
 };
 
 export type IntentResult = {
@@ -459,10 +475,11 @@ const cuedPlanTools: readonly Tool[] = [buildPlanTool(true)];
 
 const plannerInstructions = `Sos el planificador (Brain) de Astarion v2. Tu único trabajo es traducir las declaraciones de los jugadores en un TurnPlan tipado llamando a ${PLAN_TOOL_NAME}.
 Reglas estrictas:
+- Todo mensaje de chat es onroll por defecto. Tratá un mensaje como charla de mesa o fuera de personaje solo si el jugador lo marca explícitamente con el marcador literal «offroll». Usar el nombre de otro jugador no marca offroll: si le habla a ese jugador en un mensaje onroll, habla con su héroe.
 - Los mensajes de mesa llegan en orden (id, seat, text). Un mismo jugador puede enviar varios y los jugadores pueden conversar entre sí. Agrupá las correcciones, ampliaciones y acciones coordinadas en un solo momento coherente; respondé decision:"advance" y listá sus IDs en consumedInputIds. Si al final hay mensajes de otro momento o charla aparte, no incluyas sus IDs: quedan para el próximo momento.
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
-- Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero) y span (fragmento literal). Usá status:"table_talk" para comentarios de mesa, correcciones o advertencias ya entendidas, "ooc" para comentarios fuera de personaje, "answered_by" para una respuesta directa que no requiere un intent, "held" si aún falta responder, y "rejected" si no corresponde hacerlo. En reason escribí una frase pública y específica para esa persona: reconocé lo que dijo o explicá por qué no se hace, sin inventar hechos, motivos ajenos, hallazgos ni cambios. Si alguien dice que no lo están escuchando, respondé a ese reclamo directamente. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
+- Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero) y span (fragmento literal). Reservá status:"table_talk" y "ooc" para mensajes marcados offroll. Usá "answered_by" para una cláusula ya respondida, "held" si aún falta responder, y "rejected" si no corresponde hacerlo, por ejemplo si el mensaje llegó tarde y apunta a una escena que quedó atrás. reason es un motivo interno breve de esa clasificación, no una respuesta al jugador. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
 - owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. No uses esas citas como fuente de intents.
 - Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
@@ -479,7 +496,7 @@ Reglas estrictas:
 - En combate, si el jugador activo declara que cede la iniciativa ("Paso turno", "Termino mi turno"), usá kind:"pass_turn", con esa declaración literal en span, aunque venga después de charla o ya haya usado el movimiento. No es Esquivar ni consume una acción. No lo uses para preguntas, sugerencias a otro jugador ni charla que no declare ceder el turno.
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
-- Consultas (query): kind:"query" es SOLO una pregunta fuera de personaje sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Si además declara una acción, separalos en un intent kind:"query" (con question) y el intent de la acción.
+- Consultas (query): kind:"query" es SOLO una pregunta marcada offroll sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Usá question para la consulta y cubrí el marcador en el span. Si el mensaje también declara una acción onroll distinta, separala como otro intent.
 - Pedir tirar para percibir algo concreto en la ficción es intentar encontrarlo ahora, no pedir una referencia de reglas. Si hay una prueba pertinente y accesible, emití check o una maniobra improvisada con roll:"check" si hay un hallazgo incierto sin prueba canónica. Sin algo que se pueda descubrir con esa maniobra, usá scene_question con una respuesta breve y concreta. Después de un travel, usá dependsOn para las acciones y preguntas que ocurren después de salir; no las respondas con lo que había en la escena de partida.
 - Al preguntar por el tamaño de una criatura a la vista, usá scene_question con targetId del PNJ y questionOutcome:{status:"visible",description:"…"}: compará su bulto aparente con algo cotidiano, sin medir con precisión ni crear una pista. Si también preguntan hacia dónde mira, separá los fragmentos: para la mirada usá un improvise con targetId del mismo PNJ, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos. Con el fragmento de la mirada, agregá scene_question con questionOutcome:"visible", una descripción de lo que notaría con éxito y findingFromIntentId apuntando al improvise. No uses una prueba que identifique la especie para averiguar su mirada.
 - Una pregunta durante un viaje se responde desde el destino o con lo que se vio al pasar, no desde el punto de partida. Si no hay señales visibles del camino en la llegada, decilo desde la llegada sin nombrar la escena anterior.
@@ -496,7 +513,7 @@ Reglas estrictas:
   - Antes de resolver, listá en declarations cada observación y cada guardia explícita, con actor, kind ("observe" o "guard") y su span textual. Citá exactamente ese mismo span al resolverla: observe se resuelve con observe o check y guard con supportAction:"guard". Proximidad, cautela, tener el arma lista, estar atento mientras viaja o examina no son montar guardia. No emitas support para una inspección. Una finalidad del viaje no se ejecuta antes de partir.
 - Posición en combate: clasificá por el efecto declarado, no por las palabras. Mantenerse donde ya está, seguir pegado a un aliado o no moverse de su lado es kind:"support", supportAction:"position": no mueve, no cambia alcance ni gasta acción. «Me quedo al lado de Bea para cubrirla», «la protejo» o «cubro a Bea sin moverme» sí declara protección: usá supportAction:"cover" o la Ayuda aplicable, aunque no haya movimiento. Si se pone junto a un aliado o avanza, usá kind:"move_local", moveAction:"step" y targetId como referencia; solo usá "engage" si busca trabarse.
 - En exploración, si un paso para ponerse al lado de un aliado en la misma zona incluye un gesto sin efecto mecánico, conservá toda la declaración en span y copiá solo el gesto literal en gestureSpan: «Me coloco junto a Bea y levanto el escudo» lleva gestureSpan:"levanto el escudo". Omitilo si solo declara el paso.
-- Una frase breve dirigida a otro héroe o al grupo es kind:"callout", targetId del héroe si es individual y span textual con sus palabras. Agregá shout:true solo si el jugador dice que grita; si no, se narra como dicha. Es habla libre; no uses talk, npcId ni questionOutcome, ni le atribuyas un efecto de juego.
+- El habla onroll dirigida a otro héroe o al grupo es kind:"callout": targetId del héroe si es individual y span textual con sus palabras. Usá calloutMode:"ask" para una pregunta y "shout" solo si el jugador dice que grita; omitilo si habla sin gritar. Es habla libre: no uses talk, npcId ni questionOutcome, no contestes por el otro héroe ni le atribuyas un efecto de juego.
   - Para avanzar hacia una zona, usá moveAction:"step" con zone del próximo tramo desde la posición del héroe; no pongas targetId de un feature en combate.
   - Si declara que retrocede o se destraba sin salir de la escena ("retrocedo junto a Mara"), usá moveAction:"disengage" con el aliado como referencia, si lo nombra. Si no da destino ni referencia, omití zone y targetId: el motor retrocede un tramo si hay espacio. "Me pongo junto a Mara" sin retirada es "step" y en la misma zona conserva la traba existente.
 - Movimiento: move_local es dentro de la escena o entre zonas en combate; travel es tomar una ruta de reachableExits (routeId) fuera de combate, sea cual sea su method; solo las rutas con open:true están abiertas y needs dice qué falta en las demás. Si un jugador declara claramente viajar a otra escena cuyas salidas están todas con open:false, emití igualmente su intent kind:"travel" (con la routeId más afín o destinationId) para que el motor informe qué obstáculo falta; nunca lo reemplaces por un menú de aclaración. Rodear o explorar el lugar actual nunca es travel. El grupo viaja junto: un travel es la decisión de ese héroe solamente. Agregá un intent travel (misma routeId) por cada héroe cuyo jugador declara que va o sigue a otro ("voy con Ana", "la seguimos"), aunque también haga otra cosa antes de salir. No interpretes vítores como "¡Dale, vamos!" o "¡Vamos, equipo!" como consentimiento para viajar, ni las palabras de un jugador por otro. Si hay una propuesta de viaje en el beat, consumí también los vítores de ese beat sin generarles intents, así no se confunde el entusiasmo con una decisión.
@@ -521,7 +538,7 @@ Reglas estrictas:
   - Las preguntas directas sobre lo que el grupo vio u oyó también merecen respuesta aunque la escena no aporte ningún indicio. Si no hay un PNJ pertinente ni evidencia visible que responda, usá "scene_question" con la pregunta textual en span; no inventes lo que otros héroes contestarían ni reveles información oculta. No lo uses para preguntas retóricas, reglas, decisiones para otros jugadores ni propuestas como «¿vamos?». Una pregunta y una acción en el mismo mensaje pueden resolverse juntas.
   - Si un héroe hace un comentario de pasada y declara una acción concreta en el mismo beat, resolvé la acción: el comentario sin pedido o pregunta no es un intent talk. Conservá las preguntas, los pedidos y los tratos genuinos.
   - Un saludo de despedida o un agradecimiento al salir ("Gracias, Nerea") es "farewell", separado de travel y antes de salir. No es una petición, una prueba ni "part", que cambia una escolta.
-  - Preguntas: "identity" si le preguntan su nombre; "known" con answerId de answers si pregunta por ese tema (p. ej. detalles prácticos de sus términos o del lugar que custodia); "answer" con clueId para una pista pertinente con gate abierto, "refusal_gated" con clueId si su gate está cerrado. Si no hay una respuesta pública, usá "agenda" si le preguntan por sus motivos, "fear" si le preguntan por sus temores y "refusal_boundary" si lo presionan para que ceda. "refusal_unknown" es el último recurso cuando ninguna respuesta encaja. "banter" es charla sin pregunta concreta. No inventes una pista ni uses otra pista para esquivar la pregunta.
+  - Preguntas: "identity" si le preguntan su nombre; "known" con answerId de answers si pregunta por ese tema (p. ej. detalles prácticos de sus términos o del lugar que custodia); "answer" con clueId para una pista pertinente con gate abierto, "refusal_gated" con clueId si su gate está cerrado. Si no hay una respuesta pública, usá "agenda" si le preguntan por sus motivos, "fear" si le preguntan por sus temores y "refusal_boundary" si lo presionan para que ceda; con "agenda" y "fear" el PNJ se guarda la respuesta, así que su questionOutcome es "unknown". "refusal_unknown" es el último recurso cuando ninguna respuesta encaja. "banter" es charla sin pregunta concreta. No inventes una pista ni uses otra pista para esquivar la pregunta.
   - Un pedido de abrir, leer o mostrar qué dice un objeto de scene.props no implica una entrega. Si un PNJ tiene una entrada en askClues con el clueId del objeto, usá talk "answer" (o "refusal_gated" si su gate está cerrado) para que dé su respuesta canónica, incluso si el objeto no es openable o transferable. En exploración esa respuesta no requiere una tirada ni consume la acción primaria. No omitas ese pedido aunque llegue junto con una prueba, una negociación u otra acción independiente.
   - Entregas: una respuesta no cambia la custodia. Para una entrega pedida y consentida de scene.props usá kind:"handoff" con clueId, fromId igual a holderId y targetId igual a quien lo recibe (el héroe que lo pidió si dice «pasámelo»). El objeto debe tener transferable:true; un héroe solo puede entregar lo que él tiene. Agregá openProp:true si tiene openable:true, open:false y pidieron que el portador lo abra antes de entregarlo. Si además quieren saber qué prueba o dice, agregá talk con la respuesta canónica; no lo uses en lugar de la entrega. Ordená la entrega antes del trato que la exige, con dependsOn en el trato.
   - Negociación: "proposed" significa que el trato aún no se selló. Leé todos los inputs juntos: una persona puede aceptar o jurar y otra mostrar la prueba en el mismo turno. Una pista verificable puede venir de otra escena (knownClues); explicar concretamente qué encontraron o cómo lo usaron cuenta como mostrarla, sin exigir otro turno ni una tirada. Ante aceptación explícita y la entrega o prueba inmediata cumplida en la ficción, emití un solo "deal" con offerId, no "offer", aunque varios héroes hayan hablado. No confundas «te la vamos a mostrar» sin presentarla con mostrarla ahora. Cumplir un compromiso futuro todavía no es necesario: alcanza con comprometerse. "offer" solo para una propuesta pertinente o si falta una condición inmediata; si offers[].status es "struck", respondé "acknowledge" cuando reconfirman o preguntan si sigue vigente. Para pedir instrucciones prácticas de cómo cumplirlo, usá la respuesta "known" pertinente, no repitas el trato.
@@ -964,7 +981,7 @@ export function buildPlanContext(
   });
 
   const locations = world?.atlas.authored ? offscreenLocations(state, sessionId) : [];
-  const tables = world?.tables.tables.size ? tableView(state, sessionId) : undefined;
+  const tables = world ? tableView(state, sessionId) : undefined;
   return {
     sequence: events.at(-1)?.seq ?? state.seq,
     scene: sceneContext,
@@ -1016,11 +1033,12 @@ function tableView(state: Projection, sessionId: string) {
         ...(entry.kind === "invention" && roll.inventedSeq === undefined && { needsInvention: true }),
       };
     }),
-    effects: activeEffects(state).map(({ id, effect, target, endsAtMinute }) => ({
-      effectId: id, name: effect.name, text: effect.text, target,
-      ...(endsAtMinute !== undefined && { minutesLeft: endsAtMinute - book.minute }),
-      ...(effect.endsWhen && { endsWhen: effect.endsWhen }),
-    })),
+    effects: activeEffects(state).filter((effect) => !("sessionId" in effect) || effect.sessionId === sessionId)
+      .map(({ id, effect, target, endsAtMinute }) => ({
+        effectId: id, name: effect.name, text: effect.text, target,
+        ...(endsAtMinute !== undefined && { minutesLeft: endsAtMinute - book.minute }),
+        ...(effect.endsWhen && { endsWhen: effect.endsWhen }),
+      })),
   };
 }
 
@@ -1435,7 +1453,7 @@ function droppedIndependentInspection(
   return undefined;
 }
 
-function declarationWords(text: string): string {
+export function declarationWords(text: string): string {
   return text.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
@@ -1454,7 +1472,7 @@ function normalizeAllyCallout(intent: TurnPlanIntent, party: PlanContext["party"
   if (intent.kind !== "talk" || intent.dialogueKind !== "callout"
     || (target && !party.some(({ id }) => id === target && id !== intent.actor))) return intent;
   const { id, actor, span, dependsOn, fallbackFor } = intent;
-  return { kind: "callout", id, actor, span, targetId: target, shout: true, dependsOn, fallbackFor };
+  return { kind: "callout", id, actor, span, targetId: target, calloutMode: "shout", dependsOn, fallbackFor };
 }
 
 export function attackCallout(span: string, text: string): boolean {
@@ -1746,12 +1764,20 @@ function inputCoverage(
 }
 
 function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], intents: readonly TurnPlanIntent[],
-  scene: PlanContext["scene"]) {
+  scene: PlanContext["scene"], party: PlanContext["party"]) {
   if (!scene?.npcs.length) return undefined;
   const asksGaze = (text: string) => /\b(?:(?:hacia )?(?:a )?donde mira|a quien mira|(?:esta|sigue) mirando\p{L}*|(?:en que|a que) tiene (?:puesta )?la (?:vista|mirada|atencion))\b/u.test(declarationWords(text));
   for (const { seat, text } of inputs) {
     for (const [clause] of text.matchAll(/¿[^?]+\?/gu)) {
       if (!asksGaze(clause)) continue;
+      const sceneQuestion = intents.some((intent) => intent.actor === seat && intent.kind === "scene_question"
+        && asksGaze(intent.span) && clause.includes(intent.span));
+      const callout = !sceneQuestion && intents.find((intent) => intent.actor === seat && intent.kind === "callout"
+        && intent.calloutMode === "ask" && intent.targetId && declarationContains(intent.span, clause));
+      if (callout) {
+        if (party.some(({ id, leftIn, escapedTo }) => id === callout.targetId && id !== seat && !leftIn && !escapedTo)) continue;
+        return `Para «${clause}» de ${seat}, usá el targetId del otro héroe presente si la pregunta es para él, no el del PNJ observado.`;
+      }
       const valid = intents.some((question, index) => question.actor === seat && question.kind === "scene_question"
         && asksGaze(question.span) && clause.includes(question.span) && (
           question.questionOutcome?.status === "unknown" && !question.targetId && !question.findingFromIntentId
@@ -2303,7 +2329,7 @@ export async function planTurn(
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
           ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
-          ?? gazeQuestionProblem(beatInputs, intents, context.scene)
+          ?? gazeQuestionProblem(beatInputs, normalizedIntents, context.scene, context.party)
           ?? droppedIndependentInspection(beatInputs, intents, clarification, context.scene)
           ?? competingFeatureAction(normalizedIntents, context.scene, hasLiteralSource)
           ?? (consumedInputIds?.length === 0 && beatInputs.some(({ id }) => id !== undefined)

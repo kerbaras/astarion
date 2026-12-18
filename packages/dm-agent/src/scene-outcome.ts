@@ -9,11 +9,13 @@ import { describeFlee } from "./combat-narration.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
+import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
 import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
-import { hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
+import { lootLabel } from "./loot.js";
+import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { attackCallout, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
@@ -35,7 +37,7 @@ export type OutcomeBeat = {
   crossingQuote?: { trailingPunctuation: string };
   quoteParts?: string[];
   handoffLead?: string;
-  playerCallout?: { speaker: string; target?: string; shouted?: true };
+  playerCallout?: { speaker: string; target?: string; mode?: TurnPlanIntent["calloutMode"] };
   introduces?: string[];
   revealsInFinding?: string[];
   /** What the NPC asks in return when the line proposes one of their authored offers. */
@@ -334,6 +336,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
         : `${giver} le entrega ${prop.name} a ${nameOf(toId)}`);
       return beat(confirmedResult, { confirmedResult });
     }
+    case "body_looted": {
+      const { npcId, playerId, loot } = event.payload;
+      if (mode === "recall") return beat(`Recuerdan cuando ${nameOf(playerId)} saqueó el cuerpo de ${nameOf(npcId)}`);
+      const confirmedResult = sentence(`${nameOf(playerId)} toma del cuerpo de ${nameOf(npcId)}: ${listed(loot.map(lootLabel))}`);
+      return beat(confirmedResult, { confirmedResult });
+    }
     case "feature_transitioned": {
       const { sceneId, featureId, transitionId, actorId, cause } = event.payload;
       return featurePayoff(state, sceneId, featureId, transitionId, nameOf(actorId ?? cause.sourceId),
@@ -522,7 +530,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
       if (!roll || roll.revealedSeq !== event.seq || roll.sessionId !== sessionId) return undefined;
       const entry = world!.tables.tables.get(roll.tableId)!.entries[roll.entryIndex];
       const invented = entry.kind === "invention" && event.type === "table_result_revealed"
-        ? [...world!.tables.effects.values()].find((effect) => effect.rollSeq === rollSeq)?.effect.text : undefined;
+        ? [...world!.tables.effects.values()].find((effect) => "rollSeq" in effect && effect.rollSeq === rollSeq)?.effect.text : undefined;
       const told = entry.kind === "cue" ? entry.cue : entry.kind === "move_entity" ? entry.cue
         : entry.kind === "effect" && event.type === "table_result_revealed" ? entry.effect.text : invented;
       return told ? beat(told, { confirmedResult: told }) : undefined;
@@ -531,9 +539,18 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "effect_ended": {
       const effect = event.type === "effect_applied" ? world?.tables.effects.get(`effect-${event.seq}`)
         : world?.tables.effects.get(event.payload.effectId);
-      const roll = effect && world?.tables.rolls.get(effect.rollSeq);
-      if (!effect || !roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      if (!effect) return undefined;
       const fact = event.type === "effect_applied" ? effect.effect.text : sentence(`${effect.effect.name} se termina`);
+      if ("source" in effect) {
+        if (mode === "recall") return undefined;
+        const applied = stateAt(state, events, effect.appliedSeq);
+        const atEvent = stateAt(state, events, event.seq);
+        if (!agentEffectTargetIsPublic(applied, sessionId, effect) || !agentEffectTargetIsPublic(atEvent, sessionId, effect)
+          || !tableKnowledge(atEvent, sessionId).isPublicTranscriptText(fact)) return undefined;
+      } else {
+        const roll = world?.tables.rolls.get(effect.rollSeq);
+        if (!roll || roll.revealedSeq === undefined || roll.sessionId !== sessionId) return undefined;
+      }
       return beat(fact, { confirmedResult: fact });
     }
     case "location_scene_changed": {
@@ -1231,6 +1248,10 @@ export function buildSceneOutcome(params: {
         const route = state.sceneWorld.topology.routes.find(({ id }) => id === event.payload.routeId);
         if (route?.method === "social") substantiveNpcs.add(route.npcId);
       }
+      if (event?.type === "body_looted") {
+        substantiveNpcs.add(event.payload.npcId);
+        continue;
+      }
       if (event?.type === "clue_handed_off") {
         substantiveNpcs.add(event.payload.fromId);
         substantiveNpcs.add(event.payload.toId);
@@ -1296,10 +1317,11 @@ export function buildSceneOutcome(params: {
       .replace(/\bno se sabe en (?:el )?canon\b/giu, (part) => voice(part, observer ? "no sabe" : "no sé"));
   };
   const publicAnswer = (text: string, observer?: string) => publicQuestionText(inWorldAnswer(text, observer));
-  const clauseBeat = (ref: string, seat: string, reason: string) => {
+  const clauseBeat = (ref: string, seat: string, response: string) => {
     const actor = nameOf(seat);
-    const safeReason = publicAnswer(reason) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
-    const fact = sentence(namesHero(safeReason, actor, knowledge.publicNames) ? safeReason : addressing(actor, safeReason, knowledge.publicNames));
+    const safeResponse = publicAnswer(response) ?? "Me quedó algo pendiente con vos. ¿Lo retomamos?";
+    const fact = sentence(namesHero(safeResponse, actor, knowledge.publicNames)
+      ? safeResponse : addressing(actor, safeResponse, knowledge.publicNames));
     return { ref, ...eventBeat(fact, { confirmedResult: fact }) };
   };
   const travelActions = new Map<number, NonNullable<OutcomeBeat["committedActions"]>>();
@@ -1402,6 +1424,16 @@ export function buildSceneOutcome(params: {
   const farewells = new Set<string>();
   let findings: ReturnType<typeof committedFindings> | undefined;
   const refusals = new Map<string, { ref: string; actors: string[]; alternatives: string[]; obstacle?: string; spent?: boolean }>();
+  // Owed replies answer lines from earlier turns, so they come before this turn's actions.
+  for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
+    const safeAnswer = publicAnswer(answer);
+    if (!safeAnswer || safeAnswer !== answer.replace(dialogueQuotes, "").trim()
+      || before.visibleText(answer) !== answer || knowledge.visibleText(answer) !== answer
+      || !knowledge.isPublicTranscriptText(answer) || knowledge.routeText(answer) !== answer) continue;
+    const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
+    const beat = clauseBeat(replyAnswerRef(id), seat, safeAnswer);
+    beats.push({ ...beat, ...(question && { questions: [{ asker: nameOf(seat), text: question }] }) });
+  }
   let currentVisit = execution.plan.sequence;
   let currentSeq = execution.plan.sequence;
   for (const result of execution.results) {
@@ -1466,8 +1498,8 @@ export function buildSceneOutcome(params: {
       || recoveredCallout(result))) {
       const span = publicQuestionText(intent.span);
       const speaker = nameOf(result.actor);
-      const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }),
-        ...((intent.kind !== "callout" || intent.shout) && { shouted: true as const }) };
+      const mode = intent.kind === "callout" ? intent.calloutMode : "shout";
+      const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }), ...(mode && { mode }) };
       const lead = playerCalloutLead(playerCallout);
       const fact = sentence(span ? `${lead}: «${span}»` : lead);
       beats.push({ ref, ...eventBeat(fact, span
@@ -1882,18 +1914,6 @@ export function buildSceneOutcome(params: {
       ...(spent && { occupiedActors: actorNames }),
       ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: obstacle }) });
   }
-  for (const [i, { seat, reason }] of (execution.plan.dispositions ?? []).entries()) {
-    beats.push(clauseBeat(`clause:${i}`, seat, reason));
-  }
-  for (const { id, seat, span, answer } of execution.plan.replyAnswers ?? []) {
-    const safeAnswer = publicAnswer(answer);
-    if (!safeAnswer || safeAnswer !== answer.replace(dialogueQuotes, "").trim()
-      || before.visibleText(answer) !== answer || knowledge.visibleText(answer) !== answer
-      || !knowledge.isPublicTranscriptText(answer) || knowledge.routeText(answer) !== answer) continue;
-    const question = before.visibleText(span) === span ? publicQuestionText(span) : undefined;
-    const beat = clauseBeat(replyAnswerRef(id), seat, safeAnswer);
-    beats.push({ ...beat, ...(question && { questions: [{ asker: nameOf(seat), text: question }] }) });
-  }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);
   const actor = combat?.actor;
@@ -1972,9 +1992,10 @@ export const replyAnswerRef = (id: string) => `owed:${id}`;
 const replySpeaker = (beat: Pick<OutcomeBeat, "questionOutcome" | "npc" | "playerCallout">) =>
   beat.playerCallout?.speaker ?? beat.questionOutcome?.speaker ?? beat.npc?.name;
 const replyIdentity = (beat: OutcomeBeat) => beat.npcId ?? replySpeaker(beat);
-const playerCalloutLead = ({ speaker, target, shouted }: NonNullable<OutcomeBeat["playerCallout"]>) =>
-  shouted ? target ? `${speaker} le grita a ${target}` : `${speaker} grita`
-    : target ? `${speaker} le dice a ${target}` : `${speaker} dice`;
+const playerCalloutLead = ({ speaker, target, mode }: NonNullable<OutcomeBeat["playerCallout"]>) => {
+  const verb = mode === "ask" ? "pregunta" : mode === "shout" ? "grita" : "dice";
+  return target ? `${speaker} le ${verb} a ${target}` : `${speaker} ${verb}`;
+};
 const plainReply = (beat: OutcomeBeat) => Boolean(beat.quote && beat.questionOutcome && replySpeaker(beat)
   && !beat.handoffLead && !beat.introduces?.length && !beat.settled && !beat.price);
 
@@ -2185,8 +2206,8 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
           attempt: text(beat.failedDistraction.attempt), target: text(beat.failedDistraction.target) } }),
         ...(quote && { quote: introduces.length ? visibleText(quote) : text(quote) }),
         ...(beat.playerCallout && { playerCallout: {
+          ...beat.playerCallout,
           speaker: text(beat.playerCallout.speaker), ...(beat.playerCallout.target && { target: text(beat.playerCallout.target) }),
-          ...(beat.playerCallout.shouted && { shouted: true as const }),
         } }),
         ...(introduces.length && { introduces }),
         ...(finding.length && { revealsInFinding: finding }),
@@ -2231,7 +2252,8 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
   const travel = held && execution.plan.intents.find(({ id }) => id === held.intentId);
   const destination = travel && travelDestination(state, travel);
   if (!held?.rejection || !destination) return undefined;
-  const name = knowledge.sceneName(destination);
+  const sameDestination = (held.rejection.destinationIds ?? []).every((id) => id === destination);
+  const name = sameDestination && knowledge.sceneName(destination);
   const question = name ? `¿Por dónde van hacia ${name}?` : "¿Por dónde siguen?";
   return { invitation: { question, choices: [...held.rejection.alternatives.map(knowledge.routeText), "Quedarse y seguir acá"] } };
 }
@@ -2259,6 +2281,48 @@ export function renderSceneOutcome(outcome: SceneOutcome): string {
   ].filter(Boolean).join(" ");
 }
 
+/** Deterministic speech segments for fallback narration, keeping narrator and NPC voices distinct. */
+export function renderSceneOutcomeSpeech(outcome: SceneOutcome): SpokenSegment[] {
+  const speech: SpokenSegment[] = [];
+  const narrate = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const last = speech.at(-1);
+    if (last && !last.npcId && last.text.length + 1 + trimmed.length <= 1_500) last.text += ` ${trimmed}`;
+    else speech.push({ text: trimmed });
+  };
+  const motif = outcome.motifs[0];
+  if (motif) narrate(sentence(motif.text));
+  for (const beat of outcome.beats) {
+    if (beat.quote && beat.npcId) {
+      const quoted = `«${beat.quote}»`;
+      const quoteStart = beat.fact.indexOf(quoted);
+      const quoteEnd = quoteStart >= 0 ? quoteStart + quoted.length : -1;
+      const factLead = quoteStart > 0 ? beat.fact.slice(0, quoteStart).trim() : "";
+      if (factLead) narrate(factLead);
+      else if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
+      else if (replySpeaker(beat)) narrate(`${replySpeaker(beat)}:`);
+      const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(beat.quote)
+        ? beat.quote + beat.crossingQuote.trailingPunctuation : beat.quote;
+      speech.push({ text: spokenQuote, npcId: beat.npcId });
+      const trailing = quoteEnd >= 0 ? beat.fact.slice(quoteEnd).trim() : "";
+      if (trailing) narrate(trailing);
+      else if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
+    } else if (beat.fact) {
+      narrate(beat.fact);
+    }
+    for (const cost of beat.clueAtCost?.cost ?? []) narrate(cost);
+    if (beat.frame) narrate(beat.frame);
+    if (beat.alternatives?.length) narrate(`Alternativas: ${beat.alternatives.join("; ")}.`);
+  }
+  const invitation = outcome.invitation;
+  if (invitation) {
+    const prompt = invitationPrompt(invitation);
+    narrate(invitation.choices.length ? `${prompt} Por ejemplo: ${invitation.choices.join("; ")}.` : prompt);
+  }
+  return splitSpokenSegments(speech);
+}
+
 export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
   return [...outcome.motifs.slice(0, 1).map(({ id }) => id), ...(outcome.stayPromptKeys ?? [])];
 }
@@ -2279,9 +2343,10 @@ export function sessionRecap(_events: readonly CanonEvent[], state: Projection, 
 const maxNarrationLine = 600;
 export const maxDialogueLead = 90;
 const line = z.string().trim().min(1).max(maxNarrationLine);
+const delivery = z.enum(deliveryCues).optional();
 const segment = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("narration"), text: line }),
-  z.strictObject({ kind: z.literal("reply"), replyId: z.string(), lead: z.string().trim().min(1).max(maxDialogueLead).optional() }),
+  z.strictObject({ kind: z.literal("narration"), text: line, delivery }),
+  z.strictObject({ kind: z.literal("reply"), replyId: z.string(), lead: z.string().trim().min(1).max(maxDialogueLead).optional(), delivery }),
 ]);
 export const narrationSchema = z.strictObject({
   ambience: z.strictObject({ motifId: z.string(), text: line }).nullable(),
@@ -2290,7 +2355,7 @@ export const narrationSchema = z.strictObject({
   invitation: line.nullable(),
 });
 type NarrationDraft = z.infer<typeof narrationSchema>;
-const narrationFields = new Set(["ambience", "motifId", "text", "segments", "kind", "replyId", "lead", "ref", "callback", "invitation"]);
+const narrationFields = new Set(["ambience", "motifId", "text", "segments", "kind", "replyId", "lead", "delivery", "ref", "callback", "invitation"]);
 const schemaProblems = (issues: z.ZodError["issues"]) => issues.map(({ path, code }) => {
   const field = path.map((part) => typeof part === "number" || narrationFields.has(String(part)) ? part : "?").join(".");
   return `${field || "draft"} (${code})`;
@@ -2467,6 +2532,11 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
   }
   const allTexts = [draft.ambience?.text, ...draftTexts.map(({ text }) => text), draft.callback?.text, draft.invitation].filter((t): t is string => Boolean(t));
+  if ([draft.ambience?.text, ...draft.segments.map((part, index) =>
+    part.kind === "reply" ? part.lead : outcome.beats[index]?.kind === "crossing" ? undefined : part.text),
+    callback?.settled ? undefined : draft.callback?.text, draft.invitation].some((text) => text && /\[[^\]\r\n]+\]/u.test(text))) {
+    problems.push("No escribas marcas entre corchetes en el texto; usá solo el campo delivery para la voz.");
+  }
   for (const text of allTexts) {
     if (/\bdesde donde est[aá]s\b/iu.test(text)) {
       problems.push("Narrá la perspectiva de la mesa o nombrá al personaje que observa.");
@@ -2589,17 +2659,17 @@ export function proseGateEvidence(outcome: SceneOutcome) {
 export function assembleNarration({ ambience, segments, callback, invitation }: NarrationDraft, outcome: SceneOutcome) {
   const prose: string[] = [];
   const speech: SpokenSegment[] = [];
-  const narrate = (text: string) => {
+  const narrate = (text: string, delivery?: SpokenSegment["delivery"]) => {
     prose.push(text);
     const last = speech.at(-1);
-    if (last && !last.npcId && last.text.length + text.length < 1_500) last.text += ` ${text}`;
-    else speech.push({ text });
+    if (!delivery && last && !last.delivery && !last.npcId && last.text.length + text.length < 1_500) last.text += ` ${text}`;
+    else speech.push({ text, ...(delivery && { delivery }) });
   };
   if (ambience) narrate(sentence(ambience.text));
   for (const [i, part] of segments.entries()) {
     const beat = outcome.beats[i];
     if (part.kind === "narration") {
-      narrate(beat.kind === "crossing" ? beat.fact : sentence(part.text));
+      narrate(beat.kind === "crossing" ? beat.fact : sentence(part.text), part.delivery);
       continue;
     }
     if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
@@ -2608,13 +2678,13 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
     prose.push(beat.crossingQuote ? beat.fact : `«${beat.quote}»`);
     const quote = beat.quote!;
     const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(quote) ? quote + beat.crossingQuote.trailingPunctuation : quote;
-    speech.push({ text: spokenQuote, ...(beat.npcId && { npcId: beat.npcId }) });
+    speech.push({ text: spokenQuote, ...(beat.npcId && { npcId: beat.npcId }), ...(part.delivery && { delivery: part.delivery }) });
     if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
   }
   if (callback) narrate(sentence(callback.text));
   if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
   else if (invitation) narrate(sentence(invitation));
-  return { text: prose.join(" "), speech };
+  return { text: prose.join(" "), speech: splitSpokenSegments(speech) };
 }
 
 function namesHero(text: string, name: string, publicNames: readonly string[]): boolean {
@@ -2625,7 +2695,8 @@ function namesHero(text: string, name: string, publicNames: readonly string[]): 
 
 function addressing(name: string, text: string, properNames: readonly string[]): string {
   const first = text.match(/^\p{L}+/u)?.[0] ?? "";
-  if (name.split(/\s+/u).includes(first)) return name + text.slice(first.length);
+  const namesOther = properNames.some((known) => known !== name && mentionsPhrase(text.split(/[,.;:]/u)[0], known));
+  if (!namesOther && /^\p{Lu}\p{L}{2,}$/u.test(first) && name.split(/\s+/u).includes(first)) return name + text.slice(first.length);
   const proper = properNames.some((known) => known.split(/\s+/u).includes(first));
   return `${name}, ${proper ? text : text[0].toLowerCase() + text.slice(1)}`;
 }

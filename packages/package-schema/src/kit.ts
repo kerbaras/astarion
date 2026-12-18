@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { D20_SKILLS, D20_STATS } from "./d20-checks.js";
 import { kitConnectionSchema, kitEntitySchema, kitLocationSchema, placeContentShape, sceneTriggerSchema } from "./locations.js";
-import { idSchema, rulesetRefSchema, text } from "./primitives.js";
+import { idSchema, packageRulesetSchema, text } from "./primitives.js";
 import { kitTableSchema } from "./tables.js";
 
 const identified = { id: idSchema };
@@ -81,14 +81,24 @@ export const kitTopologySchema = z.strictObject({
     ...identified, routeIds: ids.min(1), npcId: idSchema, amount: z.int().positive(), proof: text,
   })).optional(),
 });
+/** What a defeated NPC carries: coins and kit items the party may take from the body once per run. */
+export const npcLootSchema = z.array(z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("coins"), amount: z.int().positive() }),
+  z.strictObject({
+    kind: z.literal("item"), id: idSchema.refine((id) => id !== "coins", "Use a coins entry for coins"), name: text,
+    quantity: z.int().positive(),
+  }),
+])).min(1);
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,
+  voiceId: text.optional(),
   introduction: text.optional(),
   answers: z.array(z.strictObject({
     ...identified, topic: text, line: text,
     afterFeature: z.strictObject({ featureId: idSchema, state: idSchema, line: text }).optional(),
   })).optional(),
   offers: z.array(z.strictObject({ ...identified, terms: text, cost: text, seal: text.optional(), sealAction: text.optional() })),
+  loot: npcLootSchema.optional(),
 });
 const discovery = { topologyId: idSchema, sceneId: idSchema };
 const clueSchema = z.strictObject({
@@ -114,8 +124,9 @@ const objectiveSchema = z.strictObject({
 });
 
 export const campaignPackageV2Schema = z.strictObject({
-  schemaVersion: z.literal(2), ...identified, title: text, ruleset: rulesetRefSchema,
+  schemaVersion: z.literal(2), ...identified, title: text, ruleset: packageRulesetSchema,
   language: text, toneNotes: z.array(text), contentToAvoid: z.array(text),
+  audio: z.strictObject({ narratorVoiceId: text.optional() }).optional(),
   kit: z.strictObject({
     regions: z.array(z.strictObject(named)).min(1),
     topologies: z.array(kitTopologySchema).min(1),
@@ -159,3 +170,4 @@ export const campaignPackageV2Schema = z.strictObject({
 });
 
 export type CampaignPackageV2 = z.infer<typeof campaignPackageV2Schema>;
+export type NpcLoot = z.infer<typeof npcLootSchema>;

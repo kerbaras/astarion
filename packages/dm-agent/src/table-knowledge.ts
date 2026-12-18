@@ -1,4 +1,5 @@
-import type { Projection } from "@astarion/engine";
+import { partyPlace, presentHeroes, projectScene } from "@astarion/engine";
+import type { ActiveEffect, Projection } from "@astarion/engine";
 import { gmOnlyPassages } from "./world-lore.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
 
@@ -20,6 +21,23 @@ export function tableTermPattern(terms: readonly string[]) {
 
 export const hiddenFeature = ({ state }: { state: string }) =>
   /^(?:ocult[oa]s?|hidden|undiscovered|sin_descubrir)$/iu.test(state);
+
+export function agentEffectTargetIsPublic(state: Projection, sessionId: string, effect: Extract<ActiveEffect, { source: "agent" }>) {
+  if (effect.sessionId !== sessionId) return false;
+  const world = state.sceneWorld;
+  const { target } = effect;
+  switch (target.kind) {
+    case "hero": return presentHeroes(state, sessionId).includes(target.heroId);
+    case "party": return target.sessionId === sessionId;
+    case "npc": return projectScene(state, sessionId)?.npcs.has(target.npcId) === true;
+    case "entity": {
+      const entity = world?.atlas.entities.get(target.entityId);
+      return Boolean(entity && !entity.definition.hidden && entity.locationId === partyPlace(state, sessionId).locationId);
+    }
+    case "location": return world?.visits.get(sessionId)?.some(({ sceneId }) =>
+      world.atlas.sceneLocation.get(sceneId) === target.locationId) === true;
+  }
+}
 
 export function tableKnowledge(state: Projection, sessionId: string, audience = [...state.party.keys()],
   narration: readonly HeardLine[] = []) {
@@ -146,6 +164,20 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const knownSceneNames = new Map(sceneNames.filter(({ name, visited }) =>
     visited || heard.some((text) => mentionsTableTerm(text, name))).map(({ id, name }) => [id, name]));
   const withheldSceneNames = [...new Set(sceneNames.filter(({ id }) => !knownSceneNames.has(id)).map(({ name }) => name))];
+  const here = partyPlace(state, sessionId).locationId;
+  const unseenNames = [
+    ...withheldSceneNames,
+    ...[...world?.atlas.entities.values() ?? []].flatMap(({ definition, locationId }) =>
+      definition.hidden || locationId !== here ? [definition.id, definition.name] : []),
+  ];
+  const referencesUnseenTarget = (text: string) => unseenNames.some((term) => mentionsTableTerm(text, term));
+  const privateEffectTerms = [...world?.tables.effects.values() ?? []].flatMap((effect) => {
+    if (!("source" in effect)) return [];
+    const { name, text, endsWhen } = effect.effect;
+    const terms = [name, text, ...endsWhen ? [endsWhen] : []];
+    return agentEffectTargetIsPublic(state, sessionId, effect) ? terms.filter(referencesUnseenTarget) : terms;
+  });
+  const privateEffectRelatedTerms = [...new Set(privateEffectTerms)];
   const scenePattern = tableTermPattern(withheldSceneNames);
   const privateClueFacts = [...world?.clues.values() ?? []].filter(({ definition }) => !publicClues.has(definition.id))
     .map(({ definition }) => definition.fact);
@@ -183,7 +215,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     privateNpcTerms,
     publicNpcText,
     isPublicFactText,
-    isPublicTranscriptText: (text: string) => isPublicFactText(text) && !mentionsPrivateNpcTerm(text),
+    isPublicTranscriptText: (text: string) => isPublicFactText(text) && !mentionsPrivateNpcTerm(text)
+      && !privateEffectRelatedTerms.some((term) => mentionsTableTerm(text, term)),
     publicRollLabel: (label: string) => [...hiddenTerms].some((term) => mentionsTableTerm(label, term))
       ? "examinar el lugar" : authoredText(label),
     authoredText,

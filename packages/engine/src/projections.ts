@@ -8,7 +8,8 @@ import type { Draw } from "./rng.js";
 import { spendInspiration } from "./inspiration.js";
 import { answeredRolls, resolveRule } from "./rolls.js";
 import type { RollRecord } from "./rolls.js";
-import type { Ruleset } from "./ruleset.js";
+import { systemContext } from "./ruleset.js";
+import type { JsonValue, Ruleset } from "./ruleset.js";
 import type { SceneWorld } from "./scenes.js";
 import { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
 import type { Combat } from "./turns.js";
@@ -55,6 +56,7 @@ export type Projection = {
   rolls: Map<string, RollRecord>;
   actions: Map<string, ActionRecord>;
   inspiration: Map<string, number>;
+  systemState?: JsonValue;
 };
 
 /** The player's accepted action that has no terminal record yet. */
@@ -204,7 +206,7 @@ export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunSt
         expectedDraws = event.rng.map(({ bound }, offset) => draw(run.seed, state.nextDrawIndex + offset, bound));
       }
       for (const rollId of rule.rolls ?? []) state.rolls.get(rollId)!.status = "consumed";
-      spendInspiration(state, rule);
+      if (!ruleset?.system) spendInspiration(state, rule);
       state.ruleResults.push({ seq: event.seq, result: event.payload });
       break;
     }
@@ -358,4 +360,15 @@ export function applyEventV1(state: Projection, event: Exclude<CanonEvent, RunSt
   state.nextDrawIndex += expectedDraws.length;
   state.seq = event.seq;
   state.sessions.set(event.sessionId, session);
+  if (ruleset?.system) {
+    switch (event.type) {
+      case "rule_resolved":
+      case "combat_started":
+      case "turn_started":
+      case "combat_ended":
+      case "combatant_joined":
+      case "combatant_left":
+        state.systemState = ruleset.system.reduce(event, systemContext(state, event.sessionId, ruleset.system.defaultChecks));
+    }
+  }
 }

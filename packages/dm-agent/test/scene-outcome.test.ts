@@ -440,16 +440,16 @@ test("the host inserts a player’s direct shout in guillemets", async (t) => {
 });
 
 for (const { actor, targetId, shout, loud, refusal, attribution } of [
-  { actor: "ana", targetId: "bea", shout: "¡Aguantá, Bea!", loud: true as const, refusal: "Ana no alcanza a alentar a Bea.",
+  { actor: "ana", targetId: "bea", shout: "¡Aguantá, Bea!", loud: "shout" as const, refusal: "Ana no alcanza a alentar a Bea.",
     attribution: "Ana le grita a Bea:" },
-  { actor: "bea", shout: "¡Vamos, equipo!", loud: true as const, refusal: "Desde el cerco, Bea no alcanza a alentar al grupo.",
+  { actor: "bea", shout: "¡Vamos, equipo!", loud: "shout" as const, refusal: "Desde el cerco, Bea no alcanza a alentar al grupo.",
     attribution: "Bea grita:" },
   { actor: "cai", targetId: "ana", shout: "Dale, Ana.", loud: undefined, refusal: "Caio no alcanza a alentar a Ana.",
     attribution: "Caio le dice a Ana:" },
 ]) test(`the narrator cannot turn a resolved callout into a failed attempt: ${shout}`, async (t) => {
   const { store, ctx } = setup(t);
   const { outcome, execution } = play(store, ctx, 1, [
-    { id: "shout", kind: "callout", actor, targetId, span: shout, shout: loud },
+    { id: "shout", kind: "callout", actor, targetId, span: shout, calloutMode: loud },
   ]);
   assert.equal(execution.results[0].spentAction, false);
   const draft = goodDraft(outcome);
@@ -468,23 +468,41 @@ test("a callout keeps the player's delivery and a reply owed to a hero is not pu
   const intents: TurnPlanIntent[] = [{ id: "tease", kind: "callout", actor: "bea", targetId: "ana", span: teasing }];
   const execution = executeTurnPlan({
     ...plan(store, 2, intents),
-    dispositions: [{ seat: "bea", span: "Se los ve cansados", status: "acknowledged", reason: "Te escucho." }],
-    replyAnswers: [{ id: "m1:0:38", messageId: "m1", turn: 1, seat: "ana", span: asked, answer }],
+    replyAnswers: [{ id: "m1:0:38", messageId: "m1", turn: 1, seat: "ana", span: asked, answer },
+      { id: "m1:39:52", messageId: "m1", turn: 1, seat: "ana", span: "¿Quién vino?", answer: "Ana Vidal llegó primero." }],
   }, store, ctx, { manualRolls: false });
   const events = store.read();
   const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
   const facts = outcome.beats.map(({ fact }) => fact);
   assert.ok(facts.includes(answer), facts.join(" | "));
-  assert.ok(facts.includes("Bea, te escucho."), facts.join(" | "));
   assert.ok(!facts.some((fact) => /^(?:Ana|Bea|Caio):/u.test(fact)), facts.join(" | "));
   store.record({ type: "set_sheet", playerId: "cai", sheet: sheet("cai", "Ana Vidal") }, ctx);
   const shared = buildSceneOutcome({ events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId,
     execution, delivered: [] });
   assert.ok(shared.beats.some(({ fact }) => fact === `Ana Robles${answer.slice("Ana".length)}`),
     shared.beats.map(({ fact }) => fact).join(" | "));
+  assert.ok(shared.beats.some(({ fact }) => fact === "Ana Robles, Ana Vidal llegó primero."),
+    shared.beats.map(({ fact }) => fact).join(" | "));
   const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
   assert.ok(narration.text.includes(`Bea le dice a Ana Robles: «${teasing}»`), narration.text);
   assert.doesNotMatch(narration.text, /grit/u);
+});
+
+test("a reply owed from an earlier turn is told before this turn's later actions", (t) => {
+  const { store, ctx } = setup(t);
+  const intents: TurnPlanIntent[] = [
+    { id: "move", kind: "move_local", actor: "ana", span: "Me acerco al centinela", targetId: "guard" },
+  ];
+  const owed = { id: "m1:0:26", messageId: "m1", turn: 1, seat: "ana", span: "Miro el patio con cuidado." };
+  const execution = executeTurnPlan({
+    ...plan(store, 2, intents),
+    inputs: [{ id: "m2", seat: "ana", text: "Me acerco al centinela" }],
+    replyAnswers: [{ ...owed, answer: "Ana, en tu primera mirada al patio no viste nada raro." }],
+  }, store, ctx, { manualRolls: false });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.deepEqual(outcome.beats.map(({ ref }) => ref), ["owed:m1:0:26", "r:move"]);
+  assert.match(renderSceneOutcome(outcome), /primera mirada al patio no viste nada raro\. Ana se acerca a centinela/u);
 });
 
 test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
@@ -790,7 +808,7 @@ test("question fallback does not reveal an unvisited destination from a social r
   const offline = narratorReturning(new Error("offline"));
   const final = await narrateTurnOutcome(offline.model, { execution, events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId });
   assert.equal(final.fallback, true);
-  assert.equal(final.speech, undefined);
+  assert.ok(final.speech?.some(({ npcId, text }) => npcId === "herbalist" && !/Salida del dique/iu.test(text)));
   assert.doesNotMatch(final.text, /Salida del dique/iu);
 });
 
@@ -940,6 +958,67 @@ function narratorReturning(...drafts: (object | Error)[]) {
   };
   return { model, seen };
 }
+
+test("table talk and stale declarations do not send planner reasons to the narrator", async (t) => {
+  const { store, ctx } = setup(t);
+  const travel = { id: "go", kind: "travel", actor: "ana", span: "Cruzo a la sala.", routeId: "walk" } as const;
+  const aside = { seat: "bea", text: "offroll: ¿estamos por terminar?" };
+  const late = { seat: "cai", text: "Le hago un gesto a la herbolaria.", carriedOver: true };
+  const tablePlan = { ...plan(store, 1, [travel]),
+    inputs: [{ seat: travel.actor, text: travel.span }, aside, late],
+    dispositions: [
+      { seat: aside.seat, span: aside.text, status: "table_talk", reason: "Bea le pregunta a la mesa cuánto falta." },
+      { seat: late.seat, span: late.text, status: "rejected", reason: "La herbolaria quedó atrás y no puede ver a Caio." },
+    ] } satisfies TurnPlan;
+  const execution = executeTurnPlan(tablePlan, store, ctx);
+  const events = store.read();
+  const params = { ...ctx, events, state: replay(events), execution, delivered: [] };
+  const outcome = buildSceneOutcome(params);
+  const { model, seen } = narratorReturning(goodDraft(outcome));
+  const narration = await narrateTurnOutcome(model, params);
+  assert.equal(narration.fallback, false);
+  assert.ok(seen.length);
+  const fallback = renderSceneOutcome(outcome);
+  assert.match(fallback, /Sala de cadenas/iu);
+  const prompts = JSON.stringify(seen.map(({ messages }) => messages));
+  for (const { reason, span } of tablePlan.dispositions) {
+    assert.ok(!prompts.includes(reason), reason);
+    assert.ok(!fallback.includes(reason), reason);
+    assert.ok(!narration.text.includes(reason), reason);
+    assert.ok(!narration.text.includes(span), span);
+  }
+});
+
+test("a question to another hero is voiced in character without answering for them", async (t) => {
+  const { store, ctx } = setup(t);
+  const question = "Bea, ¿escuchás agua del otro lado?";
+  const { outcome, execution } = play(store, ctx, 1, [turnPlanIntentSchema.parse({
+    id: "ask", kind: "callout", actor: "ana", targetId: "bea", span: question, calloutMode: "ask",
+  })]);
+  assert.equal(execution.results[0].spentAction, false);
+  const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(`Ana le pregunta a Bea: «${question}»`));
+});
+
+test("delivery cues affect speech alone and don't bleed into adjacent speech or sealed quotes", async (t) => {
+  const { store, ctx } = setup(t);
+  const { outcome } = play(store, ctx, 1, firstTurn);
+  const plain = goodDraft(outcome);
+  const draft = { ...plain, segments: plain.segments.map((part, index) => index === 0
+    ? { ...part, delivery: "sighs" } : index === 1 ? { ...part, delivery: "whispers" } : part) };
+  const [first, reply, ...rest] = draft.segments;
+  assert.match(checkNarration(outcome, { ...draft, segments: [{ ...first, delivery: "custom" }, reply, ...rest] }).join(), /delivery/u);
+  assert.match(checkNarration(outcome, { ...draft, segments: [{ ...first, text: `[whispers] ${first.text}` }, reply, ...rest] }).join(), /corchetes/u);
+  const original = await narrateSceneOutcome(narratorReturning(plain).model, outcome, []);
+  const cued = await narrateSceneOutcome(narratorReturning(draft).model, outcome, []);
+  assert.equal(cued.fallback, false);
+  assert.equal(cued.text, original.text);
+  assert.deepEqual(cued.speech?.filter(({ delivery }) => delivery), [
+    { text: first.text, delivery: "sighs" },
+    { text: outcome.beats[1].quote, npcId: outcome.beats[1].npcId, delivery: "whispers" },
+  ]);
+});
 
 test("SceneOutcome holds committed gameplay and canonical dialogue in order, with voices and no hidden canon", (t) => {
   const { store, ctx } = setup(t);
@@ -6189,6 +6268,7 @@ for (const [shape, crossing] of [
   ["dash attribution", "La guardiana levanta el rastrillo. —Dice ella—: «Pisen las tablas secas.»"],
   ["dash dialogue", "—Pisen las tablas secas —dice la guardiana. El grupo cruza por el puente."],
   ["repeated words", "La guardiana señala las tablas secas: «Las tablas secas». El grupo cruza por el puente."],
+  ["bracketed route text", "La guardiana señala el cartel [Paso libre]: «Pisen las tablas secas». El grupo cruza por el puente."],
 ]) {
   test(`an exact authored crossing with ${shape} passes without allowing new dialogue`, async (t) => {
     const campaign = kit();

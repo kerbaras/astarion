@@ -8,6 +8,7 @@ import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { createDefaultContextSystem } from "../src/context-system.js";
 import type { BrainContextRequest } from "../src/context-system.js";
 import type { DmModel } from "../src/model.js";
+import { buildSceneOutcome } from "../src/scene-outcome.js";
 import { tableKnowledge } from "../src/table-knowledge.js";
 import { executeTurnPlan } from "../src/turn-plan-executor.js";
 import { buildPlanContext, turnPlanSchema } from "../src/turn-plan.js";
@@ -98,6 +99,66 @@ test("the prose gate refuses GM-only text and unvisited location names", (t) => 
   assert.ok(knowledge.withheldSceneNames.includes("Hollow Temple"));
   assert.ok(!knowledge.withheldSceneNames.includes("Town"));
   assert.equal(knowledge.routeText("The road to Hollow Temple"), "The road to ese lugar");
+});
+
+test("visiting an affected location does not turn hidden effect events into callbacks", (t) => {
+  const { store, context } = table(t);
+  const applied = store.record({ type: "apply_effect", target: { kind: "location", id: "temple" },
+    name: "Silent mark", text: "An invisible mark burns on the altar.", durationMinutes: 1 }, context);
+  const ended = store.record({ type: "end_effect", effectId: `effect-${applied.seq}`, reason: "Dispelled" }, context);
+  const entered = store.record({ type: "enter_scene", sceneId: "nave", routeId: "search", cause: { sourceId: "setup" } }, context);
+  const events = store.read();
+  const state = store.project();
+  const plan = turnPlanSchema.parse({ runId: context.sessionId, turn: 2, sequence: entered.seq, inputs: [], intents: [] });
+  const execution = executeTurnPlan(plan, store, context);
+  const outcome = buildSceneOutcome({ events, state, sessionId: context.sessionId, execution, delivered: [] });
+  assert.equal(outcome.scene?.name, "Nave", "the formerly unvisited location is now visible");
+  assert.ok(!outcome.callbacks.some(({ ref }) => ref === `callback:e${applied.seq}` || ref === `callback:e${ended.seq}`));
+});
+
+test("NPC directions to an unvisited location remain public transcript text", (t) => {
+  const { store, context } = table(t);
+  const knowledge = tableKnowledge(store.project(), context.sessionId);
+  assert.ok(knowledge.withheldSceneNames.includes("Hollow Temple"));
+  assert.equal(knowledge.isPublicTranscriptText("Follow the eastern road to Hollow Temple."), true);
+});
+
+test("private off-screen effects do not hide a known NPC's name", (t) => {
+  const { store, context } = table(t);
+  const cause = { sourceId: "setup" };
+  store.record({ type: "record_npc_utterance", sceneId: "square", npcId: "warden", cause,
+    gist: "I am the Warden.", disclosures: [], recipients: ["ana"] }, context);
+  store.record({ type: "enter_scene", sceneId: "nave", routeId: "search", cause }, context);
+  const effect = { name: "Silent mark", text: "A secret mark burns.", endsWhen: "The bell tolls twice" };
+  const applied = store.record({ type: "apply_effect", target: { kind: "npc", id: "warden" },
+    durationMinutes: 1, ...effect }, context);
+  const check = () => {
+    const state = store.project();
+    const knowledge = tableKnowledge(state, context.sessionId, ["ana"]);
+    assert.equal(state.sessions.get(context.sessionId)?.sceneId, "nave");
+    assert.equal(knowledge.knowsName("warden"), true);
+    assert.equal(knowledge.isPublicTranscriptText("The Warden can help."), true);
+    for (const term of Object.values(effect)) assert.equal(knowledge.isPublicTranscriptText(term), false, term);
+  };
+  check();
+  store.record({ type: "end_effect", effectId: `effect-${applied.seq}`, reason: "Dispelled" }, context);
+  check();
+});
+
+test("a wait expires a timed effect applied in the same plan", (t) => {
+  const { store, context } = table(t);
+  const plan = turnPlanSchema.parse({
+    runId: context.sessionId, turn: 1, sequence: store.project().seq, inputs: [], intents: [],
+    tableActions: {
+      applyEffects: [{ target: { kind: "party" }, name: "Ward", text: "A warm light surrounds the party.", durationMinutes: 3 }],
+      passTime: { minutes: 3, reason: "The party waits" },
+    },
+  });
+  const execution = executeTurnPlan(plan, store, context);
+  const committed = store.read().filter(({ seq }) => execution.committedSeqs.includes(seq));
+  assert.deepEqual(committed.map(({ type }) => type), ["effect_applied", "time_passed", "effect_ended"]);
+  assert.deepEqual(committed[2].payload, { effectId: `effect-${committed[0].seq}`, cause: { kind: "expired" } });
+  assert.deepEqual(buildPlanContext(store.project(), store.read(), context.sessionId, []).tables?.effects, []);
 });
 
 test("a Brain-proposed off-screen scene change commits through the engine; an on-screen one is refused", (t) => {
