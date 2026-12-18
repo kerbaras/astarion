@@ -193,6 +193,7 @@ export class MultiplayerGame {
   #released = false;
   #idleCombatTurns = 0;
   #retryFromCanon = false;
+  #narrationHeard = false;
   #journal?: Journal;
   /** Abandons the plan in flight so a message that arrived while the Brain planned joins this beat. */
   #replan?: () => void;
@@ -777,13 +778,18 @@ export class MultiplayerGame {
     const part = entry.speech[index];
     if (!part) return;
     const voice = castNarration(this.#entries, this.#voiceCasting(state))(part.npcId);
-    if (voice) return { voice, text: part.text, delivery: part.delivery, expressive: entry.speech.some(({ delivery }) => delivery !== undefined) };
+    if (!voice) return;
+    this.#narrationHeard = true;
+    return { voice, text: part.text, delivery: part.delivery, expressive: entry.speech.some(({ delivery }) => delivery !== undefined) };
   }
 
-  /** Starts synthesizing a draft's first clip while the prose gate reviews it; only a published entry's clip is ever served. */
+  /**
+   * Starts synthesizing a draft's first clip while the prose gate reviews it, once someone at the table listens;
+   * only a published entry's clip is ever served.
+   */
   #prepareNarrationAudio(speech: readonly SpokenSegment[], state: ReturnType<typeof replay>) {
     const [first] = speech;
-    if (!this.host.narrationAudio || !first) return;
+    if (!this.host.narrationAudio || !this.#narrationHeard || !first) return;
     const entries = [...this.#entries, ...this.#journal?.entries ?? [], { speech }];
     const voice = castNarration(entries, this.#voiceCasting(state))(first.npcId);
     if (voice) {

@@ -198,6 +198,7 @@ test("hosted audio uses kit narrator and NPC voiceIds across opening and fallbac
   const reply = after.narration.find(({ cursor, kind }: { cursor: number; kind: string }) => cursor > 1 && kind === "dm");
   assert.ok(reply);
   assert.ok(reply.audioSegments >= 2);
+  assert.equal(synthesized.length, 2, "a listening table gets the reply's first clip while the prose gate reviews it");
 
   const voices: string[] = [];
   for (let segment = 0; segment < reply.audioSegments; segment++) {
