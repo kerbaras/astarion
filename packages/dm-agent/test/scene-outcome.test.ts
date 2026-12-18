@@ -324,10 +324,12 @@ test("an NPC who raised a lead points the party to where it can follow it withou
   const state = replay(store.read(), d20Ruleset);
   assert.deepEqual(buildPlanContext(state, store.read(), ctx.sessionId, []).scene?.npcs
     .find(({ id }) => id === "herbalist")?.leads.map(({ clueId, to }) => ({ clueId, to })), [{ clueId: "ooze", to: "inside" }]);
-  const { execution, outcome } = play(store, ctx, 3, [where, { ...where, id: "where_too", actor: "bea", questionOutcome: { status: "partially_answered", unresolved: "Tampoco sé si sigue ahí." } }]);
-  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  const { execution, outcome } = play(store, ctx, 3, [where, { ...where, id: "where_too", actor: "bea", questionOutcome: { status: "partially_answered", unresolved: "Tampoco sé si sigue ahí." } },
+    { ...where, id: "where_cai", actor: "cai", questionOutcome: { status: "answered" } }]);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied", "applied"]);
+  assert.deepEqual(outcome.beats.flatMap(({ answeredIntentIds }) => answeredIntentIds ?? []), ["where_cai"]);
   const narration = renderSceneOutcome(outcome);
-  assert.match(narration, /«Fíjense en Sala de cadenas\. No me acuerdo de la junta exacta\. Tampoco sé si sigue ahí\.» —les dice .+ a Ana y Bea\./u);
+  assert.match(narration, /«Fíjense en Sala de cadenas\. No me acuerdo de la junta exacta\. Tampoco sé si sigue ahí\.» —les dice .+ a Ana, Bea y Caio\./u);
   assert.equal(narration.match(/Fíjense en/gu)?.length, 1);
   assert.doesNotMatch(narration, /gelatina|No sé lo suficiente/iu);
   assert.equal(store.read().filter(({ type }) => type === "clue_revealed").length, 0);
