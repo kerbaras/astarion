@@ -127,6 +127,7 @@ export const actions = {
   cast_spell: z.strictObject({
     ...actor, spellId: idSchema, level: z.int().min(0).max(9), slotLevel: z.int().min(1).max(9).optional(),
     pool: z.enum(["spellSlots", "pactSlots"]).optional(),
+    targetId: idSchema.optional(), distance: z.int().min(0).max(1000).optional(), ability: abilitySchema.optional(),
   }),
   spend_resource: z.strictObject({ ...actor, resourceId: idSchema, amount: z.int().min(1).max(20) }),
 };

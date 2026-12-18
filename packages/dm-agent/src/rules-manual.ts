@@ -4,6 +4,7 @@ import {
   ARMORS, builtinPreset, CONSUMABLES, DIFFICULTIES, JOB_SKILLS, MONSTER_RANKS, SKILL_LABELS, WEAPONS,
 } from "@astarion/engine/rulesets/d20";
 import type { DiceSpec } from "@astarion/engine/rulesets/d20";
+import { systemTable } from "./system-table.js";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { kitBossForNpc, kitMonster } from "./combat-driver.js";
@@ -187,6 +188,8 @@ export function loadRulesManual(): readonly RuleEntry[] {
 
 /** Every entry the Rulekeeper may cite in this session: the manual, the engine's tables, the kit and the active scene. */
 export function ruleEntries(state: Projection, sessionId: string): RuleEntry[] {
+  const system = systemTable(state.run.ruleset);
+  if (system) return [...system.rules ?? []];
   return [...loadRulesManual(), ...engineRuleEntries(), ...kitRuleEntries(state), ...sceneRuleEntries(state, sessionId)];
 }
 

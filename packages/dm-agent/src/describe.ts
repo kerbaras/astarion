@@ -1,11 +1,11 @@
 import { arrivalSceneId, presentHeroes, projectScene, routeBlocker } from "@astarion/engine";
 import type { Projection } from "@astarion/engine";
-import { characterSheetSchema } from "@astarion/engine/rulesets/d20";
 import { z } from "zod";
 import { partyLocationId } from "./cartographer.js";
 import { sanitizePublicValue } from "./context-system.js";
 import type { ContextTool, NarratorContextRequest, TableKnowledge } from "./context-system.js";
 import { hiddenFeature } from "./table-knowledge.js";
+import { projectPartyCharacters } from "./turn-plan.js";
 
 export const DESCRIBE_ADDENDUM = `## describe
 - Cuando quieras detallar algo que la mesa tiene delante (la escena, un elemento, alguien presente, un héroe, un lugar conocido), pedí describe con su nombre y pintalo solo con lo que devuelve.
@@ -91,14 +91,14 @@ function describeNpc(state: Projection, sessionId: string, knowledge: TableKnowl
 const HEALTH = [[0, "caído"], [0.34, "malherido"], [0.99, "herido"], [1, "ileso"]] as const;
 
 function describeHero(state: Projection, target: string) {
-  for (const [id, { sheet: raw }] of state.party) {
-    const sheet = characterSheetSchema.safeParse(raw).data;
-    if (!sheet || (fold(id) !== target && fold(sheet.name) !== target)) continue;
-    const ratio = sheet.caido ? 0 : sheet.hp / Math.max(sheet.maxHp, 1);
+  for (const sheet of projectPartyCharacters(state)) {
+    if (fold(sheet.id) !== target && fold(sheet.name) !== target) continue;
+    const down = "caido" in sheet ? sheet.caido : sheet.dead;
+    const ratio = down ? 0 : sheet.hp / Math.max(sheet.maxHp, 1);
     return {
-      kind: "hero", name: sheet.name, job: sheet.job, weapon: sheet.weapon, armor: sheet.armor,
+      kind: "hero", name: sheet.name, job: sheet.job, ...("weapon" in sheet && { weapon: sheet.weapon, armor: sheet.armor }),
       health: HEALTH.find(([cap]) => ratio <= cap)![1],
-      conditions: sheet.conditions.map(({ kind }) => kind),
+      conditions: sheet.conditions.map((condition) => typeof condition === "string" ? condition : condition.kind),
     };
   }
 }

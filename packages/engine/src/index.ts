@@ -43,7 +43,7 @@ export { projectDirector } from "./director.js";
 export { isActionRecord, openAction } from "./projections.js";
 export type { ActionRecord, Projection } from "./projections.js";
 export type { RollRecord } from "./rolls.js";
-export type { JsonValue, Ruleset, SystemContext } from "./ruleset.js";
+export type { JsonValue, Ruleset, SystemContext, SystemSheet, SystemTable } from "./ruleset.js";
 export { rulesetFor, systemRegistry } from "./system-registry.js";
 export { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
 export type { Combat, TurnEntry } from "./turns.js";

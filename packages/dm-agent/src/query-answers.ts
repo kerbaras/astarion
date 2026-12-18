@@ -1,5 +1,8 @@
 import { DEATH_SAVE_DC, DIFFICULTIES, JOB_SKILLS, SKILL_LABELS, XP_THRESHOLDS } from "@astarion/engine/rulesets/d20";
 import type { d20Canon } from "./d20.js";
+import type { SystemSheet } from "@astarion/engine";
+import { searchRules } from "./rules-manual.js";
+import type { RuleEntry } from "./rules-manual.js";
 
 type Hero = ReturnType<typeof d20Canon>["party"][number];
 type QuerySheet = Pick<Hero, "hp" | "maxHp" | "mp" | "maxMp" | "jobSkills" | "trainedSkills" | "abilities">;
@@ -24,7 +27,8 @@ const thirdPerson = /\b(?:tienen?|le quedan?|le restan?)\b|^(?:de|del) (?!(?:mis
 
 const mentions = (text: string, name: string) => ` ${text} `.includes(` ${words(name)} `);
 
-function statusAnswers(sheet: QuerySheet, question: string, otherNames: readonly string[]): string[] {
+function statusAnswers(sheet: Pick<QuerySheet, "hp" | "maxHp"> & Partial<Pick<QuerySheet, "mp" | "maxMp">>,
+  question: string, otherNames: readonly string[]): string[] {
   const names = otherNames.map(words).filter(Boolean);
   const other = names.length ? new RegExp(`${anotherCharacter.source}|(?<!\\S)(?:${names.join("|")})(?!\\S)`, "u") : anotherCharacter;
   const cues = [["self", self], ["other", other], ["cost", cost]] as const;
@@ -64,7 +68,7 @@ function statusAnswers(sheet: QuerySheet, question: string, otherNames: readonly
   if (general || ["pv", "hp", "vida"].some((field) => ownFields.has(field))) {
     answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
   }
-  if (general || ["pm", "mp", "mana"].some((field) => ownFields.has(field))) {
+  if (sheet.mp !== undefined && (general || ["pm", "mp", "mana"].some((field) => ownFields.has(field)))) {
     answers.push(`Tenés ${sheet.mp} de ${sheet.maxMp} puntos de maná.`);
   }
   if (denied) answers.push("No puedo dar los puntos de vida o maná de otro personaje. Preguntame por los tuyos.");
@@ -140,4 +144,52 @@ export function queryAnswers(sheet: QuerySheet, question: string, otherNames: re
 export function answerQuery(sheet: QuerySheet, question: string, otherNames: readonly string[] = []): string {
   const { sheet: own, rules } = queryAnswers(sheet, question, otherNames);
   return [...own, ...rules].join(" ");
+}
+
+export function answerSystemQuery(sheet: SystemSheet, question: string, otherSubjects: readonly string[], rules: readonly RuleEntry[]): string {
+  const text = words(question);
+  const namedRule = rules.filter(({ kind }) => kind !== "creature")
+    .flatMap((entry) => [entry.title, entry.id, ...entry.aliases ?? []].map((label) => ({ entry, label: words(label) })))
+    .filter(({ label }) => label && mentions(text, label))
+    .sort((a, b) => Number(b.entry.kind === "spell") - Number(a.entry.kind === "spell") || b.label.length - a.label.length)[0]?.entry;
+  const formatRule = ({ title, text }: RuleEntry) => `${title}: ${text}`;
+  if (namedRule) return formatRule(namedRule);
+
+  const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
+  const own = bare(sheet.name);
+  const namesAnotherSubject = otherSubjects.map(bare).some((name) => name && name !== own && mentions(text, name));
+  const asks = (labels: string[]) => labels.some((label) => label && mentions(text, label));
+  const statusLabels = ["como estoy", "estado"];
+  const healthLabels = ["pv", "pg", "hp", "puntos de vida", "puntos de golpe", "vida"];
+  const defenseLabels = ["defensa", "clase de armadura", sheet.defenseLabel];
+  const attributeLabels = ["atributos", "caracteristicas"];
+  const resourceLabels = ["recursos", "espacios", "slots"];
+  const actionLabels = ["acciones", "habilidades"];
+  const labels = [...statusLabels, ...healthLabels, ...defenseLabels, ...attributeLabels, ...resourceLabels, ...actionLabels,
+    ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => label)];
+  if (!namesAnotherSubject) {
+    const answers: string[] = [];
+    const status = asks(statusLabels);
+    if (status || asks(healthLabels)) {
+      answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
+    }
+    if (status || asks(defenseLabels)) {
+      answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
+    }
+    const attributes = asks(attributeLabels);
+    for (const { label, value, detail } of sheet.attributes) {
+      if (attributes || asks([label])) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
+    }
+    for (const { label, value } of sheet.facts) {
+      if (asks([label])) answers.push(`${label}: ${value}.`);
+    }
+    const resources = asks(resourceLabels);
+    for (const { label, remaining, max } of sheet.resources) {
+      if (resources || asks([label])) answers.push(`${label}: ${remaining}/${max}.`);
+    }
+    if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
+    if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
+  }
+  return asks(labels) ? "" : searchRules(rules.filter(({ kind }) => kind !== "spell" && kind !== "creature"),
+    question, { limit: 1 }).map(formatRule).join(" ");
 }

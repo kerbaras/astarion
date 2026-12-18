@@ -15,10 +15,11 @@ import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech } from "./prose-gate.js";
 import type { ProseReview } from "./prose-gate.js";
 import { lootLabel } from "./loot.js";
+import { systemTable } from "./system-table.js";
 import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { attackCallout, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { attackCallout, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 import { rewardText } from "./terminal-reward.js";
 
@@ -174,7 +175,7 @@ const eventBeat = (fact: string, extra: Partial<OutcomeBeat> = {}) => ({
 });
 
 function names(state: Projection, sessionId: string) {
-  const sheets = projectCharacterSheets(state);
+  const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
   const monsters = state.sceneWorld?.actions.get(sessionId)?.monsters;
   let knowledge: ReturnType<typeof tableKnowledge> | undefined;
   return (id: string) => {
@@ -469,6 +470,26 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     }
     case "rule_resolved": {
       const outcome = event.payload.outcome as Record<string, unknown>;
+      const { action, args } = event.payload;
+      if (systemTable(state.run.ruleset) && typeof args.actorId === "string") {
+        const actor = nameOf(args.actorId);
+        const target = typeof args.targetId === "string" ? nameOf(args.targetId) : undefined;
+        let result: string | undefined;
+        if (action === "check" && typeof outcome.success === "boolean") {
+          result = args.skill === "perception"
+            ? outcome.success ? `${actor} distingue con claridad lo que tiene delante` : `${actor} no logra distinguir nada más`
+            : outcome.success ? `${actor} consigue lo que intentaba` : `${actor} no consigue lo que intentaba`;
+        } else if (action === "saving_throw" && typeof outcome.success === "boolean") {
+          result = outcome.success ? `${actor} logra resistir el efecto` : `${actor} no logra resistir el efecto`;
+        } else if (action === "attack" && target && typeof outcome.hit === "boolean") {
+          result = outcome.hit ? `${actor} alcanza a ${target} con su ataque` : `El ataque de ${actor} no alcanza a ${target}`;
+        } else if (action === "cast_spell") {
+          result = target && typeof outcome.hit === "boolean"
+            ? outcome.hit ? `La magia de ${actor} alcanza a ${target}` : `La magia de ${actor} no alcanza a ${target}`
+            : `${actor} lanza su conjuro`;
+        }
+        if (result) return beat(result, { confirmedResult: sentence(result) });
+      }
       let fact: string | undefined;
       if (outcome.kind === "flee_resolved") {
         const flee = event.payload.outcome as FleeOutcome;
@@ -1977,7 +1998,7 @@ export function buildSceneOutcome(params: {
   const outcome = visibleOutcome({
     scene: scene ? { name: scene.name, question: openQuestion,
       ...(!sameScene && !revisitedScene && scene.sensoryFrame && { frame: scene.sensoryFrame }) } : null,
-    party: sheets.map(({ name }) => name),
+    party: projectPartyCharacters(state).map(({ name }) => name),
     authoredNames: knowledge.publicNames,
     ...(Object.keys(partyGenders).length && { partyGenders }),
     beats: distinctFindings(beats),

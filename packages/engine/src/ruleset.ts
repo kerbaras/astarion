@@ -8,6 +8,29 @@ import type { Projection } from "./projections.js";
 import type { Combat } from "./turns.js";
 
 export type JsonValue = z.infer<ReturnType<typeof z.json>>;
+export type SystemSheet = {
+  id: string; name: string; kind: "character" | "monster"; job: string; level: number;
+  hp: number; maxHp: number; defense: number; defenseLabel: string; inspiration: number; dead: boolean;
+  attributes: { label: string; value: number; detail?: string }[];
+  facts: { label: string; value: string }[];
+  resources: { label: string; remaining: number; max: number }[];
+  conditions: string[];
+  actions: string[];
+};
+export type SystemTable = {
+  label: string;
+  instructions: string;
+  actions: Readonly<Record<string, z.ZodType>>;
+  offensiveActions?: readonly string[];
+  die?: 4 | 6 | 8 | 10 | 12 | 20 | 100;
+  rules?: readonly { id: string; kind: "rule" | "spell" | "item" | "creature" | "check"; title: string; text: string; source: string; data?: object; aliases?: readonly string[] }[];
+  sheets(state: Projection): SystemSheet[];
+  starter(id: string, name: string, role: string): Record<string, JsonValue>;
+  creature?(id: string, name: string, catalogId: string): Record<string, JsonValue> | undefined;
+  prepare?(state: Projection, actorId: string, action: string, args: Record<string, JsonValue>): Record<string, JsonValue>;
+  turn?(state: JsonValue, sessionId: string): { spentAction: boolean; pendingAction?: string; initiative: { id: string; initiative: number }[] } | undefined;
+  enemyAction?(actor: SystemSheet, target: SystemSheet): { action: string; args: Record<string, JsonValue> } | undefined;
+};
 type RulesetRef = CampaignPackage["ruleset"];
 
 export type SystemContext = {
@@ -27,6 +50,7 @@ export interface Ruleset<Proposal extends JsonValue = JsonValue, Outcome extends
   resolve(proposal: Proposal, dice: Dice, recordedRevision?: number, context?: SystemContext): Outcome;
   readonly system?: {
     readonly defaultChecks: CheckOptions;
+    readonly table?: SystemTable;
     spellCast?(event: Extract<SystemEvent, { type: "rule_resolved" }>): { casterId: string; level: number } | undefined;
     reduce(event: SystemEvent, context: SystemContext): JsonValue;
   };

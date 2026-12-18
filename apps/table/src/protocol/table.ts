@@ -47,6 +47,13 @@ export type Sheet = {
   inventory: { weapons: Item[]; armor: Item[]; consumables: (Item & { count: number })[]; coins: number };
   conditions: string[];
   down: boolean;
+  system?: {
+    label: string;
+    defenseLabel: string;
+    attributes: { label: string; value: number; detail?: string }[];
+    facts: { label: string; value: string }[];
+    resources: { label: string; remaining: number; max: number }[];
+  };
 };
 
 export type Seat = { id: string; name: string; job: string };

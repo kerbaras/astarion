@@ -2,11 +2,23 @@
 // protocol. It reads rule tables; it never resolves rules.
 import { ARMORS, CONSUMABLES, calcDefense, JOBS, JOB_SKILLS, rangoForLevel, SKILL_LABELS, WEAPONS } from "@astarion/engine/rulesets/d20";
 import type { CharacterSheet } from "@astarion/engine/rulesets/d20";
+import type { SystemSheet } from "@astarion/engine";
 import type { Sheet } from "./table.ts";
 
 const dice = ({ count, sides }: { count: number; sides: number }) => `${count}d${sides}`;
 
-export function tableSheet(hero: CharacterSheet): Sheet {
+export function tableSystemSheet(hero: SystemSheet & { systemLabel: string }): Sheet {
+  return {
+    id: hero.id, name: hero.name, job: hero.job, level: hero.level, xp: 0, hp: hero.hp, maxHp: hero.maxHp, mp: 0, maxMp: 0,
+    defense: hero.defense, stats: { FUE: 0, AGI: 0, PER: 0, VIT: 0, INT: 0 },
+    skills: [],
+    abilities: [], inventory: { weapons: [], armor: [], consumables: [], coins: 0 },
+    conditions: hero.conditions, down: hero.hp === 0,
+    system: { label: hero.systemLabel, defenseLabel: hero.defenseLabel, attributes: hero.attributes, facts: hero.facts, resources: hero.resources },
+  };
+}
+
+export function tableSheet(hero: Omit<CharacterSheet, "abilities">): Sheet {
   const job = JOBS[hero.job];
   const tierSkills = Object.values(job.tierSkills).flat();
   const abilityIds = [...new Set([job.signatureSkill, ...hero.jobSkills, ...tierSkills])];

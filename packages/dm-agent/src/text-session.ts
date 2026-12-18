@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { LEGACY_RUNTIME_VERSION, replay, resolvePinnedCampaign, SCENE_RUNTIME_VERSION } from "@astarion/engine";
+import { LEGACY_RUNTIME_VERSION, replay, resolvePinnedCampaign, rulesetFor, SCENE_RUNTIME_VERSION } from "@astarion/engine";
 import type { CanonEvent } from "@astarion/engine";
 import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome } from "@astarion/engine/rulesets/d20";
@@ -46,7 +46,7 @@ export function restoreKitCampaign(events: readonly CanonEvent[]): CampaignPacka
     throw new Error("El archivo no corresponde a una partida de runtime 2.");
   }
   const campaign = resolvePinnedCampaign(header);
-  if (!campaign || campaign.schemaVersion !== 2 || campaign.id !== header.payload.campaignId || !usesD20(campaign.ruleset)) {
+  if (!campaign || campaign.schemaVersion !== 2 || campaign.id !== header.payload.campaignId || !rulesetFor(campaign.ruleset)) {
     throw new Error("El paquete de campaña fijado no corresponde a la partida guardada.");
   }
   return campaign;

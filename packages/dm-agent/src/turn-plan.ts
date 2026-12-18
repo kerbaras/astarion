@@ -17,6 +17,7 @@ import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
 import { withModelRole } from "./observability.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
+import { systemTable } from "./system-table.js";
 
 export const TURN_PLAN_KINDS = [
   "attack",
@@ -121,13 +122,14 @@ export const turnPlanIntentSchema = z.strictObject({
   targetId: idSchema.optional(),
   abilityId: idSchema.optional(),
   itemId: idSchema.optional(),
-  featureId: idSchema.optional(),
+  featureId: idSchema.optional().describe("Elemento de la escena que inspecciona una acción observe o una prueba systemAction."),
   observationResult: z.string().trim().min(1).max(240).optional()
     .describe("Para observe sin featureId: qué ve o descarta el personaje en escena sin comillas ni diálogo, sin inventar secretos ni rasgos ocultos y sin describir ni alterar el estado de elementos de scene.features."),
   reachFeatureId: idSchema.optional().describe("Feature cuyo alcance otorga una prueba de ayuda física exitosa a targetId; solo para improvise."),
   reachQuestion: z.literal(true).optional().describe("Pregunta al DM sobre cómo alcanzar el feature indicado por targetId."),
   transitionId: idSchema.optional(),
   checkId: idSchema.optional(),
+  systemAction: z.strictObject({ action: idSchema, args: z.record(z.string(), z.json()) }).optional(),
   recallId: idSchema.optional(),
   findingRef: z.string().min(1).max(160).optional(),
   findingFromIntentId: idSchema.optional(),
@@ -585,15 +587,19 @@ export function projectCharacterSheets(state: Projection): Map<string, Character
   return result;
 }
 
+export function projectPartyCharacters(state: Projection) {
+  const system = systemTable(state.run.ruleset);
+  return system ? system.sheets(state).filter(({ id, kind }) => kind === "character" && state.party.has(id))
+    : [...projectCharacterSheets(state).values()];
+}
+
 type Route = NonNullable<Projection["sceneWorld"]>["topology"]["routes"][number];
 
 /** The heroes the Director may invite to act: those with the table and still standing. */
 export function spotlightSeats(state: Projection, sessionId: string): string[] {
-  const sheets = projectCharacterSheets(state);
-  return presentHeroes(state, sessionId).filter((id) => {
-    const hero = sheets.get(id);
-    return hero && hero.hp > 0 && !hero.caido;
-  });
+  const ready = new Set(projectPartyCharacters(state).filter((hero) =>
+    hero.hp > 0 && ("caido" in hero ? !hero.caido : !hero.dead)).map(({ id }) => id));
+  return presentHeroes(state, sessionId).filter((id) => ready.has(id));
 }
 
 /** The scene a travel intent heads for, by its destination or its route. */
@@ -813,7 +819,7 @@ export function buildPlanContext(
   const combat = session?.combat;
   const checks = scene ? world?.scenes.get(scene.id)?.definition.checks ?? [] : [];
   const resolutionRoute = sceneResolutionRoute(state, sessionId);
-  const sheets = projectCharacterSheets(state);
+  const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
   const seatSet = new Set(inputs.map(({ seat }) => seat));
 
   const party = [...sheets.values()].map((hero) => ({
@@ -822,22 +828,22 @@ export function buildPlanContext(
     job: hero.job,
     hp: hero.hp,
     maxHp: hero.maxHp,
-    mp: hero.mp,
-    maxMp: hero.maxMp,
-    inspiration: inspirationBalance(state, hero.id),
-    zone: scene?.positions.get(hero.id) ?? hero.zone,
-    caido: hero.caido,
+    inspiration: "caido" in hero ? inspirationBalance(state, hero.id) : hero.inspiration,
+    zone: scene?.positions.get(hero.id) ?? ("caido" in hero ? hero.zone : "cuerpo_a_cuerpo" as const),
+    caido: "caido" in hero ? hero.caido : hero.dead || hero.hp === 0,
     escapedTo: session?.escapePositions?.get(hero.id)?.destinationId ?? null,
     leftIn: leftIn(state, sessionId, hero.id),
-    conditions: hero.conditions.map(({ kind }) => kind),
-    weapons: hero.inventory.weapons.map((id) => ({ id, name: WEAPONS[id].name, range: WEAPONS[id].maxRange })),
-    jobSkills: hero.jobSkills.flatMap((id) => {
+    conditions: hero.conditions.map((condition) => typeof condition === "string" ? condition : condition.kind),
+    mp: "caido" in hero ? hero.mp : 0,
+    maxMp: "caido" in hero ? hero.maxMp : 0,
+    weapons: "caido" in hero ? hero.inventory.weapons.map((id) => ({ id, name: WEAPONS[id].name, range: WEAPONS[id].maxRange })) : [],
+    jobSkills: "caido" in hero ? hero.jobSkills.flatMap((id) => {
       const skill = JOB_SKILLS[id];
       return skill ? [{ id, name: skill.name, mpCost: skill.mpCost }] : [];
-    }),
-    consumables: Object.entries(hero.inventory.consumables).filter(([, qty]) => qty > 0)
-      .map(([id, qty]) => ({ id, qty })),
-    trainedSkills: hero.trainedSkills,
+    }) : [],
+    consumables: "caido" in hero ? Object.entries(hero.inventory.consumables).filter(([, qty]) => qty > 0)
+      .map(([id, qty]) => ({ id, qty })) : [],
+    trainedSkills: "caido" in hero ? hero.trainedSkills : [],
   }));
 
   const knowledge = tableKnowledge(state, sessionId);
@@ -991,8 +997,13 @@ export function buildPlanContext(
 
   const locations = world?.atlas.authored ? offscreenLocations(state, sessionId) : [];
   const tables = world ? tableView(state, sessionId) : undefined;
+  const system = systemTable(state.run.ruleset);
   return {
     sequence: events.at(-1)?.seq ?? state.seq,
+    ...(system && { system: { label: system.label, sheets: system.sheets(state),
+      actions: Object.entries(system.actions).map(([action, schema]) => ({
+        action, schema: z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
+      })) } }),
     scene: sceneContext,
     ...(locations.length && { locations }),
     ...(tables && { tables }),
@@ -1850,7 +1861,8 @@ function structuredDeclarationProblem(
     const valid = (intent: TurnPlanIntent) => declaration.kind === "skill"
       ? intent.kind === "skill" && intent.abilityId === declaration.abilityId
       : kind === "guard" ? isGuard(intent) : kind === "stay" || kind === "attack" ? intent.kind === kind
-      : intent.kind === "observe" || (intent.kind === "check" && scene?.checks.some(({ id, observation }) => id === intent.checkId && observation));
+      : intent.kind === "observe" || (intent.kind === "check" && (intent.systemAction
+        || scene?.checks.some(({ id, observation }) => id === intent.checkId && observation)));
     if (!mapped.length || mapped.some((intent) => !valid(intent)) || (kind === "observe" && planned.some((intent) =>
       intent.actor === actor && intent.kind === "support"
       && (intent.span.includes(span) || span.includes(intent.span))))) {
@@ -2106,7 +2118,7 @@ function critiqueTurnPlan(
   const scene = projectScene(state, sessionId);
   if (!scene) return undefined;
   const sheets = projectCharacterSheets(state);
-  const partyIds = [...sheets.keys()];
+  const partyIds = projectPartyCharacters(state).map(({ id }) => id);
   const inCombat = Boolean(state.sessions.get(sessionId)?.combat);
   const engagements = state.sceneWorld?.actions.get(sessionId)?.engagements;
   const sceneChecks = state.sceneWorld?.scenes.get(scene.id)?.definition.checks ?? [];
@@ -2243,9 +2255,13 @@ export async function planTurn(
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
-  const instructions = (brainContext?.systemAddendum
-    ? `${plannerInstructions}\n\n${brainContext.systemAddendum}`
-    : plannerInstructions) + (assets.length
+  const system = systemTable(params.state.run.ruleset);
+  const rulesInstructions = system
+    ? plannerInstructions.replace(/^- Pruebas y Ayuda:[\s\S]*?(?=^- En combate y al abrirlo)/m,
+      `- Esta mesa usa ${system.label}. Para resolver una acción mecánica (incluso una prueba al observar), usá systemAction:{action,args} con una acción de system.actions. No uses checkId ni improvisation para tirar. Poné targetId en el intent; la mesa completa actorId y targetId. El primer ataque a una criatura de escena abre el combate; no asumas que impactó.
+- ${system.instructions}\n`)
+    : plannerInstructions;
+  const instructions = (brainContext?.systemAddendum ? `${rulesInstructions}\n\n${brainContext.systemAddendum}` : rulesInstructions) + (assets.length
     ? "\n- availableAssets son recursos que el grupo puede ver acá. Si ayuda a la escena o alguien pide verlo, abrí uno con showAssetId (su id exacto). Se muestra a todos antes de que el grupo se vaya. No lo anuncies si no lo vas a abrir."
     : "");
   const messages: Message[] = [

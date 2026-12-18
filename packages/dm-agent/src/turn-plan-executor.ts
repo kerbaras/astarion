@@ -8,6 +8,8 @@ import {
 import type { CharacterSheet, Combatant, D20Outcome, Improvisation } from "@astarion/engine/rulesets/d20";
 import type { CommandIdentity } from "@astarion/engine/sqlite";
 import { advanceCombat, combatRecovery, DEFEATED, hostileTargets, openEncounter, retreatTravel } from "./combat-driver.js";
+import { advanceSystemCombat, openSystemEncounter, systemTable } from "./system-table.js";
+import { rulesetFor } from "@astarion/engine";
 import type { CombatRecorder } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { createDefaultContextSystem } from "./context-system.js";
@@ -26,7 +28,7 @@ import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, rende
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
-import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -220,6 +222,15 @@ function combatHelpRejection(intent: TurnPlanIntent, state: Projection, sessionI
 }
 
 function summarizeRuleOutcome(event: CanonEvent, state?: Projection): string {
+  if (event.type === "rule_resolved" && state && systemTable(state.run.ruleset)) {
+    const outcome = event.payload.outcome as { roll?: { total: number }; success?: boolean; hit?: boolean; total?: number; amount?: number };
+    const { action, args } = event.payload;
+    if (outcome.success !== undefined) return `${outcome.success ? "Éxito" : "Fallo"}${outcome.roll ? ` (${outcome.roll.total})` : ""}.`;
+    if (action === "attack") return outcome.hit ? `Impacto${outcome.total !== undefined || outcome.amount !== undefined ? `: ${outcome.total ?? outcome.amount} puntos de daño` : ""}.` : "El ataque falla.";
+    if (action === "cast_spell") return `Conjuro lanzado: ${args.spellId}.${outcome.hit === true ? ` ${outcome.total} puntos de daño.`
+      : outcome.hit === false ? " Sin daño." : " Efecto no automatizado."}`;
+    return `Acción resuelta: ${action}.`;
+  }
   if ((event.type === "combat_fled" || event.type === "rule_resolved") && event.payload.action === "flee") {
     const sheets = state ? projectCharacterSheets(state) : undefined;
     return describeFlee(event.payload.outcome as FleeOutcome,
@@ -548,6 +559,8 @@ export function executeTurnPlan(
   context: EventContext,
   options: ExecutionOptions = {},
 ): PlanExecutionResult {
+  const header = store.read()[0];
+  const ruleset = header?.type === "run_started" ? rulesetFor(header.payload.ruleset) : d20Ruleset;
   const stepId = options.stepId ?? "plan";
   const results: IntentResult[] = [...(options.existingResults ?? [])];
   const resultsById = new Map<string, IntentResult>(results.map((r) => [r.intentId, r]));
@@ -571,7 +584,7 @@ export function executeTurnPlan(
       step: { turn: plan.turn, id: stepId },
     };
     const ctx: EventContext = actorOverride ? { ...context, actor: actorOverride } : context;
-    const event = store.record(command, ctx, d20Ruleset, identity);
+    const event = store.record(command, ctx, ruleset, identity);
     for (const { seq } of [event, ...engineFollowUps(store.read(), event.seq)]) {
       if (!committedSeqs.includes(seq)) committedSeqs.push(seq);
     }
@@ -612,7 +625,7 @@ export function executeTurnPlan(
   const pendingRollInfo = (event: Extract<CanonEvent, { type: "roll_requested" }>, intentId: string) => ({
     rollId: event.payload.rollId,
     playerId: event.payload.request.roller,
-    label: tableKnowledge(replay(store.read(), d20Ruleset), context.sessionId).publicRollLabel(event.payload.request.label),
+    label: tableKnowledge(replay(store.read(), ruleset), context.sessionId).publicRollLabel(event.payload.request.label),
     roll: formatRoll(event.payload.request),
     instructions: rollInstructions(event.payload.request),
     intentId,
@@ -623,7 +636,7 @@ export function executeTurnPlan(
     const { rollId, answer } = options.resumedRoll;
     const waiting = results.find((r) => r.status === "awaiting_roll" && r.rollId === rollId);
     const events = store.read();
-    const existingRoll = replay(events, d20Ruleset).rolls.get(rollId);
+    const existingRoll = replay(events, ruleset).rolls.get(rollId);
     if (waiting && existingRoll?.status === "cancelled") {
       const cancellation = events.find((event) => event.type === "roll_cancelled" && event.payload.rollId === rollId);
       if (cancellation) waiting.eventSeqs.push(cancellation.seq);
@@ -643,7 +656,7 @@ export function executeTurnPlan(
         );
         waiting.eventSeqs.push(answerEvent.seq);
       }
-      const stateAfterAnswer = replay(store.read(), d20Ruleset);
+      const stateAfterAnswer = replay(store.read(), ruleset);
       const resumeCmd = resumeRule(stateAfterAnswer, rollId);
       const resumedEvent = recordIdempotent(resumeCmd, waiting.intentId, `resume-${rollId}`);
       waiting.eventSeqs.push(resumedEvent.seq);
@@ -657,8 +670,11 @@ export function executeTurnPlan(
         };
       }
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
+      const intent = plan.intents.find(({ id }) => id === waiting.intentId);
+      if (intent) waiting.eventSeqs.push(...systemCheckDiscoveries(intent, resumedEvent, stateAfterAnswer,
+        context.sessionId, recordIdempotent).map(({ seq }) => seq));
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
-        () => replay(store.read(), d20Ruleset), context.sessionId);
+        () => replay(store.read(), ruleset), context.sessionId);
       waiting.eventSeqs.push(...regrouped.map(({ seq }) => seq));
       waiting.status = "applied";
       waiting.rollId = undefined;
@@ -668,11 +684,11 @@ export function executeTurnPlan(
     }
   }
 
-  const read = () => replay(store.read(), d20Ruleset);
+  const read = () => replay(store.read(), ruleset);
   const combatSeqs: number[] = [];
 
   // 2. Reconstruct per-actor budget & help declarations from prior results + current projection
-  const initialState = replay(store.read(), d20Ruleset);
+  const initialState = read();
   const actionSpent = new Set<string>();
   const movementUsed = new Set<string>();
   const spendsMovement = (result: IntentResult) => result.kind === "move_local" &&
@@ -771,7 +787,7 @@ export function executeTurnPlan(
     if (resultsById.has(intent.id)) continue;
 
     const events = store.read();
-    const state = replay(events, d20Ruleset);
+    const state = replay(events, ruleset);
 
     // Seat authorization: a plan cannot spend actions or resources for a seat that did not submit input this turn.
     if ((submittingSeats.size > 0 || plan.consumedInputIds !== undefined) && !submittingSeats.has(intent.actor)) {
@@ -1003,8 +1019,9 @@ export function executeTurnPlan(
     && (plan.sequence >= turnStart || r.eventSeqs.some((seq) => seq > turnStart))) ? turnActor : undefined;
   let continuing = Boolean(options.confirmHeld && options.confirmHeld === turnActor && handOff);
   for (;;) {
-    const turns = continuing ? [] : advanceCombat(read, context.sessionId, (command, key) => recordIdempotent(command, "combat", key),
-      { handOff, allowSpecial: !openingInPlan(store.read()) })
+    const combatRecord: CombatRecorder = (command, key) => recordIdempotent(command, "combat", key);
+    const turns = (continuing ? [] : ruleset?.system?.table ? advanceSystemCombat(read, context.sessionId, combatRecord, handOff)
+      : advanceCombat(read, context.sessionId, combatRecord, { handOff, allowSpecial: !openingInPlan(store.read()) }))
       .map(({ seq }) => seq);
     if (!continuing) handOff = undefined;
     const state = read();
@@ -1125,7 +1142,7 @@ function partyDeparture(
     && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
   const arrival = state.sceneWorld?.visits.get(sessionId)?.at(-1);
   const joined = departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId);
-  const before = joined ? replay(events.filter(({ seq }) => seq < arrival.entered.seq), d20Ruleset) : state;
+  const before = joined ? replay(events.filter(({ seq }) => seq < arrival.entered.seq)) : state;
   if (!partyDepartureEvidence(intent, [...pending, { plan, results }], before, sessionId, events)) {
     const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
@@ -1153,7 +1170,7 @@ function partyDeparture(
   }
   const route = openTravelRoute(state, sessionId, intent);
   if (!route) return undefined;
-  const sheets = projectCharacterSheets(state);
+  const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
   const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
   const priorVetoes = new Set([
     ...(plan.heldDepartures ?? []).flatMap(({ routeId, vetoIds }) => routeId === route.id ? vetoIds ?? [] : []),
@@ -1232,6 +1249,44 @@ function adjudicateIntent(
   const npcName = (id: string, name: string) => (knowledge ??= tableKnowledge(state, sessionId)).npcNameForText(id, name);
 
   try {
+    const table = systemTable(state.run.ruleset);
+    if (table && (intent.systemAction || ["check", "attack", "skill", "pass_turn", "rest"].includes(intent.kind))) {
+      const actor = table.sheets(state).find(({ id }) => id === intent.actor);
+      if (!actor || !state.party.has(actor.id) || actor.hp === 0) throw new Error("El personaje no puede actuar.");
+      if (combat && combat.actor !== actor.id) throw new Error("Todavía no es tu turno.");
+      const spec = intent.systemAction;
+      const applied = (events: CanonEvent[], summary: string, spentAction = true): IntentResult => ({
+        intentId: intent.id, kind: intent.kind, actor: actor.id, status: "applied", eventSeqs: events.map(({ seq }) => seq), summary, spentAction,
+      });
+      if (intent.kind === "pass_turn") {
+        if (!combat) throw new Error("Solo se cede el turno en combate.");
+        return { result: applied([], `${actor.name} cede el turno.`, false) };
+      }
+      const actorId = actor.id;
+      if (!spec && intent.kind === "attack" && !combat && intent.targetId) {
+        const opened = openSystemEncounter(read, sessionId, intent.targetId, (command, key) => recordIdempotent(command, intent.id, key));
+        return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
+      }
+      if (!spec || !Object.hasOwn(table.actions, spec.action)) throw new Error("Falta una acción válida del sistema.");
+      const args = { ...spec.args, actorId, ...(intent.targetId && { targetId: intent.targetId }) };
+      const request: Extract<Command, { type: "resolve_rule" }> = { type: "resolve_rule", action: spec.action,
+        args: table.prepare?.(state, actorId, spec.action, args) ?? args };
+      const targetId = request.args.targetId;
+      if (!combat && typeof targetId === "string" && (intent.kind === "attack"
+        || (table.offensiveActions?.includes(spec.action) && scene?.npcs.has(targetId)))) {
+        const opened = openSystemEncounter(read, sessionId, targetId, (command, key) => recordIdempotent(command, intent.id, key));
+        return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
+      }
+      if (manualRolls) request.manual = [actorId];
+      const event = recordIdempotent(request, intent.id, "system-action");
+      if (event.type === "roll_requested") return {
+        result: { ...applied([event], `Esperando tirada ${formatRoll(event.payload.request)}.`),
+          status: "awaiting_roll", rollId: event.payload.rollId },
+        pendingRollEvent: event,
+      };
+      return { result: applied([event, ...systemCheckDiscoveries(intent, event, state, sessionId, recordIdempotent)],
+        summarizeRuleOutcome(event, state)) };
+    }
     if (intent.kind === "support") {
       const actor = sheets.get(intent.actor);
       const support = intent.supportAction;
@@ -1529,7 +1584,8 @@ function adjudicateIntent(
             ),
           };
         }
-        const actorIds = presentHeroes(state, sessionId).filter((id) => sheets.has(id));
+        const partyIds = new Set(projectPartyCharacters(state).map(({ id }) => id));
+        const actorIds = presentHeroes(state, sessionId).filter((id) => partyIds.has(id));
         const travelEvents = recordTravel({
           type: "travel",
           sceneId: scene.id,
@@ -1675,7 +1731,7 @@ function adjudicateIntent(
             );
           }
         }
-        const recipients = [...new Set([intent.actor, ...sheets.keys()])];
+        const recipients = [...new Set([intent.actor, ...projectPartyCharacters(state).map(({ id }) => id)])];
         const response = npcReply(state, sessionId, npc.id, intent, heard);
         const currentLine = response.kind === "known" || response.kind === "agenda" || response.kind === "fear"
           || (response.kind === "refusal" && response.reason === "boundary")
@@ -1758,7 +1814,7 @@ function adjudicateIntent(
       }
 
       case "stay": {
-        const hero = sheets.get(intent.actor);
+        const hero = projectPartyCharacters(state).find(({ id }) => id === intent.actor);
         return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
           summary: hero && `${hero.name} dice que quiere quedarse.`, spentAction: false } };
       }
@@ -2274,6 +2330,27 @@ function traveledIntent(intent: TurnPlanIntent, events: CanonEvent[]): IntentRes
     intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
     eventSeqs: events.map(({ seq }) => seq), summary: summarizeRuleOutcome(events[0]), spentAction: false,
   };
+}
+
+function systemCheckDiscoveries(intent: TurnPlanIntent, event: CanonEvent, state: Projection, sessionId: string,
+  record: IntentRecorder): CanonEvent[] {
+  if (!intent.systemAction || event.type !== "rule_resolved" || event.payload.action !== "check") return [];
+  const { outcome } = event.payload;
+  if (!outcome || typeof outcome !== "object" || !("success" in outcome) || outcome.success !== true) return [];
+  const { sceneWorld: world } = state;
+  const scene = projectScene(state, sessionId);
+  const featureId = intent.featureId ?? intent.targetId;
+  if (!world || !scene || !featureId || !scene.features.has(featureId)) return [];
+  return [...world.clues.entries()].flatMap(([clueId, clue]) => {
+    if (!clue.definition.discoveries.some((route) => route.method === "inspect" && route.featureId === featureId
+      && route.topologyId === world.topology.id && route.sceneId === scene.id)) return [];
+    const subKey = `system-check-clue-${clueId}`;
+    const previous = record.previous(intent.id, subKey);
+    if (previous) return [previous];
+    if (clue.discoveries.some((discovery) => discovery.sessionId === sessionId && discovery.recipients.includes(intent.actor))) return [];
+    return [record({ type: "reveal_clue", sceneId: scene.id, clueId, method: "inspect", sourceId: featureId,
+      recipients: [intent.actor], cause: { sourceId: intent.actor } }, intent.id, subKey)];
+  });
 }
 
 /**

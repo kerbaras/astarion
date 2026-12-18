@@ -26,6 +26,30 @@ function Label({ children, info, onInfo }: { children: ReactNode; info?: Entry; 
 }
 
 export function SheetPanel({ sheet, party, seats, onInfo, onRoll }: { sheet: Sheet; party: Sheet[]; seats: Seat[] } & Actions) {
+  if (sheet.system) {
+    const { label, attributes, facts, resources } = sheet.system;
+    return (
+      <div className="panel-body">
+        <section>
+          <Label onInfo={onInfo}>Atributos · {label}</Label>
+          <div className="stats">{attributes.map(({ label, value, detail }) => (
+            <div className="stat" key={label}><span className="stat-value">{value}</span>
+              <span className="stat-id">{label.toUpperCase()}</span>{detail && <span className="stat-name">{detail}</span>}
+            </div>
+          ))}</div>
+        </section>
+        <section className="facts">
+          <div><span>Puntos de vida</span><strong>{sheet.hp}/{sheet.maxHp}</strong></div>
+          {facts.map(({ label, value }) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
+        </section>
+        <section>
+          {resources.length > 0 && <><Label onInfo={onInfo}>Recursos</Label><ul className="chips">{resources.map(({ label, remaining, max }) =>
+            <li key={label}>{label}: {remaining}/{max}</li>)}</ul></>}
+          <ConditionChips sheet={sheet} onInfo={onInfo} />
+        </section>
+      </div>
+    );
+  }
   const statInfo = (stat: StatId): Info => ({
     eyebrow: `Atributo · ${stat}`,
     title: STAT_INFO[stat].title,

@@ -92,6 +92,7 @@ export const npcLootSchema = z.array(z.discriminatedUnion("kind", [
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,
   voiceId: text.optional(),
+  monsterId: idSchema.optional(),
   introduction: text.optional(),
   answers: z.array(z.strictObject({
     ...identified, topic: text, line: text,

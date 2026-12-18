@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 2,
+  "id": "lantern_watch",
+  "title": "La guardia del farol",
+  "language": "es",
+  "toneNotes": ["Aventura breve y luminosa en un molino junto al río."],
+  "contentToAvoid": [],
+  "ruleset": { "id": "dnd5e", "version": "1.0.0" },
+  "kit": {
+    "regions": [{ "id": "millbank", "name": "Ribera del molino" }],
+    "topologies": [{
+      "id": "mill",
+      "entrySceneId": "yard",
+      "scenes": [
+        {
+          "id": "yard", "name": "Patio del molino", "question": "¿Cómo llevan el farol a la compuerta?",
+          "sensoryFrame": "Se levanta niebla del canal. Al pie de la compuerta, un roedor del tamaño de un perro protege su nido. Una cuerda gastada se pierde tras los juncos.",
+          "regionId": "millbank", "x": 0, "y": 0, "npcIds": ["giant_rat", "caretaker"],
+          "features": [{ "id": "reeds", "name": "Juncos del canal", "initialState": "standing", "states": ["standing"] }]
+        },
+        {
+          "id": "gate", "name": "Compuerta del este", "question": "¿A quién avisa la luz?",
+          "sensoryFrame": "El farol vuelve a iluminar la compuerta. Desde el río, una barquera saluda con dos toques de campana.",
+          "regionId": "millbank", "x": 1, "y": 0, "terminal": true, "npcIds": [], "features": []
+        }
+      ],
+      "routes": [
+        { "id": "clear", "from": "yard", "to": "gate", "method": "combat", "npcId": "giant_rat", "requires": [] },
+        { "id": "guide", "from": "yard", "to": "gate", "method": "social", "npcId": "caretaker", "offerId": "escort", "requires": [] },
+        { "id": "towpath", "from": "yard", "to": "gate", "method": "investigation", "clueId": "rope", "requires": [] }
+      ]
+    }],
+    "objectives": [{
+      "id": "light_gate", "topologyId": "mill", "goal": "Llevar el farol a la compuerta",
+      "routeIds": ["clear", "guide", "towpath"]
+    }],
+    "npcs": [
+      {
+        "id": "giant_rat", "name": "Rata gigante", "archetype": "el roedor junto a la compuerta", "monsterId": "giant-rat",
+        "want": "Proteger el nido", "fear": "El ruido", "boundary": "Defiende su nido", "voice": "Chillidos", "offers": []
+      },
+      {
+        "id": "caretaker", "name": "Lina", "archetype": "Molinera",
+        "want": "Que vuelva la luz", "fear": "Que se hunda otra barca", "boundary": "No abandona el farol", "voice": "Tranquila",
+        "offers": [{ "id": "escort", "terms": "Te acompaño por la pasarela.", "cost": "Ayudame a llevar el farol." }]
+      }
+    ],
+    "clues": [{
+      "id": "rope", "fact": "La cuerda guía por un camino firme detrás de los juncos.",
+      "discoveries": [{ "topologyId": "mill", "sceneId": "yard", "method": "inspect", "featureId": "reeds" }]
+    }],
+    "bosses": [],
+    "twists": [],
+    "complications": [],
+    "palettes": []
+  }
+}

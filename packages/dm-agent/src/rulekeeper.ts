@@ -1,6 +1,7 @@
 import { agentEffectSchema, commit, propose } from "@astarion/engine";
-import type { CanonEvent, Command, EventContext, Projection } from "@astarion/engine";
-import { d20Ruleset, DIFFICULTIES, difficultyIdSchema, rangoForLevel, skillIdSchema, statIdSchema } from "@astarion/engine/rulesets/d20";
+import type { CanonEvent, Command, EventContext, Projection, Ruleset } from "@astarion/engine";
+import { DIFFICULTIES, difficultyIdSchema, rangoForLevel, skillIdSchema, statIdSchema } from "@astarion/engine/rulesets/d20";
+import { systemTable } from "./system-table.js";
 import type { CharacterSheet, SkillId, StatId } from "@astarion/engine/rulesets/d20";
 import { z } from "zod";
 import type {
@@ -168,14 +169,14 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
   const traced = (name: string, args: unknown, run: () => Promise<object> | object) =>
     withModelRole("rulekeeper", () => observeTool({ id: `rulekeeper-${name}-${request.turn}`, name: `rulekeeper.${name}`, args }, run));
   const invalid = (error: z.ZodError) => ({ error: z.prettifyError(error) });
-  return [
+  const tools: ContextTool[] = [
     {
       tool: { name: "apply", description: "Propone un efecto temporal sobre un objetivo del canon, por minutos de juego.", parameters: jsonSchema(agentEffectSchema) },
       execute: (args) => traced("apply", args, () => {
         const parsed = agentEffectSchema.safeParse(args);
         if (!parsed.success) return invalid(parsed.error);
         try {
-          propose(request.events, { type: "apply_effect", ...parsed.data }, { sessionId, actor: "dm" }, d20Ruleset);
+          propose(request.events, { type: "apply_effect", ...parsed.data }, { sessionId, actor: "dm" });
           return { proposal: parsed.data };
         } catch (error) {
           if (!(error instanceof Error)) throw error;
@@ -209,6 +210,7 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
       }),
     },
   ];
+  return systemTable(state.run.ruleset) ? tools.filter(({ tool }) => tool.name !== "rules_ruling") : tools;
 }
 
 /** A copy of the log that takes proposals through the engine without touching the real store. */
@@ -216,7 +218,7 @@ function scratchStore(events: readonly CanonEvent[]): CanonStore {
   const log = [...events];
   return {
     read: () => log,
-    record(command: Command, context: EventContext, ruleset = d20Ruleset) {
+    record(command: Command, context: EventContext, ruleset?: Ruleset) {
       const [event, ...followUps] = commit(log, command, context, ruleset);
       log.push(event, ...followUps);
       return event;
