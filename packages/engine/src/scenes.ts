@@ -110,9 +110,16 @@ export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "cl
   };
 }
 
+/** An improvised scene has no routes of its own, so it is left the way its location's opening scene is. */
+function exitSceneId(world: SceneWorld, sceneId: string): string {
+  if (world.topology.scenes.some(({ id }) => id === sceneId)) return sceneId;
+  return sceneLocation(world, sceneId)?.definition.initialSceneId ?? sceneId;
+}
+
 function reachableExits(world: SceneWorld, visits: readonly Visit[], sceneId: string): Route[] {
   const used = new Set(visits.map(({ routeId }) => routeId));
-  return world.topology.routes.filter((route) => route.from === sceneId && route.requires.every((id) => used.has(id)));
+  const from = exitSceneId(world, sceneId);
+  return world.topology.routes.filter((route) => route.from === from && route.requires.every((id) => used.has(id)));
 }
 
 /** Disposition of a kit NPC the session's party beat in a fight; it opens that NPC's combat routes. */

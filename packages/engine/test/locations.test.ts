@@ -327,7 +327,10 @@ test("an improvised scene joins its location off-screen and the party finds it t
   assert.deepEqual(state.sceneWorld!.scenes.get("ranch_raided")!.definition.pressureMoves,
     [{ id: `cue-${created.seq}-1`, kind: "cue", cue: "A horn sounds from the hills" }]);
   assert.ok(!state.sceneWorld!.topology.scenes.some(({ id }) => id === "ranch_raided"));
-  assert.deepEqual(replay(log.read()), state);
+  assert.deepEqual(scene.reachableExits.map(({ id }) => id), ["ranch_back"]);
+  travel("ranch_back");
+  assert.equal(log.project().sessions.get("first")!.sceneId, "nave");
+  assert.deepEqual(replay(log.read()), log.project());
 });
 
 test("a revision rewrites an on-screen scene's text and adds to it, and the Director can draw its new pressure", (t) => {
