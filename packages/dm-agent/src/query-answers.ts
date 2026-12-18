@@ -150,7 +150,8 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   const text = words(question);
   const namedRule = rules.filter(({ kind }) => kind !== "creature")
     .flatMap((entry) => [entry.title, entry.id, ...entry.aliases ?? []].map((label) => ({ entry, label: words(label) })))
-    .filter(({ label }) => label && mentions(text, label)).sort((a, b) => b.label.length - a.label.length)[0]?.entry;
+    .filter(({ label }) => label && mentions(text, label))
+    .sort((a, b) => Number(b.entry.kind === "spell") - Number(a.entry.kind === "spell") || b.label.length - a.label.length)[0]?.entry;
   const formatRule = ({ title, text }: RuleEntry) => `${title}: ${text}`;
   if (namedRule) return formatRule(namedRule);
 
