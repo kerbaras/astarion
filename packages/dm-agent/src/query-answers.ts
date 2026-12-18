@@ -155,12 +155,9 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   if (namedRule) return formatRule(namedRule);
 
   const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
-  const names = new Set(otherSubjects.map(bare).filter((name) => name && name !== bare(sheet.name)));
-  const another = names.size ? new RegExp(`^ (?:del?|tiene|le quedan? a) (?:(?:el|la|los|las) )?(?:${[...names].join("|")})(?: |$)`) : undefined;
-  const matchesIn = (clause: string, labels: string[]) => {
-    const terms = labels.map(words).filter(Boolean).sort((a, b) => b.length - a.length);
-    return terms.length ? [...clause.matchAll(new RegExp(`(?<!\\S)(?:${terms.join("|")})(?!\\S)`, "gu"))] : [];
-  };
+  const own = bare(sheet.name);
+  if (otherSubjects.map(bare).some((name) => name && name !== own && mentions(text, name))) return "";
+  const asks = (labels: string[]) => labels.some((label) => label && mentions(text, label));
   const statusLabels = ["como estoy", "estado"];
   const healthLabels = ["pv", "pg", "hp", "puntos de vida", "puntos de golpe", "vida"];
   const defenseLabels = ["defensa", "clase de armadura", sheet.defenseLabel];
@@ -169,14 +166,6 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   const actionLabels = ["acciones", "habilidades"];
   const labels = [...statusLabels, ...healthLabels, ...defenseLabels, ...attributeLabels, ...resourceLabels, ...actionLabels,
     ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => label)];
-  const refersToOther = (clause: string, match: RegExpMatchArray) =>
-    another?.test(clause.slice(match.index! + match[0].length));
-  const clauses = question.replace(/\s+/gu, " ").split(/[?!;.]+/u).map(words).filter(Boolean);
-  const namesAnotherSubject = [...names].some((name) => mentions(text, name));
-  const ownClauses = clauses.filter((clause) =>
-    /\b(?:yo|mi|mis|me)\b/.test(clause) || !namesAnotherSubject);
-  const asks = (fields: string[]) => ownClauses.some((clause) =>
-    matchesIn(clause, fields).some((match) => !refersToOther(clause, match)));
   const answers: string[] = [];
   const status = asks(statusLabels);
   if (status || asks(healthLabels)) {
@@ -198,6 +187,5 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   }
   if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
   if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
-  return clauses.some((clause) => matchesIn(clause, labels).length)
-    ? "" : searchRules(rules, question, { limit: 1 }).map(formatRule).join(" ");
+  return asks(labels) ? "" : searchRules(rules, question, { limit: 1 }).map(formatRule).join(" ");
 }

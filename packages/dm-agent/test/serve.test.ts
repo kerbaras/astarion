@@ -215,21 +215,21 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   assert.equal((await ask("¿Cuál es la defensa del personaje?")).answer, "Ada: DEF: 12.");
   const creature = fighting.combat.monsters[0];
   const { hp, maxHp } = fighting.panels.character;
+  const otherSeatHelp = "Podés preguntar por tus puntos de vida, defensa, atributos, recursos o acciones.";
   assert.equal((await ask(`¿Cuántos PG me quedan después del ataque de ${creature.name}?`)).answer,
-    `Ada: Tenés ${hp} de ${maxHp} puntos de vida.`);
+    otherSeatHelp);
   assert.doesNotMatch((await ask(`¿Qué defensa tiene ${creature.name}?`)).answer, /\b(?:10|12)\b/);
   assert.equal((await ask("¿Cuál es la defensa de la rata gigante?")).answer,
     (await ask("¿Cuál es la defensa de la quimera desconocida?")).answer);
   assert.equal((await ask("¿Cuántos PG me quedan después del ataque del Goblin?")).answer,
     `Ada: Tenés ${hp} de ${maxHp} puntos de vida.`);
-  assert.equal((await ask("¿Cuántos PG tengo yo y cuántos Bea?")).answer,
-    `Ada: Tenés ${hp} de ${maxHp} puntos de vida.`);
-  assert.equal((await ask("¿Cuál es mi defensa y cuál es la defensa de Bea?")).answer, "Ada: DEF: 12.");
+  assert.equal((await ask("¿Cuántos PG tengo yo y cuántos Bea?")).answer, otherSeatHelp);
+  assert.equal((await ask("¿Cuál es mi defensa y cuál es la defensa de Bea?")).answer, otherSeatHelp);
   assert.equal((await ask("¿Cuántos PG y qué defensa tiene Bea?")).answer,
     (await ask("¿Qué defensa tiene Bea?")).answer);
-  const otherSeatHelp = "Podés preguntar por tus puntos de vida, defensa, atributos, recursos o acciones.";
   assert.equal((await ask("¿Qué defensa tiene\nBea?")).answer, otherSeatHelp);
   assert.equal((await ask("¿Cuántos PG? ¿Qué defensa tiene Bea?")).answer, otherSeatHelp);
+  assert.equal((await ask("¿Cuántos PG tiene Bea?\n¿Y mis atributos")).answer, otherSeatHelp);
 });
 
 for (const ruleset of [{ id: "dnd5e", version: "1.0.0" }, { id: "astarion-d10", version: "1.0.0" }]) {
