@@ -250,7 +250,6 @@ export function cartographerAlerts(
     const to = route && atlas.sceneLocation.get(route.to);
     return from && to ? [{ seq: event.seq, legs: traveledLegs(atlas.connections, from, to, event.payload.navigation) }] : [];
   });
-  const partyLegs = trips.flatMap(({ legs }) => legs);
   const moves = recent.filter(isEntityMove).map((event) => {
     const { fromLocationId, toLocationId, cause } = event.payload;
     return { event, legs: traveledLegs(atlas.connections, fromLocationId, toLocationId,
@@ -260,9 +259,10 @@ export function cartographerAlerts(
   for (const entity of atlas.entities.values()) {
     const movedAt = entity.movedBy?.seq ?? 0;
     const entityMoves = moves.filter(({ event }) => event.payload.entityId === entity.definition.id);
-    const crossing = entityMoves.find(({ legs }) => legs.some((patrol) => partyLegs.some((party) =>
-      patrol.from === party.to && patrol.to === party.from
-      && (!patrol.connectionId || !party.connectionId || patrol.connectionId === party.connectionId))));
+    const crossing = entityMoves.find(({ event, legs }) => trips.some(({ seq, legs: partyLegs }) =>
+      event.seq < seq && legs.some((patrol) => partyLegs.some((party) =>
+        patrol.from === party.to && patrol.to === party.from
+        && (!patrol.connectionId || !party.connectionId || patrol.connectionId === party.connectionId)))));
     let encounter: { locationId: string; seq: number } | undefined;
     for (const trip of trips) {
       const nextMove = entityMoves.find(({ event }) => event.seq > trip.seq)?.event;

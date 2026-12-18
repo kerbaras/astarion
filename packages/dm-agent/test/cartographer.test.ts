@@ -200,11 +200,11 @@ test("alerts fire once when an entity reaches, nears or crosses the party", (t) 
   assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, inTown).map(({ kind }) => kind), ["entity_at_party"]);
   const back = store.read().at(-1)!.seq;
   move("dragon", "town");
-  travel("path", "walk_back");
   move("dragon", "road");
+  travel("path", "walk_back");
   const crossed = cartographerAlerts(state(), store.read(), sessionId, back);
   assert.deepEqual(crossed.map(({ kind, locationId }) => [kind, locationId]), [["crossed_paths", "road"]],
-    "the dragon flew road to town while the party walked town to road");
+    "the dragon flew town to road while the party walked road to town");
 });
 
 test("alerts remember a patrol met between ordinary travel events", (t) => {
@@ -222,14 +222,14 @@ test("alerts remember a patrol met between ordinary travel events", (t) => {
     "an encounter does not repeat after its event has been seen");
 });
 
-function multiLegTable(t: TestContext) {
+function multiLegKit() {
   const adventure = kit();
   adventure.kit.topologies[0]!.routes.push({ id: "pilgrimage", from: "square", to: "nave", method: "travel", requires: [] });
-  return table(t, adventure);
+  return adventure;
 }
 
 test("alerts use intermediate stops in a committed navigation path", (t) => {
-  const { store, state, travel, move } = multiLegTable(t);
+  const { store, state, travel, move } = table(t, multiLegKit());
   const since = move("dragon", "road").seq;
   const trip = travel("square", "pilgrimage", { fromLocationId: "town", connectionIds: ["town_road", "road_temple"] });
 
@@ -240,7 +240,7 @@ test("alerts use intermediate stops in a committed navigation path", (t) => {
 });
 
 test("alerts detect an opposite-way crossing on a later navigation leg", (t) => {
-  const { store, state, travel, move } = multiLegTable(t);
+  const { store, state, travel, move } = table(t, multiLegKit());
   const since = move("dragon", "temple").seq;
   const patrol = move("dragon", "road", { fromLocationId: "temple", connectionIds: ["road_temple"] });
   travel("square", "pilgrimage", { fromLocationId: "town", connectionIds: ["town_road", "road_temple"] });
@@ -248,6 +248,27 @@ test("alerts detect an opposite-way crossing on a later navigation leg", (t) => 
   assert.equal(partyLocationId(state(), sessionId), "temple");
   assert.deepEqual(cartographerAlerts(state(), store.read(), sessionId, since), [
     { kind: "crossed_paths", entityId: "dragon", name: "Venomfang", locationId: "road", seq: patrol.seq },
+  ]);
+});
+
+test("an arrival roll sending a patrol back along the final leg is a destination encounter, not a crossing", (t) => {
+  const adventure = multiLegKit();
+  adventure.kit.topologies[0]!.tables = [{
+    id: "patrol_departure", name: "Patrol departure", die: 2, scope: { kind: "location", locationId: "temple" },
+    triggers: [{ on: "enter_location" }], entries: [{ kind: "move_entity", range: [1, 2], entityId: "dragon", toLocationId: "road" }],
+  }];
+  const { store, state, travel, move } = table(t, adventure);
+  const since = move("dragon", "temple").seq;
+  const trip = travel("square", "pilgrimage", { fromLocationId: "town", connectionIds: ["town_road", "road_temple"] });
+  const events = store.read();
+  const roll = events.find((event) => event.type === "kit_table_rolled");
+  assert.deepEqual(roll?.payload.cause, { kind: "trigger", on: "enter_location", eventSeq: trip.seq });
+  const departure = events.at(-1);
+  assert.equal(departure?.type, "entity_moved");
+  assert.ok(departure.seq > trip.seq, "the patrol left after the party arrived");
+  assert.equal(state().sceneWorld?.atlas.entities.get("dragon")?.locationId, "road");
+  assert.deepEqual(cartographerAlerts(state(), events, sessionId, since), [
+    { kind: "entity_on_route", entityId: "dragon", name: "Venomfang", locationId: "temple", seq: trip.seq },
   ]);
 });
 
