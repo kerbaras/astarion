@@ -18,13 +18,13 @@ test("each NPC keeps a distinct voice when the committed speech is restored or e
   assert.equal(after("private"), undefined);
 });
 
-test("synthesis uses Spanish, coalesces requests and falls back on provider failure and budget limits", async () => {
+test("plain synthesis uses v2, coalesces requests and falls back on provider failure and budget limits", async () => {
   let calls = 0;
   const audio = createNarrationAudio("test-key", async (url, options) => {
     calls++;
     assert.match(String(url), /\/voice\/stream\?/u);
     const body = JSON.parse(String(options?.body));
-    assert.deepEqual(body, { text: calls === 1 ? "Pasá." : "Che", model_id: "eleven_multilingual_v2", language_code: "es" });
+    assert.deepEqual(body, { text: calls === 1 ? "Pasá." : "Che", model_id: "eleven_multilingual_v2" });
     return calls === 1 ? new Response("sample") : new Response(null, { status: 503 });
   }, 8);
   const first = audio("game:1:0", "voice", "Pasá.");
@@ -37,4 +37,19 @@ test("synthesis uses Spanish, coalesces requests and falls back on provider fail
 
   const offline = createNarrationAudio("test-key", async () => { throw new Error("provider timeout"); });
   assert.equal(await offline("game:1:0", "voice", "Pasá."), null);
+});
+
+test("expressive synthesis sends only allowlisted tags and keeps uncued clips in Spanish v3", async () => {
+  const requests: unknown[] = [];
+  const audio = createNarrationAudio("test-key", async (_url, options) => {
+    requests.push(JSON.parse(String(options?.body)));
+    return new Response("sample");
+  }, 42);
+  assert.ok(await audio("game:1:0", "voice", "Pasá.", { expressive: true }));
+  assert.ok(await audio("game:1:1", "voice", "[otra marca] No hagas ruido.", { delivery: "whispers" }));
+  assert.equal(await audio("game:1:2", "voice", "Sí.", { delivery: "sighs" }), null);
+  assert.deepEqual(requests, [
+    { text: "Pasá.", model_id: "eleven_v3", language_code: "es" },
+    { text: "[whispers] otra marca No hagas ruido.", model_id: "eleven_v3", language_code: "es" },
+  ]);
 });

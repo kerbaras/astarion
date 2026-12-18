@@ -9,7 +9,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { Room, RoomEvent } from "@livekit/rtc-node";
 import type { RemoteParticipant } from "@livekit/rtc-node";
 import { AccessToken } from "livekit-server-sdk";
-import { INTENT_TOPIC, TABLE_TOPIC } from "../src/protocol/table.ts";
+import { asHistory, INTENT_TOPIC, TABLE_TOPIC } from "../src/protocol/table.ts";
 import type { PlayerIntent, Sheet, TableEvent } from "../src/protocol/table.ts";
 import { PracticeDm } from "../src/sources/practice-dm.ts";
 import type { Recording } from "../src/sources/recording.ts";
@@ -53,7 +53,7 @@ function publish(event: TableEvent, to?: string[]) {
 }
 
 function catchUp(participant: RemoteParticipant) {
-  return Promise.all(sent.map((event) => publish(event, [participant.identity])));
+  return Promise.all(sent.map((event) => publish(asHistory(event), [participant.identity])));
 }
 
 const dm = new PracticeDm({ emit: (event) => publish(event), sheet: (id) => sheets.get(id), turn: () => turn, wait });
@@ -82,6 +82,6 @@ let previous = recording.events[0]?.at ?? 0;
 for (const [index, { at, event }] of recording.events.entries()) {
   if (index >= recording.liveFrom) await wait(Math.min(6000, Math.max(0, at - previous) / speed));
   previous = at;
-  await publish(event);
+  await publish(index < recording.liveFrom ? asHistory(event) : event);
 }
 console.log("Grabación terminada; el DM sigue atendiendo tiradas y acciones.");

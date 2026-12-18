@@ -3,7 +3,7 @@ import { locationGraph } from "@astarion/package-schema";
 import type {
   CampaignPackageV2, KitConnection, KitEntity, KitLocation, SceneCondition, SceneTrigger,
 } from "@astarion/package-schema";
-import type { CanonEvent, EntityMoveCause, EventContext, LocationSceneCause } from "./events.js";
+import type { CanonEvent, EntityMoveCause, EventContext, LocationSceneCause, Navigation } from "./events.js";
 import type { Projection } from "./projections.js";
 import { characterSheetSchema } from "./rulesets/d20/schemas.js";
 import type { SceneWorld } from "./scenes.js";
@@ -176,6 +176,28 @@ export function locationExits(state: Projection, locationId: string): LocationEx
   });
 }
 
+export function navigationExitOpen(state: Projection, sessionId: string, { connection, open }: LocationExit): boolean {
+  if (!open) return false;
+  const requirements = connection.requires ?? [];
+  if ((connection.hidden || connection.kind === "hidden_passage") && !requirements.length) return false;
+  return requirements.every((condition) => condition.type !== "clue_discovered"
+    || state.sceneWorld?.clues.get(condition.clueId)?.discoveries.some((entry) => entry.sessionId === sessionId));
+}
+
+export function navigationPathOpen(state: Projection, sessionId: string, from: string | undefined, to: string | undefined,
+  { fromLocationId, connectionIds }: Navigation): boolean {
+  if (from !== fromLocationId || !to || from === to) return false;
+  let at = from;
+  const visited = new Set([at]);
+  for (const id of connectionIds) {
+    const exit = locationExits(state, at).find(({ connection }) => connection.id === id);
+    if (!exit || visited.has(exit.toLocationId) || !navigationExitOpen(state, sessionId, exit)) return false;
+    at = exit.toLocationId;
+    visited.add(at);
+  }
+  return at === to;
+}
+
 export function applyLocationSceneChange(state: Projection, event: LocationSceneChanged) {
   const world = state.sceneWorld;
   if (!world) throw new Error("Location scenes require an adventure kit");
@@ -233,6 +255,10 @@ export function applyEntityMove(state: Projection, event: EntityMoved) {
   if (entity.locationId !== fromLocationId) throw new Error(`Entity ${entityId} is at ${entity.locationId}, not ${fromLocationId}`);
   if (!atlas.locations.has(toLocationId)) throw new Error(`Unknown location: ${toLocationId}`);
   if (toLocationId === fromLocationId) throw new Error(`Entity ${entityId} is already at ${toLocationId}`);
+  if (cause.kind === "proposal" && cause.navigation
+    && !navigationPathOpen(state, event.sessionId, fromLocationId, toLocationId, cause.navigation)) {
+    throw new Error("Navigation path is not open");
+  }
   entity.locationId = toLocationId;
   entity.movedBy = { seq: event.seq, cause };
   state.seq = event.seq;

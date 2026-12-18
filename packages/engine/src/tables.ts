@@ -4,6 +4,7 @@ import type { CampaignPackageV2, KitTable, TableEffect, TableTriggerKind } from 
 import type { CanonEvent, EventContext } from "./events.js";
 import type { Projection } from "./projections.js";
 import { draw } from "./rng.js";
+import type { Ruleset } from "./ruleset.js";
 import { JOB_SKILLS } from "./rulesets/d20/constants.js";
 
 type Topology = CampaignPackageV2["kit"]["topologies"][number];
@@ -362,13 +363,13 @@ function castSpell(outcome: unknown): { casterId: string; level: number } | unde
 }
 
 /** Owes the trigger rolls an event earns: the party arriving at a location, or a hero casting a spell. */
-export function oweTriggeredRolls(state: Projection, event: CanonEvent, locationBefore: string | undefined) {
+export function oweTriggeredRolls(state: Projection, event: CanonEvent, locationBefore: string | undefined, ruleset?: Ruleset) {
   const tables = state.sceneWorld?.tables;
   if (!tables?.tables.size || !state.sessions.has(event.sessionId)) return;
   const { locationId } = partyPlace(state, event.sessionId);
   if (locationId && locationId !== locationBefore) owe(state, event.sessionId, "enter_location", event.seq, () => true);
   if (event.type !== "rule_resolved") return;
-  const cast = castSpell(event.payload.outcome);
+  const cast = ruleset?.system ? ruleset.system.spellCast?.(event) : castSpell(event.payload.outcome);
   if (!cast) return;
   owe(state, event.sessionId, "spell_cast", event.seq, ({ triggers }) =>
     triggers!.some((trigger) => trigger.on === "spell_cast" && cast.level >= trigger.minLevel), cast.casterId);

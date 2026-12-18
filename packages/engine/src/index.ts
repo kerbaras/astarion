@@ -18,6 +18,7 @@ import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
 import { resolveNpcDialogue } from "./scenes.js";
 import { bindStakesCheck, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
+import { rulesetFor } from "./system-registry.js";
 import { nextTurn } from "./turns.js";
 import { owedTableEvent, proposeTableRoll, requestedTable } from "./tables.js";
 import { generateWorld } from "./world-generation.js";
@@ -25,7 +26,7 @@ import { generateWorld } from "./world-generation.js";
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
-  CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
+  CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
@@ -39,7 +40,8 @@ export { projectDirector } from "./director.js";
 export { isActionRecord, openAction } from "./projections.js";
 export type { ActionRecord, Projection } from "./projections.js";
 export type { RollRecord } from "./rolls.js";
-export type { JsonValue, Ruleset } from "./ruleset.js";
+export type { JsonValue, Ruleset, SystemContext } from "./ruleset.js";
+export { rulesetFor, systemRegistry } from "./system-registry.js";
 export { joinCombat, leaveCombat, nextTurn, startCombat } from "./turns.js";
 export type { Combat, TurnEntry } from "./turns.js";
 export { openRoll } from "./rolls.js";
@@ -47,8 +49,9 @@ export { CURRENT_RUNTIME_VERSION, LEGACY_RUNTIME_VERSION, SCENE_RUNTIME_VERSION,
 export { reducerRegistry, replay } from "./replay.js";
 export {
   applyEntityMove, applyLocationSceneChange, arrivalSceneId, conditionHolds, createAtlas, dueSceneTriggers, locationExits, sceneLocation,
-  sessionsAtLocation,
+  navigationExitOpen, navigationPathOpen, sessionsAtLocation,
 } from "./locations.js";
+export { navigationSchema } from "./events.js";
 export type { Atlas, EntityState, LocationExit, LocationState } from "./locations.js";
 export {
   MINUTES_PER_DAY, activeEffects, heardEntries, partyPlace, tableInScope, tablesInScope,
@@ -79,6 +82,7 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
       throw new Error(`Cannot generate adventure kit for seed ${seed}: ${detail}`, { cause: error });
     }
   })();
+  const registered = rulesetFor(campaign.ruleset);
   const pin = { packageHash: hashCampaignPackage(campaign), campaignPackage: campaign };
   const envelope = { ...context, seq: 1, rng: [], type: "run_started" as const };
   const setup = {
@@ -91,7 +95,7 @@ export function startRun(campaignInput: unknown, seed: number, context: EventCon
     return [eventSchemaV3.parse({
       ...envelope, payload: {
         ...setup, runtimeVersion: CURRENT_RUNTIME_VERSION, ...(topologyId !== undefined && { topologyId }),
-        checkOptions: { ...DEFAULT_CHECK_OPTIONS, ...selection?.checks },
+        checkOptions: { ...(registered?.system?.defaultChecks ?? DEFAULT_CHECK_OPTIONS), ...selection?.checks },
         locations: [], slots: [], travel: [], tables: [], npcs: [], factions: [], consequences: [],
       },
     }), worldGeneratedSchema.parse({ ...context, seq: 2, type: "world_generated", ...generated })];
@@ -130,7 +134,7 @@ export function propose(
 export function commit(
   log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset,
 ): CanonEvent[] {
-  const { state, reducer, event } = proposeOnto(log, input, context, ruleset);
+  const { state, reducer, event, selected } = proposeOnto(log, input, context, ruleset);
   const events = [event];
   const engine = { sessionId: context.sessionId, actor: ENGINE_ACTOR };
   const followUp = () => {
@@ -142,7 +146,7 @@ export function commit(
   for (let next = followUp(); next; next = followUp()) {
     const followed = reducer.parse(next);
     if (followed.type === "run_started") throw new Error("An engine follow-up cannot start a run");
-    reducer.apply(state, followed, ruleset);
+    reducer.apply(state, followed, selected);
     events.push(followed);
   }
   return events;
@@ -153,17 +157,19 @@ export const ENGINE_ACTOR = "engine";
 
 function proposeOnto(log: readonly unknown[], input: Command, context: EventContext, ruleset?: Ruleset) {
   const state = replay(log, ruleset);
+  const selected = rulesetFor(state.run.ruleset, ruleset);
   const version = state.run.runtimeVersion ?? LEGACY_RUNTIME_VERSION;
   if (version !== LEGACY_RUNTIME_VERSION && version !== SCENE_RUNTIME_VERSION && version !== CURRENT_RUNTIME_VERSION) {
     throw new Error("This engine runtime is available for replay only");
   }
   const reducer = reducerFor(log[0]);
   const command = commandSchema.parse(input);
-  validateActionCommand(state, command, context.sessionId);
+  validateActionCommand(state, command, context.sessionId, selected?.system !== undefined);
   const { type, ...payload } = command;
   const envelope = { ...context, seq: state.seq + 1, rng: [] };
   const resolve = (rule: RuleRequest) => {
-    const verifier = rule.action === STAKES_CHECK ? stakesRuleset(state, rule, envelope) : ruleset;
+    if (selected?.system && rule.action === STAKES_CHECK) throw new Error("This ruleset does not use d20 authored checks");
+    const verifier = rule.action === STAKES_CHECK ? stakesRuleset(state, rule, envelope) : selected;
     const resolution = resolveRule(state, verifier, rule, context.sessionId);
     if (resolution.kind === "roll_needed") {
       return {
@@ -188,7 +194,9 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       };
       case "move_entity": return {
         ...envelope, type: "entity_moved",
-        payload: entityMove(state, command.entityId, command.locationId, { kind: "proposal", reason: command.reason }),
+        payload: entityMove(state, command.entityId, command.locationId, {
+          kind: "proposal", reason: command.reason, ...(command.navigation && { navigation: command.navigation }),
+        }),
       };
       case "roll_kit_table": {
         const { tableId, occasion, actorId, reason } = command;
@@ -243,7 +251,10 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
         return { ...envelope, type: "boss_tactic_used", payload: tactic };
       }
       case "declare_check_help": return { ...envelope, type: "check_help_declared", payload };
-      case "resolve_stakes_check": return resolve(bindStakesCheck(state, command, context));
+      case "resolve_stakes_check": {
+        if (selected?.system) throw new Error("This ruleset does not use d20 authored checks");
+        return resolve(bindStakesCheck(state, command, context));
+      }
       case "start_combat": return { ...envelope, type: "combat_started", payload };
       case "next_turn": {
         const combat = state.sessions.get(context.sessionId)?.combat;
@@ -259,11 +270,11 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
         if (request.action === STAKES_CHECK && !request.rolls?.length) {
           throw new Error("Start an authored check with resolve_stakes_check");
         }
-        if (version >= SCENE_RUNTIME_VERSION && request.action === "check" && !request.rolls?.length) {
+        if (!selected?.system && version >= SCENE_RUNTIME_VERSION && request.action === "check" && !request.rolls?.length) {
           throw new Error("Adventure kits require an authored check");
         }
         const revision = request.rolls?.length ? state.rolls.get(request.rolls[0])?.pending.revision
-          : ruleset?.revisionFor?.(request.action);
+          : selected?.revisionFor?.(request.action);
         const rule = { ...request, ...(revision !== undefined && { revision }) };
         return resolve(rule);
       }
@@ -297,6 +308,6 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
   })();
   const event = reducer.parse(candidate);
   if (event.type === "run_started") throw new Error("A command cannot start a run");
-  reducer.apply(state, event, ruleset);
-  return { state, reducer, event };
+  reducer.apply(state, event, selected);
+  return { state, reducer, event, selected };
 }
