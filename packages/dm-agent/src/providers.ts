@@ -196,7 +196,7 @@ export function openaiCompatible(
   baseUrl: string, model: string, reasoningEffort?: ReasoningEffort, intercept?: RequestInterceptor, timeoutMs?: number,
 ): DmModel {
   return chatCompletions("Local", `${baseUrl.replace(/\/+$/u, "")}/chat/completions`, "local", model, reasoningEffort,
-    undefined, intercept, undefined, timeoutMs);
+    undefined, intercept, undefined, timeoutMs, "max_tokens");
 }
 
 function chatCompletions(
@@ -209,9 +209,11 @@ function chatCompletions(
   intercept?: RequestInterceptor,
   serviceTier?: ServiceTier,
   timeoutMs?: number,
+  // Ollama and llama.cpp ignore `max_completion_tokens`.
+  outputLimit: "max_completion_tokens" | "max_tokens" = "max_completion_tokens",
 ): DmModel {
   const parameters = {
-    max_completion_tokens: reasoningEffort ? 4096 : 800,
+    [outputLimit]: reasoningEffort ? 4096 : 800,
     ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
     ...(serviceTier && { service_tier: serviceTier }),
   };

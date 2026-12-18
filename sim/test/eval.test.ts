@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { openai } from "@astarion/dm-agent/providers";
+import { openai, openaiCompatible } from "@astarion/dm-agent/providers";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { EvalBudget, EvalStop } from "@astarion/dm-agent/request-budget";
 import { fixtureModels } from "../src/eval-fixture.js";
@@ -50,6 +50,18 @@ test("failed usage and aborted requests retain a reservation and expose the fail
     signal?.throwIfAborted();
   }), { kind: "stall" });
   assert.ok(stalled.report().unconfirmedUsd > 0);
+});
+
+test("a self-hosted model gets its output limit in the field Ollama reads", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+    choices: [{ message: { content: "Se oye un crujido." } }], usage: { prompt_tokens: 100, completion_tokens: 10 },
+  }));
+  await openaiCompatible("http://127.0.0.1:11434/v1/", "gpt-oss:20b", "medium").generate("system", [], []);
+  const [url, init] = fetch.mock.calls[0]!.arguments as [string, RequestInit];
+  assert.equal(url, "http://127.0.0.1:11434/v1/chat/completions");
+  const body = JSON.parse(String(init.body));
+  assert.equal(body.max_tokens, 4096);
+  assert.equal(body.max_completion_tokens, undefined);
 });
 
 test("a self-hosted model costs nothing but records usage and still stops at the table deadline", async () => {
