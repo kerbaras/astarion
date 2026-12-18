@@ -32,6 +32,7 @@ const itemCount = (state: TableState) =>
 export function Reader({ currentScene }: { currentScene?: string }) {
   const { state } = useTable();
   const ref = useRef<HTMLDivElement>(null);
+  const floatRef = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const count = itemCount(state);
   const [seenAt, setSeenAt] = useState<number | null>(null);
@@ -52,14 +53,15 @@ export function Reader({ currentScene }: { currentScene?: string }) {
 
   useLayoutEffect(() => jump(false), []);
 
-  // While following, stay pinned when the feed or its window changes size (text size, art loading, rotation).
+  // While following, stay pinned when the feed, its window or the floating clearance changes size.
   useEffect(() => {
     const el = ref.current;
     const content = el?.firstElementChild;
-    if (!following || !el || !content) return;
+    if (!following || !el || !content || !floatRef.current) return;
     const observer = new ResizeObserver(() => jump(false));
     observer.observe(el);
     observer.observe(content);
+    observer.observe(floatRef.current);
     return () => observer.disconnect();
   }, [following]);
 
@@ -97,7 +99,7 @@ export function Reader({ currentScene }: { currentScene?: string }) {
           {state.other ? <LiveLine seatId={state.other} /> : null}
         </div>
       </div>
-      <div className="reader-float">
+      <div ref={floatRef} className="reader-float">
         {toast}
         {fresh > 0 ? (
           <button type="button" className="a-catchup" onClick={() => jump(true)}>

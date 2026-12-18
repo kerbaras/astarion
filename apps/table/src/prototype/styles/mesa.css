@@ -255,6 +255,11 @@
     min-height: min(8em, 50dvh);
   }
 
+  /* Clearance for the catch-up button and toast only while one is showing. */
+  .reader-frame:has(.reader-float:empty) .reader {
+    padding-bottom: var(--space-4);
+  }
+
   .dock {
     position: sticky;
     top: 0;
