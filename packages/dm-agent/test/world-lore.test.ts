@@ -123,6 +123,22 @@ test("NPC directions to an unvisited location remain public transcript text", (t
   assert.equal(knowledge.isPublicTranscriptText("Follow the eastern road to Hollow Temple."), true);
 });
 
+test("a wait expires a timed effect applied in the same plan", (t) => {
+  const { store, context } = table(t);
+  const plan = turnPlanSchema.parse({
+    runId: context.sessionId, turn: 1, sequence: store.project().seq, inputs: [], intents: [],
+    tableActions: {
+      applyEffects: [{ target: { kind: "party" }, name: "Ward", text: "A warm light surrounds the party.", durationMinutes: 3 }],
+      passTime: { minutes: 3, reason: "The party waits" },
+    },
+  });
+  const execution = executeTurnPlan(plan, store, context);
+  const committed = store.read().filter(({ seq }) => execution.committedSeqs.includes(seq));
+  assert.deepEqual(committed.map(({ type }) => type), ["effect_applied", "time_passed", "effect_ended"]);
+  assert.deepEqual(committed[2].payload, { effectId: `effect-${committed[0].seq}`, cause: { kind: "expired" } });
+  assert.deepEqual(buildPlanContext(store.project(), store.read(), context.sessionId, []).tables?.effects, []);
+});
+
 test("a Brain-proposed off-screen scene change commits through the engine; an on-screen one is refused", (t) => {
   const { store, context } = table(t);
   const plan = turnPlanSchema.parse({

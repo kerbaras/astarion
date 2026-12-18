@@ -697,6 +697,9 @@ export function executeTurnPlan(
     }
   };
   const { rolls = [], reveals = [], inventions = [], applyEffects = [], endEffects = [], passTime } = plan.tableActions ?? {};
+  for (const [index, effect] of applyEffects.entries()) {
+    tableAction("applyEffects", { type: "apply_effect", ...effect }, `apply-effect:${index}`);
+  }
   if (passTime) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
   for (const [index, { tableId, rumors, actorId, reveal, reason }] of rolls.entries()) {
     const rolled = tableAction("rolls", { type: "roll_kit_table", reason, ...(tableId && { tableId }),
@@ -708,9 +711,6 @@ export function executeTurnPlan(
   }
   for (const [index, { rollSeq, effect }] of inventions.entries()) {
     tableAction("inventions", { type: "apply_invented_effect", rollSeq, effect }, `invention:${index}`);
-  }
-  for (const [index, effect] of applyEffects.entries()) {
-    tableAction("applyEffects", { type: "apply_effect", ...effect }, `apply-effect:${index}`);
   }
   for (const [index, { effectId, reason }] of endEffects.entries()) {
     tableAction("endEffects", { type: "end_effect", effectId, reason }, `end-effect:${index}`);
