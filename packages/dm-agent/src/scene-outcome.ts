@@ -808,7 +808,7 @@ function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => strin
     const who = nameOf(targetId);
     const applied = before === null || after === null ? amount : Math.abs(after - before);
     if (stat === "hp" && op === "sub" && applied !== null) {
-      return [`${applied} de daño a ${who}${after === 0 && targetId !== outcome.target.sheet.id ? ", que cae" : ""}`];
+      return [`${applied} de daño a ${who}${after === 0 && (targetId !== outcome.target.sheet.id || targetId === outcome.actor.sheet.id) ? ", que cae" : ""}`];
     }
     if (RESOURCE[stat] && op === "add" && applied !== null) return [`${who} recupera ${applied} ${RESOURCE[stat]}`];
     if (stat === "condition" && op === "set") return [`${who} queda ${String(value)}`];
@@ -819,7 +819,7 @@ function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => strin
     : outcome.check ? (outcome.improvised ? outcome.check.success ? " y lo consigue" : failureCost ? `, pero falla: ${failureCost}` : ", pero no lo consigue"
       : `: ${outcome.check.success ? "éxito" : "fallo"} (${outcome.check.total} contra CD ${outcome.check.dc})`)
       : outcome.improvised ? " y lo consigue" : "";
-  return `${used}${roll}${changes.length ? `${failureCost ? ";" : ":"} ${changes.join(", ")}` : ""}${outcome.targetDowned ? `; ${target} cae` : ""}`;
+  return `${used}${roll}${changes.length ? `${failureCost ? ";" : ":"} ${changes.join(", ")}` : ""}${outcome.targetDowned && outcome.target.sheet.id !== outcome.actor.sheet.id ? `; ${target} cae` : ""}`;
 }
 
 export function isPartyDefeated(state: Projection) {
