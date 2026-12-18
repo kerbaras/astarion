@@ -1,8 +1,9 @@
-import { createDefaultContextSystem, createGmStorytellerContextSystem, withCartographer, withRulekeeper } from "@astarion/dm-agent/context";
+import { createDefaultContextSystem, createGameMasterContextSystem, createGmStorytellerContextSystem, withCartographer, withRulekeeper } from "@astarion/dm-agent/context";
 import type { DmContextSystemFactory } from "@astarion/dm-agent/context";
 
 const arms = new Map<string, DmContextSystemFactory>([
   ["main", createDefaultContextSystem],
+  ["game-master", createGameMasterContextSystem],
   ["gm-storyteller", createGmStorytellerContextSystem],
   ["gm-rulekeeper", withRulekeeper(createDefaultContextSystem)],
   ["gm-storyteller-rulekeeper", withRulekeeper(createGmStorytellerContextSystem)],

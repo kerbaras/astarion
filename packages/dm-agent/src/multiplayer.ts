@@ -1792,6 +1792,7 @@ export class MultiplayerGame {
         plan = { ...emptyPlan, dispositions: holdUnresolvedInputs(inputs), messageReplies: inputs.map((input, i) =>
           messageReply(this.#turn, i, input, input.text, "held")) };
       }
+      this.#contextSystem.onPlan?.(plan);
     }
     if (journal.inboxInputs?.length) {
       const { consumedInputIds, decision } = plan;

@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { CanonEvent } from "@astarion/engine";
+import { replay } from "@astarion/engine";
+import { d20Ruleset } from "@astarion/engine/rulesets/d20";
+import { SqliteCanonLog } from "@astarion/engine/sqlite";
+import { tableKnowledge } from "@astarion/dm-agent/context";
 import { summarizeMetrics } from "../src/eval-judge.js";
 import { longEvidence, longValues } from "../src/eval-long-judge.js";
 import { longCampaign, longScene, longSetupArchived, owedCheckpoints, recallCheckpoints } from "../src/eval-long-scene.js";
@@ -150,4 +154,23 @@ test("long-horizon metrics use narrated held and paid journal rows and require v
   assert.throws(() => longValues(judgment, evidence), /turn citation/u);
   assert.deepEqual(summarizeMetrics([[{ turnsToAnswer: null }], [{ turnsToAnswer: 38 }]]).turnsToAnswer,
     { mean: 38, playSd: null, judgeSd: null });
+});
+
+test("opening the dispatch envelope tells the table what its finding says, so owed asks about it can be paid", () => {
+  const store = new SqliteCanonLog(":memory:", d20Ruleset);
+  try {
+    const sessionId = "long";
+    const ctx = { sessionId, actor: "setup" };
+    store.initialize(longCampaign, 7, ctx, { topologyId: longScene.topologyId });
+    store.record({ type: "enter_scene", sceneId: "registro", cause: { sourceId: "setup" } }, ctx);
+    const facts = ["La destinataria es Mara del Molino.", "La entrega es a la segunda campanada de la tarde."];
+    const before = tableKnowledge(replay(store.read(), d20Ruleset), sessionId);
+    assert.ok(facts.every((fact) => !before.isPublicTranscriptText(fact)), "sealed, the dispatch is GM-only");
+    store.record({ type: "transition_feature", sceneId: "registro", featureId: "sobre", transitionId: "abrir",
+      cause: { sourceId: "setup" } }, ctx);
+    const after = tableKnowledge(replay(store.read(), d20Ruleset), sessionId);
+    assert.ok(facts.every((fact) => after.isPublicTranscriptText(fact)));
+  } finally {
+    store.close();
+  }
 });
