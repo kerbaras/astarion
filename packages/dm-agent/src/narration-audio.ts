@@ -2,36 +2,121 @@ export const deliveryCues = ["whispers", "laughs", "sighs", "sarcastic", "curiou
 type DeliveryCue = typeof deliveryCues[number];
 export type SpokenSegment = { text: string; npcId?: string; delivery?: DeliveryCue };
 
-const narrator = "txi9LWuE8tUdrmjnPriY";
-const cast = [
+export const DEFAULT_NARRATOR_VOICE_ID = "txi9LWuE8tUdrmjnPriY";
+export const DEFAULT_NPC_CAST: readonly string[] = [
   "LpFgGZKnqzZNQYkCyARb", "5QBvsPE0xvNJervBOXBu", "sRJO39TFBL0JSuZYwaTn",
-  "5cAEl5pmt1KzVALYwoXh", "gejACoqUA2q5h7WcVcrt", "eTpsK4oNOlqbgrysCAFj",
-  "cZyzRbtZfuASNxoPNGit", "1109HrZokF5kFYLOwVM4", "68F6npFoVK43PWXz9Enh",
-  "ZxwBjAVRQs7nFLdaWAy9", "IF7mT3AwLR3Ujpny8Lb3", "qMrN8JqDfmCF34vcwzJ7",
-  "z1hfwY8uinQWlOXV5xg3", "yMhqpZJFh8fgHlD9IYOy", "AYsCmpDhPcHnzDaY1aUt",
-  "laldjpULk2bQUHATxZoS", "MGGTGrV62sRHdmd7Jywh", "r6LPHDJdODV14IiyK4z4",
-  "g7zVL4nBvxHZG9QXy1mM", "S0ZwT9UrXW0aXD1IpCkF",
+  "2KrcT8wE5IyKnWz2nknz", "Hw05DSJqSd5iZ9AswbcE", "yA5jrK1S9cpCAojBYyMu",
+  "AvFwmpNEfWWu5mtNDqhH", "h60rOzgfLmYsntfqgGu2", "5cAEl5pmt1KzVALYwoXh",
+  "gejACoqUA2q5h7WcVcrt", "eTpsK4oNOlqbgrysCAFj", "cZyzRbtZfuASNxoPNGit",
+  "1109HrZokF5kFYLOwVM4", "68F6npFoVK43PWXz9Enh", "ZxwBjAVRQs7nFLdaWAy9",
+  "IF7mT3AwLR3Ujpny8Lb3", "qMrN8JqDfmCF34vcwzJ7", "z1hfwY8uinQWlOXV5xg3",
+  "yMhqpZJFh8fgHlD9IYOy", "AYsCmpDhPcHnzDaY1aUt", "laldjpULk2bQUHATxZoS",
+  "MGGTGrV62sRHdmd7Jywh", "r6LPHDJdODV14IiyK4z4", "g7zVL4nBvxHZG9QXy1mM",
+  "S0ZwT9UrXW0aXD1IpCkF",
 ];
 
-export function castNarration(entries: readonly { speech?: readonly SpokenSegment[]; recipients?: readonly string[] }[]) {
+export type VoiceCastingOptions = {
+  narratorVoiceId?: string;
+  npcVoices?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;
+  cast?: readonly string[];
+};
+
+const VOICE_ID_PATTERN = /^[A-Za-z0-9_-]{2,64}$/u;
+
+export function normalizeVoiceId(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed.toLowerCase() === "placeholder" || !VOICE_ID_PATTERN.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export function castNarration(
+  entries: readonly { speech?: readonly SpokenSegment[]; recipients?: readonly string[] }[],
+  options?: VoiceCastingOptions,
+) {
+  const narrator = normalizeVoiceId(options?.narratorVoiceId) ?? DEFAULT_NARRATOR_VOICE_ID;
+  const explicit = new Map<string, string>();
+  const rawNpcVoices = options?.npcVoices;
+  if (rawNpcVoices) {
+    const pairs = rawNpcVoices instanceof Map ? [...rawNpcVoices.entries()] : Object.entries(rawNpcVoices);
+    for (const [npcId, voiceId] of pairs) {
+      const usable = normalizeVoiceId(voiceId);
+      if (usable && usable !== narrator) explicit.set(npcId, usable);
+    }
+  }
+  const reserved = new Set<string>([narrator, ...explicit.values()]);
+  const baseCast = options?.cast ?? DEFAULT_NPC_CAST;
+  const preferred = baseCast.filter((id) => !reserved.has(id));
+  const pool = preferred.length ? preferred : baseCast.filter((id) => id !== narrator);
   const voices = new Map<string, string | undefined>();
+  let autoIndex = 0;
   for (const { speech, recipients } of entries) {
     if (recipients) continue;
     for (const { npcId } of speech ?? []) {
-      if (npcId && !voices.has(npcId)) voices.set(npcId, cast[voices.size]);
+      if (!npcId || voices.has(npcId)) continue;
+      const assigned = explicit.get(npcId) ?? (pool.length ? pool[autoIndex++ % pool.length] : undefined);
+      voices.set(npcId, assigned);
     }
   }
   return (npcId?: string) => npcId ? voices.get(npcId) : narrator;
 }
 
-export function createNarrationAudio(apiKey: string, fetcher: typeof fetch = fetch, maxCharacters = 25_000) {
+function splitLongText(text: string, maxChars: number): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxChars) return [trimmed];
+  const sentences = trimmed.split(/(?<=[.!?…])\s+/u).filter(Boolean);
+  const parts: string[] = [];
+  let current = "";
+  const push = (piece: string) => {
+    if (!current) { current = piece; return; }
+    if (current.length + 1 + piece.length <= maxChars) { current += ` ${piece}`; return; }
+    parts.push(current);
+    current = piece;
+  };
+  for (const sentence of sentences) {
+    if (sentence.length <= maxChars) { push(sentence); continue; }
+    if (current) { parts.push(current); current = ""; }
+    for (const word of sentence.split(/\s+/u)) {
+      if (word.length <= maxChars) { push(word); continue; }
+      if (current) { parts.push(current); current = ""; }
+      for (let i = 0; i < word.length; i += maxChars) parts.push(word.slice(i, i + maxChars));
+    }
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
+export function splitSpokenSegments(segments: readonly SpokenSegment[], maxChars = 1_500): SpokenSegment[] {
+  const result: SpokenSegment[] = [];
+  for (const { text, npcId, delivery } of segments) {
+    for (const chunk of splitLongText(text, maxChars)) {
+      result.push({ text: chunk, ...(npcId && { npcId }), ...(delivery && { delivery }) });
+    }
+  }
+  return result;
+}
+
+export function createNarrationAudio(
+  apiKey: string,
+  fetcher: typeof fetch = fetch,
+  maxCharacters = 100_000,
+  maxRetainedBytes = 32_000_000,
+) {
   const clips = new Map<string, Promise<Buffer | null>>();
+  const retainedSizes = new Map<string, number>();
   let remaining = maxCharacters;
   let retained = 0;
   let inFlight = 0;
   return (id: string, voice: string, text: string, { delivery, expressive }: { delivery?: DeliveryCue; expressive?: boolean } = {}) => {
     const cached = clips.get(id);
-    if (cached) return cached;
+    if (cached) {
+      const size = retainedSizes.get(id);
+      if (size !== undefined) {
+        retainedSizes.delete(id);
+        retainedSizes.set(id, size);
+      }
+      return cached;
+    }
     const cue = delivery && deliveryCues.includes(delivery) ? delivery : undefined;
     const v3 = expressive || cue !== undefined;
     const prose = v3 ? text.replace(/[\[\]]/gu, "") : text;
@@ -60,7 +145,15 @@ export function createNarrationAudio(apiKey: string, fetcher: typeof fetch = fet
         if (length > 1_000_000) return null;
         chunks.push(Buffer.from(chunk));
       }
-      if (!length || retained + length > 32_000_000) return null;
+      if (!length || length > maxRetainedBytes) return null;
+      while (retained + length > maxRetainedBytes && retainedSizes.size > 0) {
+        const oldest = retainedSizes.keys().next().value;
+        if (oldest === undefined) break;
+        retained -= retainedSizes.get(oldest) ?? 0;
+        retainedSizes.delete(oldest);
+        clips.delete(oldest);
+      }
+      retainedSizes.set(id, length);
       retained += length;
       return Buffer.concat(chunks);
     })().catch(() => null).finally(() => { inFlight--; });

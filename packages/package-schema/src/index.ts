@@ -9,8 +9,10 @@ export {
   dnd5eAbilitySchema, dnd5eCatalogSchema, dnd5eClassSchema, dnd5eDamageTypeSchema, dnd5eDiceSchema, dnd5eMonsterSchema, dnd5eSpellSchema,
 } from "./dnd5e-catalog.js";
 export type { Dnd5eClass, Dnd5eMonster, Dnd5eSpell } from "./dnd5e-catalog.js";
-export { campaignPackageV2Schema, kitTopologySchema } from "./kit.js";
-export type { CampaignPackageV2, StakesCheckDefinition } from "./kit.js";
+export { kitAssetSchema } from "./assets.js";
+export type { KitAsset } from "./assets.js";
+export { campaignPackageV2Schema, kitTopologySchema, npcLootSchema } from "./kit.js";
+export type { CampaignPackageV2, NpcLoot, StakesCheckDefinition } from "./kit.js";
 export {
   CONNECTION_KINDS, MEDIA_AUDIENCES, kitConnectionSchema, kitEntitySchema, kitLocationSchema, locationGraph, placeImageSchema,
   sceneConditionSchema, sceneTriggerSchema,

@@ -16,7 +16,7 @@ import { reducerFor, replay } from "./replay.js";
 import { draw } from "./rng.js";
 import { resolveRule } from "./rolls.js";
 import type { Ruleset } from "./ruleset.js";
-import { resolveNpcDialogue } from "./scenes.js";
+import { bodyLoot, resolveNpcDialogue } from "./scenes.js";
 import { bindStakesCheck, STAKES_CHECK, stakesRuleset } from "./stakes-checks.js";
 import { rulesetFor } from "./system-registry.js";
 import { nextTurn } from "./turns.js";
@@ -24,12 +24,15 @@ import { owedTableEvent, proposeTableRoll, requestedTable } from "./tables.js";
 import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
+export { agentEffectSchema } from "./events.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
   CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
 } from "./events.js";
 export type { SourcedActArgs, SourcedStuntArgs } from "./action-legality.js";
 export { bossTactic } from "./boss-tactics.js";
+export { availableAssets, shownAssets } from "./assets.js";
+export type { ShownAsset } from "./assets.js";
 export { FleeCarryOutOfRangeError } from "./flee.js";
 export type { FleeOutcome } from "./flee.js";
 export { DEFAULT_CHECK_OPTIONS, pinnedCheckOptions } from "./check-options.js";
@@ -57,7 +60,7 @@ export {
   MINUTES_PER_DAY, activeEffects, heardEntries, partyPlace, tableInScope, tablesInScope,
 } from "./tables.js";
 export type { ActiveEffect, EffectTargetRef, OwedTableWork, TableBook, TableRoll } from "./tables.js";
-export { DEFEATED_DISPOSITION, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
+export { DEFEATED_DISPOSITION, bodyLoot, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
 export { ClueAlreadyKnownError, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "./stakes-checks.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
 
@@ -206,9 +209,11 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
           { kind: "request", reason, ...(occasion && { occasion }) }, actorId);
       }
       case "reveal_table_result": return { ...envelope, type: "table_result_revealed", payload };
+      case "show_asset": return { ...envelope, type: "asset_shown", payload };
       case "apply_invented_effect": return {
         ...envelope, type: "effect_applied", payload: { rollSeq: command.rollSeq, source: "invention", effect: command.effect },
       };
+      case "apply_effect": return { ...envelope, type: "effect_applied", payload: { source: "agent", effect: payload } };
       case "end_effect": return {
         ...envelope, type: "effect_ended", payload: { effectId: command.effectId, cause: { kind: "proposal", reason: command.reason } },
       };
@@ -233,6 +238,11 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       case "travel": return { ...envelope, type: "scene_traveled", payload };
       case "reveal_clue": return { ...envelope, type: "clue_revealed", payload };
       case "handoff_clue": return { ...envelope, type: "clue_handed_off", payload };
+      case "loot_body": {
+        const loot = state.sceneWorld ? bodyLoot(state.sceneWorld, context.sessionId, command.sceneId, command.npcId) : [];
+        if (!loot.length) throw new Error(`Body ${command.npcId} has no loot to take`);
+        return { ...envelope, type: "body_looted", payload: { ...payload, loot } };
+      }
       case "change_npc_disposition": return { ...envelope, type: "npc_disposition_changed", payload };
       case "record_npc_utterance": return { ...envelope, type: "npc_utterance", payload };
       case "npc_dialogue": {

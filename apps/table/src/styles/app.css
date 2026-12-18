@@ -759,6 +759,11 @@ img { display: block; max-width: 100%; }
 }
 .pause-banner strong { font: 600 17px/1.2 var(--serif); color: var(--parchment); }
 .pause-banner p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.pause-banner.offline {
+  background: linear-gradient(135deg, rgba(192, 57, 43, 0.16), rgba(29, 25, 20, 0.96) 78%);
+  border-color: rgba(192, 57, 43, 0.5);
+}
+.pause-banner.offline .eyebrow { color: #ec8a7e; }
 
 .tabbar {
   flex: none;
@@ -1016,5 +1021,4 @@ img { display: block; max-width: 100%; }
 
 @media (max-height: 500px) {
   .viewer-caption { padding: 24px 20px calc(var(--safe-bottom) + 12px); }
-  .viewer-caption p { display: none; }
 }

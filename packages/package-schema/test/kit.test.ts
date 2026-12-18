@@ -367,3 +367,26 @@ test("lints the converted canon-demo v2 kit via the CLI and preserves its invari
     }
   }
 });
+
+test("NPC loot accepts coins and named kit items, and rejects ambiguous entries", () => {
+  const input = kit();
+  const loot = [{ kind: "coins", amount: 5 }, { kind: "item", id: "sluice_key", name: "Sluice key", quantity: 1 }] as const;
+  Object.assign(input.kit.npcs[0], { loot });
+  const parsed = parseAdventurePackage(input);
+  assert.deepEqual(parsed.schemaVersion === 2 && parsed.kit.npcs[0].loot, loot);
+  for (const [entries, issue] of [
+    [[], /"loot"/],
+    [[{ kind: "coins", amount: 0 }], /"loot"/],
+    [[{ kind: "item", id: "coins", name: "Coins", quantity: 2 }], /Use a coins entry/],
+    [[{ kind: "coins", amount: 1 }, { kind: "coins", amount: 2 }], /lists coins more than once/],
+    [[loot[1], loot[1]], /Duplicate loot item in NPC guard: sluice_key/],
+  ] as const) {
+    const broken = kit();
+    Object.assign(broken.kit.npcs[0], { loot: entries });
+    assert.throws(() => parseAdventurePackage(broken), issue);
+  }
+  const renamed = kit();
+  renamed.kit.npcs.push({ ...renamed.kit.npcs[0], id: "porter", loot: [{ ...loot[1], name: "Gate key" }] });
+  Object.assign(renamed.kit.npcs[0], { loot });
+  assert.throws(() => parseAdventurePackage(renamed), /Loot item sluice_key in NPC porter is named Gate key, elsewhere Sluice key/);
+});

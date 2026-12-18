@@ -14,6 +14,7 @@ export type TableState = {
   feed: FeedEntry[];
   sheets: Record<string, Sheet>;
   handouts: Handout[];
+  presentedHandout?: Handout;
   requests: RollRequest[];
   ending?: TableEnding;
 };
@@ -58,7 +59,10 @@ export function applyTableEvent(state: TableState, event: TableEvent): TableStat
     }
     case "handout": {
       const next = appendFeed(state, event);
-      return next === state ? state : { ...next, handouts: [...next.handouts, event.handout] };
+      return next === state ? state : {
+        ...next, handouts: [...next.handouts, event.handout],
+        ...(event.present && { presentedHandout: event.handout }),
+      };
     }
     case "narration":
     case "action":

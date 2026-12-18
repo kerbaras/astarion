@@ -26,6 +26,18 @@ const deadline = 1730000000000;
 afterEach(() => vi.useRealTimers());
 
 describe("Hosted Mesa", () => {
+  it("collects shown assets for reconnecting seats and spotlights a live reveal just once", () => {
+    const state = hostedState();
+    state.handouts = [{ id: "map", kind: "map", title: "El Bosque", src: "/handouts/map.svg", seq: 12, presented: true }];
+    const cursor = { cursor: 1, rollCursor: 0, actionCursor: 0 };
+    const snapshot = hostedEvents(state, cursor, seat.playerId).reduce(applyTableEvent, emptyTable);
+    expect(snapshot.handouts.map(({ title }) => title)).toEqual(["El Bosque"]);
+    expect(snapshot.presentedHandout).toBeUndefined();
+    const live = hostedEvents(state, cursor, seat.playerId, false).filter(({ kind }) => kind === "handout");
+    const presented = live.reduce(applyTableEvent, emptyTable);
+    expect(presented.presentedHandout?.id).toBe("map");
+    expect(live.reduce(applyTableEvent, presented)).toBe(presented);
+  });
   it("calls the default browser fetch with its global receiver when unlocking the lobby", async () => {
     vi.stubGlobal("fetch", async function (this: unknown, url: string) {
       if (this !== globalThis) throw new TypeError("Illegal invocation");
@@ -592,6 +604,64 @@ describe("Hosted Mesa", () => {
     } finally {
       table.mockRestore();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the pause visible and says the host is unreachable while the table reconnects", () => {
+    const source = new HostedSource(new HostedApi(game, password), seat);
+    const table = vi.spyOn(tableHooks, "useTable");
+    vi.stubGlobal("window", { innerHeight: 768 });
+    const render = (state: HostedState) => {
+      table.mockReturnValue({
+        state: hostedEvents(state, { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable),
+        connection: { status: "reconnecting" }, send: vi.fn(), isMine: () => false,
+      });
+      return renderToStaticMarkup(createElement(Table, {
+        seat: { id: seat.playerId, name: seat.name, job: "mago" }, source, recorded: false, onLeave: vi.fn(), onRestart: vi.fn(),
+      }));
+    };
+    try {
+      const paused = render({
+        ...hostedState(), phase: "retryable", paused: true, canAct: false, canAside: false, freeFlow: false,
+        pause: { cause: "narration", retryable: true, narrationOnly: true, seatSafe: true, actionsSaved: true },
+      });
+      expect(paused).toContain("Sin conexión con el anfitrión");
+      expect(paused).toContain("La mesa sigue en pausa del narrador");
+      expect(paused).not.toContain("Tu asiento sigue activo");
+      expect(paused).not.toContain("Asiento conectado");
+
+      const waiting = render({ ...hostedState(), eligible: [seat.playerId] });
+      expect(waiting).toContain("Sin conexión con el anfitrión");
+      expect(waiting).not.toContain("Recibiendo acciones");
+      expect(waiting).not.toContain("hosted-clock");
+    } finally {
+      table.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the last pause through a dropped poll and clears the offline state when the host answers", async () => {
+    vi.useFakeTimers();
+    const paused: HostedState = { ...hostedState(), phase: "retryable", paused: true, canAct: false,
+      pause: { cause: "narration", retryable: true, narrationOnly: true, seatSafe: true, actionsSaved: true } };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(paused))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ ...paused, narration: [], rollResults: [], actions: [] }));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    let state = emptyTable;
+    const status = vi.fn();
+    try {
+      await source.connect({ event: (event) => { state = applyTableEvent(state, event); }, status });
+      expect(status).toHaveBeenLastCalledWith("live");
+      await vi.advanceTimersByTimeAsync(1_250);
+      expect(status).toHaveBeenLastCalledWith("reconnecting");
+      expect(state.hosted).toMatchObject({ paused: true, pause: { cause: "narration" } });
+      await vi.advanceTimersByTimeAsync(1_250);
+      expect(status).toHaveBeenLastCalledWith("live");
+      expect(state.hosted).toMatchObject({ paused: true, pause: { cause: "narration" } });
+    } finally {
+      source.disconnect();
     }
   });
 

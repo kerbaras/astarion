@@ -51,7 +51,7 @@ function rejection(cause: HostedError): Extract<Receipt, { kind: "rejected" }> {
 export class HostedApi {
   readonly path: string;
 
-  constructor(gameId: string, private readonly password: string, private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args)) {
+  constructor(gameId: string, readonly password: string, private readonly fetcher: typeof fetch = (...args) => globalThis.fetch(...args)) {
     this.path = `/games/${gameId}`;
   }
 
@@ -170,6 +170,9 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string,
   });
   appendNarration(Infinity);
   appendRolls(Infinity);
+  for (const { seq: _seq, presented, caption, ...asset } of state.handouts ?? []) {
+    events.push({ kind: "handout", handout: { ...asset, caption: caption ?? "" }, present: presented && !snapshot });
+  }
 
   const ready = state.readiness.some((seat) => seat.playerId === playerId && seat.ready);
   events.push(
