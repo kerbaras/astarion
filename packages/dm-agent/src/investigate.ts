@@ -130,15 +130,18 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
     let score = match(check.id, check.reason);
     let hidden = false;
     const features = new Set<string>();
-    for (const ref of [check.target, ...successEdges(check)]) {
+    const edges = successEdges(check);
+    for (const ref of [check.target, ...edges]) {
       if (ref.type === "feature") {
         features.add(ref.featureId);
       } else if (ref.type === "clue") {
         const clue = world.clues.get(ref.clueId)?.definition;
         score = Math.max(score, match(ref.clueId, clue?.prop?.name, clue?.fact));
         hidden ||= hiddenClue(ref.clueId);
-        if ("sourceId" in ref && ref.method !== "ask" && scene.features.has(ref.sourceId)) features.add(ref.sourceId);
       }
+    }
+    for (const edge of edges) {
+      if (edge.type === "clue" && edge.method !== "ask" && scene.features.has(edge.sourceId)) features.add(edge.sourceId);
     }
     for (const id of features) {
       const feature = scene.features.get(id);
