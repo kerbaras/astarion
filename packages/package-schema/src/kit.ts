@@ -81,6 +81,14 @@ export const kitTopologySchema = z.strictObject({
     ...identified, routeIds: ids.min(1), npcId: idSchema, amount: z.int().positive(), proof: text,
   })).optional(),
 });
+/** What a defeated NPC carries: coins and kit items the party may take from the body once per run. */
+export const npcLootSchema = z.array(z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("coins"), amount: z.int().positive() }),
+  z.strictObject({
+    kind: z.literal("item"), id: idSchema.refine((id) => id !== "coins", "Use a coins entry for coins"), name: text,
+    quantity: z.int().positive(),
+  }),
+])).min(1);
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,
   voiceId: text.optional(),
@@ -90,6 +98,7 @@ const npcSchema = z.strictObject({
     afterFeature: z.strictObject({ featureId: idSchema, state: idSchema, line: text }).optional(),
   })).optional(),
   offers: z.array(z.strictObject({ ...identified, terms: text, cost: text, seal: text.optional(), sealAction: text.optional() })),
+  loot: npcLootSchema.optional(),
 });
 const discovery = { topologyId: idSchema, sceneId: idSchema };
 const clueSchema = z.strictObject({
@@ -161,3 +170,4 @@ export const campaignPackageV2Schema = z.strictObject({
 });
 
 export type CampaignPackageV2 = z.infer<typeof campaignPackageV2Schema>;
+export type NpcLoot = z.infer<typeof npcLootSchema>;

@@ -1525,3 +1525,28 @@ test("a spent Inspiración grants Ventaja on a later hero attack", (t) => {
   assert.equal(inspirationBalance(log.project(), "ana"), 0);
   assert.deepEqual(replay(log.read(), "pinned"), log.project());
 });
+
+test("a defeated body's authored loot moves into the looter's inventory once per session", (t) => {
+  const authored = kit();
+  authored.kit.npcs[0].loot = [{ kind: "coins", amount: 7 }, { kind: "item", id: "sluice_key", name: "Sluice key", quantity: 1 }];
+  const log = new SqliteCanonLog(":memory:");
+  t.after(() => log.close());
+  const record = (command: unknown, sessionId = context.sessionId) => log.record(command as Command, { ...context, sessionId });
+  log.initialize(authored, 12, context);
+  record({ type: "enter_scene", sceneId: "yard", cause });
+  record({ type: "set_sheet", playerId: "ana", sheet: { id: "ana", name: "Ana" } });
+  const loot = { type: "loot_body", sceneId: "yard", npcId: "guard", playerId: "ana", cause };
+  assert.throws(() => record(loot), /Body guard has no loot to take/);
+
+  record({ type: "change_npc_disposition", sceneId: "yard", npcId: "guard", disposition: "defeated", cause });
+  const looted = record(loot);
+  assert.equal(looted.type, "body_looted");
+  assert.deepEqual(looted.payload.loot, authored.kit.npcs[0].loot);
+  assert.deepEqual([...log.project().party.get("ana")!.inventory], [["coins", 7], ["sluice_key", 1]]);
+  assert.throws(() => record(loot), /Body guard has no loot to take/);
+
+  const tampered = log.read().map((event) => event.seq === looted.seq
+    ? { ...event, payload: { ...looted.payload, loot: [{ kind: "coins", amount: 70 }] } } : event);
+  assert.throws(() => replay(tampered), /Invalid loot of body guard/);
+  assert.deepEqual(replay(log.read()).party.get("ana")?.inventory.get("coins"), 7);
+});

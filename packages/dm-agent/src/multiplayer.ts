@@ -17,6 +17,7 @@ import { explorationContext, explorationText } from "./exploration.js";
 import { d20Canon, DmAgent } from "./index.js";
 import type { DmModel, DmTurn } from "./index.js";
 import { narrateChimeIn } from "./chime-in.js";
+import { heldItems } from "./loot.js";
 import { castNarration, splitSpokenSegments } from "./narration-audio.js";
 import type { SpokenSegment, VoiceCastingOptions } from "./narration-audio.js";
 import { playerScene, playerSheet } from "./player-panels.js";
@@ -734,7 +735,7 @@ export class MultiplayerGame {
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
       panels: {
         scene,
-        sheet: playerSheet(player, inspirationBalance(state, player.id)),
+        sheet: playerSheet(player, inspirationBalance(state, player.id), heldItems(state, player.id)),
         character,
       },
     };

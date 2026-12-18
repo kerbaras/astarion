@@ -25,7 +25,7 @@ export function playerScene(state: Projection, sessionId: string, playerId: stri
   };
 }
 
-export function playerSheet(hero: CharacterSheet, inspiration = 0) {
+export function playerSheet(hero: CharacterSheet, inspiration = 0, items: readonly string[] = []) {
   const { name, job, level, xp, hp, maxHp, mp, maxMp, stats, trainedSkills, jobSkills, inventory } = hero;
   return {
     name, job: JOBS[job].name, level, xp, hp, maxHp, mp, maxMp, inspiration,
@@ -43,6 +43,7 @@ export function playerSheet(hero: CharacterSheet, inspiration = 0) {
       ...Object.values(CONSUMABLES).flatMap(({ id, name }) =>
         inventory.consumables[id] > 0 ? [`${name} × ${inventory.consumables[id]}`] : []),
       ...(inventory.coins > 0 ? [`Monedas × ${inventory.coins}`] : []),
+      ...items,
     ],
   };
 }
