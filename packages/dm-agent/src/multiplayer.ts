@@ -2,8 +2,8 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION } from "@astarion/engine";
-import type { CanonEvent, Command, Projection, RollAnswer } from "@astarion/engine";
+import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION, shownAssets } from "@astarion/engine";
+import type { CanonEvent, Command, Projection, RollAnswer, ShownAsset } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
@@ -714,6 +714,7 @@ export class MultiplayerGame {
     const freeFlow = this.#freeFlow(view, player.id);
     const canAct = freeFlow || (poll.eligible.includes(player.id) && !this.#ready(player.id)
       && (poll.deadline === null || poll.deadline > Date.now()));
+    const handouts: ShownAsset[] | undefined = state.sceneWorld ? shownAssets(state, this.id) : undefined;
     return {
       ...poll,
       ...(voiced && { narration: poll.narration.map((entry) => {
@@ -729,6 +730,7 @@ export class MultiplayerGame {
       canAside: this.#canAside(view, player.id),
       composing: this.#pacer.composing(Date.now(), player.id),
       pendingRolls: view.pendingRolls.filter(({ playerId }) => playerId === player.id),
+      ...(handouts && { handouts }),
       panels: {
         scene,
         sheet: playerSheet(player, inspirationBalance(state, player.id)),

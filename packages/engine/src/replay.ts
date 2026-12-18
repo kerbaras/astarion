@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { applyActionEvent, usesActionPolicy } from "./action-legality.js";
+import { applyAssetShown, revealDefaultAssets } from "./assets.js";
 import { applyBossTactic } from "./boss-tactics.js";
 import { applyDirectorEvent, projectDirector } from "./director.js";
 import { eventSchemaV1, eventSchemaV2, eventSchemaV3 } from "./events.js";
@@ -35,7 +36,9 @@ type KitEvent = Exclude<CanonEvent, RunStarted | WorldGenerated>;
 function applyKitEvent(state: Projection, event: KitEvent, ruleset?: Ruleset) {
   guardOwedTableWork(state, event);
   const locationBefore = partyPlace(state, event.sessionId).locationId;
+  const sceneBefore = state.sessions.get(event.sessionId)?.sceneId;
   applyKitEventOnly(state, event, ruleset);
+  if (sceneBefore !== state.sessions.get(event.sessionId)?.sceneId) revealDefaultAssets(state, event.sessionId, event.seq);
   oweTriggeredRolls(state, event, locationBefore);
 }
 
@@ -63,6 +66,8 @@ function applyKitEventOnly(state: Projection, event: KitEvent, ruleset?: Ruleset
       return applyTableRoll(state, event);
     case "table_result_revealed":
       return applyTableReveal(state, event);
+    case "asset_shown":
+      return applyAssetShown(state, event);
     case "effect_applied":
       return applyEffect(state, event);
     case "effect_ended":

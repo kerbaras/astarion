@@ -27,6 +27,15 @@
           {
             "id": "crossroads",
             "name": "Encrucijada",
+            "assets": [
+              {
+                "id": "crossroads_chart",
+                "kind": "map",
+                "title": "Croquis de la Encrucijada",
+                "src": "/handouts/croquis-encrucijada.svg",
+                "caption": "El croquis marca la cadena, la compuerta y el canal que baja hacia la hondonada."
+              }
+            ],
             "regionId": "south",
             "x": 0,
             "y": 0,

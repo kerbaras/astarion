@@ -121,6 +121,13 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
 
   const latestHandout = state.handouts.at(-1);
   useEffect(() => {
+    if (state.presentedHandout) {
+      setToast(null);
+      setViewing(state.presentedHandout);
+    }
+  }, [state.presentedHandout]);
+
+  useEffect(() => {
     // On the Mesa the feed card already announces it.
     if (seenMaps !== null && latestHandout && state.handouts.length > seenMaps && tab !== "mesa" && tab !== "mapas") setToast(latestHandout);
   }, [latestHandout, seenMaps, state.handouts.length, tab]);
@@ -360,7 +367,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
       </nav>
 
       {toast && !dice && !viewing && <HandoutToast handout={toast} onOpen={() => open(toast)} onDismiss={dismissToast} />}
-      {viewing && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
+      {viewing && !dice && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
       {dice && playing && hostedRoll && !dice.preset && (
         <HostedRollTray key={hostedRoll.rollId} request={hostedRoll} manual={hosted!.manualRolls} motion={motion}
           autoRoll={Boolean(dice.autoRoll)} initialAnswer={dice.initialAnswer} sending={hostedInput.sending}

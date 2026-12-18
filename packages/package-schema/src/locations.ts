@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { kitAssetSchema } from "./assets.js";
 import { idSchema, text } from "./primitives.js";
 
 /** Who may see a piece of authored media: the table, or only the Game Master's side. */
@@ -18,6 +19,7 @@ export const placeContentShape = {
   description: text.optional(),
   mood: text.optional(),
   images: z.array(placeImageSchema).optional(),
+  assets: z.array(kitAssetSchema).optional(),
   gmNotes: text.optional(),
 };
 

@@ -194,6 +194,13 @@ export function lintAdventureKit(kit: Kit): string[] {
     const routes = index(topology.routes, `route in topology ${id}`);
     issues.push(...lintLocations(topology, kit));
     issues.push(...lintTables(topology));
+    const assetIds = new Set<string>();
+    for (const place of [...topology.scenes, ...topology.locations ?? []]) {
+      for (const { id } of place.assets ?? []) {
+        if (assetIds.has(id)) issues.push(`Duplicate asset in topology ${topology.id}: ${id}`);
+        assetIds.add(id);
+      }
+    }
     const jobRoutes = new Set<string>();
     for (const reward of index(topology.jobRewards ?? [], `job reward in topology ${id}`).values()) {
       const rewardOwner = `Job reward ${reward.id}`;

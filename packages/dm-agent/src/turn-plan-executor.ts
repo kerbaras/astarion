@@ -557,6 +557,8 @@ export function executeTurnPlan(
     return event;
   }, { previous: (intentId: string, subKey: string) => store.committedCommand?.(context.sessionId, commandId(intentId, subKey)) });
 
+  if (plan.showAssetId) recordIdempotent({ type: "show_asset", assetId: plan.showAssetId }, "show-asset", "commit");
+
   const syncCombatSheets = (event: CanonEvent, intentId: string, prefix: string) => {
     if (event.type !== "rule_resolved") return;
     const outcome = event.payload.outcome as D20Outcome;

@@ -53,7 +53,7 @@ export type Seat = { id: string; name: string; job: string };
 
 export type Handout = {
   id: string;
-  kind: "map" | "image";
+  kind: "map" | "image" | "handout";
   title: string;
   caption: string;
   src: string;
@@ -145,7 +145,7 @@ export type TableEvent =
     }
   | { kind: "roll_request"; request: RollRequest }
   | { kind: "sheet"; sheet: Sheet }
-  | { kind: "handout"; handout: Handout }
+  | { kind: "handout"; handout: Handout; present?: boolean }
   | { kind: "ending"; ending: TableEnding };
 
 /** What the player submits. `inputId` is unique per submission; the DM echoes it back. */

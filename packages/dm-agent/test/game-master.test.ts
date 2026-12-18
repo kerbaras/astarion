@@ -14,6 +14,7 @@ import type { SceneOutcome } from "../src/scene-outcome.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { planTurn } from "../src/turn-plan.js";
 import type { PlanContext, TurnPlan } from "../src/turn-plan.js";
+import { executeTurnPlan } from "../src/turn-plan-executor.js";
 
 const sessionId = "gm-test";
 const idle: DmModel = { async generate() { return { text: "" }; } };
@@ -45,7 +46,7 @@ function setup(t: TestContext) {
     transcript, knowledge } as BrainContextRequest);
   const narratorRequest = (turn: number) => ({ sessionId, turn, state, events, outcome: { beats: [] } as unknown as SceneOutcome,
     transcript, knowledge, isPublicText } as NarratorContextRequest);
-  return { state, events, knowledge, hidden, isPublicText, brainRequest, narratorRequest };
+  return { store, state, events, knowledge, hidden, isPublicText, brainRequest, narratorRequest };
 }
 
 const plan = (turn: number, narratorCue: TurnPlan["narratorCue"]) =>
@@ -170,6 +171,31 @@ test("only a Brain bundle that reads it is offered narratorCue, and the plan car
   assert.equal(cueProperty(offered[1]), true);
   assert.equal(single.narratorCue, undefined);
   assert.deepEqual(gameMaster.narratorCue, cue);
+});
+
+test("the Game Master can request a local asset by ID, but cannot invent one", async (t) => {
+  const { store, state, events } = setup(t);
+  const picks = ["invented", "crossroads_chart"];
+  const model: DmModel = {
+    async generate(_system, messages) {
+      const first = messages[0];
+      assert.equal(first.role, "user");
+      const parsed = JSON.parse(first.text);
+      assert.deepEqual(parsed.availableAssets.map(({ id }: { id: string }) => id), ["crossroads_chart"]);
+      assert.equal(Object.hasOwn(parsed.availableAssets[0], "src"), false);
+      const showAssetId = picks.shift();
+      assert.ok(showAssetId, "the valid correction should be accepted");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [], showAssetId } }] };
+    },
+  };
+  const contextSystem = createGameMasterContextSystem({ sessionId, model: idle });
+  const chosen = await planTurn(model, { runId: sessionId, turn: 1, sessionId, state, events, inputs: [], contextSystem });
+  assert.equal(chosen.showAssetId, "crossroads_chart");
+  assert.deepEqual(picks, []);
+  const ctx = { sessionId, actor: "dm" };
+  executeTurnPlan(chosen, store, ctx);
+  executeTurnPlan(chosen, store, ctx);
+  assert.equal(store.read().filter(({ type }) => type === "asset_shown").length, 1);
 });
 
 test("the Brain bundle lists each owed ask with its full line beside the answers an NPC here may now give", async (t) => {

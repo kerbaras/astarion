@@ -193,6 +193,7 @@ const rollKitTable = z.strictObject({
   tableId: idSchema.optional(), occasion: z.literal("gather_rumors").optional(), actorId: idSchema.optional(), reason,
 });
 const revealTableResult = z.strictObject({ rollSeq });
+const showAsset = z.strictObject({ assetId: idSchema });
 const applyInventedEffect = z.strictObject({ rollSeq, effect: tableEffectSchema });
 const endEffect = z.strictObject({ effectId: idSchema, reason });
 const passTime = z.strictObject({ minutes: z.int().positive().max(7 * 24 * 60), reason });
@@ -231,6 +232,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   changeLocationScene.extend({ type: z.literal("change_location_scene") }),
   moveEntity.extend({ type: z.literal("move_entity") }),
   rollKitTable.extend({ type: z.literal("roll_kit_table") }),
+  showAsset.extend({ type: z.literal("show_asset") }),
   revealTableResult.extend({ type: z.literal("reveal_table_result") }),
   applyInventedEffect.extend({ type: z.literal("apply_invented_effect") }),
   endEffect.extend({ type: z.literal("end_effect") }),
@@ -372,10 +374,11 @@ const directorEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("pressure_pause_set"), payload: setPressurePaused }),
   z.strictObject({ ...envelope, type: z.literal("spotlight_declined"), payload: declineSpotlight }),
 ]);
+const assetShownEvent = z.strictObject({ ...envelope, type: z.literal("asset_shown"), payload: showAsset });
 export const eventSchemaV2 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: kitSnapshotSchema }),
   checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent, ...tableEvents,
-  ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
+  assetShownEvent, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 export const worldGeneratedSchema = z.strictObject({
   ...envelope, type: z.literal("world_generated"),
@@ -386,7 +389,7 @@ export const worldGeneratedSchema = z.strictObject({
 });
 export const eventSchemaV3 = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("run_started"), payload: generatedSnapshotSchema }),
-  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent, ...tableEvents, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
+  worldGeneratedSchema, checkHelpEvent, combatFledEvent, bossTacticUsed, locationSceneChangedEvent, entityMovedEvent, assetShownEvent, ...tableEvents, ...commonEvents, ...sceneEventSchema.options, ...directorEventSchema.options,
 ]);
 
 export type Command = z.infer<typeof commandSchema>;

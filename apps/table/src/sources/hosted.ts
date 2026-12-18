@@ -127,7 +127,7 @@ function rollRequestNote(text: string, actor?: string) {
   };
 }
 
-export function hostedEvents(state: HostedState, from: Cursor, playerId: string): TableEvent[] {
+export function hostedEvents(state: HostedState, from: Cursor, playerId: string, handoutSnapshot = true): TableEvent[] {
   const { actions, narration, rollResults, panels, turn, phase, deadline, turnOrder } = state;
   const events: TableEvent[] = [];
   let nextRoll = 0;
@@ -164,6 +164,9 @@ export function hostedEvents(state: HostedState, from: Cursor, playerId: string)
   });
   appendNarration(Infinity);
   appendRolls(Infinity);
+  for (const { seq: _seq, presented, caption, ...asset } of state.handouts ?? []) {
+    events.push({ kind: "handout", handout: { ...asset, caption: caption ?? "" }, present: presented && !handoutSnapshot });
+  }
 
   const ready = state.readiness.some((seat) => seat.playerId === playerId && seat.ready);
   events.push(
@@ -237,7 +240,7 @@ export class HostedSource implements TableSource {
       try {
         const state = await this.api.state(this.seat.token, cursor, active.signal);
         if (active.signal.aborted) return;
-        for (const event of hostedEvents(state, cursor, this.seat.playerId)) {
+        for (const event of hostedEvents(state, cursor, this.seat.playerId, !connected)) {
           if (event.kind === "scene" || event.kind === "sheet" || event.kind === "seats") {
             const encoded = JSON.stringify(event);
             if (event.kind === "scene") { if (scene === encoded) continue; scene = encoded; }

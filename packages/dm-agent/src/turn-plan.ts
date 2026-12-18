@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { activeEffects, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+import { activeEffects, availableAssets, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
   tablesInScope } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
@@ -296,6 +296,7 @@ export const turnPlanDraftSchema = z.strictObject({
   frustrated: z.boolean().optional(),
   sceneChanges: z.array(sceneChangeProposalSchema).max(4).optional(),
   tableActions: tableActionsSchema.optional(),
+  showAssetId: idSchema.optional(),
   narratorCue: narratorCueSchema.optional(),
 }).superRefine((plan, ctx) => {
   const seen = new Set<string>();
@@ -370,6 +371,7 @@ export const turnPlanSchema = z.strictObject({
   frustrated: z.boolean().optional(),
   sceneChanges: z.array(sceneChangeProposalSchema).optional(),
   tableActions: tableActionsSchema.optional(),
+  showAssetId: idSchema.optional(),
   narratorCue: narratorCueSchema.optional(),
 });
 
@@ -2160,6 +2162,7 @@ export async function planTurn(
     params.state, params.events, params.sessionId, params.inputs, params.heldDepartures, params.clarification, params.mustAdvance, params.stayVetoes,
   );
   const owedReplies = new Map(params.owedReplies?.map((reply) => [reply.id, reply]));
+  const assets = availableAssets(params.state, params.sessionId).map(({ id, kind, title, caption }) => ({ id, kind, title, caption }));
   const context = {
     ...planContext,
     ...(params.transcript && { tableMemory: tableMemory(params.state, params.sessionId, params.transcript, params.inputs) }),
@@ -2178,12 +2181,15 @@ export async function planTurn(
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
-  const instructions = brainContext?.systemAddendum
+  const instructions = (brainContext?.systemAddendum
     ? `${plannerInstructions}\n\n${brainContext.systemAddendum}`
-    : plannerInstructions;
+    : plannerInstructions) + (assets.length
+    ? "\n- availableAssets son recursos que el grupo puede ver acá. Si ayuda a la escena o alguien pide verlo, abrí uno con showAssetId (su id exacto). Se muestra a todos antes de que el grupo se vaya. No lo anuncies si no lo vas a abrir."
+    : "");
   const messages: Message[] = [
     { role: "user", text: JSON.stringify({
       ...context, ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),
+      ...(assets.length && { availableAssets: assets }),
     }) },
     ...(brainContext?.messages ?? []),
   ];
@@ -2242,8 +2248,10 @@ export async function planTurn(
     if (!parsed.success) {
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
-      const { clarification, consumedInputIds, decision, dispositions, intents, replyAnswers } = parsed.data;
-      if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
+      const { clarification, consumedInputIds, decision, dispositions, intents, replyAnswers, showAssetId } = parsed.data;
+      if (showAssetId && (decision === "wait" || !assets.some(({ id }) => id === showAssetId))) {
+        problem = 'showAssetId solo puede abrir un recurso de availableAssets en un plan que avanza.';
+      } else if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
         problem = 'Usá decision:"wait" en vez de avanzar sin consumir mensajes.';
       } else if (consumedInputIds?.some((id) => !inputIds.has(id))) {
         problem = "consumedInputIds solo puede incluir IDs de los mensajes recibidos.";
@@ -2322,6 +2330,7 @@ export async function planTurn(
         ...(parsed.data.frustrated && { frustrated: true }),
         ...(parsed.data.sceneChanges?.length && { sceneChanges: parsed.data.sceneChanges }),
         ...(parsed.data.tableActions && Object.keys(parsed.data.tableActions).length && { tableActions: parsed.data.tableActions }),
+        ...(parsed.data.showAssetId && { showAssetId: parsed.data.showAssetId }),
         ...(brainContext?.narratorCue && parsed.data.narratorCue && { narratorCue: parsed.data.narratorCue }),
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
