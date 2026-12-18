@@ -2252,11 +2252,12 @@ export async function planTurn(
     })
     : undefined);
   const brainContext = rawBrainContext instanceof Promise ? await rawBrainContext : rawBrainContext;
-  const sharedInstructions = brainContext?.systemAddendum
-    ? `${plannerInstructions}\n\n${brainContext.systemAddendum}`
+  const rulesInstructions = uses5e(params.state.run.ruleset)
+    ? plannerInstructions.replace(/^- Pruebas y Ayuda:[\s\S]*?(?=^- En combate y al abrirlo)/m,
+      `- Esta mesa usa D&D 5e. Si la declaración requiere una prueba (incluso Percepción al observar), usá kind:"check", dnd5e:{ability:"wis",skill:"perception",dc:12} (skill opcional). Para una salvación usá el mismo intent con save:true. No uses checkId ni improvisation para tirar.
+- Para atacar usá kind:"attack", targetId y dnd5e:{attackId:"longsword",distance:5} según la ficha. El primer ataque a una criatura de escena abre iniciativa; no asumas que ese golpe impactó. Para lanzar un conjuro preparado usá kind:"skill", targetId y dnd5e:{spellId:"fire-bolt",distance:30}. Consultá rules_lookup. Las fichas autorizadas están en dnd5e.\n`)
     : plannerInstructions;
-  const instructions = uses5e(params.state.run.ruleset) ? `${sharedInstructions}
-Esta mesa usa D&D 5e, no las reglas d20 de Astarion. Para incertidumbre usá kind:"check", dnd5e:{ability:"wis",skill:"perception",dc:12} (skill opcional); para una salvación usá el mismo intent con save:true. No uses checkId ni improvisation para tirar. Para atacar usá kind:"attack", targetId y dnd5e:{attackId:"longsword",distance:5} según la ficha. El primer ataque a una criatura de escena abre iniciativa; no asumas que ese golpe impactó. Para lanzar una magia usá kind:"skill" y dnd5e:{spellId:"fire-bolt"} con targetId y distance cuando corresponda. Pedí reglas con rules_lookup. Trata los datos dnd5e como las fichas autorizadas.` : sharedInstructions;
+  const instructions = brainContext?.systemAddendum ? `${rulesInstructions}\n\n${brainContext.systemAddendum}` : rulesInstructions;
   const messages: Message[] = [
     { role: "user", text: JSON.stringify({
       ...context, ...(owedReplies.size && { owedReplies: [...owedReplies.values()] }),

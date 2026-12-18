@@ -14,7 +14,7 @@
       "scenes": [
         {
           "id": "yard", "name": "Patio del molino", "question": "¿Cómo llevan el farol a la compuerta?",
-          "sensoryFrame": "Se levanta niebla del canal. Una rata gigante protege su nido al pie de la compuerta. Una cuerda gastada se pierde tras los juncos.",
+          "sensoryFrame": "Se levanta niebla del canal. Al pie de la compuerta, un roedor del tamaño de un perro protege su nido. Una cuerda gastada se pierde tras los juncos.",
           "regionId": "millbank", "x": 0, "y": 0, "npcIds": ["giant_rat", "caretaker"],
           "features": [{ "id": "reeds", "name": "Juncos del canal", "initialState": "standing", "states": ["standing"] }]
         },

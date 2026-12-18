@@ -598,7 +598,7 @@ export class MultiplayerGame {
     if (uses5e(replay(this.#store.read()).run.ruleset)) {
       const character = starter5e(playerId, displayName, job);
       this.#store.record({ type: "resolve_rule", action: "create_character", args: { character } }, setup);
-      this.#store.record({ type: "set_sheet", playerId, sheet: { id: playerId, job } }, setup);
+      this.#store.record({ type: "set_sheet", playerId, sheet: { id: playerId, name: displayName, job } }, setup);
       this.audit({ event: "join", gameId: this.id, playerId, name: displayName, job });
       this.#seen.set(playerId, Date.now());
       this.#openLobby(party.length + 1);

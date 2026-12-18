@@ -1259,7 +1259,7 @@ function adjudicateIntent(
       }
       if (intent.kind === "attack" && !combat && intent.targetId) {
         const opened = encounter5e(read, sessionId, intent.targetId, (command, key) => recordIdempotent(command, intent.id, key));
-        return { result: applied(opened, "Se tira iniciativa; el ataque aún no se ejecuta.", false) };
+        return { result: applied(opened, "Empieza el enfrentamiento; todavía no se asesta ningún golpe.", false) };
       }
       const actorId = actor.id;
       let request: Extract<Command, { type: "resolve_rule" }>;
