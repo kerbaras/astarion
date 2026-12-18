@@ -29,6 +29,33 @@ export async function transcribeCallClip(
   if (text && current()) await send(text);
 }
 
+function loud(frame: Float32Array) {
+  return frame.reduce((sum, sample) => sum + sample * sample, 0) >= frame.length * SPEECH_RMS ** 2;
+}
+
+/** Whether a held push-to-talk clip had speech, by the same measure call mode uses to start a clip. */
+export class SpeechDetector {
+  #run = 0;
+  #voiced = 0;
+  #onset = false;
+
+  constructor(readonly sampleRate: number) {}
+
+  get heard() {
+    return this.#onset && this.#voiced / this.sampleRate * 1000 >= MIN_VOICED_MS;
+  }
+
+  push(frame: Float32Array) {
+    if (!loud(frame)) {
+      this.#run = 0;
+      return;
+    }
+    this.#run += frame.length;
+    this.#voiced += frame.length;
+    if (this.#run / this.sampleRate * 1000 >= ONSET_MS) this.#onset = true;
+  }
+}
+
 export class SpeechSegmenter {
   #lead: Float32Array[] = [];
   #leadSamples = 0;
@@ -64,9 +91,9 @@ export class SpeechSegmenter {
   }
 
   push(frame: Float32Array): Float32Array[] | undefined {
-    const loud = frame.reduce((sum, sample) => sum + sample * sample, 0) >= frame.length * SPEECH_RMS ** 2;
+    const voiced = loud(frame);
     if (this.#discarding) {
-      this.#quiet = loud ? 0 : this.#quiet + frame.length;
+      this.#quiet = voiced ? 0 : this.#quiet + frame.length;
       if (this.#ms(this.#quiet) >= END_SILENCE_MS) this.reset();
       return;
     }
@@ -76,7 +103,7 @@ export class SpeechSegmenter {
       while (this.#ms(this.#leadSamples - this.#lead[0].length) >= LEAD_IN_MS) {
         this.#leadSamples -= this.#lead.shift()!.length;
       }
-      this.#voiced = loud ? this.#voiced + frame.length : 0;
+      this.#voiced = voiced ? this.#voiced + frame.length : 0;
       if (this.#ms(this.#voiced) >= ONSET_MS) {
         this.#clip = this.#lead;
         this.#samples = this.#leadSamples;
@@ -87,8 +114,8 @@ export class SpeechSegmenter {
     }
     this.#clip.push(frame);
     this.#samples += frame.length;
-    this.#voiced += loud ? frame.length : 0;
-    this.#quiet = loud ? 0 : this.#quiet + frame.length;
+    this.#voiced += voiced ? frame.length : 0;
+    this.#quiet = voiced ? 0 : this.#quiet + frame.length;
     if (this.#ms(this.#quiet) < END_SILENCE_MS && this.#ms(this.#samples) < MAX_CLIP_MS) return;
     const clip = this.speaking ? this.#clip : undefined;
     this.reset();

@@ -29,7 +29,7 @@ import {
   TURN_PLAN_KINDS,
   turnPlanIntentSchema,
 } from "../src/turn-plan.js";
-import type { MessageReply, TurnPlan } from "../src/turn-plan.js";
+import type { MessageReply, PlanCritique, TurnPlan } from "../src/turn-plan.js";
 import { buildSceneOutcome, checkNarration, renderSceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, heldTripTime, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { DeparturePlan, PlanExecutionResult } from "../src/turn-plan-executor.js";
@@ -827,6 +827,58 @@ test("a numbered clarification choice leaves a new question for planner repair",
   assert.deepEqual(plan.dispositions?.map(({ span }) => span), [question]);
 });
 
+test("a chosen clarification check still resolves after the planner adds its finding", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Reviso la puerta.";
+  const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
+    stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
+  const selected = { id: "look", kind: "improvise" as const, actor: "ana", span: originalText, improvisation };
+  const finding = "La bisagra de abajo está suelta y cede al empujarla.";
+  const critiques: PlanCritique[] = [];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const intent = attempts++ === 0 ? selected : { ...selected, improvisation: { ...improvisation, finding } };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [intent] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "Opción 1" }],
+    onCritique: (critique) => critiques.push(critique),
+    clarification: { seat: "ana", originalText, question: "¿Qué hacés con la puerta?", readings: ["La revisás", "La forzás"],
+      plannedSpans: [], optionIntents: [selected, { ...selected, id: "force", improvisation: { ...improvisation, skill: "atletismo" as const } }] },
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(critiques.map(({ kind }) => kind), ["empty_information_check"]);
+  assert.equal(plan.intents[0].improvisation?.finding, finding);
+});
+
+test("a chosen clarification check keeps the finding it was offered with", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Reviso la puerta.";
+  const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
+    stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
+  const selected = { id: "hinge", kind: "improvise" as const, actor: "ana", span: originalText,
+    improvisation: { ...improvisation, finding: "La bisagra de abajo está suelta." } };
+  const other = { ...selected, id: "lock", improvisation: { ...improvisation, finding: "El cerrojo tiene rasguños frescos." } };
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const intent = attempts++ === 0 ? { ...other, id: selected.id } : selected;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [intent] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "Opción 1" }],
+    clarification: { seat: "ana", originalText, question: "¿Qué mirás de la puerta?", readings: ["La bisagra", "El cerrojo"],
+      plannedSpans: [], optionIntents: [selected, other] },
+  });
+  assert.equal(attempts, 2);
+  assert.equal(plan.intents[0].improvisation?.finding, selected.improvisation.finding);
+});
+
 test("a displayed clarification label repairs a draft that resolves the wrong option", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();
@@ -1092,7 +1144,7 @@ test("the Brain can advance with an empty selection only when it must advance", 
 test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "improvise", "move_local", "observe", "travel",
-    "check", "check_condition", "search_body", "talk", "callout", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
+    "check", "check_condition", "search_body", "talk", "callout", "handoff", "buy", "claim_reward", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",
@@ -3821,17 +3873,146 @@ test("a paid job reads as closed in the Brain's context when the party returns t
   topology.scenes[1].npcIds.push("harbormaster");
   const { store, ctx, state, play } = combatTable(t, 12, kit);
   const jobs = () => buildPlanContext(state(), store.read(), ctx.sessionId, []).jobs;
-  assert.deepEqual(jobs(), [{ id: "survey", sceneIds: ["yard"], payerId: "harbormaster", status: "open" }]);
+  assert.deepEqual(jobs(), [{ id: "survey", sceneIds: ["yard"], payerId: "harbormaster", proof: "el plano", status: "open" }]);
 
   play("ana", { kind: "travel", routeId: "enter_travel" });
   play("ana", { kind: "travel", routeId: "back" });
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
   assert.deepEqual(jobs(), [{
-    id: "survey", sceneIds: ["yard"], payerId: "harbormaster", status: "paid",
+    id: "survey", sceneIds: ["yard"], payerId: "harbormaster", proof: "el plano", status: "paid",
     paid: { presenter: "Ana", recipient: "centinela", amount: 25, proof: "el plano" },
   }]);
   play("ana", { kind: "travel", routeId: "enter_travel" });
   assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
+});
+
+function economyKit() {
+  const kit = sluiceKit();
+  const topology = kit.kit.topologies[0];
+  for (const route of topology.routes.filter(({ id }) => id === "enter_travel" || id === "talk")) route.crossing = "El grupo vuelve con el plano.";
+  topology.jobRewards = [{ id: "survey", routeIds: ["enter_travel", "talk"], npcId: "harbormaster", amount: 25, proof: "el plano" }];
+  kit.kit.npcs.push({ ...kit.kit.npcs[0], id: "harbormaster", name: "Capitana", archetype: "Mercader", offers: [],
+    wares: [{ id: "racion", name: "ración de viaje", price: 2 }, { id: "soga", name: "soga de cáñamo", price: 1 }] });
+  topology.scenes[0].npcIds.push("harbormaster");
+  topology.scenes[1].npcIds.push("harbormaster");
+  return kit;
+}
+
+const outcomeText = (store: SqliteCanonLog, ctx: { sessionId: string }, execution: PlanExecutionResult) =>
+  renderSceneOutcome(buildSceneOutcome({ events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId,
+    execution, delivered: [] }));
+
+test("a hero buys a ware at its kit price from their own coins, and hears the price when short", (t) => {
+  const { store, ctx, state, play } = combatTable(t, 12, economyKit());
+  const sheet = makeSheet("ana", "Ana");
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...sheet, inventory: { ...sheet.inventory, coins: 0 } } }, ctx);
+  store.record({ type: "set_inventory", playerId: "ana", itemId: "coins", quantity: 5 }, ctx);
+  const merchant = buildPlanContext(state(), store.read(), ctx.sessionId, []).scene?.npcs.find(({ id }) => id === "harbormaster");
+  assert.deepEqual(merchant?.wares, [{ id: "racion", name: "ración de viaje", price: 2 }, { id: "soga", name: "soga de cáñamo", price: 1 }]);
+  assert.equal(buildPlanContext(state(), store.read(), ctx.sessionId, []).party.find(({ id }) => id === "ana")?.coins, 5);
+
+  const bought = play("ana", { kind: "buy", npcId: "harbormaster", wareId: "racion", quantity: 2 }, "Le compro dos raciones");
+  assert.equal(bought.results[0].status, "applied", JSON.stringify(bought.results[0].rejection));
+  assert.equal(state().party.get("ana")?.inventory.get("coins"), 1);
+  assert.equal(state().party.get("ana")?.inventory.get("racion"), 2);
+  assert.match(outcomeText(store, ctx, bought), /Ana le compra ración de viaje × 2 a mercader y paga 4 po\./);
+
+  const short = play("ana", { kind: "buy", npcId: "harbormaster", wareId: "racion" }, "Y otra ración");
+  assert.equal(short.results[0].rejection?.code, "missing_item");
+  assert.equal(state().party.get("ana")?.inventory.get("coins"), 1);
+  assert.match(outcomeText(store, ctx, short), /no puede pagar ración de viaje: cuesta 2 po y tiene 1 po/);
+  assert.throws(() => store.record({ type: "buy_ware", sceneId: "yard", npcId: "harbormaster", playerId: "ana", wareId: "racion",
+    quantity: 1, cause: { sourceId: "ana" } }, ctx), /Not enough coins/);
+});
+
+test("claiming a job's pay tells the table why while it is unfinished, then pays it once it is done in canon", (t) => {
+  const { store, ctx, state, play } = combatTable(t, 12, economyKit());
+  const early = play("ana", { kind: "claim_reward", npcId: "harbormaster", jobId: "survey" }, "Le muestro un plano falso y le pido la paga");
+  assert.equal(early.results[0].status, "rejected");
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 0);
+  assert.match(outcomeText(store, ctx, early), /Ana: todavía no hay paga, porque mercader paga cuando el encargo quede cumplido y le presenten el plano, y todavía no lo está\./);
+
+  const deal = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" }, "Le demostramos que el dique está firme");
+  assert.equal(deal.results[0].status, "applied", JSON.stringify(deal.results[0].rejection));
+  const paid = play("bea", { kind: "claim_reward", npcId: "harbormaster", jobId: "survey" }, "Le damos el plano a la capitana");
+  assert.equal(paid.results[0].status, "applied", JSON.stringify(paid.results[0].rejection));
+  assert.equal(state().party.get("ana")?.inventory.get("coins"), 12);
+  assert.equal(state().party.get("bea")?.inventory.get("coins"), 13);
+  assert.match(outcomeText(store, ctx, paid), /Bea presenta el plano; .* paga 25 po: 12 po para cada integrante y 1 po más para Bea\./);
+
+  const again = play("ana", { kind: "claim_reward", npcId: "harbormaster", jobId: "survey" }, "¿Y nuestra paga?");
+  assert.match(outcomeText(store, ctx, again), /Ana: no hay otra paga, porque mercader ya pagó ese encargo/);
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
+});
+
+test("a successful theft hands the thief what the NPC carries, after a manual roll too", (t) => {
+  const kit = economyKit();
+  kit.kit.npcs.find(({ id }) => id === "harbormaster")!.loot = [{ kind: "coins", amount: 30 }];
+  const { store, ctx, state } = combatTable(t, 12, kit);
+  const plan: TurnPlan = {
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq, inputs: [{ seat: "bea", text: "Le arranco la bolsa de oro" }],
+    intents: [{ id: "i1", actor: "bea", span: "Le arranco la bolsa de oro", kind: "improvise", targetId: "harbormaster", steal: true,
+      improvisation: { id: "arrancar_la_bolsa", name: "Arrancar la bolsa", target: "any", roll: "check", stat: "FUE", difficulty: "media" } }],
+  };
+  const asked = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.ok(asked.pendingRoll);
+  const done = executeTurnPlan(plan, store, ctx, { manualRolls: true, existingResults: asked.results,
+    resumedRoll: { rollId: asked.pendingRoll.rollId, answer: { faces: [20] } } });
+  assert.equal(done.results[0].status, "applied");
+  assert.equal(state().party.get("bea")?.inventory.get("coins"), 30);
+  assert.match(outcomeText(store, ctx, done), /Bea le quita a mercader lo que lleva encima: 30 monedas\./);
+
+  const twice = executeTurnPlan({ ...plan, turn: 2, sequence: store.read().at(-1)!.seq,
+    intents: [{ ...plan.intents[0], improvisation: { id: "arrancar_la_bolsa", name: "Arrancar la bolsa", target: "any", roll: "none" } }],
+  }, store, ctx, { manualRolls: false });
+  assert.equal(state().party.get("bea")?.inventory.get("coins"), 30);
+  assert.equal(twice.results[0].stoleNothingFrom, "harbormaster");
+});
+
+test("a theft that succeeds on an NPC carrying nothing tells the table so", (t) => {
+  const { store, ctx, play } = combatTable(t, 12, economyKit());
+  const robbed = play("ana", { kind: "improvise", targetId: "harbormaster", steal: true,
+    improvisation: { id: "vaciar_bolsillos", name: "Vaciarle los bolsillos", target: "any", roll: "none" } }, "Le vacío los bolsillos");
+  assert.equal(robbed.results[0].stoleNothingFrom, "harbormaster");
+  assert.equal(store.read().some(({ type }) => type === "npc_robbed"), false);
+  assert.match(outcomeText(store, ctx, robbed), /Ana no encuentra monedas ni nada de valor encima de mercader\./);
+});
+
+test("a hero's character-sheet coins count toward a purchase and are spent with it", (t) => {
+  const { store, ctx, state, play } = combatTable(t, 12, economyKit());
+  const sheet = makeSheet("ana", "Ana");
+  store.record({ type: "set_sheet", playerId: "ana", sheet: { ...sheet, inventory: { ...sheet.inventory, coins: 3 } } }, ctx);
+  store.record({ type: "set_inventory", playerId: "ana", itemId: "coins", quantity: 1 }, ctx);
+  assert.equal(buildPlanContext(state(), store.read(), ctx.sessionId, []).party.find(({ id }) => id === "ana")?.coins, 4);
+
+  const bought = play("ana", { kind: "buy", npcId: "harbormaster", wareId: "racion" }, "Le compro una ración");
+  assert.equal(bought.results[0].status, "applied", JSON.stringify(bought.results[0].rejection));
+  assert.equal(state().party.get("ana")?.inventory.get("coins"), 2);
+  assert.equal(state().party.get("ana")?.inventory.get("racion"), 1);
+  assert.equal(d20Canon(state(), store.read(), ctx.sessionId).party.find(({ id }) => id === "ana")?.inventory.coins, 2);
+});
+
+test("a job claim made to someone who does not pay it names the real payer and pays nothing", (t) => {
+  const { store, ctx, play } = combatTable(t, 12, economyKit());
+  play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" }, "Le demostramos que el dique está firme");
+  const wrong = play("ana", { kind: "claim_reward", npcId: "guard", jobId: "survey" }, "Le pido la paga al centinela");
+  assert.equal(wrong.results[0].rejection?.code, "invalid_target");
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 0);
+  assert.match(outcomeText(store, ctx, wrong), /no paga ese encargo, lo paga mercader/);
+});
+
+test("a theft attempted during combat is refused before any roll", (t) => {
+  const kit = economyKit();
+  kit.kit.npcs.find(({ id }) => id === "harbormaster")!.loot = [{ kind: "coins", amount: 30 }];
+  const { store, play, combat } = combatTable(t, 12, kit);
+  play("ana", { kind: "attack", targetId: "guard" }, "Ataco al centinela");
+  assert.ok(combat());
+  const thief = combat()!.actor!;
+  const robbed = play(thief, { kind: "improvise", targetId: "harbormaster", steal: true,
+    improvisation: { id: "arrancar_la_bolsa", name: "Arrancar la bolsa", target: "any", roll: "check", stat: "FUE", difficulty: "media" } },
+  "Le arranco la bolsa");
+  assert.equal(robbed.results[0].rejection?.code, "combat_restriction");
+  assert.equal(store.read().some(({ type }) => type === "npc_robbed"), false);
 });
 
 test("a held opening attack asks for its manual roll on its hero's turn and resumes", (t) => {
@@ -5847,4 +6028,74 @@ test("looting a defeated enemy takes its authored coins and items once, with a c
   assert.deepEqual(store.read().filter(({ seq }) => rest.eventSeqs.includes(seq)).map(({ type }) => type), ["clue_handed_off"]);
   assert.equal(state().party.get("bea")?.inventory.size, 0);
   assert.equal(replay(store.read(), d20Ruleset).seq, state().seq);
+});
+
+test("a combat attack naming a weapon the hero lacks is retried as an attack instead of refused whole", async (t) => {
+  const { store, ctx, state, play, combat, rules } = combatTable(t);
+  play("bea", { kind: "attack", targetId: "guard" });
+  const actor = combat()!.actor!;
+  const text = "Uso mi daga contra el centinela";
+  let attempts = 0;
+  let review = "";
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      if (++attempts === 2) {
+        const last = messages.at(-1);
+        review = last?.role === "user" ? last.text : "";
+      }
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: attempts === 1
+        ? { consumedInputIds: ["m1"], intents: [], dispositions: [{ input: 0, span: text, status: "rejected", reason: "No lleva daga." }] }
+        : { consumedInputIds: ["m1"], intents: [{ id: "stab", actor, kind: "attack", targetId: "guard", span: text }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: state(), events: store.read(),
+    inputs: [{ id: "m1", seat: actor, text }], mustAdvance: true });
+  assert.equal(attempts, 2);
+  assert.match(review, /rechazaste todo lo que declaró .*kind:"attack"/u);
+  assert.deepEqual(plan.intents.map(({ kind, targetId }) => [kind, targetId]), [["attack", "guard"]]);
+  const execution = executeTurnPlan(plan, store, ctx, { manualRolls: false });
+  assert.equal(execution.results[0].status, "applied");
+  assert.ok(rules("act").some(({ seq, payload }) => seq > plan.sequence && payload.args.actorId === actor));
+});
+
+test("a declaration the Brain keeps refusing whole asks that hero what they do instead", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const text = "Apuñalo al centinela";
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["m1"], intents: [],
+        dispositions: [{ input: 0, span: text, status: "rejected", reason: "No corresponde." }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(store.read()), events: store.read(),
+    inputs: [{ id: "m1", seat: "ana", text }], mustAdvance: true });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.intents, []);
+  const execution = executeTurnPlan(plan, store, ctx);
+  const outcome = buildSceneOutcome({ events: store.read(), state: replay(store.read()), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.ok(outcome.beats.some(({ fact }) => fact === "Ana, eso no llega a pasar así. ¿Qué hacés en cambio?"),
+    JSON.stringify(outcome.beats.map(({ fact }) => fact)));
+  const carried = { ...plan, inputs: plan.inputs.map((input) => ({ ...input, carriedOver: true })) };
+  assert.equal(buildSceneOutcome({ events: store.read(), state: replay(store.read()), sessionId: ctx.sessionId,
+    execution: { ...execution, plan: carried }, delivered: [] }).beats.some(({ ref }) => ref.startsWith("refused:")), false);
+});
+
+test("a refusal retry that drops another hero's action keeps the original plan", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const stab = "Apuñalo al centinela";
+  const ask = "¿Y por qué entrarías vos?";
+  const why = { id: "why", kind: "talk", actor: "bea", npcId: "guard", span: ask, dialogueKind: "agenda",
+    questionOutcome: { status: "unknown", reason: "Prefiero guardarme mis motivos." } };
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const first = ++attempts === 1;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["m1", "m2"], intents: first ? [why] : [],
+        dispositions: [{ input: 0, span: stab, status: "rejected", reason: "No corresponde." },
+          ...first ? [] : [{ input: 1, span: ask, status: "rejected", reason: "No corresponde." }]] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(store.read()), events: store.read(),
+    inputs: [{ id: "m1", seat: "ana", text: stab }, { id: "m2", seat: "bea", text: ask }], mustAdvance: true });
+  assert.equal(attempts, 2);
+  assert.deepEqual(plan.intents.map(({ id, actor }) => [id, actor]), [["why", "bea"]]);
 });

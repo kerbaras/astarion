@@ -113,9 +113,12 @@ export function lintAdventureKit(kit: Kit): string[] {
   for (const npc of kit.npcs) {
     const loot = npc.loot ?? [];
     if (loot.filter(({ kind }) => kind === "coins").length > 1) issues.push(`NPC ${npc.id} loot lists coins more than once`);
-    for (const item of index(loot.filter((entry) => entry.kind === "item"), `loot item in NPC ${npc.id}`).values()) {
+    for (const [label, item] of [
+      ...[...index(loot.filter((entry) => entry.kind === "item"), `loot item in NPC ${npc.id}`).values()].map((entry) => ["Loot item", entry] as const),
+      ...[...index(npc.wares ?? [], `ware in NPC ${npc.id}`).values()].map((entry) => ["Ware", entry] as const),
+    ]) {
       const name = lootNames.get(item.id) ?? item.name;
-      if (name !== item.name) issues.push(`Loot item ${item.id} in NPC ${npc.id} is named ${item.name}, elsewhere ${name}`);
+      if (name !== item.name) issues.push(`${label} ${item.id} in NPC ${npc.id} is named ${item.name}, elsewhere ${name}`);
       lootNames.set(item.id, name);
     }
   }

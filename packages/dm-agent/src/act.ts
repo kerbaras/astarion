@@ -19,6 +19,7 @@ const actArgs = z.strictObject({
   hostile: z.boolean().optional().describe("true si la maniobra va contra un objetivo que se resiste, como derribar o desarmar a alguien: abre combate si no lo hay."),
   effect: effectSchema.optional().describe("Solo si la maniobra daña, cura, impone una condición o gasta consumibles; el motor fija los números."),
   onFailure: sceneImprovisationSchema.shape.onFailure,
+  finding: sceneImprovisationSchema.shape.finding,
 });
 export type ActArgs = z.infer<typeof actArgs>;
 
@@ -46,7 +47,7 @@ function maneuverTarget({ actor, targetId, effect, hostile }: ActArgs, request: 
 function intentFor(args: ActArgs, id: string, ruled: Record<string, unknown> | null, request: Pick<BrainContextRequest, "sessionId" | "state">) {
   const base = { id, actor: args.actor, span: args.action };
   const target = args.targetId && args.targetId !== args.actor ? { targetId: args.targetId } : {};
-  const maneuver = { id: maneuverId(args.name), name: args.name, ...args.effect };
+  const maneuver = { id: maneuverId(args.name), name: args.name, ...args.effect, ...(args.finding && { finding: args.finding }) };
   if (args.hostile && !target.targetId) return { error: "Una maniobra hostil necesita targetId." };
   if (ruled?.kind === "attack") {
     if (!target.targetId) return { error: "Un ataque necesita targetId." };

@@ -134,6 +134,8 @@ const handoffClue = z.strictObject({
 });
 const changeNpcDisposition = z.strictObject({ ...sceneScope, npcId: idSchema, disposition: idSchema });
 const lootBody = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema });
+const stealFromNpc = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema });
+const buyWare = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema, wareId: idSchema, quantity: z.int().positive().max(99) });
 const dialogueResponse = z.union([
   z.strictObject({ kind: z.literal("answer"), clueId: idSchema }),
   z.strictObject({ kind: z.literal("identity") }),
@@ -232,6 +234,8 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
   revealClue.extend({ type: z.literal("reveal_clue") }),
   handoffClue.extend({ type: z.literal("handoff_clue") }),
   lootBody.extend({ type: z.literal("loot_body") }),
+  stealFromNpc.extend({ type: z.literal("steal_from_npc") }),
+  buyWare.extend({ type: z.literal("buy_ware") }),
   changeNpcDisposition.extend({ type: z.literal("change_npc_disposition") }),
   recordNpcUtterance.extend({ type: z.literal("record_npc_utterance") }),
   npcDialogue.extend({ type: z.literal("npc_dialogue") }),
@@ -333,6 +337,8 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("clue_revealed"), payload: revealClue }),
   z.strictObject({ ...envelope, type: z.literal("clue_handed_off"), payload: handoffClue }),
   z.strictObject({ ...envelope, type: z.literal("body_looted"), payload: lootBody.extend({ loot: npcLootSchema }) }),
+  z.strictObject({ ...envelope, type: z.literal("npc_robbed"), payload: stealFromNpc.extend({ loot: npcLootSchema }) }),
+  z.strictObject({ ...envelope, type: z.literal("ware_bought"), payload: buyWare.extend({ price: z.int().positive() }) }),
   z.strictObject({ ...envelope, type: z.literal("npc_disposition_changed"), payload: changeNpcDisposition }),
   z.strictObject({
     ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance.extend({

@@ -41,7 +41,8 @@ export function localActions(state: Projection, sessionId: string): ActionState 
 const actorArgs = { actorId: idSchema, targetId: idSchema.optional(), stat: statIdSchema.optional() };
 const actArgs = z.strictObject({ ...actorArgs, presetId: idSchema, special: z.boolean().optional() });
 const improviseArgs = z.strictObject({ ...actorArgs, improvisation: improvisationSchema, reachFeatureId: idSchema.optional(),
-  quickLook: z.literal(true).optional(), failureCost: z.string().trim().min(1).max(240).optional() });
+  quickLook: z.literal(true).optional(), failureCost: z.string().trim().min(1).max(240).optional(),
+  finding: z.string().trim().min(1).max(240).optional() });
 const stuntArgs = z.strictObject({
   ...actorArgs,
   source: z.strictObject({ kind: z.enum(["skill", "item", "weapon", "monster"]), id: idSchema }),

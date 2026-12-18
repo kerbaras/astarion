@@ -401,3 +401,26 @@ test("NPC loot accepts coins and named kit items, and rejects ambiguous entries"
   Object.assign(renamed.kit.npcs[0], { loot });
   assert.throws(() => parseAdventurePackage(renamed), /Loot item sluice_key in NPC porter is named Gate key, elsewhere Sluice key/);
 });
+
+test("NPC wares carry a positive whole price in po and unique ids named like any loot item", () => {
+  const wares = [{ id: "ration", name: "Ration", price: 1 }, { id: "rope", name: "Rope", price: 2 }];
+  const input = kit();
+  Object.assign(input.kit.npcs[0], { wares });
+  const parsed = parseAdventurePackage(input);
+  assert.deepEqual(parsed.schemaVersion === 2 && parsed.kit.npcs[0].wares, wares);
+  for (const [entries, issue] of [
+    [[], /"wares"/],
+    [[{ id: "ration", name: "Ration", price: 0 }], /"wares"/],
+    [[{ id: "ration", name: "Ration", price: 1.5 }], /"wares"/],
+    [[{ id: "coins", name: "Coins", price: 1 }], /A ware cannot be coins/],
+    [[wares[0], wares[0]], /Duplicate ware in NPC guard: ration/],
+  ] as const) {
+    const broken = kit();
+    Object.assign(broken.kit.npcs[0], { wares: entries });
+    assert.throws(() => parseAdventurePackage(broken), issue);
+  }
+  const renamed = kit();
+  renamed.kit.npcs.push({ ...renamed.kit.npcs[0], id: "porter", loot: [{ kind: "item", id: "ration", name: "Hardtack", quantity: 1 }] });
+  Object.assign(renamed.kit.npcs[0], { wares });
+  assert.throws(() => parseAdventurePackage(renamed), /ration in NPC porter is named Hardtack, elsewhere Ration/);
+});
