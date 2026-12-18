@@ -136,7 +136,7 @@ test("Blades validates arguments and the table's clocks", (t) => {
     push: ["dice"], devilsBargain: true }), /not both/);
   assert.throws(() => rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
     push: ["effect", "effect"] }), /each benefit once/);
-  assert.throws(() => rule("create_scoundrel", { id: "full", name: "Full", stress: 9 }), /full stress track/);
+  assert.throws(() => rule("create_scoundrel", { scoundrel: { id: "full", name: "Full", stress: 9 } }), /full stress track/);
   assert.throws(() => rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
     assistId: "vex" }), /cannot assist their own roll/);
   assert.throws(() => rule("create_clock", { clock: { id: "odd", name: "Odd", segments: 5 } }), /4, 6, 8 or 12/);
