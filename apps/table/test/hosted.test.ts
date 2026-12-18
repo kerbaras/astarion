@@ -66,6 +66,16 @@ describe("Hosted Mesa", () => {
     }));
   });
 
+  it("reads a clip with the delivery cue it was performed with", async () => {
+    const clip = (headers: Record<string, string>) => new Response(new Uint8Array([1, 2]), { headers: { "content-type": "audio/mpeg", ...headers } });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(clip({ "x-narration-delivery": "whispers" })).mockResolvedValueOnce(clip({}));
+    const api = new HostedApi(game, password, fetcher);
+    const whispered = await api.narrationAudio(seat.token, 1, 0, new AbortController().signal);
+    expect(whispered?.delivery).toBe("whispers");
+    expect(new Uint8Array(whispered!.audio)).toEqual(new Uint8Array([1, 2]));
+    expect((await api.narrationAudio(seat.token, 1, 1, new AbortController().signal))?.delivery).toBeUndefined();
+  });
+
   it("uses the host's invite path and recovers with the separate table password", async () => {
     expect(hostedGameId(`/play/${game}`)).toBe(game);
     expect(hostedGameId(`/play/${game}/`)).toBe(game);

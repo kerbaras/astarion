@@ -1,5 +1,7 @@
 /** ElevenLabs voices and models land anywhere from -28 to -10 LUFS, so every clip is brought to one level. */
 export const NARRATION_TARGET_LUFS = -20;
+/** A whispered line stays this far under the rest of the narration instead of being raised to it. */
+export const WHISPER_TARGET_LUFS = NARRATION_TARGET_LUFS - 8;
 const PEAK_CEILING = 10 ** (-1 / 20);
 const ABSOLUTE_GATE_LUFS = -70;
 const RELATIVE_GATE_LU = -10;
@@ -59,12 +61,13 @@ export function integratedLoudness(channels: readonly Float32Array[], sampleRate
   return lufs(gated.reduce((sum, block) => sum + block, 0) / gated.length);
 }
 
-/** Linear gain that brings a clip to the target loudness without pushing its peak past -1 dBFS. */
-export function narrationGain(clip: Pick<AudioBuffer, "numberOfChannels" | "sampleRate" | "getChannelData">) {
+/** Linear gain that brings a clip to its delivery's target loudness without pushing its peak past -1 dBFS. */
+export function narrationGain(clip: Pick<AudioBuffer, "numberOfChannels" | "sampleRate" | "getChannelData">, delivery?: string) {
   const channels = Array.from({ length: clip.numberOfChannels }, (_, index) => clip.getChannelData(index));
   const loudness = integratedLoudness(channels, clip.sampleRate);
   if (!Number.isFinite(loudness)) return 1;
   let peak = 0;
   for (const samples of channels) for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
-  return Math.min(10 ** ((NARRATION_TARGET_LUFS - loudness) / 20), PEAK_CEILING / peak);
+  const target = delivery === "whispers" ? WHISPER_TARGET_LUFS : NARRATION_TARGET_LUFS;
+  return Math.min(10 ** ((target - loudness) / 20), PEAK_CEILING / peak);
 }

@@ -510,7 +510,7 @@ test("hosted feed stays plain while a cue selects Spanish v3 for the whole narra
     await request(game + "/actions", 202, { turn: 1, text: "Me acerco a observar la plaza." }, ana.token);
     await request(game + "/actions", 202, { turn: 1, text: "Cubro a mi compañera." }, bea.token);
     const state = await poll(() => request(game, 200, undefined, ana.token), ({ turn }) => turn === 2);
-    const first = { text: `[whispers] ${text}`, model_id: "eleven_v3", language_code: "es" };
+    const first = { text: `[whispers] ${text}`, model_id: "eleven_v4_turbo", language_code: "es" };
     // A listening table gets the first clip while the prose gate reviews the draft; a muted one spends nothing ahead.
     assert.deepEqual(bodies, listening ? [first] : []);
     const entry = state.narration.at(-1);
@@ -520,10 +520,11 @@ test("hosted feed stays plain while a cue selects Spanish v3 for the whole narra
     for (let segment = 0; segment < entry.audioSegments; segment++) {
       const response = await clip(entry.cursor, segment);
       assert.equal(response.status, 200);
+      assert.equal(response.headers.get("x-narration-delivery"), segment === 0 ? "whispers" : null);
       assert.equal(await response.text(), "audio");
     }
     assert.equal(opening.length, listening ? 1 : 0);
-    assert.deepEqual(bodies, [first, { text: `${followup} ${invitation}`, model_id: "eleven_v3", language_code: "es" }]);
+    assert.deepEqual(bodies, [first, { text: `${followup} ${invitation}`, model_id: "eleven_v4_turbo", language_code: "es" }]);
   }
 });
 
