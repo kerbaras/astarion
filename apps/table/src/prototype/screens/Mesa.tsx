@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { actorName } from "../data/party";
 import { RECAP } from "../data/story";
+import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useSheets } from "../hooks/useSheets";
 import { useSimulation } from "../hooks/useSimulation";
 import { InitiativeStrip } from "../mesa/InitiativeStrip";
@@ -61,8 +62,11 @@ export function Mesa({ seatId }: { seatId: string }) {
 }
 
 function Ending({ onBack }: { onBack: () => void }) {
+  const ref = useRef<HTMLElement>(null);
+  useReturnFocus();
+  useEffect(() => ref.current?.focus({ preventScroll: true }), []);
   return (
-    <section className="ending" role="dialog" aria-modal="true" aria-label="Fin de la sesión">
+    <section ref={ref} className="ending" role="dialog" aria-modal="true" aria-label="Fin de la sesión" tabIndex={-1}>
       <Ribbon height={48} />
       <p className="caption">Fin de la sesión</p>
       <h1 className="display">Hasta la próxima marea</h1>

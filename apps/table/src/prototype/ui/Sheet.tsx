@@ -1,5 +1,6 @@
 import { ChevronLeft, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { useReturnFocus } from "../hooks/useReturnFocus";
 
 type Props = {
   label: string;
@@ -16,10 +17,11 @@ type Props = {
 /** Bottom sheet: r24 top, grabber, flat scrim. Escape and the system back pop one level. */
 export function Sheet({ label, title, nested, full, top, onBack, children, footer }: Props) {
   const ref = useRef<HTMLElement>(null);
+  useReturnFocus();
 
   useEffect(() => {
     if (!top) return;
-    ref.current?.focus({ preventScroll: true });
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onBack();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
