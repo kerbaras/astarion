@@ -12,7 +12,13 @@ const detectArgs = z.strictObject({
 });
 const { $schema: _dialect, ...parameters } = z.toJSONSchema(detectArgs, { target: "draft-7", io: "input" });
 
-const words = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const focusStopwords = new Set([
+  "con", "del", "desde", "ella", "esa", "ese", "esta", "este", "esto", "las", "los", "para", "por", "que", "sin", "una", "uno",
+  "and", "are", "for", "from", "into", "that", "the", "them", "this", "was", "were", "with",
+]);
+const words = (text: string) =>
+  (text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter((word) => word.length >= 3 && !focusStopwords.has(word));
 const socialSkills = new Set(["persuadir", "enganar", "intimidar"]);
 
 export function detectTool({ state, sessionId, inputs, events }: Pick<BrainContextRequest, "state" | "sessionId" | "inputs" | "events">) {

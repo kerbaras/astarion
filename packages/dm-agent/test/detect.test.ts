@@ -195,14 +195,15 @@ test("a dialogue check does not become detection because the same clue can also 
   assert.match(result.nextStep, /checkId:"buscar_grabado"/u);
 });
 
-test("detect proposes reading a visible rune for its finding, but not breaking it", (t) => {
-  const finding = "La runa rota deja entrar agua en el túnel.";
-  const { store, record, request } = setup(t, "patio", ({ topologies }) => {
+const runeFinding = "La runa rota deja entrar agua por la grieta del túnel.";
+
+function runeSetup(t: TestContext) {
+  return setup(t, "patio", ({ topologies }) => {
     const patio = topologies[0].scenes[0];
     patio.features.push({
       id: "sello", name: "Sello", initialState: "inestable", states: ["inestable", "leido", "roto"],
       transitions: [
-        { id: "leer", from: "inestable", to: "leido", action: "Leer la runa", observation: true, finding },
+        { id: "leer", from: "inestable", to: "leido", action: "Leer la runa", observation: true, finding: runeFinding },
         { id: "romper", from: "inestable", to: "roto", action: "Romper la runa", finding: "La piedra se parte." },
       ],
     });
@@ -215,13 +216,17 @@ test("detect proposes reading a visible rune for its finding, but not breaking i
       reason: "Romper la runa del sello", success: [{ type: "feature", featureId: "sello", transitionId: "romper" }],
     });
   });
+}
+
+test("detect proposes reading a visible rune for its finding, but not breaking it", (t) => {
+  const { store, record, request } = runeSetup(t);
   const args = { heroId: "ana", focus: "runa" };
   const before = detectTool(request()).execute(args);
   assert.ok(!("error" in before));
   assert.deepEqual(before.eligibleChecks[0], { checkId: "leer_sello", eligible: true, alreadyDiscovered: false });
   assert.ok(!before.eligibleChecks.some(({ checkId }) => checkId === "romper_sello"));
   assert.match(before.nextStep, /checkId:"leer_sello"/u);
-  assert.ok(!JSON.stringify(before).includes(finding));
+  assert.ok(!JSON.stringify(before).includes(runeFinding));
 
   const roll = record({ type: "resolve_stakes_check", playerId: "ana", checkId: "leer_sello", manual: true });
   assert.equal(roll.type, "roll_requested");
@@ -231,6 +236,14 @@ test("detect proposes reading a visible rune for its finding, but not breaking i
   assert.ok(!("error" in after));
   assert.equal(after.eligibleChecks[0].alreadyDiscovered, true);
   assert.doesNotMatch(after.nextStep, /submit_turn_plan/u);
+});
+
+test("a shared preposition does not recommend reading a rune when looking for a passage", (t) => {
+  const { request } = runeSetup(t);
+  const result = detectTool(request()).execute({ focus: "pasadizo por debajo" });
+  assert.ok(!("error" in result));
+  assert.ok(result.eligibleChecks.some(({ checkId, eligible }) => checkId === "leer_sello" && eligible));
+  assert.doesNotMatch(result.nextStep, /submit_turn_plan/u);
 });
 
 test("detect returns no proposal in an empty scene and handles invalid input", (t) => {
