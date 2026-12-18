@@ -156,7 +156,7 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
 
   const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
   const own = bare(sheet.name);
-  if (otherSubjects.map(bare).some((name) => name && name !== own && mentions(text, name))) return "";
+  const namesAnotherSubject = otherSubjects.map(bare).some((name) => name && name !== own && mentions(text, name));
   const asks = (labels: string[]) => labels.some((label) => label && mentions(text, label));
   const statusLabels = ["como estoy", "estado"];
   const healthLabels = ["pv", "pg", "hp", "puntos de vida", "puntos de golpe", "vida"];
@@ -166,26 +166,28 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   const actionLabels = ["acciones", "habilidades"];
   const labels = [...statusLabels, ...healthLabels, ...defenseLabels, ...attributeLabels, ...resourceLabels, ...actionLabels,
     ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => label)];
-  const answers: string[] = [];
-  const status = asks(statusLabels);
-  if (status || asks(healthLabels)) {
-    answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
+  if (!namesAnotherSubject) {
+    const answers: string[] = [];
+    const status = asks(statusLabels);
+    if (status || asks(healthLabels)) {
+      answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
+    }
+    if (status || asks(defenseLabels)) {
+      answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
+    }
+    const attributes = asks(attributeLabels);
+    for (const { label, value, detail } of sheet.attributes) {
+      if (attributes || asks([label])) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
+    }
+    for (const { label, value } of sheet.facts) {
+      if (asks([label])) answers.push(`${label}: ${value}.`);
+    }
+    const resources = asks(resourceLabels);
+    for (const { label, remaining, max } of sheet.resources) {
+      if (resources || asks([label])) answers.push(`${label}: ${remaining}/${max}.`);
+    }
+    if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
+    if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
   }
-  if (status || asks(defenseLabels)) {
-    answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
-  }
-  const attributes = asks(attributeLabels);
-  for (const { label, value, detail } of sheet.attributes) {
-    if (attributes || asks([label])) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
-  }
-  for (const { label, value } of sheet.facts) {
-    if (asks([label])) answers.push(`${label}: ${value}.`);
-  }
-  const resources = asks(resourceLabels);
-  for (const { label, remaining, max } of sheet.resources) {
-    if (resources || asks([label])) answers.push(`${label}: ${remaining}/${max}.`);
-  }
-  if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
-  if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
   return asks(labels) ? "" : searchRules(rules, question, { limit: 1 }).map(formatRule).join(" ");
 }

@@ -344,7 +344,7 @@ export const dnd5eRuleset = {
       actions: { check: actions.check, saving_throw: actions.saving_throw, attack: actions.attack, cast_spell: actions.cast_spell, rest: actions.rest },
       offensiveActions: ["attack", "cast_spell"],
       rules: [
-        { id: "5e-check", kind: "rule", title: "Ability checks and saving throws", source: "SRD 5.1",
+        { id: "5e-check", kind: "rule", title: "Ability checks and saving throws (pruebas de característica y tiradas de salvación)", source: "SRD 5.1",
           text: "Roll d20 plus the ability modifier and applicable proficiency bonus; meet or exceed the DC." },
         ...dnd5eCatalog.spells.map((data) => ({ id: data.id, kind: "spell" as const, title: data.name,
           text: data.description.join("\n"), source: "SRD 5.1", data })),

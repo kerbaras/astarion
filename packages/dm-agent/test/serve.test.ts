@@ -144,6 +144,9 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   const healing = await request(game + "/messages", 200,
     { kind: "query", turn: first.turn, text: "¿Cuántos puntos de golpe recupera Cure Wounds?" }, ada.token);
   assert.match(healing.answer, /^Cure Wounds: .*1d8 \+ your spellcasting ability modifier/);
+  const savingThrows = await request(game + "/messages", 200,
+    { kind: "query", turn: first.turn, text: "¿Cómo funcionan las tiradas de salvación cuando Bea ataca?" }, ada.token);
+  assert.match(savingThrows.answer, /^Ability checks and saving throws .*: Roll d20 plus the ability modifier/);
   await send(ada.token, first.turn, "Miro entre los juncos.");
   const checked = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
     .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
