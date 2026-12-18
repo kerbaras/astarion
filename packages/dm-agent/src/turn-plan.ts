@@ -1517,7 +1517,7 @@ function declaredActionProblem(
 ) {
   const onrollInputs = inputs.filter(({ text }) => !/^\s*offroll(?![\p{L}\p{M}\p{N}_])/iu.test(text));
   const textBySeat = new Map<string, string[]>();
-  for (const { seat, text } of onrollInputs) {
+  for (const { seat, text } of inputs) {
     const texts = textBySeat.get(seat) ?? [];
     texts.push(text);
     textBySeat.set(seat, texts);
