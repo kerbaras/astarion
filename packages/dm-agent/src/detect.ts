@@ -2,6 +2,7 @@ import { locationExits, presentHeroes, stakesCheckBlocker } from "@astarion/engi
 import { z } from "zod";
 import { partyLocationId } from "./cartographer.js";
 import type { BrainContextRequest, ContextTool } from "./context-system.js";
+import { committedFindings } from "./findings.js";
 import { hiddenFeature } from "./table-knowledge.js";
 import { spotlightSeats } from "./turn-plan.js";
 
@@ -12,8 +13,9 @@ const detectArgs = z.strictObject({
 const { $schema: _dialect, ...parameters } = z.toJSONSchema(detectArgs, { target: "draft-7", io: "input" });
 
 const words = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const socialSkills = new Set(["persuadir", "enganar", "intimidar"]);
 
-export function detectTool({ state, sessionId, inputs }: Pick<BrainContextRequest, "state" | "sessionId" | "inputs">) {
+export function detectTool({ state, sessionId, inputs, events }: Pick<BrainContextRequest, "state" | "sessionId" | "inputs" | "events">) {
   return {
     tool: {
       name: "detect",
@@ -40,21 +42,30 @@ export function detectTool({ state, sessionId, inputs }: Pick<BrainContextReques
       const rank = <T,>(matches: { value: T; score: number }[]) => matches.sort((a, b) => b.score - a.score);
       const discoveredClues = new Set([...world?.clues ?? []].filter(([, clue]) =>
         clue.discoveries.some((entry) => entry.sessionId === sessionId && entry.recipients.includes(heroId))).map(([id]) => id));
-      const knownFeatures = new Set([...discoveredClues].flatMap((id) =>
-        world!.clues.get(id)!.definition.discoveries.flatMap((discovery) =>
-          discovery.topologyId === world!.topology.id && discovery.sceneId === sceneId && "featureId" in discovery
-            ? [discovery.featureId] : [])));
+      const findings = committedFindings(state, events, sessionId, state.seq).filter((finding) => finding.sceneId === sceneId);
       const checks = rank((scene?.definition.checks ?? []).flatMap((check) => {
+        if (check.target.type === "npc" || (check.skill && socialSkills.has(check.skill))) return [];
         const targets = [...check.success, ...check.failure, ...check.natural20, ...check.natural1].flatMap((effect) => {
           if (effect.type === "clue") {
             const clue = world?.clues.get(effect.clueId)?.definition;
-            return clue ? [{ found: discoveredClues.has(clue.id), terms: [clue.id, clue.fact, effect.sourceId] }] : [];
+            if (effect.method !== "inspect" || !clue?.discoveries.some((discovery) =>
+              discovery.method === "inspect" && discovery.featureId === effect.sourceId
+              && discovery.topologyId === world?.topology.id && discovery.sceneId === sceneId)) return [];
+            return [{ found: discoveredClues.has(clue.id), terms: [clue.id, clue.fact, effect.sourceId] }];
           }
           if (effect.type !== "feature") return [];
           const feature = scene?.features.get(effect.featureId);
           const transition = feature?.transitions?.find(({ id }) => id === effect.transitionId);
-          if (!feature || !transition || !hiddenFeature({ state: transition.from }) || hiddenFeature({ state: transition.to })) return [];
-          return [{ found: !hiddenFeature(feature) || knownFeatures.has(feature.id), terms: [feature.id, feature.name, transition.action] }];
+          if (!feature || !transition) return [];
+          const terms = [feature.id, feature.name, transition.action];
+          if (hiddenFeature({ state: transition.from }) && !hiddenFeature({ state: transition.to })) {
+            return [{ found: !hiddenFeature(feature), terms }];
+          }
+          if (!transition.finding || !(check.observation || transition.observation)) return [];
+          return [{
+            found: findings.some(({ featureId, transitionId }) => featureId === feature.id && transitionId === transition.id),
+            terms: [...terms, transition.finding],
+          }];
         });
         if (!targets.length) return [];
         const blocker = present.includes(heroId)

@@ -29,7 +29,7 @@ const blockedCheck: StakesCheckDefinition = {
   requiresReach: true, success: [{ type: "feature", featureId: "escotilla", transitionId: "destapar" }],
 };
 
-function setup(t: TestContext, sceneId = "patio") {
+function setup(t: TestContext, sceneId = "patio", editKit?: (kit: CampaignPackageV2["kit"]) => void) {
   const kit: CampaignPackageV2 = {
     schemaVersion: 2, id: "detect_kit", title: "El patio", ruleset: { id: "astarion-d20", version: "0.3.0" },
     language: "es", toneNotes: [], contentToAvoid: [],
@@ -84,6 +84,7 @@ function setup(t: TestContext, sceneId = "patio") {
       twists: [], bosses: [], palettes: [],
     },
   };
+  editKit?.(kit.kit);
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
   const record = (command: Command, actor = "dm") => store.record(command, { sessionId, actor });
@@ -154,6 +155,82 @@ test("detect marks canon discoveries and does not propose repeating them", (t) =
   assert.ok(!("error" in otherHero));
   assert.equal(otherHero.eligibleChecks[0].alreadyDiscovered, false);
   assert.match(otherHero.nextStep, /checkId:"buscar_grabado"/u);
+});
+
+test("an NPC warning about a hidden tile does not locate the tile", (t) => {
+  const { record, request } = setup(t, "patio", ({ clues }) => {
+    clues.push({
+      id: "aviso_baldosa", fact: "Hay una trampa bajo una baldosa del patio.",
+      discoveries: [
+        { topologyId: "valle", sceneId: "patio", featureId: "baldosa", method: "inspect" },
+        { topologyId: "valle", sceneId: "patio", npcId: "guardia", method: "ask" },
+      ],
+    });
+  });
+  record({ type: "npc_dialogue", sceneId: "patio", npcId: "guardia", response: { kind: "answer", clueId: "aviso_baldosa" },
+    recipients: ["ana"], cause });
+  const brain = request();
+  assert.equal(brain.state.sceneWorld?.clues.get("aviso_baldosa")?.discoveries[0]?.method, "ask");
+  assert.equal(brain.state.sceneWorld?.scenes.get("patio")?.features.get("baldosa")?.state, "hidden");
+  const result = detectTool(brain).execute({ heroId: "ana", focus: "baldosa" });
+  assert.ok(!("error" in result));
+  assert.deepEqual(result.eligibleChecks[0], { checkId: "buscar_baldosa", eligible: true, alreadyDiscovered: false });
+  assert.match(result.nextStep, /checkId:"buscar_baldosa"/u);
+});
+
+test("a dialogue check does not become detection because the same clue can also be inspected", (t) => {
+  const { request } = setup(t, "patio", ({ clues, topologies }) => {
+    clues[0].discoveries.push({ topologyId: "valle", sceneId: "patio", npcId: "guardia", method: "ask" });
+    topologies[0].scenes[0].checks!.push({
+      ...clueCheck, id: "calmar_guardia", target: { type: "npc", npcId: "guardia" }, skill: "persuadir",
+      reason: "Calmar al guardia para que cuente qué dice el grabado",
+      success: [{ type: "clue", clueId: "grabado", method: "ask", sourceId: "guardia" }],
+    });
+  });
+  const brain = request();
+  assert.deepEqual(brain.planContext.scene?.checks.find(({ id }) => id === "calmar_guardia")?.unavailableFor, []);
+  const result = detectTool(brain).execute({ focus: "grabado" });
+  assert.ok(!("error" in result));
+  assert.ok(!result.eligibleChecks.some(({ checkId }) => checkId === "calmar_guardia"));
+  assert.match(result.nextStep, /checkId:"buscar_grabado"/u);
+});
+
+test("detect proposes reading a visible rune for its finding, but not breaking it", (t) => {
+  const finding = "La runa rota deja entrar agua en el túnel.";
+  const { store, record, request } = setup(t, "patio", ({ topologies }) => {
+    const patio = topologies[0].scenes[0];
+    patio.features.push({
+      id: "sello", name: "Sello", initialState: "inestable", states: ["inestable", "leido", "roto"],
+      transitions: [
+        { id: "leer", from: "inestable", to: "leido", action: "Leer la runa", observation: true, finding },
+        { id: "romper", from: "inestable", to: "roto", action: "Romper la runa", finding: "La piedra se parte." },
+      ],
+    });
+    patio.checks!.push({
+      ...clueCheck, id: "leer_sello", target: { type: "feature", featureId: "sello" }, observation: true,
+      stat: "INT", skill: "saber_arcano", reason: "Descifrar la runa del sello",
+      success: [{ type: "feature", featureId: "sello", transitionId: "leer" }],
+    }, {
+      ...clueCheck, id: "romper_sello", target: { type: "feature", featureId: "sello" }, stat: "FUE", skill: "atletismo",
+      reason: "Romper la runa del sello", success: [{ type: "feature", featureId: "sello", transitionId: "romper" }],
+    });
+  });
+  const args = { heroId: "ana", focus: "runa" };
+  const before = detectTool(request()).execute(args);
+  assert.ok(!("error" in before));
+  assert.deepEqual(before.eligibleChecks[0], { checkId: "leer_sello", eligible: true, alreadyDiscovered: false });
+  assert.ok(!before.eligibleChecks.some(({ checkId }) => checkId === "romper_sello"));
+  assert.match(before.nextStep, /checkId:"leer_sello"/u);
+  assert.ok(!JSON.stringify(before).includes(finding));
+
+  const roll = record({ type: "resolve_stakes_check", playerId: "ana", checkId: "leer_sello", manual: true });
+  assert.equal(roll.type, "roll_requested");
+  record({ type: "answer_roll", rollId: roll.payload.rollId, answer: { faces: [16] } }, "ana");
+  record(resumeRule(store.project(), roll.payload.rollId));
+  const after = detectTool(request()).execute(args);
+  assert.ok(!("error" in after));
+  assert.equal(after.eligibleChecks[0].alreadyDiscovered, true);
+  assert.doesNotMatch(after.nextStep, /submit_turn_plan/u);
 });
 
 test("detect returns no proposal in an empty scene and handles invalid input", (t) => {
