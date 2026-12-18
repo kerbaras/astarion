@@ -40,7 +40,8 @@ function kit(): CampaignPackageV2 {
             description: "Un pozo de piedra en medio de la plaza.", mood: "Silencio tenso", sensoryFrame: "Huele a barro y a lluvia.",
             gmNotes: SECRET,
             features: [
-              { id: "well", name: "Pozo", initialState: "tapado", states: ["tapado", "abierto"], zone: "cerca", approach: "acercarse al brocal" },
+              { id: "well", name: "Pozo", initialState: "tapado", states: ["tapado", "abierto"], zone: "cerca", approach: "acercarse al brocal",
+                transitions: [{ id: "destapar", from: "tapado", to: "abierto", action: "quitar la tapa" }] },
               { id: "hatch", name: "Trampilla", initialState: "oculta", states: ["oculta", "visible"] },
             ] },
           { ...scene("nave", "temple", 1), terminal: true },
@@ -69,13 +70,14 @@ const ana: CharacterSheet = {
   deathSaves: { successes: 0, failures: 0, dead: false, stabilized: false },
 };
 
-async function describe(t: TestContext) {
+async function describe(t: TestContext, play?: (store: SqliteCanonLog) => void) {
   const store = new SqliteCanonLog(":memory:", d20Ruleset);
   t.after(() => store.close());
   const setup = { sessionId, actor: "setup" };
   store.initialize(kit(), 7, setup);
   store.record({ type: "enter_scene", sceneId: "square", cause: { sourceId: "setup" } }, setup);
   store.record({ type: "set_sheet", playerId: "ana", sheet: ana }, setup);
+  play?.(store);
   const events = store.read();
   const state = replay(events, d20Ruleset);
   const knowledge = tableKnowledge(state, sessionId);
@@ -95,7 +97,7 @@ test("describe paints the scene, a visible feature, someone present and a hero f
   assert.equal(scene.kind, "scene");
   assert.equal(scene.description, "Un pozo de piedra en medio de la plaza.");
   assert.equal(scene.mood, "Silencio tenso");
-  assert.equal(scene.sensoryFrame, "Huele a barro y a lluvia.");
+  assert.equal(scene.arrivalFrame, "Huele a barro y a lluvia.");
   assert.deepEqual(scene.location, { name: "Phandalin", description: "Tejados bajos alrededor de una plaza embarrada.", mood: "Recelo" });
   assert.deepEqual(scene.features, [{ name: "Pozo", state: "tapado" }]);
   assert.deepEqual(scene.present, ["la guardiana"]);
@@ -122,4 +124,13 @@ test("describe answers nothing visible for hidden or unknown things, and never l
   for (const secret of [SECRET, "Trampilla", "Brena", "Sombra", "Templo Hueco", "Cuidar el pozo"]) {
     assert.ok(!said.includes(secret), `${secret} stays off the narrator's table`);
   }
+});
+
+test("the arrival frame drops once something in the scene changes", async (t) => {
+  const look = await describe(t, (store) => store.record(
+    { type: "transition_feature", sceneId: "square", featureId: "well", transitionId: "destapar", cause: { sourceId: "ana" } },
+    { sessionId, actor: "dm" }));
+  const scene = await look("escena");
+  assert.equal(scene.arrivalFrame, undefined);
+  assert.deepEqual(scene.features, [{ name: "Pozo", state: "abierto" }]);
 });

@@ -1,4 +1,4 @@
-import { projectScene, routeBlocker } from "@astarion/engine";
+import { arrivalSceneId, presentHeroes, projectScene, routeBlocker } from "@astarion/engine";
 import type { Projection } from "@astarion/engine";
 import { characterSheetSchema } from "@astarion/engine/rulesets/d20";
 import { z } from "zod";
@@ -35,7 +35,7 @@ function sceneDescription(state: Projection, sessionId: string, knowledge: Table
     name: knowledge.sceneName(scene.id) ?? "este lugar",
     description: prose(scene.description),
     mood: prose(scene.mood),
-    sensoryFrame: prose(scene.sensoryFrame),
+    arrivalFrame: unchangedSinceArrival(state, sessionId) ? prose(scene.sensoryFrame) : undefined,
     images: scene.images.flatMap(({ caption }) => caption ? [prose(caption)] : []),
     location: location && {
       name: knowledge.sceneName(`location:${location.id}`) ?? location.name,
@@ -44,10 +44,18 @@ function sceneDescription(state: Projection, sessionId: string, knowledge: Table
     },
     features: visibleFeatures(state, sessionId, knowledge).map(({ name, state: featureState }) => ({ name, state: featureState })),
     present: [...scene.npcs.keys()].map((id) => knowledge.npcLabel(id) ?? "la persona"),
-    party: [...state.party.values()].map(({ sheet }) => String(sheet.name)),
+    party: presentHeroes(state, sessionId).map((id) => String(state.party.get(id)!.sheet.name)),
     exits: scene.reachableExits.filter((route) => !routeBlocker(world, sessionId, route))
-      .map((route) => knowledge.sceneName(route.to) ?? "camino adelante"),
+      .map((route) => knowledge.sceneName(arrivalSceneId(world, route.to)) ?? "camino adelante"),
   };
+}
+
+/** The authored arrival frame holds only until something in the scene changes during this visit. */
+function unchangedSinceArrival(state: Projection, sessionId: string) {
+  const sceneId = state.sessions.get(sessionId)?.sceneId;
+  const scene = sceneId ? state.sceneWorld?.scenes.get(sceneId) : undefined;
+  const arrived = state.sceneWorld?.visits.get(sessionId)?.filter((visit) => visit.sceneId === sceneId).at(-1)?.entered.seq ?? 0;
+  return [...scene?.features.values() ?? []].every(({ changedBy }) => !changedBy || changedBy.seq < arrived);
 }
 
 function visibleFeatures(state: Projection, sessionId: string, knowledge: TableKnowledge) {
