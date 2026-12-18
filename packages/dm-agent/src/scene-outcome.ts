@@ -2239,7 +2239,8 @@ function departureInvitation(execution: PlanExecutionResult, state: Projection, 
   const travel = held && execution.plan.intents.find(({ id }) => id === held.intentId);
   const destination = travel && travelDestination(state, travel);
   if (!held?.rejection || !destination) return undefined;
-  const name = knowledge.sceneName(destination);
+  const sameDestination = (held.rejection.destinationIds ?? []).every((id) => id === destination);
+  const name = sameDestination && knowledge.sceneName(destination);
   const question = name ? `¿Por dónde van hacia ${name}?` : "¿Por dónde siguen?";
   return { invitation: { question, choices: [...held.rejection.alternatives.map(knowledge.routeText), "Quedarse y seguir acá"] } };
 }

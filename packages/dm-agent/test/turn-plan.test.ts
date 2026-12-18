@@ -1706,6 +1706,62 @@ test("heroes who pick different open routes to the same scene are asked which wa
   });
 });
 
+test("heroes who pick routes to different scenes are each offered their own destination", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].routes.push({ id: "direct", from: "yard", to: "end", method: "travel", requires: [] });
+  const { store, ctx } = setupStore(t, 12, kit);
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "Entro a la sala" }, { seat: "bea", text: "Yo voy directo al valle" }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Entro a la sala", routeId: "enter_travel" },
+      { id: "t2", kind: "travel", actor: "bea", span: "voy directo al valle", routeId: "direct" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, rejection }) => [intentId, rejection?.alternatives]), [
+    ["t1", ["Ir con Ana hacia Sala de cadenas", "Ir con Bea hacia Salida del dique"]],
+    ["t2", ["Ir con Bea hacia Salida del dique", "Ir con Ana hacia Sala de cadenas"]],
+  ]);
+  const outcome = buildSceneOutcome({
+    events: store.read(), state: replay(store.read(), d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [],
+    transcript: { narration: [{ text: "Una puerta lleva a la Sala de cadenas y otro camino a la Salida del dique." }] },
+  });
+  assert.deepEqual(outcome.invitation, {
+    question: "¿Por dónde siguen?",
+    choices: ["Ir con Ana hacia Sala de cadenas", "Ir con Bea hacia Salida del dique", "Quedarse y seguir acá"],
+  });
+});
+
+test("a split question names no single scene when a vetoed hero heads elsewhere", (t) => {
+  const kit = sluiceKit();
+  kit.kit.topologies[0].routes.push({ id: "direct", from: "yard", to: "end", method: "travel", requires: [] });
+  const { store, ctx } = setupStore(t, 12, kit);
+  store.record({ type: "set_sheet", playerId: "cai", sheet: makeSheet("cai", "Caio") }, ctx);
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 2, sequence: store.project().seq,
+    inputs: [{ seat: "ana", text: "Entro a la sala" }, { seat: "bea", text: "Yo voy directo al valle" }],
+    stayVetoes: [{ actor: "cai", agreedRouteIds: ["enter_travel"] }],
+    intents: [
+      { id: "t1", kind: "travel", actor: "ana", span: "Entro a la sala", routeId: "enter_travel" },
+      { id: "t2", kind: "travel", actor: "bea", span: "voy directo al valle", routeId: "direct" },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, rejection }) => [intentId, rejection?.code]), [["t1", "party_split"], ["t2", "party_stayed"]]);
+  const events = store.read();
+  const sceneVisit = [...events].reverse().find(({ type }) => type === "scene_entered")!.seq;
+  const outcome = buildSceneOutcome({
+    events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution,
+    delivered: [`stay-prompt:${JSON.stringify([sceneVisit, "direct", "cai"])}`],
+    transcript: { narration: [{ text: "Una puerta lleva a la Sala de cadenas y otro camino a la Salida del dique." }] },
+  });
+  assert.deepEqual(outcome.invitation, {
+    question: "¿Por dónde siguen?",
+    choices: ["Ir con Ana hacia Sala de cadenas", "Ir con Bea hacia Salida del dique", "Quedarse y seguir acá"],
+  });
+});
+
 test("agreeing to one held route preserves that player's veto on the other route", (t) => {
   const { store, ctx } = setupStore(t);
   store.record({ type: "set_sheet", playerId: "cai", sheet: makeSheet("cai", "Caio") }, ctx);
