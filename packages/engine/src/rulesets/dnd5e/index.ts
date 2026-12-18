@@ -212,7 +212,7 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
       const restored = <T extends { max: number; remaining: number }>(pool: T): T => ({ ...pool, remaining: pool.max });
       const pools = <T extends { max: number; remaining: number }>(record: Record<string, T>) =>
         Object.fromEntries(Object.entries(record).map(([id, pool]) => [id, restored(pool)]));
-      const target = { ...actor, hitDice: actor.hitDice.map((pool) => ({ ...pool })), pactSlots: pools(actor.pactSlots),
+      let target: Character = { ...actor, hitDice: actor.hitDice.map((pool) => ({ ...pool })), pactSlots: pools(actor.pactSlots),
         resources: Object.fromEntries(Object.entries(actor.resources).map(([id, resource]) => [id,
           input.kind === "long" || resource.recharge === "short" ? { ...resource, pool: restored(resource.pool) } : resource])) };
       if (input.kind === "long") {
@@ -227,7 +227,7 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
           recover--;
         }
         target.exhaustion = Math.max(0, target.exhaustion - 1);
-        target.hp = maxHp(target);
+        target = heal(target, maxHp(target));
         target.tempHp = 0;
         target.spellSlots = pools(actor.spellSlots);
       } else {
@@ -237,7 +237,7 @@ function resolve({ action, args }: Proposal, dice: Dice, revision = 0, context?:
           const bonus = modifier(actor, "con");
           const { total } = dice.roll({ roller: actor.id, label: "hit die", count: 1, sides, terms: [{ label: "Constitution", value: bonus }] });
           pool.remaining--;
-          target.hp = Math.min(maxHp(target), target.hp + Math.max(0, total + bonus));
+          target = heal(target, Math.max(0, total + bonus));
         }
       }
       return { kind: action, rest: input.kind, updates: [target] };

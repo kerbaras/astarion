@@ -19,7 +19,7 @@ export function conditionImmune(actor: Character, condition: Condition): boolean
 }
 
 export function incapacitated(actor: Character): boolean {
-  return actor.death.dead || has(actor, "incapacitated", "paralyzed", "petrified", "stunned", "unconscious");
+  return actor.hp === 0 || actor.death.dead || has(actor, "incapacitated", "paralyzed", "petrified", "stunned", "unconscious");
 }
 
 export function d20(

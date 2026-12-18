@@ -109,6 +109,28 @@ test("dropping to 0 HP respects prone and unconscious immunities", (t) => {
   }
 });
 
+test("an unconsciousness-immune actor at 0 HP cannot act or rest, and healing clears death saves", (t) => {
+  const { log, ada, rule, actor } = game(t);
+  ada({ hp: 5, conditionImmunities: ["unconscious"], hitDice: [{ sides: 8, max: 1, remaining: 1 }] });
+  rule("roll_initiative", { actors: ["ada"] });
+  const { initiative: order } = dnd5eState(log.project().systemState!).turns.bridge;
+  log.record({ type: "start_combat", order }, context);
+  rule("damage", { targetId: "ada", damage: [{ type: "bludgeoning", amount: 5 }] });
+  log.record({ type: "next_turn" }, context);
+  assert.equal(has(actor(), "unconscious"), false);
+  assert.throws(() => rule("cast_spell", { actorId: "ada", spellId: "light", level: 0 }), /incapacitated/);
+  assert.throws(() => log.record({ type: "next_turn" }, context), /Resolve the current death save/);
+  rule("death_save", { actorId: "ada" }, [5]);
+  assert.equal(actor().death.failures, 1);
+  log.record({ type: "end_combat", reason: "ended" }, context);
+  assert.throws(() => rule("rest", { actorId: "ada", kind: "short", hitDice: [8] }), /cannot rest now/);
+  assert.throws(() => rule("rest", { actorId: "ada", kind: "long" }), /cannot rest now/);
+  rule("heal", { targetId: "ada", amount: 1 });
+  assert.deepEqual([actor().hp, actor().death.failures], [1, 0]);
+  rule("rest", { actorId: "ada", kind: "long" });
+  assert.deepEqual([actor().hp, actor().death.failures], [20, 0]);
+});
+
 test("5e short and long rests manage hit dice, slots and recharge pools", (t) => {
   const { ada, rule, actor } = game(t);
   ada({ level: 4, hp: 5, hitDice: [{ sides: 8, max: 4, remaining: 3 }], spellSlots: { "2": { max: 2, remaining: 2 } },
