@@ -8,6 +8,7 @@ import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import type { CampaignPackageV2, StakesCheckDefinition } from "@astarion/package-schema";
 import { tableKnowledge } from "../src/context-system.js";
 import type { BrainContextRequest } from "../src/context-system.js";
+import { committedFindings } from "../src/findings.js";
 import { investigateInContext } from "../src/index.js";
 import { loadDemoKitCampaign } from "../src/text-session.js";
 import { buildPlanContext, turnPlanIntentSchema } from "../src/turn-plan.js";
@@ -196,6 +197,26 @@ test("investigate parses a Storyteller cue's check and keeps the secret GM-only"
   assert.equal(cue.hiddenFromNarrator, true);
   assert.deepEqual(cue.intent?.improvisation, { id: "investigar", name: "Investigar", target: "self",
     roll: "check", stat: "INT", skill: "investigar", difficulty: "muy_dificil" });
+});
+
+test("an improvised gated search does not write the unbound Storyteller secret to canon", (t) => {
+  const { request, store } = setup(t);
+  const initial = request();
+  const secret = "La tinta fue mezclada con ceniza de sauce.";
+  const [cue] = investigate(initial, inspect("azulejos"), [{ id: "mural", trigger: "azulejos", secret }]).matches;
+  const span = "Reviso los azulejos";
+  const intent = turnPlanIntentSchema.parse({ ...cue.intent, id: "i1", span });
+  const execution = executeTurnPlan({ runId: ctx.sessionId, turn: 1, sequence: initial.state.seq,
+    inputs: [{ seat: "ana", text: span }], intents: [intent] }, store, ctx, { manualRolls: true });
+  assert.equal(execution.results[0].status, "awaiting_roll");
+  const rollId = execution.results[0].rollId!;
+  store.record({ type: "answer_roll", rollId, answer: { faces: [19] } }, { ...ctx, actor: "ana" });
+  const resolved = store.record(resumeRule(request().state, rollId), ctx);
+  assert.equal(resolved.type, "rule_resolved");
+  assert.equal((resolved.payload.outcome as { check?: { success?: boolean } }).check?.success, true);
+  const after = request();
+  assert.ok(!JSON.stringify(after.events).includes(secret));
+  assert.deepEqual(committedFindings(after.state, after.events, ctx.sessionId, after.state.seq), []);
 });
 
 test("investigate offers an engine-executable fallback for an unmatched target", (t) => {
