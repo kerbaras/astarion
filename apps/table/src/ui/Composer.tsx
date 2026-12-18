@@ -8,6 +8,7 @@ type Props = {
   text: string;
   onText: (text: string) => void;
   voice: Voice;
+  callMode: boolean;
   /** Why the composer is closed, shown in place of the prompt; null when open. */
   closed: string | null;
   /** Changes when something else filled the draft and wants the player to keep typing. */
@@ -22,7 +23,7 @@ type Props = {
 const MAX_HEIGHT_PX = 120;
 const MAX_TEXT = 1000;
 
-export function Composer({ name, text, onText, voice, closed, focusToken, onFocus, onSend, query, prompt, reportFailure = true }: Props) {
+export function Composer({ name, text, onText, voice, callMode, closed, focusToken, onFocus, onSend, query, prompt, reportFailure = true }: Props) {
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [tooLong, setTooLong] = useState(false);
@@ -87,11 +88,11 @@ export function Composer({ name, text, onText, voice, closed, focusToken, onFocu
         </p>
       )}
       <div className="composer-row">
-        {voice.available && (
+        {voice.available && !callMode && (
           <button
             type="button"
             className={`mic${voice.talking ? " on" : ""}${voice.transcribing ? " busy" : ""}`}
-            disabled={Boolean(closed) || voice.transcribing || sending}
+            disabled={Boolean(closed) || voice.settling || voice.transcribing || sending}
             onPointerDown={(event) => {
               event.currentTarget.setPointerCapture(event.pointerId);
               voice.press();

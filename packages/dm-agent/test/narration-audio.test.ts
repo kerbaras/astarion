@@ -74,13 +74,13 @@ test("splitSpokenSegments splits long narrator and NPC text while preserving npc
   assert.ok(npcParts.length >= 3);
 });
 
-test("synthesis uses Spanish, coalesces requests, evicts oldest clips on byte limit, and falls back on provider failure", async () => {
+test("plain synthesis uses v2, coalesces requests, evicts oldest clips on byte limit, and falls back on provider failure", async () => {
   let calls = 0;
   const audio = createNarrationAudio("test-key", async (url, options) => {
     calls++;
     assert.match(String(url), /\/voice\/stream\?/u);
     const body = JSON.parse(String(options?.body));
-    assert.deepEqual(body, { text: calls === 1 ? "Pasá." : "Che", model_id: "eleven_multilingual_v2", language_code: "es" });
+    assert.deepEqual(body, { text: calls === 1 ? "Pasá." : "Che", model_id: "eleven_multilingual_v2" });
     return calls === 1 ? new Response("sample") : new Response(null, { status: 503 });
   }, 8);
   const first = audio("game:1:0", "voice", "Pasá.");
@@ -105,7 +105,6 @@ test("synthesis uses Spanish, coalesces requests, evicts oldest clips on byte li
   const offline = createNarrationAudio("test-key", async () => { throw new Error("provider timeout"); });
   assert.equal(await offline("game:1:0", "voice", "Pasá."), null);
 });
-
 test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallback narration", () => {
   const outcome: SceneOutcome = {
     scene: { name: "Encrucijada", question: "¿Cómo siguen?" },
@@ -135,4 +134,19 @@ test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallbac
   assert.equal(speech[2].npcId, undefined);
   assert.doesNotMatch(speech[2].text, /antes de la brecha/u);
   assert.match(speech[2].text, /¿Qué hacen ahora\?/u);
+});
+
+test("expressive synthesis sends only allowlisted tags and keeps uncued clips in Spanish v3", async () => {
+  const requests: unknown[] = [];
+  const audio = createNarrationAudio("test-key", async (_url, options) => {
+    requests.push(JSON.parse(String(options?.body)));
+    return new Response("sample");
+  }, 42);
+  assert.ok(await audio("game:1:0", "voice", "Pasá.", { expressive: true }));
+  assert.ok(await audio("game:1:1", "voice", "[otra marca] No hagas ruido.", { delivery: "whispers" }));
+  assert.equal(await audio("game:1:2", "voice", "Sí.", { delivery: "sighs" }), null);
+  assert.deepEqual(requests, [
+    { text: "Pasá.", model_id: "eleven_v3", language_code: "es" },
+    { text: "[whispers] otra marca No hagas ruido.", model_id: "eleven_v3", language_code: "es" },
+  ]);
 });

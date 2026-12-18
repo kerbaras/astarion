@@ -1,4 +1,6 @@
-export type SpokenSegment = { text: string; npcId?: string };
+export const deliveryCues = ["whispers", "laughs", "sighs", "sarcastic", "curious", "excited", "crying", "mischievously"] as const;
+type DeliveryCue = typeof deliveryCues[number];
+export type SpokenSegment = { text: string; npcId?: string; delivery?: DeliveryCue };
 
 export const DEFAULT_NARRATOR_VOICE_ID = "txi9LWuE8tUdrmjnPriY";
 export const DEFAULT_NPC_CAST: readonly string[] = [
@@ -86,9 +88,9 @@ function splitLongText(text: string, maxChars: number): string[] {
 
 export function splitSpokenSegments(segments: readonly SpokenSegment[], maxChars = 1_500): SpokenSegment[] {
   const result: SpokenSegment[] = [];
-  for (const { text, npcId } of segments) {
+  for (const { text, npcId, delivery } of segments) {
     for (const chunk of splitLongText(text, maxChars)) {
-      result.push(npcId ? { text: chunk, npcId } : { text: chunk });
+      result.push({ text: chunk, ...(npcId && { npcId }), ...(delivery && { delivery }) });
     }
   }
   return result;
@@ -105,7 +107,7 @@ export function createNarrationAudio(
   let remaining = maxCharacters;
   let retained = 0;
   let inFlight = 0;
-  return (id: string, voice: string, text: string) => {
+  return (id: string, voice: string, text: string, { delivery, expressive }: { delivery?: DeliveryCue; expressive?: boolean } = {}) => {
     const cached = clips.get(id);
     if (cached) {
       const size = retainedSizes.get(id);
@@ -115,14 +117,20 @@ export function createNarrationAudio(
       }
       return cached;
     }
-    if (!text || text.length > 2_000 || text.length > remaining || inFlight >= 8) return Promise.resolve(null);
-    remaining -= text.length;
+    const cue = delivery && deliveryCues.includes(delivery) ? delivery : undefined;
+    const v3 = expressive || cue !== undefined;
+    const prose = v3 ? text.replace(/[\[\]]/gu, "") : text;
+    const input = cue ? `[${cue}] ${prose}` : prose;
+    if (!prose.trim() || input.length > 2_000 || input.length > remaining || inFlight >= 8) return Promise.resolve(null);
+    remaining -= input.length;
     inFlight++;
     const clip = (async () => {
       const response = await fetcher(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/stream?output_format=mp3_44100_64`, {
         method: "POST",
         headers: { "xi-api-key": apiKey, "content-type": "application/json" },
-        body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", language_code: "es" }),
+        body: JSON.stringify(v3
+          ? { text: input, model_id: "eleven_v3", language_code: "es" }
+          : { text: input, model_id: "eleven_multilingual_v2" }),
         signal: AbortSignal.timeout(12_000),
         redirect: "error",
       });

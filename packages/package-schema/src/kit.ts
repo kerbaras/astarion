@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { D20_SKILLS, D20_STATS } from "./d20-checks.js";
 import { kitConnectionSchema, kitEntitySchema, kitLocationSchema, placeContentShape, sceneTriggerSchema } from "./locations.js";
-import { idSchema, rulesetRefSchema, text } from "./primitives.js";
+import { idSchema, packageRulesetSchema, text } from "./primitives.js";
 import { kitTableSchema } from "./tables.js";
 
 const identified = { id: idSchema };
@@ -115,7 +115,7 @@ const objectiveSchema = z.strictObject({
 });
 
 export const campaignPackageV2Schema = z.strictObject({
-  schemaVersion: z.literal(2), ...identified, title: text, ruleset: rulesetRefSchema,
+  schemaVersion: z.literal(2), ...identified, title: text, ruleset: packageRulesetSchema,
   language: text, toneNotes: z.array(text), contentToAvoid: z.array(text),
   audio: z.strictObject({ narratorVoiceId: text.optional() }).optional(),
   kit: z.strictObject({

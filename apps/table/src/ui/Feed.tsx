@@ -1,12 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowDown, Map as MapIcon, Image as ImageIcon } from "lucide-react";
-import { keptDie } from "../protocol/table";
 import type { Handout, Seat } from "../protocol/table";
 import type { FeedEntry } from "../state/table";
 import { feedId } from "../state/table";
-import { DieGlyph } from "./Die";
-import { modeNote, rollLine } from "./rolls";
+import { RollCard } from "./RollCard";
 import { seatHue } from "./seats";
 
 type Props = {
@@ -23,6 +21,10 @@ const NEAR_BOTTOM_PX = 120;
 export function Feed({ feed, seats, isMine, onOpen, empty, footer }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const seen = useRef(new Set(feed.map(feedId)));
+  useLayoutEffect(() => {
+    seen.current = new Set(feed.map(feedId));
+  }, [feed]);
   const [unread, setUnread] = useState(false);
   const away = useAwayMarker(feed.length);
 
@@ -59,7 +61,8 @@ export function Feed({ feed, seats, isMine, onOpen, empty, footer }: Props) {
             <Fragment key={feedId(entry)}>
               {index === away && <div className="away-divider"><span>Mientras no estabas</span></div>}
               {divider > 0 && <div className="turn-divider"><span>Turno {divider}</span></div>}
-              <FeedItem entry={entry} mine={isMine(entry)} name={name} hue={(id) => seatHue(seats, id)} onOpen={onOpen} />
+              <FeedItem entry={entry} mine={isMine(entry)} name={name} hue={(id) => seatHue(seats, id)} onOpen={onOpen}
+                fresh={!seen.current.has(feedId(entry))} />
             </Fragment>
           );
         })}
@@ -106,9 +109,10 @@ type ItemProps = {
   name: (id: string) => string;
   hue: (id: string) => string;
   onOpen: (handout: Handout) => void;
+  fresh: boolean;
 };
 
-function FeedItem({ entry, mine, name, hue, onOpen }: ItemProps) {
+function FeedItem({ entry, mine, name, hue, onOpen, fresh }: ItemProps) {
   switch (entry.kind) {
     case "table_note":
       return <p className="table-note" data-entry>{entry.text}</p>;
@@ -136,29 +140,10 @@ function FeedItem({ entry, mine, name, hue, onOpen }: ItemProps) {
           </div>
         </div>
       );
-    case "roll": {
-      const verdict = entry.success === undefined ? null : entry.success ? "Éxito" : "Falla";
-      const natural = entry.sides === 20 ? keptDie(entry.rolls, entry.mode) : null;
-      const note = modeNote(entry);
-      return (
-        <div
-          className={`roll-card${verdict ? (entry.success ? " success" : " fail") : ""}${natural === 20 ? " crit" : natural === 1 ? " fumble" : ""}`}
-          data-entry
-        >
-          <DieGlyph sides={entry.sides} value={entry.total} />
-          <div className="roll-text">
-            <span className="roll-who" style={{ color: hue(entry.playerId) }}>{mine ? "Vos" : name(entry.playerId)}</span>
-            <span className="roll-label">{entry.label}</span>
-            <span className="roll-math dice-notation">
-              {rollLine(entry)}
-              {entry.dc !== undefined && ` · CD ${entry.dc}`}
-            </span>
-            {note && <span className="roll-math">{note}</span>}
-          </div>
-          {verdict && <span className="verdict">{natural === 20 ? "Crítico" : verdict}</span>}
-        </div>
-      );
-    }
+    case "roll":
+      return <RollCard entry={entry} fresh={fresh} actor={mine ? "Vos" : name(entry.playerId)} hue={hue(entry.playerId)} />;
+    case "roll_result":
+      return <RollCard entry={entry} fresh={fresh} />;
     case "handout": {
       const Icon = entry.handout.kind === "map" ? MapIcon : ImageIcon;
       return (

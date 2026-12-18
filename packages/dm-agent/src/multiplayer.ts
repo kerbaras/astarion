@@ -761,11 +761,11 @@ export class MultiplayerGame {
     const state = replay(events);
     this.#seat(token, this.#view(events, state).party);
     const entry = this.#entries[cursor - 1];
-    if (!entry || entry.recipients) return;
-    const part = entry.speech?.[index];
+    if (!entry?.speech || entry.recipients) return;
+    const part = entry.speech[index];
     if (!part) return;
     const voice = castNarration(this.#entries, this.#voiceCasting(state))(part.npcId);
-    if (voice) return { voice, text: part.text };
+    if (voice) return { voice, text: part.text, delivery: part.delivery, expressive: entry.speech.some(({ delivery }) => delivery !== undefined) };
   }
 
   #events() {
