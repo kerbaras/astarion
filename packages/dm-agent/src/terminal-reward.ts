@@ -1,4 +1,4 @@
-import { DEFEATED_DISPOSITION, objectiveOutcome, presentHeroes, projectScene } from "@astarion/engine";
+import { DEFEATED_DISPOSITION, dealStruck, objectiveOutcome, presentHeroes, projectScene } from "@astarion/engine";
 import type { CanonEvent, Command, Projection } from "@astarion/engine";
 import { z } from "zod";
 import { tableKnowledge } from "./table-knowledge.js";
@@ -48,9 +48,18 @@ function payReward(state: Projection, questId: string, party: string[], presente
 function jobRewardCommands(state: Projection, arrival: Extract<CanonEvent, { type: "scene_traveled" }>,
   recipientLabel: (npcId: string) => string): Command[] {
   const { sessionId, payload: { routeId, actorIds, cause } } = arrival;
-  const job = state.sceneWorld?.topology.jobRewards?.find(({ routeIds }) => routeIds.includes(routeId));
+  const world = state.sceneWorld;
+  const scene = projectScene(state, sessionId);
+  if (!world || !scene) return [];
+  const unpaid = world.topology.jobRewards?.filter(({ id }) => !state.world.quests.has(`job_reward_${id}`)) ?? [];
+  const dealDone = (id: string) => {
+    const route = world.topology.routes.find((candidate) => candidate.id === id);
+    return route?.method === "social" && dealStruck(world.npcs.get(route.npcId), sessionId, route.offerId);
+  };
+  const job = unpaid.find(({ routeIds }) => routeIds.includes(routeId))
+    ?? unpaid.find(({ routeIds, npcId }) => scene.npcs.has(npcId) && routeIds.some(dealDone));
   if (!job) return [];
-  const npc = projectScene(state, sessionId)?.npcs.get(job.npcId);
+  const npc = scene.npcs.get(job.npcId);
   if (!npc || npc.disposition === DEFEATED_DISPOSITION) return [];
   const party = presentHeroes(state, sessionId).filter((id) => actorIds?.includes(id));
   return payReward(state, `job_reward_${job.id}`, party, cause.sourceId, recipientLabel(job.npcId), job.amount, job.proof);

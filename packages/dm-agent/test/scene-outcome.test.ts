@@ -6736,6 +6736,38 @@ test("a job return pays once, keeps town open for questions, and lets the party 
   assert.deepEqual([...store.project().party.values()].map(({ inventory }) => inventory.get("coins")), [8, 9, 8]);
 });
 
+test("a job finished through its deal pays when the party reaches the payer by a plain road", (t) => {
+  const campaign = kit();
+  const topology = campaign.kit.topologies[0];
+  topology.scenes = topology.scenes.filter(({ id }) => id !== "end");
+  topology.routes = topology.routes.filter(({ id }) => id !== "finish");
+  topology.routes.push({ id: "back", from: "inside", to: "yard", method: "travel", requires: [] });
+  topology.scenes.find(({ id }) => id === "inside")!.npcIds.push("queen");
+  for (const route of topology.routes.filter(({ id }) => ["fight", "bargain", "search"].includes(id))) {
+    route.crossing = "Vuelven con el plano del dique.";
+  }
+  Object.assign(topology, { openEnded: true, jobRewards: [
+    { id: "survey", routeIds: ["fight", "bargain", "search"], npcId: "queen", amount: 25, proof: "el plano del dique" },
+  ] });
+  const { store, ctx } = setup(t, campaign);
+  const paid = () => store.read().filter((event) => event.type === "quest_set" && event.payload.questId === "job_reward_survey");
+  const travel = (turn: number, routeId: string) =>
+    play(store, ctx, turn, [{ id: "go", kind: "travel", actor: "bea", routeId, span: "Vamos." }]);
+  travel(1, "walk");
+  assert.equal(paid().length, 0, "walking in without finishing the job pays nothing");
+  travel(2, "back");
+  play(store, ctx, 3, [
+    { id: "d1", kind: "talk", actor: "ana", span: "Acepto el trato", npcId: "guard", dialogueKind: "deal", offerId: "proof" },
+  ]);
+  const { outcome } = travel(4, "walk");
+  assert.equal(paid().length, 1);
+  assert.match(renderSceneOutcome(outcome), /el plano del dique.*25 po/u);
+  assert.deepEqual([...store.project().party.values()].map(({ inventory }) => inventory.get("coins")), [8, 9, 8]);
+  travel(5, "back");
+  travel(6, "walk");
+  assert.equal(paid().length, 1, "the job pays once");
+});
+
 test("a crossing narrates its committed action and host-inserted dialogue without allowing invented lines", async (t) => {
   const campaign = kit();
   const action = "La guardiana levanta el rastrillo:";
