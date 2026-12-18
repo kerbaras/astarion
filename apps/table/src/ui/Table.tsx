@@ -186,8 +186,8 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
       ? (hosted.pause?.cause === "narration" ? "Pausa del narrador · Asiento activo" : "Mesa en pausa · Asiento activo")
       : canAct || hosted?.canAside ? null : "Esperá tu turno para actuar.";
   const sheetOpen = Boolean(dice || viewing || info || confirmLeave || hostedInput.answer !== null);
-  const callAvailable = voice.dictating && Boolean(hosted);
-  const callAllowed = status === "live" && !hostedClosed && !hostedRoll && !query && !sheetOpen;
+  const callAvailable = status === "live" && voice.dictating && Boolean(hosted && hosted.phase !== "lobby" && hosted.phase !== "finished");
+  const callAllowed = callAvailable && !hostedClosed && !hostedRoll && !query && !sheetOpen;
   const call = useCallVoice({
     transcribe: callAvailable ? transcribe : undefined,
     allowed: callAllowed,

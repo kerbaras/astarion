@@ -74,7 +74,7 @@ export function useCallVoice(options: Options) {
     };
   }, [close, mute]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (options.transcribe) return;
     mute();
     setEnabled(false);
