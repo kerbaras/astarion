@@ -2271,8 +2271,9 @@ export function renderSceneOutcomeSpeech(outcome: SceneOutcome): SpokenSegment[]
   if (motif) narrate(sentence(motif.text));
   for (const beat of outcome.beats) {
     if (beat.quote && beat.npcId) {
-      const quoteStart = beat.fact.indexOf("«");
-      const quoteEnd = quoteStart >= 0 ? beat.fact.indexOf("»", quoteStart) : -1;
+      const quoted = `«${beat.quote}»`;
+      const quoteStart = beat.fact.indexOf(quoted);
+      const quoteEnd = quoteStart >= 0 ? quoteStart + quoted.length : -1;
       const factLead = quoteStart > 0 ? beat.fact.slice(0, quoteStart).trim() : "";
       if (factLead) narrate(factLead);
       else if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
@@ -2280,7 +2281,7 @@ export function renderSceneOutcomeSpeech(outcome: SceneOutcome): SpokenSegment[]
       const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(beat.quote)
         ? beat.quote + beat.crossingQuote.trailingPunctuation : beat.quote;
       speech.push({ text: spokenQuote, npcId: beat.npcId });
-      const trailing = quoteEnd >= 0 ? beat.fact.slice(quoteEnd + 1).trim() : "";
+      const trailing = quoteEnd >= 0 ? beat.fact.slice(quoteEnd).trim() : "";
       if (trailing) narrate(trailing);
       else if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
     } else if (beat.fact) {

@@ -118,11 +118,11 @@ test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallbac
       {
         ref: "b2",
         kind: "utterance",
-        fact: "Mireya, la Vigía le dice a Ana: «Esa bajada va al calabozo.»",
+        fact: "Mireya, la Vigía le dice a Ana: «Lo llamaban «El Paso» antes de la brecha.»",
         numbers: [],
         npcId: "vigia",
         npc: { name: "Mireya, la Vigía", archetype: "Centinela", voice: "Seca" },
-        quote: "Esa bajada va al calabozo.",
+        quote: "Lo llamaban «El Paso» antes de la brecha.",
       },
     ],
     invitation: { question: "¿Qué hacen ahora?", choices: ["Hablar con Mireya"] },
@@ -131,7 +131,8 @@ test("renderSceneOutcomeSpeech keeps narrator and NPC voices distinct in fallbac
   assert.equal(speech.length, 3);
   assert.equal(speech[0].npcId, undefined);
   assert.match(speech[0].text, /Mireya, la Vigía le dice a Ana:/u);
-  assert.deepEqual(speech[1], { text: "Esa bajada va al calabozo.", npcId: "vigia" });
+  assert.deepEqual(speech[1], { text: "Lo llamaban «El Paso» antes de la brecha.", npcId: "vigia" });
   assert.equal(speech[2].npcId, undefined);
+  assert.doesNotMatch(speech[2].text, /antes de la brecha/u);
   assert.match(speech[2].text, /¿Qué hacen ahora\?/u);
 });
