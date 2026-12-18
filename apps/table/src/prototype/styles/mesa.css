@@ -11,7 +11,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  /* Only scrolls when enlarged text makes the bars taller than half the screen. */
+  /* Scrolls only when the bars and the story's minimum height do not fit the screen. */
   overflow-y: auto;
 }
 
@@ -155,13 +155,13 @@
 .reader-frame {
   position: relative;
   flex: 1;
-  min-height: 50%;
+  /* Keeps a few story lines readable when enlarged text makes the bars tall. */
+  min-height: 8em;
 }
 
 .reader {
   height: 100%;
   overflow-y: auto;
-  overscroll-behavior: contain;
   padding: var(--s-6) var(--gutter) var(--s-12);
 }
 
