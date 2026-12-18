@@ -63,7 +63,7 @@ export function Reader({ currentScene }: { currentScene?: string }) {
     observer.observe(content);
     observer.observe(floatRef.current);
     return () => observer.disconnect();
-  }, [following]);
+  }, [following, state.empty]);
 
   const tick = `${count}:${state.sending ?? ""}:${state.other ?? ""}`;
   useEffect(() => {
