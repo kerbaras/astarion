@@ -7302,6 +7302,32 @@ for (const face of [2, 16]) {
   });
 }
 
+for (const face of [2, 16]) {
+  test(`a passed improvised Perception check tells its concrete finding and keeps it known (d20=${face})`, (t) => {
+    const { store, ctx } = setup(t);
+    const fact = "Hay rasguños frescos de ganzúa alrededor del cerrojo";
+    const proposal = plan(store, 1, [
+      { id: "look", kind: "improvise", actor: "ana", span: "Miro con atención el cerrojo de la puerta",
+        improvisation: { id: "mirar_cerrojo", name: "Examinar el cerrojo", target: "self", roll: "check", stat: "PER",
+          skill: "percibir", difficulty: "media", finding: fact } },
+    ]);
+    const pending = executeTurnPlan(proposal, store, ctx, { manualRolls: true });
+    assert.ok(pending.pendingRoll);
+    const execution = executeTurnPlan(proposal, store, ctx, { manualRolls: true, existingResults: pending.results,
+      resumedRoll: { rollId: pending.pendingRoll.rollId, answer: { faces: [face] } } });
+    const events = store.read();
+    const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+    const known = buildPlanContext(replay(events, d20Ruleset), events, ctx.sessionId, []).scene?.knownFindings;
+    if (face === 16) {
+      assert.match(renderSceneOutcome(outcome), /rasguños frescos de ganzúa/iu);
+      assert.deepEqual(known?.map(({ fact: knownFact }) => knownFact), [fact]);
+    } else {
+      assert.doesNotMatch(renderSceneOutcome(outcome), /rasguños/iu);
+      assert.deepEqual(known, []);
+    }
+  });
+}
+
 test("the table can ask about reading the failing rune without touching it, and a successful read identifies it", (t) => {
   const campaign = loadDemoKitCampaign();
   const dry = campaign.kit.topologies[0];

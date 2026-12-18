@@ -393,6 +393,45 @@ test("planTurn catches an empty standalone observe search with one nudge and let
   assert.match(narratorPrompt, /ninguna puerta secreta/iu, "live narrator payload must include the ruled-out search finding");
 });
 
+test("planTurn nudges once when an improvised information check has no finding to reveal on success", async (t) => {
+  const { store, ctx } = setupTemple(t);
+  const span = "Examino las paredes buscando marcas";
+  const critiques: PlanCritique[] = [];
+  let attempts = 0;
+  const improvisation = { id: "examinar_paredes", name: "Examinar las paredes", target: "self", roll: "check",
+    stat: "INT", skill: "investigar", difficulty: "media" };
+  const plan = await planTurn({
+    async generate() {
+      const attempt = attempts++;
+      return {
+        text: "",
+        calls: [{
+          id: "plan",
+          name: "submit_turn_plan",
+          args: {
+            declarations: [],
+            intents: [{ id: "search", kind: "improvise", actor: "ana", span, improvisation: attempt === 0
+              ? improvisation
+              : { ...improvisation, finding: "Las paredes tienen marcas de hollín a la altura de una antorcha." } }],
+          },
+        }],
+      };
+    },
+  }, {
+    runId: "run_1",
+    turn: 1,
+    sessionId: ctx.sessionId,
+    state: store.project(),
+    events: store.read(),
+    inputs: [{ seat: "ana", text: `${span}.` }],
+    onCritique: (critique) => critiques.push(critique),
+  });
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(critiques.map(({ kind }) => kind), ["empty_information_check"]);
+  assert.match(plan.intents[0].improvisation?.finding ?? "", /marcas de hollín/iu);
+});
+
 test("standalone targetless observe still produces a narratable beat in executeTurnPlan and never leaks hidden features", (t) => {
   const { store, ctx } = setupTemple(t);
   store.record({ type: "travel", sceneId: "courtyard", routeId: "enter_altar", actorIds: ["ana", "bea"], cause: { sourceId: "ana" } }, ctx);

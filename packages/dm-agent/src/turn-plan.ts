@@ -516,7 +516,7 @@ Reglas estrictas:
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta marcada offroll sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Usá question para la consulta y cubrí el marcador en el span. Si el mensaje también declara una acción onroll distinta, separala como otro intent.
-- Pedir tirar para percibir algo concreto en la ficción es intentar encontrarlo ahora, no pedir una referencia de reglas. Si hay una prueba pertinente y accesible, emití check o una maniobra improvisada con roll:"check" si hay un hallazgo incierto sin prueba canónica. Sin algo que se pueda descubrir con esa maniobra, usá scene_question con una respuesta breve y concreta. Después de un travel, usá dependsOn para las acciones y preguntas que ocurren después de salir; no las respondas con lo que había en la escena de partida.
+- Pedir tirar para percibir algo concreto en la ficción es intentar encontrarlo ahora, no pedir una referencia de reglas. Si hay una prueba pertinente y accesible, emití check o una maniobra improvisada con roll:"check" si hay un hallazgo incierto sin prueba canónica. Si el jugador pide la tirada, tirá; no la cambies por scene_question. Toda maniobra improvisada con skill percibir, investigar o saber_* lleva improvisation.finding: el dato concreto y nuevo que obtiene si la supera, nunca «lo ve» ni «lo identifica» sin decir qué. Sacalo de lo que la escena, la mesa y el mundo ya establecen; si no fijan la respuesta, describí el detalle observable más concreto que gana (forma, tamaño, rumbo, marcas o estado) sin confirmar identidades ni secretos. Solo la ojeada quickLook o una mirada vinculada con findingFromIntentId lo omite. Sin algo que se pueda descubrir con esa maniobra, usá scene_question con una respuesta breve y concreta. Después de un travel, usá dependsOn para las acciones y preguntas que ocurren después de salir; no las respondas con lo que había en la escena de partida.
 - Al preguntar por el tamaño de una criatura a la vista, usá scene_question con targetId del PNJ y questionOutcome:{status:"visible",description:"…"}: compará su bulto aparente con algo cotidiano, sin medir con precisión ni crear una pista. Si también preguntan hacia dónde mira, separá los fragmentos: para la mirada usá un improvise con targetId del mismo PNJ, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos. Con el fragmento de la mirada, agregá scene_question con questionOutcome:"visible", una descripción de lo que notaría con éxito y findingFromIntentId apuntando al improvise. No uses una prueba que identifique la especie para averiguar su mirada.
 - Una pregunta durante un viaje se responde desde el destino o con lo que se vio al pasar, no desde el punto de partida. Si no hay señales visibles del camino en la llegada, decilo desde la llegada sin nombrar la escena anterior.
 - Para status:"partially_answered", usá unresolved para lo que falta y, si no hay una fuente canónica ejecutada que ya lo cuenta, confirmed para el dato visible. Nunca juntes ambos en una sola frase. Para una respuesta desconocida que solo puede describir el DM, usá status:"unknown" y voice:"narrator". Si un PNJ responde, hablá en primera persona y desde su propia posición, nunca describas al PNJ desde la perspectiva de los héroes.
@@ -1961,7 +1961,7 @@ export function tableMemory(
 }
 
 export interface PlanCritique {
-  kind: "repeated_npc_reply" | "empty_observe";
+  kind: "repeated_npc_reply" | "empty_observe" | "empty_information_check";
   intentId: string;
   detail: string;
   nudged: boolean;
@@ -2209,6 +2209,20 @@ function critiqueTurnPlan(
         intentId: intent.id,
         detail: `observe sin featureId ni observationResult (${intent.span})`,
         nudge: `El intent observe «${intent.span}» (${intent.id}) no apunta a ningún featureId ni trae observationResult, así que resolvería sin nada que narrar. Si corresponde a un elemento visible de scene.features, agregá su featureId; si no hay nada oculto ahí, agregá observationResult sin comillas ni diálogo indicando brevemente qué revisa el personaje y qué queda descartado sin inventar secretos ni describir elementos de scene.features.`,
+      };
+    }
+
+    const informative = intent.kind === "improvise" && intent.improvisation?.roll === "check"
+      && (intent.improvisation.skill === "percibir" || intent.improvisation.skill === "investigar"
+        || intent.improvisation.skill?.startsWith("saber_"));
+    if (informative && !intent.improvisation?.finding && !intent.quickLook
+      && !intents.some((question) => question.findingFromIntentId === intent.id)) {
+      return {
+        key: `empty_information_check:${intent.actor}:${intent.span}`,
+        kind: "empty_information_check",
+        intentId: intent.id,
+        detail: `prueba de información sin finding (${intent.span})`,
+        nudge: `La maniobra «${intent.span}» (${intent.id}) es una prueba de ${intent.improvisation?.skill} sin improvisation.finding, así que un éxito no le diría nada nuevo al jugador. Agregá improvisation.finding con el dato concreto que obtiene si la supera, sacado de lo que la escena, la mesa y el mundo ya establecen o, si no lo fijan, el detalle observable más concreto que gana, sin confirmar identidades ni secretos.`,
       };
     }
 

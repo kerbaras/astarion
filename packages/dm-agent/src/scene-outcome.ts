@@ -6,7 +6,7 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
-import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
+import { checkFinding, committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
 import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
@@ -545,7 +545,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
             return beat(`${sentence(fact)} ${sentence(reach)}`, { requiredText: reach });
           }
         }
-        const finding = publicFinding(recallFinding(state, event), knowledge ??= tableKnowledge(state, sessionId));
+        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event), knowledge ??= tableKnowledge(state, sessionId));
         if (finding) return beat(fact, {
           finding, numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])],
         });
