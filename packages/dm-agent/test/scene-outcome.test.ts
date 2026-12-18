@@ -3782,21 +3782,22 @@ test("a planner failure restates each seat's ask in the DM's words with one ques
   assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, querés que el guardia te diga quién abrió el túnel\. Cata, buscás rastros frescos por donde siguió alguien\. ¿Me lo cuentan de otra forma\?$/);
 });
 
-test("a planner failure ends an over-long restatement at a clause break and keeps the other seats", async (t) => {
+test("a planner failure keeps every seat when one restatement stays over-long", async (t) => {
+  const long = "Bea, querés saber quién abrió el túnel y qué hay abajo, y ofrecés ir primero ante una amenaza mientras Ana cuida la reja desde atrás";
   const { text, heldInputs } = await plannerFailureReply(t, () => JSON.stringify({
     lines: [
       { seat: "hero_1", text: "Ana, querés saber qué guarda el dique" },
-      { seat: "hero_2", text: "Bea, querés saber quién abrió el túnel y qué hay abajo, y ofrecés ir primero ante una amenaza mientras Ana cuida la reja desde atrás" },
+      { seat: "hero_2", text: long },
       { seat: "hero_3", text: "Cata, buscás rastros frescos por donde siguió alguien" },
     ],
     question: "¿Me lo cuentan de otra forma?",
   }));
-  assert.equal(heldInputs.length, 1);
-  assert.match(text, /Ana, querés saber qué guarda el dique\. Bea, querés saber quién abrió el túnel y qué hay abajo, y ofrecés ir primero ante una amenaza\. Cata, buscás rastros frescos por donde siguió alguien\. ¿Me lo cuentan de otra forma\?$/);
+  assert.equal(heldInputs.length, 2);
+  assert.ok(text.endsWith(`Ana, querés saber qué guarda el dique. ${long}. Cata, buscás rastros frescos por donde siguió alguien. ¿Me lo cuentan de otra forma?`), text);
 });
 
-test("a planner failure asks once more for a restatement it cannot end cleanly", async (t) => {
-  const long = "Cata, si el barro sigue blando, buscás rastros frescos de botas pesadas que lleven hasta la reja oxidada del dique viejo del sur del valle";
+test("a planner failure asks once more for a shorter restatement and keeps the others", async (t) => {
+  const long = "Cata, buscás rastros frescos de botas pesadas en el barro blando que lleva hasta la reja oxidada del dique viejo del sur del valle hundido";
   let retry = "";
   const { text, heldInputs } = await plannerFailureReply(t, (messages) => {
     retry = messages.length > 1 ? (messages.at(-1) as { text: string }).text : "";

@@ -2472,24 +2472,10 @@ const heldInstructions = "Sos el DM de una mesa de rol en español rioplatense y
   + "lugares, personas ni objetos que ese héroe no nombró. La question es una sola pregunta breve y coloquial, "
   + "como la diría el DM en voz alta a sus amigos, para que lo cuenten de otra forma, por ejemplo «¿Me lo cuentan de otra forma?».";
 
-const HELD_CLAUSE_BREAK = /[,;]?\s(?=(?:y|e|o|u|pero|mientras|aunque)\s)|;(?=\s)/gu;
-const HELD_LEADING_CLAUSE = /^(?:si|cuando|aunque|mientras|porque|como|para|antes|después|en caso)\s/iu;
-
-/** Fits an over-long line by dropping what follows its last coordinated clause, unless the line opens with a subordinate clause. */
-function fitHeldLine(line: string, name: string): string | undefined {
-  if (line.length <= MAX_HELD_LINE) return line;
-  if (HELD_LEADING_CLAUSE.test(line.slice(name.length + 2))) return undefined;
-  const cut = [...line.slice(0, MAX_HELD_LINE - 1).matchAll(HELD_CLAUSE_BREAK)]
-    .map(({ index }) => index)
-    .filter((index) => index > name.length + 12)
-    .at(-1);
-  return cut === undefined ? undefined : `${line.slice(0, cut).trimEnd()}.`;
-}
-
 type HeldHero = { seat: string; name: string; said: string };
 
-/** Reads the narrator's restatement: the reply to speak, the seats whose lines are too long to fit, or nothing when it is unusable. */
-function readHeldDraft(text: string | undefined, heroes: readonly HeldHero[], isPublic: (text: string) => boolean):
+/** Reads the narrator's restatement: the reply to speak, the seats whose lines run over the limit (when `fit`), or nothing when it is unusable. */
+function readHeldDraft(text: string | undefined, heroes: readonly HeldHero[], isPublic: (text: string) => boolean, fit: boolean):
   { reply: string } | { tooLong: string[] } | undefined {
   const { lines, question } = proseJson(text) as { lines?: { seat?: unknown; text?: unknown }[]; question?: unknown };
   const ask = typeof question === "string" ? question.trim() : "";
@@ -2501,9 +2487,8 @@ function readHeldDraft(text: string | undefined, heroes: readonly HeldHero[], is
     const raw = lines.find((line) => line.seat === seat)?.text;
     const line = typeof raw === "string" ? `${raw.trim().replace(/[.;,]+$/u, "")}.` : "";
     if (!line.startsWith(`${name}, `) || /[¿?]/u.test(line) || !clean(line)) return undefined;
-    const fitted = fitHeldLine(line, name);
-    if (fitted) spoken.push(fitted);
-    else tooLong.push(name);
+    spoken.push(line);
+    if (fit && line.length > MAX_HELD_LINE) tooLong.push(name);
   }
   return tooLong.length ? { tooLong } : { reply: [...spoken, ask].join(" ") };
 }
@@ -2522,7 +2507,7 @@ async function heldAcknowledgment(model: DmModel, inputs: readonly { seat: strin
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const reply = await (model.narrator ?? model).generate(heldInstructions, messages, []);
-      const draft = readHeldDraft(reply.text, heroes, isPublic);
+      const draft = readHeldDraft(reply.text, heroes, isPublic, attempt === 0);
       if (!draft) break;
       if ("reply" in draft) return draft.reply;
       messages.push({ role: "assistant", reply }, { role: "user",
