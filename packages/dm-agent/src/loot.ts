@@ -9,11 +9,12 @@ export function lootLabel(entry: LootEntry): string {
   return entry.quantity > 1 ? `${entry.name} × ${entry.quantity}` : entry.name;
 }
 
-/** Whether the item a player named is one of the body's authored loot entries. */
+/** Whether the item a player named ("la llave", "la llave de la compuerta") is one of the body's authored loot entries. */
 export function lootNamed(loot: readonly LootEntry[], itemSpan: string): boolean {
+  const named = itemSpan.replace(/^\s*(?:el|la|los|las|un|una|unos|unas)\s+/iu, "");
   return loot.some((entry) => entry.kind === "coins"
     ? declarationContains(itemSpan, "moneda") || declarationContains(itemSpan, "monedas")
-    : declarationContains(itemSpan, entry.name));
+    : declarationContains(itemSpan, entry.name) || declarationContains(entry.name, named));
 }
 
 /** Display names for the kit items NPCs carry, by item id. */

@@ -5278,8 +5278,8 @@ test("looting a defeated enemy takes its authored coins and items once, with a c
   assert.match(search.summary!, /encuentra: el papel del pestillo, 12 monedas, Llave de la compuerta/u);
   assert.deepEqual(search.eventSeqs, []);
 
-  const span = "Me llevo la llave de la compuerta";
-  const named = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "take", itemSpan: "la llave de la compuerta" }, span);
+  const span = "Me llevo la llave";
+  const named = play("ana", { kind: "search_body", npcId: "guard", bodyAction: "take", itemSpan: "la llave" }, span);
   assert.equal(named.results[0].status, "applied", JSON.stringify(named.results[0].rejection));
   const looted = store.read().filter((event) => event.type === "body_looted");
   assert.equal(looted.length, 1);
