@@ -7,6 +7,7 @@ import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
 import { checkFinding, committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
+import { IN_FICTION_CORRECTION, retractsOnAir } from "./guard.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
 import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
@@ -539,10 +540,11 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
           return beat(`${failedDistraction.actor} intenta distraer a ${failedDistraction.target}, pero no logra desviar su atención`,
             { failedDistraction });
         }
+        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event.payload), knowledge ??= tableKnowledge(state, sessionId));
         fact = acted.attack && (world?.npcs.has(acted.actor.sheet.id) || world?.npcs.has(acted.target.sheet.id))
           ? describeCombatStrike(acted, nameOf)
           : describeAct(outcome, nameOf, Boolean(event.payload.inspiration), targetId,
-            targetId ? world?.npcs.get(targetId)?.archetype : undefined, failureCost);
+            targetId ? world?.npcs.get(targetId)?.archetype : undefined, failureCost, Boolean(finding));
         if (mode === "live" && action === "improvise" && !acted.attack && !acted.check && !acted.effects.length
           && !Object.keys((outcome as ActOutcome).itemsSpent ?? {}).length) {
           const visit = targetId && world?.visits.get(sessionId)?.filter(({ entered }) => entered.seq <= event.seq).at(-1);
@@ -560,7 +562,6 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
             return beat(`${sentence(fact)} ${sentence(reach)}`, { requiredText: reach });
           }
         }
-        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event), knowledge ??= tableKnowledge(state, sessionId));
         if (finding) return beat(fact, {
           finding, numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])],
         });
@@ -810,7 +811,7 @@ function describeCombatStrike({ actor, target, attack, targetDowned, effects }: 
 
 /** Who acted, the roll, and what changed. */
 function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => string, inspired: boolean, targetId?: string,
-  targetDescription?: string, failureCost?: string): string {
+  targetDescription?: string, failureCost?: string, found = false): string {
   const outcome = raw as unknown as ActedOutcome;
   const actor = nameOf(outcome.actor.sheet.id);
   const target = targetDescription ?? nameOf(targetId ?? outcome.target.sheet.id);
@@ -829,7 +830,7 @@ function describeAct(raw: Record<string, unknown>, nameOf: (id: string) => strin
   });
   const roll = outcome.attack
     ? ` y ${outcome.attack.hit ? "impacta" : "falla"}`
-    : outcome.check ? (outcome.improvised ? outcome.check.success ? " y lo consigue" : failureCost ? `, pero falla: ${failureCost}` : ", pero no lo consigue"
+    : outcome.check ? (outcome.improvised ? outcome.check.success ? found ? "" : " y lo consigue" : failureCost ? `, pero falla: ${failureCost}` : ", pero no lo consigue"
       : `: ${outcome.check.success ? "éxito" : "fallo"} (${outcome.check.total} contra CD ${outcome.check.dc})`)
       : outcome.improvised ? " y lo consigue" : "";
   return `${used}${roll}${changes.length ? `${failureCost ? ";" : ":"} ${changes.join(", ")}` : ""}${outcome.targetDowned && outcome.target.sheet.id !== outcome.actor.sheet.id ? `; ${target} cae` : ""}`;
@@ -2256,7 +2257,7 @@ function visibleOutcome(outcome: SceneOutcome, knowledge: ReturnType<typeof tabl
     motifs: outcome.motifs.map((motif) => ({ ...motif, text: authoredText(motif.text) })),
     recentImagery: outcome.recentImagery.map(authoredText),
     beats: outcome.beats.map((beat) => {
-      const event = events.get(Number(/^e(\d+)(?:\.\d+)?$/u.exec(beat.ref)?.[1]));
+      const event = events.get(Number(/^e(\d+)(?:\.\d+)?(?::finding)?$/u.exec(beat.ref)?.[1]));
       const quote = beat.quote;
       const introduces = quote && event?.type === "npc_utterance"
         ? [...unrevealed].filter((name) => mentionsTableTerm(quote, name) && mentionsTableTerm(event.payload.gist, name))
@@ -2639,6 +2640,7 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
       problems.push("Evitá la voz de sistema: contá lo que ven, oyen o dicen en la escena.");
     }
     if (/(?:^|\n)\s*(?:[-*•]\s|\d+[.)]\s)/u.test(text)) problems.push("No presentes respuestas en una lista.");
+    if (retractsOnAir(text)) problems.push(IN_FICTION_CORRECTION);
     if (/\bno te puedo confirmar\b/iu.test(text)) problems.push("Nombrá en voz del PNJ qué dice la fuente y qué dato concreto no aclara.");
     if (/\bya est[aá] acordado\b/iu.test(text)) problems.push("Evitá la muletilla «Ya está acordado»");
     if (/\bla (?:escena|atenci[oó]n) se vuelve hacia\b/iu.test(text)) problems.push("Evitá la muletilla mecánica «La atención/escena se vuelve hacia…»");

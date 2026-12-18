@@ -410,7 +410,7 @@ test("planTurn nudges once when an improvised information check, even one a ques
           name: "submit_turn_plan",
           args: {
             declarations: [],
-            intents: [{ id: "search", kind: "improvise", actor: "ana", span, improvisation: attempt === 0
+            intents: [{ id: "search", kind: "improvise", actor: "ana", span, involves: [], improvisation: attempt === 0
               ? improvisation
               : { ...improvisation, finding: "Las paredes tienen marcas de hollín a la altura de una antorcha." } },
             { id: "ask", kind: "scene_question", actor: "ana", span: "¿Qué marcas hay?", findingFromIntentId: "search" }],

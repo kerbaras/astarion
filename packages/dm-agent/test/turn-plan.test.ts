@@ -536,7 +536,7 @@ test("the planner decides whether a paraphrased declaration is the authored seal
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ id: "seal", actor: "ana", span: text, ...intent }] } }] };
     },
   }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
-  const generic = await draft({ kind: "improvise", improvisation: {
+  const generic = await draft({ kind: "improvise", involves: [], improvisation: {
     id: "invertir_pulso", name: "Invertir el pulso del sello", target: "self", roll: "none",
   } });
   assert.equal(generic.intents[0].kind, "improvise");
@@ -833,7 +833,7 @@ test("a chosen clarification check still resolves after the planner adds its fin
   const originalText = "Reviso la puerta.";
   const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
     stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
-  const selected = { id: "look", kind: "improvise" as const, actor: "ana", span: originalText, improvisation };
+  const selected = { id: "look", kind: "improvise" as const, actor: "ana", span: originalText, involves: [], improvisation };
   const finding = "La bisagra de abajo está suelta y cede al empujarla.";
   const critiques: PlanCritique[] = [];
   let attempts = 0;
@@ -860,7 +860,7 @@ test("a chosen clarification check keeps the finding it was offered with", async
   const originalText = "Reviso la puerta.";
   const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
     stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
-  const selected = { id: "hinge", kind: "improvise" as const, actor: "ana", span: originalText,
+  const selected = { id: "hinge", kind: "improvise" as const, actor: "ana", span: originalText, involves: [],
     improvisation: { ...improvisation, finding: "La bisagra de abajo está suelta." } };
   const other = { ...selected, id: "lock", improvisation: { ...improvisation, finding: "El cerrojo tiene rasguños frescos." } };
   let attempts = 0;
@@ -1214,8 +1214,9 @@ test("runtime 2 resolves an improvised rope throw and hiding without changing au
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         intents: [
           { id: "rope", kind: "improvise", actor: "ana", targetId: "bea", span: inputs[0].text,
+            involves: [{ kind: "person", name: "Bea", id: "bea" }, { kind: "common_gear", name: "soga" }],
             improvisation: { id: "tirar_soga", name: "Atar y tirar la soga", target: "ally", roll: "check", stat: "AGI", difficulty: "media" } },
-          { id: "hide", kind: "improvise", actor: "bea", span: inputs[1].text,
+          { id: "hide", kind: "improvise", actor: "bea", span: inputs[1].text, involves: [],
             improvisation: { id: "esconderse", name: "Esconderse", target: "self", roll: "check", stat: "AGI", skill: "sigilo", difficulty: "media" } },
         ],
       } }] };
@@ -1258,9 +1259,9 @@ test("a failed improvised check costs the hero what the planner staked, and the 
       const attempt = attempts++;
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         intents: [
-          { id: "ana_jump", kind: "improvise", actor: "ana", span: inputs[0].text,
+          { id: "ana_jump", kind: "improvise", actor: "ana", span: inputs[0].text, involves: [],
             improvisation: { id: "saltar_cascada", name: "Saltar la cascada", ...jump, ...(attempt > 0 && { onFailure: fall }) } },
-          { id: "bea_jump", kind: "improvise", actor: "bea", span: inputs[1].text,
+          { id: "bea_jump", kind: "improvise", actor: "bea", span: inputs[1].text, involves: [],
             improvisation: { id: "saltar_cascada", name: "Saltar la cascada", ...jump, onFailure: fall } },
         ],
       } }] };
@@ -1319,14 +1320,15 @@ test("a feature action prefix does not override a literal rope throw, but securi
       },
     }, { runId: ctx.sessionId, turn, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
   };
-  const improvisation = { kind: "improvise", targetId: "guard", improvisation: {
+  const involves: TurnPlanIntent["involves"] = [{ kind: "person", name: "Lucho", id: "guard" }, { kind: "common_gear", name: "soga" }];
+  const improvisation = { kind: "improvise", targetId: "guard", involves, improvisation: {
     id: "tirar_soga", name: "Atar la soga y tirársela a Lucho", target: "any", roll: "check", stat: "AGI", difficulty: "media",
   } } as const;
-  for (const [text, name] of [
-    ["Calzo el pasador de bronce de mi ballesta", "Calzar el pasador de la ballesta"],
-    ["Ato la soga y me descuelgo", "Atar la soga y descolgarse"],
-  ]) {
-    const plan = await draft(1, text, { kind: "improvise", improvisation: {
+  for (const [text, name, involves] of [
+    ["Calzo el pasador de bronce de mi ballesta", "Calzar el pasador de la ballesta", []],
+    ["Ato la soga y me descuelgo", "Atar la soga y descolgarse", [{ kind: "common_gear", name: "soga" }]],
+  ] as const) {
+    const plan = await draft(1, text, { kind: "improvise", involves: [...involves], improvisation: {
       id: "maniobra", name, target: "self", roll: "check", stat: "AGI", difficulty: "media",
     } });
     assert.equal(plan.intents[0].kind, "improvise", text);
@@ -1341,6 +1343,140 @@ test("a feature action prefix does not override a literal rope throw, but securi
   });
   assert.equal(executeTurnPlan(securePlan, store, ctx).results[0].status, "applied");
   assert.equal(walkway(), "secured");
+});
+
+test("a search for someone not in the scene is a real check whose success finds what is there", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ id: "ana-1", seat: "ana", text: "Busco a la Reina Druida" }];
+  const improvisation = { id: "buscar_reina", name: "Buscar a la Reina Druida", target: "self", roll: "check", stat: "INT",
+    skill: "investigar", difficulty: "media" } as const;
+  const search = { id: "queen", kind: "improvise", actor: "ana", span: inputs[0].text, improvisation };
+  const finding = "La silueta coronada entre los árboles del patio es una rama torcida.";
+  const drafts = [
+    [search],
+    [{ ...search, involves: [{ kind: "person", name: "Reina Druida" }] }],
+    [{ ...search, involves: [{ kind: "person", name: "Reina Druida" }], improvisation: { ...improvisation, finding } }],
+  ];
+  const repairs: string[] = [];
+  const critiques: PlanCritique[] = [];
+  let attempt = 0;
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const repair = messages.at(-1);
+      if (attempt > 0 && repair?.role === "user") repairs.push(repair.text);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["ana-1"], intents: drafts[attempt++] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs,
+    onCritique: (critique) => critiques.push(critique) });
+  assert.equal(attempt, 3);
+  assert.match(repairs[0], /listá en involves/u);
+  assert.deepEqual(critiques.map(({ kind }) => kind), ["empty_information_check"]);
+  assert.equal(plan.intents[0].kind, "improvise");
+
+  let done = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  assert.equal(done.pendingRoll?.playerId, "ana");
+  done = executeTurnPlan(plan, store, ctx, { manualRolls: true, existingResults: done.results,
+    resumedRoll: { rollId: done.pendingRoll!.rollId, answer: { faces: [20] } } });
+  const after = store.read();
+  const outcome = buildSceneOutcome({ state: replay(after, "pinned"), events: after, sessionId: ctx.sessionId, execution: done, delivered: [] });
+  const facts = outcome.beats.map(({ fact }) => fact);
+  assert.ok(facts.includes("Ana intenta buscar a la Reina Druida."), "a success on a false premise never says she found her");
+  assert.equal(outcome.beats.find(({ requiredText }) => requiredText === finding)?.fact, finding);
+});
+
+test("an improvisation cannot call or affect someone who is not in the scene", async (t) => {
+  const { ctx, store } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ id: "ana-1", seat: "ana", text: "Llamo a la Reina Druida" }];
+  const call = { id: "queen", kind: "improvise", actor: "ana", span: inputs[0].text,
+    involves: [{ kind: "person", name: "Reina Druida" }],
+    improvisation: { id: "llamar_reina", name: "Llamar a la Reina Druida", target: "self", roll: "none" } };
+  const question = { id: "queen", kind: "scene_question", actor: "ana", span: inputs[0].text,
+    questionOutcome: { status: "unknown", reason: "En el patio no hay nadie que responda a ese título." } };
+  const repairs: string[] = [];
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const repair = messages.at(-1);
+      if (messages.length > 1 && repair?.role === "user") repairs.push(repair.text);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["ana-1"], intents: [repairs.length ? question : call] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(repairs.length, 1);
+  assert.match(repairs[0], /«Reina Druida» no está en la escena/u);
+  assert.deepEqual(plan.intents.map(({ kind }) => kind), ["scene_question"]);
+});
+
+test("improvised item use is checked against the actor's inventory", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const text = "Le muestro mi objeto al sereno";
+  const draft = (item: { kind: "carried_item"; name: string; id?: string }) => planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ id: "show", kind: "improvise", actor: "ana", span: text,
+        targetId: "guard", involves: [{ kind: "person", name: "sereno", id: "guard" }, item],
+        improvisation: { id: "mostrar", name: `Mostrar ${item.name}`, target: "any", roll: "none" } }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text }] });
+  const plan = await draft({ kind: "carried_item", name: "la poción de vida", id: "pocion_vida" });
+  assert.equal(plan.intents[0].kind, "improvise");
+  for (const item of [
+    { kind: "carried_item", name: "la poción de maná", id: "pocion_mana" },
+    { kind: "carried_item", name: "el silbato arcano" },
+    { kind: "carried_item", name: "el silbato arcano", id: "silbato_arcano" },
+  ] as const) {
+    await assert.rejects(draft(item), new RegExp(`Ana no tiene «${item.name}» entre sus cosas`, "u"), item.name);
+  }
+  const plan2 = (intents: unknown[], span = text) => planTurn({
+    async generate() {
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs: [{ seat: "ana", text: span }] });
+  const showLatch = { id: "show", kind: "improvise", actor: "ana", span: "se lo muestro al sereno", targetId: "guard",
+    involves: [{ kind: "person", name: "sereno", id: "guard" }, { kind: "carried_item", name: "el papel del pestillo", id: "latch" }],
+    improvisation: { id: "mostrar", name: "Mostrar el papel del pestillo", target: "any", roll: "none" } };
+  const pickup = "Ilse, pasame el papel del pestillo y se lo muestro al sereno";
+  await assert.rejects(plan2([showLatch], pickup), /Ana no tiene «el papel del pestillo» entre sus cosas/u);
+  const handed = await plan2([{ id: "hand", kind: "handoff", actor: "ana", span: "Ilse, pasame el papel del pestillo",
+    clueId: "latch", fromId: "herbalist", targetId: "ana" }, showLatch], pickup);
+  assert.deepEqual(handed.intents.map(({ kind }) => kind), ["handoff", "improvise"]);
+  const whistle = "Toco el silbato; si no puedo, me escondo";
+  await assert.rejects(plan2([
+    { id: "call", kind: "improvise", actor: "ana", span: "Toco el silbato", involves: [{ kind: "carried_item", name: "el silbato" }],
+      improvisation: { id: "silbar", name: "Tocar el silbato", target: "self", roll: "none" } },
+    { id: "hide", kind: "improvise", actor: "ana", span: "me escondo", involves: [], fallbackFor: { intentId: "call" },
+      improvisation: { id: "esconderse", name: "Esconderse", target: "self", roll: "check", stat: "AGI", difficulty: "media" } },
+  ], whistle), /«me escondo» va como acción independiente, sin fallbackFor/u);
+});
+
+test("a mistaken fact is corrected in the fiction, never retracted on air", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [{ id: "bea-1", seat: "bea", text: "¿Dónde está la Reina Druida?" }];
+  const reasons = [
+    "La narración dio por hecho que Ana la encontró, pero fue un error: no está en el patio.",
+    "No hay ninguna Reina Druida a la vista en el patio.",
+  ];
+  const repairs: string[] = [];
+  const plan = await planTurn({
+    async generate(_system, messages) {
+      const repair = messages.at(-1);
+      if (messages.length > 1 && repair?.role === "user") repairs.push(repair.text);
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { consumedInputIds: ["bea-1"], intents: [{
+        id: "where", kind: "scene_question", actor: "bea", span: inputs[0].text,
+        questionOutcome: { status: "unknown", reason: reasons[Math.min(repairs.length, 1)] } }] } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(repairs.length, 1);
+  assert.match(repairs[0], /No te retractes ni pidas disculpas/u);
+  assert.equal(plan.intents[0].questionOutcome?.status === "unknown" && plan.intents[0].questionOutcome.reason, reasons[1]);
+  const execution = executeTurnPlan(plan, store, ctx);
+  const after = store.read();
+  const outcome = buildSceneOutcome({ state: replay(after, "pinned"), events: after, sessionId: ctx.sessionId, execution, delivered: [] });
+  const draft = (text: (fact: string) => string) => ({ ambience: null, callback: null, invitation: outcome.invitation?.question ?? null,
+    segments: outcome.beats.map((beat) => ({ kind: "narration" as const, text: text(beat.questionOutcome?.text ?? beat.confirmedResult ?? beat.fact) })) });
+  assert.doesNotMatch(checkNarration(outcome, draft((fact) => fact)).join("\n"), /No te retractes/u);
+  assert.match(checkNarration(outcome, draft((fact) => `Me equivoqué antes. ${fact}`)).join("\n"), /No te retractes/u);
 });
 
 test("effect-free exploration improvisations can act on authored and unauthored scenery", (t) => {
@@ -3252,7 +3388,7 @@ test("an improvised act on a defeated creature is not a loot search", async (t) 
   const model: DmModel = {
     async generate() {
       return { text: JSON.stringify({ intents: [{ id: "harvest", actor: "ana", span: text, kind: "improvise",
-        targetId: "guard", improvisation: { id: "harvest_scale", name: "Cortar una escama del cuerpo", target: "any", roll: "none" } }] }) };
+        targetId: "guard", involves: [{ kind: "person", name: "cuerpo", id: "guard" }], improvisation: { id: "harvest_scale", name: "Cortar una escama del cuerpo", target: "any", roll: "none" } }] }) };
     },
   };
   const plan = await planTurn(model, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, events: store.read(),
