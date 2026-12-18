@@ -33,7 +33,7 @@ import type { IntentResult, MessageReply, OwedReply, TurnPlan } from "./turn-pla
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { TablePacer, tablePacing } from "./table-pacing.js";
-import type { SeatActivity } from "./table-pacing.js";
+import type { NarrationListening, SeatActivity } from "./table-pacing.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { commitTurnPlan } from "./rulekeeper.js";
 import { completedConditionalDepartures, heldTripTime, narrateTurnOutcome } from "./turn-plan-executor.js";
@@ -72,6 +72,7 @@ type Entry = {
   recipients?: readonly string[]; compactionSeq?: number; speech?: readonly SpokenSegment[]; clarification?: true;
 };
 type PublicEntry = Omit<Entry, "motifs" | "recipients" | "compactionSeq" | "speech" | "clarification"> & { audioSegments?: number };
+const voiced = ({ kind, speech, recipients }: Entry) => kind === "dm" && Boolean(speech?.length) && !recipients;
 type ActionEntry = { playerId: string; text: string; afterNarration: number; afterRoll: number };
 type InboxMessage = { id: string; playerId: string; text: string; sceneId?: string; turn?: number; carriedOver?: boolean };
 type TableView = {
@@ -848,8 +849,23 @@ export class MultiplayerGame {
     const player = this.#seat(token, view.party);
     const now = Date.now();
     this.#pacer.activity(player.id, activity, now);
-    if (this.#runtimeVersion !== 2 || view.combat.active || this.#pausedAt !== undefined || this.#closing
-      || this.#phase !== "waiting" || this.#deadline === null || this.#journal?.suspendedRollId || !this.#pacer.open) return;
+    this.#repace(now, view);
+  }
+
+  /** A seat's voiced narration started, caught up or was switched off; an open burst waits until it is heard. */
+  listening(token: string | undefined, listening: NarrationListening) {
+    const view = this.#view(this.#events());
+    const player = this.#seat(token, view.party);
+    const now = Date.now();
+    this.#pacer.listening(player.id, listening, now);
+    this.#repace(now, view);
+  }
+
+  #repace(now: number, view?: TableView) {
+    if (this.#runtimeVersion !== 2 || this.#pausedAt !== undefined || this.#closing || this.#phase !== "waiting"
+      || this.#deadline === null || this.#journal?.suspendedRollId || !this.#pacer.open) return;
+    view ??= this.#view();
+    if (view.combat.active) return;
     const readyAt = this.#burstCloseAt(this.#eligible(view), now);
     if (this.#journal) this.#journal.readyAt = readyAt;
     this.#arm(this.#deadline, readyAt);
@@ -1271,6 +1287,11 @@ export class MultiplayerGame {
     const entry = { cursor: this.#entries.length + 1, ...delivered };
     this.#entries.push(entry);
     this.#auditNarration(entry);
+    if (voiced(entry)) {
+      const now = Date.now();
+      this.#pacer.narrated(now);
+      this.#repace(now);
+    }
   }
 
   #auditNarration({ recipients, compactionSeq, speech: _speech, clarification: _clarification, ...entry }: Entry) {
@@ -1526,7 +1547,19 @@ export class MultiplayerGame {
     if (this.#runtimeVersion === 2) this.#scheduleContextSync(state);
     if (this.finished) this.#closeFinishedGame();
     if (!this.#closing && this.#phase === "waiting"
-      && this.#readyConditionalDeparture(events, state, true, { seq: journal.startSeq, turn: journal.turn })) this.#resolve();
+      && this.#readyConditionalDeparture(events, state, true, { seq: journal.startSeq, turn: journal.turn })) this.#departWhenHeard();
+  }
+
+  /** A departure the last beat made ready waits, like a burst, until the table has heard that beat. */
+  #departWhenHeard() {
+    const view = this.#view();
+    if (this.#runtimeVersion !== 2 || view.combat.active) {
+      this.#resolve();
+      return;
+    }
+    const now = Date.now();
+    this.#pacer.hold(now);
+    this.#arm(this.#deadline ?? undefined, this.#burstCloseAt(this.#eligible(view), now));
   }
 
   #backupRound(turn: number) {
@@ -1551,6 +1584,7 @@ export class MultiplayerGame {
   #publishRecaps(journal: Journal) {
     const entries = journal.entries.splice(0);
     this.#entries.push(...entries);
+    if (entries.some(voiced)) this.#pacer.narrated(Date.now());
     journal.recapCursor = this.#entries.length;
     this.#save();
     for (const entry of entries) this.#auditNarration(entry);

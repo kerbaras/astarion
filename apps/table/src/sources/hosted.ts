@@ -1,7 +1,8 @@
 import type { MultiplayerGame } from "@astarion/dm-agent/multiplayer";
 import { tableSheet, tableSystemSheet } from "../protocol/engine-sheet";
 import type { HostedIntent, PlayerIntent, Receipt, TableEvent } from "../protocol/table";
-import type { SeatActivity, SourceListener, TableSource } from "./source";
+import { LISTENING_HEARTBEAT_MS } from "./source";
+import type { NarrationListening, SeatActivity, SourceListener, TableSource } from "./source";
 
 type PlayerState = ReturnType<MultiplayerGame["playerState"]>;
 type Optional = "canAct" | "canAside" | "freeFlow" | "paused" | "composing";
@@ -95,6 +96,9 @@ export class HostedApi {
   }
   activity(token: string, activity: SeatActivity, signal?: AbortSignal) {
     return this.request<{ accepted: true }>("/activity", { activity }, token, signal, 5_000);
+  }
+  listening(token: string, listening: NarrationListening, signal?: AbortSignal) {
+    return this.request<{ accepted: true }>("/activity", { listening }, token, signal, 5_000);
   }
   async transcribe(token: string, audio: Blob, signal?: AbortSignal) {
     return (await this.request<{ text: string }>("/transcribe", audio, token, signal, 40_000)).text;
@@ -230,6 +234,7 @@ export class HostedSource implements TableSource {
   #timer?: ReturnType<typeof setTimeout>;
   #pending?: Exclude<Message, { kind: "query" }>;
   #activity: { kind: SeatActivity; at: number } = { kind: "idle", at: 0 };
+  #listening: { state: NarrationListening; at: number } = { state: "off", at: 0 };
 
   constructor(private readonly api: HostedApi, private readonly seat: HostedSeat, private readonly onInvalidSeat?: () => void) {}
 
@@ -304,6 +309,13 @@ export class HostedSource implements TableSource {
     this.#activity = { kind, at: now };
     // Presence is a courtesy to the table: a lost update only means the burst closes on its usual timing.
     this.api.activity(this.seat.token, kind, this.#active?.signal).catch(() => {});
+  }
+
+  listening(state: NarrationListening) {
+    const now = Date.now();
+    if (state === this.#listening.state && (state !== "playing" || now - this.#listening.at < LISTENING_HEARTBEAT_MS)) return;
+    this.#listening = { state, at: now };
+    this.api.listening(this.seat.token, state, this.#active?.signal).catch(() => {});
   }
 
   async transcribe(audio: Blob) {

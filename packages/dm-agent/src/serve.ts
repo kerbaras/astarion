@@ -48,6 +48,8 @@ POST /games/$GAME/transcribe with a held voice clip (audio/webm, ogg, mp4, mpeg 
 returns {"text":"..."} to send as your action; the audio is transcribed in memory and never stored.
 POST /games/$GAME/activity with {"activity":"typing"|"talking"|"idle"} and your token while you compose;
 outside combat the narrator waits for you before closing a burst of table talk (at most 20 seconds).
+Clients that play the narration post {"listening":"playing"} every few seconds while it plays, then "heard" or "off";
+outside combat the story waits until everyone listening has heard the last narration (at most 60 seconds).
 POST /games/$GAME/recovery with {} and your token; redeem its one-time code at /recover with {"code":"..."}.
 Hosts can POST /games/$GAME/close with the host token to close a lobby without deleting replay.
 Hosts can POST /games/$GAME/pause and /games/$GAME/resume with the host token to freeze and rearm a waiting round. A round already resolving cannot be paused.
@@ -83,7 +85,10 @@ const actionInput = z.strictObject({
   commandId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/).optional(),
 });
 const retryInput = z.strictObject({ turn: tableTurn });
-const activityInput = z.strictObject({ activity: z.enum(["typing", "talking", "idle"]) });
+const activityInput = z.union([
+  z.strictObject({ activity: z.enum(["typing", "talking", "idle"]) }),
+  z.strictObject({ listening: z.enum(["playing", "heard", "off"]) }),
+]);
 const recoveryInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const seatInput = recoveryInput.extend({ character: joinInput.optional() });
 const gamePath = /^\/games\/(game_[a-f0-9]{32})(?:\/(join|seat|actions|retry|lobby|messages|recovery|recover|close|pause|resume|transcribe|narration-audio|activity))?$/;
@@ -357,8 +362,9 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           return send(response, result.kind === "query" ? 200 : 202, result);
         }
         if (route === "activity" && method === "POST") {
-          const { activity } = await body(request, activityInput);
-          game.activity(token, activity);
+          const input = await body(request, activityInput);
+          if ("activity" in input) game.activity(token, input.activity);
+          else game.listening(token, input.listening);
           auditRequest = false;
           return send(response, 202, { accepted: true });
         }

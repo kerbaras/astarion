@@ -137,6 +137,29 @@ describe("Hosted Mesa", () => {
     }
   });
 
+  it("repeats a playing narration every three seconds and each other listening change once", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ accepted: true }, { status: 202 }));
+      const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+      const sent = () => fetcher.mock.calls.map(([url, init]) => [url, JSON.parse(String(init?.body)).listening]);
+      source.listening("off");
+      source.listening("heard");
+      source.listening("playing");
+      vi.advanceTimersByTime(2_999);
+      source.listening("playing");
+      vi.advanceTimersByTime(1);
+      source.listening("playing");
+      source.listening("heard");
+      source.listening("heard");
+      expect(sent()).toEqual([[path + "/activity", "heard"], [path + "/activity", "playing"],
+        [path + "/activity", "playing"], [path + "/activity", "heard"]]);
+      await vi.runAllTimersAsync();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("names the other seats that are composing", () => {
     const table = hostedEvents({ ...hostedState(), composing: [{ playerId: "hero_2", kind: "talking" }] },
       { cursor: 0, rollCursor: 0, actionCursor: 0 }, seat.playerId).reduce(applyTableEvent, emptyTable);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LISTENING_HEARTBEAT_MS } from "../sources/source";
 import type { TableSource } from "../sources/source";
 import type { FeedEntry } from "../state/table";
 import { narrationGain } from "./narrationLoudness";
@@ -144,6 +145,16 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
       }
     }
   };
+
+  const listening = !enabled ? "off" : next ? "playing" : "heard";
+  useEffect(() => {
+    if (!source.listening) return;
+    const report = source.listening.bind(source, listening);
+    report();
+    if (listening !== "playing") return;
+    const heartbeat = setInterval(report, LISTENING_HEARTBEAT_MS);
+    return () => clearInterval(heartbeat);
+  }, [source, listening]);
 
   return { available: Boolean(source.narrationAudio && latest), enabled, speaking, unavailable, toggle, blocksMic };
 }

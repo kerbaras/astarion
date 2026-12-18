@@ -26,6 +26,10 @@ export interface VoiceChannel {
  */
 /** What this seat is doing in the composer; the hosted table holds a burst of talk while someone composes. */
 export type SeatActivity = "typing" | "talking" | "idle";
+/** Whether this seat's voiced narration is playing, has caught up, or is off; the hosted table waits while it plays. */
+export type NarrationListening = "playing" | "heard" | "off";
+/** How often a playing narration repeats "playing", well inside the table's 8 s hold. */
+export const LISTENING_HEARTBEAT_MS = 3_000;
 
 /** One spoken segment and the delivery cue it was performed with, such as `whispers`. */
 export type NarrationClip = { audio: ArrayBuffer; delivery?: string };
@@ -41,5 +45,6 @@ export interface TableSource {
   /** Turns one held voice clip into text the player sends like a typed message. */
   transcribe?(audio: Blob): Promise<string>;
   activity?(activity: SeatActivity): void;
+  listening?(listening: NarrationListening): void;
   disconnect(): void;
 }

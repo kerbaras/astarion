@@ -3448,6 +3448,7 @@ function hostedBeats(t: TestContext, brain: (context: BeatContext) => object | P
   return {
     seen, outcomes, chimes, state, path, sessionId,
     activity: (token: string, activity: "typing" | "talking" | "idle") => game.activity(token, activity),
+    listening: (token: string, listening: "playing" | "heard" | "off") => game.listening(token, listening),
     join: (name: string) => game.join(name, "guerrero").token,
     action: (token: string, inputId: string, text: string, turn = state().turn) => game.message(token, { kind: "action", turn, inputId, text }),
     ready: (token: string, inputId: string) => game.message(token, { kind: "ready", turn: state().turn, inputId }),
@@ -4756,6 +4757,62 @@ test("runtime 2 outside combat: a message sent while the Brain plans joins that 
   assert.deepEqual(table.state().narration.filter(({ kind }) => kind === "table"), []);
   assert.deepEqual(table.state().submitted, []);
   assert.equal(table.state().narration.filter(({ kind }) => kind === "dm").length, 2, "the opening and one reply");
+});
+
+async function lineDuringNarration(t: TestContext) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const settle = async (reached: () => boolean) => {
+    for (let i = 0; i < 500 && !reached(); i++) await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(reached());
+  };
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const table = hostedBeats(t, async ({ inputs }) => {
+    if (inputs[0].id === "m1") await gate;
+    return { intents: [] };
+  }, 2);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.action(ana, "look", "Miro la reja.");
+  table.action(bea, "listen", "Escucho detrás de la puerta.");
+  t.mock.timers.tick(tablePacing.allSpokenQuietMs);
+  await settle(() => table.seen.length === 1);
+  t.mock.timers.tick(tablePacing.replanWindowMs);
+  table.action(ana, "touch", "Toco el candado.");
+  t.mock.timers.tick(tablePacing.hardCapMs);
+  return { table, ana, bea, settle, narrate: async () => {
+    release();
+    await settle(() => table.state().turn === 2);
+  } };
+}
+
+test("runtime 2 gives a line sent while the beat resolves the table's quiet after the narration lands", async (t) => {
+  const { table, settle, narrate } = await lineDuringNarration(t);
+  await narrate();
+  t.mock.timers.tick(tablePacing.defaultQuietMs - 1);
+  await settle(() => true);
+  assert.equal(table.seen.length, 1, "the next beat waits for the table to read the narration");
+  t.mock.timers.tick(1);
+  await settle(() => table.seen.length === 2);
+  assert.deepEqual(table.seen[1].inputs.map(({ id }) => id), ["m3"]);
+});
+
+test("runtime 2 holds the story until every seat playing the narration has heard it", async (t) => {
+  const { table, bea, settle, narrate } = await lineDuringNarration(t);
+  table.listening(bea, "heard");
+  await narrate();
+  for (let at = 0; at < 21_000; at += 3_000) {
+    table.listening(bea, "playing");
+    t.mock.timers.tick(3_000);
+    await settle(() => true);
+    assert.equal(table.seen.length, 1, `still listening at ${at + 3_000} ms`);
+  }
+  table.listening(bea, "heard");
+  t.mock.timers.tick(tablePacing.heardQuietMs - 1);
+  await settle(() => true);
+  assert.equal(table.seen.length, 1, "the listener gets a moment to answer");
+  t.mock.timers.tick(1);
+  await settle(() => table.seen.length === 2);
 });
 
 test("runtime 2 reopens a planning beat at most maxReplans times, then later messages carry over", async (t) => {
