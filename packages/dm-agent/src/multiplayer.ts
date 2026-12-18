@@ -27,7 +27,7 @@ import { tableRollResults, tableTurnOrder } from "./table-display.js";
 import type { QueryAnswer, Submission, SubmissionReceipt, TableMessage } from "./table-protocol.js";
 import { loadDemoCampaign, loadDemoKitCampaign, restoreDemoCampaign, restoreKitCampaign } from "./text-session.js";
 import { departureStayVetoes, heldDepartures, holdUnresolvedInputs, messageReply, pendingClarification, planTurn, spotlightSeats, TurnPlanRejectedError } from "./turn-plan.js";
-import type { IntentResult, MessageReply, OwedReply, TurnPlan } from "./turn-plan.js";
+import type { IntentResult, MessageReply, OwedReply, TurnPlan, TurnPlanIntent } from "./turn-plan.js";
 import { adventureEnding, publicCombatLabel, sessionRecap } from "./scene-outcome.js";
 import { mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { TablePacer, tablePacing } from "./table-pacing.js";
@@ -1924,7 +1924,10 @@ export class MultiplayerGame {
           if (carry.length) {
             const inputs = carry.flatMap(({ actor, span }) => standing.inputs.some(({ seat, text }) => seat === actor && text.includes(span))
               ? [{ seat: actor, text: span, carriedOver: true }] : []);
-            carriedTripTime = [...pendingDepartures].reverse().map((pending) => withheldTripTime(pending.plan, pending.results)).find(Boolean);
+            const held = (intent: TurnPlanIntent) => intent.kind === "travel"
+              && carry.some(({ actor, span }) => intent.actor === actor && intent.span === span);
+            carriedTripTime = [...pendingDepartures].reverse().filter(({ plan }) => plan.intents.some(held))
+              .map((pending) => withheldTripTime(pending.plan, pending.results)).find(Boolean);
             plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry] };
           }
         }
