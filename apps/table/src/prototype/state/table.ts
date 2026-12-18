@@ -156,6 +156,18 @@ function resolveRequests(entries: Entry[]): Entry[] {
   return entries.map((entry) => (entry.kind === "request" && !entry.resolved ? { ...entry, resolved: true } : entry));
 }
 
+/** Whether the open call can take your voice now: unmuted, not blocked, and Ciro not thinking or speaking. */
+export function canSpeakInCall(state: TableState) {
+  const ciroHasFloor = state.narration === "thinking" || state.narration === "speaking";
+  return state.mic === "llamada" && !state.muted && !state.micDenied && !state.reconnecting && !state.ended && !ciroHasFloor;
+}
+
+/** Your combat turn clock runs only while the turn is waiting on you, not while you speak. */
+export function turnClockRunning(state: TableState) {
+  const { narration, queue, sending, request, ptt, ended, callSpeaking } = state;
+  return isMyTurn(state) && narration === "idle" && queue.length === 0 && !sending && !request && ptt === "ready" && !ended && !callSpeaking;
+}
+
 /** The simulated transcript of what you just said, by voice or in the call. */
 function sendTranscript(state: TableState): TableState {
   const sheet = CHARACTERS[state.seatId];
@@ -211,7 +223,7 @@ export function reducer(state: TableState, action: Action): TableState {
       return !action.on || !state.speaking ? next : finishCue({ ...next, narration: "idle", speaking: undefined }, state.speaking.then);
     }
     case "micDenied":
-      return { ...state, micDenied: action.on, ptt: "ready" };
+      return { ...state, micDenied: action.on, ptt: "ready", callSpeaking: false };
     case "pttStart":
       return state.ptt === "ready" ? { ...state, ptt: "recording" } : state;
     case "pttCancelling":
@@ -254,14 +266,14 @@ export function reducer(state: TableState, action: Action): TableState {
     case "mute":
       return { ...state, muted: !state.muted, callSpeaking: false };
     case "callSpeak":
-      if (action.on) return state.mic === "llamada" && !state.muted ? { ...state, callSpeaking: true } : state;
+      if (action.on) return canSpeakInCall(state) ? { ...state, callSpeaking: true } : state;
       return state.callSpeaking ? sendTranscript(state) : state;
     case "other":
       return { ...state, other: action.name };
     case "reconnecting":
-      return { ...state, reconnecting: action.on, ptt: "ready" };
+      return { ...state, reconnecting: action.on, ptt: "ready", callSpeaking: false };
     case "ended":
-      return { ...state, ended: action.on };
+      return { ...state, ended: action.on, callSpeaking: false };
     case "empty":
       return { ...state, empty: action.on };
     case "tab":

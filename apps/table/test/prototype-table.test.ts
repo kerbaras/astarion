@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type Action, initialState, reducer, rollOutcome, statRequest } from "../src/prototype/state/table.ts";
+import { INITIATIVE } from "../src/prototype/data/party.ts";
+import { type Action, canSpeakInCall, initialState, reducer, rollOutcome, statRequest, turnClockRunning } from "../src/prototype/state/table.ts";
 
 const play = (...actions: Action[]) => actions.reduce(reducer, initialState("brenna"));
 
@@ -57,5 +58,47 @@ describe("prototype voice transcripts", () => {
     expect(done).toMatchObject({ callSpeaking: false, sending: done.entries.at(-1)?.id });
     const muted = reducer(call, { type: "mute" });
     expect(reducer(muted, { type: "callSpeak", on: true }).callSpeaking).toBe(false);
+  });
+});
+
+describe("prototype open call eligibility", () => {
+  const call = (...actions: Action[]) => play({ type: "mic", mode: "llamada" }, ...actions);
+  const speak: Action = { type: "callSpeak", on: true };
+
+  it("takes no speech while the mic is denied, reconnecting, or Ciro holds the floor", () => {
+    expect(canSpeakInCall(call())).toBe(true);
+    for (const blocked of [
+      call({ type: "micDenied", on: true }),
+      call({ type: "reconnecting", on: true }),
+      call({ type: "mute" }),
+      call({ type: "send", text: "Miro." }, { type: "settle" }, { type: "think" }),
+      call({ type: "send", text: "Miro." }, { type: "settle" }, { type: "speak" }),
+    ]) {
+      expect(canSpeakInCall(blocked)).toBe(false);
+      expect(reducer(blocked, speak).callSpeaking).toBe(false);
+    }
+  });
+
+  it("takes speech while Ciro is paused", () => {
+    const paused = call({ type: "send", text: "Miro." }, { type: "settle" }, { type: "speak" }, { type: "pause" });
+    expect(paused.narration).toBe("paused");
+    expect(reducer(paused, speak).callSpeaking).toBe(true);
+  });
+
+  it("drops a sentence cut off by a mic block, without posting it", () => {
+    for (const cut of [{ type: "micDenied", on: true }, { type: "reconnecting", on: true }, { type: "mute" }] as Action[]) {
+      const speaking = call(speak);
+      const after = reducer(reducer(speaking, cut), { type: "callSpeak", on: false });
+      expect(after.callSpeaking).toBe(false);
+      expect(after.entries).toHaveLength(speaking.entries.length);
+    }
+  });
+
+  it("stops your turn clock while you speak in the call", () => {
+    const combat = call({ type: "mode", mode: "combate" });
+    const mine = { ...combat, turn: INITIATIVE.indexOf("brenna") };
+    const ready = { ...mine, narration: "idle" as const, queue: [], request: undefined, sending: undefined };
+    if (!turnClockRunning(ready)) return expect.fail("expected Brenna's clock to run on her idle turn");
+    expect(turnClockRunning(reducer(ready, speak))).toBe(false);
   });
 });

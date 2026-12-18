@@ -1,8 +1,15 @@
 import type { ReactNode } from "react";
 import { useTable } from "../state/context";
+import { type TableState, canSpeakInCall } from "../state/table";
 import { Icon, type IconName } from "../ui/Icon";
 
-function MenuRow({ icon, title, note, onClick, href }: { icon: IconName; title: string; note?: string; onClick?: (event: React.MouseEvent<HTMLElement>) => void; href?: string }) {
+function callSpeakNote(state: TableState) {
+  if (canSpeakInCall(state)) return "Prototipo: Ciro te escucha una frase en la llamada";
+  if (state.narration === "thinking" || state.narration === "speaking") return "Ahora no: Ciro tiene la palabra";
+  return "Ahora no: el micrófono está silenciado o bloqueado";
+}
+
+function MenuRow({ icon, title, note, disabled, onClick, href }: { icon: IconName; title: string; note?: string; disabled?: boolean; onClick?: (event: React.MouseEvent<HTMLElement>) => void; href?: string }) {
   const body: ReactNode = (
     <>
       <Icon name={icon} />
@@ -19,7 +26,7 @@ function MenuRow({ icon, title, note, onClick, href }: { icon: IconName; title: 
           {body}
         </a>
       ) : (
-        <button type="button" className="a-row row-button" onClick={onClick}>
+        <button type="button" className="a-row row-button" disabled={disabled} onClick={onClick}>
           {body}
         </button>
       )}
@@ -34,11 +41,12 @@ export function Menu() {
   return (
     <ul className="menu">
       <MenuRow icon="voice" title="Voz y micrófono" note={`${ciro} · ${state.mic === "llamada" ? "llamada abierta" : "mantené para hablar"}`} onClick={(event) => open({ kind: "voz" }, event.currentTarget)} />
-      {state.mic === "llamada" && !state.muted ? (
+      {state.mic === "llamada" ? (
         <MenuRow
           icon="mic"
           title="Simular que hablás"
-          note="Prototipo: Ciro te escucha una frase en la llamada"
+          note={callSpeakNote(state)}
+          disabled={!canSpeakInCall(state)}
           onClick={() => {
             dispatch({ type: "callSpeak", on: true });
             back();

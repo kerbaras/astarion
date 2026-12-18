@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { Action, TableState } from "../state/table";
-import { currentActor, isMyTurn } from "../state/table";
+import { currentActor, turnClockRunning } from "../state/table";
 
 export const TURN_SECONDS = 30;
 /** How long a sent line travels before Ciro takes it (the dock shows «Enviado»). */
@@ -21,7 +21,7 @@ function after(ms: number, run: () => void) {
  * transcription, the combat order and your turn's clock. No network, no audio.
  */
 export function useSimulation(state: TableState, dispatch: (action: Action) => void) {
-  const { narration, queue, speaking, ptt, sending, mode, request, ended, reconnecting, speed } = state;
+  const { narration, queue, speaking, ptt, sending, mode, ended, reconnecting, speed } = state;
   const held = ptt === "recording" || ptt === "cancelling" || state.callSpeaking;
 
   // Ciro picks up the next cue once nobody is mid-sentence and the last line has landed.
@@ -71,7 +71,7 @@ export function useSimulation(state: TableState, dispatch: (action: Action) => v
   }, [othersTurn, actor, state.round, ended, reconnecting, narration, queue.length, dispatch]);
 
   // Your clock runs only while the floor is yours and nothing else is pending.
-  const clockRunning = isMyTurn(state) && narration === "idle" && queue.length === 0 && !sending && !request && ptt === "ready" && !ended;
+  const clockRunning = turnClockRunning(state);
   useEffect(() => {
     if (!clockRunning) return;
     return after(TURN_SECONDS * 1000, () => dispatch({ type: "passTurn" }));
