@@ -1,5 +1,8 @@
 import { DEATH_SAVE_DC, DIFFICULTIES, JOB_SKILLS, SKILL_LABELS, XP_THRESHOLDS } from "@astarion/engine/rulesets/d20";
 import type { d20Canon } from "./d20.js";
+import type { SystemSheet } from "@astarion/engine";
+import { searchRules } from "./rules-manual.js";
+import type { RuleEntry } from "./rules-manual.js";
 
 type Hero = ReturnType<typeof d20Canon>["party"][number];
 type QuerySheet = Pick<Hero, "hp" | "maxHp" | "mp" | "maxMp" | "jobSkills" | "trainedSkills" | "abilities">;
@@ -24,7 +27,8 @@ const thirdPerson = /\b(?:tienen?|le quedan?|le restan?)\b|^(?:de|del) (?!(?:mis
 
 const mentions = (text: string, name: string) => ` ${text} `.includes(` ${words(name)} `);
 
-function statusAnswers(sheet: QuerySheet, question: string, otherNames: readonly string[]): string[] {
+function statusAnswers(sheet: Pick<QuerySheet, "hp" | "maxHp"> & Partial<Pick<QuerySheet, "mp" | "maxMp">>,
+  question: string, otherNames: readonly string[]): string[] {
   const names = otherNames.map(words).filter(Boolean);
   const other = names.length ? new RegExp(`${anotherCharacter.source}|(?<!\\S)(?:${names.join("|")})(?!\\S)`, "u") : anotherCharacter;
   const cues = [["self", self], ["other", other], ["cost", cost]] as const;
@@ -64,7 +68,7 @@ function statusAnswers(sheet: QuerySheet, question: string, otherNames: readonly
   if (general || ["pv", "hp", "vida"].some((field) => ownFields.has(field))) {
     answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
   }
-  if (general || ["pm", "mp", "mana"].some((field) => ownFields.has(field))) {
+  if (sheet.mp !== undefined && (general || ["pm", "mp", "mana"].some((field) => ownFields.has(field)))) {
     answers.push(`Tenés ${sheet.mp} de ${sheet.maxMp} puntos de maná.`);
   }
   if (denied) answers.push("No puedo dar los puntos de vida o maná de otro personaje. Preguntame por los tuyos.");
@@ -140,4 +144,28 @@ export function queryAnswers(sheet: QuerySheet, question: string, otherNames: re
 export function answerQuery(sheet: QuerySheet, question: string, otherNames: readonly string[] = []): string {
   const { sheet: own, rules } = queryAnswers(sheet, question, otherNames);
   return [...own, ...rules].join(" ");
+}
+
+export function answerSystemQuery(sheet: SystemSheet, question: string, otherNames: readonly string[], rules: readonly RuleEntry[]): string {
+  const text = words(question);
+  const answers = statusAnswers(sheet, question, otherNames);
+  if (answers.some((answer) => answer.startsWith("No puedo"))) return answers.join(" ");
+  if (otherNames.some((name) => mentions(text, name)) || anotherCharacter.test(text)) return "";
+  if (mentions(text, sheet.defenseLabel) || /\b(?:defensa|clase de armadura|como estoy|estado)\b/.test(text)) {
+    answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
+  }
+  const attributes = /\b(?:atributos|caracteristicas)\b/.test(text);
+  for (const { label, value, detail } of sheet.attributes) {
+    if (attributes || mentions(text, label)) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
+  }
+  for (const { label, value } of sheet.facts) {
+    if (mentions(text, label)) answers.push(`${label}: ${value}.`);
+  }
+  const resources = /\b(?:recursos|espacios|slots)\b/.test(text);
+  for (const { label, remaining, max } of sheet.resources) {
+    if (resources || mentions(text, label)) answers.push(`${label}: ${remaining}/${max}.`);
+  }
+  if (/\b(?:acciones|habilidades)\b/.test(text) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
+  if (answers.length) return answers.join(" ");
+  return searchRules(rules, question, { limit: 1 }).map(({ title, text }) => `${title}: ${text}`).join(" ");
 }

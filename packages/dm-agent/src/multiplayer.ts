@@ -22,7 +22,7 @@ import { heldItems } from "./loot.js";
 import { castNarration, splitSpokenSegments } from "./narration-audio.js";
 import type { SpokenSegment, VoiceCastingOptions } from "./narration-audio.js";
 import { playerScene, playerSheet } from "./player-panels.js";
-import { answerQuery, QUERY_HELP } from "./query-answers.js";
+import { answerQuery, answerSystemQuery, QUERY_HELP } from "./query-answers.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
 import { findBeat } from "./spine.js";
 import { tableRollResults, tableTurnOrder } from "./table-display.js";
@@ -883,7 +883,8 @@ export class MultiplayerGame {
     if (input.kind === "query") {
       const otherNames = view.party.filter(({ id }) => id !== player.id).map(({ name }) => name);
       return { kind: "query", turn: this.#turn, answer: "systemLabel" in player
-        ? `${player.name}: ${player.hp}/${player.maxHp} PV · ${player.defenseLabel} ${player.defense}.`
+        ? answerSystemQuery(player, input.text, otherNames, systemTable(state.run.ruleset)?.rules ?? [])
+          || "Podés preguntar por tus puntos de vida, defensa, atributos, recursos o acciones."
         : answerQuery(player, input.text, otherNames) || QUERY_HELP };
     }
     const { kind, turn, inputId } = input;
