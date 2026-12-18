@@ -13,7 +13,7 @@ function Choice({ name, checked, label, hint, onChange }: { name: string; checke
   );
 }
 
-const CONTROL_LABELS = { pause: "Pausar", resume: "Seguir", skip: "Saltar párrafo" } as const;
+const CONTROL_LABELS = { pause: "Pausar", resume: "Seguir", skip: "Saltar al texto" } as const;
 
 /** Ciro's voice and how you talk to the table. Prototype: nothing here touches audio. */
 export function Voz() {
