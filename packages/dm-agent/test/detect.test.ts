@@ -246,6 +246,15 @@ test("a shared preposition does not recommend reading a rune when looking for a 
   assert.doesNotMatch(result.nextStep, /submit_turn_plan/u);
 });
 
+test("detect proposes the matching check for a short label", (t) => {
+  const { request } = setup(t, "patio", ({ clues }) => {
+    clues[0].fact = "El grabado señala la marca B2.";
+  });
+  const result = detectTool(request()).execute({ focus: "B2" });
+  assert.ok(!("error" in result));
+  assert.match(result.nextStep, /checkId:"buscar_grabado"/u);
+});
+
 test("detect returns no proposal in an empty scene and handles invalid input", (t) => {
   const { request } = setup(t, "sala");
   const tool = detectTool(request());
