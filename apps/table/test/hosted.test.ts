@@ -726,6 +726,34 @@ describe("Hosted Mesa", () => {
     }
   });
 
+  it("passes the last version so the host can hold idle polls, and polls again at once after a held answer", async () => {
+    vi.useFakeTimers();
+    const idle: HostedState = { ...hostedState(), version: "v1" };
+    const quiet = { narration: [], rollResults: [], actions: [] };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(idle))
+      .mockImplementationOnce(() => new Promise((resolve) =>
+        setTimeout(() => resolve(Response.json({ ...idle, ...quiet, turn: 5, version: "v2" })), 20_000)))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const source = new HostedSource(new HostedApi(game, password, fetcher), seat);
+    let state = emptyTable;
+    try {
+      await source.connect({ event: (event) => { state = applyTableEvent(state, event); }, status: () => {} });
+      expect(fetcher.mock.calls[0][0]).toBe(path + "?after=0&afterRoll=0&afterAction=0");
+      await vi.advanceTimersByTimeAsync(1_250);
+      expect(fetcher.mock.calls[1][0]).toBe(path + "?after=1&afterRoll=10&afterAction=1&since=v1");
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(state.turn).toBe(5);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(fetcher.mock.calls[2][0]).toBe(path + "?after=1&afterRoll=10&afterAction=1&since=v2");
+    } finally {
+      source.disconnect();
+    }
+  });
+
   it("sends the modified total for ordinary phone dice or each face when the host keeps one", () => {
     expect(makeRollAnswer(roll, () => 13)).toBe("17");
     const advantage = { ...roll, dice: { ...dice, count: 2, keep: "highest" as const } };

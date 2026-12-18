@@ -551,6 +551,41 @@ for (const secondChoice of ["gate", "stay", "bank"] as const) {
   });
 }
 
+test("hosted state polls with a version are held until the seat's view changes", async (t) => {
+  const { request, base, stop } = await setup(t, { async generate() { throw new Error("A lobby must not call the model"); } });
+  const { gameId } = await request("/games", 201, { size: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ada = await request(game + "/join", 201, { name: "Ada", job: "mago" });
+  const poll = (since: string, after = 0) => request(`${game}?after=${after}&afterRoll=0&afterAction=0&since=${since}`, 200, undefined, ada.token);
+  const first = await request(game, 200, undefined, ada.token);
+  assert.match(first.version, /^[\w-]{22}$/);
+
+  const stale = Date.now();
+  assert.equal((await poll("stale")).version, first.version);
+  assert.ok(Date.now() - stale < 500, "a poll from an older version answers at once");
+
+  const caughtUp = await poll("stale");
+  const held = poll(first.version, caughtUp.cursor);
+  assert.equal(await Promise.race([held.then(() => "answered"), delay(1_500, "held")]), "held");
+  const joined = Date.now();
+  await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+  const changed = await held;
+  assert.ok(Date.now() - joined < 1_500, "a held poll answers within a recheck of the change");
+  assert.notEqual(changed.version, first.version);
+  assert.deepEqual(changed.party.map(({ name }: { name: string }) => name), ["Ada", "Bea"]);
+
+  const current = await request(`${game}?after=${changed.cursor}&afterRoll=${changed.rollCursor}&afterAction=${changed.actionCursor}`,
+    200, undefined, ada.token);
+  const pending = fetch(`${base}${game}?after=${changed.cursor}&afterRoll=${changed.rollCursor}&afterAction=${changed.actionCursor}&since=${current.version}`,
+    { headers: { authorization: `Bearer ${ada.token}` } });
+  await delay(200);
+  const closing = Date.now();
+  const stopped = stop();
+  assert.equal((await pending).status, 200);
+  assert.ok(Date.now() - closing < 500, "closing the host releases held polls");
+  await stopped;
+});
+
 test("hosted audio requires a valid seat and only synthesizes published segments", async (t) => {
   const model: DmModel = { async generate() { throw new Error("The opening needs no model call."); } };
   const calls: string[] = [];
@@ -683,6 +718,11 @@ test("hosted audio uses kit narrator and NPC voiceIds across opening and fallbac
   assert.equal(await kitClip.text(), "audio:kit_narrator_voice");
   assert.deepEqual(kitVoices, ["kit_narrator_voice"]);
 });
+
+/** A state poll without its version, which changes with any other field such as a seat's presence. */
+function unversioned<T extends { version?: string }>({ version: _version, ...view }: T) {
+  return view;
+}
 
 async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
   const deadline = Date.now() + 3_000;
@@ -1191,10 +1231,10 @@ test("hosted canon replays from SQLite and the same players can continue after r
 
   const restarted = await setup(t, model, 15_000, undefined, false, dataDir);
   const path = `/games/${game.gameId}`;
-  assert.deepEqual(await restarted.request(path, 200, undefined, hostToken), {
+  assert.deepEqual(unversioned(await restarted.request(path, 200, undefined, hostToken)), unversioned({
     ...before,
     readiness: before.readiness.map((seat: object) => ({ ...seat, present: false })),
-  });
+  }));
   await restarted.request(path + "/actions", 409, { turn: 2, text: "Repito." }, first.token);
   await restarted.request(path + "/actions", 202, { turn: 2, text: "Espero." }, second.token);
   const after = await poll(() => restarted.request(path, 200, undefined, hostToken), ({ turn }) => turn === 3);
@@ -1235,10 +1275,10 @@ test("a hosted provider failure keeps both accepted actions retryable after rest
 
   const restarted = await setup(t, model(true), 2_000, undefined, false, firstServer.dataDir);
   const path = `/games/${game.gameId}`;
-  assert.deepEqual(await restarted.request(path, 200, undefined, hostToken), {
+  assert.deepEqual(unversioned(await restarted.request(path, 200, undefined, hostToken)), unversioned({
     ...failed,
     readiness: actions.map(({ playerId }) => ({ playerId, ready: true, present: false })),
-  });
+  }));
   await restarted.request(path + "/retry", 401, { turn: 1 });
   await restarted.request(path + "/retry", 409, { turn: 2 }, mora.token);
   await restarted.request(path + "/retry", 202, { turn: 1 }, mora.token);
@@ -1750,10 +1790,10 @@ test("hosted turns persist stages and step receipts and replay a command ID afte
   assert.equal(after.locationId, "southern_dungeon");
   assert.deepEqual(await restarted.request(actionPath, 202, input, first.token), { accepted: true, turn: 1 });
   await restarted.request(actionPath, 409, { ...input, text: "Espero." }, first.token);
-  assert.deepEqual(await restarted.request(path, 200, undefined, hostToken), {
+  assert.deepEqual(unversioned(await restarted.request(path, 200, undefined, hostToken)), unversioned({
     ...after, readiness: after.readiness.map((seat: { playerId: string; present: boolean }) =>
       seat.playerId === first.playerId ? { ...seat, present: true } : seat),
-  });
+  }));
   const recovered = new DatabaseSync(snapshot, { readOnly: true });
   t.after(() => recovered.close());
   assert.equal(stage(recovered), "narrated");
@@ -1795,12 +1835,12 @@ test("restart publishes a committed recap at the same cursor without calling the
   const restored = await setup(t, { async generate() { calls++; return { text: "No se debe repetir." }; } },
     15_000, undefined, false, crashDir);
   const path = `/games/${game.gameId}?after=${before.cursor}`;
-  const expected = { ...original, readiness: original.readiness.map((seat: { present: boolean }) => ({ ...seat, present: false })) };
-  assert.deepEqual(await restored.request(path, 200, undefined, hostToken), expected);
+  const expected = unversioned({ ...original, readiness: original.readiness.map((seat: { present: boolean }) => ({ ...seat, present: false })) });
+  assert.deepEqual(unversioned(await restored.request(path, 200, undefined, hostToken)), expected);
   await restored.stop();
   const replayed = await setup(t, { async generate() { calls++; return { text: "No se debe repetir." }; } },
     15_000, undefined, false, crashDir);
-  assert.deepEqual(await replayed.request(path, 200, undefined, hostToken), expected);
+  assert.deepEqual(unversioned(await replayed.request(path, 200, undefined, hostToken)), expected);
   assert.equal(calls, 0);
 });
 
