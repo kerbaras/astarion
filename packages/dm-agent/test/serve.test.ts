@@ -244,6 +244,60 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   assert.equal((await ask("¿Cuántos PG tiene Bea?\n¿Y mis atributos")).answer, otherSeatHelp);
 });
 
+test("hosted Blades joins scoundrels and resolves an action roll through the registry", async (t) => {
+  const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/ink-and-iron/kit.json", import.meta.url)), "test kit");
+  const ruleset = { id: "blades-in-the-dark", version: "1.0.0" };
+  const model: DmModel = {
+    async generate(_system, [message], tools) {
+      if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "" };
+      assert.equal(message.role, "user");
+      const { inputs, system } = JSON.parse(message.text) as PlanContext;
+      assert.ok(system);
+      assert.equal(system.label, "Blades in the Dark");
+      assert.ok(system.actions.some(({ action, schema }) => action === "action_roll" && schema));
+      const [input] = inputs;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        decision: "advance", consumedInputIds: [input.id],
+        intents: [{ id: "prowl", actor: input.seat, span: input.text, kind: "check",
+          systemAction: { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard", push: ["dice"] } } }],
+      } }] };
+    },
+  };
+  const { request, audit, dataDir } = await setup(t, model, 2_000, undefined, false, undefined, 42, undefined, undefined,
+    { defaultRuntime: 2, kitCampaign: kit });
+  const { gameId } = await request("/games", 201, { runtime: 2, size: 2 }, hostToken);
+  const game = `/games/${gameId}`;
+  const ada = await request(game + "/join", 201, { name: "Ada", job: "asesino" });
+  await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+  const state = () => request(game, 200, undefined, ada.token);
+  const first = await state();
+  const sheet = first.panels.character;
+  assert.equal(sheet.systemLabel, "Blades in the Dark");
+  assert.equal(sheet.job, "Lurk");
+  assert.equal(sheet.showVitals, false);
+  assert.equal(sheet.attributes.length, 12);
+  assert.deepEqual(sheet.attributes.find(({ label }: { label: string }) => label === "prowl"),
+    { label: "prowl", value: 2, detail: "prowess" });
+  assert.deepEqual(sheet.facts, ["Daño leve", "Daño moderado", "Daño grave"].map((label) => ({ label, value: "—" })));
+  assert.deepEqual(sheet.resources.slice(0, 2), [
+    { label: "Estrés", remaining: 0, max: 9 }, { label: "Trauma", remaining: 0, max: 4 },
+  ]);
+  await request(game + "/messages", 202,
+    { kind: "action", turn: first.turn, text: "Me escabullo por la pasarela.", inputId: "prowl" }, ada.token);
+  const after = await poll(state, (view) => view.turn > first.turn || view.phase === "retryable")
+    .catch(() => assert.fail(JSON.stringify(audit.filter(({ event }) => event === "turn_error"))));
+  assert.equal(after.phase, "waiting");
+  assert.deepEqual(after.panels.character.resources[0], { label: "Estrés", remaining: 2, max: 9 });
+  assert.ok(after.rollResults.some(({ dice }: { dice?: { sides: number; count: number }[] }) =>
+    dice?.some(({ sides, count }) => sides === 6 && count === 3)));
+  const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
+  try {
+    assert.deepEqual(log.project().run.ruleset, ruleset);
+    assert.ok(log.read().some((event) => event.type === "rule_resolved" && event.payload.action === "action_roll"
+      && event.payload.args.actorId === ada.playerId));
+  } finally { log.close(); }
+});
+
 for (const ruleset of [{ id: "dnd5e", version: "1.0.0" }, { id: "astarion-d10", version: "1.0.0" }]) {
   test(`${ruleset.id} seats travel and hear NPC replies together and appear in describe and Rulekeeper tools`, async (t) => {
     const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/lantern-watch/kit.json", import.meta.url)), "test kit");

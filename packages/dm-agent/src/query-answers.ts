@@ -170,10 +170,10 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   if (!namesAnotherSubject) {
     const answers: string[] = [];
     const status = asks(statusLabels);
-    if (status || asks(healthLabels)) {
+    if (sheet.showVitals !== false && (status || asks(healthLabels))) {
       answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
     }
-    if (status || asks(defenseLabels)) {
+    if (sheet.showVitals !== false && (status || asks(defenseLabels))) {
       answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
     }
     const attributes = asks(attributeLabels);

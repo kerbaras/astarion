@@ -11,6 +11,7 @@ export type JsonValue = z.infer<ReturnType<typeof z.json>>;
 export type SystemSheet = {
   id: string; name: string; kind: "character" | "monster"; job: string; level: number;
   hp: number; maxHp: number; defense: number; defenseLabel: string; inspiration: number; dead: boolean;
+  showVitals?: false;
   attributes: { label: string; value: number; detail?: string }[];
   facts: { label: string; value: string }[];
   resources: { label: string; remaining: number; max: number }[];
@@ -26,6 +27,8 @@ export type SystemTable = {
   rules?: readonly { id: string; kind: "rule" | "spell" | "item" | "creature" | "check"; title: string; text: string; source: string; data?: object; aliases?: readonly string[] }[];
   sheets(state: Projection): SystemSheet[];
   starter(id: string, name: string, role: string): Record<string, JsonValue>;
+  starterAction?: string;
+  describeOutcome?(action: string, outcome: JsonValue, actorName: string): string | undefined;
   creature?(id: string, name: string, catalogId: string): Record<string, JsonValue> | undefined;
   prepare?(state: Projection, actorId: string, action: string, args: Record<string, JsonValue>): Record<string, JsonValue>;
   turn?(state: JsonValue, sessionId: string): { spentAction: boolean; pendingAction?: string; initiative: { id: string; initiative: number }[] } | undefined;

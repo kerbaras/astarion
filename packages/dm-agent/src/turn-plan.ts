@@ -2258,7 +2258,7 @@ export async function planTurn(
   const system = systemTable(params.state.run.ruleset);
   const rulesInstructions = system
     ? plannerInstructions.replace(/^- Pruebas y Ayuda:[\s\S]*?(?=^- En combate y al abrirlo)/m,
-      `- Esta mesa usa ${system.label}. Para resolver una acción mecánica (incluso una prueba al observar), usá systemAction:{action,args} con una acción de system.actions. No uses checkId ni improvisation para tirar. Poné targetId en el intent; la mesa completa actorId y targetId. El primer ataque a una criatura de escena abre el combate; no asumas que impactó.
+      `- Esta mesa usa ${system.label}. Para resolver una acción mecánica (incluso una prueba al observar), usá systemAction:{action,args} con una acción de system.actions. No uses checkId ni improvisation para tirar. Poné targetId en el intent; la mesa completa actorId y targetId.${system.turn ? " El primer ataque a una criatura de escena abre el combate; no asumas que impactó." : ""}
 - ${system.instructions}\n`)
     : plannerInstructions;
   const instructions = (brainContext?.systemAddendum ? `${rulesInstructions}\n\n${brainContext.systemAddendum}` : rulesInstructions) + (assets.length

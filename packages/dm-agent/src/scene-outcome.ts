@@ -471,10 +471,12 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
     case "rule_resolved": {
       const outcome = event.payload.outcome as Record<string, unknown>;
       const { action, args } = event.payload;
-      if (systemTable(state.run.ruleset) && typeof args.actorId === "string") {
+      const table = systemTable(state.run.ruleset);
+      if (table && typeof args.actorId === "string") {
         const actor = nameOf(args.actorId);
         const target = typeof args.targetId === "string" ? nameOf(args.targetId) : undefined;
-        let result: string | undefined;
+        let result = table.describeOutcome?.(action, event.payload.outcome, actor);
+        if (result) return beat(result, { confirmedResult: sentence(result) });
         if (action === "check" && typeof outcome.success === "boolean") {
           result = args.skill === "perception"
             ? outcome.success ? `${actor} distingue con claridad lo que tiene delante` : `${actor} no logra distinguir nada más`

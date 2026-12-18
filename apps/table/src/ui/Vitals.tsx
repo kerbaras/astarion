@@ -50,22 +50,22 @@ export function Vitals({ sheet, speaking, onInfo }: Props) {
       <div className="vitals-body">
         <div className="vitals-name">
           <strong>{sheet.name}</strong>
-          <span>{jobLabel(sheet.job, sheet.gender)} · Nivel {sheet.level}</span>
-          {sheet.system && <span className="def-chip">{sheet.system.defenseLabel} <b>{sheet.defense}</b></span>}
+          <span>{jobLabel(sheet.job, sheet.gender)}{(!sheet.system || sheet.level > 0) && ` · Nivel ${sheet.level}`}</span>
+          {sheet.system && sheet.system.showVitals !== false && <span className="def-chip">{sheet.system.defenseLabel} <b>{sheet.defense}</b></span>}
           {!sheet.system && sheet.defense !== undefined && (
             <button type="button" className="def-chip" onClick={() => onInfo(TERMS.DEF)} aria-label={`Defensa ${sheet.defense}: qué es`}>
               DEF <b>{sheet.defense}</b>
             </button>
           )}
         </div>
-        <div className="meters">
+        {sheet.system?.showVitals !== false && <div className="meters">
           <button type="button" onClick={() => onInfo(TERMS.PV)} aria-label="Qué son los PV">
             <Meter kind="hp" value={sheet.hp} max={sheet.maxHp} />
           </button>
           {!sheet.system && <button type="button" onClick={() => onInfo(TERMS.PM)} aria-label="Qué son los PM">
             <Meter kind="mp" value={sheet.mp} max={sheet.maxMp} />
           </button>}
-        </div>
+        </div>}
         <ConditionChips sheet={sheet} onInfo={onInfo} />
       </div>
     </section>
