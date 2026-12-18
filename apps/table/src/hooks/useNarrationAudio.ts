@@ -29,7 +29,7 @@ export class NarrationQueue {
   }
 }
 
-function play(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal) {
+function play(context: AudioContext, buffer: AudioBuffer, delivery: string | undefined, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) return resolve();
     const clip = context.createBufferSource();
@@ -45,7 +45,7 @@ function play(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal) {
       resolve();
     };
     clip.buffer = buffer;
-    level.gain.value = narrationGain(buffer);
+    level.gain.value = narrationGain(buffer, delivery);
     clip.connect(level).connect(context.destination);
     clip.onended = finish;
     try { clip.start(); }
@@ -90,15 +90,15 @@ export function useNarrationAudio(source: TableSource, feed: readonly FeedEntry[
       let pending = load(first);
       for (let index = first; index < next.segments && !signal.aborted; index++) {
         try {
-          const bytes = await pending;
+          const clip = await pending;
           if (signal.aborted) break;
           if (index + 1 < next.segments) pending = load(index + 1);
-          if (!bytes) { failed = true; continue; }
-          const buffer = await audio.decodeAudioData(bytes);
+          if (!clip) { failed = true; continue; }
+          const buffer = await audio.decodeAudioData(clip.audio);
           if (signal.aborted) break;
           blockMicUntil.current = Infinity;
           setSpeaking(true);
-          await play(audio, buffer, signal);
+          await play(audio, buffer, clip.delivery, signal);
         } catch {
           if (signal.aborted) return;
           failed = true;

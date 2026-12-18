@@ -27,10 +27,13 @@ export interface VoiceChannel {
 /** What this seat is doing in the composer; the hosted table holds a burst of talk while someone composes. */
 export type SeatActivity = "typing" | "talking" | "idle";
 
+/** One spoken segment and the delivery cue it was performed with, such as `whispers`. */
+export type NarrationClip = { audio: ArrayBuffer; delivery?: string };
+
 export interface TableSource {
   readonly label: string;
   readonly voice?: VoiceChannel;
-  narrationAudio?(cursor: number, segment: number, signal: AbortSignal): Promise<ArrayBuffer | null>;
+  narrationAudio?(cursor: number, segment: number, signal: AbortSignal): Promise<NarrationClip | null>;
   connect(listener: SourceListener): Promise<void>;
   send(intent: PlayerIntent): Promise<void>;
   submit?(intent: PlayerIntent | HostedIntent): Promise<Receipt>;

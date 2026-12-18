@@ -520,6 +520,7 @@ test("hosted feed stays plain while a cue selects Spanish v3 for the whole narra
     for (let segment = 0; segment < entry.audioSegments; segment++) {
       const response = await clip(entry.cursor, segment);
       assert.equal(response.status, 200);
+      assert.equal(response.headers.get("x-narration-delivery"), segment === 0 ? "whispers" : null);
       assert.equal(await response.text(), "audio");
     }
     assert.equal(opening.length, listening ? 1 : 0);
