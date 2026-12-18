@@ -96,7 +96,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
       }
     } catch (cause) {
       if (revision === navigation.current) {
-        if (cause instanceof HostedError && cause.code === "invalid_password") store.forgetPassword();
+        if (cause instanceof HostedError && cause.code === "invalid_password" && secret === store.password()) store.forgetPassword();
         if (code !== null && !recovery && rejectedHostedInvite(cause, !api)) {
           store.clear({ invite: code });
           setInvite(null);
