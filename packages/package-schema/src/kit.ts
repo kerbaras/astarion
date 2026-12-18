@@ -83,6 +83,7 @@ export const kitTopologySchema = z.strictObject({
 });
 const npcSchema = z.strictObject({
   ...named, archetype: text, want: text, wantAfterHandoff: text.optional(), fear: text, boundary: text, voice: text,
+  voiceId: text.optional(),
   introduction: text.optional(),
   answers: z.array(z.strictObject({
     ...identified, topic: text, line: text,
@@ -116,6 +117,7 @@ const objectiveSchema = z.strictObject({
 export const campaignPackageV2Schema = z.strictObject({
   schemaVersion: z.literal(2), ...identified, title: text, ruleset: packageRulesetSchema,
   language: text, toneNotes: z.array(text), contentToAvoid: z.array(text),
+  audio: z.strictObject({ narratorVoiceId: text.optional() }).optional(),
   kit: z.strictObject({
     regions: z.array(z.strictObject(named)).min(1),
     topologies: z.array(kitTopologySchema).min(1),

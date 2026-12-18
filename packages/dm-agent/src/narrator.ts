@@ -9,7 +9,7 @@ import type { ProseReview } from "./prose-gate.js";
 import { ProviderRejection } from "./providers.js";
 import {
   assembleNarration, checkNarration, combatNarrationInput, combatNarrationOutcome, composeNarrationOutcome,
-  maxDialogueLead, narrationSchema, proseGateEvidence, renderedOutcomeKeys, renderSceneOutcome,
+  maxDialogueLead, narrationSchema, proseGateEvidence, renderedOutcomeKeys, renderSceneOutcome, renderSceneOutcomeSpeech,
 } from "./scene-outcome.js";
 import type { Narration, SceneOutcome } from "./scene-outcome.js";
 import { mentionsTableTerm } from "./table-knowledge.js";
@@ -195,6 +195,6 @@ export async function narrateSceneOutcome(
     }));
     if (result.ok) return result.narration;
   }
-  return { text: renderSceneOutcome(outcome), motifIds: renderedOutcomeKeys(outcome), fallback: true, fallbackReasons,
-    ...(proseReviews.length && { proseReviews }) };
+  return { text: renderSceneOutcome(outcome), speech: renderSceneOutcomeSpeech(outcome), motifIds: renderedOutcomeKeys(outcome),
+    fallback: true, fallbackReasons, ...(proseReviews.length && { proseReviews }) };
 }

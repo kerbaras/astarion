@@ -9,7 +9,7 @@ import { describeFlee } from "./combat-narration.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
-import { deliveryCues } from "./narration-audio.js";
+import { deliveryCues, splitSpokenSegments } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
 import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech } from "./prose-gate.js";
@@ -2267,6 +2267,48 @@ export function renderSceneOutcome(outcome: SceneOutcome): string {
   ].filter(Boolean).join(" ");
 }
 
+/** Deterministic speech segments for fallback narration, keeping narrator and NPC voices distinct. */
+export function renderSceneOutcomeSpeech(outcome: SceneOutcome): SpokenSegment[] {
+  const speech: SpokenSegment[] = [];
+  const narrate = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const last = speech.at(-1);
+    if (last && !last.npcId && last.text.length + 1 + trimmed.length <= 1_500) last.text += ` ${trimmed}`;
+    else speech.push({ text: trimmed });
+  };
+  const motif = outcome.motifs[0];
+  if (motif) narrate(sentence(motif.text));
+  for (const beat of outcome.beats) {
+    if (beat.quote && beat.npcId) {
+      const quoted = `«${beat.quote}»`;
+      const quoteStart = beat.fact.indexOf(quoted);
+      const quoteEnd = quoteStart >= 0 ? quoteStart + quoted.length : -1;
+      const factLead = quoteStart > 0 ? beat.fact.slice(0, quoteStart).trim() : "";
+      if (factLead) narrate(factLead);
+      else if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
+      else if (replySpeaker(beat)) narrate(`${replySpeaker(beat)}:`);
+      const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(beat.quote)
+        ? beat.quote + beat.crossingQuote.trailingPunctuation : beat.quote;
+      speech.push({ text: spokenQuote, npcId: beat.npcId });
+      const trailing = quoteEnd >= 0 ? beat.fact.slice(quoteEnd).trim() : "";
+      if (trailing) narrate(trailing);
+      else if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
+    } else if (beat.fact) {
+      narrate(beat.fact);
+    }
+    for (const cost of beat.clueAtCost?.cost ?? []) narrate(cost);
+    if (beat.frame) narrate(beat.frame);
+    if (beat.alternatives?.length) narrate(`Alternativas: ${beat.alternatives.join("; ")}.`);
+  }
+  const invitation = outcome.invitation;
+  if (invitation) {
+    const prompt = invitationPrompt(invitation);
+    narrate(invitation.choices.length ? `${prompt} Por ejemplo: ${invitation.choices.join("; ")}.` : prompt);
+  }
+  return splitSpokenSegments(speech);
+}
+
 export function renderedOutcomeKeys(outcome: SceneOutcome): string[] {
   return [...outcome.motifs.slice(0, 1).map(({ id }) => id), ...(outcome.stayPromptKeys ?? [])];
 }
@@ -2628,7 +2670,7 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
   if (callback) narrate(sentence(callback.text));
   if (outcome.stayPromptKeys?.length && outcome.invitation) narrate(sentence(invitationPrompt(outcome.invitation)));
   else if (invitation) narrate(sentence(invitation));
-  return { text: prose.join(" "), speech };
+  return { text: prose.join(" "), speech: splitSpokenSegments(speech) };
 }
 
 function mentionsPhrase(text: string, phrase: string): boolean {

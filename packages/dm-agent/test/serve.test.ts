@@ -16,6 +16,7 @@ import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
 import type { DmModel } from "../src/index.js";
 import { createNarrationAudio } from "../src/narration-audio.js";
 import { createGameServer } from "../src/serve.js";
+import { loadDemoKitCampaign } from "../src/text-session.js";
 import { maxAudioBytes } from "../src/speech.js";
 import { EvalStop } from "../src/request-budget.js";
 
@@ -33,7 +34,7 @@ function tempGameDir() {
 
 async function setup(t: TestContext, model: DmModel, timeoutMs = 2_000, auditWrite?: (event: Record<string, unknown>) => void, manualRolls = false,
   existingDir?: string, seed = 42, gamePassword?: string, mesaDir?: string,
-  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio" | "strictNarration" | "defaultRuntime">) {
+  runOptions?: Pick<Parameters<typeof createGameServer>[1], "checkpointsDir" | "pauseReason" | "resumeGame" | "transcribe" | "narrationAudio" | "narratorVoiceId" | "kitCampaign" | "strictNarration" | "defaultRuntime">) {
   const dataDir = existingDir ?? tempGameDir();
   const audit: Record<string, unknown>[] = [];
   const { server, close } = createGameServer(model, { dataDir, seed, timeoutMs, hostToken, manualRolls, gamePassword, mesaDir, defaultRuntime: 1, ...runOptions, audit: (event) => {
@@ -131,6 +132,105 @@ test("hosted audio requires a valid seat and only synthesizes published segments
       assert.deepEqual(calls, []);
     }
   }
+});
+
+test("hosted audio uses kit narrator and NPC voiceIds across opening and fallback narration, with host narrator override", async (t) => {
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        const input = JSON.parse((messages[0] as { text: string }).text) as { inputs: { seat: string; text: string }[] };
+        const asker = input.inputs.find(({ text }) => text.includes("Mireya"))?.seat ?? input.inputs[0].seat;
+        return {
+          calls: [{
+            id: "plan",
+            name: "submit_turn_plan",
+            args: {
+              intents: [{
+                id: "ask_vigia",
+                actor: asker,
+                span: "Le pregunto a Mireya qué hay debajo del umbral",
+                kind: "talk",
+                npcId: "vigia",
+                dialogueKind: "known",
+                answerId: "debajo_del_umbral",
+              }],
+            },
+          }],
+        };
+      }
+      return { text: "" };
+    },
+  };
+  const synthesized: { voice: string; text: string }[] = [];
+  const { request, base } = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined, {
+    narratorVoiceId: "host_narrator_voice",
+    narrationAudio: async (_id, voice, text) => {
+      synthesized.push({ voice, text });
+      return Buffer.from(`audio:${voice}`);
+    },
+  });
+  const { gameId } = await request("/games", 201, { size: 2, runtime: 2, topologyId: "compuerta_seca" }, hostToken);
+  const game = `/games/${gameId}`;
+  const seat = await request(game + "/join", 201, { name: "Ana", job: "mago" });
+  const seat2 = await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+  const initial = await request(game, 200, undefined, seat.token);
+  assert.equal(initial.narration[0].audioSegments, 1);
+
+  const openingClip = await fetch(`${base}${game}/narration-audio?cursor=1&segment=0`, {
+    headers: { authorization: `Bearer ${seat.token}` },
+  });
+  assert.equal(openingClip.status, 200);
+  assert.equal(await openingClip.text(), "audio:host_narrator_voice");
+
+  await request(game + "/messages", 202, {
+    turn: 1,
+    kind: "action",
+    inputId: "ask-vigia",
+    text: "Le pregunto a Mireya qué hay debajo del umbral.",
+  }, seat.token);
+  await request(game + "/messages", 202, {
+    turn: 1,
+    kind: "action",
+    inputId: "pass-bea",
+    text: "Espero en silencio.",
+  }, seat2.token);
+  const after = await poll(() => request(game, 200, undefined, seat.token), ({ turn }) => turn === 2);
+  const reply = after.narration.find(({ cursor, kind }: { cursor: number; kind: string }) => cursor > 1 && kind === "dm");
+  assert.ok(reply);
+  assert.ok(reply.audioSegments >= 2);
+
+  const voices: string[] = [];
+  for (let segment = 0; segment < reply.audioSegments; segment++) {
+    const res = await fetch(`${base}${game}/narration-audio?cursor=${reply.cursor}&segment=${segment}`, {
+      headers: { authorization: `Bearer ${seat.token}` },
+    });
+    assert.equal(res.status, 200);
+    voices.push(await res.text());
+  }
+  assert.ok(voices.includes("audio:host_narrator_voice"));
+  assert.ok(voices.includes("audio:2KrcT8wE5IyKnWz2nknz"));
+  assert.ok(synthesized.some(({ voice, text }) => voice === "2KrcT8wE5IyKnWz2nknz" && text.includes("Cámara del Portal")));
+
+  // Without a host override, generated runtime-3 kit games use kit.audio.narratorVoiceId.
+  const customKit = structuredClone(loadDemoKitCampaign());
+  customKit.audio = { narratorVoiceId: "kit_narrator_voice" };
+  const kitVoices: string[] = [];
+  const kitHost = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined, {
+    kitCampaign: customKit,
+    narrationAudio: async (_id, voice) => {
+      kitVoices.push(voice);
+      return Buffer.from(`audio:${voice}`);
+    },
+  });
+  const kitGame = await kitHost.request("/games", 201, { size: 2, runtime: 2, topologyId: "compuerta_seca" }, hostToken);
+  const kitSeat = await kitHost.request(`/games/${kitGame.gameId}/join`, 201, { name: "Ana", job: "mago" });
+  await kitHost.request(`/games/${kitGame.gameId}/join`, 201, { name: "Bea", job: "guerrero" });
+  const kitClip = await fetch(`${kitHost.base}/games/${kitGame.gameId}/narration-audio?cursor=1&segment=0`, {
+    headers: { authorization: `Bearer ${kitSeat.token}` },
+  });
+  assert.equal(kitClip.status, 200);
+  assert.equal(await kitClip.text(), "audio:kit_narrator_voice");
+  assert.deepEqual(kitVoices, ["kit_narrator_voice"]);
 });
 
 async function poll<T>(read: () => Promise<T>, ready: (state: T) => boolean) {
