@@ -198,6 +198,18 @@ test("the Game Master can request a local asset by ID, but cannot invent one", a
   assert.equal(store.read().filter(({ type }) => type === "asset_shown").length, 1);
 });
 
+test("showing a handout does not require executing a player's unresolved intent", (t) => {
+  const { store, state } = setup(t);
+  const clarification = { seat: "ana", question: "¿Querés subir o esperar?", readings: ["Subir", "Esperar"] };
+  const result = executeTurnPlan({
+    runId: sessionId, turn: 1, sequence: state.seq, inputs: [], intents: [], clarification, showAssetId: "crossroads_chart",
+  }, store, { sessionId, actor: "dm" });
+  assert.deepEqual(result.results, []);
+  assert.deepEqual(result.plan.clarification, clarification);
+  assert.equal(store.read().at(-1)?.type, "asset_shown");
+  assert.deepEqual(result.committedSeqs, [state.seq + 1]);
+});
+
 test("without a handout-capable client, the Game Master cannot spend a local asset", async (t) => {
   const { state, events } = setup(t);
   let calls = 0;
