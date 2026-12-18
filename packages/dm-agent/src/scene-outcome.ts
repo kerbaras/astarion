@@ -6,7 +6,7 @@ import { parseAdventurePackage } from "@astarion/package-schema";
 import { z } from "zod";
 import { DEFEATED } from "./combat-driver.js";
 import { describeFlee } from "./combat-narration.js";
-import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
+import { checkFinding, committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { IN_FICTION_CORRECTION, retractsOnAir } from "./guard.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
@@ -20,7 +20,7 @@ import { systemTable } from "./system-table.js";
 import { agentEffectTargetIsPublic, hiddenFeature, mentionsTableTerm, tableKnowledge, tableTermPattern } from "./table-knowledge.js";
 import type { HeardLine } from "./table-knowledge.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
-import { attackCallout, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { attackCallout, projectCharacterSheets, projectPartyCharacters, refusedSeats, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type { IntentRejection, IntentResult, TurnPlanIntent } from "./turn-plan.js";
 import { rewardText } from "./terminal-reward.js";
 
@@ -559,7 +559,7 @@ function describe(event: CanonEvent, state: Projection, sessionId: string, mode:
             return beat(`${sentence(fact)} ${sentence(reach)}`, { requiredText: reach });
           }
         }
-        const finding = publicFinding(recallFinding(state, event), knowledge ??= tableKnowledge(state, sessionId));
+        const finding = publicFinding(recallFinding(state, event) ?? checkFinding(event), knowledge ??= tableKnowledge(state, sessionId));
         if (finding) return beat(fact, {
           finding, numbers: [...new Set([...numbersIn(fact), ...engineNumbers(outcome)])],
         });
@@ -1996,6 +1996,9 @@ export function buildSceneOutcome(params: {
     beats.push({ ref, kind: "rejected", fact, numbers: numbersIn([fact, ...options].join(" ")), alternatives: options,
       ...(spent && { occupiedActors: actorNames }),
       ...(obstacle && (!spent || state.sessions.get(sessionId)?.combat || victory) && { requiredText: need ?? obstacle }) });
+  }
+  for (const seat of refusedSeats(execution.plan)) {
+    beats.push(clauseBeat(`refused:${execution.plan.turn}:${seat}`, seat, "Eso no llega a pasar así. ¿Qué hacés en cambio?"));
   }
   const combat = state.sessions.get(sessionId)?.combat;
   const fight = state.sceneWorld?.actions.get(sessionId);

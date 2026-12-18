@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { VoiceChannel } from "../sources/source";
+import { SpeechDetector } from "./callAudio";
 
 const CLIP_TYPES = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"];
 const MIN_CLIP_MS = 400;
+const METER_RATE = 16_000;
+const NOT_HEARD = "No te escuchamos. Probá de nuevo más cerca del micrófono.";
 
 export function micProblem(cause: unknown): string {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
@@ -14,10 +17,10 @@ export function micProblem(cause: unknown): string {
   return "No pudimos abrir el micrófono. Probá de nuevo.";
 }
 
-type Clip = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number };
+export type Clip = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number };
 
 /** Records one held clip in memory; nothing leaves the device until the player lets go. */
-async function startClip(): Promise<Clip> {
+export async function startClip(): Promise<Clip> {
   if (typeof MediaRecorder === "undefined") throw new Error("MediaRecorder unavailable");
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   const mimeType = CLIP_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
@@ -34,6 +37,40 @@ async function stopClip({ recorder, chunks, startedAt }: Clip) {
   await stopped;
   recorder.stream.getTracks().forEach((track) => track.stop());
   return { audio: new Blob(chunks, { type: recorder.mimeType }), duration: performance.now() - startedAt };
+}
+
+/** Whether any channel of the clip has speech; a clip the browser cannot decode is left to speech-to-text. */
+async function heardSpeech(audio: Blob) {
+  let decoded: AudioBuffer;
+  try {
+    decoded = await new OfflineAudioContext(1, 1, METER_RATE).decodeAudioData(await audio.arrayBuffer());
+  } catch {
+    return true;
+  }
+  const frame = Math.round(decoded.sampleRate * 0.02);
+  return Array.from({ length: decoded.numberOfChannels }, (_, index) => {
+    const samples = decoded.getChannelData(index);
+    const speech = new SpeechDetector(decoded.sampleRate);
+    for (let at = 0; at < samples.length; at += frame) speech.push(samples.subarray(at, at + frame));
+    return speech.heard;
+  }).some(Boolean);
+}
+
+/**
+ * Stops a released hold and transcribes it; the text to send, or what to tell the player when there is none. A hold
+ * with no speech never reaches speech-to-text, which turns silence into invented lines.
+ */
+export async function finishClip(
+  clip: Clip,
+  transcribe: (audio: Blob) => Promise<string>,
+  onTranscribing: () => void,
+): Promise<{ text: string } | { problem: string }> {
+  const { audio, duration } = await stopClip(clip);
+  if (duration < MIN_CLIP_MS || !audio.size) return { problem: "Mantené apretado el micrófono mientras hablás." };
+  if (!(await heardSpeech(audio))) return { problem: NOT_HEARD };
+  onTranscribing();
+  const text = (await transcribe(audio)).trim();
+  return text ? { text } : { problem: NOT_HEARD };
 }
 
 /**
@@ -84,17 +121,14 @@ export function useVoice(voice: VoiceChannel | undefined, transcribe?: (audio: B
     const recorded = clip.current;
     clip.current = null;
     try {
-      if (!recorded || !transcribe) return;
-      const { audio, duration } = await stopClip(recorded);
-      if (discard) return;
-      if (duration < MIN_CLIP_MS || !audio.size) {
-        setError("Mantené apretado el micrófono mientras hablás.");
+      if (!recorded) return;
+      if (discard || !transcribe) {
+        await stopClip(recorded);
         return;
       }
-      setTranscribing(true);
-      const text = (await transcribe(audio)).trim();
-      if (!text) setError("No te escuchamos. Probá de nuevo más cerca del micrófono.");
-      return text || undefined;
+      const heard = await finishClip(recorded, transcribe, () => setTranscribing(true));
+      if ("problem" in heard) setError(heard.problem);
+      else return heard.text;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No pudimos pasar tu voz a texto. Probá de nuevo o escribilo.");
     } finally {

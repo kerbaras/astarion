@@ -547,7 +547,7 @@ Reglas estrictas:
 - Fallback autorizado: usá fallbackFor SOLO cuando el jugador autorizó explícitamente una alternativa condicional (por ejemplo, "si no tengo maná, esquivo"). Nunca inventes un fallback no autorizado por el jugador.
 - Si el jugador pide más de una acción primaria sin condición ("ataco y además lanzo un hechizo"), incluí ambas en orden para que el motor aplique el límite de una acción y reporte el rechazo con claridad; no silencies ni sustituyas acciones.
 - Consultas (query): kind:"query" es SOLO una pregunta marcada offroll sobre la propia ficha (PV, PM, habilidades, alcances, entrenamiento) o sobre las reglas (qué dado se tira, cómo funciona una prueba, ventaja, acciones por turno, qué pasa a 0 PV, experiencia y niveles). Usá question para la consulta y cubrí el marcador en el span. Si el mensaje también declara una acción onroll distinta, separala como otro intent.
-- Pedir tirar para percibir algo concreto en la ficción es intentar encontrarlo ahora, no pedir una referencia de reglas. Si hay una prueba pertinente y accesible, emití check o una maniobra improvisada con roll:"check" si hay un hallazgo incierto sin prueba canónica. Sin algo que se pueda descubrir con esa maniobra, usá scene_question con una respuesta breve y concreta. Después de un travel, usá dependsOn para las acciones y preguntas que ocurren después de salir; no las respondas con lo que había en la escena de partida.
+- Pedir tirar para percibir algo concreto en la ficción es intentar encontrarlo ahora, no pedir una referencia de reglas. Si hay una prueba pertinente y accesible, emití check o una maniobra improvisada con roll:"check" si hay un hallazgo incierto sin prueba canónica. Si el jugador pide la tirada, tirá; no la cambies por scene_question. Toda maniobra improvisada con skill percibir, investigar o saber_* lleva improvisation.finding: el dato concreto y nuevo que obtiene si la supera, nunca «lo ve» ni «lo identifica» sin decir qué. Sacalo de lo que la escena, la mesa y el mundo ya establecen; si no fijan la respuesta, describí el detalle observable más concreto que gana (forma, tamaño, rumbo, marcas o estado) sin confirmar identidades ni secretos. Solo la ojeada quickLook lo omite. Sin algo que se pueda descubrir con esa maniobra, usá scene_question con una respuesta breve y concreta. Después de un travel, usá dependsOn para las acciones y preguntas que ocurren después de salir; no las respondas con lo que había en la escena de partida.
 - Al preguntar por el tamaño de una criatura a la vista, usá scene_question con targetId del PNJ y questionOutcome:{status:"visible",description:"…"}: compará su bulto aparente con algo cotidiano, sin medir con precisión ni crear una pista. Si también preguntan hacia dónde mira, separá los fragmentos: para la mirada usá un improvise con targetId del mismo PNJ, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos. Con el fragmento de la mirada, agregá scene_question con questionOutcome:"visible", una descripción de lo que notaría con éxito y findingFromIntentId apuntando al improvise. No uses una prueba que identifique la especie para averiguar su mirada.
 - Una pregunta durante un viaje se responde desde el destino o con lo que se vio al pasar, no desde el punto de partida. Si no hay señales visibles del camino en la llegada, decilo desde la llegada sin nombrar la escena anterior.
 - Para status:"partially_answered", usá unresolved para lo que falta y, si no hay una fuente canónica ejecutada que ya lo cuenta, confirmed para el dato visible. Nunca juntes ambos en una sola frase. Para una respuesta desconocida que solo puede describir el DM, usá status:"unknown" y voice:"narrator". Si un PNJ responde, hablá en primera persona y desde su propia posición, nunca describas al PNJ desde la perspectiva de los héroes.
@@ -607,7 +607,7 @@ Reglas estrictas:
 - Pruebas y Ayuda: en exploración, usá kind:"check" con un checkId autorizado de scene.checks; si el héroe figura en unavailableFor de esa prueba, no la uses para él (salvo que el motivo diga "without new Ayuda" y otro héroe declare Ayuda en esa prueba este turno): buscá otro héroe, otra prueba, una ruta abierta de reachableExits o la acción que la ficción pide. Si otro héroe declara ayudar en esa prueba, agregá un intent kind:"help" (con checkId, helpedPlayerId y participation) ANTES del intent kind:"check". Si el jugador dice que gasta su Inspiración, agregá inspiration:true a ese intent kind:"check" o kind:"attack" aunque su héroe tenga inspiration 0: el motor rechaza el gasto sin tirar y la acción queda disponible. Nunca agregues inspiration:true si el jugador no lo dijo.
   - Si varios héroes ayudan en la misma prueba, agregá un intent help para cada uno y una sola prueba para quien la lidera; la Ventaja no se acumula.
   - outOfReachFor indica quién está lejos al empezar el turno, no quién puede tirar después de moverse. Si un héroe declara acercarse y luego hacer la prueba o ayudar, ordená su move_local hacia el feature antes de su check o help. Si declara la prueba o la ayuda sin acercarse, conservá el intento para que el motor explique el alcance; no inventes el movimiento.
-- Combate: para atacar con el arma usá kind:"attack" con targetId; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
+- Combate: para atacar con el arma usá kind:"attack" con targetId, aunque el jugador nombre un arma que su héroe no lleva («uso mi daga»): el motor resuelve con el arma que tiene; habilidades de profesión, kind:"skill" con abilityId de jobSkills (y targetId si apunta a alguien); pociones, kind:"item" con itemId de consumables (targetId opcional, por defecto el propio héroe). En combate, los objetivos enemigos son combat.monsters. Fuera de combate, atacar o usar una habilidad hostil contra un PNJ presente de scene.npcs (targetId = id del PNJ) abre el combate: el motor tira iniciativa. Nunca ataques ni hables con un PNJ con disposition "defeated". El motor acerca al héroe cuerpo a cuerpo si todavía no usó su movimiento.
 - En combate y al abrirlo, una exclamación, aviso o demanda breve gritada durante otra acción, sin negociar ni pedir una prueba social, es talk con dialogueKind:"callout" y sin questionOutcome. Un «¡Decinos qué querés!» durante un ataque se oye sin forzar respuesta ni gastar acción. Conversar, persuadir o negociar sí consume la acción. Una ojeada a un combatiente visible para ver hacia dónde mira o lo herido que parece es improvise con quickLook:true, targetId, target:"any", roll:"check", stat:"PER", skill:"percibir", sin efectos ni coste; no gasta la acción. Una inspección detenida o identificación no es una ojeada.
 - Si hay varias acciones primarias de un héroe en combate, ordená primero la que el jugador priorizó. Si no priorizó ninguna, respetá el orden en que las escribió. Conservá las demás para explicar cuáles no ejecuta y por qué. Conservá los movimientos previos requeridos y colocá cada pregunta vinculada después de su prueba.
 - Si el jugador describe cómo se acerca como parte de un ataque o habilidad, conservá ambas partes en un solo span del ataque o habilidad; no conviertas el acercamiento en una segunda acción primaria. Si es un movimiento local distinto, separalo como move_local. No reemplaces el ataque declarado con una improvisación de acercamiento.
@@ -711,8 +711,11 @@ function clarificationAction({ id: _id, span: _span, questionOutcome: _outcome, 
   return action;
 }
 
+/** An option offered before its check had a finding still matches once the planner commits one. */
 function matchesClarificationOption(intent: TurnPlanIntent, option: TurnPlanIntent) {
-  return isDeepStrictEqual(clarificationAction(intent), clarificationAction(option));
+  const finding = !option.improvisation?.finding && intent.improvisation?.finding;
+  const offered = finding && option.improvisation ? { ...option, improvisation: { ...option.improvisation, finding } } : option;
+  return isDeepStrictEqual(clarificationAction(intent), clarificationAction(offered));
 }
 
 function clarificationContext(
@@ -1779,6 +1782,16 @@ export function holdUnresolvedInputs(inputs: readonly { seat: string; text: stri
   return inputs.map(({ seat, text: span }) => holdUncovered({ seat, span }));
 }
 
+/** Seats whose fresh declarations the plan turns down whole: no intent, no clarification, every disposition a rejection. */
+export function refusedSeats(plan: Pick<TurnPlan, "inputs" | "intents" | "dispositions" | "clarification">): string[] {
+  const seats = new Set(plan.inputs.flatMap(({ seat, carriedOver }) => carriedOver ? [] : [seat]));
+  return [...seats].filter((seat) => {
+    const dispositions = plan.dispositions?.filter((entry) => entry.seat === seat) ?? [];
+    return dispositions.length > 0 && dispositions.every(({ status }) => status === "rejected" || status === "refused")
+      && !plan.intents.some(({ actor }) => actor === seat) && plan.clarification?.seat !== seat;
+  });
+}
+
 function holdUncovered({ seat, span }: Pick<UncoveredSpan, "seat" | "span">): Disposition {
   return { seat, span, status: "held", reason: "Quedó sin un plan válido." };
 }
@@ -2037,7 +2050,7 @@ export function tableMemory(
 }
 
 export interface PlanCritique {
-  kind: "repeated_npc_reply" | "empty_observe";
+  kind: "repeated_npc_reply" | "empty_observe" | "empty_information_check";
   intentId: string;
   detail: string;
   nudged: boolean;
@@ -2288,6 +2301,19 @@ function critiqueTurnPlan(
       };
     }
 
+    const informative = intent.kind === "improvise" && intent.improvisation?.roll === "check"
+      && (intent.improvisation.skill === "percibir" || intent.improvisation.skill === "investigar"
+        || intent.improvisation.skill?.startsWith("saber_"));
+    if (informative && !intent.improvisation?.finding && !intent.quickLook) {
+      return {
+        key: `empty_information_check:${intent.actor}:${intent.span}`,
+        kind: "empty_information_check",
+        intentId: intent.id,
+        detail: `prueba de información sin finding (${intent.span})`,
+        nudge: `La maniobra «${intent.span}» (${intent.id}) es una prueba de ${intent.improvisation?.skill} sin improvisation.finding, así que un éxito no le diría nada nuevo al jugador. Agregá improvisation.finding con el dato concreto que obtiene si la supera, sacado de lo que la escena, la mesa y el mundo ya establecen o, si no lo fijan, el detalle observable más concreto que gana, sin confirmar identidades ni secretos.`,
+      };
+    }
+
     const response = plannedRepeatableDialogue(intent);
     if (response && intent.npcId && scene.npcs.has(intent.npcId)) {
       const npc = state.sceneWorld?.npcs.get(intent.npcId);
@@ -2428,6 +2454,7 @@ export async function planTurn(
   const rejections: string[] = [];
   let partial: { plan: TurnPlan; uncovered: UncoveredSpan[]; intentWords: number; coveredWords: number } | undefined;
   const nudgedCritiques = new Set<string>();
+  let refusalRetry: { plan: TurnPlan; seats: string[] } | undefined;
   let fallbackPlan: TurnPlan | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     let reply = await withModelRole("brain", () =>
@@ -2569,6 +2596,9 @@ export async function planTurn(
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
         && params.inputs.every(({ id }) => id !== undefined))) {
+        const refused = refusedSeats(candidatePlan);
+        const retried = refusalRetry;
+        if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
         const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
         if (critique) {
           const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
@@ -2587,6 +2617,17 @@ export async function planTurn(
             });
             continue;
           }
+        }
+        if (refused.length && !retried && attempt < 2) {
+          fallbackPlan = candidatePlan;
+          refusalRetry = { plan: candidatePlan, seats: refused };
+          const attack = system ? "un ataque con systemAction de system.actions y targetId" : "kind:\"attack\" con targetId";
+          messages.push({ role: "user", text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): rechazaste todo lo que declaró ${refused.join(", ")}. `
+            + "No descartes la declaración entera de un jugador por un detalle: resolvé la acción más cercana que el motor pueda ejecutar. "
+            + `En combate, atacar con un arma que no figura en su equipo («uso mi daga») sigue siendo ${attack}: el motor usa el arma que tiene. `
+            + "No cambies el blanco que nombró: si es alguien derrotado o ausente y nada de lo que declaró es ejecutable, dejá la disposición en rejected. "
+            + `Conservá sin cambios los intents de los demás héroes. Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
+          continue;
         }
         return candidatePlan;
       }
