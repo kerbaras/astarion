@@ -11,7 +11,7 @@ import { z } from "zod";
 import type { ContextBundle, ContextTranscript, DmContextSystem } from "./context-system.js";
 import { improvisationCheckError, sceneImprovisationSchema } from "./d20.js";
 import { committedFindings, publicFinding } from "./findings.js";
-import { retellsHeard } from "./guard.js";
+import { IN_FICTION_CORRECTION, retellsHeard, retractsOnAir } from "./guard.js";
 import { crossingHandoff, handoffItem } from "./handoff-evidence.js";
 import type { DmModel, Message, Tool } from "./model.js";
 import { buildNarrationContext } from "./narration-context.js";
@@ -185,8 +185,13 @@ export const turnPlanIntentSchema = z.strictObject({
   questionOutcome: questionOutcomeSchema.optional(),
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
+  involves: z.array(z.strictObject({
+    kind: z.enum(["person", "carried_item", "common_gear"]),
+    name: z.string().trim().min(1).max(80),
+    id: idSchema.optional(),
+  })).max(6).optional().describe("Solo improvise: cada persona o criatura que la maniobra busca, llama o afecta (con su id de party, scene.npcs, scene.bodies o combat.monsters) y cada objeto propio que el actor usa, muestra o gasta (con su id de weapons, consumables o scene.props que tiene). common_gear solo para equipo común de aventurero sin magia ni peso en la trama (soga, antorcha, pedernal). Omití el id si no figura en el contexto. [] si no involucra ninguno."),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, npcId, wareId, quantity, jobId, steal, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId }, ctx) => {
+}).superRefine(({ kind, npcId, wareId, quantity, jobId, steal, ruleAnswer, improvisation, involves, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId }, ctx) => {
   if ((kind === "buy") !== Boolean(wareId) || (kind === "buy" && !npcId) || (quantity !== undefined && kind !== "buy")) {
     ctx.addIssue({ code: "custom", path: ["wareId"], message: "Solo kind:buy lleva wareId y quantity, y requiere npcId del vendedor." });
   }
@@ -204,6 +209,15 @@ export const turnPlanIntentSchema = z.strictObject({
   }
   if (observationResult && kind !== "observe") {
     ctx.addIssue({ code: "custom", path: ["observationResult"], message: "observationResult solo se usa en intents kind:\"observe\"." });
+  }
+  if (involves && kind !== "improvise") {
+    ctx.addIssue({ code: "custom", path: ["involves"], message: "Solo kind:improvise lleva involves." });
+  }
+  const outcomeText = questionOutcome && ("reason" in questionOutcome ? questionOutcome.reason
+    : "unresolved" in questionOutcome ? `${questionOutcome.confirmed ?? ""} ${questionOutcome.unresolved}`
+      : "reply" in questionOutcome ? questionOutcome.reply : "description" in questionOutcome ? questionOutcome.description : undefined);
+  for (const [path, text] of [["questionOutcome", outcomeText], ["observationResult", observationResult]] as const) {
+    if (text && retractsOnAir(text)) ctx.addIssue({ code: "custom", path: [path], message: IN_FICTION_CORRECTION });
   }
   if (gestureSpan && (kind !== "move_local" || (moveAction ?? "step") !== "step" || !targetId
     || targetId === actor || gestureSpan === span || !span.includes(gestureSpan))) {
@@ -287,7 +301,7 @@ const dispositionSchema = z.strictObject({
 const replyAnswerSchema = z.strictObject({
   id: z.string().min(1),
   span: dispositionSchema.shape.span,
-  answer: dispositionSchema.shape.reason,
+  answer: dispositionSchema.shape.reason.refine((answer) => !retractsOnAir(answer), IN_FICTION_CORRECTION),
 });
 
 /** A Brain proposal to move an off-screen location to another of its scenes; the engine validates and commits it. */
@@ -524,7 +538,7 @@ Reglas estrictas:
 - tables (si está) es solo para vos: el reloj del juego, las tablas que valen donde está el grupo, las tiradas recientes con su resultado (known:false si el grupo todavía no lo sabe) y los efectos activos. Para tirar una (roll_table) agregá a tableActions.rolls su tableId, o rumors:true cuando alguien sale a buscar rumores, con reason breve; reveal:true solo si la mesa se entera ya (un rumor que le cuentan). El motor tira el dado, rechaza tablas que no valen acá y no repite rumores ya oídos. Cuando el grupo descubra un resultado oculto, revelalo con tableActions.reveals {rollSeq}. Una fila "invención del DM" (needsInvention) pide tableActions.inventions {rollSeq, effect {name, text, target actor|party|location, durationMinutes?, endsWhen?}}: un efecto acotado que respete su guía; el Rulekeeper lo valida antes de que el motor lo registre. Cuando se cumple el fin de un efecto (por ejemplo, quitar maldición), tableActions.endEffects {effectId, reason}. Cuando en la ficción pasa tiempo (un descanso largo, un viaje, una noche), tableActions.passTime {minutes, reason}: los efectos vencen solos y en cada amanecer el motor tira las tablas del día.
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
-- Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes.
+- Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes. Listá en involves cada persona y cada objeto propio que la maniobra involucra, con su id canónico; un objeto mágico, raro o con peso en la trama nunca es common_gear. Una improvisación no crea personas, objetos ni hechos: si el jugador busca, llama o afecta a alguien que no figura en el contexto, o usa un objeto que su héroe no tiene, no la improvises; usá scene_question con ese span y questionOutcome:{status:"unknown",reason:"…"} contando dentro de la ficción que no aparece.
 - Alcance en exploración: scene.features[].approach describe cómo llegar a ese elemento; su zone es la posición que exige la interacción directa. Para acercarse, usá move_local con targetId del feature, no una improvisación ni un viaje. Si pregunta cómo llegar o qué le impide alcanzar un elemento, usá scene_question con reachQuestion:true y targetId del feature. Para una maniobra narrativa sin transición canónica sobre un feature, usá improvise con targetId del feature, target:"any", roll:"none" o "check" según el riesgo, y sin efectos sobre combatientes. Eso no cambia el estado canónico del feature. Usá el elemento canónico para sus partes: los barrotes o el cerrojo para la reja, y la grieta, runa partida o glifo para el sello del arco. No inventes una altura ni otra barrera. Un intento de empujar la reja usa su transición de abrir si existe, aun si antes falta soltar o forzar el cierre.
 - Si un héroe alza, impulsa o sostiene a otro para que alcance directamente un feature con zone, registrá kind:"improvise" con reachFeatureId de ese feature, targetId del aliado, target:"ally" y roll:"check". Ordenalo antes de la maniobra beneficiada si se declaran juntas. Un éxito se refleja en scene.reachAssists y habilita la interacción sin acercamiento separado; no repitas la tirada si el mismo aliado sigue sosteniéndolo. Esto no abre rutas ni cambia el estado del elemento sin su acción canónica. Por ejemplo, trazar el cierre en la grieta del sello es la transición que lo sella; si ya se selló no se necesita repetirla, y si aún no se leyó la runa, ese paso sigue siendo necesario.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
@@ -1913,6 +1927,37 @@ function gazeQuestionProblem(inputs: readonly TurnPlan["inputs"][number][], inte
   }
 }
 
+/** An improvisation may only rely on people present in the scene and on objects its actor carries. */
+function improvisedPremiseProblem(intents: readonly TurnPlanIntent[], { scene, party, combat }: Pick<PlanContext, "scene" | "party" | "combat">) {
+  const unknown = 'Si el jugador igual lo intenta, usá scene_question con ese span y questionOutcome:{status:"unknown",reason:"…"} contando dentro de la ficción que no aparece.';
+  for (const [index, intent] of intents.entries()) {
+    if (intent.kind !== "improvise" || intent.recallId || intent.quickLook) continue;
+    const pickedUp = new Set(intents.slice(0, index).flatMap((earlier) => earlier.clueId
+      && ((earlier.kind === "handoff" && earlier.targetId === intent.actor)
+        || (earlier.bodyAction === "take" && earlier.actor === intent.actor)) ? [earlier.clueId] : []));
+    const fallback = intents.find(({ fallbackFor }) => fallbackFor?.intentId === intent.id);
+    if (!intent.involves) {
+      return `Para el improvise «${intent.span}», listá en involves cada persona y cada objeto propio que involucra, con su id canónico ([] si no involucra ninguno).`;
+    }
+    const hero = party.find(({ id }) => id === intent.actor);
+    const actor = hero?.name ?? intent.actor;
+    const instead = fallback ? ` ${actor} no puede intentarlo, así que «${fallback.span}» va como acción independiente, sin fallbackFor.` : "";
+    for (const { kind, name, id } of intent.involves) {
+      if (kind === "person" && !(id !== undefined && (party.some((member) => member.id === id)
+        || scene?.npcs.some((npc) => npc.id === id) || scene?.bodies.some((body) => body.id === id)
+        || ("monsters" in combat && combat.monsters?.some((monster) => monster.id === id))))) {
+        return `«${name}» no está en la escena: ${actor} no puede buscarlo, llamarlo ni afectarlo con una improvisación, y el éxito de una prueba no lo hace aparecer. ${unknown}${instead}`;
+      }
+      if (kind === "carried_item" && !(id !== undefined && hero && (hero.weapons.some((weapon) => weapon.id === id)
+        || hero.consumables.some((item) => item.id === id)
+        || pickedUp.has(id) || scene?.props.some(({ clueId, holderId }) => clueId === id && holderId === intent.actor)))) {
+        return `${actor} no tiene «${name}» entre sus cosas: no lo uses ni lo hagas aparecer con una improvisación. ${unknown}${instead}`;
+      }
+    }
+  }
+  return undefined;
+}
+
 function structuredDeclarationProblem(
   declarations: TurnPlanDraft["declarations"], intents: readonly TurnPlanIntent[],
   inputs: readonly TurnPlan["inputs"][number][], clarification: ClarificationDraft | undefined,
@@ -2492,6 +2537,7 @@ export async function planTurn(
           ?? (consumedInputIds?.length === 0 ? undefined
             : intentSourceProblem(normalizedIntents, beatInputs, params.clarification, selections, selectedSpan, hasLiteralSource))
           ?? (deferredCheer ? "Consumí los vítores de este beat junto a la propuesta de viaje, sin darles intents de viaje." : undefined)
+          ?? improvisedPremiseProblem(normalizedIntents, context)
           ?? structuredDeclarationProblem(parsed.data.declarations, normalizedIntents, beatInputs, clarification, context.scene, context.party, hasLiteralSource)
           ?? attackCalloutProblem(beatInputs, intents)
           ?? gazeQuestionProblem(beatInputs, normalizedIntents, context.scene, context.party)
