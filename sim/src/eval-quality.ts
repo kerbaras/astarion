@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { loadExternalKit } from "@astarion/dm-agent/kit";
-import { openai, openaiResponses } from "@astarion/dm-agent/providers";
+import { openai, openaiCompatible, openaiResponses } from "@astarion/dm-agent/providers";
 import { EvalBudget } from "@astarion/dm-agent/request-budget";
 import { resolveEvalArm } from "./eval-arms.js";
 import { judgeQuality, qualityEvidence, qualityFormat, qualityRubric, qualityValues, summarizeMetrics } from "./eval-judge.js";
@@ -21,9 +21,11 @@ export async function runQuality(
   dir: string, options: {
     arm: string; kit?: string; longHorizon?: boolean; plays: number; judges: number; capUsd: number; timeoutMs: number;
     sessions?: boolean; longContextTokens?: number;
+    /** Self-hosted brain and/or narrator served by an OpenAI-compatible endpoint (e.g. Ollama) at `localUrl`. */
+    local?: { url: string; brain?: string; narrator?: string };
   },
 ) {
-  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs, sessions, longContextTokens } = options;
+  const { arm, kit, longHorizon, plays, judges, capUsd, timeoutMs, sessions, longContextTokens, local } = options;
   if (sessions && !longHorizon) throw new Error("--sessions requires --long-horizon");
   if (longContextTokens !== undefined && (arm !== "gm-long-qdrant"
     || !Number.isSafeInteger(longContextTokens) || longContextTokens < 1_000 || longContextTokens > 128_000)) {
@@ -58,10 +60,13 @@ export async function runQuality(
   const kitSha256 = createHash("sha256").update(longHorizon ? JSON.stringify(kitCampaign) : readFileSync(kit!)).digest("hex");
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   mkdirSync(dir, { mode: 0o700 });
+  const dmModel = (role: "brain" | "narrator", localModel: string | undefined, model: string) => localModel
+    ? openaiCompatible(local!.url, localModel, "medium", budget.local(role, localModel), timeoutMs)
+    : openai(key, model, "medium", budget.intercept(role, model));
   const models = {
     dm: {
-      ...openai(key, brain, "medium", budget.intercept("brain", brain)),
-      narrator: openai(key, terra, "medium", budget.intercept("narrator", terra)),
+      ...dmModel("brain", local?.brain, brain),
+      narrator: dmModel("narrator", local?.narrator, terra),
     },
     player: openai(key, terra, "medium", budget.intercept("player", terra)),
   };
@@ -131,8 +136,9 @@ export async function runQuality(
     });
   }
   const spend = budget.report();
-  const modelPolicy = { brain, narrator: terra, player: terra, judge: terra,
-    reasoning: "medium", provider: "OpenAI direct, default tier", judgeSampling: "Reasoning API defaults; no temperature or seed control" };
+  const modelPolicy = { brain: local?.brain ?? brain, narrator: local?.narrator ?? terra, player: terra, judge: terra,
+    reasoning: "medium", provider: "OpenAI direct, default tier",
+    ...((local?.brain || local?.narrator) && { localProvider: `OpenAI-compatible server at ${local.url}` }), judgeSampling: "Reasoning API defaults; no temperature or seed control" };
   const summary = { arm, revision, kitSha256, plays, judges, modelPolicy, rubricVersion: format.name,
     ...(sessions && { sessionBreaks }), ...(longContextTokens !== undefined && { longContextTokens }), results, spend };
   save(join(dir, "summary.json"), summary);
@@ -140,6 +146,7 @@ export async function runQuality(
   const markdown = [
     `# DM quality: ${arm}`, "",
     `Source revision: \`${revision}\` · Kit SHA-256: \`${kitSha256}\``,
+    `Models: brain ${modelPolicy.brain}, narrator ${modelPolicy.narrator}${modelPolicy.localProvider ? ` (${modelPolicy.localProvider})` : ""}; player and judge ${terra}.`,
     `Budget: $ ${spend.estimatedUsd.toFixed(6)} estimated, $ ${spend.unconfirmedUsd.toFixed(6)} unconfirmed reserved, $ ${capUsd} cap.`,
     `Requested: ${plays} plays per scene × ${judges} judgments per play.`,
     ...sessions ? [`Sessions: the host restarts from SQLite after beats ${sessionBreaks.join(" and ")}.`] : [],

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { openai } from "@astarion/dm-agent/providers";
+import { openai, openaiCompatible } from "@astarion/dm-agent/providers";
 import { parseAdventurePackage } from "@astarion/package-schema";
 import { EvalBudget, EvalStop } from "@astarion/dm-agent/request-budget";
 import { fixtureModels } from "../src/eval-fixture.js";
@@ -50,6 +50,34 @@ test("failed usage and aborted requests retain a reservation and expose the fail
     signal?.throwIfAborted();
   }), { kind: "stall" });
   assert.ok(stalled.report().unconfirmedUsd > 0);
+});
+
+test("a self-hosted model gets its output limit in the field Ollama reads", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+    choices: [{ message: { content: "Se oye un crujido." } }], usage: { prompt_tokens: 100, completion_tokens: 10 },
+  }));
+  await openaiCompatible("http://127.0.0.1:11434/v1/", "gpt-oss:20b", "medium").generate("system", [], []);
+  const [url, init] = fetch.mock.calls[0]!.arguments as [string, RequestInit];
+  assert.equal(url, "http://127.0.0.1:11434/v1/chat/completions");
+  const body = JSON.parse(String(init.body));
+  assert.equal(body.max_tokens, 4096);
+  assert.equal(body.max_completion_tokens, undefined);
+});
+
+test("a self-hosted model costs nothing but records usage and still stops at the table deadline", async () => {
+  const budget = new EvalBudget(0.000001);
+  const local = budget.local("brain", "gpt-oss:20b");
+  const body = JSON.stringify({ model: "gpt-oss:20b" });
+  await local(body, async () => ({ usage: { prompt_tokens: 100, completion_tokens: 10 } }));
+  assert.deepEqual(budget.report().calls.map((call) => [call.estimatedUsd, call.usage?.input]), [[0, 100]]);
+  await assert.rejects(local(JSON.stringify({ model: "qwen3.5:9b" }), async () => ({})), { kind: "exception" });
+  const stalled = new EvalBudget(1);
+  const controller = new AbortController();
+  stalled.signal = controller.signal;
+  await assert.rejects(stalled.local("narrator", "gemma4:12b")(body.replace("gpt-oss:20b", "gemma4:12b"), async (signal) => {
+    controller.abort();
+    signal?.throwIfAborted();
+  }), { kind: "stall" });
 });
 
 test("the Sol intent check and Terra narration reach the same ledger through official providers", async (t) => {
