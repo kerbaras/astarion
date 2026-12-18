@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { INITIATIVE, actorName } from "../data/party";
-import { TURN_SECONDS } from "../hooks/useSimulation";
 import { clock, useTicker } from "../hooks/useTicker";
 import { useTable } from "../state/context";
 import { isMyTurn } from "../state/table";
@@ -13,7 +12,7 @@ export function InitiativeStrip() {
   const list = useRef<HTMLOListElement>(null);
   const mine = isMyTurn(state);
   const waited = useTicker(!mine && !state.ended, `${state.round}:${state.turn}`);
-  const left = clock(Math.max(0, TURN_SECONDS - waited));
+  const taken = clock(waited);
   const canPass = mine && !state.request && !state.sending && state.ptt === "ready" && state.narration === "idle";
 
   // Keep the acting slot in view when names are too wide for one screen, without moving the page.
@@ -46,8 +45,8 @@ export function InitiativeStrip() {
             Pasar
           </button>
         ) : (
-          <span className="a-chip" role="timer" aria-label={`A ${actorName(INITIATIVE[state.turn])} le quedan ${left}`}>
-            {left}
+          <span className="a-chip" role="timer" aria-label={`Tiempo transcurrido del turno de ${actorName(INITIATIVE[state.turn])}: ${taken}`}>
+            {taken}
           </span>
         )}
       </div>
