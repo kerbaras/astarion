@@ -157,34 +157,46 @@ export function answerSystemQuery(sheet: SystemSheet, question: string, otherSub
   const bare = (name: string) => words(name).replace(/^(?:el|la|los|las) /, "");
   const names = new Set(otherSubjects.map(bare).filter((name) => name && name !== bare(sheet.name)));
   const another = names.size ? new RegExp(`^ (?:del?|tiene|le quedan? a) (?:(?:el|la|los|las) )?(?:${[...names].join("|")})(?: |$)`) : undefined;
-  let askedForStat = false;
-  const asks = (...labels: string[]) => {
+  const matchesIn = (clause: string, labels: string[]) => {
     const terms = labels.map(words).filter(Boolean).sort((a, b) => b.length - a.length);
-    if (!terms.length) return false;
-    const matches = [...text.matchAll(new RegExp(`(?<!\\S)(?:${terms.join("|")})(?!\\S)`, "gu"))];
-    askedForStat ||= matches.length > 0;
-    return matches.some((match) => !another?.test(text.slice(match.index + match[0].length)));
+    return terms.length ? [...clause.matchAll(new RegExp(`(?<!\\S)(?:${terms.join("|")})(?!\\S)`, "gu"))] : [];
   };
+  const statusLabels = ["como estoy", "estado"];
+  const healthLabels = ["pv", "pg", "hp", "puntos de vida", "puntos de golpe", "vida"];
+  const defenseLabels = ["defensa", "clase de armadura", sheet.defenseLabel];
+  const attributeLabels = ["atributos", "caracteristicas"];
+  const resourceLabels = ["recursos", "espacios", "slots"];
+  const actionLabels = ["acciones", "habilidades"];
+  const labels = [...statusLabels, ...healthLabels, ...defenseLabels, ...attributeLabels, ...resourceLabels, ...actionLabels,
+    ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => label)];
+  const refersToOther = (clause: string, match: RegExpMatchArray) =>
+    another?.test(clause.slice(match.index! + match[0].length));
+  const clauses = question.split(/[?!;.\n]+/u).map(words).filter(Boolean);
+  const ownClauses = clauses.filter((clause) =>
+    /\b(?:yo|mi|mis|me)\b/.test(clause) || !matchesIn(clause, labels).some((match) => refersToOther(clause, match)));
+  const asks = (fields: string[]) => ownClauses.some((clause) =>
+    matchesIn(clause, fields).some((match) => !refersToOther(clause, match)));
   const answers: string[] = [];
-  const status = asks("como estoy", "estado");
-  if (status || asks("pv", "pg", "hp", "puntos de vida", "puntos de golpe", "vida")) {
+  const status = asks(statusLabels);
+  if (status || asks(healthLabels)) {
     answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
   }
-  if (status || asks("defensa", "clase de armadura", sheet.defenseLabel)) {
+  if (status || asks(defenseLabels)) {
     answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
   }
-  const attributes = asks("atributos", "caracteristicas");
+  const attributes = asks(attributeLabels);
   for (const { label, value, detail } of sheet.attributes) {
-    if (attributes || asks(label)) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
+    if (attributes || asks([label])) answers.push(`${label}: ${value}${detail ? ` (${detail})` : ""}.`);
   }
   for (const { label, value } of sheet.facts) {
-    if (asks(label)) answers.push(`${label}: ${value}.`);
+    if (asks([label])) answers.push(`${label}: ${value}.`);
   }
-  const resources = asks("recursos", "espacios", "slots");
+  const resources = asks(resourceLabels);
   for (const { label, remaining, max } of sheet.resources) {
-    if (resources || asks(label)) answers.push(`${label}: ${remaining}/${max}.`);
+    if (resources || asks([label])) answers.push(`${label}: ${remaining}/${max}.`);
   }
-  if (asks("acciones", "habilidades") && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
+  if (asks(actionLabels) && sheet.actions.length) answers.push(`Acciones: ${list.format(sheet.actions)}.`);
   if (answers.length) return `${sheet.name}: ${answers.join(" ")}`;
-  return askedForStat ? "" : searchRules(rules, question, { limit: 1 }).map(formatRule).join(" ");
+  return clauses.some((clause) => matchesIn(clause, labels).length)
+    ? "" : searchRules(rules, question, { limit: 1 }).map(formatRule).join(" ");
 }
