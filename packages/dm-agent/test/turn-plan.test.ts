@@ -44,6 +44,15 @@ test("private motives and fears may be explicitly unanswered in a talk intent", 
   }
 });
 
+test("local guidance names the place or the person being asked about", () => {
+  const ask = { id: "ask", actor: "ana", kind: "talk", npcId: "guard", span: "¿Dónde está Ilse?", dialogueKind: "local_guidance" };
+  const parsed = turnPlanIntentSchema.safeParse(ask);
+  assert.equal(parsed.success, false);
+  assert.match(parsed.error!.issues[0].message, /targetId/u);
+  assert.equal(turnPlanIntentSchema.safeParse({ ...ask, targetId: "herbalist" }).success, true);
+  assert.equal(turnPlanIntentSchema.safeParse({ ...ask, routeId: "walk" }).success, true);
+});
+
 test("a motive question repair names the outcome its dialogue kind accepts", async (t) => {
   const { store, ctx } = setupStore(t);
   const events = store.read();

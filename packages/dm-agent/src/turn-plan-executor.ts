@@ -1,6 +1,6 @@
 import type { SpokenSegment } from "./narration-audio.js";
 import { isDeepStrictEqual } from "node:util";
-import { bodyLoot, clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { arrivalSceneId, bodyLoot, clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, npcInScene, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -1724,12 +1724,20 @@ function adjudicateIntent(
         }
         const mode = intent.dialogueKind;
         if (mode === "local_guidance") {
-          const route = intent.routeId && openTravelRoute(state, sessionId, intent);
+          const world = state.sceneWorld;
+          const person = intent.targetId && world?.npcs.has(intent.targetId) ? intent.targetId : undefined;
+          const applied = { intentId: intent.id, kind: "talk" as const, actor: intent.actor, status: "applied" as const, eventSeqs: [],
+            spentAction: inCombat, ...(person && { guidancePersonId: person }) };
+          if (person && scene.npcs.get(person) && scene.npcs.get(person)!.disposition !== DEFEATED) return { result: applied };
+          const route = person
+            ? scene.reachableExits.find((exit) => npcInScene(world!, sessionId, arrivalSceneId(world!, exit.to), person)
+              && openTravelRoute(state, sessionId, { ...intent, routeId: exit.id }))
+            : openTravelRoute(state, sessionId, intent);
           if (!route) {
-            return { result: reject(intent, "invalid_source", "No hay una ruta abierta hacia ese lugar.", state, sessionId) };
+            return { result: reject(intent, "invalid_source", person
+              ? "No hay una ruta abierta hacia donde está esa persona." : "No hay una ruta abierta hacia ese lugar.", state, sessionId) };
           }
-          return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied", eventSeqs: [],
-            spentAction: inCombat, guidanceDestinationId: route.to } };
+          return { result: { ...applied, guidanceDestinationId: route.to } };
         }
         if (mode === "lead") {
           const lead = npcLeads(state, sessionId, npc.id)

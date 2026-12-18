@@ -60,7 +60,7 @@ export {
   MINUTES_PER_DAY, activeEffects, heardEntries, partyPlace, tableInScope, tablesInScope,
 } from "./tables.js";
 export type { ActiveEffect, EffectTargetRef, OwedTableWork, TableBook, TableRoll } from "./tables.js";
-export { DEFEATED_DISPOSITION, bodyLoot, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
+export { DEFEATED_DISPOSITION, bodyLoot, clueProp, dealStruck, defeatedNpcInScene, effectiveNpcWant, escortedNpcs, npcInScene, objectiveOutcome, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute } from "./scenes.js";
 export { ClueAlreadyKnownError, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "./stakes-checks.js";
 export type { StakesCheckOutcome } from "./stakes-checks.js";
 
