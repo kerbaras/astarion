@@ -74,6 +74,8 @@ Respondé solo con un objeto JSON que cumpla este esquema: ${JSON.stringify(draf
 - invitation: si outcome.invitation existe, cerrá con una pregunta abierta y breve. Nunca sugieras acciones, caminos ni soluciones: el grupo decide qué explorar. Si trae choices, son la decisión pendiente de una salida del grupo: conservá esa decisión. Si trae addressedTo, dirigila naturalmente a quien(es) nombra, sin fórmulas mecánicas ni pedir que una persona responda por otra. No ofrezcas un camino bloqueado. Si es null, null, sin invitaciones en otros campos.
 Sin encabezados, listas, ids ni nombres de mecánicas internas dentro de los textos.`;
 
+const NARRATION_ATTEMPTS = 2;
+
 /** Voices the committed outcome, with one repair before falling back to the deterministic recap. */
 export async function narrateSceneOutcome(
   model: DmModel, outcome: SceneOutcome, withheld: readonly string[], hidden: readonly string[] = [], context?: NarrationContext,
@@ -81,6 +83,8 @@ export async function narrateSceneOutcome(
   draftContext?: { gameId: string; turn: number },
   contextBundle?: NarratorContextResult,
   onDraftSpeech?: (speech: readonly SpokenSegment[]) => void,
+  /** Why the last narration of this same outcome was rejected, so a host retry never resends the request that failed. */
+  priorRejections: readonly string[] = [],
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messageHistory: Message[] = [];
@@ -96,7 +100,11 @@ export async function narrateSceneOutcome(
   const contextTools = new Map(sanitizedBundle?.tools?.map((entry) => [entry.tool.name, entry.execute]) ?? []);
   const tools = contextTools.size ? sanitizedBundle!.tools!.map(({ tool }) => tool) : [];
   const maxToolRounds = Math.max(0, sanitizedBundle?.maxToolRounds ?? 4);
-  let repair: string | undefined;
+  const priorFeedback = priorRejections.length ? priorRejections.join("; ") : undefined;
+  let repair = priorFeedback;
+  if (priorFeedback && !model.proseGate) {
+    messageHistory.push({ role: "user", text: `Un borrador anterior de este mismo outcome no pasó el control: ${priorFeedback}. Evitá ese defecto y respondé solo con el JSON.` });
+  }
   async function runAttempt(attempt: number): Promise<Narration | undefined> {
     let stage: "provider" | "parse" = "provider";
     let candidate: string | undefined;
@@ -144,7 +152,10 @@ export async function narrateSceneOutcome(
       stage = "parse";
       candidate = reply.text;
       const raw = proseJson(reply.text);
-      const problems = checkNarration(current, raw, withheld, hidden, privateNpcTerms);
+      // A steer only nudges a stuck table; on the last draft, missing it never pauses the game.
+      const checked = attempt === NARRATION_ATTEMPTS
+        ? { ...current, beats: current.beats.map(({ steer: _steer, ...beat }) => beat) } : current;
+      const problems = checkNarration(checked, raw, withheld, hidden, privateNpcTerms);
       if (!problems.length) {
         const draft = narrationSchema.parse(raw);
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.stayPromptKeys ?? [])]
@@ -187,7 +198,7 @@ export async function narrateSceneOutcome(
       if (stage === "parse") messageHistory.push({ role: "user", text: "El borrador no era JSON válido. Respondé solo con el objeto JSON del esquema." });
     }
   }
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= NARRATION_ATTEMPTS; attempt++) {
     const result = await withModelRole("narrator", () => observeTool({
       id: `narrator.draft-${draftContext?.turn ?? Date.now()}-${attempt}`,
       name: "narrator.draft",

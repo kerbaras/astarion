@@ -2615,6 +2615,8 @@ export async function narrateTurnOutcome(
     queuedSeats?: readonly string[];
     /** Sees each narrator draft's speech before the prose gate rules on it; nothing it does reaches the table. */
     onDraftSpeech?: (speech: readonly SpokenSegment[]) => void;
+    /** Validator reasons that rejected the last narration of this same execution. */
+    priorRejections?: readonly string[];
   },
 ): Promise<Narration> {
   const { execution, state, sessionId } = params;
@@ -2725,6 +2727,7 @@ export async function narrateTurnOutcome(
       { gameId: sessionId, turn: execution.plan.turn },
       narratorContext,
       params.onDraftSpeech,
+      params.priorRejections,
     );
   }
   const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
