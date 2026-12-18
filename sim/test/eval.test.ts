@@ -322,7 +322,8 @@ test("evaluation continues after a recovered planner error", async (t) => {
   assert.deepEqual(table.issues, []);
   assert.equal(table.outcome, "turn_limit");
   assert.deepEqual(table.timings.map(({ turn }) => turn), [1, 2]);
-  assert.ok(table.transcript.some(({ turn, kind, text }) => turn === 1 && kind === "dm" && /reformular/i.test(text)));
+  assert.ok(table.transcript.some(({ turn, kind, text }) => turn === 1 && kind === "dm"
+    && /, no llegué a resolver lo que plantearon\. ¿Me lo cuentan de otra forma\?$/u.test(text)));
 });
 
 test("evaluation sends follow-up actions on a held beat without counting it as a round", async (t) => {
