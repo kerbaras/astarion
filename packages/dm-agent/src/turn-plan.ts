@@ -2503,20 +2503,6 @@ export async function planTurn(
       });
       if (!uncovered.length || (candidatePlan.decision === "wait" && !params.mustAdvance
         && params.inputs.every(({ id }) => id !== undefined))) {
-        const refused = refusedSeats(candidatePlan);
-        const retried = refusalRetry;
-        if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
-        if (refused.length && !retried && attempt < 2) {
-          fallbackPlan = candidatePlan;
-          refusalRetry = { plan: candidatePlan, seats: refused };
-          const attack = system ? "un ataque con systemAction de system.actions y targetId" : "kind:\"attack\" con targetId";
-          messages.push({ role: "user", text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): rechazaste todo lo que declaró ${refused.join(", ")}. `
-            + "No descartes la declaración entera de un jugador por un detalle: resolvé la acción más cercana que el motor pueda ejecutar. "
-            + `En combate, atacar con un arma que no figura en su equipo («uso mi daga») sigue siendo ${attack}: el motor usa el arma que tiene. `
-            + "No cambies el blanco que nombró: si es alguien derrotado o ausente y nada de lo que declaró es ejecutable, dejá la disposición en rejected. "
-            + `Conservá sin cambios los intents de los demás héroes. Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
-          continue;
-        }
         const critique = critiqueTurnPlan(candidatePlan.intents, params.state, params.sessionId);
         if (critique) {
           const shouldNudge = !nudgedCritiques.has(critique.key) && attempt < 2;
@@ -2535,6 +2521,20 @@ export async function planTurn(
             });
             continue;
           }
+        }
+        const refused = refusedSeats(candidatePlan);
+        const retried = refusalRetry;
+        if (retried && refused.some((seat) => !retried.seats.includes(seat))) return retried.plan;
+        if (refused.length && !retried && attempt < 2) {
+          fallbackPlan = candidatePlan;
+          refusalRetry = { plan: candidatePlan, seats: refused };
+          const attack = system ? "un ataque con systemAction de system.actions y targetId" : "kind:\"attack\" con targetId";
+          messages.push({ role: "user", text: `Revisión del TurnPlan anterior (${JSON.stringify(raw ?? {})}): rechazaste todo lo que declaró ${refused.join(", ")}. `
+            + "No descartes la declaración entera de un jugador por un detalle: resolvé la acción más cercana que el motor pueda ejecutar. "
+            + `En combate, atacar con un arma que no figura en su equipo («uso mi daga») sigue siendo ${attack}: el motor usa el arma que tiene. `
+            + "No cambies el blanco que nombró: si es alguien derrotado o ausente y nada de lo que declaró es ejecutable, dejá la disposición en rejected. "
+            + `Conservá sin cambios los intents de los demás héroes. Ajustalo y llamá a ${PLAN_TOOL_NAME}.` });
+          continue;
         }
         return candidatePlan;
       }
