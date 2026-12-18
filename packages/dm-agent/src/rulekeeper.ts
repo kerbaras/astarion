@@ -110,7 +110,7 @@ const searchArgs = z.strictObject({
   query: z.string().trim().min(1).max(300).describe("La duda de reglas, en inglés como el texto: \"attack a prone target from 5 feet\", \"Grappled\"."),
 });
 const sectionLimit = 3;
-const sectionLength = 3_000;
+const sectionLength = 5_000;
 const rulingArgs = z.strictObject({
   actor: z.string().min(1).describe("ID del héroe que actúa."),
   action: z.string().trim().min(1).max(400).describe("La acción declarada, en palabras del jugador."),

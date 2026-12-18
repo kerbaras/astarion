@@ -127,6 +127,8 @@ test("on 5e the Rulekeeper searches the SRD text and a ruleAnswer citing its sec
   assert.equal(mode, "keyword");
   assert.deepEqual(sections[0], { id: "srd.conditions.prone", title: "Prone", source: "SRD 5.1 › Conditions › Prone",
     text: srd().sections.find(({ id }) => id === "srd.conditions.prone")!.text });
+  const poisons = await search.execute({ query: "Wyvern Poison" }) as { sections: { id: string; text: string }[] };
+  assert.match(poisons.sections.find(({ id }) => id === "srd.equipment.poisons.sample-poisons")!.text, /24 \(7d6\) poison damage/u);
   assert.match(String((await search.execute({ query: "" }) as { error: string }).error), /query/u);
   assert.match(rulesTextAddendum(request.state), /rules_search/u);
   assert.match(RULEKEEPER_LOOKUP_ADDENDUM, /Sin cita no hay respuesta/u);
