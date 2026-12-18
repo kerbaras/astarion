@@ -24,6 +24,7 @@ import { owedTableEvent, proposeTableRoll, requestedTable } from "./tables.js";
 import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
+export { agentEffectSchema } from "./events.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
   CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
@@ -209,6 +210,7 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
       case "apply_invented_effect": return {
         ...envelope, type: "effect_applied", payload: { rollSeq: command.rollSeq, source: "invention", effect: command.effect },
       };
+      case "apply_effect": return { ...envelope, type: "effect_applied", payload: { source: "agent", effect: payload } };
       case "end_effect": return {
         ...envelope, type: "effect_ended", payload: { effectId: command.effectId, cause: { kind: "proposal", reason: command.reason } },
       };
