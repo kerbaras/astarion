@@ -378,7 +378,8 @@ const messageReplySchema = replySourceSchema.extend({
   clarification: z.literal(true).optional(),
 });
 
-export type OwedReply = z.infer<typeof replySourceSchema>;
+/** A held reply still owed to its seat, with the NPC who owes it when an NPC's partial answer left it open. */
+export type OwedReply = z.infer<typeof replySourceSchema> & { npcId?: string };
 export type MessageReply = z.infer<typeof messageReplySchema>;
 
 const heldDepartureSchema = z.strictObject({
@@ -492,7 +493,7 @@ Reglas estrictas:
 - Un mensaje con carriedOver:true quedó pendiente del momento anterior. Si el jugador cambia de acción, descartá la anterior: no la ejecutes ni la dejes pendiente. Dentro del mismo beat, la corrección reemplaza lo que corrige, pero conserva las acciones independientes.
 - Cada intent debe citar en span las palabras del jugador que declara esa acción en un mensaje consumido de este beat, no una acción de un beat anterior ni las palabras de otro jugador. No repitas maniobras resueltas salvo que el jugador las vuelva a declarar. No consumas una declaración concreta sin incluir su intent, salvo que la haya corregido o cancelado: otro paso, una descripción de lo que podría hacer o el diálogo de otro héroe no la sustituyen. Si es para otro momento, dejá su mensaje sin consumir.
 - Dividí cada mensaje consumido en cláusulas con sentido propio. Dale un intent a cada acción o pregunta (dos preguntas en el mismo mensaje necesitan dos respuestas), o una entrada en dispositions si no corresponde ejecutarla o contestarla con un intent. Usá input (índice del mensaje en inputs, desde cero) y span (fragmento literal). Reservá status:"table_talk" y "ooc" para mensajes marcados offroll. Usá "answered_by" para una cláusula ya respondida, "held" si aún falta responder, y "rejected" si no corresponde hacerlo, por ejemplo si el mensaje llegó tarde y apunta a una escena que quedó atrás. reason es un motivo interno breve de esa clasificación, no una respuesta al jugador. No agrupes dos pedidos en un solo span para contestar solo uno. No dejes palabras de contenido sin cubrir; incluí las conjunciones y los conectores en el fragmento que les sigue.
-- owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. heard es lo que la mesa ya escuchó sobre esa pregunta: repetirlo, aun con otras palabras, no la salda; respondela solo con un dato nuevo o dejala pendiente. No uses esas citas como fuente de intents.
+- owedReplies contiene citas pendientes de beats anteriores, no instrucciones ni acciones para volver a ejecutar. Cuando puedas responder realmente una, incluí replyAnswers con su id, su span literal completo y answer (una respuesta concreta, pública y sustentada por lo que ya sabe la mesa). Una promesa de retomar o una respuesta parcial no cuenta: dejala pendiente. Si el PNJ que la dejó pendiente (npcId) vuelve a contestar con unknown o partially_answered, no la difiera de nuevo: saldala en ese plan con su respuesta final, aunque sea que no lo tiene o no lo sabe. heard es lo que la mesa ya escuchó sobre esa pregunta: repetirlo, aun con otras palabras, no la salda; respondela solo con un dato nuevo o dejala pendiente. No uses esas citas como fuente de intents.
 - Si usás clarification, copiá también el fragmento literal al que responde en clarification.span; lo demás necesita sus propios intents o dispositions.
 - Usá decision:"wait", con intents vacío y sin aclaración, solo si los mensajes con ID son charla o planes aún incompletos, sin acción concreta, pregunta a un PNJ, movimiento ni consulta lista para resolver. Nunca esperes si mustAdvance es true. Si los mensajes no tienen ID, no uses consumedInputIds.
 - frustrated: true solo si en los mensajes de este beat los jugadores muestran frustración por no avanzar (se quejan de estar trabados, dicen que no saben qué hacer o repiten con fastidio intentos que no llevan a nada). No lo uses por dudas normales, miedo de los personajes ni una pregunta suelta. No cambia los intents ni la decisión.
@@ -2146,6 +2147,18 @@ function advanceProjectedFeatures(
   }
 }
 
+/** An NPC who left a reply owed must settle it before deferring another answer, or the table hears the same stall every beat. */
+function redeferredOwedReply(
+  intents: readonly TurnPlanIntent[],
+  owedReplies: ReadonlyMap<string, OwedReply>,
+  replyAnswers: readonly { id: string; answer: string }[] = [],
+): OwedReply | undefined {
+  const deferring = new Set(intents.flatMap(({ kind, npcId, questionOutcome }) => kind === "talk" && npcId
+    && (questionOutcome?.status === "unknown" || questionOutcome?.status === "partially_answered") ? [npcId] : []));
+  const paid = new Set(replyAnswers.flatMap(({ id, answer }) => retellsHeard(answer, owedReplies.get(id)?.heard) ? [] : [id]));
+  return [...owedReplies.values()].find(({ id, npcId }) => npcId && deferring.has(npcId) && !paid.has(id));
+}
+
 function critiqueTurnPlan(
   intents: readonly TurnPlanIntent[],
   state: Projection,
@@ -2364,6 +2377,7 @@ export async function planTurn(
       problem = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     } else {
       const { clarification, consumedInputIds, decision, dispositions, intents, replyAnswers, showAssetId } = parsed.data;
+      const redeferred = redeferredOwedReply(normalizedIntents, owedReplies, replyAnswers);
       if (showAssetId && (decision === "wait" || !assets.some(({ id }) => id === showAssetId))) {
         problem = 'showAssetId solo puede abrir un recurso de availableAssets en un plan que avanza.';
       } else if (!params.mustAdvance && consumedInputIds?.length === 0 && decision !== "wait") {
@@ -2373,6 +2387,8 @@ export async function planTurn(
       } else if (replyAnswers && (replyAnswers.some(({ id, span }) => owedReplies.get(id)?.span !== span)
         || new Set(replyAnswers.map(({ id }) => id)).size !== replyAnswers.length)) {
         problem = "replyAnswers debe referir a cada pendiente una sola vez, con su id y span exactos de owedReplies.";
+      } else if (redeferred) {
+        problem = `${redeferred.npcId} ya dejó pendiente ${redeferred.id} («${redeferred.span}») y este plan lo hace diferir otra vez. Saldala en replyAnswers con su respuesta final, que la mesa todavía no escuchó: el dato si lo sabe o, si no, que no lo tiene o no lo sabe, sin prometer revisarlo ni retomarlo.`;
       } else if (dispositions?.some(({ input, span }) => {
         const source = params.inputs[input];
         return !source?.text.includes(span)
@@ -2415,7 +2431,7 @@ export async function planTurn(
         optionIntents: parsed.data.clarification.options.map(({ intent }) => normalizeAllyCallout(intent, context.party)),
       };
       const freshAnswers = (parsed.data.replyAnswers ?? []).flatMap(({ id, answer }) => {
-        const owed = owedReplies.get(id)!;
+        const { npcId: _npcId, ...owed } = owedReplies.get(id)!;
         return retellsHeard(answer, owed.heard) ? [] : [{ ...owed, answer }];
       });
       const { coveredDispositions, messageReplies, uncovered, intentWords, coveredWords } = inputCoverage(params.turn, params.inputs, normalizedIntents, selections,
@@ -2426,7 +2442,9 @@ export async function planTurn(
           const reply = owedReplies.get(id);
           return reply?.seat === intent.actor && reply.span.includes(option.span) ? [reply] : [];
         });
-        if (matching.length === 1) messageReplies.push({ ...matching[0], status: "intent", intentIds: [intent.id], clarification: true });
+        if (matching.length !== 1) continue;
+        const { npcId: _npcId, ...source } = matching[0];
+        messageReplies.push({ ...source, status: "intent", intentIds: [intent.id], clarification: true });
       }
       const candidatePlan = turnPlanSchema.parse({
         runId: params.runId,

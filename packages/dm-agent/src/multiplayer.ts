@@ -487,17 +487,20 @@ export class MultiplayerGame {
   #owedReplies(): OwedReply[] {
     const owed = new Map<string, OwedReply>();
     const rows = this.#db.prepare(`
-      SELECT json_extract(journal, '$.replyLedger') AS ledger
+      SELECT json_extract(journal, '$.replyLedger') AS ledger, json_extract(journal, '$.plan.intents') AS intents
       FROM turn_journal
       WHERE turn < ? AND stage = 'narrated' AND json_type(journal, '$.replyLedger') = 'array'
       ORDER BY turn
     `).iterate(this.#turn);
-    for (const { ledger } of rows) {
-      for (const { status, intentIds: _intentIds, clarification: _clarification, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
+    for (const { ledger, intents } of rows) {
+      const talks = new Map((JSON.parse(String(intents ?? "[]")) as TurnPlan["intents"])
+        .flatMap(({ id, kind, npcId }) => kind === "talk" && npcId ? [[id, npcId] as const] : []));
+      for (const { status, intentIds, clarification: _clarification, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
         if (status !== "held") owed.delete(reply.id);
         else {
           const heard = [...new Set([...owed.get(reply.id)?.heard ?? [], ...reply.heard ?? []])];
-          owed.set(reply.id, { ...reply, ...(heard.length && { heard }) });
+          const npcId = intentIds?.map((id) => talks.get(id)).find(Boolean) ?? owed.get(reply.id)?.npcId;
+          owed.set(reply.id, { ...reply, ...(heard.length && { heard }), ...(npcId && { npcId }) });
         }
       }
     }
@@ -1810,13 +1813,14 @@ export class MultiplayerGame {
         ? [[id, [questionOutcome.confirmed, questionOutcome.unresolved].filter((line) => line !== undefined)]] as const : []));
     const current = (execution.plan.messageReplies ?? []).flatMap<MessageReply>((reply) => {
       if (reply.status !== "intent") return [reply];
-      if (reply.clarification) return answered.has(reply.id) ? [{ ...reply, status: "answered_by" }] : [];
+      if (reply.clarification && answered.has(reply.id)) return [{ ...reply, status: "answered_by" }];
       const linked = reply.intentIds?.map((id) => results.get(id));
       const unanswered = linked?.some((result) =>
         result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
       const heard = linked?.flatMap((result) => result?.status === "applied" && partialAnswers.has(result.intentId)
         ? [...spoken(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]), ...partialAnswers.get(result.intentId)!] : []);
       if (unanswered) return [{ ...reply, status: "held", ...(heard?.length && { heard }) }];
+      if (reply.clarification) return [];
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
         return [{ ...reply, status: "rejected" }];
       }
