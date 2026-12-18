@@ -245,6 +245,51 @@ for (const ruleset of [{ id: "dnd5e", version: "1.0.0" }, { id: "astarion-d10", 
   });
 }
 
+for (const secondChoice of ["gate", "stay", "bank"] as const) {
+  test(`hosted 5e group departure when the second hero chooses ${secondChoice}`, async (t) => {
+    const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/lantern-watch/kit.json", import.meta.url)), "test kit");
+    const topology = kit.kit.topologies[0];
+    const gate = topology.scenes.find(({ id }) => id === "gate")!;
+    topology.scenes.push({ ...gate, id: "bank", name: "Orilla", x: 2 });
+    topology.routes.push(
+      { id: "to_gate", from: "yard", to: "gate", method: "travel", requires: [] },
+      { id: "to_bank", from: "yard", to: "bank", method: "travel", requires: [] },
+    );
+    const { request, dataDir, audit } = await setup(t, {
+      async generate(_system, [message], tools) {
+        if (!tools.some(({ name }) => name === "submit_turn_plan")) return { text: "" };
+        assert.equal(message.role, "user");
+        const { inputs } = JSON.parse(message.text) as { inputs: { id: string; seat: string; text: string }[] };
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+          decision: "advance", consumedInputIds: inputs.map(({ id }) => id),
+          intents: inputs.map(({ seat: actor, text: span }, i) => ({
+            id: `go_${i}`, actor, span,
+            ...(span === "Me quedo acá." ? { kind: "stay" }
+              : { kind: "travel", routeId: span === "Voy a la orilla." ? "to_bank" : "to_gate" }),
+          })),
+        } }] };
+      },
+    }, 2_000, undefined, false, undefined, 42, undefined, undefined, { defaultRuntime: 2, kitCampaign: kit });
+    const { gameId } = await request("/games", 201, { runtime: 2, size: 2 }, hostToken);
+    const game = `/games/${gameId}`;
+    const ada = await request(game + "/join", 201, { name: "Ada", job: "mago" });
+    const bea = await request(game + "/join", 201, { name: "Bea", job: "guerrero" });
+    const send = (token: string, text: string, inputId: string) =>
+      request(game + "/messages", 202, { kind: "action", turn: 1, text, inputId }, token);
+    await send(ada.token, "Voy a la compuerta.", "ada");
+    await send(bea.token, { gate: "Voy a la compuerta.", stay: "Me quedo acá.", bank: "Voy a la orilla." }[secondChoice], "bea");
+    const after = await poll(() => request(game, 200, undefined, ada.token),
+      (view) => view.turn > 1 || view.phase === "retryable" || view.phase === "finished");
+    assert.notEqual(after.phase, "retryable", JSON.stringify(audit.filter(({ event }) => event === "turn_error")));
+    const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
+    try {
+      assert.equal(log.project().sessions.get(gameId)?.sceneId, secondChoice === "gate" ? "gate" : "yard");
+      assert.deepEqual(log.read().flatMap((event) => event.type === "scene_traveled" ? [event.payload.actorIds] : []),
+        secondChoice === "gate" ? [["hero_1", "hero_2"]] : []);
+    } finally { log.close(); }
+  });
+}
+
 test("hosted audio requires a valid seat and only synthesizes published segments", async (t) => {
   const model: DmModel = { async generate() { throw new Error("The opening needs no model call."); } };
   const calls: string[] = [];

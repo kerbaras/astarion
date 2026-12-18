@@ -1141,7 +1141,7 @@ function partyDeparture(
     && result.eventSeqs.length > 0 && plan.intents.some((other) => other.id === result.intentId && headingThere(other)));
   const arrival = state.sceneWorld?.visits.get(sessionId)?.at(-1);
   const joined = departed && arrival?.sceneId === destination && (!intent.routeId || intent.routeId === arrival.routeId);
-  const before = joined ? replay(events.filter(({ seq }) => seq < arrival.entered.seq), d20Ruleset) : state;
+  const before = joined ? replay(events.filter(({ seq }) => seq < arrival.entered.seq)) : state;
   if (!partyDepartureEvidence(intent, [...pending, { plan, results }], before, sessionId, events)) {
     const obstacle = "el grupo espera a que se cumpla lo acordado antes de partir";
     return reject(intent, "dependency_not_met", obstacle, state, sessionId, obstacle);
@@ -1169,7 +1169,7 @@ function partyDeparture(
   }
   const route = openTravelRoute(state, sessionId, intent);
   if (!route) return undefined;
-  const sheets = projectCharacterSheets(state);
+  const sheets = new Map(projectPartyCharacters(state).map((sheet) => [sheet.id, sheet]));
   const stays = results.filter(({ kind, status }) => kind === "stay" && status === "applied").map(({ actor }) => actor);
   const priorVetoes = new Set([
     ...(plan.heldDepartures ?? []).flatMap(({ routeId, vetoIds }) => routeId === route.id ? vetoIds ?? [] : []),
@@ -1813,7 +1813,7 @@ function adjudicateIntent(
       }
 
       case "stay": {
-        const hero = sheets.get(intent.actor);
+        const hero = projectPartyCharacters(state).find(({ id }) => id === intent.actor);
         return { result: { intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
           summary: hero && `${hero.name} dice que quiere quedarse.`, spentAction: false } };
       }
