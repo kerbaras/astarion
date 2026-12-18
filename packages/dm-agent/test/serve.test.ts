@@ -208,8 +208,8 @@ test("hosted audio uses kit narrator and NPC voiceIds across opening and fallbac
     voices.push(await res.text());
   }
   assert.ok(voices.includes("audio:host_narrator_voice"));
-  assert.ok(voices.includes("audio:2KrcT8wE5IyKnWz2nknz"));
-  assert.ok(synthesized.some(({ voice, text }) => voice === "2KrcT8wE5IyKnWz2nknz" && text.includes("Cámara del Portal")));
+  assert.ok(voices.includes("audio:0LdgqX7HWxqwl7GGMBS4"));
+  assert.ok(synthesized.some(({ voice, text }) => voice === "0LdgqX7HWxqwl7GGMBS4" && text.includes("Cámara del Portal")));
 
   // Without a host override, generated runtime-3 kit games use kit.audio.narratorVoiceId.
   const customKit = structuredClone(loadDemoKitCampaign());

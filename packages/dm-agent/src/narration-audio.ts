@@ -2,13 +2,13 @@ export const deliveryCues = ["whispers", "laughs", "sighs", "sarcastic", "curiou
 type DeliveryCue = typeof deliveryCues[number];
 export type SpokenSegment = { text: string; npcId?: string; delivery?: DeliveryCue };
 
-export const DEFAULT_NARRATOR_VOICE_ID = "txi9LWuE8tUdrmjnPriY";
+export const DEFAULT_NARRATOR_VOICE_ID = "W48EpZKz6eizt72PKBn8";
 export const DEFAULT_NPC_CAST: readonly string[] = [
   "LpFgGZKnqzZNQYkCyARb", "5QBvsPE0xvNJervBOXBu", "sRJO39TFBL0JSuZYwaTn",
-  "2KrcT8wE5IyKnWz2nknz", "Hw05DSJqSd5iZ9AswbcE", "yA5jrK1S9cpCAojBYyMu",
+  "0LdgqX7HWxqwl7GGMBS4", "Hw05DSJqSd5iZ9AswbcE", "yA5jrK1S9cpCAojBYyMu",
   "AvFwmpNEfWWu5mtNDqhH", "h60rOzgfLmYsntfqgGu2", "5cAEl5pmt1KzVALYwoXh",
   "gejACoqUA2q5h7WcVcrt", "eTpsK4oNOlqbgrysCAFj", "cZyzRbtZfuASNxoPNGit",
-  "1109HrZokF5kFYLOwVM4", "68F6npFoVK43PWXz9Enh", "ZxwBjAVRQs7nFLdaWAy9",
+  "1109HrZokF5kFYLOwVM4", "txi9LWuE8tUdrmjnPriY", "ZxwBjAVRQs7nFLdaWAy9",
   "IF7mT3AwLR3Ujpny8Lb3", "qMrN8JqDfmCF34vcwzJ7", "z1hfwY8uinQWlOXV5xg3",
   "yMhqpZJFh8fgHlD9IYOy", "AYsCmpDhPcHnzDaY1aUt", "laldjpULk2bQUHATxZoS",
   "MGGTGrV62sRHdmd7Jywh", "r6LPHDJdODV14IiyK4z4", "g7zVL4nBvxHZG9QXy1mM",
