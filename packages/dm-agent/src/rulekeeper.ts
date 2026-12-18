@@ -100,7 +100,7 @@ export function settleRuling(
 }
 
 const lookupArgs = z.strictObject({
-  query: z.string().trim().min(1).max(200).describe("Qué regla, hechizo, objeto o criatura buscar."),
+  query: z.string().trim().min(1).max(200).describe("Regla, hechizo, objeto o criatura. Usá el nombre exacto o ID para ver sus datos completos."),
   kinds: z.array(z.enum(["rule", "spell", "item", "creature", "check"])).optional().describe("Filtrá por tipo de entrada."),
 });
 const rulingArgs = z.strictObject({
@@ -160,7 +160,8 @@ export async function requestRuling(
 /** The Rulekeeper's Brain tools for one planning request. */
 export function rulekeeperTools(model: Pick<DmModel, "generate">, request: BrainContextRequest): ContextTool[] {
   const { state, sessionId } = request;
-  const entries: readonly RuleEntry[] = ruleEntries(state, sessionId);
+  let entries: readonly RuleEntry[] | undefined;
+  const entriesForTurn = () => entries ??= ruleEntries(state, sessionId);
   const traced = (name: string, args: unknown, run: () => Promise<object> | object) =>
     withModelRole("rulekeeper", () => observeTool({ id: `rulekeeper-${name}-${request.turn}`, name: `rulekeeper.${name}`, args }, run));
   const invalid = (error: z.ZodError) => ({ error: z.prettifyError(error) });
@@ -170,7 +171,7 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
       execute: (args) => traced("lookup", args, () => {
         const parsed = lookupArgs.safeParse(args);
         if (!parsed.success) return invalid(parsed.error);
-        return { matches: searchRules(entries, parsed.data.query, { kinds: parsed.data.kinds, limit: 6 }) };
+        return { matches: searchRules(entriesForTurn(), parsed.data.query, { kinds: parsed.data.kinds, limit: 6 }) };
       }),
     },
     {
@@ -178,7 +179,7 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
       execute: (args) => traced("ruling", args, async () => {
         const parsed = rulingArgs.safeParse(args);
         if (!parsed.success) return invalid(parsed.error);
-        const ruled = await requestRuling(model, request, entries, parsed.data.actor, parsed.data.action);
+        const ruled = await requestRuling(model, request, entriesForTurn(), parsed.data.actor, parsed.data.action);
         return "error" in ruled ? ruled : { ruling: ruled.ruling, intent: ruled.intent };
       }),
     },

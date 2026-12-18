@@ -5,6 +5,7 @@ import type { DmModel } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { previewIntents, requestRuling } from "./rulekeeper.js";
 import { ruleEntries } from "./rules-manual.js";
+import type { RuleEntry } from "./rules-manual.js";
 import { turnPlanIntentSchema } from "./turn-plan.js";
 import type { TurnPlanIntent } from "./turn-plan.js";
 
@@ -65,7 +66,7 @@ function intentFor(args: ActArgs, id: string, ruled: Record<string, unknown> | n
  * the engine's reason for refusing it. Nothing is committed and no die is rolled until the plan reaches the commit gate.
  */
 export function actTool(model: Pick<DmModel, "generate">, request: BrainContextRequest): ContextTool {
-  const entries = ruleEntries(request.state, request.sessionId);
+  let entries: readonly RuleEntry[] | undefined;
   let acts = 0;
   return {
     tool: {
@@ -79,7 +80,7 @@ export function actTool(model: Pick<DmModel, "generate">, request: BrainContextR
         const parsed = actArgs.safeParse(raw);
         if (!parsed.success) return { error: z.prettifyError(parsed.error) };
         const args = parsed.data;
-        const ruled = await requestRuling(model, request, entries, args.actor, args.action);
+        const ruled = await requestRuling(model, request, entries ??= ruleEntries(request.state, request.sessionId), args.actor, args.action);
         if ("error" in ruled) return ruled;
         if (ruled.ruling.roll === "impossible") return { ruling: ruled.ruling, error: "El Rulekeeper lo juzga imposible." };
         const draft = intentFor(args, `act_${++acts}`, ruled.intent, request);

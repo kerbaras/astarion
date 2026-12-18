@@ -90,6 +90,16 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const isHeroName = (name: string) => heroNames.has(name.toLowerCase());
   const unnamedForms = unnamed.flatMap((npc) => nameForms(npc.name).map((name) => [name, npcRole(npc)] as const));
   const hiddenTerms = new Set<string>();
+  for (const { id, hidden, kind, crossing } of world?.atlas.connections ?? []) {
+    if (!hidden && kind !== "hidden_passage") continue;
+    hiddenTerms.add(id);
+    if (crossing) hiddenTerms.add(crossing);
+  }
+  for (const { definition } of world?.atlas.entities.values() ?? []) {
+    if (!definition.hidden) continue;
+    hiddenTerms.add(definition.id);
+    hiddenTerms.add(definition.name);
+  }
   for (const [sceneId, scene] of world?.scenes ?? []) {
     const undisclosed = (feature: { id: string; state: string }) =>
       hiddenFeature(feature) && !disclosedFeatures.get(sceneId)?.has(feature.id);

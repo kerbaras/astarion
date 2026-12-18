@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { activeEffects, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
+import { activeEffects, clueProp, dealStruck, defeatedNpcInScene, hasFeatureReach, inspirationBalance, isCheckSuccessTransition, MINUTES_PER_DAY, navigationPathOpen, navigationSchema, presentHeroes, projectScene, resolveNpcDialogue, routeBlocker, sceneResolutionRoute, stakesCheckBlocker,
   tablesInScope } from "@astarion/engine";
 import type { CanonEvent, Projection } from "@astarion/engine";
 import { characterSheetSchema, JOB_SKILLS, WEAPONS, ZONE_ORDER, ZONES } from "@astarion/engine/rulesets/d20";
@@ -128,6 +128,7 @@ export const turnPlanIntentSchema = z.strictObject({
   offerId: idSchema.optional(),
   escort: z.literal(true).optional(),
   routeId: idSchema.optional(),
+  navigation: navigationSchema.optional(),
   intermediateStop: z.literal(true).optional(),
   sharedDeparture: z.literal(true).optional(),
   departureCondition: z.array(z.union([
@@ -155,7 +156,10 @@ export const turnPlanIntentSchema = z.strictObject({
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult }, ctx) => {
+}).superRefine(({ kind, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId }, ctx) => {
+  if (navigation && (kind !== "travel" || !routeId || destinationId)) {
+    ctx.addIssue({ code: "custom", path: ["navigation"], message: "navigation requiere un intent travel con routeId, sin destinationId." });
+  }
   if (ruleAnswer && kind !== "query") {
     ctx.addIssue({ code: "custom", path: ["ruleAnswer"], message: "Solo kind:query lleva ruleAnswer." });
   }
@@ -253,6 +257,13 @@ export const sceneChangeProposalSchema = z.strictObject({
 });
 export type SceneChangeProposal = z.infer<typeof sceneChangeProposalSchema>;
 
+const entityMoveProposalSchema = z.strictObject({
+  entityId: idSchema,
+  locationId: idSchema,
+  navigation: navigationSchema,
+  reason: z.string().trim().min(1).max(300),
+});
+
 const tableReason = z.string().trim().min(1).max(300);
 /** What the Game Master asks of the kit's roll tables, the clock and lasting effects; the engine rolls and validates. */
 export const tableActionsSchema = z.strictObject({
@@ -295,6 +306,7 @@ export const turnPlanDraftSchema = z.strictObject({
   consumedInputIds: z.array(z.string().min(1)).optional(),
   frustrated: z.boolean().optional(),
   sceneChanges: z.array(sceneChangeProposalSchema).max(4).optional(),
+  entityMoves: z.array(entityMoveProposalSchema).max(4).optional(),
   tableActions: tableActionsSchema.optional(),
   narratorCue: narratorCueSchema.optional(),
 }).superRefine((plan, ctx) => {
@@ -369,6 +381,7 @@ export const turnPlanSchema = z.strictObject({
   consumedInputIds: z.array(z.string().min(1)).optional(),
   frustrated: z.boolean().optional(),
   sceneChanges: z.array(sceneChangeProposalSchema).optional(),
+  entityMoves: z.array(entityMoveProposalSchema).max(4).optional(),
   tableActions: tableActionsSchema.optional(),
   narratorCue: narratorCueSchema.optional(),
 });
@@ -560,7 +573,15 @@ export function travelDestination(state: Projection, { destinationId, routeId }:
 
 export function openTravelRoute(state: Projection, sessionId: string, intent: TurnPlanIntent) {
   return projectScene(state, sessionId)?.reachableExits.find((route) =>
-    (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route));
+    (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route)
+    && navigationAllowsTravel(state, sessionId, route, intent));
+}
+
+export function navigationAllowsTravel(state: Projection, sessionId: string, route: Route, intent: TurnPlanIntent) {
+  if (!intent.navigation) return true;
+  const atlas = state.sceneWorld?.atlas;
+  return navigationPathOpen(state, sessionId, atlas?.sceneLocation.get(route.from),
+    atlas?.sceneLocation.get(route.to), intent.navigation);
 }
 
 type PendingClarification = Clarification & { originalText: string; plannedSpans: string[]; displayedReadings?: readonly string[];
@@ -1172,7 +1193,8 @@ function clarificationIntentProblem(
       if (!scene || combat.active) return `La opción «${label}» no puede viajar desde esta situación.`;
       const candidates = scene.reachableExits.filter((exit) =>
         intent.routeId ? exit.id === intent.routeId : exit.to === intent.destinationId);
-      const openExit = candidates.find((exit) => exit.open && exit.to !== scene.id);
+      const openExit = candidates.find((exit) => exit.open && exit.to !== scene.id
+        && (!intent.navigation || openTravelRoute(state, sessionId, intent)?.id === exit.id));
       if (!openExit) {
         const need = candidates[0]?.needs;
         return `La opción «${label}» apunta a un camino que no está abierto${need ? ` (falta ${need})` : ""}. No ofrezcas salidas cerradas como opción de aclaración.`;
@@ -2321,6 +2343,7 @@ export async function planTurn(
         ...(clarification && { clarification }),
         ...(parsed.data.frustrated && { frustrated: true }),
         ...(parsed.data.sceneChanges?.length && { sceneChanges: parsed.data.sceneChanges }),
+        ...(parsed.data.entityMoves?.length && { entityMoves: parsed.data.entityMoves }),
         ...(parsed.data.tableActions && Object.keys(parsed.data.tableActions).length && { tableActions: parsed.data.tableActions }),
         ...(brainContext?.narratorCue && parsed.data.narratorCue && { narratorCue: parsed.data.narratorCue }),
       });
