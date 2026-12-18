@@ -79,7 +79,7 @@ function resolveModels(layers: { brain: ModelSettings; narrator: ModelSettings }
 }
 
 function configuredModel(provider: string, name?: string, effort?: string, openrouterProvider?: string,
-  capped = false, requestedTier: ServiceTier = "default") {
+  capped = false, requestedTier?: ServiceTier) {
   if (provider !== "gemini" && provider !== "openai" && provider !== "openrouter") {
     throw new Error(`Proveedor desconocido: ${provider}`);
   }
@@ -94,7 +94,8 @@ function configuredModel(provider: string, name?: string, effort?: string, openr
   const modelName = name ?? (provider === "gemini" ? defaultGeminiModel : provider === "openai" ? defaultOpenAiModel : "");
   if (!modelName) throw new Error(`Falta el nombre del modelo de ${provider}`);
   if (capped && provider !== "openai") throw new Error("--cap-usd requiere modelos oficiales de OpenAI con tarifas conocidas.");
-  const serviceTier = provider === "openai" ? requestedTier : "default";
+  const serviceTier = provider !== "openai" ? "default"
+    : requestedTier ?? (tokenRates("OpenAI", modelName, "priority") ? "priority" : "default");
   if (capped && !tokenRates("OpenAI", modelName, serviceTier)) {
     throw new Error(`No ${serviceTier === "priority" ? "priority" : "standard"} rate for ${modelName}`);
   }
@@ -178,7 +179,7 @@ async function main() {
       + "Para runtime 2, --kit <ruta absoluta> o ASTARION_KIT_PATH seleccionan un kit externo.\n"
       + "En host y serve, el Game Master (Storyteller, Rulekeeper, Cartographer y narrador) dirige la partida; --context default vuelve al director único, --context gm-storyteller suma solo el Storyteller y --context gm-long-qdrant agrega historial público largo y memoria Qdrant.\n"
       + "En host y serve, --cap-usd <monto> limita el gasto estimado de OpenAI; --checkpoints-dir <directorio> guarda una copia por ronda.\n"
-      + "host pide a OpenAI el modo Fast (--service-tier priority, el doble por token); --service-tier default vuelve al nivel estándar, y serve lo usa por defecto.\n"
+      + "host pide a OpenAI el modo Fast (--service-tier priority, el doble por token) para los modelos con tarifa Fast publicada; --service-tier default vuelve al nivel estándar, y serve lo usa por defecto.\n"
       + "Modelos (play, serve y host): [--provider gemini|openai|openrouter] [--model nombre] [--reasoning-effort nivel] [--openrouter-provider ruta]\n"
       + "     [--narrator-model nombre [--narrator-provider gemini|openai|openrouter] [--narrator-reasoning-effort nivel]]\n"
       + "     Predeterminados: gpt-6.2-sol y gpt-6.1-terra (OpenAI, medium; requieren OPENAI_API_KEY).\n"
@@ -218,7 +219,8 @@ async function main() {
   const dataDir = hosted ? values["data-dir"] ?? `${hostedLog}.games` : undefined;
   const capUsd = values["cap-usd"] === undefined ? undefined : Number(values["cap-usd"]);
   const capped = dataDir !== undefined && (capUsd !== undefined || hasHostBudget(dataDir));
-  const serviceTier = (values["service-tier"] ?? (action === "host" ? "priority" : "default")) as ServiceTier;
+  // host asks for Fast mode wherever OpenAI publishes a Fast rate for the model.
+  const serviceTier = (values["service-tier"] ?? (action === "host" ? undefined : "default")) as ServiceTier | undefined;
   const brain = configuredModel(provider, brainSettings.name ?? (customBrain ? undefined : defaultBrain.name),
     brainSettings.effort ?? (customBrain ? undefined : defaultBrain.effort),
     provider === "openrouter" ? openrouterProvider : undefined, capped, serviceTier);
@@ -235,8 +237,9 @@ async function main() {
   model.narrator = { generate: narration.generate.bind(narration) };
   if (action === "host" && provider === "openai") {
     const sol = /^gpt-6\.\d+-sol(?:-|$)/u.test(brain.name) ? brain.name : "gpt-6.2-sol";
-    model.proseGate = openaiResponses(process.env.OPENAI_API_KEY!, sol, "low", serviceTier,
-      spend?.budget.intercept("prose-gate", sol, serviceTier), 1024);
+    const gateTier = serviceTier ?? "priority";
+    model.proseGate = openaiResponses(process.env.OPENAI_API_KEY!, sol, "low", gateTier,
+      spend?.budget.intercept("prose-gate", sol, gateTier), 1024);
   }
   const draftLog = action === "host" ? process.env.ASTARION_PRIVATE_TERRA_TRACE : undefined;
   if (draftLog) {
