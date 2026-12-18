@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
 import { z } from "zod";
@@ -40,6 +41,7 @@ Seat polls include panels.scene and panels.sheet with visible scene information 
 turnOrder.text shows who acts now, who's next, and the initiative order.
 rollResults contains recorded rolls and outcomes; pass the last rollCursor as afterRoll (initially 0).
 Use actionCursor as afterAction to receive only new confirmed submissions.
+Pass the last version as since to hold the poll until something you see changes (up to 25 seconds) instead of polling on a timer.
 POST /games/$GAME/messages accepts action, roll, query and ready envelopes with your seat token.
 Send {"kind":"action","turn":1,"inputId":"your-unique-id","text":"Escucho."}; use ready to pass,
 or roll with the pending rollId and optional answer (omit it for a table roll).
@@ -139,6 +141,16 @@ async function audioBody(request: IncomingMessage) {
   }
   if (!size) throw new GameError(400, "La grabación está vacía.");
   return new Blob([new Uint8Array(Buffer.concat(chunks))], { type });
+}
+
+/** A state poll that passes the `version` it last saw is held until something that seat sees changes, or this long. */
+const stateHoldMs = 25_000;
+const stateRecheckMs = 1_000;
+
+/** Fingerprint of a state poll without its cursor-relative deltas, which only grow when the cursors move. */
+function stateVersion({ narration: _narration, actions: _actions, rollResults: _rollResults, ...view }:
+  { narration: unknown[]; actions: unknown[]; rollResults: unknown[] }) {
+  return createHash("sha256").update(JSON.stringify(view)).digest("base64url").slice(0, 22);
 }
 
 function send(response: ServerResponse, status: number, data: unknown) {
@@ -249,6 +261,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
     games.set(gameId, game);
     return { gameId, size, runtime };
   }
+  const stopping = new AbortController();
   const server = createServer(async (request, response) => {
     const method = request.method;
     let route = "unknown";
@@ -312,12 +325,34 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
           const afterAction = url.searchParams.get("afterAction") ?? "0";
           const actionCursor = Number(afterAction);
           if (!/^\d+$/.test(afterAction) || !Number.isSafeInteger(actionCursor)) throw new GameError(400, "Invalid afterAction cursor.");
-          const state = host ? game.state(cursor, rollCursor, actionCursor, null)
-            : game.playerState(cursor, rollCursor, actionCursor, token, Boolean(options.narrationAudio));
-          const pauseReason = options.pauseReason?.();
-          const speech = Boolean(options.transcribe) && !host;
-          return send(response, 200, pauseReason && state.phase !== "finished"
-            ? { ...state, speech, pauseReason, deadline: null, canAct: false, canAside: false } : { ...state, speech });
+          const since = url.searchParams.get("since");
+          const read = () => {
+            const state = host ? game.state(cursor, rollCursor, actionCursor, null)
+              : game.playerState(cursor, rollCursor, actionCursor, token, Boolean(options.narrationAudio));
+            const pauseReason = options.pauseReason?.();
+            const speech = Boolean(options.transcribe) && !host;
+            const view = pauseReason && state.phase !== "finished"
+              ? { ...state, speech, pauseReason, deadline: null, canAct: false, canAside: false } : { ...state, speech };
+            return { ...view, version: stateVersion(view) };
+          };
+          let state = read();
+          if (since) {
+            let open = true;
+            response.once("close", () => { open = false; });
+            const until = Date.now() + stateHoldMs;
+            while (open && !stopping.signal.aborted && Date.now() < until && state.version === since
+              && !state.narration.length && !state.actions.length && !state.rollResults.length) {
+              await delay(stateRecheckMs, undefined, { signal: stopping.signal }).catch(() => {});
+              state = read();
+            }
+            if (!open) {
+              auditRequest = false;
+              return;
+            }
+            // A poll released by shutdown closes its connection, or the client's next poll would keep the host open.
+            if (stopping.signal.aborted) response.shouldKeepAlive = false;
+          }
+          return send(response, 200, state);
         }
         if (route === "narration-audio" && method === "GET") {
           const cursor = Number(url.searchParams.get("cursor"));
@@ -416,6 +451,7 @@ export function createGameServer(model: DmModel, options: HostRunOptions & {
       return game.seatInvites();
     },
     async close() {
+      stopping.abort();
       if (server.listening) {
         await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       }

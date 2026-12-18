@@ -6,7 +6,7 @@ import type { NarrationListening, SeatActivity, SourceListener, TableSource } fr
 
 type PlayerState = ReturnType<MultiplayerGame["playerState"]>;
 type Optional = "canAct" | "canAside" | "freeFlow" | "paused" | "composing";
-export type HostedState = Omit<PlayerState, Optional> & Partial<Pick<PlayerState, Optional>> & { pauseReason?: string; speech?: boolean };
+export type HostedState = Omit<PlayerState, Optional> & Partial<Pick<PlayerState, Optional>> & { pauseReason?: string; speech?: boolean; version?: string };
 type Message = Parameters<MultiplayerGame["message"]>[1];
 type Reply = ReturnType<MultiplayerGame["message"]>;
 export type HostedSeat = ReturnType<MultiplayerGame["recover"]>;
@@ -103,8 +103,10 @@ export class HostedApi {
   async transcribe(token: string, audio: Blob, signal?: AbortSignal) {
     return (await this.request<{ text: string }>("/transcribe", audio, token, signal, 40_000)).text;
   }
-  state(token: string, { cursor, rollCursor, actionCursor }: Cursor, signal?: AbortSignal) {
-    return this.request<HostedState>(`?after=${cursor}&afterRoll=${rollCursor}&afterAction=${actionCursor}`, undefined, token, signal);
+  /** With `since`, the host holds the poll until the table changes from that version, so the timeout outlasts its hold. */
+  state(token: string, { cursor, rollCursor, actionCursor }: Cursor, signal?: AbortSignal, since?: string) {
+    return this.request<HostedState>(`?after=${cursor}&afterRoll=${rollCursor}&afterAction=${actionCursor}${
+      since ? `&since=${encodeURIComponent(since)}` : ""}`, undefined, token, signal, since ? 40_000 : undefined);
   }
   async narrationAudio(token: string, cursor: number, segment: number, signal: AbortSignal) {
     const response = await this.fetch(`/narration-audio?cursor=${cursor}&segment=${segment}`, undefined, token, signal, 15_000);
@@ -117,6 +119,8 @@ export class HostedApi {
 }
 
 const ZERO = { cursor: 0, rollCursor: 0, actionCursor: 0 };
+/** Polls start at most this often; a host that holds unchanged polls answers only when the table moves. */
+const POLL_INTERVAL_MS = 1_250;
 /** Typing is re-announced this often while the draft keeps changing; the host forgets it a few seconds later. */
 const TYPING_HEARTBEAT_MS = 2_000;
 
@@ -247,14 +251,17 @@ export class HostedSource implements TableSource {
     const active = new AbortController();
     this.#active = active;
     let cursor = ZERO;
+    let version: string | undefined;
     let connected = false;
     let scene = "";
     let sheet = "";
     let seats = "";
     listener.status("connecting");
     const poll = async () => {
+      const started = Date.now();
+      let wait = POLL_INTERVAL_MS;
       try {
-        const state = await this.api.state(this.seat.token, cursor, active.signal);
+        const state = await this.api.state(this.seat.token, cursor, active.signal, version);
         if (active.signal.aborted) return;
         for (const event of hostedEvents(state, cursor, this.seat.playerId, !connected)) {
           if (event.kind === "scene" || event.kind === "sheet" || event.kind === "seats") {
@@ -266,12 +273,14 @@ export class HostedSource implements TableSource {
           listener.event(event);
         }
         cursor = { cursor: state.cursor, rollCursor: state.rollCursor, actionCursor: state.actionCursor };
+        version = state.version;
         connected = true;
         if (state.phase === "finished") {
           listener.status("ended", "La partida terminó.");
           return;
         }
         listener.status("live");
+        wait = Math.max(0, POLL_INTERVAL_MS - (Date.now() - started));
       } catch (error) {
         if (active.signal.aborted) return;
         if (error instanceof HostedError && [401, 403, 404].includes(error.status)) {
@@ -281,7 +290,7 @@ export class HostedSource implements TableSource {
         }
         listener.status(connected ? "reconnecting" : "connecting");
       }
-      if (!active.signal.aborted) this.#timer = setTimeout(poll, 1_250);
+      if (!active.signal.aborted) this.#timer = setTimeout(poll, wait);
     };
     await poll();
   }
