@@ -30,7 +30,7 @@ export const scoundrelSchema = z.strictObject({
   armor: z.int().min(0).max(3).default(0),
   harm: z.strictObject({ lesser: harmLevel("lesser"), moderate: harmLevel("moderate"), severe: harmLevel("severe") })
     .default({ lesser: [], moderate: [], severe: [] }),
-}).refine(({ stress, stressMax }) => stress <= stressMax, { path: ["stress"], message: "Stress exceeds the stress track" });
+}).refine(({ stress, stressMax }) => stress < stressMax, { path: ["stress"], message: "A full stress track is a trauma" });
 
 export const clockSchema = z.strictObject({
   id: idSchema.max(64), name: text,
