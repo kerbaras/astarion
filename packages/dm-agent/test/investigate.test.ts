@@ -127,7 +127,8 @@ test("inspecting a gate does not propose its force check", (t) => {
 test("the service gate search matches the check that reveals its clue", (t) => {
   const { request } = setup(t, hero, loadDemoKitCampaign());
   const initial = request();
-  for (const target of ["Compuerta de Servicio", "compuerta_lateral", "paso_de_la_compuerta"]) {
+  for (const target of ["Compuerta de Servicio", "compuerta_lateral", "paso_de_la_compuerta",
+    "pasador de bronce", "pestillo de bronce", "aflojar_pasador"]) {
     const result = investigate(initial, inspect(target));
     assert.deepEqual(result.matches.map(({ intent }) => intent), [
       { kind: "check", actor: "ana", checkId: "inspeccionar_compuerta" },

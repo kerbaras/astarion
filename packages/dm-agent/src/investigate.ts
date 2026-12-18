@@ -125,6 +125,9 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
         : { intent: { kind: "check", actor, checkId: id } satisfies IntentProposal }) };
   };
   const hiddenClue = (id: string) => !world.clues.get(id)?.discoveries.some(({ sessionId: owner }) => owner === sessionId);
+  const featureScores = new Map([...scene.features].map(([id, feature]) => [
+    id, match(id, feature.name, feature.approach, ...(feature.transitions ?? []).flatMap(({ id, action }) => [id, action])),
+  ]));
   const checksByFeature = new Map<string, Match[]>();
   for (const check of checks) {
     let score = match(check.id, check.reason);
@@ -144,7 +147,7 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
     }
     for (const id of features) {
       const feature = scene.features.get(id);
-      score = Math.max(score, match(id, feature?.name, feature?.approach));
+      score = Math.max(score, featureScores.get(id) ?? match(id));
       hidden ||= Boolean(feature && hiddenFeature(feature));
     }
     if (!score) continue;
@@ -157,7 +160,7 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
     }
   }
   for (const feature of scene.features.values()) {
-    const score = match(feature.id, feature.name, feature.approach);
+    const score = featureScores.get(feature.id) ?? 0;
     if (!score) continue;
     const inReach = !feature.zone || hasFeatureReach(state, sessionId, actor, feature.id, feature.zone);
     const related = checksByFeature.get(feature.id) ?? [];
