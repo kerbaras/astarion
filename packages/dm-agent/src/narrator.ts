@@ -1,3 +1,4 @@
+import type { SpokenSegment } from "./narration-audio.js";
 import { z } from "zod";
 import { sanitizeNarratorBundle } from "./context-system.js";
 import type { NarratorContextResult } from "./context-system.js";
@@ -79,6 +80,7 @@ export async function narrateSceneOutcome(
   privateNpcTerms: readonly string[] = [], publicFactText?: (text: string) => boolean,
   draftContext?: { gameId: string; turn: number },
   contextBundle?: NarratorContextResult,
+  onDraftSpeech?: (speech: readonly SpokenSegment[]) => void,
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
   const messageHistory: Message[] = [];
@@ -148,6 +150,7 @@ export async function narrateSceneOutcome(
         const motifIds = [draft.ambience?.motifId, draft.callback?.ref, ...(outcome.stayPromptKeys ?? [])]
           .filter((id) => id !== undefined);
         const { text, speech } = assembleNarration(draft, current);
+        onDraftSpeech?.(speech);
         if (model.proseGate) {
           const review = await reviewProse(model.proseGate, text, evidence, attempt, publicText);
           proseReviews.push(review);

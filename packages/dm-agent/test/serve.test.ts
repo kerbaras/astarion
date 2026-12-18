@@ -105,7 +105,7 @@ test("hosted audio requires a valid seat and only synthesizes published segments
   const calls: string[] = [];
   for (const enabled of [false, true]) {
     const { request, base } = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined,
-      { narrationAudio: enabled ? async (_id, _voice, text) => {
+      { narrationAudio: enabled ? async (_voice, text) => {
         calls.push(text);
         return Buffer.from("audio");
       } : undefined });
@@ -164,7 +164,7 @@ test("hosted audio uses kit narrator and NPC voiceIds across opening and fallbac
   const synthesized: { voice: string; text: string }[] = [];
   const { request, base } = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined, {
     narratorVoiceId: "host_narrator_voice",
-    narrationAudio: async (_id, voice, text) => {
+    narrationAudio: async (voice, text) => {
       synthesized.push({ voice, text });
       return Buffer.from(`audio:${voice}`);
     },
@@ -217,7 +217,7 @@ test("hosted audio uses kit narrator and NPC voiceIds across opening and fallbac
   const kitVoices: string[] = [];
   const kitHost = await setup(t, model, 60_000, undefined, false, undefined, 42, undefined, undefined, {
     kitCampaign: customKit,
-    narrationAudio: async (_id, voice) => {
+    narrationAudio: async (voice) => {
       kitVoices.push(voice);
       return Buffer.from(`audio:${voice}`);
     },

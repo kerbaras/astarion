@@ -19,7 +19,7 @@ import type { DmModel, DmTurn } from "./index.js";
 import { narrateChimeIn } from "./chime-in.js";
 import { heldItems } from "./loot.js";
 import { castNarration, splitSpokenSegments } from "./narration-audio.js";
-import type { SpokenSegment, VoiceCastingOptions } from "./narration-audio.js";
+import type { NarrationAudio, SpokenSegment, VoiceCastingOptions } from "./narration-audio.js";
 import { playerScene, playerSheet } from "./player-panels.js";
 import { answerQuery, QUERY_HELP } from "./query-answers.js";
 import { parseRollAnswer, rollInstructions, tableRolls } from "./roll-input.js";
@@ -202,7 +202,7 @@ export class MultiplayerGame {
     create?: Settings & { seed: number; kitCampaign?: CampaignPackageV2 },
     private readonly host: { pauseReason?: () => string | undefined; checkpointsDir?: string; strictNarration?: boolean;
       seatRevocations?: SeatRevocations; terminalReward?: TerminalReward; contextSystem?: DmContextSystemOption;
-      canShowAssets?: boolean; narratorVoiceId?: string } = {},
+      canShowAssets?: boolean; narratorVoiceId?: string; narrationAudio?: NarrationAudio } = {},
   ) {
     const context = { sessionId: this.id, actor: "dm" };
     this.#model = model;
@@ -778,6 +778,18 @@ export class MultiplayerGame {
     if (!part) return;
     const voice = castNarration(this.#entries, this.#voiceCasting(state))(part.npcId);
     if (voice) return { voice, text: part.text, delivery: part.delivery, expressive: entry.speech.some(({ delivery }) => delivery !== undefined) };
+  }
+
+  /** Starts synthesizing a draft's first clip while the prose gate reviews it; only a published entry's clip is ever served. */
+  #prepareNarrationAudio(speech: readonly SpokenSegment[], state: ReturnType<typeof replay>) {
+    const [first] = speech;
+    if (!this.host.narrationAudio || !first) return;
+    const entries = [...this.#entries, ...this.#journal?.entries ?? [], { speech }];
+    const voice = castNarration(entries, this.#voiceCasting(state))(first.npcId);
+    if (voice) {
+      void this.host.narrationAudio(voice, first.text, {
+        delivery: first.delivery, expressive: speech.some(({ delivery }) => delivery !== undefined) });
+    }
   }
 
   #events() {
@@ -1671,6 +1683,7 @@ export class MultiplayerGame {
       transcript: this.#contextTranscript(events, state, table),
       contextSystem: this.#contextSystem,
       queuedSeats: this.#queuedSeats(journal),
+      onDraftSpeech: (speech) => this.#prepareNarrationAudio(speech, state),
     });
     for (const review of narration.proseReviews ?? []) {
       this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });

@@ -107,7 +107,13 @@ export function createNarrationAudio(
   let remaining = maxCharacters;
   let retained = 0;
   let inFlight = 0;
-  return (id: string, voice: string, text: string, { delivery, expressive }: { delivery?: DeliveryCue; expressive?: boolean } = {}) => {
+  /** Clips are cached by what is spoken, so a clip synthesized ahead of publication serves the published segment. */
+  return (voice: string, text: string, { delivery, expressive }: { delivery?: DeliveryCue; expressive?: boolean } = {}) => {
+    const cue = delivery && deliveryCues.includes(delivery) ? delivery : undefined;
+    const v3 = expressive || cue !== undefined;
+    const prose = v3 ? text.replace(/[\[\]]/gu, "") : text;
+    const input = cue ? `[${cue}] ${prose}` : prose;
+    const id = JSON.stringify([voice, v3, input]);
     const cached = clips.get(id);
     if (cached) {
       const size = retainedSizes.get(id);
@@ -117,10 +123,6 @@ export function createNarrationAudio(
       }
       return cached;
     }
-    const cue = delivery && deliveryCues.includes(delivery) ? delivery : undefined;
-    const v3 = expressive || cue !== undefined;
-    const prose = v3 ? text.replace(/[\[\]]/gu, "") : text;
-    const input = cue ? `[${cue}] ${prose}` : prose;
     if (!prose.trim() || input.length > 2_000 || input.length > remaining || inFlight >= 8) return Promise.resolve(null);
     remaining -= input.length;
     inFlight++;
@@ -161,3 +163,5 @@ export function createNarrationAudio(
     return clip;
   };
 }
+
+export type NarrationAudio = ReturnType<typeof createNarrationAudio>;
