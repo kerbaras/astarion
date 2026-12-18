@@ -53,6 +53,8 @@ export function applyDamage(actor: Character, components: Damage[], magical: boo
       target.death.stable = false;
       target.death.failures = Math.min(3, target.death.failures + (critical ? 2 : 1));
       target.death.dead = target.death.failures === 3;
+    } else if (!has(target, "prone")) {
+      target.conditions = [...target.conditions, "prone"];
     }
   }
   return { damage, total, absorbed, target };

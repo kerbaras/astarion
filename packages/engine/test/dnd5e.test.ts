@@ -5,6 +5,7 @@ import { abilities, campaign, context, encounter } from "../example/dnd5e-encoun
 import { replay, resumeRule, startRun } from "../src/index.js";
 import type { CheckOptions, RuleRequest } from "../src/index.js";
 import { abilityModifier, dnd5eState, proficiencyBonus } from "../src/rulesets/dnd5e/index.js";
+import { has } from "../src/rulesets/dnd5e/mechanics.js";
 import { SqliteCanonLog } from "../src/sqlite.js";
 
 function game(t: TestContext, checks?: Partial<CheckOptions>) {
@@ -82,6 +83,17 @@ test("5e damage applies typed affinities before temporary HP and supports death 
   assert.deepEqual([actor().hp, actor().death.failures], [1, 0]);
   rule("damage", { targetId: "ada", damage: [{ type: "force", amount: 16 }] });
   assert.equal(actor().death.dead, true);
+});
+
+test("dropping to 0 HP knocks a surviving combatant unconscious and prone until they recover or stand", (t) => {
+  const { ada, rule, actor } = game(t);
+  ada({ hp: 5 });
+  rule("damage", { targetId: "ada", damage: [{ type: "bludgeoning", amount: 5 }] });
+  assert.equal(has(actor(), "unconscious"), true);
+  assert.equal(has(actor(), "prone"), true);
+  rule("heal", { targetId: "ada", amount: 1 });
+  assert.equal(has(actor(), "unconscious"), false);
+  assert.equal(has(actor(), "prone"), true);
 });
 
 test("5e short and long rests manage hit dice, slots and recharge pools", (t) => {
