@@ -1750,7 +1750,11 @@ export function buildSceneOutcome(params: {
         }
         if (!obstacle) {
           if (intent && execution.plan.dispositions) {
-            beats.push(clauseBeat(ref, result.actor, "No se pudo hacer porque el paso anterior quedó sin resolver."));
+            const actor = nameOf(result.actor);
+            const npc = intent.kind === "talk" && intent.npcId ? nameOf(intent.npcId) : undefined;
+            beats.push(clauseBeat(ref, result.actor, npc
+              ? `${actor} todavía no llega a plantearle eso a ${npc}.`
+              : `${actor} todavía no llega a hacer eso.`));
           }
           continue;
         }
