@@ -2409,6 +2409,29 @@ function adjudicateAct(
   }
 }
 
+const MAX_HELD_QUOTE = 160;
+
+function heldQuote(text: string): string {
+  const plain = text.replace(/[«»]/gu, "").replace(/\s+/gu, " ").trim().replace(/(?<!\.)\.$/u, "");
+  if (plain.length <= MAX_HELD_QUOTE) return `«${plain}»`;
+  const cut = plain.slice(0, MAX_HELD_QUOTE);
+  return `«${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : MAX_HELD_QUOTE)}…»`;
+}
+
+/** The DM's out-of-story reply when no plan could be made: it names each seat and repeats what that seat said. */
+function heldAcknowledgment(inputs: readonly { seat: string; text: string }[], state: Projection): string {
+  const sheets = projectCharacterSheets(state);
+  const bySeat = new Map<string, string[]>();
+  for (const { seat, text } of inputs) {
+    if (text.trim()) bySeat.set(seat, [...bySeat.get(seat) ?? [], heldQuote(text)]);
+  }
+  const voices = [...bySeat].map(([seat, quotes]) =>
+    ({ name: sheets.get(seat)?.name ?? seat, said: quotes.join(" y ") }));
+  if (!voices.length) return "No pude resolver esas acciones. Pueden reformular lo que intentan hacer.";
+  if (voices.length === 1) return `${voices[0].name}, te escuché: ${voices[0].said}. No llegué a resolverlo; contámelo de otra forma.`;
+  return `Los escuché. ${voices.map(({ name, said }) => `${name}: ${said}.`).join(" ")} No llegué a resolverlo; cuéntenmelo de otra forma.`;
+}
+
 export async function narrateTurnOutcome(
   model: DmModel,
   params: {
@@ -2496,7 +2519,7 @@ export async function narrateTurnOutcome(
   let narration: Narration;
   if (params.plannerFallback && !defeated) {
     narration = {
-      text: `No pude resolver esas acciones. Pueden reformular lo que intentan hacer. ${renderSceneOutcome(outcome)}`.trim(),
+      text: `${heldAcknowledgment(execution.plan.inputs, state)} ${renderSceneOutcome(outcome)}`.trim(),
       motifIds: renderedOutcomeKeys(outcome),
       fallback: false,
     };

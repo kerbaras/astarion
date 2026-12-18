@@ -1658,7 +1658,7 @@ export function holdUnresolvedInputs(inputs: readonly { seat: string; text: stri
 }
 
 function holdUncovered({ seat, span }: Pick<UncoveredSpan, "seat" | "span">): Disposition {
-  return { seat, span, status: "held", reason: "Me quedó algo pendiente con vos. ¿Lo retomamos?" };
+  return { seat, span, status: "held", reason: "Quedó sin un plan válido." };
 }
 
 export function messageReply(turn: number, input: number, source: TurnPlan["inputs"][number], span: string,

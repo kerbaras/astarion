@@ -3619,7 +3619,8 @@ test("hosted runtime 2 commits a safe beat after three rejected plans and audits
   assert.equal(state().turn, 2);
   assert.equal(calls, 3);
   assert.equal(narrationCalls, 0);
-  assert.ok(state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "dm" && /reformular/i.test(text)));
+  assert.ok(state().narration.some(({ turn, kind, text }) => turn === 1 && kind === "dm"
+    && /Ana: «Enciendo el farol»\. Bea: «Miro la puerta»\. No llegué a resolverlo/.test(text)));
   const [failure] = audit.filter(({ event }) => event === "turn_error");
   assert.equal(failure?.recovered, true);
   assert.match(String(failure?.error), /TurnPlan válido/);
@@ -3639,6 +3640,40 @@ test("hosted runtime 2 commits a safe beat after three rejected plans and audits
   } finally {
     store.close();
   }
+});
+
+test("a planner failure acknowledges what each seat said without planner text", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-plan-held-"));
+  const path = join(dir, "game.sqlite");
+  const model: DmModel = {
+    async generate(_system, _messages, tools) {
+      if (!tools.length) throw new Error("Narrator offline");
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [{ id: "ask", kind: "talk", actor: "hero_1", span: "una puerta secreta", npcId: "nadie" }],
+      } }] };
+    },
+  };
+  const game = new MultiplayerGame(model, "held-voices", path, () => {}, {
+    size: 3, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 7, kitCampaign: kit(),
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ana = game.join("Ana", "guerrero");
+  const bea = game.join("Bea", "mago");
+  const cata = game.join("Cata", "guerrero");
+  game.submit(ana.token, 1, "¿Qué hay adentro de la excavación?");
+  game.submit(bea.token, 1, "Le pregunto a la guardia quién cavó el túnel.");
+  game.submit(cata.token, 1, "Miro si hay huellas frescas en el barro.");
+  const state = () => game.state(0, 0, 0, null);
+  for (let i = 0; i < 200 && state().turn === 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(state().turn, 2);
+  const held = state().narration.filter(({ turn, kind }) => turn === 1 && kind === "dm").map(({ text }) => text).join(" ");
+  assert.match(held, /Ana[^«]*«¿Qué hay adentro de la excavación\?»/);
+  assert.match(held, /Bea[^«]*«Le pregunto a la guardia quién cavó el túnel\.?»/);
+  assert.match(held, /Cata[^«]*«Miro si hay huellas frescas en el barro\.?»/);
+  assert.doesNotMatch(held, /Me quedó algo pendiente|puerta secreta|TurnPlan|intent|span|nadie/i);
 });
 
 test("a downed hero cannot send a free-flow action outside combat", (t) => {
