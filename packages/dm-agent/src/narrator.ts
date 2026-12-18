@@ -83,7 +83,7 @@ export async function narrateSceneOutcome(
   draftContext?: { gameId: string; turn: number },
   contextBundle?: NarratorContextResult,
   onDraftSpeech?: (speech: readonly SpokenSegment[]) => void,
-  /** Why the last narration of this same outcome was rejected, so a host retry never resends the request that failed. */
+  /** Why each earlier draft of this same outcome was rejected, so a host retry never resends a request that failed. */
   priorRejections: readonly string[] = [],
 ): Promise<Narration> {
   const narrator = model.narrator ?? model;
@@ -100,10 +100,12 @@ export async function narrateSceneOutcome(
   const contextTools = new Map(sanitizedBundle?.tools?.map((entry) => [entry.tool.name, entry.execute]) ?? []);
   const tools = contextTools.size ? sanitizedBundle!.tools!.map(({ tool }) => tool) : [];
   const maxToolRounds = Math.max(0, sanitizedBundle?.maxToolRounds ?? 4);
-  const priorFeedback = priorRejections.length ? priorRejections.join("; ") : undefined;
+  const priorFeedback = priorRejections.length
+    ? `${priorRejections.length} borradores anteriores de este mismo outcome no pasaron el control: ${[...new Set(priorRejections)].join("; ")}`
+    : undefined;
   let repair = priorFeedback;
   if (priorFeedback && !model.proseGate) {
-    messageHistory.push({ role: "user", text: `Un borrador anterior de este mismo outcome no pasó el control: ${priorFeedback}. Evitá ese defecto y respondé solo con el JSON.` });
+    messageHistory.push({ role: "user", text: `${priorFeedback}. Evitá esos defectos y respondé solo con el JSON.` });
   }
   async function runAttempt(attempt: number): Promise<Narration | undefined> {
     let stage: "provider" | "parse" = "provider";

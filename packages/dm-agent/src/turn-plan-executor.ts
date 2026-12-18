@@ -2615,7 +2615,7 @@ export async function narrateTurnOutcome(
     queuedSeats?: readonly string[];
     /** Sees each narrator draft's speech before the prose gate rules on it; nothing it does reaches the table. */
     onDraftSpeech?: (speech: readonly SpokenSegment[]) => void;
-    /** Validator reasons that rejected the last narration of this same execution. */
+    /** Why each earlier narrator draft of this same execution was rejected. */
     priorRejections?: readonly string[];
   },
 ): Promise<Narration> {

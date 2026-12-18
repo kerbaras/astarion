@@ -2874,13 +2874,18 @@ test("a host retry hands the narrator the rejection that paused the turn instead
   const [paused] = audit.filter(({ event }) => event === "narration_fallback") as { attempts: { reasons?: string[] }[] }[];
   const reason = paused.attempts.at(-1)?.reasons?.[0];
   assert.ok(reason);
-  assert.ok(!requests[0].includes("Un borrador anterior"));
+  assert.ok(!requests[0].includes("borradores anteriores"));
   game.hostRetry(1);
   await fallbacks(2);
   assert.equal(requests.length, 4);
   assert.notEqual(requests[2], requests[0], "the retry never rebuilds the request that already failed");
-  assert.ok(requests[2].includes("Un borrador anterior de este mismo outcome no pasó el control"));
+  assert.ok(requests[2].includes("2 borradores anteriores de este mismo outcome no pasaron el control"));
   assert.ok(requests[2].includes(JSON.stringify(reason).slice(1, -1)));
+  game.hostRetry(1);
+  await fallbacks(3);
+  assert.equal(requests.length, 6);
+  assert.notEqual(requests[4], requests[2], "a second retry of the same rejection still asks differently");
+  assert.ok(requests[4].includes("4 borradores anteriores de este mismo outcome no pasaron el control"));
 });
 
 test("an exploration step in the current zone gives the hero a beat without location bookkeeping", (t) => {
@@ -7459,6 +7464,7 @@ test("a frustrated table that keeps getting nowhere is steered in the fiction, n
     return checkNarration(outcome, draft);
   };
   assert.deepEqual(steerTold("La llama del farol, allá en el patio, tiembla."), [], "a paraphrase points at the lead");
+  assert.match(steerTold("Un farol de la calle parpadea.").join(" "), /volver a atraer la atención hacia Farol del patio/u);
   const digger = "excavador con un martillo al cinto";
   assert.deepEqual(steerTold("El excavador con el martillo al cinto se mueve y la atención vuelve hacia él.", digger), []);
   assert.deepEqual(steerTold("El excavador del martillo al cinto se mueve, y la atención vuelve hacia él.", digger), []);
