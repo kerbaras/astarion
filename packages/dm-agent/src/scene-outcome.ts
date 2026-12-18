@@ -9,6 +9,7 @@ import { describeFlee } from "./combat-narration.js";
 import { committedFindings, publicFinding, recallFinding, transitionFinding } from "./findings.js";
 import { crossingHandoff, crossingHandoffEvidence } from "./handoff-evidence.js";
 import type { DmModel } from "./model.js";
+import { deliveryCues } from "./narration-audio.js";
 import type { SpokenSegment } from "./narration-audio.js";
 import { withModelRole } from "./observability.js";
 import { combatPlaceholder, groupSpeechInstructions, proseJson, readGroupSpeech } from "./prose-gate.js";
@@ -2276,9 +2277,10 @@ export function sessionRecap(_events: readonly CanonEvent[], state: Projection, 
 const maxNarrationLine = 600;
 export const maxDialogueLead = 90;
 const line = z.string().trim().min(1).max(maxNarrationLine);
+const delivery = z.enum(deliveryCues).optional();
 const segment = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("narration"), text: line }),
-  z.strictObject({ kind: z.literal("reply"), replyId: z.string(), lead: z.string().trim().min(1).max(maxDialogueLead).optional() }),
+  z.strictObject({ kind: z.literal("narration"), text: line, delivery }),
+  z.strictObject({ kind: z.literal("reply"), replyId: z.string(), lead: z.string().trim().min(1).max(maxDialogueLead).optional(), delivery }),
 ]);
 export const narrationSchema = z.strictObject({
   ambience: z.strictObject({ motifId: z.string(), text: line }).nullable(),
@@ -2287,7 +2289,7 @@ export const narrationSchema = z.strictObject({
   invitation: line.nullable(),
 });
 type NarrationDraft = z.infer<typeof narrationSchema>;
-const narrationFields = new Set(["ambience", "motifId", "text", "segments", "kind", "replyId", "lead", "ref", "callback", "invitation"]);
+const narrationFields = new Set(["ambience", "motifId", "text", "segments", "kind", "replyId", "lead", "delivery", "ref", "callback", "invitation"]);
 const schemaProblems = (issues: z.ZodError["issues"]) => issues.map(({ path, code }) => {
   const field = path.map((part) => typeof part === "number" || narrationFields.has(String(part)) ? part : "?").join(".");
   return `${field || "draft"} (${code})`;
@@ -2464,6 +2466,11 @@ export function checkNarration(outcome: SceneOutcome, raw: unknown, withheld: re
     if (text && label !== "callback" && dialogueMark.test(text)) problems.push(`${label}: diálogo que no figura en el outcome`);
   }
   const allTexts = [draft.ambience?.text, ...draftTexts.map(({ text }) => text), draft.callback?.text, draft.invitation].filter((t): t is string => Boolean(t));
+  if ([draft.ambience?.text, ...draft.segments.map((part, index) =>
+    part.kind === "reply" ? part.lead : outcome.beats[index]?.kind === "crossing" ? undefined : part.text),
+    callback?.settled ? undefined : draft.callback?.text, draft.invitation].some((text) => text && /\[[^\]\r\n]+\]/u.test(text))) {
+    problems.push("No escribas marcas entre corchetes en el texto; usá solo el campo delivery para la voz.");
+  }
   for (const text of allTexts) {
     if (/\bdesde donde est[aá]s\b/iu.test(text)) {
       problems.push("Narrá la perspectiva de la mesa o nombrá al personaje que observa.");
@@ -2586,17 +2593,17 @@ export function proseGateEvidence(outcome: SceneOutcome) {
 export function assembleNarration({ ambience, segments, callback, invitation }: NarrationDraft, outcome: SceneOutcome) {
   const prose: string[] = [];
   const speech: SpokenSegment[] = [];
-  const narrate = (text: string) => {
+  const narrate = (text: string, delivery?: SpokenSegment["delivery"]) => {
     prose.push(text);
     const last = speech.at(-1);
-    if (last && !last.npcId && last.text.length + text.length < 1_500) last.text += ` ${text}`;
-    else speech.push({ text });
+    if (!delivery && last && !last.delivery && !last.npcId && last.text.length + text.length < 1_500) last.text += ` ${text}`;
+    else speech.push({ text, ...(delivery && { delivery }) });
   };
   if (ambience) narrate(sentence(ambience.text));
   for (const [i, part] of segments.entries()) {
     const beat = outcome.beats[i];
     if (part.kind === "narration") {
-      narrate(beat.kind === "crossing" ? beat.fact : sentence(part.text));
+      narrate(beat.kind === "crossing" ? beat.fact : sentence(part.text), part.delivery);
       continue;
     }
     if (beat.handoffLead) narrate(`${beat.handoffLead} y dice:`);
@@ -2605,7 +2612,7 @@ export function assembleNarration({ ambience, segments, callback, invitation }: 
     prose.push(beat.crossingQuote ? beat.fact : `«${beat.quote}»`);
     const quote = beat.quote!;
     const spokenQuote = beat.crossingQuote && !/[.!?]$/u.test(quote) ? quote + beat.crossingQuote.trailingPunctuation : quote;
-    speech.push({ text: spokenQuote, ...(beat.npcId && { npcId: beat.npcId }) });
+    speech.push({ text: spokenQuote, ...(beat.npcId && { npcId: beat.npcId }), ...(part.delivery && { delivery: part.delivery }) });
     if (beat.price) narrate(`A cambio: ${sentence(beat.price)}`);
   }
   if (callback) narrate(sentence(callback.text));
