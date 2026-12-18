@@ -35,10 +35,13 @@ test("5e modifiers and proficiency scale at the SRD breakpoints", () => {
   assert.deepEqual([1, 4, 5, 9, 13, 17, 20].map(proficiencyBonus), [2, 2, 3, 4, 5, 6, 6]);
 });
 
-test("SRD catalogs parse and every monster adapts to an engine actor", () => {
+test("SRD catalogs parse and every monster can spawn in canon", (t) => {
   assert.equal(dnd5eCatalog.classes.length, 12);
   assert.deepEqual([0, 1, 2, 3].map((level) => dnd5eCatalog.spells.filter((spell) => spell.level === level).length), [24, 49, 54, 42]);
-  for (const entry of dnd5eCatalog.monsters) assert.equal(fromDnd5eMonster(entry).maxHp, entry.hp);
+  const { log, rule } = game(t);
+  for (const entry of dnd5eCatalog.monsters) rule("create_character", { character: fromDnd5eMonster(entry) });
+  const { actors } = dnd5eState(log.project().systemState!);
+  for (const entry of dnd5eCatalog.monsters) assert.equal(actors[entry.id].maxHp, entry.hp);
   const warlock = dnd5eCatalog.classes.find(({ id }) => id === "warlock")!;
   const hero = withDnd5eClass(warlock, { id: "ada", name: "Ada", level: 5, abilities, ac: 16, maxHp: 30 });
   assert.deepEqual(hero.spellSlots, {});

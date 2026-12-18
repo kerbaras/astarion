@@ -37,7 +37,7 @@ export function fromDnd5eMonster(entry: Dnd5eMonster, id = entry.id, name = entr
   const attacks = Object.fromEntries(entry.attacks.flatMap(({ id, bonus, reach, range, damage }) => {
     const data = {
       ability: "str" as const, bonus: bonus - abilityModifier(entry.abilities.str),
-      damage: damage.map(({ type, count, sides, flat }) => ({ type, dice: { count, sides }, flat })),
+      damage: damage.map(({ type, count, sides, flat }) => ({ type, dice: { count, sides }, ...(flat !== undefined && { flat }) })),
     };
     return [
       ...(reach ? [[id, { ...data, kind: "melee", reach }]] : []),
