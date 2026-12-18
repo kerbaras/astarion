@@ -45,6 +45,11 @@ function payReward(state: Projection, questId: string, party: string[], presente
   ];
 }
 
+/** The quest the engine sets once a job's reward is paid; while it is set the job is closed. */
+export function jobRewardQuestId(jobId: string) {
+  return `job_reward_${jobId}`;
+}
+
 function jobRewardCommands(state: Projection, arrival: Extract<CanonEvent, { type: "scene_traveled" }>,
   recipientLabel: (npcId: string) => string): Command[] {
   const { sessionId, payload: { routeId, actorIds, cause } } = arrival;
@@ -53,7 +58,7 @@ function jobRewardCommands(state: Projection, arrival: Extract<CanonEvent, { typ
   const npc = projectScene(state, sessionId)?.npcs.get(job.npcId);
   if (!npc || npc.disposition === DEFEATED_DISPOSITION) return [];
   const party = presentHeroes(state, sessionId).filter((id) => actorIds?.includes(id));
-  return payReward(state, `job_reward_${job.id}`, party, cause.sourceId, recipientLabel(job.npcId), job.amount, job.proof);
+  return payReward(state, jobRewardQuestId(job.id), party, cause.sourceId, recipientLabel(job.npcId), job.amount, job.proof);
 }
 
 export function recordTravel(travel: Extract<Command, { type: "travel" }>, key: string, read: () => Projection,
