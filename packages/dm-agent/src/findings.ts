@@ -17,6 +17,14 @@ export function recallFinding(state: Projection, event: Extract<CanonEvent, { ty
   return recall?.finding;
 }
 
+/** The fact a passed improvised information check revealed, as the planner committed it before the roll. */
+export function checkFinding(event: Extract<CanonEvent, { type: "rule_resolved" }>) {
+  const { action, args, outcome } = event.payload;
+  const result = outcome as { kind?: string; check?: { success?: boolean } | null };
+  return action === "improvise" && result.kind === "acted" && result.check?.success && typeof args.finding === "string"
+    ? args.finding : undefined;
+}
+
 export function transitionFinding(state: Projection, sceneId: string, featureId: string, transitionId: string) {
   return state.sceneWorld?.scenes.get(sceneId)?.definition.features.find(({ id }) => id === featureId)
     ?.transitions?.find(({ id }) => id === transitionId)?.finding;
@@ -42,8 +50,10 @@ export function committedFindings(state: Projection, events: readonly CanonEvent
       return outcome.effects.flatMap((effect) => effect.type === "feature"
         ? transition(sceneId, effect.featureId, effect.transitionId, outcome.checkId) : []);
     }
-    const fact = recallFinding(state, event);
-    return fact ? [{ ref: `${event.seq}:recall`, seq: event.seq, fact }] : [];
+    const recalled = recallFinding(state, event);
+    if (recalled) return [{ ref: `${event.seq}:recall`, seq: event.seq, fact: recalled }];
+    const found = checkFinding(event);
+    return found ? [{ ref: `${event.seq}:finding`, seq: event.seq, fact: found }] : [];
   });
 }
 

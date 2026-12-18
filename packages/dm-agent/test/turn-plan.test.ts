@@ -29,7 +29,7 @@ import {
   TURN_PLAN_KINDS,
   turnPlanIntentSchema,
 } from "../src/turn-plan.js";
-import type { MessageReply, TurnPlan } from "../src/turn-plan.js";
+import type { MessageReply, PlanCritique, TurnPlan } from "../src/turn-plan.js";
 import { buildSceneOutcome, checkNarration, renderSceneOutcome } from "../src/scene-outcome.js";
 import { executeTurnPlan, heldTripTime, narrateTurnOutcome } from "../src/turn-plan-executor.js";
 import type { DeparturePlan, PlanExecutionResult } from "../src/turn-plan-executor.js";
@@ -825,6 +825,58 @@ test("a numbered clarification choice leaves a new question for planner repair",
   assert.equal(attempts, 2);
   assert.deepEqual(plan.intents, [selected]);
   assert.deepEqual(plan.dispositions?.map(({ span }) => span), [question]);
+});
+
+test("a chosen clarification check still resolves after the planner adds its finding", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Reviso la puerta.";
+  const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
+    stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
+  const selected = { id: "look", kind: "improvise" as const, actor: "ana", span: originalText, improvisation };
+  const finding = "La bisagra de abajo está suelta y cede al empujarla.";
+  const critiques: PlanCritique[] = [];
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const intent = attempts++ === 0 ? selected : { ...selected, improvisation: { ...improvisation, finding } };
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [intent] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "Opción 1" }],
+    onCritique: (critique) => critiques.push(critique),
+    clarification: { seat: "ana", originalText, question: "¿Qué hacés con la puerta?", readings: ["La revisás", "La forzás"],
+      plannedSpans: [], optionIntents: [selected, { ...selected, id: "force", improvisation: { ...improvisation, skill: "atletismo" as const } }] },
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(critiques.map(({ kind }) => kind), ["empty_information_check"]);
+  assert.equal(plan.intents[0].improvisation?.finding, finding);
+});
+
+test("a chosen clarification check keeps the finding it was offered with", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const originalText = "Reviso la puerta.";
+  const improvisation = { id: "examinar_puerta", name: "Examinar la puerta", target: "self" as const, roll: "check" as const,
+    stat: "PER" as const, skill: "percibir" as const, difficulty: "media" as const };
+  const selected = { id: "hinge", kind: "improvise" as const, actor: "ana", span: originalText,
+    improvisation: { ...improvisation, finding: "La bisagra de abajo está suelta." } };
+  const other = { ...selected, id: "lock", improvisation: { ...improvisation, finding: "El cerrojo tiene rasguños frescos." } };
+  let attempts = 0;
+  const plan = await planTurn({
+    async generate() {
+      const intent = attempts++ === 0 ? { ...other, id: selected.id } : selected;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [intent] } }] };
+    },
+  }, {
+    runId: ctx.sessionId, turn: 2, sessionId: ctx.sessionId, state: replay(events), events,
+    inputs: [{ seat: "ana", text: "Opción 1" }],
+    clarification: { seat: "ana", originalText, question: "¿Qué mirás de la puerta?", readings: ["La bisagra", "El cerrojo"],
+      plannedSpans: [], optionIntents: [selected, other] },
+  });
+  assert.equal(attempts, 2);
+  assert.equal(plan.intents[0].improvisation?.finding, selected.improvisation.finding);
 });
 
 test("a displayed clarification label repairs a draft that resolves the wrong option", async (t) => {

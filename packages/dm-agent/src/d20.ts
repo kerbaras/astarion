@@ -39,6 +39,9 @@ export const sceneImprovisationSchema = improvisedActionSchema.omit({ itemId: tr
   consumedItemIds: improvisationSchema.shape.consumedItemIds.describe(
     "IDs de todos los consumibles que la maniobra gasta, descarta o destruye. Omití los que solo muestra, sostiene o usa sin gastarlos.",
   ),
+  finding: z.string().trim().min(1).max(240).optional().describe(
+    "Para una prueba de Percibir, Investigar o Saber: el dato concreto y nuevo que el personaje obtiene si la supera, sin comillas ni diálogo.",
+  ),
 })
   .describe("Maniobra literal del jugador sin acción canónica equivalente. Los efectos se omiten si solo hay un resultado narrativo.");
 
@@ -47,7 +50,7 @@ export function improvisationCheckError({ roll, stat, difficulty }: Pick<z.infer
 }
 
 export function toImprovisation(
-  { roll, stat, skill, difficulty, damage, healing, healSelf, condition, itemId, consumedItemIds, ...preset }:
+  { roll, stat, skill, difficulty, damage, healing, healSelf, condition, itemId, consumedItemIds, finding: _, ...preset }:
     z.infer<typeof sceneImprovisationSchema> & Pick<Improvisation, "itemId">,
   declaration?: string,
   allowNarrative = false,

@@ -15,7 +15,7 @@ const argsSchema = z.strictObject({
   method: z.string().trim().min(1).max(200).optional().describe("Cómo lo intenta, según lo que declaró."),
 });
 const { $schema: _dialect, ...parameters } = z.toJSONSchema(argsSchema, { target: "draft-7", io: "input" });
-const note = "Esto solo propone intents. Enviá el elegido en submit_turn_plan con id y el span literal del jugador; el motor valida, tira y registra. No pases secretos al narrador: narrá solo hallazgos públicos confirmados por el motor.";
+const note = "Esto solo propone intents. Enviá el elegido en submit_turn_plan con id y el span literal del jugador; el motor valida, tira y registra. Un improvise de investigación lleva improvisation.finding con el dato concreto que revela si supera la prueba. No pases secretos al narrador: narrá solo hallazgos públicos confirmados por el motor.";
 
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
