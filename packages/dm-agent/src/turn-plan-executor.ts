@@ -330,7 +330,9 @@ function recordsCompletedAct(event: CanonEvent, table: ReturnType<typeof systemT
 type DepartureCondition = NonNullable<TurnPlanIntent["departureCondition"]>[number];
 type DepartureEvidence = { seqs: number[]; questionTurns: number[] };
 type DepartureWait = { waitsFor: "agreement" | "prior_step" };
-/** Proof a planned act happened: its canon events, answered scene questions, and the plan turns of moves and stances, which apply without recording any. */
+/** Acts that only apply without a canon event when they succeed: moves, stances, remarks and calls to allies. */
+const UNRECORDED_ACT_KINDS = new Set<TurnPlanIntent["kind"]>(["move_local", "support", "talk", "callout"]);
+/** Proof a planned act happened: its canon events, answered scene questions, and the plan turns of acts that apply without recording any. */
 type LinkedEvidence = { events: CanonEvent[]; questions: { turn: number; answered: boolean }[]; unrecorded: number[] };
 
 function conditionEvidence(requirement: DepartureCondition, state: Projection, sessionId: string,
@@ -418,7 +420,8 @@ function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readon
     });
     const questions = action.kind === "scene_question" && result.questionSequence !== undefined
       ? [{ turn: plan.turn, answered: action.questionOutcome?.status !== "unknown" }] : [];
-    const unrecorded = (action.kind === "move_local" || action.kind === "support") && !result.eventSeqs.length ? [plan.turn] : [];
+    const unrecorded = UNRECORDED_ACT_KINDS.has(action.kind) && !result.eventSeqs.length && result.repeatOf === undefined
+      ? [plan.turn] : [];
     return { events, questions, unrecorded };
   };
   const linked = (id: string, index: number): LinkedEvidence => {

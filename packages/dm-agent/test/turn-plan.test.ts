@@ -1617,6 +1617,83 @@ test("a shared departure waiting on a help that records no event leaves once the
   assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
 });
 
+test("a hero who says something in passing to a shopkeeper and then heads out travels in the same turn", (t) => {
+  const { store, ctx } = setupStore(t);
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 1,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Avisame si aparece la llave. Vamos a la sala a leer el cartel." }],
+    intents: [
+      { id: "aside", kind: "talk", actor: "ana", span: "Avisame si aparece la llave", npcId: "guard", dialogueKind: "banter" },
+      { id: "t1", kind: "travel", actor: "ana", span: "Vamos a la sala", routeId: "enter_travel", dependsOn: ["aside"] },
+      { id: "read", kind: "observe", actor: "ana", span: "a leer el cartel", dependsOn: ["t1"],
+        observationResult: "El cartel pide ayuda en el canal." },
+    ],
+  }, store, ctx, { manualRolls: false });
+  assert.deepEqual(execution.results.map(({ intentId, status }) => [intentId, status]),
+    [["aside", "applied"], ["t1", "applied"], ["read", "applied"]]);
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
+});
+
+test("a new trip is not held on last turn's trip that waited on a remark recording no event", (t) => {
+  const { store, ctx } = setupStore(t);
+  const aside: TurnPlanIntent = { id: "aside", kind: "talk", actor: "ana", span: "Avisame si aparece la llave",
+    npcId: "guard", dialogueKind: "banter" };
+  const pending: DeparturePlan = {
+    plan: {
+      runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+      inputs: [{ seat: "ana", text: "Avisame si aparece la llave y vamos a la sala." }],
+      intents: [aside, { id: "t1", kind: "travel", actor: "ana", span: "vamos a la sala", routeId: "enter_travel", dependsOn: ["aside"] }],
+    },
+    results: [
+      { intentId: "aside", kind: "talk", actor: "ana", status: "applied", eventSeqs: [], spentAction: false },
+      { intentId: "t1", kind: "travel", actor: "ana", status: "rejected", eventSeqs: [], spentAction: false,
+        rejection: { code: "dependency_not_met", message: "El paso previo no se concretó.", alternatives: [] } },
+    ],
+  };
+  const execution = executeTurnPlan({
+    runId: "run_1",
+    turn: 2,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Voy a la sala." }],
+    intents: [{ id: "t2", kind: "travel", actor: "ana", span: "Voy a la sala.", routeId: "enter_travel" }],
+  }, store, ctx, { manualRolls: false, pendingDepartures: [pending] });
+  assert.equal(execution.results[0].status, "applied");
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "inside");
+});
+
+test("a refusal repeated without a new event still holds the trip that waits on it", (t) => {
+  const { store, ctx } = setupStore(t);
+  const ask: TurnPlanIntent = { id: "ask", kind: "talk", actor: "ana", span: "Abrí la brecha", npcId: "guard",
+    dialogueKind: "refusal_boundary" };
+  const first = executeTurnPlan({
+    runId: "run_1", turn: 1, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Abrí la brecha" }], intents: [ask],
+  }, store, ctx, { manualRolls: false });
+  const refusal = first.results[0].eventSeqs[0];
+  assert.ok(refusal);
+  const pending: DeparturePlan = {
+    plan: {
+      runId: "run_1", turn: 2, sequence: store.read().at(-1)!.seq,
+      inputs: [{ seat: "ana", text: "Abrí la brecha y entramos" }],
+      intents: [ask, { id: "t1", kind: "travel", actor: "ana", span: "entramos", routeId: "enter_travel", dependsOn: ["ask"] }],
+    },
+    results: [
+      { intentId: "ask", kind: "talk", actor: "ana", status: "applied", eventSeqs: [], spentAction: false, repeatOf: refusal },
+      { intentId: "t1", kind: "travel", actor: "ana", status: "rejected", eventSeqs: [], spentAction: false,
+        rejection: { code: "dependency_not_met", message: "El paso previo no se concretó.", alternatives: [] } },
+    ],
+  };
+  const execution = executeTurnPlan({
+    runId: "run_1", turn: 3, sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Entro." }],
+    intents: [{ id: "t2", kind: "travel", actor: "ana", span: "Entro.", routeId: "enter_travel" }],
+  }, store, ctx, { manualRolls: false, pendingDepartures: [pending] });
+  assert.equal(execution.results[0].rejection?.code, "dependency_not_met");
+  assert.equal(projectScene(replay(store.read(), d20Ruleset), ctx.sessionId)?.id, "yard");
+});
+
 test("a party held back by an unmet prior step is not told it waits for an agreement", (t) => {
   const { store, ctx } = setupStore(t);
   const execution = executeTurnPlan({
