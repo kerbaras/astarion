@@ -2542,7 +2542,7 @@ export async function narrateTurnOutcome(
     const forbidden = [...knowledge.withheldNames, ...hidden, ...knowledge.privateNpcTerms];
     const isPublic = (text: string) => knowledge.isPublicTranscriptText(text) && !forbidden.some((term) => mentionsTableTerm(text, term));
     const held = await heldAcknowledgment(model, execution.plan.inputs, state, publicText, isPublic);
-    const scene = { ...outcome, invitation: null };
+    const scene = { ...outcome, invitation: null, stayPromptKeys: undefined };
     narration = {
       text: `${renderSceneOutcome(scene)} ${held}`.trim(),
       motifIds: renderedOutcomeKeys(scene),
