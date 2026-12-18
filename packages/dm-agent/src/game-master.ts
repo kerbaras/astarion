@@ -14,6 +14,7 @@ import type {
 } from "./context-system.js";
 import { DESCRIBE_ADDENDUM, describeTool } from "./describe.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
+import type { GameMasterMemory } from "./gm-long-qdrant.js";
 import { joinNarratorDirection } from "./narrator.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { RULEKEEPER_CONSULT_ADDENDUM, rulekeeperTools } from "./rulekeeper.js";
@@ -92,9 +93,9 @@ function node<S, U>(role: "storyteller" | "rulekeeper" | "cartographer" | "narra
  *   narrator bundle. Its channels hold only public text: the cue is scrubbed before it enters the graph.
  * The engine stays the only writer: every plan reaches it through the Rulekeeper commit gate in the runtime.
  */
-export function createGameMasterContextSystem(init: DmContextSystemInit): DmContextSystem {
+export function createGameMasterContextSystem(init: DmContextSystemInit, memory?: GameMasterMemory): DmContextSystem {
   const saved = parseSaved(init.savedState);
-  const storyteller = createGmStorytellerContextSystem({ ...init, savedState: saved ? saved.storyteller : init.savedState });
+  const storyteller = createGmStorytellerContextSystem({ ...init, savedState: saved ? saved.storyteller : init.savedState }, memory);
   let cue = saved?.cue;
   let seen: { turn: number; sinceSeq: number | undefined; seq: number } | undefined;
 
@@ -155,11 +156,23 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
     id: "game-master",
 
     async buildBrainContext(request) {
-      return (await brainGraph.invoke({ request })).bundle;
+      const { bundle } = await brainGraph.invoke({ request });
+      if (!memory) return bundle;
+      const extra = await memory.context("brain", request.transcript, request.knowledge, request.inputs.map(({ text }) => text));
+      return {
+        ...bundle, messages: [...extra.messages ?? [], ...bundle.messages ?? []],
+        systemAddendum: [bundle.systemAddendum, extra.systemAddendum].filter(Boolean).join("\n\n"),
+      };
     },
 
     async buildNarratorContext(request) {
-      return (await narratorGraph.invoke({ request })).bundle;
+      const { bundle } = await narratorGraph.invoke({ request });
+      if (!memory) return bundle;
+      const extra = await memory.context("narrator", request.transcript, request.knowledge, undefined, request.isPublicText);
+      return {
+        ...bundle, messages: [...extra.messages ?? [], ...bundle.messages ?? []],
+        systemAddendum: [bundle.systemAddendum, extra.systemAddendum].filter(Boolean).join("\n\n"),
+      };
     },
 
     onPlan(plan: TurnPlan) {
@@ -181,7 +194,9 @@ export function createGameMasterContextSystem(init: DmContextSystemInit): DmCont
 
     exportState: () => snapshot(storyteller.exportState?.()),
 
-    close: () => storyteller.close?.(),
+    async close() {
+      try { await storyteller.close?.(); } finally { await memory?.close(); }
+    },
   };
 }
 

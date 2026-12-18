@@ -3,6 +3,17 @@
 **Status:** Built. The Game Master runtime (`packages/dm-agent/src/game-master.ts`) is the default for hosted games; `--context default` keeps the single Brain.  
 **Scope:** Runner orchestration in `packages/dm-agent` and `packages/engine` (TypeScript, Node 22, SQLite event log, Langfuse tracing).
 
+### Optional long context and Qdrant
+
+`pnpm dm host --context gm-long-qdrant` (also supported by `serve`) keeps the Game Master graphs, subagents and owed-reply ledger. It adds the chronological shared table transcript up to a conservative context-window budget, plus relevant older quotes, to the Brain, turn narrator and Storyteller. The transcript and retrieved quotes are historical evidence, not engine authority. Private narration, hidden facts and operational messages are excluded. Indexing sends only filtered public text to OpenAI for embeddings; Qdrant stores vectors, not the transcript, in a per-game collection removed on normal shutdown. A resumed game rebuilds the index from its saved transcript.
+
+Run a local Qdrant with its HTTP API bound to loopback and set `OPENAI_API_KEY` for embeddings. `ASTARION_QDRANT_URL` defaults to `http://127.0.0.1:6333` and accepts only a loopback HTTP(S) origin. Embedding calls count toward the host and eval spend caps. The normal `game-master` context needs no Qdrant.
+
+```sh
+pnpm sim:eval --quality --live --long-horizon --arm gm-long-qdrant \
+  --play-repeats 3 --judge-repeats 3 --cap-usd 8 --out-dir "$HOME/astarion-gm-memory-eval"
+```
+
 ## 1. Why TypeScript and Framework Pick
 
 Astarion stays in **TypeScript end-to-end** (no Python rewrite): the browser table (`apps/table`), shared protocol (`packages/package-schema`), deterministic engine (`packages/engine`), DM runtime (`packages/dm-agent`), and sim/eval harness (`sim/`) already share ~3 MB of typed code and 1,265+ passing tests. The motivation for moving to Python was better agentic structure and iteration visibility — both of which we can achieve directly in TypeScript without pausing DM quality work or duplicating schemas.
