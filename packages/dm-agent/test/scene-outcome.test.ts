@@ -300,6 +300,39 @@ test("an NPC can direct players to a public local shop without promising its sto
   assert.match(renderSceneOutcome(reachable), /Preguntá en Almacén del puente/iu);
 });
 
+test("an NPC who raised a lead points the party to where it can follow it without revealing the clue", (t) => {
+  const campaign = kit();
+  const inside = campaign.kit.topologies[0].scenes.find(({ id }) => id === "inside")!;
+  inside.npcIds.push("herbalist");
+  inside.features.push({ id: "seam", name: "Junta del piso", initialState: "intact", states: ["intact"] });
+  Object.assign(campaign.kit.npcs.find(({ id }) => id === "herbalist")!, {
+    answers: [{ id: "crust", topic: "rastros", line: "Vi una costra amarilla en una junta del piso; después no estaba." }],
+  });
+  campaign.kit.clues.push({ id: "ooze", fact: "Una gelatina ocre se esconde en las juntas",
+    discoveries: [{ topologyId: "dique", sceneId: "inside", featureId: "seam", method: "inspect" }] });
+  const { store, ctx } = setup(t, campaign);
+  const where: TurnPlanIntent = {
+    id: "where", kind: "talk", actor: "ana", span: "¿Dónde viste esa costra?", npcId: "herbalist",
+    dialogueKind: "lead", clueId: "ooze", routeId: "walk",
+    questionOutcome: { status: "partially_answered", unresolved: "No me acuerdo de la junta exacta." },
+  };
+  assert.equal(buildPlanContext(replay(store.read(), d20Ruleset), store.read(), ctx.sessionId, []).scene?.npcs
+    .find(({ id }) => id === "herbalist")?.leads.length, 0);
+  assert.equal(play(store, ctx, 1, [where]).execution.results[0].status, "rejected");
+  play(store, ctx, 2, [{ id: "raise", kind: "talk", actor: "bea", span: "¿Viste algo raro?", npcId: "herbalist",
+    dialogueKind: "known", answerId: "crust" }]);
+  const state = replay(store.read(), d20Ruleset);
+  assert.deepEqual(buildPlanContext(state, store.read(), ctx.sessionId, []).scene?.npcs
+    .find(({ id }) => id === "herbalist")?.leads.map(({ clueId, to }) => ({ clueId, to })), [{ clueId: "ooze", to: "inside" }]);
+  const { execution, outcome } = play(store, ctx, 3, [where, { ...where, id: "where_too", actor: "bea" }]);
+  assert.deepEqual(execution.results.map(({ status }) => status), ["applied", "applied"]);
+  const narration = renderSceneOutcome(outcome);
+  assert.match(narration, /«Fíjense en Sala de cadenas\. No me acuerdo de la junta exacta\.» —les dice .+ a Ana y Bea\./u);
+  assert.equal(narration.match(/Fíjense en/gu)?.length, 1);
+  assert.doesNotMatch(narration, /gelatina|No sé lo suficiente/iu);
+  assert.equal(store.read().filter(({ type }) => type === "clue_revealed").length, 0);
+});
+
 test("an observational NPC question does not quote the narrator or repeat the same answer", (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, ["ana", "bea"].map((actor) => ({

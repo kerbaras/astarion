@@ -73,7 +73,7 @@ export type RejectionCode = (typeof REJECTION_CODES)[number];
 
 const zoneSchema = z.enum(["cuerpo_a_cuerpo", "cerca", "lejos"]);
 const statSchema = z.enum(["FUE", "AGI", "PER", "VIT", "INT"]);
-const dialogueKindSchema = z.enum(["answer", "identity", "known", "local_guidance", "agenda", "fear", "refusal_boundary", "refusal_gated", "refusal_unknown", "offer", "deal", "acknowledge", "escort", "part", "threat", "plea", "banter", "farewell", "callout"]);
+const dialogueKindSchema = z.enum(["answer", "identity", "known", "local_guidance", "lead", "agenda", "fear", "refusal_boundary", "refusal_gated", "refusal_unknown", "offer", "deal", "acknowledge", "escort", "part", "threat", "plea", "banter", "farewell", "callout"]);
 const questionOutcomeSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("answered") }),
   z.strictObject({ status: z.literal("partially_answered"), confirmed: z.string().trim().min(1).max(240).optional(),
@@ -87,6 +87,7 @@ type QuestionStatus = z.infer<typeof questionOutcomeSchema>["status"];
 const talkQuestionStatuses: Partial<Record<z.infer<typeof dialogueKindSchema>, readonly QuestionStatus[]>> = {
   known: ["answered", "partially_answered"], answer: ["answered", "partially_answered"],
   identity: ["answered", "partially_answered"], local_guidance: ["answered", "partially_answered"],
+  lead: ["answered", "partially_answered"],
   refusal_unknown: ["unknown"], refusal_gated: ["unknown"], agenda: ["unknown"], fear: ["unknown"], banter: ["social"],
 };
 
@@ -549,7 +550,7 @@ Reglas estrictas:
   - Las preguntas directas sobre lo que el grupo vio u oyó también merecen respuesta aunque la escena no aporte ningún indicio. Si no hay un PNJ pertinente ni evidencia visible que responda, usá "scene_question" con la pregunta textual en span; no inventes lo que otros héroes contestarían ni reveles información oculta. No lo uses para preguntas retóricas, reglas, decisiones para otros jugadores ni propuestas como «¿vamos?». Una pregunta y una acción en el mismo mensaje pueden resolverse juntas.
   - Si un héroe hace un comentario de pasada y declara una acción concreta en el mismo beat, resolvé la acción: el comentario sin pedido o pregunta no es un intent talk. Conservá las preguntas, los pedidos y los tratos genuinos.
   - Un saludo de despedida o un agradecimiento al salir ("Gracias, Nerea") es "farewell", separado de travel y antes de salir. No es una petición, una prueba ni "part", que cambia una escolta.
-  - Preguntas: "identity" si le preguntan su nombre; "known" con answerId de answers si pregunta por ese tema (p. ej. detalles prácticos de sus términos o del lugar que custodia); "answer" con clueId para una pista pertinente con gate abierto, "refusal_gated" con clueId si su gate está cerrado. Si no hay una respuesta pública, usá "agenda" si le preguntan por sus motivos, "fear" si le preguntan por sus temores y "refusal_boundary" si lo presionan para que ceda; con "agenda" y "fear" el PNJ se guarda la respuesta, así que su questionOutcome es "unknown". "refusal_unknown" es el último recurso cuando ninguna respuesta encaja. "banter" es charla sin pregunta concreta. No inventes una pista ni uses otra pista para esquivar la pregunta.
+  - Preguntas: "identity" si le preguntan su nombre; "known" con answerId de answers si pregunta por ese tema (p. ej. detalles prácticos de sus términos o del lugar que custodia); "answer" con clueId para una pista pertinente con gate abierto, "refusal_gated" con clueId si su gate está cerrado. Si no hay una respuesta pública, usá "agenda" si le preguntan por sus motivos, "fear" si le preguntan por sus temores y "refusal_boundary" si lo presionan para que ceda; con "agenda" y "fear" el PNJ se guarda la respuesta, así que su questionOutcome es "unknown". Si preguntan dónde vio, dónde buscar o cómo seguir algo que este PNJ ya mencionó y una entrada de leads corresponde, usá "lead" con su clueId y routeId: el PNJ solo señala el lugar, sin revelar el fact ni lo que van a encontrar; con partially_answered, unresolved dice lo que no recuerda (p. ej. el punto exacto). "refusal_unknown" es el último recurso cuando ninguna respuesta encaja. "banter" es charla sin pregunta concreta. No inventes una pista ni uses otra pista para esquivar la pregunta.
   - Un pedido de abrir, leer o mostrar qué dice un objeto de scene.props no implica una entrega. Si un PNJ tiene una entrada en askClues con el clueId del objeto, usá talk "answer" (o "refusal_gated" si su gate está cerrado) para que dé su respuesta canónica, incluso si el objeto no es openable o transferable. En exploración esa respuesta no requiere una tirada ni consume la acción primaria. No omitas ese pedido aunque llegue junto con una prueba, una negociación u otra acción independiente.
   - Entregas: una respuesta no cambia la custodia. Para una entrega pedida y consentida de scene.props usá kind:"handoff" con clueId, fromId igual a holderId y targetId igual a quien lo recibe (el héroe que lo pidió si dice «pasámelo»). El objeto debe tener transferable:true; un héroe solo puede entregar lo que él tiene. Agregá openProp:true si tiene openable:true, open:false y pidieron que el portador lo abra antes de entregarlo. Si además quieren saber qué prueba o dice, agregá talk con la respuesta canónica; no lo uses en lugar de la entrega. Ordená la entrega antes del trato que la exige, con dependsOn en el trato.
   - Negociación: "proposed" significa que el trato aún no se selló. Leé todos los inputs juntos: una persona puede aceptar o jurar y otra mostrar la prueba en el mismo turno. Una pista verificable puede venir de otra escena (knownClues); explicar concretamente qué encontraron o cómo lo usaron cuenta como mostrarla, sin exigir otro turno ni una tirada. Ante aceptación explícita y la entrega o prueba inmediata cumplida en la ficción, emití un solo "deal" con offerId, no "offer", aunque varios héroes hayan hablado. No confundas «te la vamos a mostrar» sin presentarla con mostrarla ahora. Cumplir un compromiso futuro todavía no es necesario: alcanza con comprometerse. "offer" solo para una propuesta pertinente o si falta una condición inmediata; si offers[].status es "struck", respondé "acknowledge" cuando reconfirman o preguntan si sigue vigente. Para pedir instrucciones prácticas de cómo cumplirlo, usá la respuesta "known" pertinente, no repitas el trato.
@@ -611,6 +612,26 @@ export function openTravelRoute(state: Projection, sessionId: string, intent: Tu
   return projectScene(state, sessionId)?.reachableExits.find((route) =>
     (intent.routeId ? route.id === intent.routeId : route.to === intent.destinationId) && !routeNeed(state, sessionId, route)
     && navigationAllowsTravel(state, sessionId, route, intent));
+}
+
+/** Undiscovered clues an NPC who already shared what it knows can point the party toward: open exits to places it frequents. */
+export function npcLeads(state: Projection, sessionId: string, npcId: string) {
+  const world = state.sceneWorld;
+  const scene = projectScene(state, sessionId);
+  const npc = scene?.npcs.get(npcId);
+  if (!world || !scene || !npc?.utterances.some(({ response }) => response?.kind === "known" || response?.kind === "answer")) return [];
+  const leads = new Map<string, { clueId: string; fact: string; routeId: string; to: string; toName: string }>();
+  for (const route of scene.reachableExits) {
+    const destination = world.scenes.get(route.to)?.definition;
+    if (!destination?.npcIds.includes(npcId) || routeNeed(state, sessionId, route)) continue;
+    for (const { definition, discoveries } of world.clues.values()) {
+      if (leads.has(definition.id) || discoveries.some((entry) => entry.sessionId === sessionId)) continue;
+      if (definition.discoveries.some(({ topologyId, sceneId }) => topologyId === world.topology.id && sceneId === route.to)) {
+        leads.set(definition.id, { clueId: definition.id, fact: definition.fact, routeId: route.id, to: route.to, toName: destination.name });
+      }
+    }
+  }
+  return [...leads.values()];
 }
 
 export function navigationAllowsTravel(state: Projection, sessionId: string, route: Route, intent: TurnPlanIntent) {
@@ -941,6 +962,7 @@ export function buildPlanContext(
           return { id, terms, cost, status };
         }),
         askClues,
+        leads: npcLeads(state, sessionId, npc.id),
       };
     }),
     bodies: [...scene.npcs.values()].filter(({ id }) => defeatedNpcInScene(world, sessionId, scene.id, id))
@@ -1177,6 +1199,10 @@ function clarificationIntentProblem(
         if (intent.dialogueKind === "answer" && !clue.gateOpen) {
           return `La opción «${label}» requiere una pista cuyo gate sigue cerrado.`;
         }
+      }
+      if (intent.dialogueKind === "lead" && !npc.leads.some(({ clueId, to }) => clueId === intent.clueId
+        && scene.reachableExits.some(({ id, to: exit, open }) => id === intent.routeId && exit === to && open))) {
+        return `La opción «${label}» refiere un rumbo que ${npc.name} no puede señalar desde esta escena.`;
       }
       if (intent.dialogueKind === "offer" || intent.dialogueKind === "deal" || intent.dialogueKind === "acknowledge") {
         if (!npc.offers.some(({ id }) => id === intent.offerId)) {

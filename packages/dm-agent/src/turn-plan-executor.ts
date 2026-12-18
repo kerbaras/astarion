@@ -28,7 +28,7 @@ import { buildSceneOutcome, defaultTargetlessObservation, isPartyDefeated, rende
 import type { Narration, PrivatePayoff, RepetitionAudit } from "./scene-outcome.js";
 import { hiddenFeature, mentionsTableTerm, tableKnowledge } from "./table-knowledge.js";
 import { recordTravel } from "./terminal-reward.js";
-import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
+import { authoredHandoff, declarationContains, departureLast, navigationAllowsTravel, npcLeads, openTravelRoute, PRIMARY_ACTION_KINDS, projectCharacterSheets, projectPartyCharacters, routeNeed, stationaryPosition, travelDestination } from "./turn-plan.js";
 import type {
   IntentRejection, IntentResult, RejectionCode, TableActions, TurnPlan, TurnPlanIntent,
 } from "./turn-plan.js";
@@ -1705,6 +1705,14 @@ function adjudicateIntent(
           }
           return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied", eventSeqs: [],
             spentAction: inCombat, guidanceDestinationId: route.to } };
+        }
+        if (mode === "lead") {
+          const lead = npcLeads(state, sessionId, npc.id).find(({ clueId }) => clueId === intent.clueId);
+          if (!lead || !intent.routeId || openTravelRoute(state, sessionId, intent)?.to !== lead.to) {
+            return { result: reject(intent, "invalid_source", "Ese personaje no conoce un rumbo abierto hacia esa pista.", state, sessionId) };
+          }
+          return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied", eventSeqs: [],
+            spentAction: inCombat, guidanceDestinationId: lead.to } };
         }
         if (mode === "banter" || mode === "callout") {
           return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied",
