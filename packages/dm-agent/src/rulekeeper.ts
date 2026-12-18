@@ -12,6 +12,8 @@ import type { DmModel, Tool } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
 import { currentScene, RULES_SOURCE, ruleEntries, sceneRuleEntries, searchRules } from "./rules-manual.js";
 import type { RuleEntry } from "./rules-manual.js";
+import { keywordSearch, rulesTextFor } from "./rules-index.js";
+import type { RulesSearch } from "./rules-index.js";
 import { executeTurnPlan } from "./turn-plan-executor.js";
 import type { PlanExecutionResult } from "./turn-plan-executor.js";
 import { projectCharacterSheets, turnPlanIntentSchema } from "./turn-plan.js";
@@ -104,6 +106,11 @@ const lookupArgs = z.strictObject({
   query: z.string().trim().min(1).max(200).describe("Regla, hechizo, objeto o criatura. Usá el nombre exacto o ID para ver sus datos completos."),
   kinds: z.array(z.enum(["rule", "spell", "item", "creature", "check"])).optional().describe("Filtrá por tipo de entrada."),
 });
+const searchArgs = z.strictObject({
+  query: z.string().trim().min(1).max(300).describe("La duda de reglas, en inglés como el texto: \"attack a prone target from 5 feet\", \"Grappled\"."),
+});
+const sectionLimit = 3;
+const sectionLength = 5_000;
 const rulingArgs = z.strictObject({
   actor: z.string().min(1).describe("ID del héroe que actúa."),
   action: z.string().trim().min(1).max(400).describe("La acción declarada, en palabras del jugador."),
@@ -125,6 +132,12 @@ ${RULEKEEPER_APPLY_ADDENDUM}`;
 
 export const RULEKEEPER_ADDENDUM = `${RULEKEEPER_CONSULT_ADDENDUM}
 - rules_preview valida intents borrador contra el motor sin escribir canon ni revelar resultados: legal, needs_roll, rejected con el motivo, rolls_at_commit si el motor tirará al confirmarla (por ejemplo, la iniciativa al abrir un combate), o after_roll si depende de una tirada todavía pendiente.`;
+
+/** The rules-text line of the Rulekeeper brief, for systems that ship an openly licensed rules text. */
+export function rulesTextAddendum(state: Projection) {
+  const text = rulesTextFor(state.run.ruleset);
+  return text ? `\n- rules_search busca en el texto de reglas del ${text.source} (en inglés), una sección por resultado, por significado y por palabra exacta (Prone, Grappled, Opportunity Attack). Ante un caso borde que rules_lookup no cubre, consultalo; respondé solo con lo que dice la sección y poné su id en citations. El texto aclara la regla; tiradas, daño y estados los decide el motor.` : "";
+}
 
 export type RulingRequest = Pick<BrainContextRequest, "sessionId" | "state">;
 
@@ -161,8 +174,24 @@ export async function requestRuling(
   return settled.ok ? { actor, ruling: settled.ruling, intent: settled.intent } : { error: settled.error };
 }
 
+function rulesSearchTool(text: ReturnType<typeof rulesTextFor>, search: RulesSearch,
+  traced: (name: string, args: unknown, run: () => Promise<object> | object) => Promise<object> | object,
+  invalid: (error: z.ZodError) => object): ContextTool[] {
+  if (!text) return [];
+  return [{
+    tool: { name: "rules_search", description: `Busca en el texto de reglas del ${text.source} por significado y por palabra exacta; devuelve secciones citables.`, parameters: jsonSchema(searchArgs) },
+    execute: (args) => traced("search", args, async () => {
+      const parsed = searchArgs.safeParse(args);
+      if (!parsed.success) return invalid(parsed.error);
+      const { sections, mode } = await search(text, parsed.data.query, sectionLimit);
+      return { mode, sections: sections.map(({ id, title, source, text }) =>
+        ({ id, title, source, text: text.length > sectionLength ? `${text.slice(0, sectionLength)}…` : text })) };
+    }),
+  }];
+}
+
 /** The Rulekeeper's Brain tools for one planning request. */
-export function rulekeeperTools(model: Pick<DmModel, "generate">, request: BrainContextRequest): ContextTool[] {
+export function rulekeeperTools(model: Pick<DmModel, "generate">, request: BrainContextRequest, search: RulesSearch = keywordSearch): ContextTool[] {
   const { state, sessionId } = request;
   let entries: readonly RuleEntry[] | undefined;
   const entriesForTurn = () => entries ??= ruleEntries(state, sessionId);
@@ -192,6 +221,7 @@ export function rulekeeperTools(model: Pick<DmModel, "generate">, request: Brain
         return { matches: searchRules(entriesForTurn(), parsed.data.query, { kinds: parsed.data.kinds, limit: 6 }) };
       }),
     },
+    ...rulesSearchTool(rulesTextFor(state.run.ruleset), search, traced, invalid),
     {
       tool: { name: "rules_ruling", description: "Pide al Rulekeeper qué tirada exige una acción y el intent que la expresa.", parameters: jsonSchema(rulingArgs) },
       execute: (args) => traced("ruling", args, async () => {
@@ -311,8 +341,8 @@ export function withRulekeeper(createBase: DmContextSystemFactory): DmContextSys
         const bundle = await base.buildBrainContext(request);
         return {
           ...bundle,
-          systemAddendum: [bundle.systemAddendum, RULEKEEPER_ADDENDUM].filter(Boolean).join("\n\n"),
-          tools: [...bundle.tools ?? [], ...rulekeeperTools(init.model, request)],
+          systemAddendum: [bundle.systemAddendum, RULEKEEPER_ADDENDUM + rulesTextAddendum(request.state)].filter(Boolean).join("\n\n"),
+          tools: [...bundle.tools ?? [], ...rulekeeperTools(init.model, request, init.rulesSearch)],
           maxToolRounds: Math.max(bundle.maxToolRounds ?? 0, 3),
         };
       },

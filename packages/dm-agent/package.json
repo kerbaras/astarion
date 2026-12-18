@@ -11,6 +11,9 @@
     "./pricing": "./dist/src/pricing.js",
     "./providers": "./dist/src/providers.js",
     "./request-budget": "./dist/src/request-budget.js",
+    "./rulekeeper": "./dist/src/rulekeeper.js",
+    "./rules-index": "./dist/src/rules-index.js",
+    "./rules-manual": "./dist/src/rules-manual.js",
     "./serve": "./dist/src/serve.js"
   },
   "dependencies": {
