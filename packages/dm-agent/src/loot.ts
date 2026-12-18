@@ -13,7 +13,7 @@ const bare = (text: string) => declarationWords(text).replace(/^(?:el|la|los|las
 
 /**
  * Whether the item a player named ("la llave", "la llave de hierro") is one of the body's authored loot entries: the
- * named words appear in the authored name and the first of them before any "de" complement, so "la espada" is not
+ * named words appear in the authored name and the first of them before any complement ("de", "hacia", "para", ...), so "la espada" is not
  * "Funda de espada".
  */
 export function lootNamed(loot: readonly LootEntry[], itemSpan: string): boolean {
@@ -22,7 +22,7 @@ export function lootNamed(loot: readonly LootEntry[], itemSpan: string): boolean
     if (entry.kind === "coins") return declarationContains(itemSpan, "moneda") || declarationContains(itemSpan, "monedas");
     if (declarationContains(itemSpan, entry.name)) return true;
     const name = bare(entry.name);
-    const head = name.split(/ del? /u)[0];
+    const head = name.split(/ (?:de|del|hacia|para|con|sin|en|a|al) /u)[0];
     return Boolean(named) && ` ${name} `.includes(` ${named} `) && ` ${head} `.includes(` ${named.split(" ")[0]} `);
   });
 }
