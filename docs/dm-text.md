@@ -11,7 +11,11 @@ pnpm dm replay --log partida.sqlite
 `play`, `serve` y `host` usan por defecto Sol (`gpt-6.2-sol`, razonamiento
 `medium`) como director y Terra (`gpt-6.1-terra`, razonamiento `medium`) como narrador
 sin herramientas. Ambos usan la API oficial de OpenAI con `OPENAI_API_KEY`;
-Sol usa Responses en el nivel estándar.
+Sol usa Responses. `host` pide el modo Fast de OpenAI (`service_tier: priority`)
+para el director, el narrador y la revisión de prosa: los mismos modelos y el
+mismo razonamiento responden entre dos y tres veces más rápido, al doble del
+precio por token. `--service-tier default` vuelve al nivel estándar; `play` y
+`serve` lo usan por defecto.
 Al elegir OpenRouter explícitamente (por ejemplo, `--provider openrouter --model openai/gpt-6.2-sol`),
 podés fijar una ruta sin fallback con `--openrouter-provider <ruta>` (por ejemplo,
 `openai/ultrafast`) o `ASTARION_OPENROUTER_PROVIDER`. La variable solo se lee si
