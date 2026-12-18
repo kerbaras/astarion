@@ -1515,18 +1515,21 @@ function declaredActionProblem(
   clarification: ClarificationDraft | undefined,
   selectedSpan: (intent: TurnPlanIntent) => string | undefined,
 ) {
+  const offrollMarker = /(?:^|(?<=[.!;…\n]))\s*offroll(?![\p{L}\p{M}\p{N}_])/iu;
   const textBySeat = new Map<string, string[]>();
-  for (const { seat, text } of inputs) {
+  const declarations = inputs.map((input) => {
+    const { seat, text } = input;
+    const marker = offrollMarker.exec(text)?.index;
+    const onroll = text.slice(0, marker);
+    const offrollStatements = marker === undefined ? "" : text.slice(marker)
+      .replace(/¿[^?]*\?/gu, " ").replace(/[^.!;…\n]*\?/gu, " ");
     const texts = textBySeat.get(seat) ?? [];
-    texts.push(text);
+    texts.push(onroll + offrollStatements);
     textBySeat.set(seat, texts);
-  }
+    return { ...input, actions: explicitDeclarations(onroll, scene) };
+  });
   const retracting = new Set([...textBySeat].filter(([, texts]) => hasRetractionCue(texts.join("\n"), scene))
     .map(([seat]) => seat));
-  const offrollMarker = /(?:^|(?<=[.!;…\n]))\s*offroll(?![\p{L}\p{M}\p{N}_])/iu;
-  const declarations = inputs.map((input) => ({
-    ...input, actions: explicitDeclarations(input.text.slice(0, offrollMarker.exec(input.text)?.index), scene),
-  }));
   const freshActors = new Set(declarations.filter(({ carriedOver, actions }) => !carriedOver && actions.length)
     .map(({ seat }) => seat));
   for (const intent of intents) {

@@ -733,6 +733,30 @@ test("an offroll cancellation can retract an earlier onroll skill declaration", 
   assert.deepEqual(planned.intents, []);
 });
 
+test("an offroll question about skipping a skill does not retract its declaration", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const events = store.read();
+  const inputs = [
+    { seat: "ana", text: "Uso Curar sobre Bea." },
+    { seat: "ana", text: "offroll: ¿Qué pasa si no uso Curar?" },
+  ];
+  let attempts = 0;
+  const planned = await planTurn({
+    async generate() {
+      const query = { id: "query", kind: "query", actor: "ana", span: inputs[1].text, question: "¿Qué pasa si no uso Curar?" };
+      const heal = { id: "heal", kind: "skill", actor: "ana", targetId: "bea", abilityId: "curar", span: inputs[0].text };
+      const intents = attempts++ === 0 ? [query] : [heal, query];
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents,
+        ...(intents.length === 1 && { dispositions: [
+          { input: 0, span: inputs[0].text, status: "rejected", reason: "Acción cancelada." },
+        ] }),
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs });
+  assert.equal(attempts, 2);
+  assert.deepEqual(planned.intents.map(({ id }) => id), ["heal", "query"]);
+});
+
 test("a valid target clarification covers the named skill, not another declaration from that seat", async (t) => {
   const { store, ctx } = setupStore(t);
   store.record({ type: "set_sheet", playerId: "ana", sheet: {
