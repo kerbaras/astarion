@@ -1092,7 +1092,7 @@ test("the Brain can advance with an empty selection only when it must advance", 
 test("closed catalog enforces the exact kinds and Brain planner exposes only submit_turn_plan", async (t) => {
   assert.deepEqual([...TURN_PLAN_KINDS], [
     "attack", "skill", "item", "stunt", "improvise", "move_local", "observe", "travel",
-    "check", "check_condition", "search_body", "talk", "callout", "handoff", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
+    "check", "check_condition", "search_body", "talk", "callout", "handoff", "buy", "claim_reward", "help", "flee", "interact", "query", "scene_question", "defend", "pass_turn", "rest", "support", "stay",
   ]);
   assert.equal(turnPlanIntentSchema.safeParse({
     id: "i1", kind: "invent_spell", actor: "ana", span: "lanzo algo",
@@ -3765,13 +3765,13 @@ test("a paid job reads as closed in the Brain's context when the party returns t
   topology.scenes[1].npcIds.push("harbormaster");
   const { store, ctx, state, play } = combatTable(t, 12, kit);
   const jobs = () => buildPlanContext(state(), store.read(), ctx.sessionId, []).jobs;
-  assert.deepEqual(jobs(), [{ id: "survey", sceneIds: ["yard"], payerId: "harbormaster", status: "open" }]);
+  assert.deepEqual(jobs(), [{ id: "survey", sceneIds: ["yard"], payerId: "harbormaster", proof: "el plano", status: "open" }]);
 
   play("ana", { kind: "travel", routeId: "enter_travel" });
   play("ana", { kind: "travel", routeId: "back" });
   assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
   assert.deepEqual(jobs(), [{
-    id: "survey", sceneIds: ["yard"], payerId: "harbormaster", status: "paid",
+    id: "survey", sceneIds: ["yard"], payerId: "harbormaster", proof: "el plano", status: "paid",
     paid: { presenter: "Ana", recipient: "centinela", amount: 25, proof: "el plano" },
   }]);
   play("ana", { kind: "travel", routeId: "enter_travel" });
@@ -3820,7 +3820,7 @@ test("claiming a job's pay tells the table why while it is unfinished, then pays
   const early = play("ana", { kind: "claim_reward", npcId: "harbormaster", jobId: "survey" }, "Le muestro un plano falso y le pido la paga");
   assert.equal(early.results[0].status, "rejected");
   assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 0);
-  assert.match(outcomeText(store, ctx, early), /Ana: no cobra todavía, porque mercader paga cuando el encargo quede cumplido y le presenten el plano, y todavía no lo está\./);
+  assert.match(outcomeText(store, ctx, early), /Ana: todavía no hay paga, porque mercader paga cuando el encargo quede cumplido y le presenten el plano, y todavía no lo está\./);
 
   const deal = play("ana", { kind: "talk", npcId: "guard", dialogueKind: "deal", offerId: "proof" }, "Le demostramos que el dique está firme");
   assert.equal(deal.results[0].status, "applied", JSON.stringify(deal.results[0].rejection));
@@ -3831,7 +3831,7 @@ test("claiming a job's pay tells the table why while it is unfinished, then pays
   assert.match(outcomeText(store, ctx, paid), /Bea presenta el plano; .* paga 25 po: 12 po para cada integrante y 1 po más para Bea\./);
 
   const again = play("ana", { kind: "claim_reward", npcId: "harbormaster", jobId: "survey" }, "¿Y nuestra paga?");
-  assert.match(outcomeText(store, ctx, again), /no cobra de nuevo, porque mercader ya pagó ese encargo/);
+  assert.match(outcomeText(store, ctx, again), /Ana: no hay otra paga, porque mercader ya pagó ese encargo/);
   assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
 });
 

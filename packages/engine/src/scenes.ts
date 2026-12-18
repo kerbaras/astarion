@@ -584,7 +584,8 @@ export function applySceneEvent(state: Projection, event: SceneEvent) {
       const seller = npcInScene(world, sessionId, sceneId, npcId);
       const ware = seller?.disposition === DEFEATED_DISPOSITION ? undefined : seller?.wares?.find(({ id }) => id === wareId);
       const coins = player?.inventory.get("coins") ?? 0;
-      if (!player || !ware || ware.price !== price || session.combat || session.leftBehind?.has(playerId)) {
+      if (!player || !ware || ware.price !== price || session.combat
+        || session.escapePositions?.has(playerId) || session.leftBehind?.has(playerId)) {
         throw new Error(`Invalid purchase of ${wareId} from ${npcId}`);
       }
       if (coins < price * quantity) throw new Error(`Not enough coins to buy ${wareId}`);

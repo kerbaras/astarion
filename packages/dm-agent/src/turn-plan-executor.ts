@@ -1756,9 +1756,9 @@ function adjudicateIntent(
         if (claim && "refusal" in claim) {
           const obstacle = {
             unknown: "no tiene un encargo con paga que reclamar por eso",
-            paid: `no cobra de nuevo, porque ${payerName} ya pagó ese encargo`,
-            absent: `no puede cobrar acá, porque ${payerName} no está presente para pagar`,
-            unfinished: `no cobra todavía, porque ${payerName} paga cuando el encargo quede cumplido${job ? ` y le presenten ${job.proof}` : ""}, y todavía no lo está`,
+            paid: `no hay otra paga, porque ${payerName} ya pagó ese encargo`,
+            absent: `no hay quien pague acá, porque ${payerName} no está presente`,
+            unfinished: `todavía no hay paga, porque ${payerName} paga cuando el encargo quede cumplido${job ? ` y le presenten ${job.proof}` : ""}, y todavía no lo está`,
           }[claim.refusal];
           return { result: reject(intent, claim.refusal === "unknown" ? "invalid_source" : "rule_rejected",
             `Encargo ${intent.jobId}: ${claim.refusal}.`, state, sessionId, obstacle) };
