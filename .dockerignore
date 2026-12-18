@@ -11,6 +11,8 @@
 !campaigns/
 !campaigns/**
 !docs/v2/rules.md
+!docs/v2/srd/
+!docs/v2/srd/**
 campaigns/private/
 **/*.private.json
 **/node_modules

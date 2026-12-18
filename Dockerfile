@@ -6,6 +6,7 @@ COPY sim ./sim
 RUN corepack pnpm install --frozen-lockfile && corepack pnpm build
 COPY campaigns ./campaigns
 COPY docs/v2/rules.md ./docs/v2/rules.md
+COPY docs/v2/srd ./docs/v2/srd
 
 FROM node:22.24.0-bookworm-slim
 WORKDIR /app
