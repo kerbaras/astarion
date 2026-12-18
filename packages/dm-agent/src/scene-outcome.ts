@@ -115,6 +115,7 @@ const OFFERED_MOTIFS = 3;
 const OFFERED_CALLBACKS = 3;
 const dialogueMark = /[«»“”"]|(?:^|\s)—/u;
 const dialogueQuotes = /[«»“”"]/gu;
+const speechAttribution = /^(?:(?:\p{L}+,?\s+)?(?:le|les|te)\s+)?(?:grit|dig|dic|dij|pregunt|susurr|respond|contest|exclam|murmur)\p{L}*(?:\s+(?:a|al)\s+[^:«“"]{1,40}?)?\s*:\s*(?=\S)/iu;
 const LEADING_ARTICLE = /^(?:el|la|los|las|un|una|unos|unas)\s+/iu;
 const FORBIDDEN_OBSERVATION_TEXT = [
   /\bdesde donde est[aá]s\b/iu,
@@ -1539,7 +1540,7 @@ export function buildSceneOutcome(params: {
       && (intent.kind === "callout" || intent.dialogueKind === "callout"))
       || legacyAllyCallout
       || recoveredCallout(result))) {
-      const span = publicQuestionText(intent.span);
+      const span = publicQuestionText(intent.span.replace(speechAttribution, ""));
       const speaker = nameOf(result.actor);
       const mode = intent.kind === "callout" ? intent.calloutMode : "shout";
       const playerCallout = { speaker, ...(calloutTarget && { target: nameOf(calloutTarget) }), ...(mode && { mode }) };
