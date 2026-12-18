@@ -77,7 +77,7 @@ test("action rolls count assists, pushes and harm, scale effect and tick clocks"
 test("stress overflow marks trauma, harm rolls upward and retirement or death ends play", (t) => {
   const { rule, sheet } = game(t);
   rule("stress", { actorId: "vex", amount: 8 });
-  assert.deepEqual(rule("stress", { actorId: "vex", amount: 2 }), { kind: "stress", trauma: true, scoundrels: [sheet("vex")] });
+  assert.deepEqual(rule("stress", { actorId: "vex", amount: 1 }), { kind: "stress", trauma: true, scoundrels: [sheet("vex")] });
   assert.deepEqual([sheet("vex").stress, sheet("vex").trauma], [0, 1]);
   for (let trauma = 2; trauma <= 4; trauma++) rule("stress", { actorId: "vex", amount: 10 });
   assert.equal(sheet("vex").retired, true);

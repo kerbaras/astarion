@@ -65,10 +65,10 @@ function tick(state: BladesState, id: string | undefined, ticks: number): Clock[
   return [{ ...current, filled: Math.max(0, Math.min(current.segments, current.filled + ticks)) }];
 }
 
-/** Marks stress; overflowing the track marks trauma and clears stress, and the fourth trauma retires the scoundrel. */
+/** Marks stress; marking the last box marks trauma and clears stress, and the fourth trauma retires the scoundrel. */
 function stress(target: Scoundrel, amount: number): { scoundrel: Scoundrel; trauma: boolean } {
   const next = target.stress + amount;
-  if (next <= target.stressMax) return { scoundrel: { ...target, stress: Math.max(0, next) }, trauma: false };
+  if (next < target.stressMax) return { scoundrel: { ...target, stress: Math.max(0, next) }, trauma: false };
   const trauma = target.trauma + 1;
   return { scoundrel: { ...target, stress: 0, trauma, retired: trauma >= MAX_TRAUMA }, trauma: true };
 }
