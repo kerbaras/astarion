@@ -285,7 +285,9 @@ export function acceptTableMove(state: Projection, event: Event<"entity_moved">)
   }
 }
 
-function agentEffectTarget(state: Projection, sessionId: string, { kind, id }: Extract<ActiveEffect, { source: "agent" }>["effect"]["target"]): EffectTargetRef {
+function agentEffectTarget(state: Projection, sessionId: string, target: Extract<ActiveEffect, { source: "agent" }>["effect"]["target"]): EffectTargetRef {
+  if (target.kind === "party") return { kind: "party", sessionId };
+  const { kind, id } = target;
   switch (kind) {
     case "hero":
       if (state.party.has(id)) return { kind, heroId: id };
@@ -295,9 +297,6 @@ function agentEffectTarget(state: Projection, sessionId: string, { kind, id }: E
       break;
     case "entity":
       if (state.sceneWorld?.atlas.entities.has(id)) return { kind, entityId: id };
-      break;
-    case "party":
-      if (id === sessionId && state.sessions.has(id)) return { kind, sessionId: id };
       break;
     case "location":
       if (state.sceneWorld?.atlas.locations.has(id)) return { kind, locationId: id };

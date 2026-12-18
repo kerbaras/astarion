@@ -120,6 +120,8 @@ test("apply previews engine legality and commits timed effects without disclosin
   assert.deepEqual(activeEffects(state), []);
   assert.match(JSON.stringify(await apply.execute({})), /error.*durationMinutes/su);
   assert.deepEqual(await apply.execute(unknown), { error: "Unknown effect target: npc missing" });
+  const party = { ...ward, target: { kind: "party" } };
+  assert.deepEqual(await apply.execute(party), { proposal: party });
   for (const effect of [ward, secret, crossReference]) {
     const result = await apply.execute(effect);
     assert.deepEqual(result, { proposal: effect });

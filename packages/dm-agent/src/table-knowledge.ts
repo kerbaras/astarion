@@ -157,7 +157,7 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const privateEffectTerms = [...world?.tables.effects.values() ?? []].flatMap((effect) => {
     if (!("source" in effect) || agentEffectTargetIsPublic(state, sessionId, effect)) return [];
     const { name, text, endsWhen, target } = effect.effect;
-    return [name, text, target.id, ...endsWhen ? [endsWhen] : []];
+    return [name, text, ...target.kind === "party" ? [] : [target.id], ...endsWhen ? [endsWhen] : []];
   });
   const here = partyPlace(state, sessionId).locationId;
   const unseenEffectTargetTerms = [

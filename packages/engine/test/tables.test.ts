@@ -155,7 +155,7 @@ test("agent effects target canonical entities, expire on the clock, and replay w
     [{ kind: "hero", id: "ana" }, { kind: "hero", heroId: "ana" }],
     [{ kind: "npc", id: "warden" }, { kind: "npc", npcId: "warden" }],
     [{ kind: "entity", id: "dragon" }, { kind: "entity", entityId: "dragon" }],
-    [{ kind: "party", id: "first" }, { kind: "party", sessionId: "first" }],
+    [{ kind: "party" }, { kind: "party", sessionId: "first" }],
     [{ kind: "location", id: "ranch" }, { kind: "location", locationId: "ranch" }],
   ];
   for (const [target] of targets) {
@@ -182,9 +182,10 @@ test("agent effects reject unknown targets and invalid durations without writing
   const { log, record } = session(t, []);
   const before = log.read();
   const ward = { type: "apply_effect", name: "Ward", text: "A protective sheen.", durationMinutes: 3 };
-  for (const kind of ["hero", "npc", "entity", "party", "location"]) {
+  for (const kind of ["hero", "npc", "entity", "location"]) {
     assert.throws(() => record({ ...ward, target: { kind, id: "missing" } }), new RegExp(`Unknown effect target: ${kind} missing`));
   }
+  assert.throws(() => record({ ...ward, target: { kind: "party", id: "missing" } }), /unrecognized_keys/u);
   for (const durationMinutes of [undefined, 0, -1, 0.5, Infinity]) {
     assert.throws(() => record({ ...ward, target: { kind: "hero", id: "ana" }, durationMinutes }), /durationMinutes/);
   }

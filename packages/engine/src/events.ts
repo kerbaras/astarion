@@ -195,9 +195,10 @@ const rollKitTable = z.strictObject({
 const revealTableResult = z.strictObject({ rollSeq });
 const applyInventedEffect = z.strictObject({ rollSeq, effect: tableEffectSchema });
 export const agentEffectSchema = tableEffectSchema.extend({
-  target: z.strictObject({
-    kind: z.enum(["hero", "npc", "entity", "party", "location"]), id: idSchema,
-  }),
+  target: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("party") }),
+    z.strictObject({ kind: z.enum(["hero", "npc", "entity", "location"]), id: idSchema }),
+  ]),
   durationMinutes: z.int().positive(),
 });
 const endEffect = z.strictObject({ effectId: idSchema, reason });
