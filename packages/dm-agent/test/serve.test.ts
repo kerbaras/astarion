@@ -10,6 +10,7 @@ import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { characterSheetSchema, d20Ruleset } from "@astarion/engine/rulesets/d20";
+import type { JsonValue } from "@astarion/engine";
 import type { CheckOutcome } from "@astarion/engine/rulesets/d20";
 import { SqliteCanonLog } from "@astarion/engine/sqlite";
 import { openHostBudget, spendCapNotice } from "../src/host-budget.js";
@@ -21,6 +22,12 @@ import { maxAudioBytes } from "../src/speech.js";
 import { loadExternalKit } from "../src/kit.js";
 import { fileURLToPath } from "node:url";
 import { EvalStop } from "../src/request-budget.js";
+import { tableKnowledge } from "../src/context-system.js";
+import { describeTool } from "../src/describe.js";
+import { executeTurnPlan } from "../src/turn-plan-executor.js";
+import { rulekeeperTools } from "../src/rulekeeper.js";
+import type { PlanContext } from "../src/turn-plan.js";
+import { systemTable } from "../src/system-table.js";
 
 const hostToken = "test-host-token";
 const runCurl = promisify(execFile);
@@ -111,7 +118,7 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
       const { inputs } = JSON.parse(message.text) as { inputs: { seat: string; text: string; id?: string }[] };
       const intents = inputs.map(({ seat: actor, text: span }, index) => ({
         id: `intent_${index}`, actor, span,
-        ...(span === "Miro entre los juncos." ? { kind: "check", systemAction: { action: "check", args: { skill: "perception", dc: 12 } } }
+        ...(span === "Miro entre los juncos." ? { kind: "check", featureId: "reeds", systemAction: { action: "check", args: { skill: "perception", dc: 12 } } }
           : span === "Ataco a la rata." ? { kind: "attack", targetId: "giant_rat", systemAction: { action: "attack", args: { attackId: "quarterstaff", distance: 5 } } }
           : span === "Lanzo Proyectil mágico." ? { kind: "skill", targetId: "giant_rat", systemAction: { action: "cast_spell", args: { spellId: "magic-missile", distance: 15 } } }
           : { kind: "pass_turn" }),
@@ -140,7 +147,7 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   assert.equal(checked.phase, "waiting", JSON.stringify(audit.filter(({ event }) => event === "turn_error")));
   assert.ok(checked.rollResults.some(({ text }: { text: string }) => text.includes("Ada · check")));
   assert.ok(checked.narration.some(({ text }: { text: string }) => text.includes("Ada distingue con claridad lo que tiene delante.")));
-  await send(ada.token, checked.turn, "Ataco a la rata.");
+  await send(ada.token, checked.turn, "Lanzo Proyectil mágico.");
   let fighting = await poll(state, (view) => view.turn > checked.turn && view.phase === "waiting");
   assert.equal(fighting.combat.monsters[0]?.id, "giant_rat");
   if (fighting.combat.currentActor === "hero_2") {
@@ -156,6 +163,7 @@ test("hosted 5e runs a check, starts initiative, and resolves a catalog spell us
   const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
   try {
     assert.equal(log.project().run.ruleset.id, "dnd5e");
+    assert.ok(log.read().some((event) => event.type === "clue_revealed" && event.payload.clueId === "rope"));
     assert.ok(log.read().some((event) => event.type === "combat_ended" && event.payload.reason === "party_won"));
   } finally { log.close(); }
 });
@@ -170,8 +178,10 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
       assert.equal(system.label, "Astarion 1d10");
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         decision: "advance", consumedInputIds: inputs.map(({ id }: { id: string }) => id),
-        intents: [{ id: "check", kind: "check", actor: "hero_1", span: inputs[0].text,
-          systemAction: { action: "check", args: { attribute: "mind", difficulty: 12 } } }],
+        intents: [{ id: "act", actor: "hero_1", span: inputs[0].text,
+          ...(inputs[0].text === "Ataco a la rata."
+            ? { kind: "attack", targetId: "giant_rat", systemAction: { action: "attack", args: { attackId: "strike" } } }
+            : { kind: "check", systemAction: { action: "check", args: { attribute: "mind", difficulty: 12 } } }) }],
       } }] };
     },
   };
@@ -185,11 +195,55 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   const first = await state();
   assert.equal(first.panels.character.systemLabel, "Astarion 1d10");
   assert.deepEqual(first.panels.character.attributes.find(({ label }: { label: string }) => label === "mind"), { label: "mind", value: 6 });
+  const query = await request(game + "/messages", 200, { kind: "query", turn: first.turn, text: "¿Cuáles son mis atributos?" }, ada.token);
+  assert.match(query.answer, /mind: 6/);
+  assert.doesNotMatch(query.answer, /PV|DEF/);
   await request(game + "/messages", 202, { kind: "action", turn: first.turn, text: "Examino los juncos.", inputId: "check" }, ada.token);
   const checked = await poll(state, (view) => view.turn > first.turn && view.phase === "waiting");
   assert.ok(checked.rollResults.some(({ text, dice }: { text: string; dice: { sides: number }[] }) =>
     text.includes("Ada · check") && dice[0].sides === 10));
+  await request(game + "/messages", 202, { kind: "action", turn: checked.turn, text: "Ataco a la rata.", inputId: "attack" }, ada.token);
+  const fighting = await poll(state, (view) => view.turn > checked.turn && view.phase === "waiting");
+  assert.equal(fighting.combat.monsters[0]?.id, "giant_rat");
 });
+
+for (const ruleset of [{ id: "dnd5e", version: "1.0.0" }, { id: "astarion-d10", version: "1.0.0" }]) {
+  test(`${ruleset.id} seats travel and hear NPC replies together and appear in describe and Rulekeeper tools`, async (t) => {
+    const kit = loadExternalKit(fileURLToPath(new URL("../../../../campaigns/lantern-watch/kit.json", import.meta.url)), "test kit");
+    const store = new SqliteCanonLog(":memory:");
+    t.after(() => store.close());
+    const sessionId = "table";
+    const ctx = { sessionId, actor: "dm" };
+    store.initialize({ ...kit, ruleset }, 42, ctx, { topologyId: "mill" });
+    store.record({ type: "enter_scene", sceneId: "yard", cause: { sourceId: "setup" } }, ctx);
+    for (const [id, name] of [["hero_1", "Ada"], ["hero_2", "Bea"]]) {
+      store.record({ type: "resolve_rule", action: "create_character", args: systemTable(ruleset)!.starter(id, name, "mago") }, ctx);
+      store.record({ type: "set_sheet", playerId: id, sheet: { id, name, job: "mago" } }, ctx);
+    }
+    const state = store.project();
+    const knowledge = tableKnowledge(state, sessionId);
+    assert.deepEqual(await describeTool({ state, sessionId, knowledge, isPublicText: () => true }).execute({ target: "Bea" }),
+      { found: true, kind: "hero", name: "Bea", job: ruleset.id === "dnd5e" ? "Mago" : "Aventurero", health: "ileso", conditions: [] });
+    const apply = rulekeeperTools({ async generate() { throw new Error("Unexpected model call"); } },
+      { state, sessionId, knowledge, events: store.read(), turn: 1, inputs: [], planContext: {} as PlanContext })
+      .find(({ tool }) => tool.name === "apply")!;
+    const effect = { name: "Bruma", text: "La bruma cubre a Ada.", target: { kind: "hero", id: "hero_1" }, durationMinutes: 1 };
+    assert.deepEqual(await apply.execute(effect), { proposal: effect });
+    const run = (intent: Parameters<typeof executeTurnPlan>[0]["intents"][number], turn: number) =>
+      executeTurnPlan({ runId: sessionId, turn, sequence: store.project().seq, inputs: [], intents: [intent] }, store, ctx);
+    run({ id: "talk", kind: "talk", actor: "hero_1", span: "Me despido de la molinera.", npcId: "caretaker", dialogueKind: "farewell" }, 1);
+    const reply = store.read().find(({ type }) => type === "npc_utterance");
+    assert.deepEqual(reply?.type === "npc_utterance" && reply.payload.recipients, ["hero_1", "hero_2"]);
+    const args: Record<string, JsonValue> = ruleset.id === "dnd5e"
+      ? { skill: "perception", dc: 1 } : { attribute: "mind", difficulty: 1 };
+    run({ id: "check", kind: "check", actor: "hero_1", span: "Reviso los juncos.", featureId: "reeds",
+      systemAction: { action: "check", args } }, 2);
+    assert.ok(store.read().some((event) => event.type === "clue_revealed" && event.payload.clueId === "rope"));
+    run({ id: "travel", kind: "travel", actor: "hero_1", span: "Vamos por el camino de sirga.", routeId: "towpath" }, 3);
+    const travel = store.read().find(({ type }) => type === "scene_traveled");
+    assert.deepEqual(travel?.type === "scene_traveled" && travel.payload.actorIds, ["hero_1", "hero_2"]);
+  });
+}
 
 test("hosted audio requires a valid seat and only synthesizes published segments", async (t) => {
   const model: DmModel = { async generate() { throw new Error("The opening needs no model call."); } };

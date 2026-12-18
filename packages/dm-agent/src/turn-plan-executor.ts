@@ -669,6 +669,9 @@ export function executeTurnPlan(
         };
       }
       syncCombatSheets(resumedEvent, waiting.intentId, `resume-${rollId}`);
+      const intent = plan.intents.find(({ id }) => id === waiting.intentId);
+      if (intent) waiting.eventSeqs.push(...systemCheckDiscoveries(intent, resumedEvent, stateAfterAnswer,
+        context.sessionId, recordIdempotent).map(({ seq }) => seq));
       const regrouped = followRetreat(resumedEvent, waiting.intentId, stateAfterAnswer, recordIdempotent,
         () => replay(store.read(), ruleset), context.sessionId);
       waiting.eventSeqs.push(...regrouped.map(({ seq }) => seq));
@@ -1280,7 +1283,8 @@ function adjudicateIntent(
           status: "awaiting_roll", rollId: event.payload.rollId },
         pendingRollEvent: event,
       };
-      return { result: applied([event], summarizeRuleOutcome(event, state)) };
+      return { result: applied([event, ...systemCheckDiscoveries(intent, event, state, sessionId, recordIdempotent)],
+        summarizeRuleOutcome(event, state)) };
     }
     if (intent.kind === "support") {
       const actor = sheets.get(intent.actor);
@@ -2325,6 +2329,27 @@ function traveledIntent(intent: TurnPlanIntent, events: CanonEvent[]): IntentRes
     intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied",
     eventSeqs: events.map(({ seq }) => seq), summary: summarizeRuleOutcome(events[0]), spentAction: false,
   };
+}
+
+function systemCheckDiscoveries(intent: TurnPlanIntent, event: CanonEvent, state: Projection, sessionId: string,
+  record: IntentRecorder): CanonEvent[] {
+  if (!intent.systemAction || event.type !== "rule_resolved" || event.payload.action !== "check") return [];
+  const { outcome } = event.payload;
+  if (!outcome || typeof outcome !== "object" || !("success" in outcome) || outcome.success !== true) return [];
+  const { sceneWorld: world } = state;
+  const scene = projectScene(state, sessionId);
+  const featureId = intent.featureId ?? intent.targetId;
+  if (!world || !scene || !featureId || !scene.features.has(featureId)) return [];
+  return [...world.clues.entries()].flatMap(([clueId, clue]) => {
+    if (!clue.definition.discoveries.some((route) => route.method === "inspect" && route.featureId === featureId
+      && route.topologyId === world.topology.id && route.sceneId === scene.id)) return [];
+    const subKey = `system-check-clue-${clueId}`;
+    const previous = record.previous(intent.id, subKey);
+    if (previous) return [previous];
+    if (clue.discoveries.some((discovery) => discovery.sessionId === sessionId && discovery.recipients.includes(intent.actor))) return [];
+    return [record({ type: "reveal_clue", sceneId: scene.id, clueId, method: "inspect", sourceId: featureId,
+      recipients: [intent.actor], cause: { sourceId: intent.actor } }, intent.id, subKey)];
+  });
 }
 
 /**

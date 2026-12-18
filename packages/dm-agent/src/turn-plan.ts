@@ -122,7 +122,7 @@ export const turnPlanIntentSchema = z.strictObject({
   targetId: idSchema.optional(),
   abilityId: idSchema.optional(),
   itemId: idSchema.optional(),
-  featureId: idSchema.optional(),
+  featureId: idSchema.optional().describe("Elemento de la escena que inspecciona una acción observe o una prueba systemAction."),
   observationResult: z.string().trim().min(1).max(240).optional()
     .describe("Para observe sin featureId: qué ve o descarta el personaje en escena sin comillas ni diálogo, sin inventar secretos ni rasgos ocultos y sin describir ni alterar el estado de elementos de scene.features."),
   reachFeatureId: idSchema.optional().describe("Feature cuyo alcance otorga una prueba de ayuda física exitosa a targetId; solo para improvise."),
