@@ -5796,6 +5796,53 @@ test("hosted travel consent survives a follow-up that obtains the promised hando
   await table.until(({ sceneId }) => sceneId === "inside");
 });
 
+test("a departure that waits for its handoff passes the trip's time when the party finally crosses", async (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const departure = "Con la carta en mano, vamos a la Sala de cadenas.";
+  const rephrased = "Apenas tengamos la carta, cruzamos.";
+  const detour = "Probemos el pasaje tapiado.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => text === departure || text === rephrased ? {
+      id: "travel", kind: "travel", actor: seat, span: text, routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }],
+    } : text === detour ? {
+      id: "detour", kind: "travel", actor: seat, span: text, routeId: "walled_passage",
+    } : {
+      id: "ask", kind: "talk", actor: seat, span: text, npcId: "herbalist", dialogueKind: "known", answerId: "constancia",
+    }),
+    ...(inputs.some(({ text, carriedOver }) => text === departure && !carriedOver)
+      && { tableActions: { passTime: { minutes: 12, reason: "Cruzar el canal" } } }),
+    ...(inputs.some(({ text }) => text === detour) && { tableActions: { passTime: { minutes: 30, reason: "El pasaje" } } }),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, departure, "departure");
+  table.submit(bea, "¿Puede bajar con la carta?", "first");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, rephrased, "rephrased");
+  table.ready(bea, "ready-rephrased");
+  await table.until(({ turn }) => turn === 3);
+  table.submit(bea, detour, "detour");
+  table.ready(ana, "ready-detour");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "yard");
+  table.submit(bea, "¿Podés bajar ahora y darnos la carta?", "followup");
+  table.ready(ana, "ready");
+  await table.until(({ sceneId }) => sceneId === "inside");
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    const events = canon.read();
+    assert.deepEqual(events.flatMap((event) => event.type === "time_passed" ? [event.payload.minutes] : []), [12]);
+    assert.equal(replay(events, d20Ruleset).sceneWorld!.tables.minute, 12);
+  } finally {
+    canon.close();
+  }
+});
+
 async function hostedPropDeparture(t: TestContext, extra: string) {
   const campaign = kit();
   campaign.kit.clues[0].prop = { name: "la carta sellada", holderNpcId: "herbalist",
