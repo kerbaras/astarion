@@ -20,8 +20,8 @@ export type { RuleEntry, RuleEntryKind } from "./rules-manual.js";
 
 
 const rulingSchema = z.strictObject({
-  roll: z.enum(["none", "authored_check", "recall", "check", "attack"])
-    .describe("none: sin tirada; authored_check: una prueba de sceneChecks; recall: un recuerdo de recalls; check: Prueba improvisada; attack: ataque contra DEF."),
+  roll: z.enum(["none", "impossible", "authored_check", "recall", "check", "attack"])
+    .describe("none: sin tirada; impossible: la acción no puede lograrse; authored_check: una prueba de sceneChecks; recall: un recuerdo de recalls; check: Prueba improvisada; attack: ataque contra DEF."),
   checkId: z.string().optional().describe("Para authored_check: id de sceneChecks."),
   recallId: z.string().optional().describe("Para recall: id de recalls."),
   stat: statIdSchema.optional().describe("Para check: el atributo que se prueba."),
@@ -46,7 +46,7 @@ const RULING_TOOL: Tool = {
 
 export const RULEKEEPER_SYSTEM = `Sos el Rulekeeper de una mesa de rol con un d20 propio. Decidís qué tirada exige una acción declarada usando solo el manual y la escena que recibís; no narrás ni inventás reglas.
 - Si una prueba de sceneChecks cubre la acción, usá roll:"authored_check" con su checkId. Si el héroe intenta recordar algo de recalls, usá roll:"recall" con su recallId.
-- Pedí tirada solo si hay riesgo real y el resultado es incierto. Si es trivial, imposible o pura conversación, usá roll:"none" y explicá por qué.
+- Pedí tirada solo si hay riesgo real y el resultado es incierto. Si es trivial o pura conversación, usá roll:"none"; si es imposible, roll:"impossible". En ambos casos explicá por qué.
 - Para una Prueba improvisada (roll:"check") elegí stat, skill si una habilidad entrenable aplica, y difficulty según la tabla del manual.
 - En combate, golpear a un enemigo es roll:"attack".
 - Marcá edge (ventaja o desventaja) solo cuando una regla citada lo otorga: Ayuda, condiciones, armadura pesada en Sigilo.
@@ -94,6 +94,7 @@ export function settleRuling(
     case "attack":
       return { ok: true, ruling: base, intent: { kind: "attack" } };
     case "none":
+    case "impossible":
       return { ok: true, ruling: base, intent: null };
   }
 }

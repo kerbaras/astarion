@@ -15,11 +15,12 @@ const actArgs = z.strictObject({
   action: z.string().trim().min(1).max(300).describe("Lo que intenta, con las palabras literales del jugador: será el span del intent."),
   name: z.string().trim().min(1).max(60).describe("Nombre breve de la maniobra; por ejemplo, trepar el muro."),
   targetId: z.string().min(1).optional().describe("ID canónico del objetivo, si es otra persona, criatura o elemento de la escena."),
+  hostile: z.boolean().optional().describe("true si la maniobra va contra un objetivo que se resiste, como derribar o desarmar a alguien: abre combate si no lo hay."),
   effect: effectSchema.optional().describe("Solo si la maniobra daña, cura, impone una condición o gasta consumibles; el motor fija los números."),
 });
 export type ActArgs = z.infer<typeof actArgs>;
 
-export const ACT_ADDENDUM = `- act: cuando un jugador intenta algo libre que ninguna acción canónica cubre, pasale su héroe, sus palabras literales, un nombre breve y el objetivo. El Rulekeeper decide la Prueba o el ataque, el motor la valida sin tirar dados y te devuelve el intent listo: copialo tal cual en submit_turn_plan. Si vuelve rejected, usá el motivo y las alternativas; no fijes vos stat ni dificultad.`;
+export const ACT_ADDENDUM = `- act: cuando un jugador intenta algo libre que ninguna acción canónica cubre, pasale su héroe, sus palabras literales, un nombre breve y el objetivo. Marcá hostile si va contra alguien que se resiste. El Rulekeeper decide la Prueba o el ataque, el motor la valida sin tirar dados y te devuelve el intent listo: copialo tal cual en submit_turn_plan. Si vuelve rejected, usá el motivo y las alternativas; no fijes vos stat ni dificultad.`;
 
 const jsonSchema = (schema: z.ZodType) => {
   const { $schema: _dialect, ...parameters } = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
@@ -33,9 +34,9 @@ function maneuverId(name: string) {
 }
 
 /** Who an improvised maneuver aims at: an enemy in the fight, an ally in the party, the actor, or anything else in the scene. */
-function maneuverTarget({ actor, targetId, effect }: ActArgs, request: Pick<BrainContextRequest, "sessionId" | "state">, roll: "check" | "none") {
+function maneuverTarget({ actor, targetId, effect, hostile }: ActArgs, request: Pick<BrainContextRequest, "sessionId" | "state">, roll: "check" | "none") {
   if (!targetId || targetId === actor) return roll === "none" && !effect ? "any" : "self";
-  if (request.state.sceneWorld?.actions.get(request.sessionId)?.monsters.has(targetId)) return "enemy";
+  if (hostile || request.state.sceneWorld?.actions.get(request.sessionId)?.monsters.has(targetId)) return "enemy";
   return request.state.party.has(targetId) ? "ally" : "any";
 }
 
@@ -50,7 +51,9 @@ function intentFor(args: ActArgs, id: string, ruled: Record<string, unknown> | n
       ? { ...base, kind: "improvise", ...target, improvisation: { ...maneuver, target: "enemy", roll: "attack" } }
       : { ...base, kind: "attack", ...target };
   }
-  if (ruled?.kind === "check" || ruled?.recallId) return { ...base, ...ruled };
+  if (ruled?.kind === "check" || ruled?.recallId) {
+    return args.effect ? { error: "Una prueba o un recuerdo de la escena no lleva effect: declaralo en un intent propio." } : { ...base, ...ruled };
+  }
   const check = (ruled?.improvisation ?? { roll: "none" }) as { roll: "check" | "none" };
   return { ...base, kind: "improvise", ...target,
     improvisation: { ...maneuver, target: maneuverTarget(args, request, check.roll), ...check } };
@@ -78,6 +81,7 @@ export function actTool(model: Pick<DmModel, "generate">, request: BrainContextR
         const args = parsed.data;
         const ruled = await requestRuling(model, request, entries, args.actor, args.action);
         if ("error" in ruled) return ruled;
+        if (ruled.ruling.roll === "impossible") return { ruling: ruled.ruling, error: "El Rulekeeper lo juzga imposible." };
         const draft = intentFor(args, `act_${++acts}`, ruled.intent, request);
         if ("error" in draft) return { ruling: ruled.ruling, error: draft.error };
         const intent = turnPlanIntentSchema.safeParse(draft);

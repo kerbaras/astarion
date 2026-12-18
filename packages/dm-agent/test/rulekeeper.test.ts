@@ -324,4 +324,25 @@ test("act keeps authored checks and rollless moves canonical, and returns the en
     .execute({ actor: "ana", action: "Golpeo.", name: "Golpear" }),
   { ruling: { roll: "attack", reason: "Un golpe.", citations: [] }, error: "Un ataque necesita targetId." });
   assert.deepEqual(await act({}, store).execute({ actor: "zoe", action: "Salto.", name: "Saltar" }), { error: "Héroe desconocido: zoe" });
+  assert.deepEqual(await act({ roll: "impossible", reason: "Nadie salta hasta la luna.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Salto hasta la luna.", name: "Saltar a la luna" }),
+  { ruling: { roll: "impossible", reason: "Nadie salta hasta la luna.", citations: [] }, error: "El Rulekeeper lo juzga imposible." });
+  assert.deepEqual(await act({ roll: "authored_check", checkId: "inspeccionar_compuerta", reason: "Prueba autorizada.", citations: [] }, store)
+    .execute({ actor: "ana", action: "Reviso la compuerta con la poción en la mano.", name: "Revisar la compuerta",
+      effect: { consumedItemIds: ["pocion_vida"] } }) as Record<string, unknown>,
+  { ruling: { roll: "authored_check", reason: "Prueba autorizada.", citations: [], checkId: "inspeccionar_compuerta",
+    stat: "INT", skill: "investigar", dc: 12, trained: true, bonus: 4 },
+  error: "Una prueba o un recuerdo de la escena no lleva effect: declaralo en un intent propio." });
+});
+
+test("act aims a hostile maneuver at an NPC as an enemy, so the engine opens combat at commit", async (t) => {
+  const { store } = setupSceneGame(t);
+  const before = store.read();
+  const trip = await act({ roll: "check", stat: "AGI", difficulty: "media", reason: "Ella se resiste.", citations: [] }, store).execute({
+    actor: "ana", action: "Le barro las piernas a la vigía con el bastón.", name: "Barrer las piernas", targetId: "vigia", hostile: true,
+    effect: { condition: "derribado" },
+  }) as Record<string, any>;
+  assert.equal(trip.intent.improvisation.target, "enemy");
+  assert.deepEqual(trip.verdict, { intentId: "act_1", verdict: "rolls_at_commit" });
+  assert.deepEqual(store.read(), before);
 });
