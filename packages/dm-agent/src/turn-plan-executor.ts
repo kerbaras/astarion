@@ -329,17 +329,17 @@ function recordsCompletedAct(event: CanonEvent, explicitAct = true): boolean {
 type DepartureCondition = NonNullable<TurnPlanIntent["departureCondition"]>[number];
 type DepartureEvidence = { seqs: number[]; questionTurns: number[] };
 type DepartureWait = { waitsFor: "agreement" | "prior_step" };
-/** Proof a planned act happened: its canon events, answered scene questions, and plan turns where a hero stepped into place, which records no event. */
-type LinkedEvidence = { events: CanonEvent[]; questions: { turn: number; answered: boolean }[]; steps: number[] };
+/** Proof a planned act happened: its canon events, answered scene questions, and the plan turns of acts that applied without recording any. */
+type LinkedEvidence = { events: CanonEvent[]; questions: { turn: number; answered: boolean }[]; unrecorded: number[] };
 
 function conditionEvidence(requirement: DepartureCondition, state: Projection, sessionId: string,
   linked: (id: string) => LinkedEvidence): DepartureEvidence | undefined {
   if (requirement.kind === "act_completed") {
     if (!requirement.intentId) return;
-    const { events, questions, steps } = linked(requirement.intentId);
+    const { events, questions, unrecorded } = linked(requirement.intentId);
     const questionTurns = questions.filter(({ answered }) => answered).map(({ turn }) => turn);
     const seqs = events.filter((event) => recordsCompletedAct(event)).map(({ seq }) => seq);
-    return seqs.length || questionTurns.length || steps.length ? { seqs, questionTurns } : undefined;
+    return seqs.length || questionTurns.length || unrecorded.length ? { seqs, questionTurns } : undefined;
   }
   const world = state.sceneWorld;
   const visit = world?.visits.get(sessionId)?.at(-1);
@@ -401,9 +401,9 @@ function crossingTravelers(intent: TurnPlanIntent, plans: readonly DeparturePlan
 
 function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readonly CanonEvent[], sessionId: string) {
   const canon = new Map(events.filter((event) => event.sessionId === sessionId).map((event) => [event.seq, event]));
-  const missing: LinkedEvidence = { events: [], questions: [], steps: [] };
+  const missing: LinkedEvidence = { events: [], questions: [], unrecorded: [] };
   const cacheByPlan = plans.map(() => new Map<string, LinkedEvidence>());
-  const hasProof = ({ events, questions, steps }: LinkedEvidence) => events.length > 0 || questions.length > 0 || steps.length > 0;
+  const hasProof = ({ events, questions, unrecorded }: LinkedEvidence) => events.length > 0 || questions.length > 0 || unrecorded.length > 0;
   const completed = (action: TurnPlanIntent, index: number): LinkedEvidence => {
     const { plan, results } = plans[index];
     const result = results.find(({ intentId }) => intentId === action.id);
@@ -415,8 +415,8 @@ function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readon
     });
     const questions = action.kind === "scene_question" && result.questionSequence !== undefined
       ? [{ turn: plan.turn, answered: action.questionOutcome?.status !== "unknown" }] : [];
-    const steps = action.kind === "move_local" && !result.eventSeqs.length && result.repeatOf === undefined ? [plan.turn] : [];
-    return { events, questions, steps };
+    const unrecorded = action.kind !== "scene_question" && !result.eventSeqs.length && result.repeatOf === undefined ? [plan.turn] : [];
+    return { events, questions, unrecorded };
   };
   const linked = (id: string, index: number): LinkedEvidence => {
     const cache = cacheByPlan[index];
@@ -434,7 +434,7 @@ function linkedDepartureEvidence(plans: readonly DeparturePlan[], events: readon
     const proof = {
       events: proofs.flatMap(({ events }) => events),
       questions: proofs.flatMap(({ questions }) => questions),
-      steps: proofs.flatMap(({ steps }) => steps),
+      unrecorded: proofs.flatMap(({ unrecorded }) => unrecorded),
     };
     cache.set(id, proof);
     return proof;
@@ -458,8 +458,8 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
       }
       for (const id of traveler.dependsOn ?? []) {
         if (crossingIds.has(id)) continue;
-        const { events, questions, steps } = resolve(id);
-        if (!events.length && !questions.length && !steps.length) return { waitsFor: "prior_step" };
+        const { events, questions, unrecorded } = resolve(id);
+        if (!events.length && !questions.length && !unrecorded.length) return { waitsFor: "prior_step" };
         evidence.seqs.push(...events.map(({ seq }) => seq));
         evidence.questionTurns.push(...questions.map(({ turn }) => turn));
       }
