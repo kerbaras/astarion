@@ -5465,6 +5465,66 @@ test("sanitized T29/T31/T44 replay pays eleven held clauses on later beats witho
   assert.equal(repairs.filter((repair) => repair.includes("id y span exactos de owedReplies")).length, 1);
 });
 
+test("an NPC who left a reply owed settles it instead of deferring it again", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "astarion-owed-"));
+  const path = join(dir, "game.sqlite");
+  const ask = "¿Te quedan antorchas para vender?";
+  const stall = "Tengo que revisar qué me queda.";
+  const answer = "No, antorchas no me quedan.";
+  const owedSeen: { id: string; npcId?: string }[][] = [];
+  const repairs: string[] = [];
+  const model: DmModel = {
+    async generate(_system, messages, tools) {
+      const payload = JSON.parse((messages[0] as { text: string }).text);
+      if (tools.some(({ name }) => name === "submit_turn_plan")) {
+        const owed: { id: string; span: string; npcId?: string }[] = payload.owedReplies ?? [];
+        const repair = messages.length > 1 ? (messages.at(-1) as { text: string }).text : undefined;
+        if (repair) repairs.push(repair);
+        else owedSeen.push(owed);
+        const [input] = payload.inputs as { seat: string; text: string }[];
+        const talk = { id: `t${owedSeen.length}`, kind: "talk", actor: input.seat, span: input.text, npcId: "vigia" };
+        if (input.text === ask) return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [{ ...talk,
+          dialogueKind: "known", answerId: "buscar_a_tomas",
+          questionOutcome: { status: "partially_answered", unresolved: "No sé si me quedan antorchas." } }] } }] };
+        if (owed.length) return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+          intents: [{ ...talk, dialogueKind: "refusal_unknown", questionOutcome: { status: "unknown", reason: stall } }],
+          ...(repair && { replyAnswers: owed.map(({ id, span }) => ({ id, span, answer })) }),
+        } }] };
+        return { calls: [{ id: "plan", name: "submit_turn_plan", args: { intents: [],
+          dispositions: [{ input: 0, span: input.text, status: "table_talk", reason: "Te escucho." }] } }] };
+      }
+      const segments = (payload.beats ?? []).map(({ ref, confirmedResult, requiredText }: {
+        ref: string; confirmedResult?: string; requiredText?: string;
+      }) => ({ kind: "narration", ref, text: requiredText ?? confirmedResult ?? "La escena responde." }));
+      return { text: JSON.stringify({ ambience: null, callback: null, invitation: null, segments }) };
+    },
+  };
+  const game = new MultiplayerGame(model, "owed-reply", path, () => {}, {
+    size: 1, timeoutMs: 30_000, manualRolls: false, runtime: 2, seed: 2, topologyId: "compuerta_seca",
+  });
+  t.after(async () => {
+    await game.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ana = game.join("Ana", "mago", "femenino");
+  const play = async (turn: number, line: string) => {
+    game.submit(ana.token, turn, line);
+    for (let i = 0; i < 400; i++) {
+      const state = game.state(0, 0, 0, null);
+      if (state.phase === "waiting" && state.turn === turn + 1) return state.narration.map(({ text }) => text).join(" ");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return assert.fail(`Turn ${turn} did not finish`);
+  };
+  await play(1, ask);
+  const settled = await play(2, "¿Te fijás si te queda alguna?");
+  await play(3, "Gracias.");
+  assert.match(settled, /antorchas no me quedan/u);
+  assert.deepEqual(owedSeen[2], []);
+  assert.deepEqual(owedSeen[1]?.map(({ npcId }) => npcId), ["vigia"]);
+  assert.equal(repairs.filter((repair) => repair.includes("diferir otra vez")).length, 1);
+});
+
 test("a held opening attack appears in the prompt and resolves on confirmation in round 1", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "astarion-held-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

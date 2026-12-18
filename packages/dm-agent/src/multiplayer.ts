@@ -485,17 +485,20 @@ export class MultiplayerGame {
   #owedReplies(): OwedReply[] {
     const owed = new Map<string, OwedReply>();
     const rows = this.#db.prepare(`
-      SELECT json_extract(journal, '$.replyLedger') AS ledger
+      SELECT json_extract(journal, '$.replyLedger') AS ledger, json_extract(journal, '$.plan.intents') AS intents
       FROM turn_journal
       WHERE turn < ? AND stage = 'narrated' AND json_type(journal, '$.replyLedger') = 'array'
       ORDER BY turn
     `).iterate(this.#turn);
-    for (const { ledger } of rows) {
-      for (const { status, intentIds: _intentIds, clarification: _clarification, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
+    for (const { ledger, intents } of rows) {
+      const talks = new Map((JSON.parse(String(intents ?? "[]")) as TurnPlan["intents"])
+        .flatMap(({ id, kind, npcId }) => kind === "talk" && npcId ? [[id, npcId] as const] : []));
+      for (const { status, intentIds, clarification: _clarification, ...reply } of JSON.parse(String(ledger)) as MessageReply[]) {
         if (status !== "held") owed.delete(reply.id);
         else {
           const heard = [...new Set([...owed.get(reply.id)?.heard ?? [], ...reply.heard ?? []])];
-          owed.set(reply.id, { ...reply, ...(heard.length && { heard }) });
+          const npcId = intentIds?.map((id) => talks.get(id)).find(Boolean) ?? owed.get(reply.id)?.npcId;
+          owed.set(reply.id, { ...reply, ...(heard.length && { heard }), ...(npcId && { npcId }) });
         }
       }
     }
