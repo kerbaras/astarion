@@ -156,6 +156,8 @@ type Journal = {
   plannerFallback?: true;
   planResults?: IntentResult[];
   narrationPending?: PlanExecutionResult;
+  /** Why each rejected narrator draft of `narrationPending` failed, across retries; a retry hands them back to the narrator. */
+  narrationRejections?: string[];
   suspendedRollId?: string;
 };
 
@@ -1730,12 +1732,19 @@ export class MultiplayerGame {
       contextSystem: this.#contextSystem,
       queuedSeats: this.#queuedSeats(journal),
       onDraftSpeech: (speech) => this.#prepareNarrationAudio(speech, state),
+      priorRejections: journal.narrationRejections,
     });
     for (const review of narration.proseReviews ?? []) {
       this.audit({ event: "prose_gate", gameId: this.id, turn: this.#turn, ...review });
     }
     if (narration.fallback) {
       this.audit({ event: "narration_fallback", gameId: this.id, turn: this.#turn, attempts: narration.fallbackReasons });
+      const rejections = narration.fallbackReasons?.flatMap(({ stage, reasons }) =>
+        stage === "validator" && reasons?.length ? [reasons.join("; ")] : []) ?? [];
+      if (rejections.length) {
+        journal.narrationRejections = [...journal.narrationRejections ?? [], ...rejections];
+        this.#save();
+      }
       if (this.host.strictNarration) throw new NarrationUnavailableError("El narrador no entregó un relato válido; la mesa queda en pausa.");
     }
     const exit = visits?.at(-1)?.exited ?? visits?.at(-2)?.exited;
@@ -1780,6 +1789,7 @@ export class MultiplayerGame {
     journal.replyLedger = [...journal.replyLedger ?? [], ...current, ...paid];
     journal.outcomeNarrated = true;
     journal.narrationPending = undefined;
+    journal.narrationRejections = undefined;
   }
 
   #recordUnplannedReplies(journal: Journal, messages: readonly InboxMessage[]) {
