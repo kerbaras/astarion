@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { formatRoll, inspirationBalance, openAction, openRoll, projectScene, replay, SCENE_RUNTIME_VERSION, shownAssets } from "@astarion/engine";
-import type { CanonEvent, Command, Projection, RollAnswer, ShownAsset, SystemSheet } from "@astarion/engine";
+import type { CanonEvent, Command, Projection, RollAnswer, SceneEditCommand, ShownAsset, SystemSheet } from "@astarion/engine";
 import { d20Ruleset } from "@astarion/engine/rulesets/d20";
 import { advanceSystemCombat, systemTable } from "./system-table.js";
 import type { D20Outcome, D20Proposal, Gender, JobId } from "@astarion/engine/rulesets/d20";
@@ -195,6 +195,7 @@ export class MultiplayerGame {
   #pauseKind?: PauseCause;
   #work?: Promise<void>;
   #contextSyncWork?: Promise<void>;
+  #sceneEdits: SceneEditCommand[] = [];
   #chimeInWork?: Promise<void>;
   /** Player messages already heard by a chime-in, so each burst gets at most one. */
   #chimedThrough = 0;
@@ -334,7 +335,10 @@ export class MultiplayerGame {
   resume({ recap = true } = {}) {
     if (this.#pausedAt !== undefined || this.host.pauseReason?.()) return;
     if (recap && this.#phase === "waiting" && !this.#journal && !this.#inbox.length && this.#runtimeVersion === 2 && this.#turn > 1) this.#recap();
-    if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2) this.#scheduleContextSync(replay(this.#store.read()));
+    if (this.#phase === "waiting" && !this.#journal && this.#runtimeVersion === 2) {
+      this.#commitSceneEdits();
+      this.#scheduleContextSync(replay(this.#store.read()));
+    }
     if (this.#phase === "resolving") {
       if (this.#journal?.stage === "committed") {
         this.#closeTurn();
@@ -1552,7 +1556,10 @@ export class MultiplayerGame {
     this.#publishRecaps(journal);
     this.#journal = undefined;
     this.#backupRound(journal.turn);
-    if (this.#runtimeVersion === 2) this.#scheduleContextSync(state);
+    if (this.#runtimeVersion === 2) {
+      this.#commitSceneEdits();
+      this.#scheduleContextSync(state);
+    }
     if (this.finished) this.#closeFinishedGame();
     if (!this.#closing && this.#phase === "waiting"
       && this.#readyConditionalDeparture(events, state, true, { seq: journal.startSeq, turn: journal.turn })) this.#departWhenHeard();
@@ -1734,6 +1741,10 @@ export class MultiplayerGame {
         readLatest,
         saveState,
         audit: (event) => this.audit(event),
+        proposeSceneEdits: (commands) => {
+          this.#sceneEdits.push(...commands);
+          this.#commitSceneEdits();
+        },
       });
     } catch (error) {
       onSyncError(error);
@@ -1744,6 +1755,21 @@ export class MultiplayerGame {
         if (this.#contextSyncWork === tracked) this.#contextSyncWork = undefined;
       });
       this.#contextSyncWork = tracked;
+    }
+  }
+
+  /** Commits the Storyteller's scene edits between turns, so a turn never sees the scene map change under it. */
+  #commitSceneEdits() {
+    if (this.#released || this.#closing || this.#pausedAt !== undefined || this.#phase !== "waiting" || this.#journal) return;
+    for (const command of this.#sceneEdits.splice(0)) {
+      const edit = { gameId: this.id, type: command.type, sceneId: command.sceneId };
+      try {
+        this.#store.record(command, { sessionId: this.id, actor: "storyteller" });
+        this.audit({ event: "scene_edit_committed", ...edit });
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        this.audit({ event: "scene_edit_rejected", ...edit, reason: error.message });
+      }
     }
   }
 

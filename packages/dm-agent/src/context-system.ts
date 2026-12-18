@@ -1,4 +1,4 @@
-import type { CanonEvent, Projection } from "@astarion/engine";
+import type { CanonEvent, Projection, SceneEditCommand } from "@astarion/engine";
 import type { DmModel, Message, Tool } from "./model.js";
 import type { RulesSearch } from "./rules-index.js";
 import { buildNarrationContext, compactScene, safeSummary } from "./narration-context.js";
@@ -132,6 +132,8 @@ export type ContextSyncRequest = {
   readLatest?: () => ContextSyncSnapshot;
   saveState?: (state: unknown) => void;
   audit?: (event: Record<string, unknown>) => void;
+  /** Hands scene edits to the host, which commits them through the engine once no turn is in flight. */
+  proposeSceneEdits?: (commands: readonly SceneEditCommand[]) => void;
 };
 
 export interface DmContextSystem {

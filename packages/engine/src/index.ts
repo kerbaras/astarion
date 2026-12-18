@@ -24,7 +24,8 @@ import { owedTableEvent, proposeTableRoll, requestedTable } from "./tables.js";
 import { generateWorld } from "./world-generation.js";
 
 export { acceptAnswer, formatRoll, rngDice, rollModifier } from "./dice.js";
-export { agentEffectSchema } from "./events.js";
+export { agentEffectSchema, sceneEditCommandSchema } from "./events.js";
+export type { SceneEditCommand } from "./events.js";
 export type { Dice, RollAnswer, RollRequest, RolledDice } from "./dice.js";
 export type {
   CanonEvent, Command, EntityMoveCause, EventContext, LocationSceneCause, Navigation, NpcDialogueCommand, RuleRequest, SceneCommand, SceneEvent, WorldGenerated,
@@ -195,6 +196,8 @@ function proposeOnto(log: readonly unknown[], input: Command, context: EventCont
         ...envelope, type: "location_scene_changed",
         payload: proposedSceneChange(state, command.locationId, command.sceneId, command.reason),
       };
+      case "create_scene": return { ...envelope, type: "scene_created", payload };
+      case "revise_scene": return { ...envelope, type: "scene_revised", payload };
       case "move_entity": return {
         ...envelope, type: "entity_moved",
         payload: entityMove(state, command.entityId, command.locationId, {

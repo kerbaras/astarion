@@ -78,20 +78,25 @@ export function initialStateV2(event: KitRun): Projection {
   return { ...initialStateV1(event), sceneWorld: createSceneWorld(topology, kit, campaign.audio?.narratorVoiceId) };
 }
 
+/** A scene as play first finds it: features in their initial states and clocks empty. */
+export function sceneState(scene: Scene): SceneState {
+  return {
+    definition: scene,
+    features: new Map(scene.features.map((feature) => [feature.id, { ...feature, state: feature.initialState }])),
+    clocks: new Map((scene.clocks ?? []).map((clock) => [clock.id, { ...clock, progress: 0 }])),
+    consequences: [],
+    pressureCues: [],
+    progressSeq: 0,
+    sessionProgress: new Map(),
+  };
+}
+
 export function createSceneWorld(topology: Topology, kit: Pick<Kit, "npcs" | "clues" | "complications">,
   narratorVoiceId?: string): SceneWorld {
   return {
     topology,
     ...(narratorVoiceId && { narratorVoiceId }),
-    scenes: new Map(topology.scenes.map((scene) => [scene.id, {
-      definition: scene,
-      features: new Map(scene.features.map((feature) => [feature.id, { ...feature, state: feature.initialState }])),
-      clocks: new Map((scene.clocks ?? []).map((clock) => [clock.id, { ...clock, progress: 0 }])),
-      consequences: [],
-      pressureCues: [],
-      progressSeq: 0,
-      sessionProgress: new Map(),
-    }])),
+    scenes: new Map(topology.scenes.map((scene) => [scene.id, sceneState(scene)])),
     npcs: new Map(kit.npcs.map((npc) => [npc.id, { ...npc, disposition: "neutral", utterances: [] }])),
     clues: new Map(kit.clues.map((clue) => [clue.id, { definition: clue, discoveries: [] }])),
     complications: new Map(kit.complications.map((complication) => [complication.id, complication])),
