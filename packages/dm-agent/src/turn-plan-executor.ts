@@ -2197,6 +2197,7 @@ function adjudicateIntent(
           return { result: reject(intent, "invalid_source", "Falta describir la maniobra improvisada.", state, sessionId) };
         }
         if (intent.steal) {
+          if (inCombat) return { result: reject(intent, "combat_restriction", "No se puede robar durante un combate.", state, sessionId) };
           const victim = scene && intent.targetId ? scene.npcs.get(intent.targetId) : undefined;
           if (!victim || victim.disposition === DEFEATED) {
             return { result: reject(intent, "invalid_target", "No hay a quién quitarle eso en esta escena.", state, sessionId) };
@@ -2450,6 +2451,8 @@ function theftAfter(intent: TurnPlanIntent, result: IntentResult, event: CanonEv
   const previous = record.previous(intent.id, "steal");
   if (previous) return { ...result, eventSeqs: [...new Set([...result.eventSeqs, previous.seq])] };
   const state = read();
+  const session = state.sessions.get(event.sessionId);
+  if (session?.combat || session?.escapePositions?.has(intent.actor) || session?.leftBehind?.has(intent.actor)) return result;
   const scene = projectScene(state, event.sessionId);
   if (!scene || !state.sceneWorld || !npcPurse(state.sceneWorld, event.sessionId, scene.id, intent.targetId).length) {
     return { ...result, stoleNothingFrom: intent.targetId };
