@@ -11,6 +11,7 @@ export const POSITIONS = ["controlled", "risky", "desperate"] as const;
 export const EFFECTS = ["zero", "limited", "standard", "great", "extreme"] as const;
 export const HARM_LEVELS = ["lesser", "moderate", "severe"] as const;
 export const HARM_SLOTS = { lesser: 2, moderate: 2, severe: 1 } as const;
+export const PUSHES = ["dice", "effect", "help"] as const;
 export const CLOCK_SIZES = [4, 6, 8, 12] as const;
 
 type ActionName = keyof typeof ACTION_ATTRIBUTES;
@@ -55,10 +56,11 @@ export const actions = {
   create_clock: z.strictObject({ clock: clockSchema }),
   action_roll: z.strictObject({
     ...actor, ...tickable, action: actionName, position: z.enum(POSITIONS), effect: z.enum(EFFECTS),
-    push: z.enum(["dice", "effect"]).optional(), devilsBargain: z.literal(true).optional(), assistId: idSchema.optional(),
+    push: z.array(z.enum(PUSHES)).min(1).max(PUSHES.length)
+      .refine((pushes) => new Set(pushes).size === pushes.length, "Push for each benefit once").optional(), devilsBargain: z.literal(true).optional(), assistId: idSchema.optional(),
     harmApplies: z.boolean().default(true),
   }).refine(({ actorId, assistId }) => actorId !== assistId, "A scoundrel cannot assist their own roll")
-    .refine(({ push, devilsBargain }) => !(push === "dice" && devilsBargain), "Push for a die or take the Devil's Bargain, not both"),
+    .refine(({ push, devilsBargain }) => !(push?.includes("dice") && devilsBargain), "Push for a die or take the Devil's Bargain, not both"),
   resistance_roll: z.strictObject({ ...actor, attribute, harm: harmInput.optional() }),
   use_armor: z.strictObject({ ...actor, harm: harmInput.optional() }),
   fortune_roll: z.strictObject({ ...tickable, dice: dicePool, label: text, rollerId: idSchema.default("gm") }),

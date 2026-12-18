@@ -50,7 +50,7 @@ test("Blades is registered and pools read the highest die, criticals and zero di
 test("action rolls count assists, pushes and harm, scale effect and tick clocks", (t) => {
   const { rule, sheet, state } = game(t);
   const pushed = rule("action_roll", { actorId: "vex", action: "skirmish", position: "desperate", effect: "standard",
-    push: "dice", assistId: "nyx", clockId: "vault" }, [6, 6, 1, 2]);
+    push: ["dice"], assistId: "nyx", clockId: "vault" }, [6, 6, 1, 2]);
   assert.deepEqual(pushed, { kind: "action_roll", action: "skirmish", position: "desperate", effect: "great",
     roll: { dice: 4, faces: [6, 6, 1, 2], highest: 6, result: "critical" }, trauma: false, ticks: 3,
     scoundrels: [sheet("vex"), sheet("nyx")], clocks: [state().clocks.vault] });
@@ -64,7 +64,7 @@ test("action rolls count assists, pushes and harm, scale effect and tick clocks"
   rule("harm", { actorId: "vex", level: 1, description: "Bruised" });
   rule("harm", { actorId: "vex", level: 2, description: "Deep cut" });
   const hurt = rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
-    push: "effect", clockId: "vault" }, [5]);
+    push: ["effect"], clockId: "vault" }, [5]);
   assert.deepEqual([hurt.effect, (hurt.roll as { dice: number }).dice, hurt.ticks], ["standard", 1, 2]);
   assert.equal(state().clocks.vault.filled, 5);
   const unrelated = rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
@@ -75,6 +75,9 @@ test("action rolls count assists, pushes and harm, scale effect and tick clocks"
     harmApplies: false }, [4]).roll as { dice: number }).dice, 1);
   assert.throws(() => rule("action_roll", { actorId: "vex", action: "prowl", position: "risky", effect: "standard" }),
     /needs help to act with severe harm/);
+  const alone = rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
+    push: ["help", "dice", "effect"] }, [4, 2]);
+  assert.deepEqual([alone.effect, (alone.roll as { dice: number }).dice, alone.trauma, sheet("vex").trauma], ["standard", 2, true, 1]);
   const zero = rule("action_roll", { actorId: "nyx", action: "wreck", position: "controlled", effect: "limited" }, [6, 2], "nyx");
   assert.deepEqual(zero.roll, { dice: 0, faces: [6, 2], highest: 2, result: "failure" });
 });
@@ -130,7 +133,9 @@ test("vice clears stress and flags overindulgence, recovery fills the healing cl
 test("Blades validates arguments and the table's clocks", (t) => {
   const { rule } = game(t);
   assert.throws(() => rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
-    push: "dice", devilsBargain: true }), /not both/);
+    push: ["dice"], devilsBargain: true }), /not both/);
+  assert.throws(() => rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
+    push: ["effect", "effect"] }), /each benefit once/);
   assert.throws(() => rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard",
     assistId: "vex" }), /cannot assist their own roll/);
   assert.throws(() => rule("create_clock", { clock: { id: "odd", name: "Odd", segments: 5 } }), /4, 6, 8 or 12/);

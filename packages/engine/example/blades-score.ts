@@ -63,7 +63,7 @@ export function score(log: SqliteCanonLog) {
     "vex", [5, 2]);
   const alarm = rule("fortune_roll", { label: "Do the bluecoats hear?", dice: 2, clockId: "alarm" });
   const crack = rule("action_roll", { actorId: "vex", action: "skirmish", position: "risky", effect: "standard", clockId: "vault",
-    push: "dice", assistId: "nyx" }, "vex", [6, 6, 3, 1]);
+    push: ["dice"], assistId: "nyx" }, "vex", [6, 6, 3, 1]);
   rule("end_score", {});
   const vice = rule("indulge_vice", { actorId: "vex" });
   return { prowl, slip, resist, alarm, crack, vice };
