@@ -1769,7 +1769,7 @@ export class MultiplayerGame {
       const unanswered = linked?.some((result) =>
         result?.unansweredQuery || (result?.status === "applied" && partialAnswers.has(result.intentId)));
       const heard = linked?.flatMap((result) => result?.status === "applied" && partialAnswers.has(result.intentId)
-        ? [...spoken(result.eventSeqs), ...partialAnswers.get(result.intentId)!] : []);
+        ? [...spoken(result.repeatOf === undefined ? result.eventSeqs : [result.repeatOf]), ...partialAnswers.get(result.intentId)!] : []);
       if (unanswered) return [{ ...reply, status: "held", ...(heard?.length && { heard }) }];
       if (linked?.every((result) => result?.status === "rejected" || result?.status === "not_chosen")) {
         return [{ ...reply, status: "rejected" }];
