@@ -125,9 +125,11 @@ export function investigateInContext(request: BrainContextRequest, args: unknown
         : { intent: { kind: "check", actor, checkId: id } satisfies IntentProposal }) };
   };
   const hiddenClue = (id: string) => !world.clues.get(id)?.discoveries.some(({ sessionId: owner }) => owner === sessionId);
-  const featureScores = new Map([...scene.features].map(([id, feature]) => [
-    id, match(id, feature.name, feature.approach, ...(feature.transitions ?? []).flatMap(({ id, action }) => [id, action])),
-  ]));
+  const featureScores = new Map([...scene.features].map(([id, feature]) => {
+    const directScore = match(id, feature.name, feature.approach);
+    const transitionScore = match(...(feature.transitions ?? []).flatMap(({ id, action }) => [id, action]));
+    return [id, directScore || transitionScore / 4] as const;
+  }));
   const checksByFeature = new Map<string, Match[]>();
   for (const check of checks) {
     let score = match(check.id, check.reason);

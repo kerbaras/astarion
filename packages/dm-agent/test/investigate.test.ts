@@ -138,6 +138,14 @@ test("the service gate search matches the check that reveals its clue", (t) => {
   }
 });
 
+test("inspecting the chain does not suggest a service gate check", (t) => {
+  const { request } = setup(t, hero, loadDemoKitCampaign());
+  const result = investigate(request(), inspect("la cadena"));
+  assert.deepEqual(result.matches.map(({ intent }) => intent), [
+    { kind: "observe", actor: "ana", featureId: "cadena_del_sendero" },
+  ]);
+});
+
 test("a clue mentioning the guarded threshold does not redirect its search to the service gate", (t) => {
   const { request } = setup(t, hero, loadDemoKitCampaign());
   const result = investigate(request(), inspect("umbral vigilado"));
