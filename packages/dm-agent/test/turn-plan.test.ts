@@ -1867,6 +1867,30 @@ test("authorized fallback runs only on matching typed rejection and is not_chose
   assert.doesNotMatch(renderSceneOutcome(outcome), /si no responde, entro/);
 });
 
+test("a trip that never leaves passes no game time; a trip taken passes the time the plan gives it", (t) => {
+  const { store, ctx } = setupStore(t, 2);
+  const minute = () => replay(store.read(), d20Ruleset).sceneWorld!.tables.minute;
+  const trip = (turn: number, routeId: string): TurnPlan => ({
+    runId: "run_1",
+    turn,
+    sequence: store.read().at(-1)!.seq,
+    inputs: [{ seat: "ana", text: "Vamos por el atajo." }],
+    intents: [{ id: "t1", kind: "travel", actor: "ana", span: "Vamos por el atajo", routeId }],
+    tableActions: { passTime: { minutes: 12, reason: "El viaje" } },
+  });
+
+  const refused = executeTurnPlan(trip(1, "shortcut"), store, ctx, { manualRolls: false });
+  assert.equal(refused.results[0].rejection?.code, "route_unavailable");
+  assert.equal(store.read().some(({ type }) => type === "time_passed"), false);
+  assert.equal(minute(), 0);
+  assert.deepEqual(refused.tableRejections?.map(({ action }) => action), ["passTime"]);
+
+  const taken = executeTurnPlan(trip(2, "enter_travel"), store, ctx, { manualRolls: false });
+  assert.equal(taken.results[0].status, "applied");
+  assert.equal(minute(), 12);
+  assert.equal(taken.tableRejections, undefined);
+});
+
 test("an unaffordable Inspiración spend is rejected before dice and leaves the check available", (t) => {
   const { store, ctx } = setupStore(t, 2);
   const plan = (turn: number, id: string, inspiration?: true): TurnPlan => ({

@@ -712,7 +712,9 @@ export function executeTurnPlan(
   for (const [index, effect] of applyEffects.entries()) {
     tableAction("applyEffects", { type: "apply_effect", ...effect }, `apply-effect:${index}`);
   }
-  if (passTime) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+  // A plan with a trip passes its time once the trip is decided: a party that never leaves spends no time travelling.
+  const trips = plan.intents.filter(({ kind }) => kind === "travel");
+  if (passTime && !trips.length) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
   for (const [index, { tableId, rumors, actorId, reveal, reason }] of rolls.entries()) {
     const rolled = tableAction("rolls", { type: "roll_kit_table", reason, ...(tableId && { tableId }),
       ...(rumors && { occasion: "gather_rumors" }), ...(actorId && { actorId }) }, `roll:${index}`);
@@ -937,6 +939,12 @@ export function executeTurnPlan(
         pendingRoll: pendingRollInfo(outcome.pendingRollEvent, intent.id),
       };
     }
+  }
+  if (passTime && trips.length) {
+    const stayed = trips.every(({ id }) => resultsById.get(id)?.status === "rejected")
+      && !results.some(({ kind, status }) => kind === "rest" && status === "applied");
+    if (stayed) tableRejections.push({ action: "passTime", reason: "The party did not travel, so no travel time passes" });
+    else tableAction("passTime", { type: "pass_time", ...passTime }, "time");
   }
 
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
