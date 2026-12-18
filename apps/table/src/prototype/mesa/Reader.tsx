@@ -44,16 +44,17 @@ export function Reader({ currentScene }: { currentScene?: string }) {
     setSeenAt((seen) => (atBottom ? null : (seen ?? count)));
   };
 
-  const jump = (behavior: ScrollBehavior) => {
+  const jump = (animate: boolean) => {
     const el = ref.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior });
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: animate && !still ? "smooth" : "auto" });
   };
 
-  useLayoutEffect(() => jump("auto"), []);
+  useLayoutEffect(() => jump(false), []);
 
   const tick = `${count}:${state.sending ?? ""}:${state.other ?? ""}`;
   useEffect(() => {
-    if (following) jump(matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+    if (following) jump(true);
   }, [tick, following]);
 
   const fresh = seenAt === null ? 0 : count - seenAt;
@@ -88,7 +89,7 @@ export function Reader({ currentScene }: { currentScene?: string }) {
       <div className="reader-float">
         {toast}
         {fresh > 0 ? (
-          <button type="button" className="a-catchup" onClick={() => jump("smooth")}>
+          <button type="button" className="a-catchup" onClick={() => jump(true)}>
             <Icon name="down" size="sm" />
             Volver al presente · {fresh} {fresh === 1 ? "nueva" : "nuevas"}
           </button>

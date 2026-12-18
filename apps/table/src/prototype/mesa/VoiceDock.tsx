@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { actorName } from "../data/party";
 import { TURN_SECONDS } from "../hooks/useSimulation";
+import { useTicker } from "../hooks/useTicker";
 import { useTable } from "../state/context";
 import { Icon } from "../ui/Icon";
 import { Talk } from "./Talk";
@@ -57,16 +58,6 @@ export function VoiceDock({ clockRunning }: { clockRunning: boolean }) {
 }
 
 /** Seconds since `running` turned on. */
-function useTicker(running: boolean) {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    if (!running) return setSeconds(0);
-    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
-  return seconds;
-}
-
 /**
  * Whether every dock label fits its column at the text size actually rendered. Enlarged
  * text does not trip `em` media queries, so the dock measures hidden copies of its labels

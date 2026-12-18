@@ -2,6 +2,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } fr
 import { useTable } from "../state/context";
 import { isMyTurn, type TableState } from "../state/table";
 import { Icon, type IconName } from "../ui/Icon";
+import { clock } from "../hooks/useTicker";
 
 const CANCEL_PX = 72;
 /** Shorter than this is a tap, not a hold: nothing is sent and the dock says how to talk. */
@@ -10,7 +11,6 @@ const HINT_MS = 1200;
 
 type Face = { variant?: string; icon: IconName; label: string; tone?: "now" | "narrator"; disabled?: boolean };
 
-const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
 function pttFace(state: TableState, elapsed: number, remaining: number | null, hint: boolean): Face {
   if (state.reconnecting) return { variant: "blocked", icon: "mic-off", label: "Sin conexión", disabled: true };

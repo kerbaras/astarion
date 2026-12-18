@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { INITIATIVE, actorName } from "../data/party";
+import { TURN_SECONDS } from "../hooks/useSimulation";
+import { clock, useTicker } from "../hooks/useTicker";
 import { useTable } from "../state/context";
 import { isMyTurn } from "../state/table";
 import { Disc } from "../ui/Disc";
@@ -9,7 +11,10 @@ import { Ribbon } from "../ui/Ribbon";
 export function InitiativeStrip() {
   const { state, dispatch } = useTable();
   const list = useRef<HTMLOListElement>(null);
-  const canPass = isMyTurn(state) && !state.request && !state.sending && state.ptt === "ready" && state.narration === "idle";
+  const mine = isMyTurn(state);
+  const waited = useTicker(!mine && !state.ended, `${state.round}:${state.turn}`);
+  const left = clock(Math.max(0, TURN_SECONDS - waited));
+  const canPass = mine && !state.request && !state.sending && state.ptt === "ready" && state.narration === "idle";
 
   // Keep the acting slot in view when names are too wide for one screen, without moving the page.
   useEffect(() => {
@@ -35,13 +40,17 @@ export function InitiativeStrip() {
           );
         })}
       </ol>
-      {canPass ? (
-        <div className="a-init__end">
-          <button type="button" className="a-btn a-btn--secondary a-btn--sm" onClick={() => dispatch({ type: "passTurn" })}>
+      <div className="a-init__end">
+        {mine ? (
+          <button type="button" className="a-btn a-btn--secondary a-btn--sm" disabled={!canPass} onClick={() => dispatch({ type: "passTurn" })}>
             Pasar
           </button>
-        </div>
-      ) : null}
+        ) : (
+          <span className="a-chip" role="timer" aria-label={`A ${actorName(INITIATIVE[state.turn])} le quedan ${left}`}>
+            {left}
+          </span>
+        )}
+      </div>
     </nav>
   );
 }
