@@ -48,6 +48,13 @@ test("SRD catalogs parse and every monster can spawn in canon", (t) => {
   assert.deepEqual(hero.pactSlots, { 3: { max: 2, remaining: 2 } });
 });
 
+test("SRD monster usage retains the Boar and Giant Spider recharges", () => {
+  assert.deepEqual(dnd5eCatalog.monsters.find(({ id }) => id === "boar")?.usage,
+    [{ name: "Relentless", recharge: { kind: "rest", rests: ["short", "long"] } }]);
+  assert.deepEqual(dnd5eCatalog.monsters.find(({ id }) => id === "giant-spider")?.usage,
+    [{ name: "Web", recharge: { kind: "roll", sides: 6, minimum: 5 } }]);
+});
+
 test("a catalog fighter and giant rat complete a pinned, replayable 5e fight", (t) => {
   const { log, rule, actor } = game(t);
   const fighter = dnd5eCatalog.classes.find(({ id }) => id === "fighter")!;

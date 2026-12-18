@@ -33,6 +33,14 @@ const monsterAttack = z.strictObject({
   damage: z.array(dnd5eDiceSchema.extend({ type: dnd5eDamageTypeSchema })).min(1),
 }).refine(({ reach, range }) => reach !== undefined || range !== undefined, "Attack needs reach or range");
 
+const monsterUsage = z.strictObject({
+  name: text,
+  recharge: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("roll"), sides: z.literal(6), minimum: z.int().min(1).max(6) }),
+    z.strictObject({ kind: z.literal("rest"), rests: z.array(z.enum(["short", "long"])).min(1).max(2) }),
+  ]),
+});
+
 export const dnd5eMonsterSchema = z.strictObject({
   ...named, cr: z.number().min(0).max(5), xp: z.int().nonnegative(), size: text, creatureType: text, alignment: text,
   ac: z.int().min(1).max(50), hp: z.int().positive(), hitDice: dnd5eDiceSchema, proficiency: z.int().nonnegative(),
@@ -41,7 +49,7 @@ export const dnd5eMonsterSchema = z.strictObject({
   proficiencies: z.record(idSchema, z.int()), vulnerabilities: z.array(dnd5eDamageTypeSchema),
   immunities: z.array(dnd5eDamageTypeSchema), resistances: z.array(dnd5eDamageTypeSchema),
   conditionImmunities: z.array(idSchema), attacks: z.array(monsterAttack).min(1),
-  traits: listed, actions: listed,
+  traits: listed, actions: listed, usage: z.array(monsterUsage).optional(),
 });
 
 const saveSchema = z.strictObject({ ability: dnd5eAbilitySchema, success: text });
