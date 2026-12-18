@@ -51,13 +51,18 @@ export function gmOnlyPassages(state: Projection): string[] {
   if (!world) return [];
   const places: Place[] = [...[...world.atlas.locations.values()].map(({ definition }) => definition),
     ...[...world.scenes.values()].map(({ definition }) => definition)];
+  const hiddenConnections = world.atlas.connections.filter(({ hidden, kind }) => hidden || kind === "hidden_passage");
+  const hiddenLabels = [
+    ...hiddenConnections.map(({ id }) => id),
+    ...[...world.atlas.entities.values()].flatMap(({ definition }) => definition.hidden ? [definition.id, definition.name] : []),
+  ];
   const passages = [
     ...places.flatMap(({ gmNotes }) => gmNotes?.match(/[^.!?…\n]+[.!?…]?/gu) ?? []),
     ...places.flatMap(({ images }) => (images ?? []).flatMap(({ audience, caption }) => audience === "gm" && caption ? [caption] : [])),
-    ...world.atlas.connections.flatMap(({ hidden, crossing }) => hidden && crossing ? [crossing] : []),
+    ...hiddenConnections.flatMap(({ crossing }) => crossing ? [crossing] : []),
     ...unheardTableTexts(state),
   ].map((passage) => passage.trim()).filter((passage) => passage.length >= MIN_PRIVATE_PASSAGE);
-  return [...new Set(passages)];
+  return [...new Set([...passages, ...hiddenLabels])];
 }
 
 /** Texts of table entries the party never learned, and of the entities tables move behind the screen. */

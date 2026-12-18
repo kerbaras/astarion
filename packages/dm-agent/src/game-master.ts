@@ -14,6 +14,7 @@ import type {
   NarratorContextResult,
 } from "./context-system.js";
 import { DESCRIBE_ADDENDUM, describeTool } from "./describe.js";
+import { detectTool } from "./detect.js";
 import { createGmStorytellerContextSystem } from "./gm-storyteller-context.js";
 import type { GameMasterMemory } from "./gm-long-qdrant.js";
 import { joinNarratorDirection } from "./narrator.js";
@@ -27,6 +28,7 @@ Sos el Game Master: orquestás la mesa. Leés la charla, decidís si un momento 
 - Storyteller: su brief y cueSheet ya están acá; consult_storyteller solo ante un giro brusco del grupo.
 - Rulekeeper: rules_lookup solo ante una regla dudosa; act ante una acción libre cuya Prueba no es obvia. Tus intents igual pasan por él al confirmar el plan.
 - Cartographer: navigate para proponer un viaje; map_* para consultar el mapa o cuando hay alertas de entidades.
+- detect: cuando un héroe busca algo oculto. Su resultado es solo para vos; proponé la prueba en el plan sin anticipar el hallazgo.
 - narratorCue (en submit_turn_plan, opcional) es tu nota pública al narrador: focus, qué tiene que aterrizar y con qué de lo que dijo cada jugador conecta; spotlight, ids de asientos a nombrar; pacing linger o brisk; ambience, hasta tres detalles ambientales para que suelte si la charla sigue sin vos. Nada de secretos, notas del DM, resultados ocultos, pistas ni opciones.`;
 
 const GAME_MASTER_TOOL_ROUNDS = 2;
@@ -122,7 +124,7 @@ export function createGameMasterContextSystem(init: DmContextSystemInit, memory?
         ...story,
         systemAddendum: [GAME_MASTER_ADDENDUM, story.systemAddendum, `${RULEKEEPER_LOOKUP_ADDENDUM}\n${RULEKEEPER_APPLY_ADDENDUM}\n${ACT_ADDENDUM}`,
           map && `${CARTOGRAPHER_ADDENDUM}${alerts}`, owedRepliesBrief(request)].filter(Boolean).join("\n\n"),
-        tools: [...story.tools ?? [], ...rules, ...map?.tools ?? []],
+        tools: [...story.tools ?? [], ...rules, ...map?.tools ?? [], detectTool(request)],
         maxToolRounds: GAME_MASTER_TOOL_ROUNDS,
         narratorCue: true,
       } };
