@@ -255,11 +255,14 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
       assert.ok(system);
       assert.equal(system.label, "Blades in the Dark");
       assert.ok(system.actions.some(({ action, schema }) => action === "action_roll" && schema));
+      assert.ok(system.actions.some(({ action, schema }) => action === "harm" && schema));
       const [input] = inputs;
       return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
         decision: "advance", consumedInputIds: [input.id],
         intents: [{ id: "prowl", actor: input.seat, span: input.text, kind: "check",
-          systemAction: { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard", push: ["dice"] } } }],
+          systemAction: input.text === "Acepto la herida sin resistir."
+            ? { action: "harm", args: { level: 2, description: "Costillas magulladas" } }
+            : { action: "action_roll", args: { action: "prowl", position: "risky", effect: "standard", push: ["dice"] } } }],
       } }] };
     },
   };
@@ -291,10 +294,17 @@ test("hosted Blades joins scoundrels and resolves an action roll through the reg
   assert.ok(after.rollResults.some(({ text, dice }: { text: string; dice?: { sides: number; count: number; total: number }[] }) =>
     /^Ada · action_roll: [1-6] → (crítico|éxito|éxito con complicación|fallo)$/.test(text)
     && dice?.some(({ sides, count, total }) => sides === 6 && count === 3 && total >= 1 && total <= 6)));
+  await request(game + "/messages", 202,
+    { kind: "action", turn: after.turn, text: "Acepto la herida sin resistir.", inputId: "accept_harm" }, ada.token);
+  const injured = await poll(state, (view) => view.turn > after.turn || view.phase === "retryable");
+  assert.equal(injured.phase, "waiting");
+  assert.deepEqual(injured.panels.character.facts[1], { label: "Daño moderado", value: "Costillas magulladas" });
   const log = new SqliteCanonLog(join(dataDir, `${gameId}.sqlite`), undefined, { readOnly: true });
   try {
     assert.deepEqual(log.project().run.ruleset, ruleset);
     assert.ok(log.read().some((event) => event.type === "rule_resolved" && event.payload.action === "action_roll"
+      && event.payload.args.actorId === ada.playerId));
+    assert.ok(log.read().some((event) => event.type === "rule_resolved" && event.payload.action === "harm"
       && event.payload.args.actorId === ada.playerId));
   } finally { log.close(); }
 });

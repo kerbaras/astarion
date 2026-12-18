@@ -234,10 +234,10 @@ export const bladesRuleset = {
     defaultChecks: { natural20Passes: false, inspirationCap: 0 },
     table: {
       label: "Blades in the Dark",
-      instructions: "Para una acción arriesgada usá kind:check o kind:skill con action_roll. Elegí la acción, posición y efecto según la ficción. No abras iniciativa: incluso los enfrentamientos se resuelven con reservas de d6.",
+      instructions: "Para una acción arriesgada usá kind:check o kind:skill con action_roll. Elegí la acción, posición y efecto según la ficción. Usá harm para registrar una herida que la ficción ya establece y que no se resiste. No abras iniciativa: incluso los enfrentamientos se resuelven con reservas de d6.",
       die: 6,
       actions: { action_roll: actions.action_roll, resistance_roll: actions.resistance_roll,
-        use_armor: actions.use_armor, indulge_vice: actions.indulge_vice, recover: actions.recover },
+        use_armor: actions.use_armor, harm: actions.harm, indulge_vice: actions.indulge_vice, recover: actions.recover },
       sheets: (state) => Object.values(bladesState(state.systemState ?? null).scoundrels).map(hostedSheet),
       starterAction: "create_scoundrel",
       starter(id, name, role) {
