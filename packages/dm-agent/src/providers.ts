@@ -199,12 +199,12 @@ function chatCompletions(
   reasoningEffort?: ReasoningEffort,
   routeProvider?: string,
   intercept?: RequestInterceptor,
-  serviceTier: ServiceTier = "default",
+  serviceTier?: ServiceTier,
 ): DmModel {
   const parameters = {
     max_completion_tokens: reasoningEffort ? 4096 : 800,
     ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
-    ...(serviceTier !== "default" && { service_tier: serviceTier }),
+    ...(serviceTier && { service_tier: serviceTier }),
   };
   const route = routeProvider ? { only: [routeProvider], allow_fallbacks: false } : undefined;
   const traceParameters = { ...parameters, ...(route && { provider: JSON.stringify(route) }) };

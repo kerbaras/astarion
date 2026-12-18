@@ -69,7 +69,7 @@ test("OpenAI requests Fast mode on both Chat Completions and Responses when aske
   await openai("test", "gpt-6.1-terra", "medium").generate("N", [{ role: "user", text: "x" }], []);
   const sent = fetchMock.mock.calls.map(({ arguments: [url, init] }) =>
     [String(url).split("/").at(-1), JSON.parse(String((init as RequestInit).body)).service_tier]);
-  assert.deepEqual(sent, [["completions", "priority"], ["responses", "priority"], ["responses", "priority"], ["completions", undefined]]);
+  assert.deepEqual(sent, [["completions", "priority"], ["responses", "priority"], ["responses", "priority"], ["completions", "default"]]);
 });
 
 test("OpenAI Sol rejects refusals and incomplete reasoning rather than treating them as answers", async (t) => {
