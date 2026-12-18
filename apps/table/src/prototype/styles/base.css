@@ -1,0 +1,140 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: var(--text-body);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+blockquote,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Type roles beside the component classes: one font per job, weights 400 and 700 only, no capitals or tracking. */
+.t-story {
+  max-width: var(--size-measure);
+  font: var(--a-story);
+  font-variation-settings: "opsz" 16;
+}
+
+.t-body {
+  font: var(--a-body);
+}
+
+.t-strong {
+  font: var(--a-strong);
+}
+
+.t-num {
+  font: var(--a-num);
+}
+
+.t-muted {
+  color: var(--ink-2);
+}
+
+/* Elements whose fixed component height would clip enlarged text grow with it instead. */
+.a-chip,
+.a-btn,
+.a-topbar,
+.a-strip,
+.a-catchup {
+  height: auto;
+}
+
+.a-chip {
+  min-height: var(--size-chip);
+}
+
+.a-btn {
+  min-height: var(--size-target);
+  white-space: normal;
+  text-align: center;
+}
+
+.a-btn--sm {
+  min-height: var(--size-control-sm);
+}
+
+.a-catchup {
+  min-height: var(--size-target);
+  white-space: normal;
+}
+
+.a-row__title {
+  overflow-wrap: break-word;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
