@@ -14,6 +14,7 @@ for (const [scenario, text] of [
   ["the prompt with its character list", "Un jugador le habla al director en una partida de rol en español rioplatense. Personajes: Mati, Ema."],
   ["the prompt behind OpenAI's context marker", "context: ###\nUn jugador le habla al director en una partida de rol en español rioplatense. Personajes: Mati, Ema."],
   ["a clipped echo of the prompt", "un jugador le habla al director en una partida"],
+  ["a clipped echo without its accents", "en espanol rioplatense."],
   ["a lone prompt word", "Director:"],
   ["the character list alone", "Mati, Ema,"],
   ["OpenAI's context marker alone", "context:"],

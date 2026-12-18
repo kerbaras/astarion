@@ -26,7 +26,7 @@ function transcriptionPrompt(names: readonly string[]) {
 }
 
 function words(text: string): string[] {
-  return text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
 function longestSharedRun(a: readonly string[], b: readonly string[]) {
@@ -44,7 +44,8 @@ function longestSharedRun(a: readonly string[], b: readonly string[]) {
 
 /**
  * Whether a transcript is the model reading its own prompt back, as it can on a silent clip: no words, a stretch of
- * the prompt word for word (OpenAI may mark a read-back with "context:"), or mostly prompt words, five of them in a row.
+ * the prompt word for word, accents aside (OpenAI may mark a read-back with "context:"), or mostly prompt words, five
+ * of them in a row.
  */
 function echoesPrompt(text: string, prompt: string) {
   const heard = words(text).filter((word) => word !== "context");
