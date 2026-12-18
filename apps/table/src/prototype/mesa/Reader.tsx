@@ -52,6 +52,17 @@ export function Reader({ currentScene }: { currentScene?: string }) {
 
   useLayoutEffect(() => jump(false), []);
 
+  // While following, stay pinned when the feed or its window changes size (text size, art loading, rotation).
+  useEffect(() => {
+    const el = ref.current;
+    const content = el?.firstElementChild;
+    if (!following || !el || !content) return;
+    const observer = new ResizeObserver(() => jump(false));
+    observer.observe(el);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [following]);
+
   const tick = `${count}:${state.sending ?? ""}:${state.other ?? ""}`;
   useEffect(() => {
     if (following) jump(true);
