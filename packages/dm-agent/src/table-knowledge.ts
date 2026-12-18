@@ -154,19 +154,24 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
   const knownSceneNames = new Map(sceneNames.filter(({ name, visited }) =>
     visited || heard.some((text) => mentionsTableTerm(text, name))).map(({ id, name }) => [id, name]));
   const withheldSceneNames = [...new Set(sceneNames.filter(({ id }) => !knownSceneNames.has(id)).map(({ name }) => name))];
-  const privateEffectTerms = [...world?.tables.effects.values() ?? []].flatMap((effect) => {
-    if (!("source" in effect) || agentEffectTargetIsPublic(state, sessionId, effect)) return [];
-    const { name, text, endsWhen, target } = effect.effect;
-    return [name, text, ...target.kind === "party" ? [] : [target.id], ...endsWhen ? [endsWhen] : []];
-  });
   const here = partyPlace(state, sessionId).locationId;
-  const unseenEffectTargetTerms = [
+  const unseenNames = [
+    ...withheldSceneNames,
     ...[...world?.atlas.entities.values() ?? []].flatMap(({ definition, locationId }) =>
       definition.hidden || locationId !== here ? [definition.id, definition.name] : []),
-    ...[...world?.atlas.locations.values() ?? []].flatMap(({ definition }) =>
-      visitedLocations.has(definition.id) ? [] : [definition.id, definition.name]),
   ];
-  const privateEffectRelatedTerms = [...new Set([...privateEffectTerms, ...unseenEffectTargetTerms])];
+  const referencesUnseenTarget = (text: string) => unseenNames.some((term) => mentionsTableTerm(text, term));
+  const privateEffectTerms = [...world?.tables.effects.values() ?? []].flatMap((effect) => {
+    if (!("source" in effect)) return [];
+    const { name, text, endsWhen, target } = effect.effect;
+    const terms = [name, text, ...endsWhen ? [endsWhen] : []];
+    if (agentEffectTargetIsPublic(state, sessionId, effect)) return terms.filter(referencesUnseenTarget);
+    const targetName = target.kind === "entity" ? world?.atlas.entities.get(target.id)?.definition.name
+      : target.kind === "location" ? world?.atlas.locations.get(target.id)?.definition.name
+      : target.kind === "npc" ? world?.npcs.get(target.id)?.name : undefined;
+    return [...terms, ...target.kind === "party" ? [] : [target.id], ...targetName ? [targetName] : []];
+  });
+  const privateEffectRelatedTerms = [...new Set(privateEffectTerms)];
   const scenePattern = tableTermPattern(withheldSceneNames);
   const privateClueFacts = [...world?.clues.values() ?? []].filter(({ definition }) => !publicClues.has(definition.id))
     .map(({ definition }) => definition.fact);

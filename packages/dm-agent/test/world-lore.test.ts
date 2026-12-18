@@ -116,6 +116,13 @@ test("visiting an affected location does not turn hidden effect events into call
   assert.ok(!outcome.callbacks.some(({ ref }) => ref === `callback:e${applied.seq}` || ref === `callback:e${ended.seq}`));
 });
 
+test("NPC directions to an unvisited location remain public transcript text", (t) => {
+  const { store, context } = table(t);
+  const knowledge = tableKnowledge(store.project(), context.sessionId);
+  assert.ok(knowledge.withheldSceneNames.includes("Hollow Temple"));
+  assert.equal(knowledge.isPublicTranscriptText("Follow the eastern road to Hollow Temple."), true);
+});
+
 test("a Brain-proposed off-screen scene change commits through the engine; an on-screen one is refused", (t) => {
   const { store, context } = table(t);
   const plan = turnPlanSchema.parse({
