@@ -34,7 +34,7 @@ import { TablePacer, tablePacing } from "./table-pacing.js";
 import type { SeatActivity } from "./table-pacing.js";
 import type { SeatRevocations } from "./seat-revocations.js";
 import { commitTurnPlan } from "./rulekeeper.js";
-import { completedConditionalDepartures, narrateTurnOutcome } from "./turn-plan-executor.js";
+import { completedConditionalDepartures, narrateTurnOutcome, withheldTripTime } from "./turn-plan-executor.js";
 import type { DeparturePlan, HeldDeclaration, PlanExecutionResult } from "./turn-plan-executor.js";
 import { rewardText, terminalRewardCommands } from "./terminal-reward.js";
 import type { TerminalReward } from "./terminal-reward.js";
@@ -1923,7 +1923,10 @@ export class MultiplayerGame {
           if (carry.length) {
             const inputs = carry.flatMap(({ actor, span }) => standing.inputs.some(({ seat, text }) => seat === actor && text.includes(span))
               ? [{ seat: actor, text: span, carriedOver: true }] : []);
-            plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry] };
+            const tripTime = plan.tableActions?.passTime ? undefined
+              : [...pendingDepartures].reverse().map((pending) => withheldTripTime(pending.plan, pending.results)).find(Boolean);
+            plan = { ...plan, inputs: [...plan.inputs, ...inputs], intents: [...plan.intents, ...carry],
+              ...(tripTime && { tableActions: { ...plan.tableActions, passTime: tripTime } }) };
           }
         }
         execution = commitTurnPlan(plan, { read: () => this.#store.read(), record,
