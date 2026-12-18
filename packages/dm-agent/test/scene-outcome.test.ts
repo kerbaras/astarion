@@ -7564,6 +7564,40 @@ test("scene_question disambiguates head nouns and answers with visible state onl
   const crossedText = renderSceneOutcome(crossed.outcome);
   assert.match(crossedText, /Compuerta de Servicio ya está abierta/u);
   assert.doesNotMatch(crossedText, /no hay indicios/u);
+
+  const notice = setup(t, crossingCampaign, dry);
+  const confirmedQuestion = play(notice.store, notice.ctx, 1, [
+    { id: "q3", kind: "scene_question", actor: "bea", span: "¿Qué dice el aviso de la compuerta?",
+      questionOutcome: { status: "partially_answered", confirmed: "El aviso dice que ese encargo ya se cumplió y se pagó.",
+        unresolved: "No dice quién lo escribió." } },
+  ]);
+  const confirmedText = renderSceneOutcome(confirmedQuestion.outcome);
+  assert.match(confirmedText, /ya se cumplió y se pagó/u);
+  assert.doesNotMatch(confirmedText, /Compuerta de Servicio/u);
+
+  const stale = play(notice.store, notice.ctx, 2, [
+    { id: "loosen", kind: "interact", actor: "ana", span: "Aflojo el pasador", featureId: "compuerta_lateral",
+      transitionId: "aflojar_pasador" },
+    { id: "q4", kind: "scene_question", actor: "bea", span: "¿Cómo quedó la compuerta?",
+      questionOutcome: { status: "partially_answered", confirmed: "La compuerta sigue igual que antes.",
+        unresolved: "No se sabe si cede." } },
+  ]);
+  const staleText = renderSceneOutcome(stale.outcome);
+  assert.match(staleText, /Compuerta de Servicio/u);
+  assert.doesNotMatch(staleText, /sigue igual/u);
+
+  const notePlan = plan(notice.store, 3, [
+    { id: "q5", kind: "scene_question", actor: "bea", span: "¿Qué dice el aviso de la compuerta?",
+      questionOutcome: { status: "partially_answered", confirmed: "El aviso dice que ese encargo ya se cumplió y se pagó.",
+        unresolved: "No dice quién lo escribió." } },
+  ]);
+  notice.store.record({ type: "set_inventory", playerId: "ana", itemId: "coins", quantity: 1 }, notice.ctx);
+  const noteExecution = executeTurnPlan(notePlan, notice.store, notice.ctx, { manualRolls: false });
+  const noteEvents = notice.store.read();
+  const unrelatedText = renderSceneOutcome(buildSceneOutcome({ events: noteEvents, state: replay(noteEvents, d20Ruleset),
+    sessionId: notice.ctx.sessionId, execution: noteExecution, delivered: [] }));
+  assert.match(unrelatedText, /ya se cumplió y se pagó/u);
+  assert.doesNotMatch(unrelatedText, /Compuerta de Servicio/u);
 });
 
 test("partial travel and return to an unconscious ally never credit unmoved heroes with arriving", (t) => {

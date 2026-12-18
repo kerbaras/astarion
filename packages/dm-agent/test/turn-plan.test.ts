@@ -3756,6 +3756,28 @@ for (const partial of [false, true]) {
   });
 }
 
+test("a paid job reads as closed in the Brain's context when the party returns to its scene", (t) => {
+  const kit = sluiceKit();
+  const topology = kit.kit.topologies[0];
+  topology.routes.find(({ id }) => id === "enter_travel")!.crossing = "El grupo vuelve con el plano.";
+  topology.jobRewards = [{ id: "survey", routeIds: ["enter_travel"], npcId: "harbormaster", amount: 25, proof: "el plano" }];
+  kit.kit.npcs.push({ ...kit.kit.npcs[0], id: "harbormaster", name: "Capitana", offers: [] });
+  topology.scenes[1].npcIds.push("harbormaster");
+  const { store, ctx, state, play } = combatTable(t, 12, kit);
+  const jobs = () => buildPlanContext(state(), store.read(), ctx.sessionId, []).jobs;
+  assert.deepEqual(jobs(), [{ id: "survey", sceneIds: ["yard"], payerId: "harbormaster", status: "open" }]);
+
+  play("ana", { kind: "travel", routeId: "enter_travel" });
+  play("ana", { kind: "travel", routeId: "back" });
+  assert.equal(projectScene(state(), ctx.sessionId)?.id, "yard");
+  assert.deepEqual(jobs(), [{
+    id: "survey", sceneIds: ["yard"], payerId: "harbormaster", status: "paid",
+    paid: { presenter: "Ana", recipient: "centinela", amount: 25, proof: "el plano" },
+  }]);
+  play("ana", { kind: "travel", routeId: "enter_travel" });
+  assert.equal(store.read().filter(({ type }) => type === "quest_set").length, 1);
+});
+
 test("a held opening attack asks for its manual roll on its hero's turn and resumes", (t) => {
   const { store, ctx, rules } = combatTable(t);
   const plan = (turn: number, actor: string, text: string): TurnPlan => ({
