@@ -118,8 +118,9 @@ export const BUILTIN_PRESET_IDS: ReadonlySet<string> = new Set([
 
 const DAMAGE = { leve: "1d4", media: "@weapon + @stat", grave: "@weapon + 1d6 + @stat" } as const;
 const HEALING = { leve: "1d4", media: "1d6 + @stat", grave: "2d6 + @stat" } as const;
+const FAILURE_HARM = { leve: "1d4", media: "1d6", grave: "2d6" } as const;
 const GRAVE_MP = 2;
-export const improvisationRevision = 6;
+export const improvisationRevision = 7;
 export const registeredPresetRevision = 5;
 
 const actionWords = (text: string) => text.normalize("NFD").toLowerCase().replace(/\p{M}/gu, "")
@@ -200,7 +201,8 @@ function improvisationCosts(input: Improvisation, actor: Combatant | undefined, 
 /**
  * Turns an improvised action into a preset from fixed tables, so the model picks
  * tiers and the engine picks numbers. Damage and conditions only land on a
- * successful roll, and at most one effect deals damage. A hard check can replace
+ * successful roll, and at most one effect deals damage. A failed check can cost
+ * the actor harm or a condition, so a failure changes the fiction. A hard check can replace
  * the flat grave-tier surcharge, but not a consumable or class-skill cost.
  */
 export function priceImprovisation(input: Improvisation, actor?: Combatant, revision = improvisationRevision): Preset {
@@ -227,6 +229,13 @@ export function priceImprovisation(input: Improvisation, actor?: Combatant, revi
     if (effect.tier === "grave" && !hardCheck) mp = Math.max(mp, GRAVE_MP);
     return { when: onSuccess, to: "target", stat: "hp", op: "sub", value: DAMAGE[effect.tier] };
   });
+  const { onFailure } = input;
+  if (onFailure && revision < 7) throw new Error("Improvised failure costs need revision 7");
+  if (onFailure && roll?.kind !== "check") throw new Error("An improvised failure cost needs a check");
+  const failureEffects: PresetEffect[] = [
+    ...(onFailure?.harm ? [{ when: "failure", to: "self", stat: "hp", op: "sub", value: FAILURE_HARM[onFailure.harm] } as const] : []),
+    ...(onFailure?.condition ? [{ when: "failure", to: "self", stat: "condition", op: "set", value: onFailure.condition } as const] : []),
+  ];
   let spentItems = dependencies.items;
   if (revision >= 6) {
     spentItems = input.consumedItemIds ?? [];
@@ -255,6 +264,6 @@ export function priceImprovisation(input: Improvisation, actor?: Combatant, revi
     range: input.target === "self" ? "self" : roll?.kind === "attack" ? input.range ?? "weapon" : input.range ?? "cerca",
     target: input.target,
     ...(roll ? { roll } : {}),
-    effects,
+    effects: [...effects, ...failureEffects],
   };
 }

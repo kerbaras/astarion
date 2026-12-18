@@ -2564,6 +2564,7 @@ function adjudicateAct(
         actorId: hero.id, ...(typeof action === "string" ? { presetId: action } : { improvisation: action }),
         ...(typeof action !== "string" && intent.quickLook && { quickLook: true }),
         ...(typeof action !== "string" && intent.reachFeatureId && { reachFeatureId: intent.reachFeatureId }),
+        ...(typeof action !== "string" && intent.improvisation?.onFailure && { failureCost: intent.improvisation.onFailure.cost }),
         ...(targetId && { targetId }), ...(intent.stat && { stat: intent.stat }),
       },
       ...(intent.inspiration && { inspiration: true }),

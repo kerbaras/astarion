@@ -168,7 +168,7 @@ test("old improvised potion rolls replay, but new commands enforce stock", () =>
   const current = record({ ...potion, args: { ...potion.args, actor: { actorKind: "character", sheet: stocked },
     improvisation: { ...improvisation, consumedItemIds: ["pocion_vida"] } } });
   assert.equal(current.type, "roll_requested");
-  assert.equal(current.payload.pending.revision, 6);
+  assert.equal(current.payload.pending.revision, 7);
   record({ type: "answer_roll", rollId: current.payload.rollId, answer: { faces: [3] } });
   const currentResult = record(resumeRule(replay(log, d20Ruleset), current.payload.rollId));
   assert.equal(currentResult.type, "rule_resolved");

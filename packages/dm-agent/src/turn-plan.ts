@@ -180,7 +180,7 @@ export const turnPlanIntentSchema = z.strictObject({
   stuntSource: stuntSourceSchema.optional(),
   improvisation: sceneImprovisationSchema.optional(),
   quickLook: z.literal(true).optional(),
-}).superRefine(({ kind, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId }, ctx) => {
+}).superRefine(({ kind, ruleAnswer, improvisation, recallId, findingRef, findingFromIntentId, reachFeatureId, targetId, actor, questionOutcome, dialogueKind, intermediateStop, departureCondition, sharedDeparture, moveAction, span, gestureSpan, observationResult, navigation, routeId, destinationId, quickLook }, ctx) => {
   if (navigation && (kind !== "travel" || !routeId || destinationId)) {
     ctx.addIssue({ code: "custom", path: ["navigation"], message: "navigation requiere un intent travel con routeId, sin destinationId." });
   }
@@ -208,6 +208,9 @@ export const turnPlanIntentSchema = z.strictObject({
       : improvisation ? improvisationCheckError(improvisation) : "Falta describir la maniobra improvisada."
     : improvisation && "Solo kind:improvise lleva improvisation.";
   if (message) ctx.addIssue({ code: "custom", path: ["improvisation"], message });
+  if (improvisation?.onFailure && (improvisation.roll !== "check" || quickLook)) {
+    ctx.addIssue({ code: "custom", path: ["improvisation", "onFailure"], message: "Solo una prueba improvisada (roll:\"check\") que no sea una ojeada lleva onFailure." });
+  }
   if (reachFeatureId && (kind !== "improvise" || improvisation?.roll !== "check"
     || improvisation.target !== "ally" || !targetId || targetId === actor)) {
     ctx.addIssue({ code: "custom", path: ["reachFeatureId"], message: "Indicá una prueba improvisada para ayudar a otro héroe a alcanzar un feature." });
@@ -508,6 +511,7 @@ Reglas estrictas:
 - Tipos de intent (usá SOLO estos kinds): ${TURN_PLAN_KINDS.join(", ")}. Son formas de resolver acciones, no un menú que limite lo que el jugador puede intentar.
 - Elegí la transición o prueba canónica cuando el jugador declara esa misma acción, aunque la abrevie o parafrasee ("Invierto el pulso del sello"). Compartir palabras no basta: si cambia el objeto, la finalidad o declara una maniobra más amplia que la opción escrita, resolvé lo que dijo, no la coincidencia de texto.
 - Si ninguna opción canónica ejecuta lo que dijo el jugador, usá kind:"improvise" con improvisation. Conservá en span su maniobra literal, en name la maniobra concreta y en targetId su objetivo canónico si es otra persona; no cambies el medio, objetivo ni propósito para encajar en una acción escrita. Ejemplos: "Ato la soga y se la tiro a Lucho" es tirar la soga a Lucho (no atarla a la pasarela ni habilitar el cruce), y "Me escondo" es esconderse (no un move_local vacío). Si hay riesgo, oposición o consecuencias inciertas, usá roll:"check" con stat y difficulty (y skill si corresponde), o roll:"attack" para un ataque; usá roll:"none" solo si no hay incertidumbre relevante. Omití damage, healing y condition cuando el resultado sea solo narrativo; para un PNJ fuera de combate que recibe una maniobra narrativa usá target:"any" con su targetId. No uses improvise para sortear requisitos, repetir una prueba cerrada, ejecutar un cambio de feature o ruta sin la transición canónica, ni suplir habilidades u objetos faltantes.
+- Un fallo nunca es solo «no lo consigue»: toda maniobra improvisada con roll:"check", salvo la ojeada quickLook, lleva improvisation.onFailure.cost con lo que sale mal si falla, concreto y en la ficción: cae y se golpea, hace ruido, pierde tiempo o terreno, suelta o rompe algo, alguien lo nota. Si el fallo lo lastima, agregá harm (leve, media o grave); si lo deja derribado, asustado o similar, agregá condition. El motor fija los números y los aplica al actor solo si falla. El costo no inventa PNJ, objetos ni hechos nuevos. Por ejemplo, fallar el salto de una cascada es resbalar y golpearse contra las rocas (harm:"leve", condition:"derribado"), no quedarse sin saltar. Un éxito logra lo que intenta solo hasta donde la escena lo permite: no hace aparecer lo que busca ni confirma lo que el jugador supone. Si busca algo o a alguien que no está, el éxito descubre lo que realmente hay: la silueta que parecía la reina druida resulta ser una rama.
 - Alcance en exploración: scene.features[].approach describe cómo llegar a ese elemento; su zone es la posición que exige la interacción directa. Para acercarse, usá move_local con targetId del feature, no una improvisación ni un viaje. Si pregunta cómo llegar o qué le impide alcanzar un elemento, usá scene_question con reachQuestion:true y targetId del feature. Para una maniobra narrativa sin transición canónica sobre un feature, usá improvise con targetId del feature, target:"any", roll:"none" o "check" según el riesgo, y sin efectos sobre combatientes. Eso no cambia el estado canónico del feature. Usá el elemento canónico para sus partes: los barrotes o el cerrojo para la reja, y la grieta, runa partida o glifo para el sello del arco. No inventes una altura ni otra barrera. Un intento de empujar la reja usa su transición de abrir si existe, aun si antes falta soltar o forzar el cierre.
 - Si un héroe alza, impulsa o sostiene a otro para que alcance directamente un feature con zone, registrá kind:"improvise" con reachFeatureId de ese feature, targetId del aliado, target:"ally" y roll:"check". Ordenalo antes de la maniobra beneficiada si se declaran juntas. Un éxito se refleja en scene.reachAssists y habilita la interacción sin acercamiento separado; no repitas la tirada si el mismo aliado sigue sosteniéndolo. Esto no abre rutas ni cambia el estado del elemento sin su acción canónica. Por ejemplo, trazar el cierre en la grieta del sello es la transición que lo sella; si ya se selló no se necesita repetirla, y si aún no se leyó la runa, ese paso sigue siendo necesario.
 - Nunca inventes daño, curación, costos, resultados de tiradas ni cambios de estado. Usá únicamente referencias canónicas presentes en el contexto (IDs de habilidades, objetos, features, transiciones, pruebas, PNJs, pistas, rutas y salidas).
@@ -1961,7 +1965,7 @@ export function tableMemory(
 }
 
 export interface PlanCritique {
-  kind: "repeated_npc_reply" | "empty_observe";
+  kind: "repeated_npc_reply" | "empty_observe" | "costless_failure";
   intentId: string;
   detail: string;
   nudged: boolean;
@@ -2209,6 +2213,16 @@ function critiqueTurnPlan(
         intentId: intent.id,
         detail: `observe sin featureId ni observationResult (${intent.span})`,
         nudge: `El intent observe «${intent.span}» (${intent.id}) no apunta a ningún featureId ni trae observationResult, así que resolvería sin nada que narrar. Si corresponde a un elemento visible de scene.features, agregá su featureId; si no hay nada oculto ahí, agregá observationResult sin comillas ni diálogo indicando brevemente qué revisa el personaje y qué queda descartado sin inventar secretos ni describir elementos de scene.features.`,
+      };
+    }
+
+    if (intent.kind === "improvise" && intent.improvisation?.roll === "check" && !intent.improvisation.onFailure && !intent.quickLook) {
+      return {
+        key: `costless_failure:${intent.actor}:${intent.span}`,
+        kind: "costless_failure",
+        intentId: intent.id,
+        detail: `prueba improvisada sin onFailure (${intent.span})`,
+        nudge: `La maniobra «${intent.span}» (${intent.id}) es una prueba sin improvisation.onFailure, así que fallarla no cambiaría nada. Agregá onFailure.cost con lo que sale mal si falla, concreto y sin inventar PNJ, objetos ni hechos nuevos, y harm o condition si el fallo lastima o deja en una condición al actor.`,
       };
     }
 

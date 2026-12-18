@@ -286,7 +286,7 @@ export function resolvePreset(
       : rollAmount(dice, actor, preset, effect, { stat }, attack?.critical ?? false);
     const before = statValue(entity, effect);
     const applied = applyEffect(entity, effect, amount, initialActor.sheet.id);
-    targetDowned ||= applied.downed;
+    targetDowned ||= applied.downed && entity.sheet.id === target.sheet.id;
     if (entity.sheet.id === actor.sheet.id) actor = applied.entity;
     if (entity.sheet.id === target.sheet.id) target = applied.entity;
     effects.push({

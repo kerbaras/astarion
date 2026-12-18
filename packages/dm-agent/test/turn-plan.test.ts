@@ -1190,6 +1190,62 @@ test("runtime 2 resolves an improvised rope throw and hiding without changing au
   assert.match(facts, /Esconderse.*no lo consigue/iu);
 });
 
+test("a failed improvised check costs the hero what the planner staked, and the narration must voice it", async (t) => {
+  const { store, ctx } = setupStore(t);
+  const inputs = [
+    { seat: "ana", text: "Salto la cascada" },
+    { seat: "bea", text: "Salto detrás de Ana" },
+  ];
+  const jump = { roll: "check", stat: "AGI", skill: "atletismo", difficulty: "media", target: "self" } as const;
+  const fall = { cost: "resbala en las rocas mojadas y cae al agua helada", harm: "leve", condition: "derribado" } as const;
+  const critiques: { kind: string; nudged: boolean }[] = [];
+  let attempts = 0;
+  const events = store.read();
+  const plan = await planTurn({
+    async generate() {
+      const attempt = attempts++;
+      return { calls: [{ id: "plan", name: "submit_turn_plan", args: {
+        intents: [
+          { id: "ana_jump", kind: "improvise", actor: "ana", span: inputs[0].text,
+            improvisation: { id: "saltar_cascada", name: "Saltar la cascada", ...jump, ...(attempt > 0 && { onFailure: fall }) } },
+          { id: "bea_jump", kind: "improvise", actor: "bea", span: inputs[1].text,
+            improvisation: { id: "saltar_cascada", name: "Saltar la cascada", ...jump, onFailure: fall } },
+        ],
+      } }] };
+    },
+  }, { runId: ctx.sessionId, turn: 1, sessionId: ctx.sessionId, state: replay(events), events, inputs,
+    onCritique: (critique) => critiques.push(critique) });
+  assert.equal(attempts, 2);
+  assert.deepEqual(critiques.map(({ kind, nudged }) => [kind, nudged]), [["costless_failure", true]]);
+
+  const sheet = (id: string) => replay(store.read()).party.get(id)!.sheet as CharacterSheet;
+  const before = { ana: sheet("ana").hp, bea: sheet("bea").hp };
+  const typed = [["ana", 1], ["ana", 3], ["bea", 20]];
+  let done = executeTurnPlan(plan, store, ctx, { manualRolls: true });
+  while (done.pendingRoll) {
+    const [seat, face] = typed.shift()!;
+    assert.equal(done.pendingRoll.playerId, seat);
+    done = executeTurnPlan(plan, store, ctx, {
+      manualRolls: true, existingResults: done.results,
+      resumedRoll: { rollId: done.pendingRoll.rollId, answer: { faces: [face as number] } },
+    });
+  }
+  assert.deepEqual(typed, [], "Ana types her own harm die after the 1");
+  assert.deepEqual(done.results.map(({ status }) => status), ["applied", "applied"]);
+  const ana = sheet("ana");
+  assert.equal(ana.hp, before.ana - 3);
+  assert.ok(ana.conditions.some(({ kind }) => kind === "derribado"));
+  assert.equal(sheet("bea").hp, before.bea, "a success costs nothing");
+
+  const finalEvents = store.read();
+  const outcome = buildSceneOutcome({ state: replay(finalEvents, "pinned"), events: finalEvents, sessionId: ctx.sessionId, execution: done, delivered: [] });
+  const fell = outcome.beats.find(({ fact }) => /Ana intenta saltar la cascada/u.test(fact));
+  assert.equal(fell?.requiredText, fall.cost);
+  assert.match(fell!.fact, new RegExp(`pero falla: ${fall.cost}; 3 de daño a Ana, Ana queda derribado`, "u"));
+  assert.doesNotMatch(fell!.fact, /no lo consigue/u);
+  assert.match(outcome.beats.map(({ fact }) => fact).join("\n"), /Bea intenta saltar la cascada y lo consigue/u);
+});
+
 test("a feature action prefix does not override a literal rope throw, but securing the walkway still uses the transition", async (t) => {
   const kit = sluiceKit();
   kit.kit.npcs.find(({ id }) => id === "guard")!.name = "Lucho";
