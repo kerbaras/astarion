@@ -292,12 +292,39 @@ test("an NPC can direct players to a public local shop without promising its sto
     dialogueKind: "local_guidance", routeId: "shop_route",
     questionOutcome: { status: "partially_answered", unresolved: "No sé si les quedan vendas." },
   }], [], transcript);
-  assert.match(renderSceneOutcome(outcome), /Preguntá en Almacén del puente.*No sé si les quedan vendas/iu);
+  assert.match(renderSceneOutcome(outcome), /Vayan a Almacén del puente\..*No sé si les quedan vendas/iu);
   const { outcome: reachable } = play(store, ctx, 2, [{
     id: "directions", kind: "talk", actor: "ana", span: "¿Dónde compro vendas?", npcId: "guard",
     dialogueKind: "local_guidance", routeId: "shop_route",
   }]);
-  assert.match(renderSceneOutcome(reachable), /Preguntá en Almacén del puente/iu);
+  assert.match(renderSceneOutcome(reachable), /Vayan a Almacén del puente/iu);
+});
+
+test("an NPC can point the way to a known place outside the locality on an open route", (t) => {
+  const campaign = kit();
+  campaign.kit.regions.push({ id: "hills", name: "Colinas" });
+  campaign.kit.topologies[0].scenes.push({
+    id: "mill", name: "Molino de la loma", regionId: "hills", x: 2, y: 0,
+    sensoryFrame: "Aspas quietas sobre la loma.", question: "¿Qué hacen?", npcIds: [], features: [], terminal: true,
+  });
+  campaign.kit.topologies[0].routes.push({ id: "mill_road", from: "yard", to: "mill", method: "travel", requires: [] });
+  const { store, ctx } = setup(t, campaign);
+  const way: TurnPlanIntent = {
+    id: "way", kind: "talk", actor: "ana", span: "¿Cómo llegamos al molino de la loma?", npcId: "guard",
+    dialogueKind: "local_guidance", routeId: "mill_road", questionOutcome: { status: "answered" },
+  };
+  const { execution, outcome } = play(store, ctx, 1, [way, { ...way, id: "way_too", actor: "bea" }]);
+  assert.deepEqual(execution.results.map(({ status, guidanceDestinationId }) => ({ status, guidanceDestinationId })),
+    [{ status: "applied", guidanceDestinationId: "mill" }, { status: "applied", guidanceDestinationId: "mill" }]);
+  const text = renderSceneOutcome(outcome);
+  assert.match(text, /«Vayan a Molino de la loma\.»/u);
+  assert.doesNotMatch(text, /Preguntá en|ruta abierta/u);
+  assert.deepEqual(outcome.beats.flatMap(({ answeredIntentIds }) => answeredIntentIds ?? []), ["way", "way_too"]);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+  const { outcome: nearby } = play(store, ctx, 2, [{ ...way, id: "hall", span: "¿Cómo llego a la Sala de cadenas?", routeId: "walk" }]);
+  assert.match(renderSceneOutcome(nearby), /«Vayan a Sala de cadenas\.»/u);
+  const { execution: closed } = play(store, ctx, 3, [{ ...way, id: "gate", routeId: "bargain" }]);
+  assert.equal(closed.results[0].rejection?.code, "invalid_source");
 });
 
 test("an NPC who raised a lead points the party to where it can follow it without revealing the clue", (t) => {
