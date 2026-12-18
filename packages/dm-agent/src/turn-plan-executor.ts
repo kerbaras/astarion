@@ -1707,8 +1707,9 @@ function adjudicateIntent(
             spentAction: inCombat, guidanceDestinationId: route.to } };
         }
         if (mode === "lead") {
-          const lead = npcLeads(state, sessionId, npc.id).find(({ clueId }) => clueId === intent.clueId);
-          if (!lead || !intent.routeId || openTravelRoute(state, sessionId, intent)?.to !== lead.to) {
+          const lead = npcLeads(state, sessionId, npc.id)
+            .find(({ clueId, routeIds }) => clueId === intent.clueId && routeIds.includes(intent.routeId ?? ""));
+          if (!lead) {
             return { result: reject(intent, "invalid_source", "Ese personaje no conoce un rumbo abierto hacia esa pista.", state, sessionId) };
           }
           return { result: { intentId: intent.id, kind: "talk", actor: intent.actor, status: "applied", eventSeqs: [],
