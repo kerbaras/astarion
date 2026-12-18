@@ -1,0 +1,242 @@
+// The prototype's whole table state as one reducer. Timers live in
+// useSimulation; this file only says what each simulated event does.
+import { CHARACTERS } from "../data/characters";
+import { actorName, INITIATIVE, STAT_NAMES } from "../data/party";
+import { COMBAT_BEATS, COMBAT_OPENING, REPLIES, ROLL_OUTCOMES, STORY } from "../data/story";
+import type { Entry, Paragraph } from "../data/types";
+
+export type Mode = "exploracion" | "combate";
+export type Narration = "idle" | "thinking" | "speaking" | "paused";
+export type Ptt = "ready" | "recording" | "cancelling" | "transcribing";
+export type MicMode = "ptt" | "llamada";
+export type Request = { label: string; bonus: number; dc: number };
+
+type Cue = { paragraphs: Paragraph[]; then?: "nextTurn" | { request: Request } };
+
+export type TableState = {
+  seatId: string;
+  mode: Mode;
+  round: number;
+  turn: number;
+  entries: Entry[];
+  queue: Cue[];
+  narration: Narration;
+  /** The narration entry Ciro is reading and how far he got. */
+  speaking?: { entryId: string; paragraph: number; then?: Cue["then"] };
+  voice: boolean;
+  voiceError: boolean;
+  mic: MicMode;
+  muted: boolean;
+  callSpeaking: boolean;
+  ptt: Ptt;
+  undo?: string;
+  draft?: string;
+  request?: Request;
+  /** Someone else holding the floor in exploration. */
+  other?: string;
+  reconnecting: boolean;
+  ended: boolean;
+  empty: boolean;
+  lineIndex: number;
+  replyIndex: number;
+  counter: number;
+};
+
+export type Action =
+  | { type: "mode"; mode: Mode }
+  | { type: "think" }
+  | { type: "speak" }
+  | { type: "advance" }
+  | { type: "pause" }
+  | { type: "resume" }
+  | { type: "skip" }
+  | { type: "voice"; on: boolean }
+  | { type: "voiceError"; on: boolean }
+  | { type: "pttStart" }
+  | { type: "pttCancelling"; on: boolean }
+  | { type: "pttRelease" }
+  | { type: "pttSend" }
+  | { type: "send"; text: string }
+  | { type: "undo" }
+  | { type: "settle" }
+  | { type: "draft"; text?: string }
+  | { type: "request"; request: Request }
+  | { type: "roll"; die: number; physical: boolean }
+  | { type: "passTurn" }
+  | { type: "actorBeat" }
+  | { type: "mic"; mode: MicMode }
+  | { type: "mute" }
+  | { type: "callSpeak"; on: boolean }
+  | { type: "other"; name?: string }
+  | { type: "reconnecting"; on: boolean }
+  | { type: "ended"; on: boolean }
+  | { type: "empty"; on: boolean };
+
+export function initialState(seatId: string): TableState {
+  return {
+    seatId, mode: "exploracion", round: 1, turn: 0, entries: STORY, queue: [], narration: "idle",
+    voice: true, voiceError: false, mic: "ptt", muted: false, callSpeaking: false, ptt: "ready",
+    reconnecting: false, ended: false, empty: false, lineIndex: 0, replyIndex: 0, counter: 0,
+  };
+}
+
+export const currentActor = (state: TableState) => INITIATIVE[state.turn];
+export const isMyTurn = (state: TableState) => state.mode === "combate" && currentActor(state) === state.seatId;
+export const nextActor = (state: TableState) => INITIATIVE[(state.turn + 1) % INITIATIVE.length];
+export const voiceLive = (state: TableState) => state.voice && !state.voiceError;
+
+/** Paragraphs of an entry the reader should show right now. */
+export function visibleParagraphs(state: TableState, entry: Entry & { kind: "narration" }) {
+  return state.speaking?.entryId === entry.id ? entry.paragraphs.slice(0, state.speaking.paragraph + 1) : entry.paragraphs;
+}
+
+const id = (state: TableState, prefix: string) => `${prefix}-${state.counter}`;
+
+function enqueue(state: TableState, cue: Cue): TableState {
+  return { ...state, queue: [...state.queue, cue] };
+}
+
+function finishCue(state: TableState, then: Cue["then"]): TableState {
+  if (!then) return state;
+  if (then === "nextTurn") return nextTurn(state);
+  const request = then.request;
+  const entry: Entry = { id: id(state, "q"), kind: "request", seatId: state.seatId, label: request.label, bonus: request.bonus, dc: request.dc };
+  return { ...state, counter: state.counter + 1, request, entries: [...state.entries, entry] };
+}
+
+function nextTurn(state: TableState): TableState {
+  const turn = (state.turn + 1) % INITIATIVE.length;
+  return { ...state, turn, round: turn === 0 ? state.round + 1 : state.round };
+}
+
+function sendLine(state: TableState, text: string): TableState {
+  const callout = state.mode === "combate" && !isMyTurn(state);
+  const entry: Entry = { id: id(state, "p"), kind: "player", seatId: state.seatId, text, callout };
+  const next = { ...state, counter: state.counter + 1, entries: [...state.entries, entry], draft: undefined, ptt: "ready" as const, callSpeaking: false };
+  if (callout) return next;
+  return { ...next, undo: entry.id };
+}
+
+/** Ciro's answer to whatever the player just said, once the undo window closes. */
+function replyTo(state: TableState): TableState {
+  const sheet = CHARACTERS[state.seatId];
+  if (isMyTurn(state)) {
+    const request = { label: "Ataque", bonus: sheet.attack.bonus, dc: 12 };
+    return enqueue(state, { paragraphs: [{ text: `Ciro mira la mesa. «A ver si te sale: tirá ${request.label}.»` }], then: { request } });
+  }
+  const reply = REPLIES[Math.min(state.replyIndex, REPLIES.length - 1)];
+  return enqueue({ ...state, replyIndex: state.replyIndex + 1 }, { paragraphs: reply });
+}
+
+export function reducer(state: TableState, action: Action): TableState {
+  switch (action.type) {
+    case "mode": {
+      if (action.mode === state.mode) return state;
+      if (action.mode === "exploracion") return { ...state, mode: "exploracion", request: undefined, queue: [] };
+      const fight = COMBAT_OPENING.map((entry) => ({ ...entry, id: `${entry.id}-${state.counter}` }));
+      const [scene, opening] = fight;
+      return {
+        ...state, mode: "combate", round: 1, turn: 0, other: undefined, request: undefined, counter: state.counter + 1,
+        entries: [...state.entries, scene],
+        queue: [{ paragraphs: opening.kind === "narration" ? opening.paragraphs : [] }],
+      };
+    }
+    case "think":
+      return { ...state, narration: "thinking" };
+    case "speak": {
+      const [cue, ...rest] = state.queue;
+      if (!cue) return { ...state, narration: "idle" };
+      const entry: Entry = { id: id(state, "n"), kind: "narration", paragraphs: cue.paragraphs };
+      const base = { ...state, queue: rest, counter: state.counter + 1, entries: [...state.entries, entry] };
+      if (!voiceLive(state)) return finishCue({ ...base, narration: "idle", speaking: undefined }, cue.then);
+      return { ...base, narration: "speaking", speaking: { entryId: entry.id, paragraph: 0, then: cue.then } };
+    }
+    case "advance": {
+      const speaking = state.speaking;
+      if (!speaking) return state;
+      const entry = state.entries.find((candidate) => candidate.id === speaking.entryId);
+      const total = entry?.kind === "narration" ? entry.paragraphs.length : 0;
+      if (speaking.paragraph + 1 < total) return { ...state, speaking: { ...speaking, paragraph: speaking.paragraph + 1 } };
+      return finishCue({ ...state, narration: "idle", speaking: undefined }, speaking.then);
+    }
+    case "pause":
+      return state.narration === "speaking" ? { ...state, narration: "paused" } : state;
+    case "resume":
+      return state.narration === "paused" ? { ...state, narration: "speaking" } : state;
+    case "skip":
+      return state.speaking ? finishCue({ ...state, narration: "idle", speaking: undefined }, state.speaking.then) : state;
+    case "voice": {
+      const next = { ...state, voice: action.on };
+      return action.on || !state.speaking ? next : finishCue({ ...next, narration: "idle", speaking: undefined }, state.speaking.then);
+    }
+    case "voiceError": {
+      const next = { ...state, voiceError: action.on };
+      return !action.on || !state.speaking ? next : finishCue({ ...next, narration: "idle", speaking: undefined }, state.speaking.then);
+    }
+    case "pttStart":
+      return state.ptt === "ready" ? { ...state, ptt: "recording" } : state;
+    case "pttCancelling":
+      return state.ptt === "recording" || state.ptt === "cancelling" ? { ...state, ptt: action.on ? "cancelling" : "recording" } : state;
+    case "pttRelease":
+      if (state.ptt === "cancelling") return { ...state, ptt: "ready" };
+      return state.ptt === "recording" ? { ...state, ptt: "transcribing" } : state;
+    case "pttSend": {
+      if (state.ptt !== "transcribing") return state;
+      const sheet = CHARACTERS[state.seatId];
+      if (state.mode === "combate") return sendLine(state, isMyTurn(state) ? sheet.combatLine : sheet.callout);
+      const text = state.draft ?? sheet.lines[state.lineIndex % sheet.lines.length];
+      return sendLine({ ...state, lineIndex: state.draft ? state.lineIndex : state.lineIndex + 1 }, text);
+    }
+    case "send":
+      return sendLine(state, action.text);
+    case "undo":
+      return state.undo ? { ...state, undo: undefined, entries: state.entries.filter((entry) => entry.id !== state.undo) } : state;
+    case "settle":
+      return state.undo ? replyTo({ ...state, undo: undefined }) : state;
+    case "draft":
+      return { ...state, draft: action.text };
+    case "request":
+      return finishCue({ ...state, other: undefined }, { request: action.request });
+    case "roll": {
+      const request = state.request;
+      if (!request) return state;
+      const total = action.die + request.bonus;
+      const success = total >= request.dc;
+      const roll: Entry = { id: id(state, "r"), kind: "roll", seatId: state.seatId, label: request.label, die: action.die, bonus: request.bonus, dc: request.dc, physical: action.physical };
+      const outcome = ROLL_OUTCOMES[request.label] ?? ROLL_OUTCOMES.default;
+      const entries = state.entries.map((entry) => (entry.kind === "request" && !entry.resolved ? { ...entry, resolved: true } : entry));
+      return enqueue(
+        { ...state, request: undefined, counter: state.counter + 1, entries: [...entries, roll] },
+        { paragraphs: success ? outcome.success : outcome.failure, then: state.mode === "combate" ? "nextTurn" : undefined },
+      );
+    }
+    case "passTurn":
+      return isMyTurn(state) ? enqueue({ ...state, request: undefined }, { paragraphs: [{ text: `${actorName(state.seatId)} se guarda el movimiento y espera.` }], then: "nextTurn" }) : state;
+    case "actorBeat": {
+      const actor = currentActor(state);
+      const beat = COMBAT_BEATS[actor] ?? { text: `${actorName(actor)} se mueve entre los pilotes.` };
+      const roll: Entry[] = beat.roll ? [{ id: id(state, "r"), kind: "roll", seatId: actor, ...beat.roll }] : [];
+      return enqueue({ ...state, counter: state.counter + 1, entries: [...state.entries, ...roll] }, { paragraphs: [{ text: beat.text }], then: "nextTurn" });
+    }
+    case "mic":
+      return { ...state, mic: action.mode, muted: false, callSpeaking: false, ptt: "ready" };
+    case "mute":
+      return { ...state, muted: !state.muted, callSpeaking: false };
+    case "callSpeak":
+      return { ...state, callSpeaking: action.on };
+    case "other":
+      return { ...state, other: action.name };
+    case "reconnecting":
+      return { ...state, reconnecting: action.on, ptt: "ready" };
+    case "ended":
+      return { ...state, ended: action.on };
+    case "empty":
+      return { ...state, empty: action.on };
+  }
+}
+
+export const statRequest = (seatId: string, stat: keyof typeof STAT_NAMES, dc = 13): Request => ({
+  label: STAT_NAMES[stat],
+  bonus: CHARACTERS[seatId].stats[stat],
+  dc,
+});

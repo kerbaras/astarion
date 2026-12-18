@@ -1,0 +1,240 @@
+/* Entrada */
+.entrada {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  max-width: var(--column);
+  margin: 0 auto;
+}
+
+.entrada-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-12) var(--gutter) var(--s-6);
+}
+
+.entrada-chapter {
+  margin-top: var(--s-12);
+  color: var(--bone-2);
+}
+
+.entrada .display {
+  margin-top: var(--s-2);
+}
+
+.seat-picker {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--s-8);
+}
+
+.seat-picker legend {
+  margin-bottom: var(--s-3);
+}
+
+.seat-row {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 72px;
+  padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--rule);
+  border-left: 3px solid transparent;
+  cursor: pointer;
+}
+
+.seat-row input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.seat-row:has(input:focus-visible) {
+  outline: 2px solid var(--bone);
+  outline-offset: -2px;
+}
+
+.seat-row.is-checked {
+  background: var(--surface);
+  border-left-color: var(--ember);
+}
+
+.seat-row.is-taken {
+  cursor: not-allowed;
+}
+
+.seat-row.is-taken .heading {
+  color: var(--bone-2);
+}
+
+.seat-row.is-taken .disc {
+  background: var(--surface-2);
+  color: var(--bone-2);
+}
+
+.seat-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.entrada-foot {
+  position: sticky;
+  bottom: 0;
+  padding: var(--s-3) var(--gutter) max(var(--s-4), var(--safe-bottom));
+  background: var(--ground);
+  border-top: 1px solid var(--rule);
+}
+
+/* Guía */
+.guia {
+  max-width: var(--column);
+  margin: 0 auto;
+  min-height: 100dvh;
+}
+
+.guia-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--top-bar);
+  padding: var(--safe-top) var(--gutter) 0 var(--s-2);
+  background: var(--ground);
+  border-bottom: 1px solid var(--rule);
+}
+
+.guia-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  padding: var(--s-8) var(--gutter) max(var(--s-12), var(--safe-bottom));
+}
+
+.guia-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding-top: var(--s-8);
+  border-top: 1px solid var(--rule);
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-4) var(--s-3);
+}
+
+.swatch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.swatch-chip {
+  height: 48px;
+  margin-bottom: var(--s-1);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-chip);
+}
+
+.seat-hues {
+  display: flex;
+  gap: var(--s-2);
+}
+
+.type-specimens {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.type-specimens li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.shape-row {
+  display: flex;
+  gap: var(--s-3);
+}
+
+.shape-sample {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  font: 600 14px/20px var(--font-ui);
+}
+
+.ribbons {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-4);
+}
+
+.glyph-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--s-4) var(--s-2);
+}
+
+.glyph-grid li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3) 0;
+  background: var(--surface);
+  border-radius: var(--r-chip);
+}
+
+.component-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.component-stack .tertiary {
+  align-self: flex-start;
+  text-decoration: underline;
+}
+
+.component-stack .story.is-reading {
+  margin-left: 0;
+}
+
+.plate-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-3);
+}
+
+.plate-grid .plate {
+  border: 1px solid var(--rule);
+}
+
+.do-dont {
+  display: flex;
+  flex-direction: column;
+}
+
+.do-dont li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.do-dont .label {
+  display: inline-block;
+  min-width: 28px;
+}
