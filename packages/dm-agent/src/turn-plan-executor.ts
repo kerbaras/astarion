@@ -2419,8 +2419,8 @@ const heldInstructions = "Sos el DM de una mesa de rol en español rioplatense y
   + "frase breve qué quería hacer o saber, por ejemplo «Ana, querés que el guardia te cuente quién abrió el portón». "
   + `Cada text tiene como máximo ${MAX_HELD_LINE - 20} caracteres contando el nombre: quedate con lo principal. `
   + "No lo cites textual, no repitas gestos ni acotaciones, no respondas, no inventes hechos y no nombres "
-  + "lugares, personas ni objetos que ese héroe no nombró. La question es una sola pregunta breve a la mesa "
-  + "para que lo cuenten de otra forma.";
+  + "lugares, personas ni objetos que ese héroe no nombró. La question es una sola pregunta breve y coloquial, "
+  + "como la diría el DM en voz alta a sus amigos, para que lo cuenten de otra forma, por ejemplo «¿Me lo cuentan de otra forma?».";
 
 const HELD_CLAUSE_BREAKS = [/[,;:](?=\s)/gu, /\s(?=(?:y|o|pero|mientras|aunque)\s)/gu];
 
