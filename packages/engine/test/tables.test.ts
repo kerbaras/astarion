@@ -147,6 +147,51 @@ function lintIssues(input: CampaignPackageV2): string[] {
   }
 }
 
+test("agent effects target canonical entities, expire on the clock, and replay without a table roll", (t) => {
+  const { log, record, events } = session(t, []);
+  assert.deepEqual(activeEffects(log.project()), []);
+  record({ type: "pass_time", minutes: 4, reason: "Preparation" });
+  const targets = [
+    [{ kind: "hero", id: "ana" }, { kind: "hero", heroId: "ana" }],
+    [{ kind: "npc", id: "warden" }, { kind: "npc", npcId: "warden" }],
+    [{ kind: "entity", id: "dragon" }, { kind: "entity", entityId: "dragon" }],
+    [{ kind: "party" }, { kind: "party", sessionId: "first" }],
+    [{ kind: "location", id: "ranch" }, { kind: "location", locationId: "ranch" }],
+  ];
+  for (const [target] of targets) {
+    record({ type: "apply_effect", name: "Ward", text: "A protective sheen.", target, durationMinutes: 3, endsWhen: "dispelled" });
+  }
+  const applied = events("effect_applied");
+  assert.deepEqual(applied.map(({ payload }) => payload.source), targets.map(() => "agent"));
+  assert.ok(applied.every(({ payload }) => !("rollSeq" in payload)));
+  const effects = activeEffects(log.project());
+  assert.deepEqual(effects.map(({ target }) => target), targets.map(([, ref]) => ref));
+  assert.ok(effects.every(({ endsAtMinute, effect }) => endsAtMinute === 7 && effect.endsWhen === "dispelled"));
+  record({ type: "end_effect", effectId: effects[0].id, reason: "Dispelled" });
+  record({ type: "pass_time", minutes: 2, reason: "Wait" });
+  assert.equal(activeEffects(log.project()).length, 4);
+  record({ type: "pass_time", minutes: 1, reason: "Wait" });
+  assert.deepEqual(activeEffects(log.project()), []);
+  assert.deepEqual(events("effect_ended").map(({ payload }) => payload), effects.map(({ id }, index) => ({
+    effectId: id, cause: index === 0 ? { kind: "proposal", reason: "Dispelled" } : { kind: "expired" },
+  })));
+  assert.deepEqual(replay(JSON.parse(JSON.stringify(log.read())), d20Ruleset), log.project());
+});
+
+test("agent effects reject unknown targets and invalid durations without writing canon", (t) => {
+  const { log, record } = session(t, []);
+  const before = log.read();
+  const ward = { type: "apply_effect", name: "Ward", text: "A protective sheen.", durationMinutes: 3 };
+  for (const kind of ["hero", "npc", "entity", "location"]) {
+    assert.throws(() => record({ ...ward, target: { kind, id: "missing" } }), new RegExp(`Unknown effect target: ${kind} missing`));
+  }
+  assert.throws(() => record({ ...ward, target: { kind: "party", id: "missing" } }), /unrecognized_keys/u);
+  for (const durationMinutes of [undefined, 0, -1, 0.5, Infinity]) {
+    assert.throws(() => record({ ...ward, target: { kind: "hero", id: "ana" }, durationMinutes }), /durationMinutes/);
+  }
+  assert.deepEqual(log.read(), before);
+});
+
 test("kit tables must cover every face of their die once and point at places, scenes and entities that exist", () => {
   const broken = tableKit([
     { ...tales, id: "gappy", entries: [{ range: [1, 2], kind: "cue", cue: "One" }, { range: [2, 5], kind: "cue", cue: "Two" }] },

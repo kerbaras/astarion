@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { HostedApi, HostedSource } from "../sources/hosted";
+import { HostedApi, HostedError, HostedSource } from "../sources/hosted";
 import type { HostedSeat } from "../sources/hosted";
 import { hostedSeatStore, rejectedHostedInvite, resolveHostedInvite } from "../sources/hosted-seat";
 import { Table } from "./Table";
@@ -21,7 +21,9 @@ export function HostedTable({ gameId }: { gameId: string }) {
   const [job, setJob] = useState<Job>("guerrero");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [restoring, setRestoring] = useState(() => !location.hash && hostedSeatStore(gameId).password() !== null);
   const navigation = useRef(0);
+  const restored = useRef(false);
 
   useEffect(() => {
     const readInvite = () => {
@@ -35,6 +37,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
       setSession(null);
       setApi(null);
       setBusy(false);
+      setRestoring(false);
       setError("");
     };
     window.addEventListener("hashchange", readInvite);
@@ -44,14 +47,13 @@ export function HostedTable({ gameId }: { gameId: string }) {
 
   const store = hostedSeatStore(gameId);
   const sit = (client: HostedApi, seat: HostedSeat, attempt = 0) => {
-    if (attempt === 0) store.write(seat);
+    if (attempt === 0) store.write(seat, client.password);
     setApi(client);
     setSession({ seat, source: new HostedSource(client, seat, () => store.clear(seat)), attempt });
     setInvite(null);
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const enter = async (secret = password) => {
     if (busy) return;
     const revision = navigation.current;
     const saved = store.read();
@@ -66,7 +68,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
         if (!seat) throw new Error("No se pudo abrir este asiento.");
         if (revision === navigation.current) sit(api, seat);
       } else {
-        const client = new HostedApi(gameId, password);
+        const client = new HostedApi(gameId, secret);
         if (recovery) {
           const seat = await client.recover(recovery);
           if (revision !== navigation.current) return;
@@ -77,7 +79,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
           if (revision !== navigation.current) return;
           if (seat) sit(client, seat);
           else {
-            if (!saved || "invite" in saved) store.write({ invite: code });
+            if (!saved || "invite" in saved) store.write({ invite: code }, secret);
             setInvite(code);
             setApi(client);
           }
@@ -94,6 +96,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
       }
     } catch (cause) {
       if (revision === navigation.current) {
+        if (cause instanceof HostedError && cause.code === "invalid_password" && secret === store.password()) store.forgetPassword();
         if (code !== null && !recovery && rejectedHostedInvite(cause, !api)) {
           store.clear({ invite: code });
           setInvite(null);
@@ -102,9 +105,24 @@ export function HostedTable({ gameId }: { gameId: string }) {
         setError(cause instanceof Error ? cause.message : "No se pudo entrar a la mesa.");
       }
     } finally {
-      if (revision === navigation.current) setBusy(false);
+      if (revision === navigation.current) {
+        setBusy(false);
+        setRestoring(false);
+      }
     }
   };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void enter();
+  };
+
+  useEffect(() => {
+    const secret = store.password();
+    if (!restoring || restored.current || secret === null) return;
+    restored.current = true;
+    void enter(secret);
+  }, []);
 
   if (session && api) {
     const { seat, source, attempt } = session;
@@ -136,9 +154,9 @@ export function HostedTable({ gameId }: { gameId: string }) {
       <header className="gate-title">
         <p className="eyebrow">Mesa en vivo</p>
         <h1>Astarion</h1>
-        <p className="gate-sub">{recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Entrá a la mesa"}</p>
+        <p className="gate-sub">{restoring ? "Volviendo a la mesa…" : recovery ? "Recuperá tu asiento" : api ? "Creá tu personaje" : "Entrá a la mesa"}</p>
       </header>
-      <form className="gate-fields" onSubmit={(event) => void submit(event)}>
+      {!restoring && <form className="gate-fields" onSubmit={submit}>
         {api ? (
           <>
             <label>Nombre del personaje<input required autoComplete="off" maxLength={32} value={name} onChange={(event) => setName(event.target.value)} /></label>
@@ -152,7 +170,7 @@ export function HostedTable({ gameId }: { gameId: string }) {
         {error && <p className="composer-notice" role="alert">{error}</p>}
         <button type="submit" className="cta" disabled={busy}>{api ? "Sentarme a la mesa" : "Entrar"}</button>
         {!api && recovery && <button type="button" className="ghost" disabled={busy} onClick={() => { setRecovery(null); setError(""); }}>Usar la invitación sin recuperar asiento</button>}
-      </form>
+      </form>}
     </div>
   );
 }

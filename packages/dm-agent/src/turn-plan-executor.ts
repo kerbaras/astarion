@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { bodyLoot, clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -15,6 +15,7 @@ import { toImprovisation } from "./d20.js";
 import { recallPresetPrefix } from "./findings.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel } from "./model.js";
+import { lootLabel, lootNamed } from "./loot.js";
 import { narrateSceneOutcome } from "./narrator.js";
 import { queryAnswers } from "./query-answers.js";
 import { rollInstructions } from "./roll-input.js";
@@ -42,7 +43,7 @@ export type PlanExecutionResult = {
   /** Brain-proposed off-screen scene switches the engine refused, with its reason. */
   sceneChangeRejections?: SceneChangeRejection[];
   entityMoveRejections?: { entityId: string; reason: string }[];
-  /** Table rolls, reveals, inventions, effect ends or time the engine refused, with its reason. */
+  /** Table rolls, reveals, effect proposals, effect ends or time the engine refused, with its reason. */
   tableRejections?: TableActionRejection[];
 };
 
@@ -708,7 +709,10 @@ export function executeTurnPlan(
       return undefined;
     }
   };
-  const { rolls = [], reveals = [], inventions = [], endEffects = [], passTime } = plan.tableActions ?? {};
+  const { rolls = [], reveals = [], inventions = [], applyEffects = [], endEffects = [], passTime } = plan.tableActions ?? {};
+  for (const [index, effect] of applyEffects.entries()) {
+    tableAction("applyEffects", { type: "apply_effect", ...effect }, `apply-effect:${index}`);
+  }
   if (passTime) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
   for (const [index, { tableId, rumors, actorId, reveal, reason }] of rolls.entries()) {
     const rolled = tableAction("rolls", { type: "roll_kit_table", reason, ...(tableId && { tableId }),
@@ -1137,19 +1141,20 @@ function partyDeparture(
       spentAction: false,
     };
   }
-  const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
+  const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
   const leader = sheets.get(intent.actor)?.name ?? intent.actor;
-  const conflicts = [...new Set(plan.intents.flatMap((other) => {
-    if (other.kind !== "travel" || other.actor === intent.actor || !present.has(other.actor)
+  const conflicts = new Map<string, string>();
+  for (const other of plan.intents) {
+    if (other.kind !== "travel" || other.actor === intent.actor || conflicts.has(other.actor) || !present.has(other.actor)
       || (sheets.get(other.actor)?.hp ?? 0) <= 0
       || other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
-      || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) return [];
+      || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) continue;
     const alternative = openTravelRoute(state, sessionId, other);
-    return alternative && alternative.id !== route.id ? [other.actor] : [];
-  }))];
-  if (!conflicts.length) return undefined;
-  const plural = conflicts.length > 1;
-  const conflictNames = conflicts.map((actor) => sheets.get(actor)!.name);
+    if (alternative && alternative.id !== route.id) conflicts.set(other.actor, alternative.to);
+  }
+  if (!conflicts.size) return undefined;
+  const plural = conflicts.size > 1;
+  const conflictNames = [...conflicts.keys()].map((actor) => sheets.get(actor)!.name);
   return {
     intentId: intent.id,
     kind: intent.kind,
@@ -1158,8 +1163,10 @@ function partyDeparture(
     eventSeqs: [],
     rejection: {
       code: "party_split",
-      message: `rumbo a ${sceneName}, pero ${listNames(conflictNames)} ${plural ? "eligen" : "elige"} otro camino`,
-      alternatives: [`Ir con ${leader} hacia ${sceneName}`, ...conflictNames.map((name) => `Ir con ${name} hacia ${sceneName}`)],
+      message: `rumbo a ${sceneName(destination)}, pero ${listNames(conflictNames)} ${plural ? "eligen" : "elige"} otro camino`,
+      alternatives: [`Ir con ${leader} hacia ${sceneName(destination)}`,
+        ...[...conflicts].map(([actor, to]) => `Ir con ${sheets.get(actor)!.name} hacia ${sceneName(to)}`)],
+      destinationIds: [destination, ...conflicts.values()],
     },
     spentAction: false,
   };
@@ -1520,13 +1527,17 @@ function adjudicateIntent(
         if (taking && intent.itemSpan && !declarationContains(intent.span, intent.itemSpan)) {
           return { result: reject(intent, "invalid_source", "Indicá el objeto que se mencionó al revisar el cuerpo.", state, sessionId) };
         }
-        if (taking && intent.itemSpan && !intent.clueId) {
+        const lootKey = `loot-${body.id}`;
+        const lootReceipt = taking ? recordIdempotent.previous(intent.id, lootKey) : undefined;
+        const loot = lootReceipt?.type === "body_looted" ? lootReceipt.payload.loot : bodyLoot(world, sessionId, scene.id, body.id);
+        const namedLoot = taking && intent.itemSpan && !intent.clueId && lootNamed(loot, intent.itemSpan);
+        if (taking && intent.itemSpan && !intent.clueId && !namedLoot) {
           return { result: {
             intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
             summary: `${actor.name} revisa el cuerpo y no encuentra ${intent.itemSpan}.`, spentAction: false,
           } };
         }
-        const clueIds = taking && intent.clueId ? [intent.clueId] : [...world.clues.keys()];
+        const clueIds = !taking ? [...world.clues.keys()] : intent.clueId ? [intent.clueId] : namedLoot ? [] : [...world.clues.keys()];
         const eventSeqs: number[] = [];
         const names: string[] = [];
         for (const clueId of clueIds) {
@@ -1547,6 +1558,13 @@ function adjudicateIntent(
             eventSeqs.push(event.seq);
           }
         }
+        if (taking && lootReceipt) eventSeqs.push(lootReceipt.seq);
+        else if (taking && !intent.clueId && loot.length) {
+          eventSeqs.push(recordIdempotent({
+            type: "loot_body", sceneId: scene.id, npcId: body.id, playerId: actor.id, cause: { sourceId: actor.id },
+          }, intent.id, lootKey).seq);
+        }
+        if (!taking) names.push(...loot.map(lootLabel));
         if (taking && intent.clueId && !eventSeqs.length) {
           return { result: reject(intent, "missing_item", "Ese objeto no se puede recuperar de este cuerpo.", state, sessionId) };
         }

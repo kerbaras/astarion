@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
+import { createDefaultContextSystem } from "../src/context-system.js";
+import type { DmContextSystemOption } from "../src/context-system.js";
 import type { DmModel, Reply } from "../src/model.js";
 import { createGameServer } from "../src/serve.js";
 
@@ -13,7 +15,8 @@ const canonDemo: CampaignPackageV2 = JSON.parse(readFileSync(new URL("../../../.
 type Intent = Record<string, unknown>;
 
 /** Plays a hosted runtime-2 canon-demo game with scripted declarations and a matching plan. */
-async function playToEnding(t: TestContext, seed: number, turns: { say: string; bea?: string; intents: Intent[] }[]) {
+async function playToEnding(t: TestContext, seed: number, turns: { say: string; bea?: string; intents: Intent[] }[],
+  contextSystem?: DmContextSystemOption) {
   const dir = mkdtempSync(join(tmpdir(), "astarion-ending-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const brain: DmModel = {
@@ -26,10 +29,12 @@ async function playToEnding(t: TestContext, seed: number, turns: { say: string; 
   };
   const hostToken = "host";
   const srv = createGameServer(brain, {
-    audit: () => {}, dataDir: dir, seed, timeoutMs: 30_000, hostToken, kitCampaign: canonDemo,
+    audit: () => {}, dataDir: dir, seed, timeoutMs: 30_000, hostToken, kitCampaign: canonDemo, contextSystem,
   });
   await new Promise<void>((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
-  t.after(() => srv.close());
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= srv.close();
+  t.after(close);
   const base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
   const call = async (path: string, token?: string, body?: unknown) => {
     const res = await fetch(`${base}${path}`, {
@@ -57,11 +62,12 @@ async function playToEnding(t: TestContext, seed: number, turns: { say: string; 
     }
     scenes.push(String(state.sceneId));
   }
-  return { scenes, state, narration: (state.narration as { kind: string; text: string }[]).map(({ text }) => text) };
+  return { scenes, state, narration: (state.narration as { kind: string; text: string }[]).map(({ text }) => text), close };
 }
 
 test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a stealth Feature and two NPC deals", async (t) => {
-  const { scenes, state, narration } = await playToEnding(t, 2, [
+  const events: string[] = [];
+  const { scenes, state, narration, close } = await playToEnding(t, 2, [
     { say: "aflojo el pasador y abrimos la compuerta lateral", bea: "abrimos la compuerta", intents: [
       { id: "i1", kind: "interact", actor: "hero_1", span: "aflojo el pasador", featureId: "compuerta_lateral", transitionId: "aflojar_pasador" },
       { id: "i2", kind: "interact", actor: "hero_2", span: "abrimos la compuerta", featureId: "compuerta_lateral", transitionId: "abrir_compuerta", dependsOn: ["i1"] },
@@ -80,7 +86,15 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
       { id: "t0", kind: "travel", actor: "hero_1", span: "cruzamos", routeId: "pacto_con_reina", dependsOn: ["d1"] },
       { id: "t1", kind: "travel", actor: "hero_2", span: "voy con Ana", routeId: "pacto_con_reina", dependsOn: ["d1"] },
     ] },
-  ]);
+  ], (init) => ({
+    ...createDefaultContextSystem(init),
+    async onTurnEnd({ saveState, transcript }) {
+      await Promise.resolve();
+      saveState?.({});
+      if (transcript.narration.some(({ text }) => text.includes("Objetivo cumplido:"))) events.push("final sync");
+    },
+    close() { events.push("closed"); },
+  }));
   assert.deepEqual(scenes, ["crossroads", "boveda_de_raices", "camara_del_portal", "portal_del_sur"]);
   assert.equal(state.phase, "finished");
   assert.match(narration.at(-1)!, /Sellaron el trato con .+\.\s+Objetivo cumplido: /);
@@ -95,6 +109,9 @@ test("hosted runtime 2 reaches canon-demo's finale on the dry sluice through a s
   assert.match(recap[1]!, /^Sellaron el trato con .+\.$/u);
   assert.ok(narration.at(-1)!.includes(recap[1]!), "the recap names the NPC as the table heard it");
   assert.match(recap.at(-1)!, /^Objetivo cumplido: /u);
+  assert.deepEqual(events, ["final sync", "closed"], "the finished game closes its context while the host is still running");
+  await close();
+  assert.deepEqual(events, ["final sync", "closed"], "host shutdown does not close the context twice");
 });
 
 test("hosted runtime 2 reaches canon-demo's finale on the flooded sluice, which has no travel exit", async (t) => {

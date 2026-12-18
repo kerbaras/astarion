@@ -459,6 +459,23 @@ for (const { actor, targetId, shout, refusal, attribution } of [
   assert.ok(!narration.text.includes(refusal), narration.text);
 });
 
+test("a reply owed from an earlier turn is told before this turn's later actions", (t) => {
+  const { store, ctx } = setup(t);
+  const intents: TurnPlanIntent[] = [
+    { id: "move", kind: "move_local", actor: "ana", span: "Me acerco al centinela", targetId: "guard" },
+  ];
+  const owed = { id: "m1:0:26", messageId: "m1", turn: 1, seat: "ana", span: "Miro el patio con cuidado." };
+  const execution = executeTurnPlan({
+    ...plan(store, 2, intents),
+    inputs: [{ id: "m2", seat: "ana", text: "Me acerco al centinela" }],
+    replyAnswers: [{ ...owed, answer: "Ana, en tu primera mirada al patio no viste nada raro." }],
+  }, store, ctx, { manualRolls: false });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.deepEqual(outcome.beats.map(({ ref }) => ref), ["owed:m1:0:26", "r:move"]);
+  assert.match(renderSceneOutcome(outcome), /primera mirada al patio no viste nada raro\. Ana se acerca a centinela/u);
+});
+
 test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [
@@ -762,7 +779,7 @@ test("question fallback does not reveal an unvisited destination from a social r
   const offline = narratorReturning(new Error("offline"));
   const final = await narrateTurnOutcome(offline.model, { execution, events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId });
   assert.equal(final.fallback, true);
-  assert.equal(final.speech, undefined);
+  assert.ok(final.speech?.some(({ npcId, text }) => npcId === "herbalist" && !/Salida del dique/iu.test(text)));
   assert.doesNotMatch(final.text, /Salida del dique/iu);
 });
 
@@ -912,6 +929,48 @@ function narratorReturning(...drafts: (object | Error)[]) {
   };
   return { model, seen };
 }
+
+test("table talk and stale declarations do not send planner reasons to the narrator", async (t) => {
+  const { store, ctx } = setup(t);
+  const travel = { id: "go", kind: "travel", actor: "ana", span: "Cruzo a la sala.", routeId: "walk" } as const;
+  const aside = { seat: "bea", text: "offroll: ¿estamos por terminar?" };
+  const late = { seat: "cai", text: "Le hago un gesto a la herbolaria.", carriedOver: true };
+  const tablePlan = { ...plan(store, 1, [travel]),
+    inputs: [{ seat: travel.actor, text: travel.span }, aside, late],
+    dispositions: [
+      { seat: aside.seat, span: aside.text, status: "table_talk", reason: "Bea le pregunta a la mesa cuánto falta." },
+      { seat: late.seat, span: late.text, status: "rejected", reason: "La herbolaria quedó atrás y no puede ver a Caio." },
+    ] } satisfies TurnPlan;
+  const execution = executeTurnPlan(tablePlan, store, ctx);
+  const events = store.read();
+  const params = { ...ctx, events, state: replay(events), execution, delivered: [] };
+  const outcome = buildSceneOutcome(params);
+  const { model, seen } = narratorReturning(goodDraft(outcome));
+  const narration = await narrateTurnOutcome(model, params);
+  assert.equal(narration.fallback, false);
+  assert.ok(seen.length);
+  const fallback = renderSceneOutcome(outcome);
+  assert.match(fallback, /Sala de cadenas/iu);
+  const prompts = JSON.stringify(seen.map(({ messages }) => messages));
+  for (const { reason, span } of tablePlan.dispositions) {
+    assert.ok(!prompts.includes(reason), reason);
+    assert.ok(!fallback.includes(reason), reason);
+    assert.ok(!narration.text.includes(reason), reason);
+    assert.ok(!narration.text.includes(span), span);
+  }
+});
+
+test("a question to another hero is voiced in character without answering for them", async (t) => {
+  const { store, ctx } = setup(t);
+  const question = "Bea, ¿escuchás agua del otro lado?";
+  const { outcome, execution } = play(store, ctx, 1, [turnPlanIntentSchema.parse({
+    id: "ask", kind: "callout", actor: "ana", targetId: "bea", span: question, calloutMode: "ask",
+  })]);
+  assert.equal(execution.results[0].spentAction, false);
+  const narration = await narrateSceneOutcome(narratorReturning(goodDraft(outcome)).model, outcome, []);
+  assert.equal(narration.fallback, false);
+  assert.ok(narration.text.includes(`Ana le pregunta a Bea: «${question}»`));
+});
 
 test("delivery cues affect speech alone and don't bleed into adjacent speech or sealed quotes", async (t) => {
   const { store, ctx } = setup(t);
@@ -5428,6 +5487,27 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   assert.deepEqual(checkNarration(cover.outcome, draft), []);
   coverLine.text = "Bea se pone delante de Ana y la cubre.";
   assert.match(checkNarration(cover.outcome, draft).join(), /no llega a hacer lo segundo/);
+});
+
+test("a deal that waits on a refused question is told in the scene, not as an engine step", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const intents: TurnPlanIntent[] = [
+    { id: "near", kind: "move_local", actor: "ana", span: "Me acerco al mensajero.", targetId: "mensajero", moveAction: "step" },
+    { id: "way", kind: "talk", actor: "ana", span: "Le pregunto por dónde nos puede guiar.", dependsOn: ["near"],
+      npcId: "mensajero", dialogueKind: "local_guidance", routeId: "escoltar_mensajero", questionOutcome: { status: "answered" } },
+    { id: "deal", kind: "talk", actor: "ana", span: "Le prometo que lo cubriremos hasta la Bóveda.", dependsOn: ["way"],
+      npcId: "mensajero", dialogueKind: "deal", offerId: "paso_del_mensajero", escort: true },
+  ];
+  const execution = executeTurnPlan({ ...plan(store, 1, intents), dispositions: [] }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results.find(({ intentId }) => intentId === "way")?.status, "rejected");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "deal")?.rejection?.code, "dependency_not_met");
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  const deal = outcome.beats.find(({ ref }) => ref === "r:deal");
+  assert.ok(deal, "the deal clause keeps its beat");
+  assert.doesNotMatch(deal.fact, /paso (?:anterior|previo)|sin resolver/iu);
+  assert.match(deal.fact, /Ana.*mensajero/u);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
 });
 
 test("a refused gate maneuver does not hide another hero's conditional crossing", (t) => {

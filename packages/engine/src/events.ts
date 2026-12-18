@@ -1,5 +1,6 @@
 import {
-  TABLE_TRIGGERS, consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcSchema, rulesetRefSchema,
+  TABLE_TRIGGERS, consequenceSchema, factionSchema, idSchema, kitTopologySchema, locationSchema, npcLootSchema, npcSchema,
+  rulesetRefSchema,
   slotSchema, tableEffectSchema, tableSchema,
 } from "@astarion/package-schema";
 import { z } from "zod";
@@ -132,6 +133,7 @@ const handoffClue = z.strictObject({
   recovered: z.literal(true).optional(),
 });
 const changeNpcDisposition = z.strictObject({ ...sceneScope, npcId: idSchema, disposition: idSchema });
+const lootBody = z.strictObject({ ...sceneScope, npcId: idSchema, playerId: idSchema });
 const dialogueResponse = z.union([
   z.strictObject({ kind: z.literal("answer"), clueId: idSchema }),
   z.strictObject({ kind: z.literal("identity") }),
@@ -198,6 +200,13 @@ const rollKitTable = z.strictObject({
 });
 const revealTableResult = z.strictObject({ rollSeq });
 const applyInventedEffect = z.strictObject({ rollSeq, effect: tableEffectSchema });
+export const agentEffectSchema = tableEffectSchema.extend({
+  target: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("party") }),
+    z.strictObject({ kind: z.enum(["hero", "npc", "entity", "location"]), id: idSchema }),
+  ]),
+  durationMinutes: z.int().positive(),
+});
 const endEffect = z.strictObject({ effectId: idSchema, reason });
 const passTime = z.strictObject({ minutes: z.int().positive().max(7 * 24 * 60), reason });
 export const tableRollCauseSchema = z.discriminatedUnion("kind", [
@@ -221,6 +230,7 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
   transitionFeature.extend({ type: z.literal("transition_feature") }),
   revealClue.extend({ type: z.literal("reveal_clue") }),
   handoffClue.extend({ type: z.literal("handoff_clue") }),
+  lootBody.extend({ type: z.literal("loot_body") }),
   changeNpcDisposition.extend({ type: z.literal("change_npc_disposition") }),
   recordNpcUtterance.extend({ type: z.literal("record_npc_utterance") }),
   npcDialogue.extend({ type: z.literal("npc_dialogue") }),
@@ -237,6 +247,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   rollKitTable.extend({ type: z.literal("roll_kit_table") }),
   revealTableResult.extend({ type: z.literal("reveal_table_result") }),
   applyInventedEffect.extend({ type: z.literal("apply_invented_effect") }),
+  agentEffectSchema.extend({ type: z.literal("apply_effect") }),
   endEffect.extend({ type: z.literal("end_effect") }),
   passTime.extend({ type: z.literal("pass_time") }),
   moveParty.extend({ type: z.literal("move_party") }),
@@ -319,6 +330,7 @@ export const sceneEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...envelope, type: z.literal("scene_traveled"), payload: travel }),
   z.strictObject({ ...envelope, type: z.literal("clue_revealed"), payload: revealClue }),
   z.strictObject({ ...envelope, type: z.literal("clue_handed_off"), payload: handoffClue }),
+  z.strictObject({ ...envelope, type: z.literal("body_looted"), payload: lootBody.extend({ loot: npcLootSchema }) }),
   z.strictObject({ ...envelope, type: z.literal("npc_disposition_changed"), payload: changeNpcDisposition }),
   z.strictObject({
     ...envelope, type: z.literal("npc_utterance"), payload: recordNpcUtterance.extend({
@@ -350,7 +362,10 @@ const tableEvents = [
   z.strictObject({ ...envelope, type: z.literal("table_result_revealed"), payload: revealTableResult }),
   z.strictObject({
     ...envelope, type: z.literal("effect_applied"),
-    payload: z.strictObject({ rollSeq, source: z.enum(["table", "invention"]), effect: tableEffectSchema }),
+    payload: z.union([
+      z.strictObject({ rollSeq, source: z.enum(["table", "invention"]), effect: tableEffectSchema }),
+      z.strictObject({ source: z.literal("agent"), effect: agentEffectSchema }),
+    ]),
   }),
   z.strictObject({
     ...envelope, type: z.literal("effect_ended"),
