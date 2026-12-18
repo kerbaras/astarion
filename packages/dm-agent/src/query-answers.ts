@@ -148,11 +148,22 @@ export function answerQuery(sheet: QuerySheet, question: string, otherNames: rea
 
 export function answerSystemQuery(sheet: SystemSheet, question: string, otherSubjects: readonly string[], rules: readonly RuleEntry[]): string {
   const text = words(question);
-  const answers = statusAnswers(sheet, question, otherSubjects);
-  if (answers.some((answer) => answer.startsWith("No puedo"))) return answers.join(" ");
-  if (otherSubjects.some((name) => mentions(text, name)) || anotherCharacter.test(text)) return "";
-  if (mentions(text, sheet.defenseLabel) || /\b(?:defensa|clase de armadura|como estoy|estado)\b/.test(text)) {
-    if (!mentions(text, sheet.name) && /\b(?:defensa|clase de armadura|def|ca) (?:del? (?!mi\b|mis\b)|tiene\b)/.test(text)) return "";
+  const health = "pv|pg|hp|vida|puntos de golpe";
+  const defense = `defensa|clase de armadura|${words(sheet.defenseLabel)}`;
+  const fields = [health, defense, "estado|atributos|caracteristicas|recursos|espacios|slots|acciones|habilidades",
+    ...[...sheet.attributes, ...sheet.facts, ...sheet.resources].map(({ label }) => words(label))].filter(Boolean).join("|");
+  const own = words(sheet.name);
+  const names = otherSubjects.map(words).filter((name) => name && name !== own)
+    .map((name) => name.replace(/^(?:el|la|los|las) /, ""));
+  if (names.length && new RegExp(`\\b(?:${fields}) (?:del?|tiene|le quedan? a) (?:(?:el|la|los|las) )?(?:${names.join("|")})\\b`).test(text)) {
+    return "";
+  }
+  const answers: string[] = [];
+  const status = /\b(?:como estoy|estado)\b/.test(text);
+  if (status || new RegExp(`\\b(?:${health})\\b`).test(text)) {
+    answers.push(`Tenés ${sheet.hp} de ${sheet.maxHp} puntos de vida.`);
+  }
+  if (status || new RegExp(`\\b(?:${defense})\\b`).test(text)) {
     answers.push(`${sheet.defenseLabel}: ${sheet.defense}.`);
   }
   const attributes = /\b(?:atributos|caracteristicas)\b/.test(text);

@@ -208,7 +208,12 @@ test("hosted 1d10 uses the same system action and sheet path", async (t) => {
   const ask = (text: string) =>
     request(game + "/messages", 200, { kind: "query", turn: fighting.turn, text }, ada.token);
   assert.equal((await ask("¿Cuál es mi defensa?")).answer, "Ada: DEF: 12.");
+  assert.equal((await ask("¿Cuál es la defensa de mi personaje?")).answer, "Ada: DEF: 12.");
+  assert.equal((await ask("¿Cuál es la defensa del personaje?")).answer, "Ada: DEF: 12.");
   const creature = fighting.combat.monsters[0];
+  const { hp, maxHp } = fighting.panels.character;
+  assert.equal((await ask(`¿Cuántos PG me quedan después del ataque de ${creature.name}?`)).answer,
+    `Ada: Tenés ${hp} de ${maxHp} puntos de vida.`);
   assert.doesNotMatch((await ask(`¿Qué defensa tiene ${creature.name}?`)).answer, /\b(?:10|12)\b/);
   assert.doesNotMatch((await ask("¿Cuál es la defensa de la rata gigante?")).answer, /\b(?:10|12)\b/);
 });
