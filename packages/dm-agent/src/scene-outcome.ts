@@ -2735,13 +2735,13 @@ function mentionsPhrase(text: string, phrase: string): boolean {
   return Boolean(expected && ` ${words(text)} `.includes(` ${expected} `));
 }
 
-/** A lead is told when the text names its head word and at least half of its other content words, in any wording. */
+/** A lead is told when the text names its head word and at least half (rounded up) of its other content words, in any wording. */
 function mentionsLead(text: string, lead: string): boolean {
   if (mentionsTableTerm(text, lead)) return true;
   const [head, ...rest] = contentWords(lead).map(stem);
   if (!head) return false;
   const told = new Set(contentWords(text).map(stem));
-  return told.has(head) && rest.filter((word) => told.has(word)).length >= Math.floor(rest.length / 2);
+  return told.has(head) && rest.filter((word) => told.has(word)).length >= Math.ceil(rest.length / 2);
 }
 
 function stem(word: string): string {
