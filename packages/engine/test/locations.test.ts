@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { CampaignPackageV2 } from "@astarion/package-schema";
-import { arrivalSceneId, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, sessionsAtLocation, startRun } from "../src/index.js";
+import { arrivalSceneId, availableAssets, commit, dueSceneTriggers, ENGINE_ACTOR, locationExits, objectiveOutcome, projectScene, replay, sessionsAtLocation, shownAssets, startRun } from "../src/index.js";
 import type { CanonEvent, Command } from "../src/index.js";
 import type { CharacterSheet } from "../src/rulesets/d20/index.js";
 import { applyLocationSceneChange } from "../src/locations.js";
@@ -100,6 +100,26 @@ function table(t: TestContext, input = kit()) {
     event.type === "location_scene_changed");
   return { log, record, travel, cleanse, note, switched };
 }
+
+test("a scoped map is shown in canon and stays in the party album after leaving and replaying", (t) => {
+  const input = kit();
+  const topology = input.kit.topologies[0];
+  const map = { id: "chart", kind: "map" as const, title: "Square", src: "/handouts/square.svg" };
+  topology.locations![0]!.assets = [map];
+  topology.scenes[2].assets = [{ ...map, id: "temple", revealedByDefault: true }];
+  const { log, record, travel } = table(t, input);
+  assert.deepEqual(availableAssets(log.project(), "first"), [map]);
+  assert.deepEqual(shownAssets(log.project(), "first"), []);
+  assert.throws(() => record({ type: "show_asset", assetId: "temple" }), /not available/);
+  const shown = record({ type: "show_asset", assetId: "chart" });
+  assert.equal(shown.type, "asset_shown");
+  assert.throws(() => record({ type: "show_asset", assetId: "chart" }), /not available/);
+  travel("to_temple");
+  const state = replay(log.read());
+  assert.deepEqual(shownAssets(state, "first").map(({ id, presented }) => [id, presented]), [["chart", true], ["temple", false]]);
+  assert.deepEqual(availableAssets(state, "first"), []);
+  assert.deepEqual(shownAssets(state, "second"), []);
+});
 
 test("a kit trigger switches the town to its win scene in the commit that satisfies it", (t) => {
   const { log, travel, cleanse, note, switched } = table(t);

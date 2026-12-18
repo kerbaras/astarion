@@ -459,6 +459,23 @@ for (const { actor, targetId, shout, refusal, attribution } of [
   assert.ok(!narration.text.includes(refusal), narration.text);
 });
 
+test("a reply owed from an earlier turn is told before this turn's later actions", (t) => {
+  const { store, ctx } = setup(t);
+  const intents: TurnPlanIntent[] = [
+    { id: "move", kind: "move_local", actor: "ana", span: "Me acerco al centinela", targetId: "guard" },
+  ];
+  const owed = { id: "m1:0:26", messageId: "m1", turn: 1, seat: "ana", span: "Miro el patio con cuidado." };
+  const execution = executeTurnPlan({
+    ...plan(store, 2, intents),
+    inputs: [{ id: "m2", seat: "ana", text: "Me acerco al centinela" }],
+    replyAnswers: [{ ...owed, answer: "Ana, en tu primera mirada al patio no viste nada raro." }],
+  }, store, ctx, { manualRolls: false });
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  assert.deepEqual(outcome.beats.map(({ ref }) => ref), ["owed:m1:0:26", "r:move"]);
+  assert.match(renderSceneOutcome(outcome), /primera mirada al patio no viste nada raro\. Ana se acerca a centinela/u);
+});
+
 test("the narrator cannot report a failed adjustment when the hero stayed put", (t) => {
   const { store, ctx } = setup(t);
   const { outcome } = play(store, ctx, 1, [
@@ -3297,7 +3314,7 @@ test("a numbered clarification reply uses that player's previous options after a
 
 type BeatContext = {
   inputs: { id: string; seat: string; text: string; carriedOver?: boolean; clarification?: { originalText: string; selectedReading?: string } }[];
-  owedReplies?: { id: string; span: string }[];
+  owedReplies?: { id: string; span: string; heard?: string[] }[];
   mustAdvance: boolean;
 };
 
@@ -3509,6 +3526,76 @@ test("a structured partial answer leaves the original clause owed", async (t) =>
   table.submit(ana, "Sigo escuchando.", "next");
   await table.until(({ turn }) => turn === 3);
   assert.deepEqual(table.seen[1].owedReplies?.map(({ span }) => span), [question]);
+});
+
+test("a late message the beat is already planning stays settled when its sender writes again mid-plan", async (t) => {
+  const late = "Miro la olla de cerca. ¿Tiene alguna trampa?";
+  const gates = [0, 1].map(() => {
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  });
+  const table = hostedBeats(t, async ({ inputs }) => {
+    await gates[table.seen.length - 1]?.promise;
+    return {
+      intents: [],
+      dispositions: inputs.flatMap(({ text }, input) => text.split(/(?<=[.?]) /u).map((span) => ({
+        input, span, status: "acknowledged", reason: "Entendido.",
+      }))),
+    };
+  }, 1, 300);
+  const ana = table.join("Ana");
+  const whilePlanning = async (beat: number, inputId: string, text: string) => {
+    for (let i = 0; i < 200 && table.seen.length < beat; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    table.action(ana, inputId, text);
+    gates[beat - 1].resolve();
+  };
+  table.submit(ana, "Entro al patio.", "first");
+  await whilePlanning(1, "late", late);
+  await table.until(({ turn }) => turn === 2);
+  await whilePlanning(2, "mid-plan", "Atento a cualquier ruido.");
+  assert.ok(table.seen[1].inputs.some(({ text }) => text === late), JSON.stringify({ seen: table.seen.map(({ inputs }) => inputs), narration: table.state().narration.map(({ turn, text }) => [turn, text]) }));
+  await table.until(({ turn }) => turn === 3);
+  table.submit(ana, "Sigo.", "third");
+  await table.until(({ turn }) => turn === 4);
+  assert.deepEqual(table.seen.at(-1)?.owedReplies ?? [], [], "the beat that planned the late message already answered it");
+});
+
+test("an owed partial answer is not paid by retelling what the table already heard", async (t) => {
+  const question = "¿Alguien más huele ese guiso o soy yo?";
+  const confirmed = "Sobre las brasas hay una olla tapada.";
+  const unresolved = "Por ahora, Ana es la única que comentó el olor.";
+  const table = hostedBeats(t, ({ inputs, owedReplies }) => inputs[0].text === question
+    ? { intents: [{ id: "ask", kind: "scene_question", actor: "hero_1", span: question,
+      questionOutcome: { status: "partially_answered", confirmed, unresolved } }] }
+    : { intents: [], replyAnswers: owedReplies?.map(({ id, span }) => ({ id, span, answer: unresolved })) }, 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo oliendo.", "next");
+  await table.until(({ turn }) => turn === 3);
+  const told = table.state().narration.filter(({ text }) => text.includes(unresolved));
+  assert.deepEqual(told.map(({ turn }) => turn), [1], "the table already heard that the smell question is only half answered");
+  assert.deepEqual(table.seen[1].owedReplies?.map(({ span, heard }) => ({ span, heard })),
+    [{ span: question, heard: [confirmed, unresolved] }]);
+});
+
+test("an owed partial NPC answer remembers the clue the NPC already said", async (t) => {
+  const question = "¿Cómo se abre la reja y quién hizo el pestillo?";
+  const unresolved = "La reja no indica quién hizo el pestillo.";
+  const table = hostedBeats(t, ({ inputs }) => ({ intents: inputs[0].text === question ? [{
+    id: "ask", kind: "talk", actor: "hero_1", span: question, npcId: "herbalist", dialogueKind: "answer", clueId: "latch",
+    questionOutcome: { status: "partially_answered", unresolved },
+  }] : [] }), 1);
+  const ana = table.join("Ana");
+  table.submit(ana, question, "ask");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, "Sigo escuchando.", "next");
+  await table.until(({ turn }) => turn === 3);
+  const [owed] = table.seen[1].owedReplies ?? [];
+  assert.equal(owed?.span, question);
+  assert.ok(owed.heard?.some((line) => /pestillo/u.test(line) && line !== unresolved), JSON.stringify(owed.heard));
+  assert.ok(owed.heard?.includes(unresolved));
 });
 
 test("a quoted public answer pays its debt without publishing a quoted private fact", async (t) => {
@@ -5572,6 +5659,27 @@ test("a budget refusal anchors what the hero actually did", (t) => {
   assert.match(checkNarration(cover.outcome, draft).join(), /no llega a hacer lo segundo/);
 });
 
+test("a deal that waits on a refused question is told in the scene, not as an engine step", (t) => {
+  const { store, ctx } = setup(t, loadDemoKitCampaign());
+  const intents: TurnPlanIntent[] = [
+    { id: "near", kind: "move_local", actor: "ana", span: "Me acerco al mensajero.", targetId: "mensajero", moveAction: "step" },
+    { id: "way", kind: "talk", actor: "ana", span: "Le pregunto por dónde nos puede guiar.", dependsOn: ["near"],
+      npcId: "mensajero", dialogueKind: "local_guidance", routeId: "escoltar_mensajero", questionOutcome: { status: "answered" } },
+    { id: "deal", kind: "talk", actor: "ana", span: "Le prometo que lo cubriremos hasta la Bóveda.", dependsOn: ["way"],
+      npcId: "mensajero", dialogueKind: "deal", offerId: "paso_del_mensajero", escort: true },
+  ];
+  const execution = executeTurnPlan({ ...plan(store, 1, intents), dispositions: [] }, store, ctx, { manualRolls: false });
+  assert.equal(execution.results.find(({ intentId }) => intentId === "way")?.status, "rejected");
+  assert.equal(execution.results.find(({ intentId }) => intentId === "deal")?.rejection?.code, "dependency_not_met");
+  const events = store.read();
+  const outcome = buildSceneOutcome({ events, state: replay(events, d20Ruleset), sessionId: ctx.sessionId, execution, delivered: [] });
+  const deal = outcome.beats.find(({ ref }) => ref === "r:deal");
+  assert.ok(deal, "the deal clause keeps its beat");
+  assert.doesNotMatch(deal.fact, /paso (?:anterior|previo)|sin resolver/iu);
+  assert.match(deal.fact, /Ana.*mensajero/u);
+  assert.deepEqual(checkNarration(outcome, goodDraft(outcome)), []);
+});
+
 test("a refused gate maneuver does not hide another hero's conditional crossing", (t) => {
   const { store, ctx } = setup(t, loadDemoKitCampaign());
   const { execution, outcome } = play(store, ctx, 1, [
@@ -5856,6 +5964,53 @@ test("hosted travel consent survives a follow-up that obtains the promised hando
     canon.close();
   }
   await table.until(({ sceneId }) => sceneId === "inside");
+});
+
+test("a departure that waits for its handoff passes the trip's time when the party finally crosses", async (t) => {
+  const campaign = kit();
+  campaign.kit.npcs.find(({ id }) => id === "herbalist")!.answers = [
+    { id: "constancia", topic: "carta", line: "Cuando pueda bajar, te doy una carta sellada." },
+  ];
+  campaign.kit.topologies[0].routes.find(({ id }) => id === "walk")!.crossing =
+    "La herbolaria baja y les pone en la mano una carta sellada: «Mostrásela al guardia». El grupo cruza el canal.";
+  const departure = "Con la carta en mano, vamos a la Sala de cadenas.";
+  const rephrased = "Apenas tengamos la carta, cruzamos.";
+  const detour = "Probemos el pasaje tapiado.";
+  const table = hostedBeats(t, ({ inputs }) => ({
+    intents: inputs.map(({ seat, text }): TurnPlanIntent => text === departure || text === rephrased ? {
+      id: "travel", kind: "travel", actor: seat, span: text, routeId: "walk", departureCondition: [{ kind: "item_received", npcId: "herbalist", answerId: "constancia" }],
+    } : text === detour ? {
+      id: "detour", kind: "travel", actor: seat, span: text, routeId: "walled_passage",
+    } : {
+      id: "ask", kind: "talk", actor: seat, span: text, npcId: "herbalist", dialogueKind: "known", answerId: "constancia",
+    }),
+    ...(inputs.some(({ text, carriedOver }) => text === departure && !carriedOver)
+      && { tableActions: { passTime: { minutes: 12, reason: "Cruzar el canal" } } }),
+    ...(inputs.some(({ text }) => text === detour) && { tableActions: { passTime: { minutes: 30, reason: "El pasaje" } } }),
+  }), 2, 30_000, undefined, campaign);
+  const ana = table.join("Ana");
+  const bea = table.join("Bea");
+  table.submit(ana, departure, "departure");
+  table.submit(bea, "¿Puede bajar con la carta?", "first");
+  await table.until(({ turn }) => turn === 2);
+  table.submit(ana, rephrased, "rephrased");
+  table.ready(bea, "ready-rephrased");
+  await table.until(({ turn }) => turn === 3);
+  table.submit(bea, detour, "detour");
+  table.ready(ana, "ready-detour");
+  await table.until(({ turn }) => turn === 4);
+  assert.equal(table.state().sceneId, "yard");
+  table.submit(bea, "¿Podés bajar ahora y darnos la carta?", "followup");
+  table.ready(ana, "ready");
+  await table.until(({ sceneId }) => sceneId === "inside");
+  const canon = new SqliteCanonLog(table.path, d20Ruleset, { readOnly: true });
+  try {
+    const events = canon.read();
+    assert.deepEqual(events.flatMap((event) => event.type === "time_passed" ? [event.payload.minutes] : []), [12]);
+    assert.equal(replay(events, d20Ruleset).sceneWorld!.tables.minute, 12);
+  } finally {
+    canon.close();
+  }
 });
 
 async function hostedPropDeparture(t: TestContext, extra: string) {

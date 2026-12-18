@@ -24,29 +24,45 @@ export async function resolveHostedInvite(
 
 export function hostedSeatStore(gameId: string) {
   const key = `/games/${gameId}`;
-  const read = (): Credential | null => {
-    let stored: string | null = null;
-    try { stored = localStorage.getItem(key); } catch { /* Browser storage is optional. */ }
+  const stored = (): (Credential & { password?: string }) | null => {
+    let local: string | null = null;
+    try { local = localStorage.getItem(key); } catch { /* Browser storage is optional. */ }
     try {
-      const value = JSON.parse(stored ?? sessionStorage.getItem(key) ?? "null");
-      if (typeof value?.invite === "string") return { invite: value.invite };
-      if (typeof value?.playerId === "string" && typeof value?.token === "string" && typeof value?.name === "string") return value;
+      const value = JSON.parse(local ?? sessionStorage.getItem(key) ?? "null");
+      const password = typeof value?.password === "string" ? { password: value.password as string } : {};
+      if (typeof value?.invite === "string") return { invite: value.invite, ...password };
+      if (typeof value?.playerId === "string" && typeof value?.token === "string" && typeof value?.name === "string") {
+        return { playerId: value.playerId, token: value.token, name: value.name, ...password };
+      }
     } catch { /* Browser storage is optional. */ }
     return null;
+  };
+  const read = (): Credential | null => {
+    const value = stored();
+    if (!value) return null;
+    const { password: _, ...credential } = value;
+    return credential;
   };
   const discardTabSeat = () => {
     try { sessionStorage.removeItem(key); } catch { /* Browser storage is optional. */ }
   };
+  // The table password is kept beside the seat it unlocked so a reload can rejoin without asking for it again.
+  const write = (credential: Credential, password?: string) => {
+    const value = JSON.stringify(password === undefined ? credential : { ...credential, password });
+    try {
+      localStorage.setItem(key, value);
+      discardTabSeat();
+    } catch {
+      try { sessionStorage.setItem(key, value); } catch { /* Keep playing without storage. */ }
+    }
+  };
   return {
     read,
-    write(credential: Credential) {
-      const value = JSON.stringify(credential);
-      try {
-        localStorage.setItem(key, value);
-        discardTabSeat();
-      } catch {
-        try { sessionStorage.setItem(key, value); } catch { /* Keep playing without storage. */ }
-      }
+    write,
+    password: () => stored()?.password ?? null,
+    forgetPassword() {
+      const credential = read();
+      if (credential) write(credential);
     },
     clear(rejected: Credential) {
       const current = read();

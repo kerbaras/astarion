@@ -15,6 +15,7 @@ import type { CombatToolName } from "./d20.js";
 import { explorationContext } from "./exploration.js";
 import { guardNarration, leavesCheckUnresolved, repeatsPreviousNarration } from "./guard.js";
 import type { GuardedNarration, NarrationEntity } from "./guard.js";
+import { lootItemNames } from "./loot.js";
 import { narrationContext } from "./model.js";
 import type { DmModel, Message, Reply, ToolCall } from "./model.js";
 import { observeTool, withModelRole } from "./observability.js";
@@ -26,6 +27,9 @@ import type { RecordedArrival, RecordedTravel } from "./travel-guard.js";
 
 export type { DmModel, Message, Reply, Tool, ToolCall } from "./model.js";
 export { d20Canon } from "./d20.js";
+export { describeTool } from "./describe.js";
+export { detectTool } from "./detect.js";
+export { investigateInContext, investigateTool } from "./investigate.js";
 
 type CheckedNarration = GuardedNarration & { departed?: boolean };
 const combatActionTools = new Set(["act", "improvise", "request_check", "attack", "dodge", "use_skill", "use_item", "medicina_revive"]);
@@ -826,7 +830,10 @@ export class DmAgent {
         return { ok: false, error: "Solo podés consultar por el héroe que hizo la pregunta en esta ronda." };
       }
       const answers = reports.get(heroId) ?? new Set<string>();
-      const text = renderStatus({ hero, combat, items, itemDefinitions: this.campaign.rules.items }, parsed.data, Boolean(actions));
+      const text = renderStatus({
+        hero, combat, items, itemDefinitions: this.campaign.rules.items,
+        itemNames: lootItemNames(projected.sceneWorld?.npcs.values() ?? []),
+      }, parsed.data, Boolean(actions));
       answers.add(text);
       reports.set(heroId, answers);
       return { ok: true, value: text };

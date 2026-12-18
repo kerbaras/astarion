@@ -21,7 +21,7 @@ import type { RollPreset } from "./DiceTray";
 import { DieGlyph } from "./Die";
 import { Feed } from "./Feed";
 import { HandoutToast, HandoutViewer } from "./Handouts";
-import { HostedPauseBanner, HostedRollTray, HostedTurnBar, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
+import { HostedOfflineBanner, HostedPauseBanner, HostedRollTray, HostedTurnBar, rollCommand, useHostedControls, useTurnClock } from "./HostedControls";
 import { GrimoirePanel, MapsPanel, PackPanel, SheetPanel } from "./Panels";
 import { Vitals } from "./Vitals";
 
@@ -72,7 +72,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   const queryDraft = useComposerDraft(draftKey && `${draftKey}:query`);
   const [focusDraft, setFocusDraft] = useState(0);
   const [composing, setComposing] = useState(false);
-  const [dice, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string } | null>(null);
+  const [diceSelection, setDice] = useState<{ preset?: RollPreset; autoRoll?: boolean; initialAnswer?: string } | null>(null);
   const rollCommandDraft = useRef<{ rollId: string; text: string; answer: string } | null>(null);
   const [viewing, setViewing] = useState<Handout | null>(null);
   const [toast, setToast] = useState<Handout | null>(null);
@@ -86,6 +86,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
 
   const { status } = connection;
   const playing = status === "live" || status === "replay";
+  const dice = playing ? diceSelection : null;
   const hosted = state.hosted;
   const hostedInput = useHostedControls(source, state.turn, seat.id, hosted?.roll?.rollId);
   const seconds = useTurnClock(hosted ? state.deadline : null);
@@ -120,6 +121,13 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
   }, [state.ending, status]);
 
   const latestHandout = state.handouts.at(-1);
+  useEffect(() => {
+    if (state.presentedHandout) {
+      setToast(null);
+      setViewing(state.presentedHandout);
+    }
+  }, [state.presentedHandout]);
+
   useEffect(() => {
     // On the Mesa the feed card already announces it.
     if (seenMaps !== null && latestHandout && state.handouts.length > seenMaps && tab !== "mesa" && tab !== "mapas") setToast(latestHandout);
@@ -264,7 +272,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
       </header>
       {narrationAudio.unavailable && <p className="table-note" role="status">No se pudo reproducir toda la narración en voz alta. Podés leerla en la mesa.</p>}
 
-      {hosted && <HostedTurnBar state={hosted} playerId={seat.id} seconds={seconds} />}
+      {hosted && <HostedTurnBar state={hosted} playerId={seat.id} seconds={seconds} offline={status === "reconnecting"} />}
       {sheet ? (
         <Vitals sheet={sheet} speaking={voice.talking || call.hearing} onInfo={setInfo} />
       ) : (
@@ -312,7 +320,9 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
           <button type="button" className="cta" onClick={() => setDice({})}>Tirar</button>
         </div>
       )}
-      {hosted?.paused && status === "live" && tab === "mesa" && <HostedPauseBanner state={hosted} />}
+      {hosted && tab === "mesa" && (status === "reconnecting"
+        ? <HostedOfflineBanner state={hosted} />
+        : hosted.paused && status === "live" && <HostedPauseBanner state={hosted} />)}
       {hosted && tab === "mesa" && status === "live" && (
         <div className="hosted-actions">
           <button type="button" className="ghost" aria-pressed={query} disabled={hostedInput.sending || voice.talking || voice.transcribing} onClick={() => setQuery(!query)}>{query ? "Volver a mi acción" : "Consulta privada"}</button>
@@ -401,8 +411,8 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
       </nav>
 
       {toast && !dice && !viewing && <HandoutToast handout={toast} onOpen={() => open(toast)} onDismiss={dismissToast} />}
-      {viewing && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
-      {dice && playing && hostedRoll && !dice.preset && (
+      {viewing && !dice && <HandoutViewer handout={viewing} onClose={() => setViewing(null)} />}
+      {dice && hostedRoll && !dice.preset && (
         <HostedRollTray key={hostedRoll.rollId} request={hostedRoll} manual={hosted!.manualRolls} motion={motion}
           autoRoll={Boolean(dice.autoRoll)} initialAnswer={dice.initialAnswer} sending={hostedInput.sending}
           error={hostedInput.receipt?.kind === "rejected" && !hostedInput.receipt.pendingRoll ? receiptText : null}
@@ -416,7 +426,7 @@ export function Table({ seat, source, recorded, draftScope, onLeave, onRestart, 
             return accepted;
           }} onClose={() => setDice(null)} />
       )}
-      {dice && playing && (!hostedRoll || dice.preset) && (
+      {dice && (!hostedRoll || dice.preset) && (
         <DiceTray
           request={dice.preset ? undefined : request}
           preset={dice.preset}

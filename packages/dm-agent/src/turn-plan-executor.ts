@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
+import { bodyLoot, clueProp, dealStruck, ENGINE_ACTOR, defeatedNpcInScene, FleeCarryOutOfRangeError, formatRoll, inspirationBalance, isCheckSuccessTransition, presentHeroes, projectScene, ReachAssistIncapacitatedTargetError, replay, resolveNpcDialogue, resumeRule, StakesCheckAlreadySucceededError, StakesCheckClueAlreadyKnownError, stakesCheckBlocker } from "@astarion/engine";
 import type { CanonEvent, Combat, Command, EventContext, FleeOutcome, Projection, RollAnswer } from "@astarion/engine";
 import {
   actionCosts, builtinPresets, CombatRangeError, combatDistance, CONSUMABLES, consumableIdSchema, d20Ruleset, JOB_SKILLS, priceImprovisation, WEAPONS, ZONE_ORDER, ZONES,
@@ -15,6 +15,7 @@ import { toImprovisation } from "./d20.js";
 import { recallPresetPrefix } from "./findings.js";
 import type { CanonStore } from "./index.js";
 import type { DmModel, Message } from "./model.js";
+import { lootLabel, lootNamed } from "./loot.js";
 import { narrateSceneOutcome } from "./narrator.js";
 import { proseJson } from "./prose-gate.js";
 import { queryAnswers } from "./query-answers.js";
@@ -70,6 +71,8 @@ type ExecutionOptions = {
   waitForHeldConfirmation?: boolean;
   confirmHeld?: string;
   pendingDepartures?: readonly DeparturePlan[];
+  /** Trip time an earlier plan held back for a departure carried into this one; passed only if the party sets out. */
+  carriedTripTime?: NonNullable<TurnPlan["tableActions"]>["passTime"];
 };
 
 const SKILL_RANGES: Record<string, "self" | "cuerpo_a_cuerpo" | "cerca" | "lejos"> = {
@@ -463,6 +466,22 @@ function partyDepartureEvidence(intent: TurnPlanIntent, plans: readonly Departur
   return evidence;
 }
 
+/** The trip time a plan held back because nobody set out (nor rested), owed when the party does leave. */
+export function withheldTripTime({ intents, tableActions }: TurnPlan, results: readonly IntentResult[]) {
+  const passTime = tableActions?.passTime;
+  if (!passTime || !intents.some(({ kind }) => kind === "travel")) return undefined;
+  return results.some(({ kind, status }) => (kind === "travel" || kind === "rest") && status === "applied") ? undefined : passTime;
+}
+
+/** Trip time held back by the newest pending plan that declared one of these departures by the same actor and route. */
+export function heldTripTime(state: Projection, sessionId: string, plans: readonly DeparturePlan[],
+  departures: readonly TurnPlanIntent[]) {
+  const held = (traveler: TurnPlanIntent) => departures.some(({ actor, routeId }) => traveler.actor === actor
+    && (traveler.routeId ?? openTravelRoute(state, sessionId, traveler)?.id) === routeId);
+  return [...plans].reverse().filter((entry) => departureTravelers(state, sessionId, entry).some(held))
+    .map(({ plan, results }) => withheldTripTime(plan, results)).find(Boolean);
+}
+
 export function completedConditionalDepartures(state: Projection, events: readonly CanonEvent[], sessionId: string,
   plans: readonly DeparturePlan[], since?: { seq: number; turn: number }): TurnPlanIntent[] {
   const session = state.sessions.get(sessionId);
@@ -536,10 +555,6 @@ export function executeTurnPlan(
   const entityMoveRejections: NonNullable<PlanExecutionResult["entityMoveRejections"]> = [];
   const tableRejections: TableActionRejection[] = [];
 
-  if (plan.clarification && plan.intents.length === 0) {
-    return { plan, results, committedSeqs };
-  }
-
   const commandId = (intentId: string, subKey: string) => JSON.stringify(["turn", plan.turn, stepId, intentId, subKey]);
   const recordIdempotent: IntentRecorder = Object.assign((
     command: Command,
@@ -561,6 +576,12 @@ export function executeTurnPlan(
     }
     return event;
   }, { previous: (intentId: string, subKey: string) => store.committedCommand?.(context.sessionId, commandId(intentId, subKey)) });
+
+  if (plan.showAssetId) recordIdempotent({ type: "show_asset", assetId: plan.showAssetId }, "show-asset", "commit");
+
+  if (plan.clarification && plan.intents.length === 0) {
+    return { plan, results, committedSeqs };
+  }
 
   const syncCombatSheets = (event: CanonEvent, intentId: string, prefix: string) => {
     if (event.type !== "rule_resolved") return;
@@ -713,7 +734,18 @@ export function executeTurnPlan(
   for (const [index, effect] of applyEffects.entries()) {
     tableAction("applyEffects", { type: "apply_effect", ...effect }, `apply-effect:${index}`);
   }
-  if (passTime) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+  // A plan with a trip passes its time as the party sets out: a party that never leaves spends no time travelling.
+  const trips = plan.intents.some(({ kind }) => kind === "travel");
+  if (passTime && !trips) tableAction("passTime", { type: "pass_time", ...passTime }, "time");
+  const tripTime = passTime ?? options.carriedTripTime;
+  let tripTimePassed = false;
+  const recordTrip: IntentRecorder = Object.assign((command: Command, intentId: string, subKey: string, actorOverride?: string) => {
+    if (command.type === "travel" && tripTime && !tripTimePassed) {
+      tripTimePassed = true;
+      tableAction("passTime", { type: "pass_time", ...tripTime }, "time");
+    }
+    return recordIdempotent(command, intentId, subKey, actorOverride);
+  }, { previous: recordIdempotent.previous });
   for (const [index, { tableId, rumors, actorId, reveal, reason }] of rolls.entries()) {
     const rolled = tableAction("rolls", { type: "roll_kit_table", reason, ...(tableId && { tableId }),
       ...(rumors && { occasion: "gather_rumors" }), ...(actorId && { actorId }) }, `roll:${index}`);
@@ -752,7 +784,7 @@ export function executeTurnPlan(
     if (receipt?.type === "scene_traveled") {
       const events = recordTravel({
         type: "travel", ...receipt.payload, routeId: intent.routeId!, navigation: intent.navigation, cause: { sourceId: intent.actor },
-      }, "travel", read, (command, key) => recordIdempotent(command, intent.id, key));
+      }, "travel", read, (command, key) => recordTrip(command, intent.id, key));
       const result = traveledIntent(intent, events);
       results.push(result);
       resultsById.set(intent.id, result);
@@ -912,7 +944,7 @@ export function executeTurnPlan(
       state,
       context.sessionId,
       Boolean(options.manualRolls),
-      recordIdempotent,
+      intent.kind === "travel" ? recordTrip : recordIdempotent,
       syncCombatSheets,
       helpSeqByTarget,
       combatHelperByTarget,
@@ -938,6 +970,10 @@ export function executeTurnPlan(
         pendingRoll: pendingRollInfo(outcome.pendingRollEvent, intent.id),
       };
     }
+  }
+  if (passTime && trips && !tripTimePassed) {
+    if (withheldTripTime(plan, results)) tableRejections.push({ action: "passTime", reason: "The party did not travel, so no travel time passes" });
+    else tableAction("passTime", { type: "pass_time", ...passTime }, "time");
   }
 
   const turnActor = read().sessions.get(context.sessionId)?.combat?.actor ?? undefined;
@@ -1141,19 +1177,20 @@ function partyDeparture(
       spentAction: false,
     };
   }
-  const sceneName = state.sceneWorld?.scenes.get(destination)?.definition.name ?? destination;
+  const sceneName = (id: string) => state.sceneWorld?.scenes.get(id)?.definition.name ?? id;
   const leader = sheets.get(intent.actor)?.name ?? intent.actor;
-  const conflicts = [...new Set(plan.intents.flatMap((other) => {
-    if (other.kind !== "travel" || other.actor === intent.actor || !present.has(other.actor)
+  const conflicts = new Map<string, string>();
+  for (const other of plan.intents) {
+    if (other.kind !== "travel" || other.actor === intent.actor || conflicts.has(other.actor) || !present.has(other.actor)
       || (sheets.get(other.actor)?.hp ?? 0) <= 0
       || other.dependsOn?.some((id) => resolved.get(id)?.status !== "applied")
-      || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) return [];
+      || (other.fallbackFor && !fallbackActivated(other.fallbackFor, resolved.get(other.fallbackFor.intentId)))) continue;
     const alternative = openTravelRoute(state, sessionId, other);
-    return alternative && alternative.id !== route.id ? [other.actor] : [];
-  }))];
-  if (!conflicts.length) return undefined;
-  const plural = conflicts.length > 1;
-  const conflictNames = conflicts.map((actor) => sheets.get(actor)!.name);
+    if (alternative && alternative.id !== route.id) conflicts.set(other.actor, alternative.to);
+  }
+  if (!conflicts.size) return undefined;
+  const plural = conflicts.size > 1;
+  const conflictNames = [...conflicts.keys()].map((actor) => sheets.get(actor)!.name);
   return {
     intentId: intent.id,
     kind: intent.kind,
@@ -1162,8 +1199,10 @@ function partyDeparture(
     eventSeqs: [],
     rejection: {
       code: "party_split",
-      message: `rumbo a ${sceneName}, pero ${listNames(conflictNames)} ${plural ? "eligen" : "elige"} otro camino`,
-      alternatives: [`Ir con ${leader} hacia ${sceneName}`, ...conflictNames.map((name) => `Ir con ${name} hacia ${sceneName}`)],
+      message: `rumbo a ${sceneName(destination)}, pero ${listNames(conflictNames)} ${plural ? "eligen" : "elige"} otro camino`,
+      alternatives: [`Ir con ${leader} hacia ${sceneName(destination)}`,
+        ...[...conflicts].map(([actor, to]) => `Ir con ${sheets.get(actor)!.name} hacia ${sceneName(to)}`)],
+      destinationIds: [destination, ...conflicts.values()],
     },
     spentAction: false,
   };
@@ -1524,13 +1563,17 @@ function adjudicateIntent(
         if (taking && intent.itemSpan && !declarationContains(intent.span, intent.itemSpan)) {
           return { result: reject(intent, "invalid_source", "Indicá el objeto que se mencionó al revisar el cuerpo.", state, sessionId) };
         }
-        if (taking && intent.itemSpan && !intent.clueId) {
+        const lootKey = `loot-${body.id}`;
+        const lootReceipt = taking ? recordIdempotent.previous(intent.id, lootKey) : undefined;
+        const loot = lootReceipt?.type === "body_looted" ? lootReceipt.payload.loot : bodyLoot(world, sessionId, scene.id, body.id);
+        const namedLoot = taking && intent.itemSpan && !intent.clueId && lootNamed(loot, intent.itemSpan);
+        if (taking && intent.itemSpan && !intent.clueId && !namedLoot) {
           return { result: {
             intentId: intent.id, kind: intent.kind, actor: intent.actor, status: "applied", eventSeqs: [],
             summary: `${actor.name} revisa el cuerpo y no encuentra ${intent.itemSpan}.`, spentAction: false,
           } };
         }
-        const clueIds = taking && intent.clueId ? [intent.clueId] : [...world.clues.keys()];
+        const clueIds = !taking ? [...world.clues.keys()] : intent.clueId ? [intent.clueId] : namedLoot ? [] : [...world.clues.keys()];
         const eventSeqs: number[] = [];
         const names: string[] = [];
         for (const clueId of clueIds) {
@@ -1551,6 +1594,13 @@ function adjudicateIntent(
             eventSeqs.push(event.seq);
           }
         }
+        if (taking && lootReceipt) eventSeqs.push(lootReceipt.seq);
+        else if (taking && !intent.clueId && loot.length) {
+          eventSeqs.push(recordIdempotent({
+            type: "loot_body", sceneId: scene.id, npcId: body.id, playerId: actor.id, cause: { sourceId: actor.id },
+          }, intent.id, lootKey).seq);
+        }
+        if (!taking) names.push(...loot.map(lootLabel));
         if (taking && intent.clueId && !eventSeqs.length) {
           return { result: reject(intent, "missing_item", "Ese objeto no se puede recuperar de este cuerpo.", state, sessionId) };
         }

@@ -49,6 +49,12 @@ test("quality arm lookup rejects unknown names and lists available implementatio
   assert.throws(() => resolveEvalArm("unknown"), /Unknown quality eval arm "unknown". Available arms: main/u);
 });
 
+test("quality arm lookup opts into the combined Game Master without replacing the default", () => {
+  const init = { sessionId: "evaluation", model: fixtureModels(2).dm };
+  assert.equal(resolveEvalArm("game-master")(init).id, "game-master");
+  assert.equal(resolveEvalArm("gm-long-qdrant", { embed: async () => [] })(init).id, "gm-long-qdrant");
+});
+
 const judgment = (score: number): QualityJudgment => ({
   scores: Object.fromEntries(Object.keys(qualityRubric).map((key) => [key, {
     score, refs: ["L2"], reason: "Responds in character.",
