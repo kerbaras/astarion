@@ -91,9 +91,8 @@ export function tableKnowledge(state: Projection, sessionId: string, audience = 
     }
   }
   const identified = new Map<string, string[]>();
-  const present = presentHeroes(state, sessionId);
   for (const { result } of state.ruleResults) {
-    const found = present.includes(String(result.args.actorId)) ? identifiedNpc(result) : undefined;
+    const found = identifiedNpc(result);
     if (found && !mentionsPrivateNpcTerm(found.finding)) {
       identified.set(found.npcId, [...identified.get(found.npcId) ?? [], found.finding]);
     }
